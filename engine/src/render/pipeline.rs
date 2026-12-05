@@ -85,12 +85,12 @@ impl Uniforms {
     }
 }
 
-/// Declarations every surface shader shares: the frame uniforms and the air
-/// between the eye and what it is looking at.
+/// The frame uniforms every shader on the scene bind group reads (surfaces,
+/// particles).
 ///
-/// One copy, because four shaders drifting apart on the layout of a single
+/// One copy, because shaders drifting apart on the layout of a single
 /// uniform buffer is a class of bug that only shows up as garbage on screen.
-pub const SCENE_WGSL: &str = r#"
+pub const SCENE_UNIFORMS_WGSL: &str = r#"
 struct Uniforms {
     view_proj: mat4x4<f32>,
     light_dir: vec3<f32>,
@@ -120,7 +120,11 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+"#;
 
+/// Surface code every lit surface shader shares, after
+/// [`SCENE_UNIFORMS_WGSL`]: debug shading, the sun and torch, the air.
+pub const SCENE_WGSL: &str = r#"
 // Debug shading (World::set_debug_shading): flags ride in torch_color.w.
 fn dbg(bit: u32) -> bool {
     return (u32(u.torch_color.w + 0.5) & bit) != 0u;
@@ -420,11 +424,12 @@ fn veg_wind(p: vec3<f32>, n: vec3<f32>, w: f32, flutter: f32, seed: f32,
 
 pub fn scene_shader_prefix() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}",
         super::shadow::element_dead_wgsl(0, 15),
         VEG_WIND_WGSL,
         crate::lod::LOD_DITHER_WGSL,
         LIGHTING_WGSL,
+        SCENE_UNIFORMS_WGSL,
         SCENE_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::SCENE_SHADOW_WGSL,

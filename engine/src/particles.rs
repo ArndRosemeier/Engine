@@ -547,6 +547,13 @@ impl ParticleWorld {
         }
     }
     /// Emitters running now.
+    /// Whether `id` is an emitter that is still running (not stopped, not
+    /// cleared).
+    pub fn is_running(&self, id: EmitterId) -> bool {
+        self.slots
+            .get(id.slot as usize)
+            .is_some_and(|slot| slot.allocated && slot.generation == id.generation)
+    }
     pub fn running(&self) -> usize {
         self.slots.iter().filter(|s| s.allocated).count()
     }
@@ -631,6 +638,35 @@ impl ParticleEmitter {
             .with_spin(1.5)
     }
 
+    /// Rain falling over a disc about 24 m across, from a little above `at`.
+    /// `strength` 0..1 goes from a drizzle to a downpour. Streaks are lit
+    /// like smoke: by the sky, the sun or moon, and lamps (a torch makes the
+    /// rain around it glint). The physical sky's weather starts this around
+    /// the camera by itself (`SkyWeather::rain`); use it directly for rain
+    /// that is not the weather's.
+    pub fn rain(at: Vec3, strength: f32) -> Self {
+        let s = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        Self::new(at)
+            .with_rate(3200.0 * s)
+            .with_silhouette(ParticleSilhouette::SparkStreak)
+            .with_blend(ParticleBlend::Alpha)
+            .with_shape(ParticleShape::Sphere)
+            .with_spread(Vec3::new(12.0, 1.5, 12.0))
+            .with_velocity(Vec3::new(0.6, -9.0, 0.2))
+            .with_velocity_jitter(Vec3::new(0.15, 0.8, 0.15))
+            .with_lifetime(1.5)
+            .with_size(0.028)
+            .with_size_variation(0.3)
+            .with_size_over_life(SizeOverLife::FadeInOut)
+            .with_velocity_stretch(0.03)
+            .with_color(col(0.78, 0.82, 0.9, 0.42))
+            .with_secondary_color(col(0.7, 0.75, 0.85, 0.3))
+            .with_lighting(1.0)
+    }
     /// Smoke rising from a fire `size` metres across.
     pub fn smoke(at: Vec3, size: f32) -> Self {
         let s = size.max(0.05);

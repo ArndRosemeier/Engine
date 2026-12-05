@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.085 (2026-12-05)
+
+- Rain from the weather: a stormy sky now makes rain fall around the camera. Particles (smoke, dust, rain) are lit by lamps and torches too, so smoke glows over a fire and rain glints past a torch.
+
 ## 0.084 (2026-12-05)
 
 - Clouds by moonlight: at night each moon lights the cloud layer by its brightness and phase, with silver edges near its disc. Before, clouds were lit only by the sun and all but vanished after dusk.

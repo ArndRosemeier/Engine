@@ -447,6 +447,12 @@ impl App {
             timed!(self, "tick.buildings", self.world.tick_buildings(dt));
             timed!(self, "tick.interpolation", self.world.tick_interpolation());
             timed!(self, "tick.hierarchy", self.world.tick_hierarchy());
+            timed!(self, "tick.rain", {
+                let world = &mut self.world;
+                run_callback_until_fatal(&mut self.fatal_error, &mut self.game_error, || {
+                    world.tick_rain()
+                });
+            });
             timed!(self, "tick.effects", self.world.tick_effects(dt));
             timed!(self, "tick.water", self.world.tick_water(dt));
             timed!(self, "tick.auto_quality", self.world.tick_auto_quality(dt));
