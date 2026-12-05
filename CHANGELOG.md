@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.084 (2026-12-05)
+
+- Clouds by moonlight: at night each moon lights the cloud layer by its brightness and phase, with silver edges near its disc. Before, clouds were lit only by the sun and all but vanished after dusk.
+
 ## 0.083 (2026-11-17)
 
 - Characters leave the ground when the pull turns away from it (a magnet overhead lifts them), instead of staying stuck standing
