@@ -4668,3 +4668,31 @@ fn surfaces_get_wet_in_the_rain_and_dry_after() {
     }
     assert_eq!(world.wetness(), 0.0, "dry again under a clear sky");
 }
+
+#[test]
+#[ignore = "full"]
+fn lamps_light_the_air_in_murk_as_strongly_as_asked() {
+    use crate::sky::{PhysicalSky, SkyWeather};
+    let mut world = crate::world::World::new();
+    assert_eq!(world.air_scatter(), 0.0, "no haze, no rain: clear air");
+    world
+        .add_lamp(crate::lamps::Lamp::fire((0.0, 1.0, 0.0)))
+        .unwrap();
+    assert!(!world.lamps_light_the_air());
+
+    world.set_physical_sky(Some(
+        PhysicalSky::at_hour(22.0).with_weather(SkyWeather::STORM),
+    ));
+    let storm = world.air_scatter();
+    assert!(
+        storm > 0.0 && world.lamps_light_the_air(),
+        "rain and murk scatter"
+    );
+
+    world.set_air_glow(2.0).unwrap();
+    assert!((world.air_scatter() - storm * 2.0).abs() < 1e-6);
+    world.set_air_glow(0.0).unwrap();
+    assert!(!world.lamps_light_the_air(), "0 turns it off");
+    assert!(world.set_air_glow(-1.0).is_err());
+    assert!(world.set_air_glow(f32::INFINITY).is_err());
+}

@@ -473,6 +473,16 @@ after the rain), `None` follows the weather again; `world.wetness()` and
 highlights are widened by the size of the lamp. `ENGINE_CLOSEUP_WEATHER=rain`
 on `examples/materials_up_close` shows it.
 
+**Light in the air:** in haze, fog or rain, lamps light the air around
+them: a glow round a torch in the drizzle, a street lamp's halo against the
+night sky. The four most important lamps of a frame do, their shadows
+included, so a lamp behind a wall lights no air in front of it and a figure
+in front of a torch cuts a shaft of shadow into its glow. How much there is
+follows the air (the haze's density, the weather's fog and rain);
+`world.set_air_glow(s)` scales it for the look (default 1, 0 off), and
+`world.air_scatter()` reads it. Clear nights barely change.
+`ENGINE_LAMPS_WEATHER=fog|rain` on `examples/lamps` shows it.
+
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),
 MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),

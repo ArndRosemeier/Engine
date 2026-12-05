@@ -43,6 +43,16 @@ impl Renderer {
             pass.set_bind_group(0, self.sky.bind_group(uniform_slot), &[]);
             pass.draw(0..3, 0..1);
             pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
+            // Lamplight in the air in front of the sky (a torch's glow
+            // against the night); surfaces add their own as they draw.
+            if world.lamps_light_the_air() {
+                pass.set_pipeline(if portal_mask {
+                    &self.pipelines.air_sky_portal
+                } else {
+                    &self.pipelines.air_sky
+                });
+                pass.draw(0..3, 0..1);
+            }
         }
 
         self.mark_scene(pass, stamp, SceneMark::Sky);

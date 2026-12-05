@@ -42,7 +42,9 @@ pub struct ShadowUniforms {
     pub light_dir: [f32; 3],
     pub map_texel: f32,
     pub seed: u32,
-    pub _pad0: u32,
+    /// How many of the frame's first lamps (the most important) light the
+    /// air (`air_light` in the scene shader).
+    pub air_lamps: u32,
     pub base_height: f32,
     pub hill_height: f32,
     pub hill_scale: f32,
@@ -143,7 +145,7 @@ struct ShadowUniforms {
     light_dir: vec3<f32>,
     map_texel: f32,
     seed: u32,
-    _pad0: u32,
+    air_lamps: u32,
     base_height: f32,
     hill_height: f32,
     hill_scale: f32,
@@ -1833,6 +1835,7 @@ impl ShadowGpu {
         uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
+        uniforms.air_lamps = count.min(super::lights::AIR_LAMPS) as u32;
         let light = world.light().direction.normalize_or_zero();
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;

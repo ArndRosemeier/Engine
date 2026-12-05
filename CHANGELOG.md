@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.089 (2026-12-05)
+
+- Light in the air: in haze, fog and rain, lamps and torches glow in the air around them, over the sky too, with their shadows cutting the glow.
+
 ## 0.088 (2026-12-05)
 
 - Wet in the rain: surfaces darken and gloss, puddles stand in the low parts of stone with rings from the drops, roofs keep the ground dry. Lamp highlights widen by the lamp's size, so torches show in puddles.

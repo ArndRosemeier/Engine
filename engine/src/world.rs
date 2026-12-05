@@ -909,6 +909,8 @@ pub struct World {
     puddles: f32,
     wetness_fixed: Option<f32>,
     wet_settled: bool,
+    /// Scales how much lamps light the air (`World::set_air_glow`).
+    air_glow: f32,
     wind: f32,
     season: f32,
     /// Glow channels: colour (r < 0: the surface's own) and strength.
@@ -1121,6 +1123,7 @@ impl Default for World {
             puddles: 0.0,
             wetness_fixed: None,
             wet_settled: false,
+            air_glow: 1.0,
             wind: 0.5,
             season: 0.0,
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],

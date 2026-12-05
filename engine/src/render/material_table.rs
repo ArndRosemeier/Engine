@@ -352,6 +352,7 @@ mod tests {
         let plain = crate::render::pipeline::lit_shader_source(None);
         crate::render::assert_valid_wgsl(&plain);
         crate::render::assert_valid_wgsl(&bindless_scene_source(&plain));
+        crate::render::assert_valid_wgsl(&crate::render::pipeline::air_sky_source());
     }
 
     #[test]
