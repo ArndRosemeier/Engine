@@ -5,9 +5,13 @@
     python tools/verify.py physics --frames 300 --shots 60,120
     python tools/verify.py starter --reference refs/starter.png
     python tools/verify.py starter --save-reference refs/starter.png
+    python ../Engine/tools/verify.py mygame --manifest-path Cargo.toml
 
-The program runs headless-friendly for a fixed number of frames on a fixed
-time step, then writes into target/verify/<package>/:
+A game in its own repository (with the engine as a dependency) is checked the
+same way: --manifest-path names its Cargo.toml. The program runs from its
+package's folder, headless-friendly, for a fixed number of frames on a fixed
+time step, then writes into <target dir>/verify/<package>/ (the target dir
+cargo uses, CARGO_TARGET_DIR included):
 
     screenshot.png   the last frame
     shot-<N>.png     extra frames asked for with --shots
@@ -29,6 +33,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def locate(manifest: Path, package: str):
+    """(target dir, package folder, binary name) as cargo sees them."""
+    meta = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(manifest)],
+        capture_output=True, text=True)
+    if meta.returncode != 0:
+        sys.exit(f"verify: cargo metadata failed for {manifest}:\n{meta.stderr}")
+    data = json.loads(meta.stdout)
+    for pkg in data["packages"]:
+        if pkg["name"] == package:
+            bins = [t["name"] for t in pkg["targets"] if "bin" in t["kind"]]
+            if not bins:
+                sys.exit(f"verify: package {package} has no binary to run")
+            name = package if package in bins else bins[0]
+            return Path(data["target_directory"]), Path(pkg["manifest_path"]).parent, name
+    names = ", ".join(sorted(p["name"] for p in data["packages"]))
+    sys.exit(f"verify: no package {package} in {manifest} (there are: {names})")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("package", help="cargo package to run, e.g. starter")
@@ -37,22 +60,27 @@ def main() -> int:
     ap.add_argument("--reference", help="compare the last frame with this PNG")
     ap.add_argument("--tolerance", type=float, help="share of pixels that may differ (default 0.002)")
     ap.add_argument("--save-reference", help="after a passing run, copy the screenshot here")
-    ap.add_argument("--out", help="output folder (default target/verify/<package>)")
+    ap.add_argument("--out", help="output folder (default <target dir>/verify/<package>)")
+    ap.add_argument("--manifest-path", help="Cargo.toml of the game's workspace (default: this engine's)")
     ap.add_argument("--debug", action="store_true", help="debug build instead of release")
     ap.add_argument("--width", type=int, default=1280)
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args()
 
+    manifest = Path(args.manifest_path).resolve() if args.manifest_path else ROOT / "Cargo.toml"
+    target, package_dir, bin_name = locate(manifest, args.package)
     profile = [] if args.debug else ["--release"]
-    build = subprocess.run(["cargo", "build", "-p", args.package, *profile], cwd=ROOT)
+    build = subprocess.run(
+        ["cargo", "build", "--manifest-path", str(manifest), "-p", args.package, "--bin", bin_name, *profile],
+        cwd=manifest.parent)
     if build.returncode != 0:
         print("verify: build failed", file=sys.stderr)
         return 1
 
-    exe = ROOT / "target" / ("debug" if args.debug else "release") / args.package
+    exe = target / ("debug" if args.debug else "release") / bin_name
     if os.name == "nt":
         exe = exe.with_suffix(".exe")
-    out = Path(args.out) if args.out else ROOT / "target" / "verify" / args.package
+    out = Path(args.out).resolve() if args.out else target / "verify" / args.package
     out.mkdir(parents=True, exist_ok=True)
     report_path = out / "report.json"
     if report_path.exists():
@@ -77,7 +105,7 @@ def main() -> int:
         else:
             print("verify: no display and no xvfb-run; install xvfb", file=sys.stderr)
             return 1
-    run = subprocess.run(cmd, cwd=ROOT / "examples" / args.package if (ROOT / "examples" / args.package).is_dir() else ROOT, env=env)
+    run = subprocess.run(cmd, cwd=package_dir, env=env)
 
     if not report_path.exists():
         print(f"verify: FAILED, no report written (exit code {run.returncode}); "

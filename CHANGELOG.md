@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.086 (2026-12-05)
+
+- verify.py checks games in their own repositories (--manifest-path) and finds builds where cargo puts them (CARGO_TARGET_DIR too).
+
 ## 0.085 (2026-12-05)
 
 - Rain from the weather: a stormy sky now makes rain fall around the camera. Particles (smoke, dust, rain) are lit by lamps and torches too, so smoke glows over a fire and rain glints past a torch.
