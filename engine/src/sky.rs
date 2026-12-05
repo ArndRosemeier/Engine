@@ -84,6 +84,14 @@ pub struct MoonSpec {
     pub brightness: f32,
     /// Colour of its surface (and its light).
     pub color: Vec3,
+    /// A broken moon: 0 whole .. 1 split by glowing fissures, with chunks
+    /// missing from its rim.
+    pub cracks: f32,
+    /// A ribbon of tumbling debris along its whole path, horizon to horizon,
+    /// densest round the moon: 0 none .. 1 thick.
+    pub debris: f32,
+    /// How wide that ribbon is, in degrees across the sky.
+    pub debris_width_deg: f32,
 }
 
 impl Default for MoonSpec {
@@ -95,6 +103,9 @@ impl Default for MoonSpec {
             tilt_deg: 0.0,
             brightness: 1.0,
             color: Vec3::ONE,
+            cracks: 0.0,
+            debris: 0.0,
+            debris_width_deg: 6.0,
         }
     }
 }
@@ -125,6 +136,23 @@ impl MoonSpec {
         self
     }
 
+    /// A shattered moon: `cracks` (0..1) splits its face with glowing
+    /// fissures and breaks chunks off its rim.
+    pub fn cracked(mut self, cracks: f32) -> Self {
+        self.cracks = cracks;
+        self
+    }
+
+    /// A ribbon of debris along the moon's path across the sky, horizon to
+    /// horizon and densest round the moon: `density` 0..1, `width_deg` how
+    /// wide it is (1..30 degrees). Lit by the sun like the moon, so it has a
+    /// bright and a dark side, and still faintly there by day.
+    pub fn debris(mut self, density: f32, width_deg: f32) -> Self {
+        self.debris = density;
+        self.debris_width_deg = width_deg;
+        self
+    }
+
     pub fn validate(&self) -> crate::error::EngineResult<()> {
         let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
         if !ok(self.size, 0.1, 8.0)
@@ -134,10 +162,13 @@ impl MoonSpec {
             || !ok(self.brightness, 0.0, 10.0)
             || !self.color.is_finite()
             || self.color.min_element() < 0.0
+            || !ok(self.cracks, 0.0, 1.0)
+            || !ok(self.debris, 0.0, 1.0)
+            || !ok(self.debris_width_deg, 1.0, 30.0)
         {
             return Err(crate::error::EngineError::InvalidValue(
                 "moon out of range (size 0.1..8, period 0.1..10000 days, tilt -80..80, \
-                 brightness 0..10)"
+                 brightness 0..10, cracks and debris 0..1, debris width 1..30 degrees)"
                     .into(),
             ));
         }
@@ -147,8 +178,11 @@ impl MoonSpec {
     /// This moon at `hour` of a day `hours` into the game.
     pub fn at(&self, hour: f32, hours: f32, sun: Vec3) -> MoonView {
         let phase = (hours / 24.0 / self.period_days + self.phase).rem_euclid(1.0);
-        let dir =
-            glam::Quat::from_rotation_x(self.tilt_deg.to_radians()) * sky_path(hour - phase * 24.0);
+        let turn = glam::Quat::from_rotation_x(self.tilt_deg.to_radians());
+        let dir = turn * sky_path(hour - phase * 24.0);
+        // The great circle through the moon along the way it is moving.
+        let ahead = turn * sky_path(hour - phase * 24.0 + 0.5);
+        let path_normal = dir.cross(ahead).normalize_or(Vec3::X);
         let pa = phase * std::f32::consts::TAU;
         let mut perp = sun - dir * sun.dot(dir);
         if perp.length_squared() < 1e-6 {
@@ -166,6 +200,10 @@ impl MoonSpec {
             light: self.brightness * self.size * self.size,
             color: self.color,
             clear: 1.0,
+            path_normal,
+            cracks: self.cracks,
+            debris: self.debris,
+            debris_width: self.debris_width_deg.to_radians(),
         }
     }
 }
@@ -183,6 +221,15 @@ pub struct MoonView {
     /// or a gap, 0 behind thick cloud. [`PhysicalSky::moon_views_seen_from`]
     /// reads it off the cloud layer the sky draws.
     pub clear: f32,
+    /// Normal of the great circle through the moon along the way it moves
+    /// across the sky (where its debris ribbon lies).
+    pub path_normal: Vec3,
+    /// See [`MoonSpec::cracks`].
+    pub cracks: f32,
+    /// See [`MoonSpec::debris`].
+    pub debris: f32,
+    /// Width of the debris ribbon, radians.
+    pub debris_width: f32,
 }
 
 /// Weather as the sky sees it.
@@ -400,6 +447,10 @@ pub fn sky_lighting(sun: Vec3, moon: Moon, wx: SkyWeather) -> SkyLighting {
         light: 1.0,
         color: Vec3::ONE,
         clear: 1.0,
+        path_normal: sky_path(0.0).cross(sky_path(6.0)).normalize(),
+        cracks: 0.0,
+        debris: 0.0,
+        debris_width: 0.1,
     };
     sky_lighting_moons(sun, &[view], wx)
 }

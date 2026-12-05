@@ -10,7 +10,9 @@
 //! - M: three moons or the one usual moon (compare).
 //!
 //! `ENGINE_MOONS_HOUR=h` and `ENGINE_MOONS_DAY=d` start at that time;
-//! `ENGINE_MOONS_ONE=1` starts with the one usual moon.
+//! `ENGINE_MOONS_ONE=1` starts with the one usual moon; `ENGINE_MOONS_BROKEN=1`
+//! breaks the big one: a cracked moon with a ribbon of its debris along its
+//! path, horizon to horizon.
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -25,10 +27,15 @@ fn rules() -> TerrainRules {
     }
 }
 
-fn three_moons() -> Vec<MoonSpec> {
+fn three_moons(broken: bool) -> Vec<MoonSpec> {
+    let big = MoonSpec::new(2.2, 29.5, 0.38);
     vec![
-        // A big pale moon on the usual path.
-        MoonSpec::new(2.2, 29.5, 0.38),
+        // A big pale moon on the usual path (or what is left of it).
+        if broken {
+            big.cracked(0.7).debris(0.8, 7.0)
+        } else {
+            big
+        },
         // A small red one, racing through its phases on a low path.
         MoonSpec::new(0.8, 3.1, 0.27)
             .tilt(-10.0)
@@ -59,13 +66,18 @@ fn main() -> EngineResult<()> {
     .with_speed(10.0);
     let mut running = true;
     let mut three = std::env::var("ENGINE_MOONS_ONE").map_or(true, |v| v != "1");
+    let broken = std::env::var("ENGINE_MOONS_BROKEN").is_ok_and(|v| v == "1");
 
     Engine::run("moons", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
         world.set_vsync(false);
         if frame.first {
             world.set_proc_terrain(ProcTerrain::gpu_clipmap(rules(), ClipmapConfig::default()));
-            world.set_moons(if three { three_moons() } else { Vec::new() })?;
+            world.set_moons(if three {
+                three_moons(broken)
+            } else {
+                Vec::new()
+            })?;
             // Pale stones and a pillar to catch the moonlight and cast shadows.
             for i in 0..12 {
                 let a = i as f32 * 0.52;
@@ -99,7 +111,11 @@ fn main() -> EngineResult<()> {
         }
         if frame.input.pressed(Key::M) {
             three = !three;
-            world.set_moons(if three { three_moons() } else { Vec::new() })?;
+            world.set_moons(if three {
+                three_moons(broken)
+            } else {
+                Vec::new()
+            })?;
         }
         if running {
             hour += frame.dt / 4.0;
