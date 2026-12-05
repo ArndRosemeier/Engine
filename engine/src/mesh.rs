@@ -124,6 +124,21 @@ pub struct MaterialMaps {
     /// to world size), so procedural meshes without UVs (rocks, cliffs,
     /// shattered pieces) texture seamlessly and the texture moves with them.
     pub triplanar: f32,
+    /// Triplanar maps only: how strongly the normal map comes back at a finer
+    /// scale where the texture is seen from close by (its pixels larger than
+    /// the screen's), so stone keeps its grain at arm's length instead of
+    /// turning soft. 0 turns it off; 1 is the default.
+    pub close_detail: f32,
+    /// Triplanar maps only: large patches of lighter and darker tone, a few
+    /// tiles across, that hide the grid a repeated texture shows from afar.
+    /// 0 turns it off; 1 is the default.
+    pub breakup: f32,
+    /// Triplanar maps only: how deep, in metres, the normal map's height
+    /// (its alpha, 0 deepest) cuts into the surface. Seen at an angle, the
+    /// joints between stones then sink in and the stones in front hide them
+    /// (parallax occlusion), with no extra triangles. 0 (the default) keeps
+    /// the surface flat; texgen layers use a few centimetres.
+    pub relief: f32,
 }
 
 impl Default for MaterialMaps {
@@ -139,6 +154,9 @@ impl Default for MaterialMaps {
             roughness: 0.65,
             metallic: 0.0,
             triplanar: 0.0,
+            close_detail: 1.0,
+            breakup: 1.0,
+            relief: 0.0,
         }
     }
 }
@@ -183,6 +201,9 @@ impl MaterialMaps {
             self.roughness,
             self.metallic,
             self.triplanar,
+            self.close_detail,
+            self.breakup,
+            self.relief,
         ]
         .into_iter()
         .chain(self.emissive_factor)

@@ -107,6 +107,9 @@ jobs:
       - name: fluids (3D water that pours, floats crates and follows a sideways pull)
         run: python3 tools/verify.py fluids --frames 600 --width 640 --height 360
 
+      - name: materials_up_close (Stone walls and floors from up close and far away: detail ne)
+        run: python3 tools/verify.py materials_up_close --frames 150 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

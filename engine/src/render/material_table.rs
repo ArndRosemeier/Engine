@@ -347,6 +347,14 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "full"]
+    fn the_scene_shader_validates_with_and_without_the_material_table() {
+        let plain = crate::render::pipeline::lit_shader_source(None);
+        crate::render::assert_valid_wgsl(&plain);
+        crate::render::assert_valid_wgsl(&bindless_scene_source(&plain));
+    }
+
+    #[test]
     fn replace_word_skips_longer_names() {
         assert_eq!(
             replace_word("mat.x + format.y + a.mat.z + (mat.w)", "mat.", "M."),

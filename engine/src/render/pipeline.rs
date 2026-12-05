@@ -943,6 +943,68 @@ struct TriSurface {
     orm: vec3<f32>,
 };
 
+// Close detail (MaterialMaps::close_detail): a grain of small bumps, about
+// this many per metre at its coarsest, finer octaves fading out as they get
+// smaller than a pixel. It has no rows or joints of its own, so it adds to
+// bricks and flagstones without drawing a second pattern over them.
+const TRI_GRAIN_PER_METRE: f32 = 160.0;
+
+// Tangent-space normal of one projection.
+fn tri_normal(uv: vec2<f32>) -> vec3<f32> {
+    let t = textureSample(normal_tex, albedo_sampler, uv).xyz * 2.0 - 1.0;
+    return vec3<f32>(t.xy * mat.normal_scale, t.z);
+}
+
+// Large patches of tone a few tiles across (MaterialMaps::breakup): a tiled
+// texture then no longer shows the same light and dark stones in a grid.
+// `p` is in tiles. Returns (colour factor, roughness factor).
+fn tri_breakup(p: vec3<f32>) -> vec2<f32> {
+    let k = mat.triplanar.z;
+    let a = value3(p * 0.43 + vec3<f32>(3.1, 7.7, 1.3));
+    let b = value3(p * 0.13 + vec3<f32>(11.0, 2.0, 5.0));
+    let tone = (a * 0.55 + b * 0.45) - 0.5;
+    return vec2<f32>(1.0 + tone * 0.38 * k, 1.0 - tone * 0.3 * k);
+}
+
+// Steps of the relief march (MaterialMaps::relief), and the flattest angle
+// it follows a view ray at: flatter rays would slide the texture far along
+// the surface.
+const RELIEF_STEPS: i32 = 16;
+const RELIEF_MIN_RISE: f32 = 0.25;
+
+// Parallax occlusion on one projection: where the view ray, entering at `uv`,
+// first meets the height in the normal map's alpha (0 deepest). `view_t` is
+// the direction to the eye in the projection's frame (u, v, out of the
+// surface); `depth` the relief's depth in tiles. Returns the shifted uv.
+fn relief_uv(uv: vec2<f32>, view_t: vec3<f32>, depth: f32) -> vec2<f32> {
+    let gx = dpdx(uv);
+    let gy = dpdy(uv);
+    if depth <= 0.0 {
+        return uv;
+    }
+    let step = -view_t.xy / max(view_t.z, RELIEF_MIN_RISE) * depth / f32(RELIEF_STEPS);
+    var at = uv;
+    var ray = 0.0;
+    var gap_before = 0.0;
+    var gap = 0.0;
+    for (var i = 0; i < RELIEF_STEPS; i++) {
+        // How far below the top the surface is here, against how far the ray is.
+        gap = (1.0 - textureSampleGrad(normal_tex, albedo_sampler, at, gx, gy).a) - ray;
+        if gap <= 0.0 {
+            break;
+        }
+        gap_before = gap;
+        at += step;
+        ray += 1.0 / f32(RELIEF_STEPS);
+    }
+    if gap > 0.0 {
+        return at;
+    }
+    // Between the last step above the surface and the first below it.
+    let t = gap_before / max(gap_before - gap, 1e-4);
+    return at - step * (1.0 - t);
+}
+
 // Albedo, normal and occlusion-roughness-metallic projected along the
 // object's three axes and blended by the normal. Normals use the whiteout
 // blend (after Ben Golus); maps follow the glTF convention, so the sample
@@ -956,25 +1018,61 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     w = w / max(w.x + w.y + w.z, 1e-5);
     let sg = select(vec3<f32>(-1.0), vec3<f32>(1.0), on >= vec3<f32>(0.0));
     let p = in.obj_p * mat.triplanar.x;
-    let uvx = vec2<f32>(p.z * sg.x, -p.y);
-    let uvy = vec2<f32>(p.x * sg.y, -p.z);
-    let uvz = vec2<f32>(-p.x * sg.z, -p.y);
+    var uvx = vec2<f32>(p.z * sg.x, -p.y);
+    var uvy = vec2<f32>(p.x * sg.y, -p.z);
+    var uvz = vec2<f32>(-p.x * sg.z, -p.y);
+
+    // Relief on the projection that shows most, where it shows almost alone
+    // (on a box's faces, not round its edges) and its texture is still near
+    // enough to have more pixels than the screen.
+    let main_x = w.x >= w.y && w.x >= w.z;
+    let main_y = !main_x && w.y >= w.z;
+    let uv_main = select(select(uvz, uvy, main_y), uvx, main_x);
+    let size = vec2<f32>(textureDimensions(normal_tex, 0));
+    let texels = max(length(dpdx(uv_main) * size), length(dpdy(uv_main) * size));
+    let w_main = max(w.x, max(w.y, w.z));
+    let relief = mat.triplanar.w * mat.triplanar.x * mat.has_normal
+        * smoothstep(0.8, 0.97, w_main) * (1.0 - smoothstep(1.0, 4.0, texels));
+    let v = normalize(u.eye - in.world_p);
+    let vo = vec3<f32>(dot(v, ax), dot(v, ay), dot(v, az));
+    let view_t = select(select(
+        vec3<f32>(-vo.x * sg.z, -vo.y, vo.z * sg.z),
+        vec3<f32>(vo.x * sg.y, -vo.z, vo.y * sg.y), main_y),
+        vec3<f32>(vo.z * sg.x, -vo.y, vo.x * sg.x), main_x);
+    let shift = relief_uv(uv_main, view_t, relief) - uv_main;
+    uvx += select(vec2<f32>(0.0), shift, main_x);
+    uvy += select(vec2<f32>(0.0), shift, main_y);
+    uvz += select(vec2<f32>(0.0), shift, !main_x && !main_y);
+    // The reads stay inline here: moved into a helper that returned them as
+    // one struct, the roughness map came back as the colour map under Mesa's
+    // lavapipe (the driver the verify runs use).
     var out: TriSurface;
-    out.albedo = textureSample(albedo_tex, albedo_sampler, uvx) * w.x
+    let breakup = tri_breakup(p);
+    let albedo = textureSample(albedo_tex, albedo_sampler, uvx) * w.x
         + textureSample(albedo_tex, albedo_sampler, uvy) * w.y
         + textureSample(albedo_tex, albedo_sampler, uvz) * w.z;
-    out.orm = material_orm(uvx) * w.x + material_orm(uvy) * w.y + material_orm(uvz) * w.z;
+    let orm = material_orm(uvx) * w.x + material_orm(uvy) * w.y + material_orm(uvz) * w.z;
+    out.orm = vec3<f32>(orm.x, orm.y * breakup.y, orm.z);
+    var tone = breakup.x;
+    var tx = tri_normal(uvx);
+    var ty = tri_normal(uvy);
+    var tz = tri_normal(uvz);
+
+    // Close detail: the grain tilts the normal and shades the colour a
+    // little. Measured in the mesh's own metres, so it moves with the mesh.
+    let q = in.obj_p * TRI_GRAIN_PER_METRE;
+    let foot = max(length(dpdx(q)), length(dpdy(q)));
+    var grain = vec3<f32>(0.0);
+    if mat.triplanar.y > 0.0 {
+        // fbm3v_lod averages about 1 at this gain.
+        grain = (fbm3v_lod(q, 0.55, foot) - vec3<f32>(1.0)) * 0.5 * mat.triplanar.y;
+    }
+    tone *= 1.0 + grain.x * 0.22;
+    out.albedo = vec4<f32>(albedo.rgb * tone, albedo.a);
     if mat.has_normal < 0.5 {
-        out.n = geo_n;
+        out.n = normalize(geo_n + (grain - geo_n * dot(grain, geo_n)) * 0.9);
         return out;
     }
-    let k = vec2<f32>(mat.normal_scale);
-    var tx = textureSample(normal_tex, albedo_sampler, uvx).xyz * 2.0 - 1.0;
-    var ty = textureSample(normal_tex, albedo_sampler, uvy).xyz * 2.0 - 1.0;
-    var tz = textureSample(normal_tex, albedo_sampler, uvz).xyz * 2.0 - 1.0;
-    tx = vec3<f32>(tx.xy * k, tx.z);
-    ty = vec3<f32>(ty.xy * k, ty.z);
-    tz = vec3<f32>(tz.xy * k, tz.z);
     tx.x *= sg.x;
     ty.x *= sg.y;
     tz.x *= -sg.z;
@@ -982,7 +1080,10 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     ty = vec3<f32>(ty.xy + on.xz, abs(ty.z) * on.y);
     tz = vec3<f32>(tz.xy + on.xy, abs(tz.z) * on.z);
     let n_obj = normalize(tx.zyx * w.x + ty.xzy * w.y + tz.xyz * w.z);
-    out.n = normalize(ax * n_obj.x + ay * n_obj.y + az * n_obj.z);
+    let n_world = normalize(ax * n_obj.x + ay * n_obj.y + az * n_obj.z);
+    // The grain's tilt, kept in the surface's plane.
+    let tilt = grain - n_world * dot(grain, n_world);
+    out.n = normalize(n_world + tilt * 0.9);
     return out;
 }
 

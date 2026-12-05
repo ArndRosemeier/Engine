@@ -82,6 +82,7 @@ impl TextureLayer {
             normal_scale: self.normal_scale,
             roughness: 1.0,
             triplanar: self.tile_metres,
+            relief: TEXGEN_RELIEF_METRES,
             ..MaterialMaps::default()
         }
     }
@@ -349,6 +350,10 @@ impl Layer {
         v
     }
 }
+
+/// How deep a layer's relief cuts in ([`MaterialMaps::relief`]): enough for
+/// mortar joints and the gaps between flagstones to sink in.
+pub const TEXGEN_RELIEF_METRES: f32 = 0.025;
 
 /// The layer at [`TEX_SIZE`], generated on first use and shared after.
 /// Threads asking for a layer that is still being made wait for it instead

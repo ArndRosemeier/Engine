@@ -909,6 +909,7 @@ cargo run --release -p <name>
 | `vfx_showcase` | Particles, ribbons and spell effects |
 | `batch_churn` | Instance batches that change, vanish and come back (a city size switch) |
 | `fluids` | 3D water that pours, fills a basin, floats crates and follows a sideways pull |
+| `materials_up_close` | Stone walls and floors from up close and far away: detail near the camera, no visible tiling |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1060,6 +1061,18 @@ There are two material systems:
 
 For directional materials, `with_orientation([x, y, z])` gives the local axis
 (wood grain is the usual case).
+
+**Up close and far away.** Triplanar maps (texgen layers, or `MaterialMaps`
+with `triplanar` set) hold up at both ends without extra textures or
+triangles. `relief` (metres; texgen layers use 2.5 cm) sinks the normal
+map's low parts in: seen at an angle, mortar joints and the gaps between
+flagstones hide behind the stones in front (parallax occlusion, near the
+camera only, up to 16 extra texture reads a pixel there). `close_detail`
+adds a fine grain of bumps where a texture pixel is bigger than a screen
+pixel, so stone stays stone at arm's length. `breakup` lays large patches
+of lighter and darker tone over the tiles, so a big floor does not show the
+same stones in a grid. `examples/materials_up_close` shows all three from
+across a court and from half a metre.
 
 ## Safety
 

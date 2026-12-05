@@ -373,6 +373,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |
 | Water that pours, fills basins and follows a gravity field (3D) | `examples/fluids` |
+| Stone and other surfaces that hold up from close by | `examples/materials_up_close` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
