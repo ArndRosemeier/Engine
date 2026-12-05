@@ -44,6 +44,11 @@ pub struct SkyUniforms {
     pub moons: [[f32; 4]; 3 * crate::sky::MAX_MOONS],
     /// Moon count, then unused.
     pub moon_info: [f32; 4],
+    /// Per moon, in the order of `moons`: (disc size, 1 = the usual moon;
+    /// light it gives when full, brightness times size squared; lit
+    /// fraction of its disc, 0 new .. 1 full; unused). The night sky's glow
+    /// and the moonlight on clouds read their light from here.
+    pub moon_glow: [[f32; 4]; crate::sky::MAX_MOONS],
 }
 
 impl SkyUniforms {
@@ -89,6 +94,7 @@ impl SkyUniforms {
             cloud: [0.0; 4],
             moons: [[0.0; 4]; 3 * crate::sky::MAX_MOONS],
             moon_info: [0.0; 4],
+            moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
         }
     }
 
@@ -122,6 +128,7 @@ impl SkyUniforms {
                 v.light / (v.radius / crate::sky::MOON_RADIUS).powi(2),
             ];
             self.moons[i * 3 + 2] = [v.color.x, v.color.y, v.color.z, *seed];
+            self.moon_glow[i] = [v.radius / crate::sky::MOON_RADIUS, v.light, v.moon.lit, 0.0];
         }
         self.moon_info = [
             seeded.len().min(crate::sky::MAX_MOONS) as f32,
@@ -198,6 +205,7 @@ struct SkyUniforms {
     cloud: vec4<f32>,
     moons: array<vec4<f32>, 12>,
     moon_info: vec4<f32>,
+    moon_glow: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyUniforms;
@@ -331,9 +339,9 @@ fn night_sky(direction: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     var halo = vec3<f32>(0.0);
     for (var i = 0; i < i32(s.moon_info.x); i++) {
         let m = s.moons[i * 3];
-        let size = m.w / 0.024;
+        let size = s.moon_glow[i].x;
         // Light it gives: brightness times disc area.
-        let light = s.moons[i * 3 + 1].w * size * size;
+        let light = s.moon_glow[i].y;
         let up = smoothstep(-0.05, 0.25, m.y) * min(light, 1.5);
         moon_up += up;
         // A bigger moon has a somewhat wider halo.
@@ -343,6 +351,24 @@ fn night_sky(direction: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     }
     moon_up = min(moon_up, 1.4);
     return (base * (moon_up * 1.2 + 0.6) + halo) * dark * smoothstep(-0.15, 0.0, direction.y);
+}
+
+// Moonlight on the cloud layer: each moon lights the clouds by its light
+// and phase, and rims the thin edges near its disc in silver (the sun's
+// silver lining, by night).
+fn moonlit_cloud(direction: vec3<f32>, shade: f32, edge: f32) -> vec3<f32> {
+    var c = vec3<f32>(0.0);
+    for (var i = 0; i < i32(s.moon_info.x); i++) {
+        let m = s.moons[i * 3];
+        let g = s.moon_glow[i];
+        // Capped like the night sky's glow: a huge moon does not make day.
+        let light = min(g.y * g.z, 1.5) * smoothstep(-0.05, 0.2, m.y);
+        let cos_m = dot(direction, m.xyz);
+        let silver = clamp(0.51 / pow(max(1.49 - cos_m * 1.4, 1e-3), 1.5), 0.0, 3.0);
+        let tint = s.moons[i * 3 + 2].rgb * vec3<f32>(0.82, 0.88, 1.0);
+        c += tint * light * (0.02 * shade + 0.08 * silver * (shade * 0.3 + edge));
+    }
+    return c;
 }
 
 // Every moon over `color`: spheres lit from the sun's side (their phases),
@@ -511,6 +537,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         cloud_color *= max(day_factor, 0.03);
         cloud_color += twi * 0.6 + twilight(normalize(vec3<f32>(direction.x, 0.0, direction.z) + vec3<f32>(1e-5, 0.0, 0.0)), sun) * 0.5;
         cloud_color += night * 0.8;
+        cloud_color += moonlit_cloud(direction, shade, edge) * (1.0 - day_factor);
         cloud_color *= 1.0 - s.cloud.y * 0.72;
         let alpha = (1.0 - exp(-depth * s.cloud.x * 12.0)) * horizon_fade;
         color -= l0 * 0.04 * alpha;
@@ -618,6 +645,7 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         cloud: [0.0; 4],
         moons: [[0.0; 4]; 3 * crate::sky::MAX_MOONS],
         moon_info: [0.0; 4],
+        moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
     };
 
     let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -720,5 +748,37 @@ mod tests {
         assert!(SHADER.contains("let az = clamp(0.5 + 0.5 * dot("));
         assert!(SHADER.contains("), 0.0, 1.0);"));
         assert!(SHADER.contains("pow(az, 1.35)"));
+    }
+
+    fn uniforms_for(moon: crate::sky::MoonSpec) -> super::SkyUniforms {
+        let zero = <super::SkyUniforms as bytemuck::Zeroable>::zeroed();
+        let sky = crate::sky::PhysicalSky::at_hour(0.0);
+        zero.with_physical(&sky, &[moon], &crate::camera::Camera::default(), 0.0)
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn moon_glow_carries_size_light_and_phase() {
+        let full = uniforms_for(crate::sky::MoonSpec::new(3.0, 29.5, 0.5).brightness(2.0));
+        let [size, light, lit, _] = full.moon_glow[0];
+        assert!((size - 3.0).abs() < 1e-4, "size {size}");
+        assert!((light - 18.0).abs() < 1e-3, "light {light}");
+        assert!(lit > 0.9, "a full moon is lit, got {lit}");
+        let new = uniforms_for(crate::sky::MoonSpec::new(3.0, 29.5, 0.0).brightness(2.0));
+        assert!(
+            new.moon_glow[0][2] < 0.1,
+            "a new moon is dark, got {}",
+            new.moon_glow[0][2]
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_shader_takes_moon_light_from_the_uniforms() {
+        // Moon size and light come from `moon_glow`, made from crate::sky in
+        // one place; the shader must not re-derive them from its own radius.
+        assert!(!SHADER.contains("0.024"));
+        assert!(SHADER.contains("let light = s.moon_glow[i].y;"));
+        assert!(SHADER.contains("moonlit_cloud(direction, shade, edge)"));
     }
 }

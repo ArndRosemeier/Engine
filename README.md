@@ -458,8 +458,10 @@ MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),
 starting phase, path tilt, brightness and colour. Each is drawn with its own
 phase and surface, bigger ones in front; at night their light adds up, comes
-from where the brightest stand and takes on their colours. An empty list
-keeps the one usual moon. See `examples/moons`.
+from where the brightest stand and takes on their colours. Clouds catch it
+too: by night each moon lights the cloud layer by its brightness and phase,
+and rims the thin edges near its disc in silver. An empty list keeps the one
+usual moon. See `examples/moons`.
 
 **Crowds:** `let crowd = world.add_crowd(model, CrowdProfile::new("idle",
 "walk").walk_speed(1.2))?`, then `add_crowd_agent(crowd, place)?` per person
