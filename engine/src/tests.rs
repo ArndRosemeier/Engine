@@ -4578,3 +4578,49 @@ fn wildflowers_grow_in_fields_of_the_palette() {
         assert!((a - b).abs() < 0.25, "{a} {b}");
     }
 }
+
+#[test]
+#[ignore = "full"]
+fn weather_rain_falls_with_the_weather_and_stops_with_it() {
+    use crate::sky::{PhysicalSky, SkyWeather};
+    let mut world = crate::world::World::new();
+    world.set_physical_sky(Some(PhysicalSky::at_hour(12.0)));
+    world.tick_rain().unwrap();
+    assert_eq!(
+        world.particles_mut().running(),
+        0,
+        "no rain under a clear sky"
+    );
+
+    world.set_physical_sky(Some(
+        PhysicalSky::at_hour(12.0).with_weather(SkyWeather::STORM),
+    ));
+    world.tick_rain().unwrap();
+    world.tick_rain().unwrap();
+    assert_eq!(
+        world.particles_mut().running(),
+        1,
+        "one rain emitter, kept from frame to frame"
+    );
+
+    world.particles_mut().clear();
+    world.tick_rain().unwrap();
+    assert_eq!(
+        world.particles_mut().running(),
+        1,
+        "rain comes back after the game clears particles"
+    );
+
+    world.set_rain_particles(false);
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 0, "turned off, it stops");
+
+    world.set_rain_particles(true);
+    world.set_physical_sky(Some(PhysicalSky::at_hour(12.0)));
+    world.tick_rain().unwrap();
+    assert_eq!(
+        world.particles_mut().running(),
+        0,
+        "it stops when the rain does"
+    );
+}

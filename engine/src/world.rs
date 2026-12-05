@@ -893,6 +893,11 @@ pub struct World {
     /// Time of day and weather driving sun, sky, haze and exposure.
     physical_sky: Option<crate::sky::PhysicalSky>,
     moons: Vec<crate::sky::MoonSpec>,
+    /// The weather's rain falling around the camera, and its strength (see
+    /// `World::tick_rain`).
+    weather_rain: Option<(crate::particles::EmitterId, f32)>,
+    /// Whether the weather's rain draws falling rain (default on).
+    rain_particles: bool,
     wind: f32,
     season: f32,
     /// Glow channels: colour (r < 0: the surface's own) and strength.
@@ -1099,6 +1104,8 @@ impl Default for World {
             sky: None,
             physical_sky: None,
             moons: Vec::new(),
+            weather_rain: None,
+            rain_particles: true,
             wind: 0.5,
             season: 0.0,
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],

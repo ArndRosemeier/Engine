@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// Weather rain lighter than this draws no falling rain.
+const RAIN_MIN: f32 = 0.02;
+/// The falling rain starts again at the new strength when the weather's
+/// rain changes by more than this.
+const RAIN_STEP: f32 = 0.05;
+
 impl World {
     pub fn bloom(&self) -> BloomSettings {
         self.bloom
@@ -113,6 +119,52 @@ impl World {
 
     pub fn moons(&self) -> &[crate::sky::MoonSpec] {
         &self.moons
+    }
+
+    /// Whether the physical sky's rain ([`crate::sky::SkyWeather::rain`])
+    /// also draws rain falling around the camera (on by default). Off keeps
+    /// only what rain does to the sky and the fog.
+    pub fn set_rain_particles(&mut self, on: bool) {
+        self.rain_particles = on;
+    }
+
+    pub fn rain_particles(&self) -> bool {
+        self.rain_particles
+    }
+
+    /// Run once a frame by the engine: keeps the weather's rain falling
+    /// around the camera. It starts when the weather turns to rain, follows
+    /// the camera, starts again when the rain gets heavier or lighter, and
+    /// stops when the rain does. A game that cleared all particles gets it
+    /// back on the next frame.
+    pub(crate) fn tick_rain(&mut self) -> EngineResult<()> {
+        let want = match self.physical_sky {
+            Some(sky) if self.rain_particles && sky.weather.rain.is_finite() => {
+                sky.weather.rain.clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        };
+        // Above and a little ahead of the eye, so the streaks fill the view.
+        let eye = self.camera.eye();
+        let ahead = (self.camera.target() - eye) * glam::Vec3::new(1.0, 0.0, 1.0);
+        let at = eye + ahead.normalize_or_zero() * 6.0 + glam::Vec3::Y * 7.0;
+        if let Some((id, strength)) = self.weather_rain {
+            let alive = self.particles.is_running(id);
+            if alive && want >= RAIN_MIN && (want - strength).abs() <= RAIN_STEP {
+                return self.particles.set_emitter_position(id, at);
+            }
+            if alive {
+                self.particles.stop(id)?;
+            }
+            self.weather_rain = None;
+        }
+        if want >= RAIN_MIN {
+            let id = self
+                .particles
+                .start(crate::particles::ParticleEmitter::rain(at, want))?;
+            self.weather_rain = Some((id, want));
+        }
+        Ok(())
     }
 
     /// Wind for swaying vegetation (see [`crate::vegetation`]): 0 calm,

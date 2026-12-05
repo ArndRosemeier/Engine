@@ -264,7 +264,7 @@ impl ParticleGpu {
         };
         let common = COMMON_WGSL.replace("CAPACITY", &MAX_PARTICLES.to_string());
         let compute_src = format!("{common}{COMPUTE_WGSL}").replace("DEPTH_TYPE", depth_type);
-        let render_src = format!("{common}{RENDER_WGSL}").replace("DEPTH_TYPE", depth_type);
+        let render_src = render_wgsl(depth_type);
         let compute_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particle-compute"),
             source: wgpu::ShaderSource::Wgsl(compute_src.into()),
@@ -1054,16 +1054,24 @@ fn scene_point(px:vec2<i32>)->vec4<f32>{
 }
 "#;
 
+/// The particle draw shader: the scene uniforms, shadows and lamps it shares
+/// with every lit surface (one copy each, from their own modules), then its
+/// own sprites and chunks.
+fn render_wgsl(depth_type: &str) -> String {
+    let common = COMMON_WGSL.replace("CAPACITY", &MAX_PARTICLES.to_string());
+    format!(
+        "{common}{}{}{}{}{}{RENDER_WGSL}",
+        super::pipeline::LIGHTING_WGSL,
+        super::pipeline::SCENE_UNIFORMS_WGSL,
+        super::shadow::SHADOW_UNIFORMS_WGSL,
+        super::shadow::SCENE_SHADOW_WGSL,
+        super::lights::LAMP_EVAL_WGSL,
+    )
+    .replace("DEPTH_TYPE", depth_type)
+}
+
 const RENDER_WGSL: &str = r#"
-struct Uniforms {
-  view_proj:mat4x4<f32>, light_dir:vec3<f32>, ambient:f32, light_color:vec3<f32>, wind:f32,
-  eye:vec3<f32>, time:f32, haze_color:vec3<f32>, haze_density:f32, haze_height_m:f32, haze_base_y:f32,
-  torch_radius_m:f32, torch_curve:f32, torch_color:vec4<f32>, camera_right:vec3<f32>, ao_strength:f32,
-  camera_up:vec3<f32>, gi_strength:f32, sky_up:vec3<f32>, env_strength:f32, sky_horizon:vec3<f32>,
-  dither_frame:f32, sky_down:vec3<f32>, season:f32,
-};
 struct DrawView { inv_vp:mat4x4<f32>, eye:vec3<f32>, pad:f32 };
-@group(0) @binding(0) var<uniform> u:Uniforms;
 @group(1) @binding(0) var<storage,read> particles:array<Particle>;
 @group(1) @binding(1) var<storage,read> lists:array<u32>;
 @group(1) @binding(2) var<uniform> view:DrawView;
@@ -1190,7 +1198,7 @@ fn shade(i:SpriteOut)->vec4<f32>{
     let uv=i.uv*0.8;
     let n=normalize(u.camera_right*uv.x+u.camera_up*uv.y-fwd*sqrt(max(0.0,1.0-dot(uv,uv))));
     let wrap=clamp(dot(n,normalize(u.light_dir))*0.5+0.5,0.0,1.0);
-    let light=sky_light(n)+wrap*wrap*(1.0-u.ambient)*u.light_color;
+    let light=sky_light(n)+wrap*wrap*(1.0-u.ambient)*u.light_color+lamp_scatter(i.center,i.radius*i.radius);
     rgb=mix(rgb,rgb*light,i.lighting);
   }
   let alpha=i.color.a*mv.x*soft*near;
@@ -1255,7 +1263,8 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
   let d=textureLoad(depth_tex,vec2<i32>(i.clip.xy),0);
   if(d>i.clip.z){discard;}
   let ndl=max(dot(i.normal,normalize(u.light_dir)),0.0);
-  let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color;
+  let lamps=lamp_light(vec3(1.0),i.normal,normalize(u.eye-i.world),i.world,1.0,0.0);
+  let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color+lamps;
   let rgb=i.color*light;
   return vec4(mix(rgb,u.haze_color,haze(rgb,i.world)),1.0);
 }
@@ -1264,6 +1273,33 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn the_particle_draw_shader_validates_with_lamps() {
+        for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
+            let src = render_wgsl(depth);
+            crate::render::assert_valid_wgsl(&src);
+            assert!(
+                src.contains("fn lamp_light("),
+                "lamps reach the particle shader"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn particles_share_the_one_scene_uniform_struct() {
+        // The scene uniforms are declared once (SCENE_UNIFORMS_WGSL); a
+        // second copy here would drift silently from the real layout.
+        assert!(!RENDER_WGSL.contains("struct Uniforms"));
+        assert_eq!(
+            render_wgsl("texture_depth_2d")
+                .matches("struct Uniforms")
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn continuous_scheduler_preserves_fractional_emission() {

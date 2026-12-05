@@ -318,6 +318,27 @@ fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: v
     return s / 9.0;
 }
 
+// How one lamp reaches `p`: (direction to the lamp, strength). Inverse
+// square, softened near the bulb, windowed to zero at range, narrowed by a
+// spot's cone. `soft` (m²) softens it further for things with a size: a puff
+// of smoke beside a flame is a volume, not a point touching the bulb.
+fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
+    let to = lamp.pos_range.xyz - p;
+    let d2 = dot(to, to);
+    let r = lamp.pos_range.w;
+    if d2 >= r * r {
+        return vec4<f32>(0.0);
+    }
+    let l = to / max(sqrt(d2), 1e-4);
+    let x = d2 / (r * r);
+    let window = (1.0 - x * x) * (1.0 - x * x);
+    var a = window / (d2 + 0.25 + soft);
+    if lamp.extra.y > 0.5 {
+        a *= smoothstep(lamp.dir_cos.w, lamp.extra.x, dot(-l, lamp.dir_cos.xyz));
+    }
+    return vec4<f32>(l, a);
+}
+
 // Light from every lamp reaching `p`, shaded like the sun (GGX specular).
 fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32) -> vec3<f32> {
@@ -339,31 +360,15 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i++) {
         let lamp = lamps[lamp_cells[offset + i]];
-        let to = lamp.pos_range.xyz - p;
-        let d2 = dot(to, to);
-        let r = lamp.pos_range.w;
-        if d2 >= r * r {
-            continue;
-        }
-        let d = sqrt(d2);
-        let l = to / max(d, 1e-4);
+        let falloff = lamp_falloff(lamp, p, 0.0);
+        let l = falloff.xyz;
+        var a = falloff.w;
         let nl = dot(n, l);
-        if nl <= 0.0 {
-            continue;
-        }
-        // Inverse square, softened near the bulb, windowed to zero at range.
-        let x = d2 / (r * r);
-        let window = (1.0 - x * x) * (1.0 - x * x);
-        var a = window / (d2 + 0.25);
-        let spot = lamp.extra.y > 0.5;
-        if spot {
-            a *= smoothstep(lamp.dir_cos.w, lamp.extra.x, dot(-l, lamp.dir_cos.xyz));
-        }
-        if a <= 1e-4 {
+        if nl <= 0.0 || a <= 1e-4 {
             continue;
         }
         if lamp.color.w >= 0.0 {
-            a *= lamp_visibility(i32(lamp.color.w), spot, lamp.pos_range.xyz, p, n);
+            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, n);
             if a <= 1e-4 {
                 continue;
             }
@@ -385,6 +390,37 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         sum += (diffuse_color * nl + spec) * lamp.color.rgb * a;
     }
     return sum;
+}
+
+// Lamplight scattered by a small volume at `p` (smoke, dust, rain): no
+// surface, so no facing and no highlight; light from every side counts.
+// `soft` is the volume's size squared (see lamp_falloff).
+fn lamp_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
+    if shadow.lamp_origin0.w < 0.5 {
+        return vec3<f32>(0.0);
+    }
+    let cell = lamp_cell(p);
+    if cell == 0xffffffffu {
+        return vec3<f32>(0.0);
+    }
+    let head = lamp_cells[cell];
+    let count = head & 255u;
+    let offset = head >> 8u;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i++) {
+        let lamp = lamps[lamp_cells[offset + i]];
+        let falloff = lamp_falloff(lamp, p, soft);
+        var a = falloff.w;
+        if a <= 1e-4 {
+            continue;
+        }
+        if lamp.color.w >= 0.0 {
+            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, falloff.xyz);
+        }
+        sum += lamp.color.rgb * a;
+    }
+    // A sphere lit from one side, seen from anywhere: a quarter on average.
+    return sum * 0.25;
 }
 "#;
 

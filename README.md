@@ -453,6 +453,11 @@ dented and frost glossy. `.lifetime(s)` and `.fade(in, out)` make it fade;
 the pool holds `set_decal_budget(n)` decals (256 by default, up to 512) and
 the oldest make room. See `examples/decals`.
 
+**Rain:** a physical sky's weather with rain (`SkyWeather::STORM`, or
+`rain` above 0) also makes rain fall around the camera, heavier the stronger
+the rain; it follows the camera and stops when the weather clears.
+`world.set_rain_particles(false)` keeps only what rain does to the sky.
+
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),
 MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),
@@ -592,11 +597,12 @@ shows it.
 
 **Particles:** up to 262 144 particles, emitted, moved and drawn on the GPU.
 Ready-made emitters: `ParticleEmitter::flames`, `smoke`, `embers`, `sparks`,
-`dust`, `debris` (solid chunks that tumble, bounce and settle) and `fireball`;
-change any of them with the `with_..()` setters.
+`dust`, `debris` (solid chunks that tumble, bounce and settle), `fireball`
+and `rain`; change any of them with the `with_..()` setters.
 `world.particles_mut().start(emitter)?` runs one until `stop(id)`, and
 `burst(emitter)?` fires a one-off burst that needs no handle (impacts,
-explosions). Smoke and dust are lit by sun and sky and fade softly into the
+explosions). Smoke, dust and rain are lit by sun, sky and lamps (smoke
+glows over a torch, rain glints as it falls past one) and fade softly into the
 ground. Alpha-blended sprites (`ParticleBlend::Alpha`) are sorted far to near
 every frame, so big overlapping puffs (a cloud, thick smoke) blend the same
 way from frame to frame instead of flickering; `with_collision(..)` makes particles bounce off whatever is on screen.
