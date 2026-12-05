@@ -17,6 +17,7 @@ Then build and check it with `python tools/verify.py <name>`.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -95,8 +96,11 @@ def main() -> int:
     if not args.no_ci:
         ci = ROOT / ".github" / "workflows" / "ci.yml"
         text = ci.read_text(encoding="utf-8")
+        # Quoted: a description with ": " in it is not valid YAML bare, and a
+        # broken workflow file runs no CI at all.
+        label = json.dumps(f"{name} ({args.about[:60]})")
         step = (
-            f"      - name: {name} ({args.about[:60]})\n"
+            f"      - name: {label}\n"
             f"        run: python3 tools/verify.py {name} --frames {args.frames} --width 640 --height 360\n\n"
         )
         mark = "      - name: Keep the reports and screenshots"
