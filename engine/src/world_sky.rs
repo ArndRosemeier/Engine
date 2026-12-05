@@ -350,7 +350,9 @@ impl World {
         let Some(sky) = self.physical_sky else {
             return;
         };
-        let l = sky.lighting_with(&sky.moon_views(&self.moons));
+        // Moonlight through the clouds as the sky draws them from here.
+        let moons = sky.moon_views_seen_from(&self.moons, self.camera.eye(), self.time());
+        let l = sky.lighting_with(&moons);
         // AssetGenerator's sun is 3.2 at a clear low sun, ~4.5 at noon, under
         // an exposure of 0.55; the engine's daylight is 1.0 under exposure 1.
         self.light.direction = l.light_dir;
