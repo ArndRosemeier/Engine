@@ -90,6 +90,38 @@ impl World {
         self.lamps.iter().map(|(id, (l, s))| (*id, l, *s))
     }
 
+    /// How strongly lamps light the air around them (default 1): the glow
+    /// round a torch in fog, haze or rain. The air's own murk sets how much
+    /// there is (`Haze`, or a physical sky's fog and rain); this scales it
+    /// for the look, 0 turns it off. The four most important lamps of a
+    /// frame light the air, their shadows included.
+    pub fn set_air_glow(&mut self, strength: f32) -> EngineResult<()> {
+        if !strength.is_finite() || !(0.0..=10.0).contains(&strength) {
+            return Err(EngineError::InvalidValue(format!(
+                "air glow {strength} must be within 0..=10"
+            )));
+        }
+        self.air_glow = strength;
+        Ok(())
+    }
+
+    pub fn air_glow(&self) -> f32 {
+        self.air_glow
+    }
+
+    /// How much the air scatters lamplight toward the eye now (1/m): a
+    /// quarter of the haze's density, plus what falling rain adds, times
+    /// [`Self::air_glow`].
+    pub fn air_scatter(&self) -> f32 {
+        let haze = self.screen_haze().map_or(0.0, |h| h.density());
+        (haze * AIR_HAZE_SCATTER + self.rain_now() * AIR_RAIN_SCATTER) * self.air_glow
+    }
+
+    /// Whether any lamp lights the air this frame.
+    pub(crate) fn lamps_light_the_air(&self) -> bool {
+        !self.lamps.is_empty() && self.air_scatter() > 0.0
+    }
+
     /// How many shadow-casting lamps get their shadows drawn per frame (the
     /// brightest near the camera win; the rest light without shadows).
     /// Default 4; each costs about as much as drawing the scene around it six
@@ -102,3 +134,8 @@ impl World {
         self.lamp_shadow_budget
     }
 }
+
+/// Share of the haze's density that scatters lamplight toward the eye.
+const AIR_HAZE_SCATTER: f32 = 0.25;
+/// Scattering heavy rain adds round a lamp (1/m).
+const AIR_RAIN_SCATTER: f32 = 0.008;

@@ -9,7 +9,9 @@
 //! - N and M: an hour earlier or later.
 //!
 //! `ENGINE_SKY_HOUR=21.5` sets the time (dusk is around 19.5),
-//! `ENGINE_LAMPS_VIEW=street|fire|above` picks a starting view.
+//! `ENGINE_LAMPS_VIEW=street|fire|above` picks a starting view,
+//! `ENGINE_LAMPS_WEATHER=fog|rain` brings mist or rain: the lamps light the
+//! air around them, shadows included.
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -111,6 +113,19 @@ fn main() -> EngineResult<()> {
     let mut own_lantern: Option<LampId> = None;
     let mut shadows_on = true;
     let mut time = 0.0_f32;
+    let weather = match setting("ENGINE_LAMPS_WEATHER").as_deref() {
+        Some("fog") => SkyWeather {
+            cover: 0.6,
+            density: 0.5,
+            dark: 0.2,
+            sun: 0.3,
+            fog: 0.8,
+            rain: 0.0,
+        },
+        Some("rain") => SkyWeather::STORM,
+        _ => SkyWeather::default(),
+    };
+    let sky_at = move |hour: f32| PhysicalSky::at_hour(hour).with_weather(weather);
 
     Engine::run("lamps", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -119,7 +134,7 @@ fn main() -> EngineResult<()> {
         if frame.first {
             world.set_quality(Quality::High);
             world.set_view_distance(1200.0)?;
-            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
+            world.set_physical_sky(Some(sky_at(hour)));
             world.set_proc_terrain(
                 ProcTerrain::gpu_clipmap(rules.clone(), ClipmapConfig::default())
                     .with_focus(camera.position)
@@ -323,7 +338,7 @@ fn main() -> EngineResult<()> {
         let later = input.pressed(Key::M);
         if earlier || later {
             hour = (hour + if later { 1.0 } else { -1.0 }).rem_euclid(24.0);
-            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
+            world.set_physical_sky(Some(sky_at(hour)));
             eprintln!("lamps: {hour:.1} h");
         }
         Ok(())

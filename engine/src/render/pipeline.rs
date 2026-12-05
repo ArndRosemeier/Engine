@@ -46,7 +46,7 @@ pub struct Uniforms {
     /// 0 summer green, 0.5 early autumn, 1 full autumn colours.
     pub season: f32,
     /// Rain on surfaces: x wetness, y puddles, z rain falling now (rings on
-    /// puddles), all 0..1; w unused.
+    /// puddles), all 0..1; w how much the air scatters lamplight (1/m).
     pub weather: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
@@ -248,8 +248,79 @@ fn haze(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     }
     let optical = air * u.haze_density;
     let f = 1.0 - exp(-optical * optical);
-    return mix(color, u.haze_color, clamp(f, 0.0, 1.0));
+    return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p);
 }
+
+// Lamplight scattered toward the eye by the air between it and `world_p`
+// (haze, fog, rain), from the frame's most important lamps: the glow round a
+// torch in the rain. Each lamp's light along the ray, falling off with the
+// inverse square, integrates to an angle (Sun et al. 2005, without the
+// extinction): radiance = sigma / (4 pi) * I * (atan(b / h) - atan(a / h)) / h,
+// h the ray's closest distance to the lamp, a and b the ray's ends from
+// there, clipped to the lamp's reach. A spotlight's cone
+// is taken at the closest point; its shadow at points along the ray, so a
+// lamp behind a wall lights no air in front of it and a figure in front of
+// a torch casts a shaft of shadow into the glow.
+fn air_light(world_p: vec3<f32>) -> vec3<f32> {
+    let sigma = u.weather.w;
+    if sigma <= 0.0 || shadow.air_lamps == 0u {
+        return vec3<f32>(0.0);
+    }
+    let ray = world_p - u.eye;
+    let len = length(ray);
+    if len < 1e-3 {
+        return vec3<f32>(0.0);
+    }
+    let dir = ray / len;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < shadow.air_lamps; i++) {
+        let lamp = lamps[i];
+        let reach = lamp.pos_range.w;
+        let to = lamp.pos_range.xyz - u.eye;
+        let t0 = dot(to, dir);
+        let h2 = max(dot(to, to) - t0 * t0, AIR_BULB_M * AIR_BULB_M);
+        if h2 >= reach * reach {
+            continue;
+        }
+        let h = sqrt(h2);
+        let half = sqrt(reach * reach - h2);
+        let ta = max(0.0, t0 - half);
+        let tb = min(len, t0 + half);
+        if tb <= ta {
+            continue;
+        }
+        let near = u.eye + dir * clamp(t0, ta, tb);
+        // The cone and the windowed reach, at the closest point (the
+        // inverse square itself is in the integral).
+        let falloff = lamp_falloff(lamp, near, 0.0);
+        let d2 = max(dot(lamp.pos_range.xyz - near, lamp.pos_range.xyz - near), 1e-4);
+        var shape = falloff.w * (d2 + 0.25);
+        if shape <= 1e-4 {
+            continue;
+        }
+        let qa = atan((ta - t0) / h);
+        let qb = atan((tb - t0) / h);
+        if lamp.color.w >= 0.0 {
+            // Shadowed lamps: the integral is even in the angle seen from
+            // the lamp, so points spread evenly in that angle weigh the same.
+            var lit = 0.0;
+            for (var k = 0; k < AIR_SHADOW_STEPS; k++) {
+                let q = mix(qa, qb, (f32(k) + 0.5) / f32(AIR_SHADOW_STEPS));
+                let at = u.eye + dir * (t0 + h * tan(q));
+                lit += lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, at);
+            }
+            shape *= lit / f32(AIR_SHADOW_STEPS);
+        }
+        let angle = qb - qa;
+        sum += lamp.color.rgb * (shape * angle / h);
+    }
+    return sum * (sigma / (4.0 * PI));
+}
+
+// The glowing part of a lamp, which caps the glow right next to it (m).
+const AIR_BULB_M: f32 = 0.12;
+// Points along a view ray where a shadowed lamp's shadow is read.
+const AIR_SHADOW_STEPS: i32 = 6;
 "#;
 
 /// Physically based sun and sky lighting, independent of any uniform layout.
@@ -1748,6 +1819,11 @@ pub struct Pipelines {
     /// Depth-only pass over fully opaque texels (foliage cutouts stay out:
     /// their soft alpha-to-coverage edges must not hide what is behind them).
     pub depth_prepass: wgpu::RenderPipeline,
+    /// Lamplight in the air over the sky (drawn just after the sky, so
+    /// surfaces drawn later cover it; they add their own air light), and
+    /// its portal-masked twin.
+    pub air_sky: wgpu::RenderPipeline,
+    pub air_sky_portal: wgpu::RenderPipeline,
     pub scene_uniforms: SceneUniformSlots,
     pub bind_layout: wgpu::BindGroupLayout,
     /// Mesh material group: albedo, sampler, normal, ORM, emissive, factors.
@@ -2053,6 +2129,7 @@ pub fn create_pipelines(
         )
     });
 
+    let (air_sky, air_sky_portal) = air_sky_pipelines(device, format, &bind_layout);
     Pipelines {
         opaque,
         voxel_opaque,
@@ -2063,6 +2140,8 @@ pub fn create_pipelines(
         opaque_portal,
         transparent_portal,
         depth_prepass,
+        air_sky,
+        air_sky_portal,
         scene_uniforms,
         bind_layout,
         albedo_layout,
@@ -2071,6 +2150,142 @@ pub fn create_pipelines(
         neutral_maps,
         white_albedo,
     }
+}
+
+/// The air-light pass over the sky: a full-screen triangle at the far plane
+/// whose rays run out to [`AIR_SKY_M`] (past any lamp's reach).
+const AIR_SKY_WGSL: &str = r#"
+const AIR_SKY_M: f32 = 100000.0;
+
+struct AirOut {
+    @builtin(position) clip: vec4<f32>,
+    // Along the view ray; affine across the screen, so linear interpolation
+    // is exact.
+    @location(0) @interpolate(linear) dir: vec3<f32>,
+};
+
+fn inverse4(m: mat4x4<f32>) -> mat4x4<f32> {
+    let a00 = m[0][0]; let a01 = m[0][1]; let a02 = m[0][2]; let a03 = m[0][3];
+    let a10 = m[1][0]; let a11 = m[1][1]; let a12 = m[1][2]; let a13 = m[1][3];
+    let a20 = m[2][0]; let a21 = m[2][1]; let a22 = m[2][2]; let a23 = m[2][3];
+    let a30 = m[3][0]; let a31 = m[3][1]; let a32 = m[3][2]; let a33 = m[3][3];
+    let b00 = a00 * a11 - a01 * a10;
+    let b01 = a00 * a12 - a02 * a10;
+    let b02 = a00 * a13 - a03 * a10;
+    let b03 = a01 * a12 - a02 * a11;
+    let b04 = a01 * a13 - a03 * a11;
+    let b05 = a02 * a13 - a03 * a12;
+    let b06 = a20 * a31 - a21 * a30;
+    let b07 = a20 * a32 - a22 * a30;
+    let b08 = a20 * a33 - a23 * a30;
+    let b09 = a21 * a32 - a22 * a31;
+    let b10 = a21 * a33 - a23 * a31;
+    let b11 = a22 * a33 - a23 * a32;
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    let k = 1.0 / det;
+    return mat4x4<f32>(
+        vec4<f32>(a11 * b11 - a12 * b10 + a13 * b09, a02 * b10 - a01 * b11 - a03 * b09,
+                  a31 * b05 - a32 * b04 + a33 * b03, a22 * b04 - a21 * b05 - a23 * b03) * k,
+        vec4<f32>(a12 * b08 - a10 * b11 - a13 * b07, a00 * b11 - a02 * b08 + a03 * b07,
+                  a32 * b02 - a30 * b05 - a33 * b01, a20 * b05 - a22 * b02 + a23 * b01) * k,
+        vec4<f32>(a10 * b10 - a11 * b08 + a13 * b06, a01 * b08 - a00 * b10 - a03 * b06,
+                  a30 * b04 - a31 * b02 + a33 * b00, a21 * b02 - a20 * b04 - a23 * b00) * k,
+        vec4<f32>(a11 * b07 - a10 * b09 - a12 * b06, a00 * b09 - a01 * b07 + a02 * b06,
+                  a31 * b01 - a30 * b03 - a32 * b00, a20 * b03 - a21 * b01 + a22 * b00) * k,
+    );
+}
+
+@vertex
+fn vs_air(@builtin(vertex_index) i: u32) -> AirOut {
+    var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+    var out: AirOut;
+    // Reversed-Z: 0 is the far plane, behind every surface.
+    out.clip = vec4<f32>(p[i], 0.0, 1.0);
+    let inv = inverse4(u.view_proj);
+    // Two points on this pixel's ray (reversed-Z: the smaller depth is the
+    // farther one); both depths stay finite with an infinite far plane.
+    let near = inv * vec4<f32>(p[i], 0.5, 1.0);
+    let far = inv * vec4<f32>(p[i], 0.25, 1.0);
+    out.dir = far.xyz / far.w - near.xyz / near.w;
+    return out;
+}
+
+@fragment
+fn fs_air(in: AirOut) -> @location(0) vec4<f32> {
+    let glow = air_light(u.eye + normalize(in.dir) * AIR_SKY_M);
+    return vec4<f32>(min(glow, vec3<f32>(HDR_MAX)), 0.0);
+}
+"#;
+
+pub(crate) fn air_sky_source() -> String {
+    format!("{}{AIR_SKY_WGSL}", scene_shader_prefix())
+}
+
+fn air_sky_pipelines(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    bind_layout: &wgpu::BindGroupLayout,
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("air-sky-shader"),
+        source: wgpu::ShaderSource::Wgsl(air_sky_source().into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("air-sky-layout"),
+        bind_group_layouts: &[bind_layout],
+        push_constant_ranges: &[],
+    });
+    let make = |label: &str, depth_stencil: wgpu::DepthStencilState| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_air"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_air"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    // Added to the sky's colour; its alpha stays.
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("SCENE_AO", 0.0)],
+                    ..Default::default()
+                },
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(depth_stencil),
+            multisample: super::stencil::scene_multisample(false),
+            multiview: None,
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
+        })
+    };
+    (
+        make("air-sky", super::stencil::sky_depth_stencil_unmasked()),
+        make("air-sky-portal", super::stencil::sky_depth_stencil_masked()),
+    )
 }
 
 /// The opaque scene pipelines reading materials through the material table

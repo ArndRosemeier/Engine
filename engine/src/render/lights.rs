@@ -21,6 +21,9 @@ pub const CELL1_M: f32 = 32.0;
 pub const MAX_INDICES: usize = 1 << 18;
 pub const SHADOW_LAYERS: usize = 6 * MAX_SHADOW_LAMPS;
 pub const SHADOW_SIZE: u32 = 512;
+/// The most important lamps of a frame that also light the air around them
+/// (haze, fog, rain): a glow along every view ray that passes them.
+pub const AIR_LAMPS: usize = 4;
 /// Point-lamp cube faces are a little wider than 90 degrees so the shadow
 /// filter never reads past a face's edge.
 const FACE_FOV_DEG: f32 = 96.0;
@@ -311,8 +314,9 @@ fn lamp_cell(p: vec3<f32>) -> u32 {
     return 0xffffffffu;
 }
 
-// How much of a lamp reaches `p`: 1 lit, 0 in shadow.
-fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+// Where `p` falls in a lamp's shadow layers: (u, v, depth, layer), or a
+// negative layer when it lies outside them (then it is lit).
+fn lamp_shadow_coord(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let d = p - lamp_p;
     var layer = first;
     if !spot {
@@ -330,22 +334,39 @@ fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: v
     let bias_p = p + n * (0.015 + dist * 0.012);
     let clip = lamp_views[layer] * vec4<f32>(bias_p, 1.0);
     if clip.w <= 0.0 {
-        return 1.0;
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
     }
     let ndc = clip.xyz / clip.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z > 1.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, -1.0);
+    }
+    return vec4<f32>(uv, ndc.z - 0.00002, f32(layer));
+}
+
+// How much of a lamp reaches `p`: 1 lit, 0 in shadow.
+fn lamp_visibility(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let c = lamp_shadow_coord(first, spot, lamp_p, p, n);
+    if c.w < 0.0 {
         return 1.0;
     }
-    let z = ndc.z - 0.00002;
     var s = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let o = vec2<f32>(f32(x), f32(y)) * LAMP_SHADOW_TEXEL * 1.25;
-            s += textureSampleCompareLevel(lamp_shadow_map, shadow_samp, uv + o, layer, z);
+            s += textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy + o, i32(c.w), c.z);
         }
     }
     return s / 9.0;
+}
+
+// One tap of the same: for points in the air, where many are averaged.
+fn lamp_visibility_tap(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>) -> f32 {
+    let c = lamp_shadow_coord(first, spot, lamp_p, p, vec3<f32>(0.0));
+    if c.w < 0.0 {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy, i32(c.w), c.z);
 }
 
 // How one lamp reaches `p`: (direction to the lamp, strength). Inverse
@@ -369,10 +390,10 @@ fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
     return vec4<f32>(l, a);
 }
 
-// Light from every lamp reaching `p`, shaded like the sun (GGX specular).
 // Radius of a lamp's glowing part, for its highlight (metres).
 const LAMP_BULB_M: f32 = 0.08;
 
+// Light from every lamp reaching `p`, shaded like the sun (GGX specular).
 fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32) -> vec3<f32> {
     if shadow.lamp_origin0.w < 0.5 {
