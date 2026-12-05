@@ -74,6 +74,16 @@ impl World {
         self.ambient_occlusion = ao;
     }
 
+    /// Worn outside edges and grime in inside corners on every mesh (see
+    /// [`Weathering`]). Needs ambient occlusion on.
+    pub fn set_weathering(&mut self, weathering: Weathering) {
+        self.weathering = weathering;
+    }
+
+    pub fn weathering(&self) -> Weathering {
+        self.weathering
+    }
+
     /// Screen-space reflections (on by default; see [`crate::reflections`]).
     pub fn screen_space_reflections(&self) -> Option<crate::reflections::ScreenSpaceReflections> {
         self.ssr

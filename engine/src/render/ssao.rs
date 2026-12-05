@@ -10,12 +10,16 @@
 //!
 //! The result multiplies sky and ambient light only (see `pbr_shade`), never
 //! the sun, which has its own shadows.
+//!
+//! The same pass measures edges for weathering ([`crate::world::Weathering`]):
+//! how far the surface falls away within a few centimetres, so a block's
+//! outside corners read as convex. Blue holds that, lightly blurred.
 
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
 
-/// Occlusion and linear depth, filterable everywhere.
-const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// Occlusion, linear depth and edge convexity, filterable everywhere.
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SAMPLE_COUNT: u32 = 12;
 
 #[repr(C)]
@@ -31,9 +35,13 @@ struct AoParams {
     /// Metres a neighbour must rise above the surface to occlude it, against
     /// depth noise on flat surfaces.
     bias: f32,
+    /// Metres across which an outside corner counts as an edge; 0 measures
+    /// no edges.
+    edge_radius: f32,
+    _pad: [f32; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<AoParams>() == 96);
+const _: () = assert!(std::mem::size_of::<AoParams>() == 112);
 
 /// What the occlusion should look like, from [`crate::world::AmbientOcclusion`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +50,8 @@ pub struct AoFrame {
     pub fov_y_radians: f32,
     pub radius_m: f32,
     pub intensity: f32,
+    /// Edge band width for weathering, 0 when no edges are wanted.
+    pub edge_radius_m: f32,
 }
 
 struct Targets {
@@ -68,23 +78,13 @@ pub struct Ssao {
 impl Ssao {
     pub fn new(device: &wgpu::Device, depth: &wgpu::Texture, width: u32, height: u32) -> Self {
         let multisampled = depth.sample_count() > 1;
-        let depth_type = if multisampled {
-            "texture_depth_multisampled_2d"
-        } else {
-            "texture_depth_2d"
-        };
         let ao_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ssao-shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{COMMON_WGSL}{AO_WGSL}")
-                    .replace("DEPTH_TYPE", depth_type)
-                    .replace("SAMPLE_COUNT", &format!("{SAMPLE_COUNT}"))
-                    .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(ao_source(multisampled).into()),
         });
         let blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ssao-blur-shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{COMMON_WGSL}{BLUR_WGSL}").into()),
+            source: wgpu::ShaderSource::Wgsl(blur_source().into()),
         });
         let uniform_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -226,6 +226,8 @@ impl Ssao {
             radius: frame.radius_m,
             intensity: frame.intensity,
             bias: 0.01,
+            edge_radius: frame.edge_radius_m,
+            _pad: [0.0; 3],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
     }
@@ -262,6 +264,21 @@ impl Ssao {
             pass.draw(0..3, 0..1);
         }
     }
+}
+
+fn ao_source(multisampled: bool) -> String {
+    let depth_type = if multisampled {
+        "texture_depth_multisampled_2d"
+    } else {
+        "texture_depth_2d"
+    };
+    format!("{COMMON_WGSL}{AO_WGSL}")
+        .replace("DEPTH_TYPE", depth_type)
+        .replace("SAMPLE_COUNT", &format!("{SAMPLE_COUNT}"))
+}
+
+fn blur_source() -> String {
+    format!("{COMMON_WGSL}{BLUR_WGSL}")
 }
 
 fn create_targets(
@@ -337,6 +354,7 @@ struct AoParams {
     radius: f32,
     intensity: f32,
     bias: f32,
+    edge_radius: f32,
 };
 
 @group(0) @binding(0) var<uniform> p: AoParams;
@@ -365,8 +383,11 @@ fn view_pos(px: vec2<i32>, d: f32) -> vec3<f32> {
     return v.xyz / v.w;
 }
 
+// Off-screen taps take the border pixel, position and depth both, so they
+// do not invent a surface beyond the screen edge.
 fn view_at(px: vec2<i32>) -> vec3<f32> {
-    return view_pos(px, load_depth(px));
+    let c = clamp(px, vec2<i32>(0), vec2<i32>(p.full_size) - vec2<i32>(1));
+    return view_pos(c, load_depth(c));
 }
 
 @fragment
@@ -392,15 +413,16 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if dot(n, pos) > 0.0 {
         n = -n;
     }
-
-    let radius_px = min(p.radius * p.proj_scale / depth, p.full_size.y * 0.12);
-    if radius_px < 1.5 {
-        return vec4<f32>(1.0, depth, 0.0, 1.0);
-    }
     // Interleaved gradient noise rotates the spiral per pixel; the blur
     // removes the pattern.
     let noise = fract(52.9829189 * fract(dot(frag.xy, vec2<f32>(0.06711056, 0.00583715))));
     let spin = noise * 6.2831853;
+    let edge = edge_convexity(cp, pos, n, depth, spin);
+
+    let radius_px = min(p.radius * p.proj_scale / depth, p.full_size.y * 0.12);
+    if radius_px < 1.5 {
+        return vec4<f32>(1.0, depth, edge, 1.0);
+    }
     let r2 = p.radius * p.radius;
     var sum = 0.0;
     for (var i = 0; i < SAMPLE_COUNT; i++) {
@@ -418,7 +440,37 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         sum += max(rise, 0.0) / (vv + 0.01 * r2) * falloff;
     }
     let ao = clamp(1.0 - p.intensity * p.radius * sum / f32(SAMPLE_COUNT), 0.0, 1.0);
-    return vec4<f32>(ao, depth, 0.0, 1.0);
+    return vec4<f32>(ao, depth, edge, 1.0);
+}
+
+// How sharply the surface falls away within `edge_radius` around `pos`:
+// 0 on flat ground and in inside corners, near 1 on a block's outside
+// corner. Taps that land far off (the background past a silhouette) say
+// nothing, so a lone silhouette does not read as an edge.
+fn edge_convexity(cp: vec2<i32>, pos: vec3<f32>, n: vec3<f32>, depth: f32, spin: f32) -> f32 {
+    let r = p.edge_radius;
+    if r <= 0.0 {
+        return 0.0;
+    }
+    let r_px = r * p.proj_scale / depth;
+    if r_px < 1.0 {
+        return 0.0;
+    }
+    let reach2 = 9.0 * r * r;
+    let bias = 0.15 * r + depth * 0.001;
+    var fall = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let angle = f32(i) * 0.7853982 + spin;
+        let ring = select(1.0, 0.5, (i & 1) == 1);
+        let offset = vec2<f32>(cos(angle), sin(angle)) * (r_px * ring);
+        let v = view_at(cp + vec2<i32>(round(offset))) - pos;
+        let vv = dot(v, v);
+        if vv > reach2 || vv < 1e-10 {
+            continue;
+        }
+        fall += max(-dot(v, n) - bias * ring, 0.0) * inverseSqrt(vv);
+    }
+    return saturate(fall * 0.6) * smoothstep(1.0, 3.0, r_px);
 }
 "#;
 
@@ -432,6 +484,9 @@ fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
     let z = centre.g;
     var sum = centre.r;
     var weight = 1.0;
+    // Edges keep a narrow kernel: they are thin lines, not soft shading.
+    var edge = centre.b;
+    var edge_weight = 1.0;
     for (var i = -4; i <= 4; i++) {
         if i == 0 {
             continue;
@@ -442,8 +497,12 @@ fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
         let w = spatial * similar;
         sum += s.r * w;
         weight += w;
+        if abs(i) == 1 {
+            edge += s.b * similar * 0.5;
+            edge_weight += similar * 0.5;
+        }
     }
-    return vec4<f32>(sum / weight, z, 0.0, 1.0);
+    return vec4<f32>(sum / weight, z, edge / edge_weight, 1.0);
 }
 
 @fragment
@@ -456,3 +515,14 @@ fn fs_blur_v(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     return blur(frag, vec2<i32>(0, 1));
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn the_occlusion_and_edge_shaders_validate() {
+        crate::render::assert_valid_wgsl(&super::ao_source(false));
+        crate::render::assert_valid_wgsl(&super::ao_source(true));
+        crate::render::assert_valid_wgsl(&super::blur_source());
+    }
+}

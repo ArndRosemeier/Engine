@@ -48,13 +48,16 @@ pub struct Uniforms {
     /// Rain on surfaces: x wetness, y puddles, z rain falling now (rings on
     /// puddles), all 0..1; w how much the air scatters lamplight (1/m).
     pub weather: [f32; 4],
+    /// Weathering ([`crate::world::Weathering`]): x edge wear, y cavity dirt,
+    /// both 0..1; zw unused.
+    pub weathering: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 256 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 272 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -84,6 +87,7 @@ impl Uniforms {
             sky_down: [1.0, 1.0, 1.0],
             season: 0.0,
             weather: [0.0; 4],
+            weathering: [0.0; 4],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -121,6 +125,7 @@ struct Uniforms {
     sky_down: vec3<f32>,
     season: f32,
     weather: vec4<f32>,
+    weathering: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -1170,6 +1175,41 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     return out;
 }
 
+// ---- Weathering (World::set_weathering) ----
+
+// Worn outside edges and grime in inside corners. The screen's occlusion
+// and edge measure say where; centimetre noise and the material's own
+// height (1 without a height map) break the bands up into chips and smears.
+fn weather_surface(surf: MaterialOut, world_p: vec3<f32>, height: f32) -> MaterialOut {
+    var o = surf;
+    let s = screen_weathering(u.view_proj * vec4<f32>(world_p, 1.0), u.ao_strength);
+    let rgb = o.color.rgb;
+    if u.weathering.x > 0.0 && s.y > 0.0 {
+        // Long stretches that took more knocks, and chips along them: the
+        // worn band reaches further in where the noise is low, so its inner
+        // border is ragged rather than a ruled line.
+        let knocks = value3(world_p * 4.0);
+        let chips = value3(world_p * 29.0) * 0.65 + value3(world_p * 83.0) * 0.35;
+        let reach = 0.1 + 0.55 * chips + 0.35 * knocks - (height - 0.5) * 0.3;
+        let wear = u.weathering.x * smoothstep(reach, reach + 0.12, s.y);
+        // Under the patina: paler and greyer stone or wood, brighter and
+        // smoother bare metal.
+        let grey = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let fresh = min(mix(rgb, vec3<f32>(grey), 0.35) * 1.4 + vec3<f32>(0.03), vec3<f32>(1.0));
+        let bare = min(rgb * 1.3, vec3<f32>(1.0));
+        o.color = vec4<f32>(mix(rgb, mix(fresh, bare, o.metallic), wear), o.color.a);
+        o.roughness = mix(o.roughness, o.roughness * mix(1.0, 0.6, o.metallic), wear);
+    }
+    if u.weathering.y > 0.0 && s.x < 1.0 {
+        let smear = value3(world_p * 3.1) * 0.5 + value3(world_p * 11.0) * 0.5;
+        let dirt = u.weathering.y
+            * smoothstep(0.03, 0.4, (1.0 - s.x) * (0.5 + smear) + (0.5 - height) * 0.15);
+        o.color = vec4<f32>(o.color.rgb * mix(vec3<f32>(1.0), vec3<f32>(0.42, 0.37, 0.3), dirt), o.color.a);
+        o.roughness = mix(o.roughness, max(o.roughness, 0.85), dirt * 0.6);
+    }
+    return o;
+}
+
 // ---- Rain on surfaces (World::set_wetness, or the weather's rain) ----
 
 // How open `p` is to the rain: 1 under the sky, 0 under a roof. The rain
@@ -1350,6 +1390,9 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             m.params = custom_params();
             surf = custom_material(m, surf);
             surf.normal = normalize(surf.normal);
+        }
+        if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) {
+            surf = weather_surface(surf, in.world_p, height);
         }
         // Rain: a film that darkens porous surfaces and makes them glossy,
         // and on faces that look up, puddles with rings where drops land.

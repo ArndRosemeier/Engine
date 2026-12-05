@@ -352,6 +352,18 @@ fn screen_ao(clip: vec4<f32>, strength: f32) -> f32 {
     return mix(1.0, ao, strength);
 }
 
+// Occlusion (x) and outside-edge measure (y, 0..1) where `clip` lands on
+// screen, for weathering; (1, 0) for views they were not computed from.
+fn screen_weathering(clip: vec4<f32>, strength: f32) -> vec2<f32> {
+    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let ndc = clip.xy / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let t = textureSampleLevel(ao_tex, ao_samp, uv, 0.0);
+    return vec2<f32>(t.r, t.b);
+}
+
 fn horizon_at(texel: vec2<i32>, dims: vec2<i32>) -> f32 {
     return textureLoad(height_atlas, clamp(texel, vec2<i32>(0), dims - vec2<i32>(1)), 0).r;
 }

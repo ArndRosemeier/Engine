@@ -1105,6 +1105,20 @@ folder, the layout texgen makes, so photographed or generated stone gets the
 same triplanar projection, relief, grain and breakup:
 `TextureLayer::load("textures/rubble", 3.0)?.apply_triplanar(&mut wall)?`.
 
+**Worn edges and grimy corners.** `world.set_weathering(Weathering::new(0.8,
+0.7)?.edge_width(0.04)?)` wears every mesh's outside edges paler (bare metal
+brighter and smoother), in ragged chips rather than a ruled line, and
+darkens inside corners with grime: where a wall meets the court, under a
+block set on another. Both are measured each frame from the depth buffer,
+so they follow any shape, box blockouts included, with no extra mesh data.
+The first number is edge wear, the second cavity dirt (each 0 to 1);
+`edge_width` is how far in from the corner the wear reaches (2 cm for a
+table edge, 5 to 10 cm for rough stone). It needs ambient occlusion on (the
+default from `Quality::Medium`), shows only on edges you can see across
+(not on a silhouette), and fades where an edge gets thinner than a pixel.
+Off by default; `examples/materials_up_close` uses it
+(`ENGINE_CLOSEUP_VIEW=block`, `ENGINE_CLOSEUP_WEAR=off` to compare).
+
 ## Safety
 
 - Bad mesh, colour or NaN input returns `EngineError`.

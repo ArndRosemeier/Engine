@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.090 (2026-12-05)
+
+- Worn edges and grimy corners: World::set_weathering wears every mesh's outside edges and darkens its inside corners, measured from the depth buffer.
+
 ## 0.089 (2026-12-05)
 
 - Light in the air: in haze, fog and rain, lamps and torches glow in the air around them, over the sky too, with their shadows cutting the glow.
