@@ -1018,6 +1018,7 @@ python tools/verify.py physics                          # build, run 120 frames
 python tools/verify.py physics --frames 300 --shots 60,120
 python tools/verify.py starter --save-reference refs/starter.png
 python tools/verify.py starter --reference refs/starter.png
+python ../Engine/tools/verify.py mygame --manifest-path Cargo.toml  # a game in its own repo
 ```
 
 The exit code is 0 when the run passed. `target/verify/<package>/` then holds

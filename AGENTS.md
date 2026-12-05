@@ -123,9 +123,11 @@ python tools/verify.py <package>                      # 120 frames, release buil
 python tools/verify.py <package> --frames 600 --shots 60,300
 python tools/verify.py <package> --save-reference refs/<package>.png
 python tools/verify.py <package> --reference refs/<package>.png
+python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game in its own repo
 ```
 
-- Exit code 0 means passed. Results are in `target/verify/<package>/`:
+- Exit code 0 means passed. Results are in `target/verify/<package>/` (in
+  the game's own target folder, `CARGO_TARGET_DIR` included):
   `report.json` (start here), `screenshot.png` (the last frame, look at it)
   and `shot-<N>.png` for `--shots`.
 - `report.json` has `passed`, `problems` (why it failed), the game's `checks`
