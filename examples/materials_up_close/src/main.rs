@@ -7,6 +7,9 @@
 //! `ENGINE_CLOSEUP_VIEW=wide|near` holds one view. `ENGINE_CLOSEUP_WEATHER=rain`
 //! turns the morning to rain: the stone gets wet, puddles stand in the
 //! court's low parts, and a stone canopy keeps the ground under it dry.
+//! Edges are worn and corners grimy (`World::set_weathering`);
+//! `ENGINE_CLOSEUP_WEAR=off` shows the clean stone, `ENGINE_CLOSEUP_VIEW=block`
+//! the limestone blocks from a step away.
 use engine::prelude::*;
 
 /// Seconds the wide view is held before the near one (when not fixed).
@@ -24,6 +27,7 @@ fn textured(mut mesh: Mesh, layer: impl Into<Layer>, roughness: f32) -> EngineRe
 fn main() -> EngineResult<()> {
     let view = std::env::var("ENGINE_CLOSEUP_VIEW").unwrap_or_default();
     let rain = std::env::var("ENGINE_CLOSEUP_WEATHER").is_ok_and(|w| w == "rain");
+    let wear = std::env::var("ENGINE_CLOSEUP_WEAR").map_or(true, |w| w != "off");
     let settings = Settings::default().vsync(false);
     Engine::run_with_settings("materials up close", settings, move |world, frame| {
         if frame.first {
@@ -39,12 +43,19 @@ fn main() -> EngineResult<()> {
                 });
             }
             world.set_physical_sky(Some(sky));
+            if wear {
+                world.set_weathering(Weathering::new(0.8, 0.7)?.edge_width(0.04)?);
+            }
             let court = Shape::box_at((0.0, -0.1, 20.0), (60.0, 0.2, 60.0), rgb(255, 255, 255))?;
             world.spawn(textured(court, MedievalLayer::Flagstone, 0.6)?);
             let wall = Shape::box_at((-2.0, 2.0, 15.0), (0.8, 4.0, 40.0), rgb(255, 255, 255))?;
             world.spawn(textured(wall, MedievalLayer::Rubble, 0.8)?);
             let block = Shape::box_at((1.5, 0.45, 4.0), (1.2, 0.9, 1.0), rgb(255, 255, 255))?;
             world.spawn(textured(block, NaturalLayer::Limestone, 0.7)?);
+            // A smaller block set on it: outside edges to wear, inside
+            // corners to collect dirt.
+            let top = Shape::box_at((1.4, 1.1, 4.1), (0.7, 0.4, 0.6), rgb(255, 255, 255))?;
+            world.spawn(textured(top, NaturalLayer::Limestone, 0.7)?);
             if rain {
                 // A canopy on two posts: the court under it stays dry.
                 let mut canopy =
@@ -67,10 +78,13 @@ fn main() -> EngineResult<()> {
         }
         let near = match view.as_str() {
             "near" => true,
-            "wide" => false,
+            "wide" | "block" => false,
             _ => frame.time > WIDE_SECONDS,
         };
-        if near {
+        if view == "block" {
+            // A step from the blocks, looking down on their edges.
+            world.look_first_person(Vec3::new(0.2, 1.8, 2.2), 35.0, -32.0);
+        } else if near {
             // Half a metre from the wall, looking at it a little from the side.
             world.look_first_person(Vec3::new(-0.9, 1.5, 3.0), -60.0, -12.0);
         } else {

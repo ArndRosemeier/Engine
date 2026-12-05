@@ -4696,3 +4696,21 @@ fn lamps_light_the_air_in_murk_as_strongly_as_asked() {
     assert!(world.set_air_glow(-1.0).is_err());
     assert!(world.set_air_glow(f32::INFINITY).is_err());
 }
+
+#[test]
+#[ignore = "full"]
+fn weathering_is_off_until_asked_and_refuses_out_of_range_values() {
+    use crate::world::Weathering;
+    let mut world = crate::world::World::new();
+    assert_eq!(world.weathering(), Weathering::NONE, "clean by default");
+    let worn = Weathering::new(0.8, 0.5).unwrap().edge_width(0.05).unwrap();
+    world.set_weathering(worn);
+    assert_eq!(world.weathering().edge_wear(), 0.8);
+    assert_eq!(world.weathering().cavity_dirt(), 0.5);
+    assert_eq!(world.weathering().edge_width_m(), 0.05);
+    assert!(Weathering::new(1.5, 0.0).is_err());
+    assert!(Weathering::new(0.0, -0.1).is_err());
+    assert!(Weathering::new(0.0, f32::NAN).is_err());
+    assert!(Weathering::NONE.edge_width(0.0).is_err());
+    assert!(Weathering::NONE.edge_width(2.0).is_err());
+}

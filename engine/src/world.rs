@@ -496,6 +496,78 @@ impl AmbientOcclusion {
     }
 }
 
+/// Weathering on every mesh: worn, paler outside edges where blocks have
+/// been knocked and rubbed, and grime in the inside corners where dirt
+/// settles. Measured each frame from the depth buffer, so it follows any
+/// shape without extra data; it needs ambient occlusion on (the default at
+/// `Quality::Medium` and up) and fades out where an edge gets thinner than a
+/// pixel. Off by default: `World::set_weathering`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weathering {
+    edge_wear: f32,
+    edge_width_m: f32,
+    cavity_dirt: f32,
+}
+
+impl Default for Weathering {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl Weathering {
+    /// No wear and no grime: surfaces look as their materials say.
+    pub const NONE: Self = Self {
+        edge_wear: 0.0,
+        edge_width_m: 0.03,
+        cavity_dirt: 0.0,
+    };
+
+    /// `edge_wear`: 0 none to 1 strongly worn edges. `cavity_dirt`: 0 none to
+    /// 1 dark grime in inside corners. Edges are 3 cm wide; see `edge_width`.
+    pub fn new(edge_wear: f32, cavity_dirt: f32) -> EngineResult<Self> {
+        for (name, v) in [("edge wear", edge_wear), ("cavity dirt", cavity_dirt)] {
+            if !(0.0..=1.0).contains(&v) {
+                return Err(EngineError::InvalidValue(format!(
+                    "{name} must be between 0 and 1, got {v}"
+                )));
+            }
+        }
+        Ok(Self {
+            edge_wear,
+            cavity_dirt,
+            ..Self::NONE
+        })
+    }
+
+    /// How far in from an outside corner the wear reaches, in metres
+    /// (0.005 to 0.5): 0.02 for a crisp table edge, 0.05 to 0.1 for
+    /// rough-hewn stone.
+    pub fn edge_width(self, metres: f32) -> EngineResult<Self> {
+        if !(0.005..=0.5).contains(&metres) {
+            return Err(EngineError::InvalidValue(format!(
+                "edge width must be between 0.005 and 0.5 m, got {metres}"
+            )));
+        }
+        Ok(Self {
+            edge_width_m: metres,
+            ..self
+        })
+    }
+
+    pub fn edge_wear(self) -> f32 {
+        self.edge_wear
+    }
+
+    pub fn edge_width_m(self) -> f32 {
+        self.edge_width_m
+    }
+
+    pub fn cavity_dirt(self) -> f32 {
+        self.cavity_dirt
+    }
+}
+
 /// Global illumination: sky light that knows about walls, roofs and caves,
 /// plus sunlight bounced off nearby surfaces. Light probes around the camera
 /// trace a voxel copy of the scene that is rebuilt whenever geometry changes,
@@ -948,6 +1020,7 @@ pub struct World {
     instance_submit: InstanceSubmit,
     bloom: BloomSettings,
     ambient_occlusion: Option<AmbientOcclusion>,
+    weathering: Weathering,
     global_illumination: Option<GlobalIllumination>,
     /// Smooth destructible terrain, meshed by the renderer on the GPU.
     voxel_terrain: Option<crate::voxel_terrain::VoxelTerrain>,
@@ -1145,6 +1218,7 @@ impl Default for World {
             instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
             ambient_occlusion: Some(AmbientOcclusion::default()),
+            weathering: Weathering::NONE,
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
             voxel_baseline_rev: 0,

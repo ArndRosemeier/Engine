@@ -548,6 +548,10 @@ impl Renderer {
                 world.rain_now(),
                 world.air_scatter(),
             ],
+            weathering: {
+                let w = world.weathering();
+                [w.edge_wear(), w.cavity_dirt(), 0.0, 0.0]
+            },
             glow: world.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land
@@ -831,6 +835,11 @@ impl Renderer {
                     fov_y_radians: scene_camera.fov_y_degrees().to_radians(),
                     radius_m: ao.radius_m(),
                     intensity: ao.intensity(),
+                    edge_radius_m: if world.weathering().edge_wear() > 0.0 {
+                        world.weathering().edge_width_m()
+                    } else {
+                        0.0
+                    },
                 },
             );
             self.ssao.encode(encoder);
