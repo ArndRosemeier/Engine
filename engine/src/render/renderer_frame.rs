@@ -175,12 +175,18 @@ impl Renderer {
                 label: Some("present-encoder"),
             });
         self.postprocess.encode(
+            &self.device,
             &self.queue,
             &mut encoder,
             &view,
             world.bloom(),
             world.screen_grade(),
             tone_map_env().unwrap_or(world.tone_map()),
+            (
+                world.eye_adaptation(),
+                world.time(),
+                world.eye_adaptation_epoch(),
+            ),
         );
         self.mark_gpu(&mut encoder, Mark::PostDone);
         after(&self.device, &self.queue, &mut encoder, &view);
@@ -193,6 +199,7 @@ impl Renderer {
             profiler.resolve(&mut encoder);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.postprocess.after_submit(&self.device);
         self.occlusion.after_submit(&self.device);
         self.cpu_spans.mark("render.submit", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {

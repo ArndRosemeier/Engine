@@ -692,6 +692,11 @@ impl Renderer {
         }
     }
 
+    /// The eye adaptation's correction this frame, in stops.
+    pub fn eye_stops(&self) -> f32 {
+        self.postprocess.eye_stops()
+    }
+
     pub fn take_gpu_stats(&mut self) -> GpuFrameStats {
         if self.cpu_spans.on {
             let s = &self.gpu_stats;

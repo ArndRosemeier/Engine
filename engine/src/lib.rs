@@ -208,7 +208,7 @@ pub use world::world_effects::Fire;
 
 pub use water_mesh::{band_mesh, polygon_fill_mesh, rect_fill_mesh, ribbon_mesh};
 pub use world::{
-    AmbientOcclusion, AnimatedEntity, BloomSettings, CpuMeshes, EntityId, Frame,
+    AmbientOcclusion, AnimatedEntity, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame,
     GlobalIllumination, Haze, HitchSpan, InstanceSubmit, Light, NavAgent, NavSettings, NavStats,
     NavStatus, OcclusionMode, OcclusionStats, ShadowSettings, Sky, ToneMap, TorchLight, Weathering,
     World,

@@ -552,6 +552,7 @@ impl App {
                 let census = renderer.gpu_census(u64::from(self.frame_index));
                 self.world.set_gpu_census(census);
             }
+            self.world.set_eye_adaptation_stops(renderer.eye_stops());
             self.world
                 .set_occlusion_stats(crate::world::OcclusionStats {
                     tested: gpu.occlusion_tested,
