@@ -117,6 +117,34 @@ impl World {
         (haze * AIR_HAZE_SCATTER + self.rain_now() * AIR_RAIN_SCATTER) * self.air_glow
     }
 
+    /// Shafts of sun- or moonlight in the air: where the air is murky (haze,
+    /// fog, rain) the main light lights it, and whatever stands in its way
+    /// casts a shadow through it, so light falls in beams between towers,
+    /// trees and battlements, brightest looking towards the light. The
+    /// air's murk sets how much there is; this scales it (0 off, the
+    /// default; 1 the same air as lamps light; up to 50 for a stylised
+    /// look). Needs sun shadows on.
+    pub fn set_light_shafts(&mut self, strength: f32) -> EngineResult<()> {
+        if !strength.is_finite() || !(0.0..=50.0).contains(&strength) {
+            return Err(EngineError::InvalidValue(format!(
+                "light shafts {strength} must be within 0..=50"
+            )));
+        }
+        self.light_shafts = strength;
+        Ok(())
+    }
+
+    pub fn light_shafts(&self) -> f32 {
+        self.light_shafts
+    }
+
+    /// How much the air scatters sun- or moonlight toward the eye now
+    /// (1/m): the same air lamps light, times [`Self::light_shafts`].
+    pub fn shaft_scatter(&self) -> f32 {
+        let haze = self.screen_haze().map_or(0.0, |h| h.density());
+        (haze * AIR_HAZE_SCATTER + self.rain_now() * AIR_RAIN_SCATTER) * self.light_shafts
+    }
+
     /// Whether any lamp lights the air this frame.
     pub(crate) fn lamps_light_the_air(&self) -> bool {
         !self.lamps.is_empty() && self.air_scatter() > 0.0

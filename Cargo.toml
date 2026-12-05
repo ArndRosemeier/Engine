@@ -50,6 +50,7 @@ members = [
     "examples/fluids",
     "examples/materials_up_close",
     "examples/eye_adaptation",
+    "examples/light_shafts",
 ]
 default-members = ["engine"]
 

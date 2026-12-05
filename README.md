@@ -483,6 +483,17 @@ follows the air (the haze's density, the weather's fog and rain);
 `world.air_scatter()` reads it. Clear nights barely change.
 `ENGINE_LAMPS_WEATHER=fog|rain` on `examples/lamps` shows it.
 
+**Sunbeams and moonbeams (light shafts):** `world.set_light_shafts(4.0)?`
+lets the sun, or the moon at night, light the same murky air: whatever
+stands in its way casts a shadow through it, so light falls in beams
+between trees, out of windows and past battlements, brightest looking
+towards the light. The view ray's first 80 m are marched through the sun's
+shadow cascades, jittered per pixel and smoothed by TAA. How much there is
+follows the air as for lamps (haze, fog, rain); the number scales it (0
+off, the default; 1 the same as lamps; 3 to 10 for clear beams, up to 50).
+Needs sun shadows. `world.shaft_scatter()` reads what it comes to. See
+`examples/light_shafts` (`ENGINE_SHAFTS=0` to compare).
+
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),
 MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),
@@ -970,6 +981,7 @@ cargo run --release -p <name>
 | `fluids` | 3D water that pours, fills a basin, floats crates and follows a sideways pull |
 | `materials_up_close` | Stone walls and floors from up close and far away: detail near the camera, no visible tiling |
 | `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
+| `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
