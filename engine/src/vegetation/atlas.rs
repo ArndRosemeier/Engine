@@ -1,11 +1,11 @@
 //! The vegetation's procedural textures, one atlas for every species: a 4x4
 //! leaf atlas of twig clusters (the top 1024 rows) above a bark atlas of
-//! [`BARK_STRIPS`] strips (the bottom 512 rows), plus the matching normal
+//! [`BARK_STRIPS`] strips in two rows (the bottom 1024 rows), plus the matching normal
 //! map (flat under the leaves). A port of AssetGenerator's
 //! `packages/vegetation/src/textures.ts`; the leaves are drawn with
 //! tiny-skia where the original used a browser canvas.
 
-use super::grow::BARK_STRIPS;
+use super::grow::{BARK_COLS, BARK_STRIPS};
 use super::rng::{hash2i, hash_to_float, smoothstep as smooth, Rng};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
@@ -19,7 +19,9 @@ const DEG: f32 = PI / 180.0;
 /// Atlas size in texels.
 pub const ATLAS_W: u32 = 1024;
 pub const LEAF_H: u32 = 1024;
-pub const BARK_H: u32 = 512;
+pub const BARK_H: u32 = 1024;
+/// Height of one bark strip (a row of the bark atlas).
+const STRIP_H: u32 = BARK_H / (BARK_STRIPS / BARK_COLS);
 pub const ATLAS_H: u32 = LEAF_H + BARK_H;
 
 /// Where the leaf atlas sits in the combined atlas (fraction of its height).
@@ -271,6 +273,38 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
                 h,
             ]
         }
+        8 => {
+            // Spruce: thin, rounded grey-brown scales that flake off.
+            let (f1, f2, id) = pworley(
+                91,
+                u * 14.0 + pfbm(92, u * 6.0, v * 6.0, 6, 6, 2) * 0.4,
+                v * 22.0,
+                14,
+                22,
+                0.85,
+            );
+            let edge = smooth(0.0, 0.08, f2 - f1);
+            let lift = (1.0 - f1).clamp(0.0, 1.0);
+            let tone = hash_to_float(id) * 0.35 + 0.65;
+            let fine = pfbm(93, u * 50.0, v * 70.0, 50, 70, 2);
+            let h = edge * (0.55 + lift * 0.3 + fine * 0.15);
+            [
+                mix(0.1, 0.42 * tone, h),
+                mix(0.08, 0.33 * tone, h),
+                mix(0.07, 0.27 * tone, h),
+                h,
+            ]
+        }
+        9 => {
+            // Silver fir: smooth grey, resin blisters and small lenticels.
+            let (f1, _, id) = pworley(101, u * 9.0, v * 14.0, 9, 14, 0.9);
+            let blister = smooth(0.32, 0.0, f1) * (hash_to_float(id) * 0.5 + 0.5);
+            let lent = smooth(0.82, 1.0, pfbm(102, u * 40.0, v * 6.0, 40, 6, 2));
+            let mottle = pfbm(103, u * 5.0, v * 4.0, 5, 4, 3);
+            let h = 0.55 + blister * 0.35 - lent * 0.25 + (mottle - 0.5) * 0.15;
+            let g = 0.36 + mottle * 0.14 - lent * 0.1;
+            [g, g * 0.98, g * 0.94 + 0.01, h]
+        }
         _ => {
             // Ginkgo / shrub: grey, fine furrows.
             let n = pfbm(81, u * 14.0, v * 7.0, 14, 7, 4);
@@ -288,16 +322,26 @@ fn byte(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0) as u8
 }
 
+/// Top-left texel of bark strip `s` in the bark atlas.
+fn strip_origin(s: u32) -> (usize, usize) {
+    let sw = ATLAS_W / BARK_COLS;
+    (
+        (s % BARK_COLS * sw) as usize,
+        (s / BARK_COLS * STRIP_H) as usize,
+    )
+}
+
 fn bark_textures() -> (Vec<u8>, Vec<u8>) {
-    let sw = ATLAS_W / BARK_STRIPS;
-    let (w, sh) = (ATLAS_W as usize, BARK_H as usize);
-    let mut col = vec![0u8; w * sh * 4];
-    let mut hgt = vec![0f32; w * sh];
+    let sw = ATLAS_W / BARK_COLS;
+    let (w, sh) = (ATLAS_W as usize, STRIP_H as usize);
+    let mut col = vec![0u8; w * BARK_H as usize * 4];
+    let mut hgt = vec![0f32; w * BARK_H as usize];
     for s in 0..BARK_STRIPS {
+        let (ox, oy) = strip_origin(s);
         for y in 0..sh {
             for x in 0..sw as usize {
                 let px = bark_pixel(s, x as f32 / sw as f32, y as f32 / sh as f32);
-                let i = y * w + s as usize * sw as usize + x;
+                let i = (oy + y) * w + ox + x;
                 col[i * 4] = byte(px[0]);
                 col[i * 4 + 1] = byte(px[1]);
                 col[i * 4 + 2] = byte(px[2]);
@@ -306,21 +350,24 @@ fn bark_textures() -> (Vec<u8>, Vec<u8>) {
             }
         }
     }
-    const STRENGTH: [f32; 8] = [3.5, 5.0, 1.2, 1.2, 4.0, 3.0, 3.5, 2.5];
-    let mut nor = vec![0u8; w * sh * 4];
+    const STRENGTH: [f32; BARK_STRIPS as usize] = [
+        3.5, 5.0, 1.2, 1.2, 4.0, 3.0, 3.5, 2.5, 4.5, 2.0, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5,
+    ];
+    let mut nor = vec![0u8; w * BARK_H as usize * 4];
     let sw = sw as i32;
     for s in 0..BARK_STRIPS as i32 {
+        let (ox, oy) = strip_origin(s as u32);
         for y in 0..sh as i32 {
             for x in 0..sw {
                 let at = |xx: i32, yy: i32| {
-                    hgt[(imod(yy, sh as i32) as usize) * w + (s * sw + imod(xx, sw)) as usize]
+                    hgt[(oy + imod(yy, sh as i32) as usize) * w + ox + imod(xx, sw) as usize]
                 };
                 let k = STRENGTH[s as usize];
                 let dx = (at(x + 1, y) - at(x - 1, y)) * k;
                 let dy = (at(x, y + 1) - at(x, y - 1)) * k;
                 // Tangent space with +Y up the image (glTF): rows run down +v.
                 let len = (dx * dx + dy * dy + 1.0).sqrt();
-                let i = ((y as usize) * w + (s * sw + x) as usize) * 4;
+                let i = ((oy + y as usize) * w + ox + x as usize) * 4;
                 nor[i] = byte((-dx / len) * 0.5 + 0.5);
                 nor[i + 1] = byte((dy / len) * 0.5 + 0.5);
                 nor[i + 2] = byte((1.0 / len) * 0.5 + 0.5);
@@ -1469,5 +1516,39 @@ mod tests {
         assert!(g / n > 5.0, "leaf texels lean green");
         let bark = &a.color[(ATLAS_W * LEAF_H * 4) as usize..];
         assert!(bark.chunks(4).all(|p| p[3] == 255));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_shader_reads_the_bark_atlas_as_it_is_laid_out() {
+        // The lit shader hard-codes the atlas size, where the bark starts
+        // and the strips per row: they must match the atlas built here.
+        let src = crate::render::lit_shader_source(None);
+        let size = format!("vec2<f32>({}.0, {}.0)", ATLAS_W, ATLAS_H);
+        assert!(src.contains(&format!("const VEG_ATLAS: vec2<f32> = {size};")));
+        assert!(src.contains(&format!("const VEG_LEAF_V: f32 = {};", LEAF_V_SCALE)));
+        assert!(src.contains("floor(strip / 8.0)") && BARK_COLS == 8);
+        assert_eq!(BARK_STRIPS / BARK_COLS, 2, "the shader reads two rows");
+        // Every strip is its own bark: no two strips alike.
+        let a = atlas();
+        let strip_mean = |s: u32| {
+            let (ox, oy) = strip_origin(s);
+            let mut sum = [0u64; 3];
+            for y in 0..STRIP_H as usize {
+                for x in 0..(ATLAS_W / BARK_COLS) as usize {
+                    let i = ((LEAF_H as usize + oy + y) * ATLAS_W as usize + ox + x) * 4;
+                    for (c, total) in sum.iter_mut().enumerate() {
+                        *total += a.color[i + c] as u64;
+                    }
+                }
+            }
+            sum
+        };
+        let spruce = strip_mean(8);
+        let fir = strip_mean(9);
+        let shrub = strip_mean(7);
+        assert_ne!(spruce, shrub);
+        assert_ne!(fir, shrub);
+        assert_ne!(spruce, fir);
     }
 }

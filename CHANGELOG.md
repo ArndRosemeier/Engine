@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.093 (2026-12-05)
+
+- Spruce and fir: two dark conifer species with their own bark (scaly spruce, smooth blistered fir); the bark atlas now holds 16 strips.
+
 ## 0.092 (2026-12-05)
 
 - A broken moon: MoonSpec::cracked splits a moon with fissures and breaks its rim; MoonSpec::debris lays a ribbon of its debris along its path, horizon to horizon.

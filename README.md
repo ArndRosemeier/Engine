@@ -16,7 +16,7 @@ render loop.
 - **Big worlds:** grass blades grown on the GPU around the camera, per-instance LOD with dithered cross-fades, GPU frustum
   culling, an endless GPU clipmap terrain, chunk streaming, a floating origin
   for kilometre-scale coordinates, portals between separate spaces.
-- **Generated assets:** fourteen tree species and shrubs that sway in the wind,
+- **Generated assets:** sixteen tree species and shrubs that sway in the wind,
   turn with the seasons and can stand in blossom of any colour, four rock shapes, 61 tileable PBR texture layers
   (ground, cliffs, facades, roofs, paving, medieval), procedural surface
   materials, caves and landscapes.
@@ -890,7 +890,7 @@ driver compile. Nothing to call: it is automatic.
 
 | Module | Makes |
 |---|---|
-| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Fourteen species (`TreeSpecies::ALL`: street and forest trees, palm, and umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year |
+| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Sixteen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, and the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year |
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |

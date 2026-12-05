@@ -23,10 +23,17 @@ pub enum TreeSpecies {
     Willow,
     /// Bottle tree: a swollen trunk under a small crown of stubby limbs.
     Baobab,
+    /// Norway spruce: a tall dark spire, branches sweeping down and up
+    /// again at their tips, hung with drooping branchlets; scaly grey-brown
+    /// bark.
+    Spruce,
+    /// Silver fir: tiers of flat, level sprays round a straight stem, the
+    /// crown blunter with age; smooth grey bark with resin blisters.
+    Fir,
 }
 
 impl TreeSpecies {
-    pub const ALL: [TreeSpecies; 14] = [
+    pub const ALL: [TreeSpecies; 16] = [
         TreeSpecies::Plane,
         TreeSpecies::Linden,
         TreeSpecies::Maple,
@@ -41,6 +48,8 @@ impl TreeSpecies {
         TreeSpecies::Juniper,
         TreeSpecies::Willow,
         TreeSpecies::Baobab,
+        TreeSpecies::Spruce,
+        TreeSpecies::Fir,
     ];
 
     pub fn name(self) -> &'static str {
@@ -59,6 +68,8 @@ impl TreeSpecies {
             TreeSpecies::Juniper => "juniper",
             TreeSpecies::Willow => "willow",
             TreeSpecies::Baobab => "baobab",
+            TreeSpecies::Spruce => "spruce",
+            TreeSpecies::Fir => "fir",
         }
     }
 
@@ -66,7 +77,11 @@ impl TreeSpecies {
     pub fn is_conifer(self) -> bool {
         matches!(
             self,
-            TreeSpecies::Pine | TreeSpecies::Cypress | TreeSpecies::Juniper
+            TreeSpecies::Pine
+                | TreeSpecies::Cypress
+                | TreeSpecies::Juniper
+                | TreeSpecies::Spruce
+                | TreeSpecies::Fir
         )
     }
 }
@@ -601,6 +616,123 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_leaves: Some(3.0),
             far_color: [0.13, 0.25, 0.14],
             autumn: [0.13, 0.25, 0.14],
+            evergreen: true,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::Spruce) => SpeciesCfg {
+            // A narrow dark spire to the ground; branches droop and turn up
+            // at the tips, with branchlets hanging from them.
+            height: (17.0, 24.0),
+            trunk_r: 0.3,
+            bark: 8,
+            leaf_cell: 10,
+            cards: Some(2300),
+            leaf_size: 1.0,
+            density: 3.8,
+            leaf_start: 0.12,
+            card_mode: CardMode::Flat,
+            width: 5.2,
+            crown_base: 0.04,
+            prof: |t| (1.0 - t).max(0.0).powf(1.05) * (0.75 + t * 5.0).min(1.0),
+            trunk_top: 1.0,
+            trunk_up: 0.02,
+            trunk_curve: 0.02,
+            lean: 0.01,
+            flare: 0.3,
+            lobes: 0.03,
+            levels: vec![
+                Level {
+                    whorl: Some(5),
+                    phyllo: 37.0,
+                    start: 0.05,
+                    end: 0.98,
+                    angle: 96.0,
+                    angle_var: 8.0,
+                    len: 1.35,
+                    len_ref: LenRef::Width,
+                    rr: 0.3,
+                    segs: 5,
+                    radial: 4,
+                    up: -0.1,
+                    curve: 0.35,
+                    ..lv((28, 34))
+                },
+                Level {
+                    start: 0.2,
+                    end: 0.95,
+                    angle: 70.0,
+                    angle_var: 14.0,
+                    len: 0.35,
+                    rr: 0.45,
+                    segs: 3,
+                    radial: 3,
+                    up: -0.3,
+                    curve: 0.2,
+                    ..lv((5, 7))
+                },
+            ],
+            leaf_levels: Some(vec![1, 2]),
+            trunk_leaves: Some(2.5),
+            far_color: [0.08, 0.17, 0.11],
+            autumn: [0.08, 0.17, 0.11],
+            evergreen: true,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::Fir) => SpeciesCfg {
+            // Level tiers of flat sprays round a straight stem.
+            height: (19.0, 27.0),
+            trunk_r: 0.32,
+            bark: 9,
+            leaf_cell: 10,
+            cards: Some(2100),
+            leaf_size: 1.15,
+            density: 3.4,
+            leaf_start: 0.15,
+            card_mode: CardMode::Flat,
+            width: 5.6,
+            crown_base: 0.12,
+            prof: |t| (1.0 - t).max(0.0).powf(0.85) * (0.7 + t * 4.0).min(1.0),
+            trunk_top: 1.0,
+            trunk_up: 0.02,
+            trunk_curve: 0.015,
+            lean: 0.008,
+            flare: 0.22,
+            lobes: 0.01,
+            levels: vec![
+                Level {
+                    whorl: Some(5),
+                    phyllo: 72.0,
+                    start: 0.12,
+                    end: 0.97,
+                    angle: 88.0,
+                    angle_var: 5.0,
+                    len: 1.3,
+                    len_ref: LenRef::Width,
+                    rr: 0.3,
+                    segs: 4,
+                    radial: 4,
+                    up: 0.01,
+                    curve: 0.08,
+                    ..lv((18, 22))
+                },
+                Level {
+                    start: 0.15,
+                    end: 0.95,
+                    angle: 62.0,
+                    angle_var: 10.0,
+                    len: 0.45,
+                    rr: 0.45,
+                    segs: 2,
+                    radial: 3,
+                    up: 0.0,
+                    curve: 0.05,
+                    ..lv((6, 8))
+                },
+            ],
+            leaf_levels: Some(vec![1, 2]),
+            trunk_leaves: Some(2.0),
+            far_color: [0.1, 0.21, 0.13],
+            autumn: [0.1, 0.21, 0.13],
             evergreen: true,
             ..base
         },

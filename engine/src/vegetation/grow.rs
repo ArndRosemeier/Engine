@@ -457,8 +457,11 @@ fn build_skeleton(cfg: &SpeciesCfg, rng: &mut Rng) -> Skeleton {
 // Wood
 // -------------------------------------------------------------------------
 
-/// Bark texture strips in the bark atlas (wood `uv.x = strip * 16 + u`).
-pub const BARK_STRIPS: u32 = 8;
+/// Bark texture strips in the bark atlas (wood `uv.x = strip * 16 + u`):
+/// [`BARK_COLS`] across, two rows.
+pub const BARK_STRIPS: u32 = 16;
+/// Bark strips side by side in one row of the bark atlas.
+pub const BARK_COLS: u32 = 8;
 
 #[allow(clippy::too_many_arguments)]
 fn tube(

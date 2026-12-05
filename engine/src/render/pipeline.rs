@@ -833,8 +833,8 @@ fn vs_main(v: VsIn) -> VsOut {
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 1536.0);
-const VEG_LEAF_V: f32 = 0.6666667;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2048.0);
+const VEG_LEAF_V: f32 = 0.5;
 const VEG_ALPHA_TEST: f32 = 0.45;
 
 fn veg_hash(p0: vec3<f32>) -> f32 {
@@ -925,13 +925,16 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     }
     if in.surface3.w < 9.5 {
         // Bark: uv.x = strip * 16 + u (around), uv.y along; the strip's
-        // column of the bark atlas under the leaves, sampled with the
-        // gradients of the unwrapped uv so the wrap seams stay clean.
+        // cell of the bark atlas under the leaves (8 across, 2 rows),
+        // sampled with the gradients of the unwrapped uv so the wrap
+        // seams stay clean.
         let strip = floor(in.uv.x / 16.0);
+        let col = strip - floor(strip / 8.0) * 8.0;
+        let row = floor(strip / 8.0);
         let bu = vec2<f32>(in.uv.x - strip * 16.0, in.uv.y);
-        let span = vec2<f32>(0.976 / 8.0, (1.0 - VEG_LEAF_V) * 0.996);
-        let at = vec2<f32>((strip + 0.012 + fract(bu.x) * 0.976) / 8.0,
-            VEG_LEAF_V + (0.002 + fract(bu.y) * 0.996) * (1.0 - VEG_LEAF_V));
+        let span = vec2<f32>(0.976 / 8.0, (1.0 - VEG_LEAF_V) * 0.5 * 0.992);
+        let at = vec2<f32>((col + 0.012 + fract(bu.x) * 0.976) / 8.0,
+            VEG_LEAF_V + (row + 0.004 + fract(bu.y) * 0.992) * 0.5 * (1.0 - VEG_LEAF_V));
         let gx = dpdx(bu) * span;
         let gy = dpdy(bu) * span;
         let tex = textureSampleGrad(albedo_tex, albedo_sampler, at, gx, gy).rgb;
