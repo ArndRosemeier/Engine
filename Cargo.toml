@@ -48,6 +48,7 @@ members = [
     "examples/audio",
     "examples/batch_churn",
     "examples/fluids",
+    "examples/materials_up_close",
 ]
 default-members = ["engine"]
 

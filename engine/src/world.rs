@@ -262,6 +262,9 @@ pub(crate) fn texture_key(
             mix(m.roughness.to_bits() as u64);
             mix(m.metallic.to_bits() as u64);
             mix(m.triplanar.to_bits() as u64);
+            mix(m.close_detail.to_bits() as u64);
+            mix(m.breakup.to_bits() as u64);
+            mix(m.relief.to_bits() as u64);
         }
         h
     })

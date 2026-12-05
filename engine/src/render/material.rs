@@ -21,7 +21,8 @@ pub struct MaterialParams {
     pub has_normal: f32,
     /// Normal map UV scale (xy) and offset (zw).
     pub normal_uv: [f32; 4],
-    /// x: tiles per metre for triplanar mapping (0: mesh UVs).
+    /// Triplanar mapping: x tiles per metre (0: mesh UVs), y close detail,
+    /// z breakup, w relief depth in metres (see [`MaterialMaps`]).
     pub triplanar: [f32; 4],
 }
 
@@ -45,9 +46,9 @@ impl MaterialParams {
                 } else {
                     0.0
                 },
-                0.0,
-                0.0,
-                0.0,
+                maps.close_detail,
+                maps.breakup,
+                maps.relief,
             ],
         }
     }
