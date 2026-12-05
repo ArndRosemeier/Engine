@@ -113,6 +113,9 @@ jobs:
       - name: "eye_adaptation (Eye adaptation: the view opens up in a dark tunnel and stops)"
         run: python3 tools/verify.py eye_adaptation --frames 720 --width 640 --height 360
 
+      - name: "light_shafts (Light shafts: low sun through a misty spruce wood and the wi)"
+        run: python3 tools/verify.py light_shafts --frames 240 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

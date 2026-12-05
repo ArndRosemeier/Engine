@@ -253,8 +253,70 @@ fn haze(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     }
     let optical = air * u.haze_density;
     let f = 1.0 - exp(-optical * optical);
-    return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p);
+    return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p) + shaft_light(world_p);
 }
+
+// Sun- or moonlight scattered toward the eye by the air in front of
+// `world_p`: light shafts. The view ray's first SHAFT_MAX_M are marched
+// through the sun's shadow cascades (one filtered tap per step, the steps
+// jittered per pixel and frame so TAA smooths them into a gradient), so a
+// tower or a tree in the light's way casts a shadow through the lit air.
+// The phase is Henyey-Greenstein: the air glows most looking towards the
+// light, which is where shafts show in the real world too.
+fn shaft_light(world_p: vec3<f32>) -> vec3<f32> {
+    let sigma = u.weathering.z;
+    if sigma <= 0.0 || (shadow.flags & 1u) == 0u {
+        return vec3<f32>(0.0);
+    }
+    let ray = world_p - u.eye;
+    let full = length(ray);
+    if full < 1e-3 {
+        return vec3<f32>(0.0);
+    }
+    let dir = ray / full;
+    let len = min(full, SHAFT_MAX_M);
+    let l = normalize(u.light_dir);
+    let cos_t = dot(dir, l);
+    let g = SHAFT_G;
+    let phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * cos_t, 1e-4), 1.5));
+    let clip = u.view_proj * vec4<f32>(world_p, 1.0);
+    let px = floor(clip.xy / max(clip.w, 1e-4) * vec2<f32>(960.0, 540.0));
+    let jitter = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
+    var lit = 0.0;
+    for (var k = 0; k < SHAFT_STEPS; k++) {
+        let t = len * (f32(k) + jitter) / f32(SHAFT_STEPS);
+        lit += shaft_visibility(u.eye + dir * t, t);
+    }
+    return u.light_color * (sigma * phase * len * lit / f32(SHAFT_STEPS));
+}
+
+// One filtered compare in the cascade that covers a point `d` metres away
+// (no blending between cascades: the march's jitter hides the seams).
+fn shaft_visibility(p: vec3<f32>, d: f32) -> f32 {
+    let ends = shadow.cascade_end.xyz;
+    if ends.z > 0.0 && d >= ends.z {
+        return 1.0;
+    }
+    var layer = 2;
+    if d < ends.x {
+        layer = 0;
+    } else if d < ends.y {
+        layer = 1;
+    }
+    let clip = cascade_vp(layer) * vec4<f32>(p, 1.0);
+    let ndc = clip.xyz / max(clip.w, 1e-6);
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(shadow_map, shadow_samp, uv, layer, ndc.z);
+}
+
+// How far along the view ray the air is marched for shafts (m), the steps,
+// and the forward bias of the scattering (0 even, towards 1 all forward).
+const SHAFT_MAX_M: f32 = 80.0;
+const SHAFT_STEPS: i32 = 12;
+const SHAFT_G: f32 = 0.6;
 
 // Lamplight scattered toward the eye by the air between it and `world_p`
 // (haze, fog, rain), from the frame's most important lamps: the glow round a
@@ -2258,7 +2320,8 @@ fn vs_air(@builtin(vertex_index) i: u32) -> AirOut {
 
 @fragment
 fn fs_air(in: AirOut) -> @location(0) vec4<f32> {
-    let glow = air_light(u.eye + normalize(in.dir) * AIR_SKY_M);
+    let glow = air_light(u.eye + normalize(in.dir) * AIR_SKY_M)
+        + shaft_light(u.eye + normalize(in.dir) * SHAFT_MAX_M);
     return vec4<f32>(min(glow, vec3<f32>(HDR_MAX)), 0.0);
 }
 "#;

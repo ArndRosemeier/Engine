@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.095 (2026-12-05)
+
+- Light shafts: the sun or moon lights murky air, and trees, walls and towers cast their shadows through it (World::set_light_shafts).
+
 ## 0.094 (2026-12-05)
 
 - Eye adaptation: auto exposure that opens up in dark places and stops down in glare, around the sky's own exposure (World::set_eye_adaptation).

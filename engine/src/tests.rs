@@ -4755,3 +4755,29 @@ fn eye_adaptation_is_off_until_asked_and_follows_the_light_within_its_range() {
     assert_eq!(custom.range_stops(), (-2.0, 4.0));
     assert_eq!(custom.strength_share(), 0.8);
 }
+
+#[test]
+#[ignore = "full"]
+fn light_shafts_are_off_until_asked_and_follow_the_murk_of_the_air() {
+    let mut world = crate::world::World::new();
+    assert_eq!(world.light_shafts(), 0.0, "off by default");
+    assert_eq!(world.shaft_scatter(), 0.0);
+    world.set_light_shafts(4.0).unwrap();
+    assert_eq!(world.light_shafts(), 4.0);
+    // Clear air scatters nothing, whatever the strength.
+    assert_eq!(world.shaft_scatter(), 0.0);
+    world.set_haze(Some(crate::world::Haze::new(
+        crate::color::rgb(180, 180, 190),
+        200.0,
+    )));
+    let murky = world.shaft_scatter();
+    assert!(murky > 0.0, "haze scatters the sun");
+    world.set_light_shafts(8.0).unwrap();
+    assert!(
+        (world.shaft_scatter() - murky * 2.0).abs() < 1e-6,
+        "strength scales it"
+    );
+    assert!(world.set_light_shafts(-1.0).is_err());
+    assert!(world.set_light_shafts(60.0).is_err());
+    assert!(world.set_light_shafts(f32::NAN).is_err());
+}

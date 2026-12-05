@@ -557,7 +557,8 @@ impl Renderer {
             ],
             weathering: {
                 let w = world.weathering();
-                [w.edge_wear(), w.cavity_dirt(), 0.0, 0.0]
+                // z: how much the air scatters the sun or moon (shafts).
+                [w.edge_wear(), w.cavity_dirt(), world.shaft_scatter(), 0.0]
             },
             glow: world.glow_table(),
         };

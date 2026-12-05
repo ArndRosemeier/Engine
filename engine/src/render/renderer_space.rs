@@ -45,7 +45,7 @@ impl Renderer {
             pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
             // Lamplight in the air in front of the sky (a torch's glow
             // against the night); surfaces add their own as they draw.
-            if world.lamps_light_the_air() {
+            if world.lamps_light_the_air() || world.shaft_scatter() > 0.0 {
                 pass.set_pipeline(if portal_mask {
                     &self.pipelines.air_sky_portal
                 } else {
