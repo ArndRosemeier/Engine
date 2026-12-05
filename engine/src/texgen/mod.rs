@@ -21,6 +21,10 @@
 //! # Ok(()) }
 //! ```
 //!
+//! A set made elsewhere (photographs, an image model, a paint program) loads
+//! with [`TextureLayer::load`]: a folder holding `albedo.png`, `normal.png`
+//! (height in alpha) and `orm.png`, the same layout the generators make.
+//!
 //! [`layer`] generates a layer once per process (at [`TEX_SIZE`]) and shares
 //! it; `generate(size)` on any layer makes one at another size. Walls and
 //! roofs use +v as up (up the slope on a roof): triplanar projection keeps
@@ -40,7 +44,7 @@ mod roof;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::error::EngineResult;
+use crate::error::{EngineError, EngineResult};
 use crate::mesh::{AlbedoMap, MaterialMaps, Mesh};
 use core::{finish, Finish, Tex};
 
@@ -65,6 +69,39 @@ pub struct TextureLayer {
 }
 
 impl TextureLayer {
+    /// Load a texture set from a folder: `albedo.png` (sRGB), `normal.png`
+    /// (tangent-space normal, +y up the image, relief height in alpha with
+    /// 0 deepest; opaque alpha means flat) and `orm.png` (occlusion r,
+    /// roughness g). All three must be square and the same size, and seamless
+    /// if they are to tile. `tile_metres` is how many metres one tile covers.
+    pub fn load(dir: impl AsRef<std::path::Path>, tile_metres: f32) -> EngineResult<Self> {
+        let dir = dir.as_ref();
+        let read = |name: &str| crate::texture::load_rgba8_png(dir.join(name));
+        let (w, h, albedo) = read("albedo.png")?;
+        let (nw, nh, normal) = read("normal.png")?;
+        let (ow, oh, orm) = read("orm.png")?;
+        if w != h || (nw, nh) != (w, h) || (ow, oh) != (w, h) {
+            return Err(EngineError::InvalidValue(format!(
+                "texture set {}: albedo {w}x{h}, normal {nw}x{nh} and orm {ow}x{oh} must be square and the same size",
+                dir.display()
+            )));
+        }
+        if !(tile_metres.is_finite() && tile_metres > 0.0) {
+            return Err(EngineError::InvalidValue(format!(
+                "texture set {}: tile_metres must be above 0, got {tile_metres}",
+                dir.display()
+            )));
+        }
+        Ok(Self {
+            size: w,
+            tile_metres,
+            albedo,
+            normal,
+            orm,
+            normal_scale: 1.0,
+        })
+    }
+
     fn map(&self, rgba: &[u8]) -> AlbedoMap {
         AlbedoMap {
             width: self.size,
@@ -515,5 +552,34 @@ mod tests {
         assert_eq!(maps.triplanar, 4.0);
         assert!(maps.normal.is_some() && maps.orm.is_some());
         assert!(mesh.albedo().is_some());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_texture_set_loads_from_a_folder_and_refuses_mismatched_sizes() {
+        let dir = std::env::temp_dir().join(format!("engine-texset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = |name: &str, n: u32, px: [u8; 4]| {
+            image::RgbaImage::from_pixel(n, n, image::Rgba(px))
+                .save(dir.join(name))
+                .unwrap();
+        };
+        save("albedo.png", 8, [120, 110, 100, 255]);
+        save("normal.png", 8, [128, 128, 255, 255]);
+        save("orm.png", 8, [255, 200, 0, 255]);
+        let set = TextureLayer::load(&dir, 2.5).unwrap();
+        assert_eq!((set.size, set.tile_metres), (8, 2.5));
+        assert_eq!(&set.orm[..4], &[255, 200, 0, 255]);
+        let mut mesh = Mesh::box_at(
+            (0.0, 0.0, 0.0),
+            (1.0, 1.0, 1.0),
+            crate::color::rgb(200, 200, 200),
+        )
+        .unwrap();
+        set.apply_triplanar(&mut mesh).unwrap();
+        assert!(TextureLayer::load(&dir, 0.0).is_err());
+        save("orm.png", 4, [255, 200, 0, 255]);
+        assert!(TextureLayer::load(&dir, 2.5).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

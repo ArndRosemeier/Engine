@@ -1074,6 +1074,12 @@ of lighter and darker tone over the tiles, so a big floor does not show the
 same stones in a grid. `examples/materials_up_close` shows all three from
 across a court and from half a metre.
 
+**Your own texture sets.** `TextureLayer::load(folder, tile_metres)` reads
+`albedo.png`, `normal.png` (height in alpha, 0 deepest) and `orm.png` from a
+folder, the layout texgen makes, so photographed or generated stone gets the
+same triplanar projection, relief, grain and breakup:
+`TextureLayer::load("textures/rubble", 3.0)?.apply_triplanar(&mut wall)?`.
+
 ## Safety
 
 - Bad mesh, colour or NaN input returns `EngineError`.
