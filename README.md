@@ -493,6 +493,17 @@ too: by night each moon lights the cloud layer by its brightness and phase,
 and rims the thin edges near its disc in silver. An empty list keeps the one
 usual moon. See `examples/moons`.
 
+**A broken moon:** `MoonSpec::new(3.0, 29.5, 0.5).cracked(0.6).debris(0.85,
+8.0)` splits a moon's face with fissures (dark cuts on the lit side, a faint
+cold glow from its core on the dark side) and breaks chunks off its rim, and
+lays a ribbon of its debris along its path across the sky, horizon to
+horizon: a bright thread of dust with glinting specks and tumbling shards,
+densest and widest round the moon, thinning and narrowing away from it.
+The shards have a sunlit and a dark side; by day the ribbon is a faint
+ghost; clouds and overcast hide it like the moon. `cracked` and `debris`
+run 0 to 1, the width 1 to 30 degrees. `ENGINE_MOONS_BROKEN=1` on
+`examples/moons` breaks its big moon.
+
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
 same cloud layer, not from the weather's `sun`. A full moon in a gap of a

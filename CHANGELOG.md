@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.092 (2026-12-05)
+
+- A broken moon: MoonSpec::cracked splits a moon with fissures and breaks its rim; MoonSpec::debris lays a ribbon of its debris along its path, horizon to horizon.
+
 ## 0.091 (2026-12-05)
 
 - Moonlight through the clouds: a moon in a cloud gap lights the scene (silver on wet stone), one behind thick cloud does not, as the sky draws them.
