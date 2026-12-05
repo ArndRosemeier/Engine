@@ -50,6 +50,8 @@ pub struct LampFrame {
     pub origin1: Vec3,
     /// View-projection of each shadow layer, in layer order.
     pub shadow_views: Vec<Mat4>,
+    /// The layer of the rain view ([`rain_view`]), when there is one.
+    pub rain_layer: Option<u32>,
 }
 
 pub fn grid_origin(eye: Vec3, cell: f32) -> Vec3 {
@@ -93,6 +95,28 @@ pub fn spot_view(p: Vec3, dir: Vec3, angle_deg: f32, range: f32) -> Mat4 {
     ) * glam::camera::rh::view::look_at_mat4(p, p + dir, up)
 }
 
+/// Metres the rain view ([`rain_view`]) covers on each side of its centre,
+/// and how far above and below the centre it reaches.
+pub const RAIN_VIEW_HALF_M: f32 = 40.0;
+const RAIN_VIEW_DEPTH_M: f32 = 120.0;
+
+/// The rain view: a depth map looking straight down over `centre`, so a
+/// surface can tell whether anything stands between it and the sky (a roof,
+/// an arch, a tree). Snapped to its texel grid, so it does not shimmer as
+/// the camera moves.
+pub fn rain_view(centre: Vec3) -> Mat4 {
+    let texel = RAIN_VIEW_HALF_M * 2.0 / SHADOW_SIZE as f32;
+    let c = Vec3::new(
+        (centre.x / texel).round() * texel,
+        (centre.y / 4.0).round() * 4.0,
+        (centre.z / texel).round() * texel,
+    );
+    let h = RAIN_VIEW_HALF_M;
+    let top = c + Vec3::Y * RAIN_VIEW_DEPTH_M;
+    glam::camera::rh::proj::directx::orthographic(-h, h, -h, h, 0.0, RAIN_VIEW_DEPTH_M * 2.0)
+        * glam::camera::rh::view::look_at_mat4(top, c, -Vec3::Z)
+}
+
 /// Choose this frame's lamps, give the most important ones shadow layers and
 /// build the cell grid. `visible` says whether a sphere touches the view.
 pub fn build_frame(
@@ -100,6 +124,7 @@ pub fn build_frame(
     eye: Vec3,
     time: f32,
     shadow_budget: usize,
+    rain: Option<Mat4>,
     visible: impl Fn(Vec3, f32) -> bool,
 ) -> LampFrame {
     let origin0 = grid_origin(eye, CELL0_M);
@@ -131,6 +156,11 @@ pub fn build_frame(
         origin1,
         ..Default::default()
     };
+    // The rain view takes the first layer, ahead of the lamps.
+    if let Some(view) = rain {
+        frame.rain_layer = Some(0);
+        frame.shadow_views.push(view);
+    }
     let mut shadowed = 0;
     for (_, _, lamp, intensity) in &chosen {
         let mut layer = -1.0;
@@ -340,6 +370,9 @@ fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
 }
 
 // Light from every lamp reaching `p`, shaded like the sun (GGX specular).
+// Radius of a lamp's glowing part, for its highlight (metres).
+const LAMP_BULB_M: f32 = 0.08;
+
 fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32) -> vec3<f32> {
     if shadow.lamp_origin0.w < 0.5 {
@@ -376,10 +409,16 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         let h = safe_half(l, v);
         let nh = max(dot(n, h), 0.0);
         let lh = max(dot(l, h), 0.0);
-        let ar = roughness * roughness;
+        // A lamp is a small sphere, not a point (Karis 2013): widening the
+        // highlight by its size seen from here keeps its reflection in
+        // still water or polish a streak instead of a pinpoint, and the
+        // (alpha / widened)^2 factor keeps the light it reflects the same.
+        let alpha = roughness * roughness;
+        let reach = distance(lamp.pos_range.xyz, p);
+        let ar = min(alpha + LAMP_BULB_M / (2.0 * max(reach, 0.05)), 1.0);
         let a2 = ar * ar;
         let dd = nh * nh * (a2 - 1.0) + 1.0;
-        let dist = a2 / (PI * dd * dd);
+        let dist = a2 / (PI * dd * dd) * (alpha / ar) * (alpha / ar);
         let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
         let g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
         let f = f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - lh, 0.0), 5.0);
@@ -591,7 +630,7 @@ mod tests {
                 Lamp::point(Vec3::new(300.0, 1.0, 0.0), Color::WHITE, 50.0, 40.0),
             ),
         ];
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, |_, _| true);
+        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |_, _| true);
         assert_eq!(f.lamps.len(), 3);
         let near_a = read_cell(&f, Vec3::new(11.0, 1.0, 0.0));
         let near_far = read_cell(&f, Vec3::new(300.0, 1.0, 0.0));
@@ -615,7 +654,7 @@ mod tests {
                     .shadows(true),
             )
         });
-        let f = build_frame(lamps, Vec3::ZERO, 0.0, 2, |_, _| true);
+        let f = build_frame(lamps, Vec3::ZERO, 0.0, 2, None, |_, _| true);
         assert_eq!(f.shadow_views.len(), 12);
         let shadowed: Vec<f32> = f
             .lamps
@@ -638,7 +677,9 @@ mod tests {
                 Lamp::point(Vec3::new(-5.0, 0.0, 0.0), Color::WHITE, 3.0, 6.0),
             ),
         ];
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, |p, _| p.x > 0.0);
+        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |p, _| {
+            p.x > 0.0
+        });
         assert!(f.lamps.is_empty());
     }
 
@@ -653,5 +694,37 @@ mod tests {
             let ndc = c.truncate() / c.w;
             assert!(ndc.x.abs() < 1e-4 && ndc.y.abs() < 1e-4 && ndc.z > 0.0 && ndc.z < 1.0);
         }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_rain_view_takes_the_first_layer_ahead_of_lamp_shadows() {
+        let lamps = vec![(
+            1,
+            Lamp::spot(
+                Vec3::new(0.0, 3.0, 0.0),
+                -Vec3::Y,
+                60.0,
+                Color::WHITE,
+                5.0,
+                8.0,
+            )
+            .shadows(true),
+        )];
+        let rain = rain_view(Vec3::new(3.0, 0.0, 4.0));
+        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| {
+            true
+        });
+        assert_eq!(f.rain_layer, Some(0));
+        assert_eq!(f.shadow_views.len(), 2);
+        assert_eq!(
+            f.lamps[0].color[3], 1.0,
+            "the lamp's shadow moved to layer 1"
+        );
+        // Straight down: a point above another lands on the same texel, nearer.
+        let top = rain * Vec3::new(3.0, 5.0, 4.0).extend(1.0);
+        let low = rain * Vec3::new(3.0, 0.0, 4.0).extend(1.0);
+        assert!((top.x - low.x).abs() < 1e-5 && (top.y - low.y).abs() < 1e-5);
+        assert!(top.z / top.w < low.z / low.w && low.z / low.w <= 1.0);
     }
 }

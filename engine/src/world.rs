@@ -901,6 +901,14 @@ pub struct World {
     weather_rain: Option<(crate::particles::EmitterId, f32)>,
     /// Whether the weather's rain draws falling rain (default on).
     rain_particles: bool,
+    /// How wet surfaces are, 0..1, and how full their puddles (see
+    /// `World::tick_wetness`); a fixed value from `set_wetness` overrides
+    /// the weather. `wet_settled` is false until the first tick with a
+    /// sky, which starts at the weather's wetness instead of drying in.
+    wetness: f32,
+    puddles: f32,
+    wetness_fixed: Option<f32>,
+    wet_settled: bool,
     wind: f32,
     season: f32,
     /// Glow channels: colour (r < 0: the surface's own) and strength.
@@ -1109,6 +1117,10 @@ impl Default for World {
             moons: Vec::new(),
             weather_rain: None,
             rain_particles: true,
+            wetness: 0.0,
+            puddles: 0.0,
+            wetness_fixed: None,
+            wet_settled: false,
             wind: 0.5,
             season: 0.0,
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],

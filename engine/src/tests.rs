@@ -4624,3 +4624,47 @@ fn weather_rain_falls_with_the_weather_and_stops_with_it() {
         "it stops when the rain does"
     );
 }
+
+#[test]
+#[ignore = "full"]
+fn surfaces_get_wet_in_the_rain_and_dry_after() {
+    use crate::sky::{PhysicalSky, SkyWeather};
+    let mut world = crate::world::World::new();
+    world.tick_wetness(1.0 / 60.0);
+    assert_eq!(world.wetness(), 0.0, "no sky, no rain");
+
+    // A scene that opens in rain opens wet, puddles too.
+    world.set_physical_sky(Some(
+        PhysicalSky::at_hour(12.0).with_weather(SkyWeather::STORM),
+    ));
+    world.tick_wetness(1.0 / 60.0);
+    let soaked = world.wetness();
+    assert!(
+        soaked > 0.8,
+        "storm soaks at once on the first frame: {soaked}"
+    );
+    assert_eq!(world.puddles(), soaked);
+
+    // The rain stops: surfaces dry over minutes, puddles more slowly.
+    world.set_physical_sky(Some(PhysicalSky::at_hour(12.0)));
+    for _ in 0..60 * 60 {
+        world.tick_wetness(1.0 / 60.0);
+    }
+    assert!(
+        world.wetness() < soaked && world.wetness() > 0.0,
+        "drying, not dry after a minute"
+    );
+    assert!(world.puddles() > world.wetness(), "puddles dry more slowly");
+
+    // A fixed wetness wins over the weather until it is released.
+    world.set_wetness(Some(0.25)).unwrap();
+    world.tick_wetness(1.0 / 60.0);
+    assert_eq!((world.wetness(), world.puddles()), (0.25, 0.25));
+    assert!(world.set_wetness(Some(1.5)).is_err());
+    assert!(world.set_wetness(Some(f32::NAN)).is_err());
+    world.set_wetness(None).unwrap();
+    for _ in 0..600 {
+        world.tick_wetness(1.0);
+    }
+    assert_eq!(world.wetness(), 0.0, "dry again under a clear sky");
+}

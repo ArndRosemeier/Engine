@@ -45,13 +45,16 @@ pub struct Uniforms {
     pub sky_down: [f32; 3],
     /// 0 summer green, 0.5 early autumn, 1 full autumn colours.
     pub season: f32,
+    /// Rain on surfaces: x wetness, y puddles, z rain falling now (rings on
+    /// puddles), all 0..1; w unused.
+    pub weather: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 240 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 256 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -80,6 +83,7 @@ impl Uniforms {
             dither_frame: 0.0,
             sky_down: [1.0, 1.0, 1.0],
             season: 0.0,
+            weather: [0.0; 4],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -116,6 +120,7 @@ struct Uniforms {
     dither_frame: f32,
     sky_down: vec3<f32>,
     season: f32,
+    weather: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -941,6 +946,8 @@ struct TriSurface {
     albedo: vec4<f32>,
     n: vec3<f32>,
     orm: vec3<f32>,
+    // The normal map's height (alpha), 0 deepest; 1 without a normal map.
+    height: f32,
 };
 
 // Close detail (MaterialMaps::close_detail): a grain of small bumps, about
@@ -949,10 +956,11 @@ struct TriSurface {
 // bricks and flagstones without drawing a second pattern over them.
 const TRI_GRAIN_PER_METRE: f32 = 160.0;
 
-// Tangent-space normal of one projection.
-fn tri_normal(uv: vec2<f32>) -> vec3<f32> {
-    let t = textureSample(normal_tex, albedo_sampler, uv).xyz * 2.0 - 1.0;
-    return vec3<f32>(t.xy * mat.normal_scale, t.z);
+// Tangent-space normal of one projection, and its height (w).
+fn tri_normal(uv: vec2<f32>) -> vec4<f32> {
+    let s = textureSample(normal_tex, albedo_sampler, uv);
+    let t = s.xyz * 2.0 - 1.0;
+    return vec4<f32>(t.xy * mat.normal_scale, t.z, s.a);
 }
 
 // Large patches of tone a few tiles across (MaterialMaps::breakup): a tiled
@@ -1054,9 +1062,13 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     let orm = material_orm(uvx) * w.x + material_orm(uvy) * w.y + material_orm(uvz) * w.z;
     out.orm = vec3<f32>(orm.x, orm.y * breakup.y, orm.z);
     var tone = breakup.x;
-    var tx = tri_normal(uvx);
-    var ty = tri_normal(uvy);
-    var tz = tri_normal(uvz);
+    let sx = tri_normal(uvx);
+    let sy = tri_normal(uvy);
+    let sz = tri_normal(uvz);
+    var tx = sx.xyz;
+    var ty = sy.xyz;
+    var tz = sz.xyz;
+    out.height = select(1.0, sx.w * w.x + sy.w * w.y + sz.w * w.z, mat.has_normal > 0.5);
 
     // Close detail: the grain tilts the normal and shades the colour a
     // little. Measured in the mesh's own metres, so it moves with the mesh.
@@ -1086,6 +1098,73 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     out.n = normalize(n_world + tilt * 0.9);
     return out;
 }
+
+// ---- Rain on surfaces (World::set_wetness, or the weather's rain) ----
+
+// How open `p` is to the rain: 1 under the sky, 0 under a roof. The rain
+// view is a depth map looking straight down; what it does not see is
+// sheltered. Asked a little out from the surface and above it, so a wall
+// asks about the ground in front of it rather than about its own top.
+fn rain_exposure(p: vec3<f32>, geo_n: vec3<f32>) -> f32 {
+    if shadow.rain_layer == 0u {
+        return 1.0;
+    }
+    let layer = i32(shadow.rain_layer) - 1;
+    let q = p + vec3<f32>(geo_n.x, 0.0, geo_n.z) * 0.35 + vec3<f32>(0.0, 0.2, 0.0);
+    let clip = lamp_views[layer] * vec4<f32>(q, 1.0);
+    let ndc = clip.xyz / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    var s = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y)) * RAIN_VIEW_TEXEL * 0.6;
+            s += textureSampleCompareLevel(lamp_shadow_map, shadow_samp, uv + o, layer, ndc.z);
+        }
+    }
+    return s / 9.0;
+}
+
+// Rings where drops land on standing water: cells of RAIN_RING_CELL metres,
+// each with one ring that grows and fades on its own beat. Returns the slope
+// the rings give the water (along x, along z).
+fn rain_rings(xz: vec2<f32>, t: f32) -> vec2<f32> {
+    let g = xz / RAIN_RING_CELL;
+    let base = floor(g);
+    var slope = vec2<f32>(0.0);
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let c = base + vec2<f32>(f32(i), f32(j));
+            let h = hash33(vec3<f32>(c, 7.0));
+            let centre = (c + h.xy) * RAIN_RING_CELL;
+            let age = fract(t * (0.9 + h.z * 0.6) + h.x * 7.0);
+            let d = xz - centre;
+            let r = length(d);
+            let x = (r - age * 0.16) / 0.012;
+            if abs(x) < 3.0 && r > 1e-4 {
+                // A small travelling wave: the slope of a sine under a
+                // narrow window, fading as the ring grows.
+                let fade = (1.0 - age) * (1.0 - age);
+                slope += d / r * (-sin(x * 2.0) * exp(-x * x * 0.5) * fade);
+            }
+        }
+    }
+    return slope;
+}
+
+// Where water stands on an upward face, 0..1: in the low parts of the
+// height map (when there is one) and in broad dips of a few metres, which
+// keep puddles in patches. `level` is how full puddles are there.
+fn puddle_water(xz: vec2<f32>, height: f32, has_height: bool, level: f32) -> f32 {
+    let basin = value3(vec3<f32>(xz * 0.3, 3.7)) * 0.65 + value3(vec3<f32>(xz * 1.1, 9.1)) * 0.35;
+    let ground = select(basin, height * 0.35 + basin * 0.65, has_height);
+    return smoothstep(0.0, 0.04, level * 0.56 - ground);
+}
+
+const RAIN_VIEW_TEXEL: f32 = 1.0 / 512.0;
+const RAIN_RING_CELL: f32 = 0.22;
 
 // Without MSAA there is no alpha-to-coverage: opaque pipelines then turn
 // partial coverage (leaf edges, cut-out texels) into a per-pixel dither that
@@ -1164,11 +1243,13 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         var n: vec3<f32>;
         var orm: vec3<f32>;
         var texel: vec4<f32>;
+        var height = 1.0;
         if mat.triplanar.x > 0.0 {
             let t = triplanar_surface(in, geo_n);
             n = t.n;
             orm = t.orm;
             texel = t.albedo;
+            height = t.height;
             if dbg(2048u) {
                 n = geo_n;
                 orm = vec3<f32>(1.0);
@@ -1177,6 +1258,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             n = mapped_normal(geo_n, in.world_p, in.uv);
             orm = material_orm(in.uv);
             texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+            let huv = in.uv * mat.normal_uv.xy + mat.normal_uv.zw;
+            height = select(1.0, textureSample(normal_tex, albedo_sampler, huv).a, mat.has_normal > 0.5);
         }
         var surf: MaterialOut;
         surf.color = in.color * texel;
@@ -1196,6 +1279,32 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             m.params = custom_params();
             surf = custom_material(m, surf);
             surf.normal = normalize(surf.normal);
+        }
+        // Rain: a film that darkens porous surfaces and makes them glossy,
+        // and on faces that look up, puddles with rings where drops land.
+        if u.weather.x > 0.0 && !dbg(2048u) {
+            let exposure = rain_exposure(in.world_p, geo_n);
+            let facing = smoothstep(-0.2, 0.3, geo_n.y) * mix(0.85, 1.0, saturate(geo_n.y));
+            let wet = u.weather.x * exposure * facing;
+            let porous = smoothstep(0.2, 0.6, surf.roughness) * (1.0 - surf.metallic);
+            surf.color = vec4<f32>(surf.color.rgb * mix(1.0, 0.45, wet * porous), surf.color.a);
+            // The film fills the finest bumps: smoother, and a little flatter.
+            surf.roughness = mix(surf.roughness, min(surf.roughness, 0.3), wet);
+            surf.normal = normalize(mix(surf.normal, geo_n, wet * 0.35));
+            let level = u.weather.y * exposure * smoothstep(0.88, 0.98, geo_n.y);
+            if level > 0.0 {
+                let water = puddle_water(in.world_p.xz, height, mat.has_normal > 0.5, level);
+                if water > 0.0 {
+                    var slope = vec2<f32>(0.0);
+                    if u.weather.z > 0.0 {
+                        slope = rain_rings(in.world_p.xz, u.time) * 0.35 * u.weather.z;
+                    }
+                    let still = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+                    surf.normal = normalize(mix(surf.normal, still, water));
+                    surf.roughness = mix(surf.roughness, 0.02, water);
+                    surf.color = vec4<f32>(surf.color.rgb * mix(1.0, 0.8, water), surf.color.a);
+                }
+            }
         }
         let l = normalize(u.light_dir);
         let ndl = max(dot(surf.normal, l), 0.0);

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.088 (2026-12-05)
+
+- Wet in the rain: surfaces darken and gloss, puddles stand in the low parts of stone with rings from the drops, roofs keep the ground dry. Lamp highlights widen by the lamp's size, so torches show in puddles.
+
 ## 0.087 (2026-12-05)
 
 - Stone up close: texgen surfaces get relief depth (mortar and flagstone gaps sink in, parallax occlusion), a fine grain where the texture runs out of pixels, and large tone patches that hide tiling on big floors. New example materials_up_close. TextureLayer::load reads your own texture sets (albedo, normal with height, orm) from a folder.

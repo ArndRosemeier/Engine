@@ -542,6 +542,7 @@ impl Renderer {
             dither_frame: (self.taa_frame % 64) as f32,
             sky_down: sky_light.down,
             season: world.season(),
+            weather: [world.wetness(), world.puddles(), world.rain_now(), 0.0],
             glow: world.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land

@@ -52,7 +52,8 @@ pub struct ShadowUniforms {
     pub gi_origin: [f32; 3],
     pub gi_spacing: f32,
     pub gi_dims: [u32; 3],
-    pub _pad1: u32,
+    /// The rain view's layer in the lamp shadow maps plus one; 0 for none.
+    pub rain_layer: u32,
     /// Lamp grid origins (see `lights.rs`); `lamp_origin0.w` is the lamp count.
     pub lamp_origin0: [f32; 4],
     pub lamp_origin1: [f32; 4],
@@ -152,7 +153,7 @@ struct ShadowUniforms {
     gi_origin: vec3<f32>,
     gi_spacing: f32,
     gi_dims: vec3<u32>,
-    _pad1: u32,
+    rain_layer: u32,
     lamp_origin0: vec4<f32>,
     lamp_origin1: vec4<f32>,
 };
@@ -1823,12 +1824,15 @@ impl ShadowGpu {
             eye,
             world.time(),
             world.lamp_shadow_budget(),
+            // Wet surfaces ask the rain view whether they are under a roof.
+            (world.wetness() > 0.0).then(|| super::lights::rain_view(world.camera().target())),
             |p, r| view.intersects_sphere(p, r),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         self.decals.upload(queue, world, eye);
         uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
+        uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
         let light = world.light().direction.normalize_or_zero();
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;

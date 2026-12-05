@@ -458,6 +458,21 @@ the oldest make room. See `examples/decals`.
 the rain; it follows the camera and stops when the weather clears.
 `world.set_rain_particles(false)` keeps only what rain does to the sky.
 
+**Wet in the rain:** the same rain soaks the scene. Surfaces turn darker
+(porous stone more, metal not at all) and glossy; faces that look up gather
+puddles in the low parts of their height map (the alpha of a normal map, as
+texgen layers and `TextureLayer::load` sets carry) and in broad dips, flat
+and mirror-smooth, with rings where drops land. Anything with a roof over it
+(an arch, a canopy, a tree) stays dry: a depth view looking straight down
+over 80 m around the camera tells what the rain reaches, and takes the first
+lamp-shadow layer while anything is wet. A scene that opens in rain opens
+wet; after that surfaces soak in about 40 s and dry over minutes, puddles
+more slowly. `world.set_wetness(Some(0.0..=1.0))` fixes it (wet streets
+after the rain), `None` follows the weather again; `world.wetness()` and
+`world.puddles()` read it. Lit by lamps, puddles show them as streaks: lamp
+highlights are widened by the size of the lamp. `ENGINE_CLOSEUP_WEATHER=rain`
+on `examples/materials_up_close` shows it.
+
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),
 MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),

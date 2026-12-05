@@ -453,6 +453,7 @@ impl App {
                     world.tick_rain()
                 });
             });
+            timed!(self, "tick.wetness", self.world.tick_wetness(dt));
             timed!(self, "tick.effects", self.world.tick_effects(dt));
             timed!(self, "tick.water", self.world.tick_water(dt));
             timed!(self, "tick.auto_quality", self.world.tick_auto_quality(dt));
