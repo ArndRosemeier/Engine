@@ -4714,3 +4714,44 @@ fn weathering_is_off_until_asked_and_refuses_out_of_range_values() {
     assert!(Weathering::NONE.edge_width(0.0).is_err());
     assert!(Weathering::NONE.edge_width(2.0).is_err());
 }
+
+#[test]
+#[ignore = "full"]
+fn eye_adaptation_is_off_until_asked_and_follows_the_light_within_its_range() {
+    use crate::world::EyeAdaptation;
+    let mut world = crate::world::World::new();
+    assert_eq!(world.eye_adaptation(), None, "off by default");
+    assert_eq!(world.eye_adaptation_stops(), 0.0);
+    let eye = EyeAdaptation::default();
+    world.set_eye_adaptation(Some(eye));
+    assert_eq!(world.eye_adaptation(), Some(eye));
+    // A dark view (8 stops under the key) opens up, but only to the range.
+    let (darker, brighter) = eye.range_stops();
+    let dark = eye.target_stops(-11.0, -3.0);
+    assert_eq!(dark, brighter);
+    let glare = eye.target_stops(5.0, -3.0);
+    assert_eq!(glare, darker);
+    // An evenly lit view needs nothing.
+    assert_eq!(eye.target_stops(-3.0, -3.0), 0.0);
+    // The eye gets used to glare faster than to the dark.
+    let into_dark = eye.step(0.0, 2.0, 0.5);
+    let into_glare = eye.step(2.0, 0.0, 0.5);
+    assert!(into_dark > 0.0 && into_dark < 2.0);
+    assert!(2.0 - into_glare > into_dark, "darkening is faster");
+    // It settles: many small steps reach the target.
+    let mut s = 0.0;
+    for _ in 0..600 {
+        s = eye.step(s, 2.0, 1.0 / 60.0);
+    }
+    assert!((s - 2.0).abs() < 0.01);
+    // Bad values are refused.
+    assert!(eye.range(-1.0, 2.0).is_err());
+    assert!(eye.range(1.0, 9.0).is_err());
+    assert!(eye.speeds(0.0, 1.0).is_err());
+    assert!(eye.strength(1.5).is_err());
+    assert!(eye.strength(f32::NAN).is_err());
+    assert!(eye.compensation(5.0).is_err());
+    let custom = eye.range(2.0, 4.0).unwrap().strength(0.8).unwrap();
+    assert_eq!(custom.range_stops(), (-2.0, 4.0));
+    assert_eq!(custom.strength_share(), 0.8);
+}

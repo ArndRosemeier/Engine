@@ -512,6 +512,21 @@ dims as a cloud drifts across, and a moon behind thick overcast gives none.
 `PhysicalSky::cloud_alpha(direction, eye, time)` says how solid the clouds
 are in any direction.
 
+**Eyes that adjust (auto exposure):**
+`world.set_eye_adaptation(Some(EyeAdaptation::default()))` meters how
+bright the view is each frame and moves the exposure towards it: in a dark
+tunnel the walls slowly come out of the gloom, and stepping back into the
+sun first glares, then settles. It corrects around the exposure the sky
+already sets, so night still looks like night: by default it makes up half
+the difference to an evenly lit view, up to 3 stops brighter and 1 darker,
+gets used to glare in about a third of a second and to the dark in about
+one and a half. `.range(darker, brighter)`, `.speeds(brighten, darken)`,
+`.strength(share)` and `.compensation(stops)` change that. Open sky counts
+as no brighter than half white, so a view with a lot of sky does not stop
+the eye down. `world.reset_eye_adaptation()` takes the next view as it is
+(after a cut or a teleport), and `world.eye_adaptation_stops()` says how
+far it has adapted. Off by default; see `examples/eye_adaptation`.
+
 **Crowds:** `let crowd = world.add_crowd(model, CrowdProfile::new("idle",
 "walk").walk_speed(1.2))?`, then `add_crowd_agent(crowd, place)?` per person
 and `set_crowd_agent(crowd, agent, place, speed_mps)?` as they move. Far
@@ -954,6 +969,7 @@ cargo run --release -p <name>
 | `batch_churn` | Instance batches that change, vanish and come back (a city size switch) |
 | `fluids` | 3D water that pours, fills a basin, floats crates and follows a sideways pull |
 | `materials_up_close` | Stone walls and floors from up close and far away: detail near the camera, no visible tiling |
+| `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

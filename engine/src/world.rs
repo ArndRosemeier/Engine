@@ -568,6 +568,137 @@ impl Weathering {
     }
 }
 
+/// Eye adaptation (auto exposure): the camera meters how bright the view
+/// is and opens up in the dark or stops down in glare over a second or two,
+/// like an eye stepping out of a cave into daylight. It corrects around the
+/// exposure the sky (or `BloomSettings::exposure`) sets, within a range of
+/// stops, so a night scene still looks like night. Off by default:
+/// `World::set_eye_adaptation(Some(EyeAdaptation::default()))`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EyeAdaptation {
+    min_stops: f32,
+    max_stops: f32,
+    brighten_per_s: f32,
+    darken_per_s: f32,
+    compensation: f32,
+    strength: f32,
+}
+
+impl Default for EyeAdaptation {
+    /// Up to 3 stops brighter in the dark and 1 darker in glare (the sky
+    /// already sets daylight right); the eye
+    /// gets used to glare in about a third of a second and to the dark in
+    /// about a second and a half; it makes up half the difference to an
+    /// evenly lit view, so a dark place still reads as dark.
+    fn default() -> Self {
+        Self {
+            min_stops: -1.0,
+            max_stops: 3.0,
+            brighten_per_s: 0.7,
+            darken_per_s: 3.0,
+            compensation: 0.0,
+            strength: 0.5,
+        }
+    }
+}
+
+impl EyeAdaptation {
+    /// How far the eye may correct, in stops (each a factor of 2): `darker`
+    /// (0 to 8) in glare and `brighter` (0 to 8) in the dark.
+    pub fn range(self, darker: f32, brighter: f32) -> EngineResult<Self> {
+        for (name, v) in [("darker", darker), ("brighter", brighter)] {
+            if !(0.0..=8.0).contains(&v) {
+                return Err(EngineError::InvalidValue(format!(
+                    "eye adaptation range {name} must be between 0 and 8 stops, got {v}"
+                )));
+            }
+        }
+        Ok(Self {
+            min_stops: -darker,
+            max_stops: brighter,
+            ..self
+        })
+    }
+
+    /// How fast the eye follows, as rates per second (0.05 to 50): about
+    /// the inverse of the seconds it takes to get most of the way there.
+    pub fn speeds(self, brighten: f32, darken: f32) -> EngineResult<Self> {
+        for (name, v) in [("brighten", brighten), ("darken", darken)] {
+            if !(0.05..=50.0).contains(&v) {
+                return Err(EngineError::InvalidValue(format!(
+                    "eye adaptation {name} speed must be between 0.05 and 50 per second, got {v}"
+                )));
+            }
+        }
+        Ok(Self {
+            brighten_per_s: brighten,
+            darken_per_s: darken,
+            ..self
+        })
+    }
+
+    /// Share of the difference to an evenly lit view that the eye makes up
+    /// (0 to 1): 1 makes every place equally bright, 0.5 keeps more mood.
+    pub fn strength(self, strength: f32) -> EngineResult<Self> {
+        if !(0.0..=1.0).contains(&strength) {
+            return Err(EngineError::InvalidValue(format!(
+                "eye adaptation strength must be between 0 and 1, got {strength}"
+            )));
+        }
+        Ok(Self { strength, ..self })
+    }
+
+    /// Stops added after adapting (-4 to 4): positive for a brighter image.
+    pub fn compensation(self, stops: f32) -> EngineResult<Self> {
+        if !(-4.0..=4.0).contains(&stops) {
+            return Err(EngineError::InvalidValue(format!(
+                "eye adaptation compensation must be between -4 and 4 stops, got {stops}"
+            )));
+        }
+        Ok(Self {
+            compensation: stops,
+            ..self
+        })
+    }
+
+    /// The range in stops: (most darkening as a negative number, most brightening).
+    pub fn range_stops(self) -> (f32, f32) {
+        (self.min_stops, self.max_stops)
+    }
+
+    /// (brighten, darken) rates per second.
+    pub fn speeds_per_s(self) -> (f32, f32) {
+        (self.brighten_per_s, self.darken_per_s)
+    }
+
+    pub fn strength_share(self) -> f32 {
+        self.strength
+    }
+
+    pub fn compensation_stops(self) -> f32 {
+        self.compensation
+    }
+
+    /// The correction in stops the eye aims for when the view's average
+    /// brightness is `measured_log2` (log2 of the mean luminance after the
+    /// base exposure); `key_log2` is the brightness of an evenly lit view.
+    pub(crate) fn target_stops(self, measured_log2: f32, key_log2: f32) -> f32 {
+        let full = key_log2 - measured_log2;
+        (full * self.strength).clamp(self.min_stops, self.max_stops) + self.compensation
+    }
+
+    /// One step of `dt` seconds from `current` stops towards `target`:
+    /// faster when it darkens (glare) than when it brightens (the dark).
+    pub(crate) fn step(self, current: f32, target: f32, dt: f32) -> f32 {
+        let rate = if target < current {
+            self.darken_per_s
+        } else {
+            self.brighten_per_s
+        };
+        current + (target - current) * (1.0 - (-rate * dt.max(0.0)).exp())
+    }
+}
+
 /// Global illumination: sky light that knows about walls, roofs and caves,
 /// plus sunlight bounced off nearby surfaces. Light probes around the camera
 /// trace a voxel copy of the scene that is rebuilt whenever geometry changes,
@@ -1021,6 +1152,11 @@ pub struct World {
     bloom: BloomSettings,
     ambient_occlusion: Option<AmbientOcclusion>,
     weathering: Weathering,
+    eye_adaptation: Option<EyeAdaptation>,
+    /// Raised by `reset_eye_adaptation`: the renderer snaps to the new view.
+    eye_adaptation_epoch: u64,
+    /// The renderer's correction last frame, in stops.
+    eye_adaptation_stops: f32,
     global_illumination: Option<GlobalIllumination>,
     /// Smooth destructible terrain, meshed by the renderer on the GPU.
     voxel_terrain: Option<crate::voxel_terrain::VoxelTerrain>,
@@ -1219,6 +1355,9 @@ impl Default for World {
             bloom: BloomSettings::default(),
             ambient_occlusion: Some(AmbientOcclusion::default()),
             weathering: Weathering::NONE,
+            eye_adaptation: None,
+            eye_adaptation_epoch: 0,
+            eye_adaptation_stops: 0.0,
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
             voxel_baseline_rev: 0,

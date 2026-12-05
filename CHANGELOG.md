@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.094 (2026-12-05)
+
+- Eye adaptation: auto exposure that opens up in dark places and stops down in glare, around the sky's own exposure (World::set_eye_adaptation).
+
 ## 0.093 (2026-12-05)
 
 - Spruce and fir: two dark conifer species with their own bark (scaly spruce, smooth blistered fir); the bark atlas now holds 16 strips.

@@ -84,6 +84,35 @@ impl World {
         self.weathering
     }
 
+    /// Turn eye adaptation (auto exposure) on or off; see [`EyeAdaptation`].
+    pub fn set_eye_adaptation(&mut self, eye: Option<EyeAdaptation>) {
+        self.eye_adaptation = eye;
+    }
+
+    pub fn eye_adaptation(&self) -> Option<EyeAdaptation> {
+        self.eye_adaptation
+    }
+
+    /// Let the eye take the next view as it is, without fading: call it
+    /// after a cut or a teleport.
+    pub fn reset_eye_adaptation(&mut self) {
+        self.eye_adaptation_epoch += 1;
+    }
+
+    pub(crate) fn eye_adaptation_epoch(&self) -> u64 {
+        self.eye_adaptation_epoch
+    }
+
+    /// How far the eye has adapted, in stops, as of the last frame drawn:
+    /// positive when it opened up in the dark, negative in glare, 0 off.
+    pub fn eye_adaptation_stops(&self) -> f32 {
+        self.eye_adaptation_stops
+    }
+
+    pub(crate) fn set_eye_adaptation_stops(&mut self, stops: f32) {
+        self.eye_adaptation_stops = stops;
+    }
+
     /// Screen-space reflections (on by default; see [`crate::reflections`]).
     pub fn screen_space_reflections(&self) -> Option<crate::reflections::ScreenSpaceReflections> {
         self.ssr

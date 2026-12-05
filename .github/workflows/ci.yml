@@ -110,6 +110,9 @@ jobs:
       - name: "materials_up_close (stone walls and floors, near and far)"
         run: python3 tools/verify.py materials_up_close --frames 150 --width 640 --height 360
 
+      - name: "eye_adaptation (Eye adaptation: the view opens up in a dark tunnel and stops)"
+        run: python3 tools/verify.py eye_adaptation --frames 720 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

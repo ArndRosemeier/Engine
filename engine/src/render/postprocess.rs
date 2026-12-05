@@ -9,7 +9,9 @@
 //! wide glow instead of one tight halo.
 
 use crate::grading::ColorGrade;
-use crate::world::{BloomSettings, ToneMap};
+use crate::world::{BloomSettings, EyeAdaptation, ToneMap};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -17,6 +19,14 @@ pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Most bloom levels below the half-size first level. Six levels reach about
 /// a sixtieth of the screen, a wide enough glow without washing the image.
 const MAX_BLOOM_LEVELS: u32 = 6;
+
+/// The light meter: the scene's log brightness on a coarse grid.
+const METER_W: u32 = 64;
+const METER_H: u32 = 36;
+const AVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+/// log2 of the mean luminance (after the base exposure) of a view the eye
+/// leaves as it is: what the engine's own daylight scenes meter at.
+const EYE_KEY_LOG2: f32 = -3.3;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -163,6 +173,8 @@ pub struct Postprocess {
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
+    /// Eye adaptation: the light meter and the exposure it settles on.
+    eye: Metering,
     /// Window size (bloom and tone mapping).
     width: u32,
     height: u32,
@@ -173,6 +185,246 @@ pub struct Postprocess {
 struct Pass {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
+}
+
+/// Eye adaptation on the GPU and the CPU: a meter pass averages the scene's
+/// log brightness on a coarse grid, a reduce pass weights that grid towards
+/// the centre into one number, which is read back a frame later (in a
+/// verify run, at once, so frames repeat exactly). The CPU then moves the
+/// exposure towards it at the eye's speeds.
+struct Metering {
+    grid: Target,
+    _average: wgpu::Texture,
+    average_view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    meter_pipeline: wgpu::RenderPipeline,
+    reduce_pipeline: wgpu::RenderPipeline,
+    meter_pass: Pass,
+    reduce_pass: Pass,
+    /// A copy into `readback` was recorded this frame.
+    copied: bool,
+    /// The read-back buffer is mapping: 0 pending, 1 done, 2 failed.
+    mapping: Option<Arc<AtomicU8>>,
+    /// The last metered log2 brightness.
+    measured: Option<f32>,
+    /// The correction now, in stops.
+    stops: f32,
+    /// Take the next measurement as it is (first frame, after a reset).
+    snap: bool,
+    last_time: Option<f32>,
+    epoch: u64,
+}
+
+impl Metering {
+    fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        scene: &Target,
+        meter_pipeline: wgpu::RenderPipeline,
+        reduce_pipeline: wgpu::RenderPipeline,
+    ) -> Self {
+        let grid = Target::with_samples(device, "eye-meter-grid", METER_W, METER_H, 1);
+        let average = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("eye-meter-average"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: AVERAGE_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let average_view = average.create_view(&wgpu::TextureViewDescriptor::default());
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("eye-meter-readback"),
+            size: 256,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let meter_pass = make_pass(
+            device,
+            layout,
+            sampler,
+            "eye-meter",
+            &scene.view,
+            &scene.view,
+        );
+        let reduce_pass = make_pass(
+            device,
+            layout,
+            sampler,
+            "eye-reduce",
+            &grid.view,
+            &grid.view,
+        );
+        Self {
+            grid,
+            _average: average,
+            average_view,
+            readback,
+            meter_pipeline,
+            reduce_pipeline,
+            meter_pass,
+            reduce_pass,
+            copied: false,
+            mapping: None,
+            measured: None,
+            stops: 0.0,
+            snap: true,
+            last_time: None,
+            epoch: 0,
+        }
+    }
+
+    /// The scene target changed (resize).
+    fn rebind(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        scene: &Target,
+    ) {
+        self.meter_pass = make_pass(
+            device,
+            layout,
+            sampler,
+            "eye-meter",
+            &scene.view,
+            &scene.view,
+        );
+    }
+
+    /// Pick up a finished read-back. In a verify run it was waited for.
+    fn collect(&mut self, device: &wgpu::Device) {
+        let Some(flag) = self.mapping.as_ref() else {
+            return;
+        };
+        if flag.load(Ordering::Acquire) == 0 {
+            let _ = device.poll(wgpu::PollType::Poll);
+        }
+        match flag.load(Ordering::Acquire) {
+            0 => {}
+            1 => {
+                let value = {
+                    let bytes = self.readback.slice(..16).get_mapped_range();
+                    f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+                };
+                self.readback.unmap();
+                self.mapping = None;
+                if value.is_finite() {
+                    self.measured = Some(value);
+                }
+            }
+            _ => self.mapping = None,
+        }
+    }
+
+    /// The correction in stops for this frame.
+    fn adapt(&mut self, eye: Option<EyeAdaptation>, time: f32, epoch: u64) -> f32 {
+        let dt = self
+            .last_time
+            .map_or(0.0, |last| (time - last).clamp(0.0, 0.25));
+        self.last_time = Some(time);
+        let Some(eye) = eye else {
+            self.stops = 0.0;
+            self.snap = true;
+            self.measured = None;
+            return 0.0;
+        };
+        if epoch != self.epoch {
+            self.epoch = epoch;
+            self.snap = true;
+            self.measured = None;
+        }
+        if let Some(measured) = self.measured {
+            let target = eye.target_stops(measured, EYE_KEY_LOG2);
+            self.stops = if std::mem::take(&mut self.snap) {
+                target
+            } else {
+                eye.step(self.stops, target, dt)
+            };
+        }
+        self.stops
+    }
+
+    /// Record the meter and reduce passes, and the copy for the read-back
+    /// when the buffer is free.
+    fn encode(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        base: PostprocessUniform,
+    ) {
+        let meter = PostprocessUniform {
+            texel_size: [1.0 / METER_W as f32, 1.0 / METER_H as f32],
+            ..base
+        };
+        queue.write_buffer(&self.meter_pass.uniform, 0, bytemuck::bytes_of(&meter));
+        draw_fullscreen(
+            encoder,
+            "eye-meter-pass",
+            &self.grid.view,
+            &self.meter_pipeline,
+            &self.meter_pass.bind,
+            true,
+        );
+        queue.write_buffer(&self.reduce_pass.uniform, 0, bytemuck::bytes_of(&meter));
+        draw_fullscreen(
+            encoder,
+            "eye-reduce-pass",
+            &self.average_view,
+            &self.reduce_pipeline,
+            &self.reduce_pass.bind,
+            true,
+        );
+        if self.mapping.is_none() {
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self._average,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: None,
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.copied = true;
+        }
+    }
+
+    fn after_submit(&mut self, device: &wgpu::Device) {
+        if !std::mem::take(&mut self.copied) {
+            return;
+        }
+        let flag = Arc::new(AtomicU8::new(0));
+        let done = flag.clone();
+        self.readback
+            .slice(..16)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                done.store(if result.is_ok() { 1 } else { 2 }, Ordering::Release);
+            });
+        self.mapping = Some(flag);
+        if crate::verify::steady_frames() {
+            let _ = device.poll(wgpu::PollType::Wait);
+            self.collect(device);
+        }
+    }
 }
 
 impl Postprocess {
@@ -266,9 +518,19 @@ impl Postprocess {
         let down = make("bloom-down", "fs_down", HDR_FORMAT, None);
         let up = make("bloom-up", "fs_up", HDR_FORMAT, Some(additive));
         let composite = make("tone-map-composite", "fs_composite", surface_format, None);
+        let meter_pipeline = make("eye-meter", "fs_meter", HDR_FORMAT, None);
+        let reduce_pipeline = make("eye-reduce", "fs_reduce", AVERAGE_FORMAT, None);
         let scene = Target::with_samples(device, "hdr-scene-color", width, height, 1);
         let bloom = BloomChain::new(device, width, height);
         let passes = create_passes(device, &layout, &sampler, &scene, &bloom);
+        let eye = Metering::new(
+            device,
+            &layout,
+            &sampler,
+            &scene,
+            meter_pipeline,
+            reduce_pipeline,
+        );
         Self {
             scene,
             upscaled: None,
@@ -281,6 +543,7 @@ impl Postprocess {
             down,
             up,
             composite,
+            eye,
             width: width.max(1),
             height: height.max(1),
             scene_size: (width.max(1), height.max(1)),
@@ -308,6 +571,12 @@ impl Postprocess {
             self.upscaled.as_ref().unwrap_or(&self.scene),
             &self.bloom,
         );
+        self.eye.rebind(
+            device,
+            &self.layout,
+            &self.sampler,
+            self.upscaled.as_ref().unwrap_or(&self.scene),
+        );
         self.width = width;
         self.height = height;
         self.scene_size = scene;
@@ -332,14 +601,28 @@ impl Postprocess {
         }
     }
 
+    /// After the frame's commands are submitted: start reading the light
+    /// meter back.
+    pub fn after_submit(&mut self, device: &wgpu::Device) {
+        self.eye.after_submit(device);
+    }
+
+    /// The eye's correction this frame, in stops (0 with adaptation off).
+    pub fn eye_stops(&self) -> f32 {
+        self.eye.stops
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
-        &self,
+        &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
         settings: BloomSettings,
         grade: ColorGrade,
         tone_map: ToneMap,
+        eye: (Option<EyeAdaptation>, f32, u64),
     ) {
         let levels = self.bloom.levels();
         let bloom_on = settings.enabled() && settings.intensity() > 0.0;
@@ -367,6 +650,16 @@ impl Postprocess {
             saturation: grade.saturation,
             highlights: grade.highlights.to_array(),
             vignette: grade.vignette,
+        };
+        let (eye_settings, time, epoch) = eye;
+        self.eye.collect(device);
+        let stops = self.eye.adapt(eye_settings, time, epoch);
+        if eye_settings.is_some() {
+            self.eye.encode(queue, encoder, base);
+        }
+        let base = PostprocessUniform {
+            exposure: base.exposure * stops.exp2(),
+            ..base
         };
         let write = |pass: &Pass, texel_size: [f32; 2]| {
             let uniform = PostprocessUniform { texel_size, ..base };
@@ -456,6 +749,59 @@ fn create_msaa_target(device: &wgpu::Device, width: u32, height: u32) -> Option<
         .then(|| Target::with_samples(device, "hdr-scene-color-msaa", width, height, samples))
 }
 
+/// One pass's uniform and bind group: two textures, the sampler, the uniform.
+fn make_pass(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    label: &str,
+    first: &wgpu::TextureView,
+    second: &wgpu::TextureView,
+) -> Pass {
+    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::bytes_of(&PostprocessUniform {
+            threshold: 1.0,
+            knee: 0.5,
+            intensity: 0.0,
+            exposure: 1.0,
+            texel_size: [1.0, 1.0],
+            tone_map: 1.0,
+            _pad: 0.0,
+            balance: [1.0; 3],
+            contrast: 1.0,
+            shadows: [1.0; 3],
+            saturation: 1.0,
+            highlights: [1.0; 3],
+            vignette: 0.0,
+        }),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(first),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(second),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: uniform.as_entire_binding(),
+            },
+        ],
+    });
+    Pass { uniform, bind }
+}
+
 /// Uniforms and bind groups for every pass, in `encode`'s order.
 fn create_passes(
     device: &wgpu::Device,
@@ -465,48 +811,7 @@ fn create_passes(
     bloom: &BloomChain,
 ) -> Vec<Pass> {
     let make = |label: &str, first: &wgpu::TextureView, second: &wgpu::TextureView| {
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::bytes_of(&PostprocessUniform {
-                threshold: 1.0,
-                knee: 0.5,
-                intensity: 0.0,
-                exposure: 1.0,
-                texel_size: [1.0, 1.0],
-                tone_map: 1.0,
-                _pad: 0.0,
-                balance: [1.0; 3],
-                contrast: 1.0,
-                shadows: [1.0; 3],
-                saturation: 1.0,
-                highlights: [1.0; 3],
-                vignette: 0.0,
-            }),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(first),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(second),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        });
-        Pass { uniform, bind }
+        make_pass(device, layout, sampler, label, first, second)
     };
     let levels = bloom.levels();
     let mut passes = Vec::with_capacity(levels * 2);
@@ -693,6 +998,36 @@ fn taps13(uv:vec2<f32>)->Taps {
     c+=(tap(v.uv,-1.0,0.0)+tap(v.uv,1.0,0.0)+tap(v.uv,0.0,-1.0)+tap(v.uv,0.0,1.0))*2.0;
     c+=tap(v.uv,-1.0,-1.0)+tap(v.uv,1.0,-1.0)+tap(v.uv,-1.0,1.0)+tap(v.uv,1.0,1.0);
     return vec4(c/16.0,1.0);
+}
+
+// Eye adaptation: the mean log2 brightness (after the base exposure) of
+// this grid cell's patch of the scene, from 4x4 taps. Taps brighter than
+// half white (open sky, the sun, lamps) count as half white, so a view with
+// a lot of sky does not stop the eye down.
+@fragment fn fs_meter(v:VOut)->@location(0) vec4<f32> {
+    var s=0.0;
+    for (var j=0; j<4; j++) {
+        for (var i=0; i<4; i++) {
+            let o=(vec2(f32(i),f32(j))+0.5)*0.25-0.5;
+            let c=clean(textureSampleLevel(primary_tex,linear_sampler,v.uv+o*p.texel_size,0.0).rgb);
+            s+=clamp(log2(max(luma(c)*p.exposure,1e-6)),-14.0,-1.0);
+        }
+    }
+    return vec4(s/16.0,0.0,0.0,1.0);
+}
+// The grid's mean, weighted towards the middle of the view.
+@fragment fn fs_reduce(v:VOut)->@location(0) vec4<f32> {
+    let size=textureDimensions(primary_tex);
+    var sum=0.0; var weights=0.0;
+    for (var y=0u; y<size.y; y++) {
+        for (var x=0u; x<size.x; x++) {
+            let d=(vec2(f32(x),f32(y))+0.5)/vec2<f32>(size)-0.5;
+            let w=0.35+exp(-dot(d,d)*8.0);
+            sum+=textureLoad(primary_tex,vec2(i32(x),i32(y)),0).r*w;
+            weights+=w;
+        }
+    }
+    return vec4(sum/weights,0.0,0.0,1.0);
 }
 
 fn aces(x:vec3<f32>)->vec3<f32>{return clamp((x*(2.51*x+vec3(0.03)))/(x*(2.43*x+vec3(0.59))+vec3(0.14)),vec3(0.0),vec3(1.0));}

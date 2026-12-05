@@ -49,6 +49,7 @@ members = [
     "examples/batch_churn",
     "examples/fluids",
     "examples/materials_up_close",
+    "examples/eye_adaptation",
 ]
 default-members = ["engine"]
 
