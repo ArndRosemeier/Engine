@@ -493,6 +493,14 @@ too: by night each moon lights the cloud layer by its brightness and phase,
 and rims the thin edges near its disc in silver. An empty list keeps the one
 usual moon. See `examples/moons`.
 
+**Moonlight through the clouds:** a moon lights the scene as much as the
+clouds the sky draws over its disc let through, read each frame from the
+same cloud layer, not from the weather's `sun`. A full moon in a gap of a
+rain sky puts a silver sheen on wet stone and rims figures that face it; it
+dims as a cloud drifts across, and a moon behind thick overcast gives none.
+`PhysicalSky::cloud_alpha(direction, eye, time)` says how solid the clouds
+are in any direction.
+
 **Crowds:** `let crowd = world.add_crowd(model, CrowdProfile::new("idle",
 "walk").walk_speed(1.2))?`, then `add_crowd_agent(crowd, place)?` per person
 and `set_crowd_agent(crowd, agent, place, speed_mps)?` as they move. Far

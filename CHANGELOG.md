@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.091 (2026-12-05)
+
+- Moonlight through the clouds: a moon in a cloud gap lights the scene (silver on wet stone), one behind thick cloud does not, as the sky draws them.
+
 ## 0.090 (2026-12-05)
 
 - Worn edges and grimy corners: World::set_weathering wears every mesh's outside edges and darkens its inside corners, measured from the depth buffer.
