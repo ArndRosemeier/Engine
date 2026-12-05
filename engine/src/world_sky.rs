@@ -9,6 +9,12 @@ const RAIN_MIN: f32 = 0.02;
 /// The falling rain starts again at the new strength when the weather's
 /// rain changes by more than this.
 const RAIN_STEP: f32 = 0.05;
+/// Seconds of full rain that soak a dry surface, and that dry a soaked one.
+const WET_SECONDS: f32 = 40.0;
+const DRY_SECONDS: f32 = 600.0;
+/// Seconds for puddles to fill in full rain, and to dry up.
+const PUDDLE_SECONDS: f32 = 150.0;
+const PUDDLE_DRY_SECONDS: f32 = 1200.0;
 
 impl World {
     pub fn bloom(&self) -> BloomSettings {
@@ -165,6 +171,83 @@ impl World {
             self.weather_rain = Some((id, want));
         }
         Ok(())
+    }
+
+    /// Make surfaces wet regardless of the weather: `Some(0..=1)` (1 soaked,
+    /// with puddles standing), `None` (the default) to follow the physical
+    /// sky's rain again ([`crate::sky::SkyWeather::rain`]).
+    ///
+    /// Wet surfaces turn darker and glossy; faces that look up gather
+    /// puddles in the low parts of their height map (a normal map's alpha,
+    /// as texgen layers and [`crate::texgen::TextureLayer::load`] sets
+    /// carry), flat and mirror-smooth, with rings where drops land while it
+    /// rains. Places under a roof stay dry. Metal does not darken.
+    pub fn set_wetness(&mut self, wetness: Option<f32>) -> EngineResult<()> {
+        if let Some(w) = wetness {
+            if !w.is_finite() || !(0.0..=1.0).contains(&w) {
+                return Err(EngineError::InvalidValue(format!(
+                    "wetness {w} must be within 0..=1"
+                )));
+            }
+        }
+        self.wetness_fixed = wetness;
+        if let Some(w) = wetness {
+            self.wetness = w;
+            self.puddles = w;
+        }
+        Ok(())
+    }
+
+    /// How wet surfaces are now, 0 dry to 1 soaked.
+    pub fn wetness(&self) -> f32 {
+        self.wetness
+    }
+
+    /// How full the puddles are now, 0 none to 1 full. They fill more
+    /// slowly than surfaces get wet, and dry more slowly too.
+    pub fn puddles(&self) -> f32 {
+        self.puddles
+    }
+
+    /// The rain falling now, 0..1 (the physical sky's weather).
+    pub(crate) fn rain_now(&self) -> f32 {
+        match self.physical_sky {
+            Some(sky) if sky.weather.rain.is_finite() => sky.weather.rain.clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+
+    /// Run once a frame by the engine: surfaces get wet while it rains and
+    /// dry after. The first frame with a sky starts at the weather's
+    /// wetness, so a scene that opens in rain opens wet.
+    pub(crate) fn tick_wetness(&mut self, dt: f32) {
+        if let Some(w) = self.wetness_fixed {
+            self.wetness = w;
+            self.puddles = w;
+            return;
+        }
+        let rain = self.rain_now();
+        let target = if rain > 0.0 {
+            (0.4 + rain * 0.6).min(1.0)
+        } else {
+            0.0
+        };
+        if !self.wet_settled && self.physical_sky.is_some() {
+            self.wet_settled = true;
+            self.wetness = target;
+            self.puddles = target;
+            return;
+        }
+        let dt = dt.clamp(0.0, 1.0);
+        let toward = |now: f32, rise_s: f32, fall_s: f32| {
+            if target > now {
+                (now + dt / rise_s).min(target)
+            } else {
+                (now - dt / fall_s).max(target)
+            }
+        };
+        self.wetness = toward(self.wetness, WET_SECONDS, DRY_SECONDS);
+        self.puddles = toward(self.puddles, PUDDLE_SECONDS, PUDDLE_DRY_SECONDS);
     }
 
     /// Wind for swaying vegetation (see [`crate::vegetation`]): 0 calm,
