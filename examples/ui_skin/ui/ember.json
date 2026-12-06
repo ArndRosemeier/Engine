@@ -1,0 +1,39 @@
+{
+  "name": "ember-iron",
+  "fonts": {
+    "title": "fonts/Cinzel-Bold.ttf",
+    "body": "fonts/AlegreyaSans-Medium.ttf",
+    "bold": "fonts/AlegreyaSans-Bold.ttf",
+    "ink": "fonts/IMFellEnglish-Regular.ttf",
+    "ink_italic": "fonts/IMFellEnglish-Italic.ttf",
+    "ink_caps": "fonts/IMFellEnglishSC-Regular.ttf"
+  },
+  "palette": {
+    "brass": "#a8643a",
+    "brass_hi": "#f0b27a",
+    "brass_mid": "#7a4526",
+    "brass_lo": "#5a3420",
+    "brass_dk": "#3a2216",
+    "brass_dim": "#8a5a3a",
+    "glass": "#ffb27a",
+    "frost": "#ffd7b0",
+    "zeal": "#ff9a4a",
+    "warm": "#ffb060",
+    "night": "#140c0a",
+    "iron_hi": "#2a1e1a",
+    "iron_lo": "#0e0a09",
+    "power": "#c9813a",
+    "power_hi": "#ffc27a",
+    "power_lo": "#6a3412"
+  },
+  "materials": {
+    "frost": [
+      {"linear": 45, "colors": ["#4a3028@0.88", "#1a1210@0.86"]},
+      {"texture": "cracks", "tile": 90, "colors": ["#ff8a3a@0.8"], "pulse": 2.5, "pulse_min": 0.5}
+    ],
+    "vellum": [
+      {"colors": ["#ffffff"], "texture": "img/vellum.webp", "tile": 0}
+    ]
+  },
+  "motion": {"ring_spin": 40, "orbit": 10}
+}

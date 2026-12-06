@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.099 (2026-12-06)
+
+- Skinned game UI from data (UiSkin): the moon-glass look (brass orrery rings, cracked moon-glass, ink on vellum) for portraits, the ability arc, target, compass, buffs, log, tooltips, inventory orrery with drag and drop, journal and map; idle motion and reduced motion; examples/ui_skin
+
 ## 0.098 (2026-12-06)
 
 - Ripe grain on streamed ground: WorldGenerator::grain(x, z) makes the grass blades there grow as tall, even, golden stalks (barley and wheat fields).
