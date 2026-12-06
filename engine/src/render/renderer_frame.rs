@@ -98,8 +98,18 @@ impl Renderer {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
-            let (scene_view, _) = self.postprocess.scene_target();
-            let scene_view = scene_view.clone();
+            let (scene_view, scene_texture) = self.postprocess.scene_target();
+            let (scene_view, scene_texture) = (scene_view.clone(), scene_texture.clone());
+            self.fx_volumes.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                &scene_texture,
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                view_proj,
+                camera.eye(),
+            );
             self.particles.encode_draw(
                 &self.queue,
                 &mut encoder,

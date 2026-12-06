@@ -119,6 +119,9 @@ jobs:
       - name: "ui_skin (A game HUD, inventory, journal and map drawn with a data-dri)"
         run: python3 tools/verify.py ui_skin --frames 150 --width 1280 --height 720
 
+      - name: "spell_fx (Spell effects: volumetric fire, smoke, mist, glow and heat s)"
+        run: python3 tools/verify.py spell_fx --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

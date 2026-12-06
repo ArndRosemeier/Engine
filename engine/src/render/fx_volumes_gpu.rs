@@ -1,0 +1,923 @@
+//! Volumetric effects ([`crate::FxVolume`]) on the GPU.
+//!
+//! Each volume is drawn as the back faces of a box around it; the fragment
+//! marches the view ray through the volume's shape (stopping at the scene
+//! depth) and integrates the medium front to back. Detail comes from a
+//! tiling 128³ noise texture baked once by a compute pass the first time a
+//! volume is drawn:
+//! - r: Perlin-Worley billows (4 per tile),
+//! - g: Worley cells (6 per tile, inverted, soft),
+//! - b: fine Perlin grain (16 per tile),
+//! - a: ridged Perlin filaments (6 per tile).
+//!
+//! Shimmer volumes run first: the scene is copied and every pixel inside a
+//! shimmer reads the copy a little off to the side.
+
+use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
+use glam::{Mat4, Vec3};
+use std::mem::size_of;
+
+const NOISE_SIZE: u32 = 128;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct VolumeRaw {
+    center_radius: [f32; 4],
+    axis_half: [f32; 4],
+    color_density: [f32; 4],
+    flow_heat: [f32; 4],
+    params: [f32; 4],
+    meta: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ViewRaw {
+    inv_vp: [[f32; 4]; 4],
+    eye: [f32; 3],
+    time: f32,
+    size: [f32; 2],
+    frame: f32,
+    _pad: f32,
+}
+
+fn depth_only(depth: &wgpu::Texture) -> wgpu::TextureView {
+    depth.create_view(&wgpu::TextureViewDescriptor {
+        aspect: wgpu::TextureAspect::DepthOnly,
+        ..Default::default()
+    })
+}
+
+fn look_code(l: FxLook) -> u32 {
+    match l {
+        FxLook::Fire => 0,
+        FxLook::Smoke => 1,
+        FxLook::Mist => 2,
+        FxLook::Glow => 3,
+        FxLook::Frost => 4,
+        FxLook::Shimmer => 5,
+    }
+}
+
+fn to_raw(v: &FxVolume) -> VolumeRaw {
+    let c = v.color;
+    VolumeRaw {
+        center_radius: [v.center.x, v.center.y, v.center.z, v.radius],
+        axis_half: [v.axis.x, v.axis.y, v.axis.z, v.half_length],
+        color_density: [c.r, c.g, c.b, v.density],
+        flow_heat: [v.flow.x, v.flow.y, v.flow.z, v.heat],
+        params: [v.detail, v.turbulence, v.erosion, v.opacity],
+        meta: [look_code(v.look), v.seed, 0, 0],
+    }
+}
+
+/// Far to near from `eye`, so overlapping volumes blend in order.
+fn sorted(volumes: &[VolumeRaw], eye: Vec3) -> Vec<VolumeRaw> {
+    let mut out = volumes.to_vec();
+    let dist = |v: &VolumeRaw| {
+        Vec3::new(v.center_radius[0], v.center_radius[1], v.center_radius[2]).distance_squared(eye)
+    };
+    out.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
+    out
+}
+
+pub struct FxVolumeGpu {
+    volumes: wgpu::Buffer,
+    view: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    volume_pipeline: wgpu::RenderPipeline,
+    shimmer_pipeline: wgpu::RenderPipeline,
+    noise: Option<(wgpu::Texture, wgpu::TextureView)>,
+    bake: Option<wgpu::ComputePipeline>,
+    bake_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    linear_clamp: wgpu::Sampler,
+    copy: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
+    bind: Option<wgpu::BindGroup>,
+    bind_key: (u32, u32),
+    depth_view: wgpu::TextureView,
+    /// This frame's volumes (drawn) and shimmers (bending).
+    draw: Vec<VolumeRaw>,
+    shimmer: Vec<VolumeRaw>,
+    time: f32,
+    frame: u32,
+}
+
+impl FxVolumeGpu {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        scene: &wgpu::BindGroupLayout,
+        depth: &wgpu::Texture,
+    ) -> Self {
+        let multisampled = depth.sample_count() > 1;
+        let volumes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fx-volumes"),
+            size: (2 * MAX_FX_VOLUMES * size_of::<VolumeRaw>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let view = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("fx-volume-view"),
+            size: size_of::<ViewRaw>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let vs_fs = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let fs = wgpu::ShaderStages::FRAGMENT;
+        let texture = |binding, sample_type, view_dimension, multisampled| {
+            wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: fs,
+                ty: wgpu::BindingType::Texture {
+                    sample_type,
+                    view_dimension,
+                    multisampled,
+                },
+                count: None,
+            }
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fx-volume-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vs_fs,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: vs_fs,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture(
+                    2,
+                    wgpu::TextureSampleType::Depth,
+                    wgpu::TextureViewDimension::D2,
+                    multisampled,
+                ),
+                texture(
+                    3,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D3,
+                    false,
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                texture(
+                    5,
+                    wgpu::TextureSampleType::Float { filterable: true },
+                    wgpu::TextureViewDimension::D2,
+                    false,
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: fs,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let bake_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("fx-noise-bake-layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::StorageTexture {
+                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                },
+                count: None,
+            }],
+        });
+        let depth_type = if multisampled {
+            "texture_depth_multisampled_2d"
+        } else {
+            "texture_depth_2d"
+        };
+        let src = format!(
+            "{}{}{}{}{}{RENDER_WGSL}",
+            super::pipeline::LIGHTING_WGSL,
+            super::pipeline::SCENE_UNIFORMS_WGSL,
+            super::shadow::SHADOW_UNIFORMS_WGSL,
+            super::shadow::SCENE_SHADOW_WGSL,
+            super::lights::LAMP_EVAL_WGSL,
+        )
+        .replace("DEPTH_TYPE", depth_type);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fx-volumes"),
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fx-volume-pipeline-layout"),
+            bind_group_layouts: &[scene, &layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vs),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::COLOR,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    // The box's far side: still there with the eye inside.
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Front),
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        };
+        let volume_pipeline = pipeline(
+            "fx-volumes",
+            "vs_box",
+            "fs_volume",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
+        let shimmer_pipeline = pipeline("fx-shimmer", "vs_shimmer", "fs_shimmer", None);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fx-noise-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let linear_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("fx-scene-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            volumes,
+            view,
+            layout,
+            volume_pipeline,
+            shimmer_pipeline,
+            noise: None,
+            bake: None,
+            bake_layout,
+            sampler,
+            linear_clamp,
+            copy: None,
+            bind: None,
+            bind_key: (0, 0),
+            depth_view: depth_only(depth),
+            draw: Vec::new(),
+            shimmer: Vec::new(),
+            time: 0.0,
+            frame: 0,
+        }
+    }
+
+    /// The depth buffer was recreated (window resize).
+    pub fn set_depth(&mut self, depth: &wgpu::Texture) {
+        self.depth_view = depth_only(depth);
+        self.bind = None;
+    }
+
+    /// Take this frame's volumes from the world.
+    pub fn sync(&mut self, volumes: impl Iterator<Item = FxVolume>, time: f32) {
+        self.draw.clear();
+        self.shimmer.clear();
+        for v in volumes {
+            if v.look == FxLook::Shimmer {
+                self.shimmer.push(to_raw(&v));
+            } else {
+                self.draw.push(to_raw(&v));
+            }
+        }
+        self.time = time;
+    }
+
+    pub fn active(&self) -> bool {
+        !self.draw.is_empty() || !self.shimmer.is_empty()
+    }
+
+    fn ensure_noise(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
+        if self.noise.is_some() {
+            return;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fx-noise-3d"),
+            size: wgpu::Extent3d {
+                width: NOISE_SIZE,
+                height: NOISE_SIZE,
+                depth_or_array_layers: NOISE_SIZE,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("fx-noise-bake"),
+            source: wgpu::ShaderSource::Wgsl(BAKE_WGSL.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("fx-noise-bake-pipeline-layout"),
+            bind_group_layouts: &[&self.bake_layout],
+            push_constant_ranges: &[],
+        });
+        let bake = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("fx-noise-bake"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("cs_bake"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fx-noise-bake-bind"),
+            layout: &self.bake_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("fx-noise-bake"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&bake);
+            pass.set_bind_group(0, &bind, &[]);
+            let groups = NOISE_SIZE / 4;
+            pass.dispatch_workgroups(groups, groups, groups);
+        }
+        self.bake = Some(bake);
+        self.noise = Some((texture, view));
+        self.bind = None;
+    }
+
+    fn ensure_copy(&mut self, device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) {
+        if self.copy.as_ref().is_some_and(|c| c.2 == size) {
+            return;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("fx-shimmer-scene-copy"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        self.copy = Some((texture, view, size));
+        self.bind = None;
+    }
+
+    /// Bend the scene behind shimmers, then draw the volumes over it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        scene_view: &wgpu::TextureView,
+        scene_texture: &wgpu::Texture,
+        scene: &wgpu::BindGroup,
+        view_proj: Mat4,
+        eye: Vec3,
+    ) {
+        if !self.active() {
+            return;
+        }
+        self.frame = self.frame.wrapping_add(1);
+        self.ensure_noise(device, encoder);
+        let size = (scene_texture.width(), scene_texture.height());
+        // The copy is only read by shimmers, but the bind group always
+        // needs one: a 1×1 stand-in until a shimmer appears.
+        let copy_size = if self.shimmer.is_empty() {
+            self.copy.as_ref().map_or((1, 1), |c| c.2)
+        } else {
+            size
+        };
+        self.ensure_copy(device, copy_size, scene_texture.format());
+        if self.bind.is_none() || self.bind_key != copy_size {
+            let noise = &self.noise.as_ref().expect("noise baked").1;
+            let copy = &self.copy.as_ref().expect("copy made").1;
+            self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("fx-volume-bind"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.volumes.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.view.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(noise),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(copy),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
+                    },
+                ],
+            }));
+            self.bind_key = copy_size;
+        }
+        // Volumes first (sorted), shimmers after them in the same buffer.
+        let mut rows = sorted(&self.draw, eye);
+        let shimmer_start = rows.len() as u32;
+        rows.extend(sorted(&self.shimmer, eye));
+        queue.write_buffer(&self.volumes, 0, bytemuck::cast_slice(&rows));
+        queue.write_buffer(
+            &self.view,
+            0,
+            bytemuck::bytes_of(&ViewRaw {
+                inv_vp: view_proj.inverse().to_cols_array_2d(),
+                eye: eye.into(),
+                time: self.time,
+                size: [size.0 as f32, size.1 as f32],
+                frame: (self.frame % 1024) as f32,
+                _pad: 0.0,
+            }),
+        );
+        let bind = self.bind.as_ref().expect("bind made");
+        if !self.shimmer.is_empty() {
+            let copy = &self.copy.as_ref().expect("copy made").0;
+            encoder.copy_texture_to_texture(
+                scene_texture.as_image_copy(),
+                copy.as_image_copy(),
+                wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("fx-volumes"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: scene_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+        pass.set_bind_group(0, scene, &[]);
+        pass.set_bind_group(1, bind, &[]);
+        if !self.shimmer.is_empty() {
+            pass.set_pipeline(&self.shimmer_pipeline);
+            pass.draw(0..36, shimmer_start..rows.len() as u32);
+        }
+        if shimmer_start > 0 {
+            pass.set_pipeline(&self.volume_pipeline);
+            pass.draw(0..36, 0..shimmer_start);
+        }
+    }
+}
+
+const BAKE_WGSL: &str = r#"
+@group(0) @binding(0) var out_tex: texture_storage_3d<rgba8unorm, write>;
+const SIZE: f32 = 128.0;
+
+fn hash3(p: vec3<u32>) -> vec3<f32> {
+    var v = p * vec3<u32>(1664525u, 1013904223u, 2654435761u);
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v = v ^ (v >> vec3<u32>(16u));
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return vec3<f32>(v & vec3<u32>(0xffffu)) / 65535.0;
+}
+fn wrap(c: vec3<i32>, period: i32) -> vec3<u32> {
+    return vec3<u32>(((c % period) + period) % period);
+}
+// Gradient noise that tiles every `period` cells, about -1..1.
+fn perlin(p: vec3<f32>, period: i32) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    var n = array<f32, 8>();
+    for (var k = 0; k < 8; k++) {
+        let o = vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        let g = normalize(hash3(wrap(i + o, period)) * 2.0 - 1.0 + vec3<f32>(1e-4));
+        n[k] = dot(g, f - vec3<f32>(o));
+    }
+    let x0 = mix(mix(n[0], n[1], w.x), mix(n[2], n[3], w.x), w.y);
+    let x1 = mix(mix(n[4], n[5], w.x), mix(n[6], n[7], w.x), w.y);
+    return mix(x0, x1, w.z) * 1.6;
+}
+// Distance to the nearest feature point, tiling every `period` cells, 0..~1.
+fn worley(p: vec3<f32>, period: i32) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = fract(p);
+    var d = 9.0;
+    for (var k = 0; k < 27; k++) {
+        let o = vec3<i32>(k % 3 - 1, (k / 3) % 3 - 1, k / 9 - 1);
+        let r = vec3<f32>(o) + hash3(wrap(i + o, period) + vec3<u32>(7u, 13u, 29u)) - f;
+        d = min(d, dot(r, r));
+    }
+    return sqrt(d);
+}
+fn perlin_fbm(p: vec3<f32>, base: i32, octaves: i32) -> f32 {
+    var sum = 0.0; var amp = 0.5; var norm = 0.0; var period = base;
+    for (var o = 0; o < octaves; o++) {
+        sum += perlin(p * f32(period), period) * amp;
+        norm += amp; amp *= 0.5; period *= 2;
+    }
+    return sum / norm;
+}
+fn worley_fbm(p: vec3<f32>, base: i32) -> f32 {
+    return worley(p * f32(base), base) * 0.625
+        + worley(p * f32(base * 2), base * 2) * 0.25
+        + worley(p * f32(base * 4), base * 4) * 0.125;
+}
+@compute @workgroup_size(4, 4, 4)
+fn cs_bake(@builtin(global_invocation_id) id: vec3<u32>) {
+    let p = (vec3<f32>(id) + 0.5) / SIZE;
+    let pf = perlin_fbm(p, 4, 4) * 0.5 + 0.5;
+    let wf = 1.0 - worley_fbm(p, 4);
+    // Perlin-Worley: billows with cauliflower edges.
+    let billow = clamp(((pf - (1.0 - wf)) / max(wf, 1e-3) * 0.6 + 0.4 * wf) * 1.6, 0.0, 1.0);
+    let cells = clamp(1.0 - worley_fbm(p, 6), 0.0, 1.0);
+    let fine = perlin_fbm(p, 16, 3) * 0.5 + 0.5;
+    let ridge = 1.0 - abs(perlin_fbm(p, 6, 3));
+    textureStore(out_tex, id, vec4<f32>(billow, cells, fine, ridge * ridge * ridge));
+}
+"#;
+
+const RENDER_WGSL: &str = r#"
+struct Vol {
+  center_radius: vec4<f32>,
+  axis_half: vec4<f32>,
+  color_density: vec4<f32>,
+  flow_heat: vec4<f32>,
+  params: vec4<f32>,
+  kind: vec4<u32>,
+};
+struct FxView { inv_vp: mat4x4<f32>, eye: vec3<f32>, time: f32, size: vec2<f32>, frame: f32, pad: f32 };
+@group(1) @binding(0) var<storage, read> vols: array<Vol>;
+@group(1) @binding(1) var<uniform> view: FxView;
+@group(1) @binding(2) var depth_tex: DEPTH_TYPE;
+@group(1) @binding(3) var noise_tex: texture_3d<f32>;
+@group(1) @binding(4) var noise_samp: sampler;
+@group(1) @binding(5) var scene_copy: texture_2d<f32>;
+@group(1) @binding(6) var scene_samp: sampler;
+
+const BOX_V = array<vec3<f32>, 8>(
+  vec3(-1.0, -1.0, -1.0), vec3(1.0, -1.0, -1.0), vec3(1.0, 1.0, -1.0), vec3(-1.0, 1.0, -1.0),
+  vec3(-1.0, -1.0, 1.0), vec3(1.0, -1.0, 1.0), vec3(1.0, 1.0, 1.0), vec3(-1.0, 1.0, 1.0));
+// Counter-clockwise seen from outside.
+const BOX_I = array<u32, 36>(
+  0u, 2u, 1u, 0u, 3u, 2u,  4u, 5u, 6u, 4u, 6u, 7u,
+  0u, 1u, 5u, 0u, 5u, 4u,  3u, 6u, 2u, 3u, 7u, 6u,
+  0u, 4u, 7u, 0u, 7u, 3u,  1u, 2u, 6u, 1u, 6u, 5u);
+
+struct BoxOut {
+  @builtin(position) clip: vec4<f32>,
+  @location(0) world: vec3<f32>,
+  @location(1) @interpolate(flat) id: u32,
+};
+fn extent(v: Vol) -> vec3<f32> {
+  return abs(v.axis_half.xyz) * v.axis_half.w + vec3<f32>(v.center_radius.w);
+}
+fn box_vertex(vi: u32, ii: u32, grow: f32) -> BoxOut {
+  let v = vols[ii];
+  let p = v.center_radius.xyz + BOX_V[BOX_I[vi]] * extent(v) * grow;
+  var o: BoxOut;
+  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.world = p;
+  o.id = ii;
+  return o;
+}
+@vertex fn vs_box(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> BoxOut {
+  return box_vertex(vi, ii, 1.02);
+}
+@vertex fn vs_shimmer(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> BoxOut {
+  return box_vertex(vi, ii, 1.02);
+}
+
+// Distance along the ray to the scene behind this pixel (huge for sky).
+fn scene_distance(frag: vec4<f32>, dir: vec3<f32>) -> f32 {
+  let d = textureLoad(depth_tex, vec2<i32>(frag.xy), 0);
+  if (d <= 0.0) { return 1e9; }
+  let ndc = vec2<f32>(frag.x / view.size.x * 2.0 - 1.0, 1.0 - frag.y / view.size.y * 2.0);
+  let h = view.inv_vp * vec4<f32>(ndc, d, 1.0);
+  return dot(h.xyz / h.w - view.eye, dir);
+}
+
+// The volume's own frame: z along its axis.
+struct Frame { x: vec3<f32>, y: vec3<f32>, z: vec3<f32> };
+fn frame_of(v: Vol) -> Frame {
+  let z = normalize(v.axis_half.xyz + vec3<f32>(0.0, 1e-6, 0.0));
+  var up = vec3<f32>(0.0, 1.0, 0.0);
+  if (abs(z.y) > 0.95) { up = vec3<f32>(1.0, 0.0, 0.0); }
+  let x = normalize(cross(up, z));
+  return Frame(x, cross(z, x), z);
+}
+// Entry and exit of the ray through the box tightly around the shape.
+fn ray_box(v: Vol, f: Frame, ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {
+  let r = v.center_radius.w;
+  let half = vec3<f32>(r, r, r + v.axis_half.w);
+  let o = ro - v.center_radius.xyz;
+  let lo = vec3<f32>(dot(o, f.x), dot(o, f.y), dot(o, f.z));
+  let ld = vec3<f32>(dot(rd, f.x), dot(rd, f.y), dot(rd, f.z));
+  let inv = 1.0 / select(ld, vec3<f32>(1e-6), abs(ld) < vec3<f32>(1e-6));
+  let t0 = (-half - lo) * inv;
+  let t1 = (half - lo) * inv;
+  let tmin = min(t0, t1);
+  let tmax = max(t0, t1);
+  return vec2<f32>(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
+}
+// 1 at the shape's core, 0 at its surface, below 0 outside.
+fn shape(v: Vol, p: vec3<f32>) -> f32 {
+  let a = v.axis_half.xyz;
+  let h = v.axis_half.w;
+  let o = p - v.center_radius.xyz;
+  let along = clamp(dot(o, a), -h, h);
+  return 1.0 - length(o - a * along) / v.center_radius.w;
+}
+fn noise(q: vec3<f32>) -> vec4<f32> {
+  return textureSampleLevel(noise_tex, noise_samp, q, 0.0);
+}
+fn seed_offset(seed: u32) -> vec3<f32> {
+  let s = f32(seed % 997u);
+  return vec3<f32>(fract(s * 0.1371), fract(s * 0.4313), fract(s * 0.7193)) * 4.0;
+}
+fn ign(p: vec2<f32>) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+struct Medium { density: f32, heat: f32, ridge: f32 };
+// The medium at `p`: how much of it there is, how hot (fire) and how much
+// filament (mist, glow). `detail` is billows across the volume's width, so
+// a bigger volume keeps its look.
+fn medium(v: Vol, p: vec3<f32>, look: u32) -> Medium {
+  var m: Medium;
+  let s = shape(v, p);
+  if (s <= 0.0) { return m; }
+  let r = v.center_radius.w;
+  let scale = v.params.x / (8.0 * r);
+  let turb = v.params.y;
+  let erosion = v.params.z;
+  let t = view.time;
+  var local = (p - v.center_radius.xyz) * scale;
+  if (look == 0u) { local.y *= 0.7; } // flames are taller than wide
+  let flow = v.flow_heat.xyz * scale;
+  let off = seed_offset(v.kind.y);
+  // Two layers drifting apart and cross-faded back and forth: the medium
+  // boils in place instead of sliding past like a texture.
+  let phase = fract(t * 0.3);
+  let w = smoothstep(0.0, 1.0, abs(phase * 2.0 - 1.0));
+  let q0 = local - flow * t + off;
+  // A slow, smooth warp (billows and cells only, never the fine grain).
+  let wa = noise(q0 * 0.3 + vec3<f32>(0.0, t * 0.03, 0.0));
+  let wb = noise(q0 * 0.3 + vec3<f32>(0.53, 0.29 + t * 0.03, 0.71));
+  let warp = vec3<f32>(wa.r, wa.g, wb.r) - vec3<f32>(0.45, 0.47, 0.45);
+  let qa = q0 + warp * turb * 0.9 + vec3<f32>(0.0, 0.0, phase * 0.5);
+  let qb = q0 + warp.zxy * turb * 0.9 + vec3<f32>(0.31, 0.17, phase * 0.5 - 0.5);
+  let n = mix(noise(qa), noise(qb + vec3<f32>(0.37, 0.71, 0.13)), w);
+  let fine = noise(q0 * 3.7 + warp * turb * 2.0);
+  var billow = n.r * 0.6 + n.g * 0.4;
+  // Fine grain bites into the billows' edges.
+  billow -= (fine.b - 0.45) * 0.28 + (fine.r - 0.5) * 0.12;
+  // The cover rises toward the core: dense middle, broken edge.
+  let edge = pow(1.0 - s, 1.0 + erosion);
+  let thr = mix(0.12, 0.78, edge);
+  let width = mix(0.35, 0.07, erosion);
+  m.density = smoothstep(thr, thr + width, billow) * smoothstep(0.0, 0.08, s);
+  m.heat = clamp(s * 1.25 - 0.18 + (billow - 0.5) * 1.1 + (fine.g - 0.5) * 0.5, 0.0, 1.0);
+  m.ridge = mix(n.a, fine.a, 0.35);
+  return m;
+}
+
+// Burning gas by temperature 0..1: dark red crust, orange, yellow, white.
+fn fire_color(t: f32) -> vec3<f32> {
+  let c0 = vec3<f32>(0.25, 0.015, 0.0);
+  let c1 = vec3<f32>(1.0, 0.22, 0.02);
+  let c2 = vec3<f32>(1.0, 0.55, 0.12);
+  let c3 = vec3<f32>(1.0, 0.86, 0.55);
+  let c4 = vec3<f32>(1.0, 0.97, 0.9);
+  if (t < 0.3) { return mix(c0, c1, t / 0.3); }
+  if (t < 0.55) { return mix(c1, c2, (t - 0.3) / 0.25); }
+  if (t < 0.8) { return mix(c2, c3, (t - 0.55) / 0.25); }
+  return mix(c3, c4, (t - 0.8) / 0.2);
+}
+fn haze_amount(world_p: vec3<f32>) -> f32 {
+  if (u.haze_density <= 0.0) { return 0.0; }
+  let d = distance(u.eye, world_p);
+  let h = max(u.haze_height_m, 1.0);
+  let a0 = exp(-max(u.eye.y - u.haze_base_y, 0.0) / h);
+  let a1 = exp(-max(world_p.y - u.haze_base_y, 0.0) / h);
+  let rise = world_p.y - u.eye.y;
+  var air = d * a0;
+  if (abs(rise) > 1.0) { air = d * h * (a0 - a1) / rise; }
+  let optical = air * u.haze_density;
+  return clamp(1.0 - exp(-optical * optical), 0.0, 1.0);
+}
+fn phase_hg(cos_t: f32, g: f32) -> f32 {
+  let g2 = g * g;
+  return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cos_t, 1e-4), 1.5));
+}
+
+@fragment fn fs_volume(in: BoxOut) -> @location(0) vec4<f32> {
+  let v = vols[in.id];
+  let look = v.kind.x;
+  let rd = normalize(in.world - view.eye);
+  let f = frame_of(v);
+  let hit = ray_box(v, f, view.eye, rd);
+  let t0 = max(hit.x, 0.0);
+  let t1 = min(hit.y, scene_distance(in.clip, rd));
+  if (t1 <= t0) { discard; }
+  let r = v.center_radius.w;
+  var steps = 40;
+  if (look == 0u) { steps = 56; }
+  let dt = (t1 - t0) / f32(steps);
+  let jitter = ign(in.clip.xy + vec2<f32>(view.frame * 5.588238, view.frame * 3.1));
+  // Optical depth: a density-1 medium blocks about 98% across its radius.
+  let sigma_scale = v.color_density.a * 7.0 / r;
+  let tint = v.color_density.rgb;
+  let heat = v.flow_heat.w;
+  let sun_dir = normalize(u.light_dir);
+  let sun = (1.0 - u.ambient) * u.light_color;
+  let sky = u.ambient * (u.sky_up * 0.6 + u.sky_down * 0.4);
+  let cos_t = dot(rd, sun_dir);
+  let lamps = lamp_scatter(v.center_radius.xyz, r * r);
+  var trans = 1.0;
+  var light = vec3<f32>(0.0);
+  for (var i = 0; i < steps; i++) {
+    let t = t0 + (f32(i) + jitter) * dt;
+    let p = view.eye + rd * t;
+    let m = medium(v, p, look);
+    if (m.density <= 0.001) { continue; }
+    var sigma_t = m.density * sigma_scale;
+    var emit = vec3<f32>(0.0);
+    var scatter = vec3<f32>(0.0);
+    if (look == 0u) {
+      // Fire: the outer billows of hot gas are what you see, each glowing
+      // by its temperature (hot crevices, cooler crust); where the gas has
+      // cooled it turns to soot that blocks light.
+      let temp = m.heat;
+      let soot = 1.0 - smoothstep(0.1, 0.42, temp);
+      sigma_t *= mix(0.55, 1.2, soot);
+      scatter = fire_color(temp) * tint * (temp * temp * heat)
+        + vec3<f32>(0.03, 0.025, 0.02) * (sky + lamps * 0.5) * soot;
+    } else if (look == 3u) {
+      // Glow: light only, a soft body with bright filaments.
+      let fil = smoothstep(0.62, 0.95, m.ridge);
+      emit = tint * heat * m.density * (0.12 + 1.8 * fil) * (0.7 / r);
+      sigma_t = 0.0;
+    } else {
+      // Smoke, mist and frost: lit by sun (one shadow step toward it),
+      // sky and nearby lamps.
+      let s1 = medium(v, p + sun_dir * r * 0.12, look).density;
+      let s2 = medium(v, p + sun_dir * r * 0.35, look).density;
+      let s3 = medium(v, p + sun_dir * r * 0.8, look).density;
+      let sun_vis = exp(-(s1 * 0.12 + s2 * 0.23 + s3 * 0.45) * sigma_scale * r * 1.2);
+      var albedo = tint;
+      var g = 0.25;
+      if (look == 2u) { albedo = vec3<f32>(0.05, 0.045, 0.06); g = 0.1; }
+      if (look == 4u) { g = 0.45; }
+      let powder = 1.0 - exp(-m.density * 2.0);
+      scatter = albedo * (sun * phase_hg(cos_t, g) * 4.0 * sun_vis * powder + sky + lamps);
+      if (look == 2u) {
+        let fil = smoothstep(0.8, 0.97, m.ridge);
+        emit = tint * heat * fil * m.density * (0.8 / r);
+        sigma_t *= 1.4;
+      }
+    }
+    let step_trans = exp(-sigma_t * dt);
+    // Energy-conserving scattering over the step, plus emission.
+    if (sigma_t > 1e-5) {
+      light += trans * scatter * (1.0 - step_trans);
+    }
+    light += trans * emit * dt;
+    trans *= step_trans;
+    if (trans < 0.01) { break; }
+  }
+  let opacity = v.params.w;
+  let alpha = (1.0 - trans) * opacity;
+  let centre = v.center_radius.xyz;
+  let hz = haze_amount(centre);
+  let rgb = mix(light, u.haze_color * (1.0 - trans), hz * 0.8) * opacity;
+  return vec4<f32>(rgb, alpha);
+}
+
+@fragment fn fs_shimmer(in: BoxOut) -> @location(0) vec4<f32> {
+  let v = vols[in.id];
+  let rd = normalize(in.world - view.eye);
+  let f = frame_of(v);
+  let hit = ray_box(v, f, view.eye, rd);
+  let t0 = max(hit.x, 0.0);
+  let behind = scene_distance(in.clip, rd);
+  let t1 = min(hit.y, behind);
+  if (t1 <= t0) { discard; }
+  // How much shimmering air the ray crosses.
+  var cover = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let p = view.eye + rd * mix(t0, t1, (f32(i) + 0.5) / 8.0);
+    cover += max(shape(v, p), 0.0);
+  }
+  cover = clamp(cover / 8.0 * 2.5, 0.0, 1.0);
+  if (cover <= 0.002) { discard; }
+  let mid = view.eye + rd * (t0 + t1) * 0.5;
+  let scale = v.params.x / (8.0 * v.center_radius.w);
+  let q = (mid - v.center_radius.xyz) * scale - v.flow_heat.xyz * scale * view.time
+    + seed_offset(v.kind.y);
+  let n = noise(q).gb - noise(q * 1.9 + vec3<f32>(0.5, 0.2, 0.7)).br;
+  let dist = max(distance(view.eye, v.center_radius.xyz), 0.5);
+  let bend = n * v.flow_heat.w * cover * 0.06 * v.center_radius.w / dist;
+  let uv = in.clip.xy / view.size;
+  let rgb = textureSampleLevel(scene_copy, scene_samp, clamp(uv + bend, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+  return vec4<f32>(rgb, 1.0);
+}
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn volumes_sort_far_to_near() {
+        let a = to_raw(&FxVolume::fire((0.0, 0.0, 1.0), 1.0));
+        let b = to_raw(&FxVolume::fire((0.0, 0.0, 9.0), 1.0));
+        let s = sorted(&[a, b], Vec3::ZERO);
+        assert_eq!(s[0].center_radius[2], 9.0);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_volume_shaders_validate() {
+        for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
+            let src = format!(
+                "{}{}{}{}{}{RENDER_WGSL}",
+                super::super::pipeline::LIGHTING_WGSL,
+                super::super::pipeline::SCENE_UNIFORMS_WGSL,
+                super::super::shadow::SHADOW_UNIFORMS_WGSL,
+                super::super::shadow::SCENE_SHADOW_WGSL,
+                super::super::lights::LAMP_EVAL_WGSL,
+            )
+            .replace("DEPTH_TYPE", depth);
+            crate::render::assert_valid_wgsl(&src);
+        }
+        crate::render::assert_valid_wgsl(BAKE_WGSL);
+    }
+}

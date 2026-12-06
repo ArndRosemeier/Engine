@@ -17,6 +17,7 @@ mod material_table;
 mod mipgen;
 mod occlusion;
 mod particle_sort;
+mod fx_volumes_gpu;
 mod particles_gpu;
 mod pipeline;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
@@ -1060,6 +1061,7 @@ pub struct Renderer {
     /// whole swapchain image every frame costs bandwidth nobody uses.
     capture_next_frame: bool,
     particles: ParticleGpu,
+    fx_volumes: fx_volumes_gpu::FxVolumeGpu,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,
     postprocess: Postprocess,

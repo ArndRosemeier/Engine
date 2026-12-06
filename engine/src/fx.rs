@@ -1,0 +1,1188 @@
+//! Effects as data: a spell's look and sound in one JSON file.
+//!
+//! An [`Fx`] is a list of layers (volumes, particles, a light, a sound, a
+//! decal) on a timeline of four phases:
+//!
+//! - `cast`: while the caster gathers the spell (`FxPlay::cast_time`),
+//! - `travel`: the projectile flies from the caster's hand to the target
+//!   (distance over `speed`; zero for spells that strike at once),
+//! - `impact`: when it lands,
+//! - `status`: from the impact until the game stops the effect (a burning,
+//!   rooted or blessed body; `World::stop_fx`).
+//!
+//! Each layer sits on an anchor (`caster`, `caster_hand`, `caster_feet`,
+//! `target`, `target_feet`, `projectile`, `between`) that follows the
+//! entities as they move, in a frame whose z points from caster to target.
+//! `power` scales the whole effect: a stronger spell is bigger, brighter
+//! and denser (`power_size` sets how much bigger; 0.5 by default, so 4×
+//! the power is twice the size).
+//!
+//! ```no_run
+//! # use engine::prelude::*;
+//! # fn f(world: &mut World, caster: EntityId, target: EntityId) -> EngineResult<()> {
+//! let bolt = Fx::load("fx/fire_bolt.json")?; // once, at setup
+//! let h = world.play_fx(&bolt, FxPlay::between(caster, target).cast_time(1.2).power(1.5))?;
+//! // Interrupted? world.stop_fx(h). A status look ends with stop_fx too.
+//! # Ok(()) }
+//! ```
+use crate::audio::{PlaySound, Sound, SoundId};
+use crate::decals::{Decal, DecalId, DecalKind};
+use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId};
+use crate::lamps::{Lamp, LampId};
+use crate::particles::{
+    EmitterId, ParticleBlend, ParticleEmitter, ParticleShape, ParticleSilhouette, SizeOverLife,
+};
+use crate::{Color, EngineError, EngineResult, EntityId, World};
+use glam::Vec3;
+use serde::Deserialize;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Most effects playing at once.
+pub const MAX_PLAYING_FX: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxPhase {
+    Cast,
+    Travel,
+    Impact,
+    Status,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxAnchor {
+    /// The caster's chest.
+    Caster,
+    /// The caster's casting hand (a hand joint if the model has one).
+    CasterHand,
+    /// The ground under the caster.
+    CasterFeet,
+    /// The target's chest.
+    Target,
+    /// The ground under the target.
+    TargetFeet,
+    /// The flying projectile (hand to target over the travel phase).
+    Projectile,
+    /// Halfway between hand and target (beams: a volume stretched over
+    /// the whole distance with `"length": "between"`).
+    Between,
+}
+
+/// A colour as written in the file: `"#ff8a3c"` or `[255, 138, 60]` (sRGB).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxColor(pub Color);
+
+impl<'de> Deserialize<'de> for FxColor {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Hex(String),
+            Bytes([u8; 3]),
+        }
+        match Raw::deserialize(d)? {
+            Raw::Bytes([r, g, b]) => Ok(FxColor(Color::rgb(r, g, b))),
+            Raw::Hex(s) => {
+                let h = s.trim_start_matches('#');
+                let ok = h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit());
+                if !ok {
+                    return Err(serde::de::Error::custom(format!(
+                        "colour {s:?} is not #rrggbb"
+                    )));
+                }
+                let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
+                Ok(FxColor(Color::rgb(v(0), v(2), v(4))))
+            }
+        }
+    }
+}
+
+fn white() -> FxColor {
+    FxColor(Color::WHITE)
+}
+fn one() -> f32 {
+    1.0
+}
+fn half() -> f32 {
+    0.5
+}
+
+/// A volume's look in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxVolumeLook {
+    Fire,
+    Smoke,
+    Mist,
+    Glow,
+    Frost,
+    Shimmer,
+}
+
+/// How long a capsule volume is.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum FxLength {
+    Metres(f32),
+    /// `"between"`: from the caster's hand to the target.
+    Named(FxLengthName),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxLengthName {
+    Between,
+}
+
+/// Which way a capsule volume points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FxAxis {
+    /// Along the line from caster to target (bolt trails, beams).
+    #[default]
+    Travel,
+    Up,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxVolumeLayer {
+    pub look: FxVolumeLook,
+    /// Radius at the layer's start and end (metres, at power 1).
+    pub radius: [f32; 2],
+    #[serde(default)]
+    pub length: Option<FxLength>,
+    #[serde(default)]
+    pub axis: FxAxis,
+    /// Shift of the capsule along its axis, in its lengths (-0.5 puts the
+    /// whole capsule behind the anchor: a trail).
+    #[serde(default)]
+    pub shift: f32,
+    #[serde(default = "white")]
+    pub color: FxColor,
+    #[serde(default = "one")]
+    pub density: f32,
+    /// Glow at the start and end.
+    #[serde(default)]
+    pub heat: Option<[f32; 2]>,
+    /// Flow in the layer frame (x right, y up, z toward the target), m/s.
+    #[serde(default)]
+    pub flow: Option<[f32; 3]>,
+    #[serde(default)]
+    pub detail: Option<f32>,
+    #[serde(default)]
+    pub turbulence: Option<f32>,
+    #[serde(default)]
+    pub erosion: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxParticleLayer {
+    /// Particles per second while the layer runs (0 with `burst`).
+    #[serde(default)]
+    pub rate: f32,
+    /// Particles at the layer's start, all at once.
+    #[serde(default)]
+    pub burst: u32,
+    pub silhouette: FxSilhouette,
+    #[serde(default)]
+    pub additive: bool,
+    pub color: FxColor,
+    #[serde(default)]
+    pub end_color: Option<FxColor>,
+    /// Start alpha and end alpha (0..1).
+    #[serde(default)]
+    pub alpha: Option<[f32; 2]>,
+    pub size: f32,
+    #[serde(default = "half")]
+    pub size_variation: f32,
+    #[serde(default)]
+    pub size_over_life: Option<FxSizeOverLife>,
+    pub lifetime: f32,
+    /// Velocity in the layer frame (x right, y up, z toward the target).
+    #[serde(default)]
+    pub velocity: [f32; 3],
+    #[serde(default)]
+    pub jitter: [f32; 3],
+    /// Spawn spread (metres, in the layer frame; a ball by default).
+    #[serde(default)]
+    pub spread: [f32; 3],
+    #[serde(default)]
+    pub ring: bool,
+    #[serde(default)]
+    pub acceleration: [f32; 3],
+    #[serde(default)]
+    pub drag: f32,
+    #[serde(default)]
+    pub turbulence: f32,
+    #[serde(default = "one")]
+    pub glow: f32,
+    #[serde(default)]
+    pub stretch: f32,
+    #[serde(default)]
+    pub spin: f32,
+    /// Lit by the scene (smoke, dust): 0 not at all, 1 fully.
+    #[serde(default)]
+    pub lit: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxSilhouette {
+    Orb,
+    Flame,
+    Spark,
+    Smoke,
+    Shard,
+    Rune,
+    Puff,
+    Fire,
+    Chunk,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxSizeOverLife {
+    Constant,
+    FadeInOut,
+    Shrink,
+    GrowThenFade,
+    Expand,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxLightLayer {
+    pub color: FxColor,
+    /// Brightness at the start and end.
+    pub intensity: [f32; 2],
+    pub range: f32,
+    #[serde(default)]
+    pub flicker: f32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxSoundLayer {
+    /// Sound file, relative to the effect's JSON file.
+    pub file: String,
+    #[serde(default = "one")]
+    pub volume: f32,
+    #[serde(default = "one")]
+    pub pitch: f32,
+    /// Loop it for the layer's whole life (a hum, a crackle).
+    #[serde(default)]
+    pub looped: bool,
+    #[serde(skip)]
+    pub sound: Option<Sound>,
+}
+
+impl PartialEq for FxSoundLayer {
+    fn eq(&self, other: &Self) -> bool {
+        self.file == other.file && self.volume == other.volume && self.pitch == other.pitch
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxDecalKind {
+    Scorch,
+    Crack,
+    Frost,
+    Impact,
+    Splat,
+    Power,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxDecalLayer {
+    pub decal: FxDecalKind,
+    pub size: f32,
+    #[serde(default = "white")]
+    pub tint: FxColor,
+    #[serde(default)]
+    pub glow: f32,
+    /// Seconds the mark stays (fading out over its last second).
+    #[serde(default = "decal_life")]
+    pub lasts: f32,
+}
+
+fn decal_life() -> f32 {
+    8.0
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FxWhat {
+    Volume(FxVolumeLayer),
+    Particles(FxParticleLayer),
+    Light(FxLightLayer),
+    Sound(FxSoundLayer),
+    Decal(FxDecalLayer),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FxLayer {
+    pub phase: FxPhase,
+    pub at: FxAnchor,
+    /// Seconds after the phase starts.
+    #[serde(default)]
+    pub delay: f32,
+    /// Seconds it lasts; none: as long as its phase (impact: 1 s).
+    #[serde(default)]
+    pub duration: Option<f32>,
+    /// Offset from the anchor in the layer frame (x right, y up, z toward
+    /// the target), metres at power 1.
+    #[serde(default)]
+    pub offset: [f32; 3],
+    #[serde(default)]
+    pub fade_in: f32,
+    #[serde(default)]
+    pub fade_out: f32,
+    #[serde(flatten)]
+    pub what: FxWhat,
+}
+
+/// An effect: layers on the cast, travel, impact and status timeline.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fx {
+    #[serde(default)]
+    pub name: String,
+    /// Projectile speed, m/s (travel time = distance / speed). None or 0:
+    /// the spell strikes at once.
+    #[serde(default)]
+    pub speed: Option<f32>,
+    /// Size grows with power^power_size.
+    #[serde(default = "half")]
+    pub power_size: f32,
+    pub layers: Vec<FxLayer>,
+}
+
+impl Fx {
+    /// Read an effect from JSON text. Sound files are looked up in `dir`.
+    pub fn from_json(text: &str, dir: &Path) -> EngineResult<Self> {
+        let mut fx: Fx = serde_json::from_str(text)
+            .map_err(|e| EngineError::InvalidValue(format!("effect JSON: {e}")))?;
+        for layer in &mut fx.layers {
+            if let FxWhat::Sound(s) = &mut layer.what {
+                s.sound = Some(Sound::load(dir.join(&s.file))?);
+            }
+        }
+        fx.validate()?;
+        Ok(fx)
+    }
+
+    /// Load an effect file (sounds relative to it).
+    pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            EngineError::InvalidValue(format!("effect {}: {e}", path.display()))
+        })?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        Self::from_json(&text, dir).map_err(|e| {
+            EngineError::InvalidValue(format!("effect {}: {e}", path.display()))
+        })
+    }
+
+    pub fn validate(&self) -> EngineResult<()> {
+        let bad = |what: String| {
+            Err(EngineError::InvalidValue(format!(
+                "effect {:?}: {what}",
+                self.name
+            )))
+        };
+        if let Some(s) = self.speed {
+            if !s.is_finite() || s < 0.0 {
+                return bad(format!("speed must be 0 or more, got {s}"));
+            }
+        }
+        for (i, l) in self.layers.iter().enumerate() {
+            if !(l.delay >= 0.0 && l.fade_in >= 0.0 && l.fade_out >= 0.0) {
+                return bad(format!("layer {i}: delay and fades must be 0 or more"));
+            }
+            if l.duration.is_some_and(|d| !(d > 0.0)) {
+                return bad(format!("layer {i}: duration must be above 0"));
+            }
+            match &l.what {
+                FxWhat::Volume(v) => {
+                    if !(v.radius[0] >= 0.0 && v.radius[1] >= 0.0)
+                        || v.radius[0].max(v.radius[1]) <= 0.0
+                    {
+                        return bad(format!("layer {i}: volume radius must be above 0"));
+                    }
+                }
+                FxWhat::Particles(p) => {
+                    if !(p.size > 0.0 && p.lifetime > 0.0 && p.rate >= 0.0) {
+                        return bad(format!(
+                            "layer {i}: particles need size and lifetime above 0"
+                        ));
+                    }
+                }
+                FxWhat::Light(li) => {
+                    if !(li.range > 0.0 && li.intensity[0] >= 0.0 && li.intensity[1] >= 0.0) {
+                        return bad(format!("layer {i}: light needs a range above 0"));
+                    }
+                }
+                FxWhat::Sound(_) | FxWhat::Decal(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Seconds from launch to impact over `distance` metres.
+    pub fn travel_time(&self, distance: f32) -> f32 {
+        match self.speed {
+            Some(s) if s > 0.0 => distance.max(0.0) / s,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Where an effect starts or ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FxEnd {
+    Entity(EntityId),
+    Point(Vec3),
+}
+
+/// How to play an effect: who casts it at whom, how long the cast takes,
+/// how strong it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FxPlay {
+    pub from: FxEnd,
+    pub to: FxEnd,
+    /// Seconds of the cast phase (0: launch at once).
+    pub cast_time: f32,
+    /// 1 is the effect as written; bigger is a stronger spell.
+    pub power: f32,
+    /// Height of the bodies (chest = 0.6 of it), metres.
+    pub height: f32,
+    pub seed: u32,
+}
+
+impl FxPlay {
+    pub fn between(caster: EntityId, target: EntityId) -> Self {
+        Self {
+            from: FxEnd::Entity(caster),
+            to: FxEnd::Entity(target),
+            cast_time: 0.0,
+            power: 1.0,
+            height: 1.8,
+            seed: 1,
+        }
+    }
+    /// On one body only (a buff, a self heal): caster and target are the same.
+    pub fn on(entity: EntityId) -> Self {
+        Self::between(entity, entity)
+    }
+    pub fn points(from: impl Into<Vec3>, to: impl Into<Vec3>) -> Self {
+        Self {
+            from: FxEnd::Point(from.into()),
+            to: FxEnd::Point(to.into()),
+            cast_time: 0.0,
+            power: 1.0,
+            height: 1.8,
+            seed: 1,
+        }
+    }
+    pub fn cast_time(mut self, s: f32) -> Self {
+        self.cast_time = s.max(0.0);
+        self
+    }
+    pub fn power(mut self, p: f32) -> Self {
+        self.power = p;
+        self
+    }
+    pub fn height(mut self, h: f32) -> Self {
+        self.height = h;
+        self
+    }
+    pub fn seed(mut self, s: u32) -> Self {
+        self.seed = s;
+        self
+    }
+}
+
+/// An effect started with `World::play_fx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FxHandle(u64);
+
+#[derive(Default)]
+enum Live {
+    #[default]
+    None,
+    Volume(FxVolumeId),
+    Emitter(EmitterId),
+    Lamp(LampId),
+    Sound(SoundId),
+    Done,
+}
+
+struct Playing {
+    handle: FxHandle,
+    fx: Arc<Fx>,
+    play: FxPlay,
+    time: f32,
+    /// Launch and impact times, fixed when the cast ends.
+    launch: f32,
+    impact: Option<f32>,
+    /// When the game stopped it (status layers end then).
+    stopped: Option<f32>,
+    live: Vec<Live>,
+    /// Hand to target at launch (the projectile flies this line).
+    flight: Option<(Vec3, Vec3)>,
+}
+
+/// The playing effects (inside `World`).
+#[derive(Default)]
+pub struct FxPlayer {
+    playing: Vec<Playing>,
+    next: u64,
+    cache: Vec<(usize, Arc<Fx>)>,
+}
+
+impl std::fmt::Debug for FxPlayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FxPlayer")
+            .field("playing", &self.playing.len())
+            .finish()
+    }
+}
+
+impl FxPlayer {
+    pub fn playing(&self) -> usize {
+        self.playing.len()
+    }
+    pub fn is_playing(&self, h: FxHandle) -> bool {
+        self.playing.iter().any(|p| p.handle == h)
+    }
+    fn shared(&mut self, fx: &Fx) -> Arc<Fx> {
+        // Effects are usually played many times: share one copy per file.
+        let key = fx as *const Fx as usize;
+        if let Some((_, a)) = self.cache.iter().find(|(k, a)| *k == key && **a == *fx) {
+            return a.clone();
+        }
+        let a = Arc::new(fx.clone());
+        self.cache.retain(|(_, a)| Arc::strong_count(a) > 1);
+        self.cache.push((key, a.clone()));
+        a
+    }
+}
+
+/// The layer frame at an anchor: right, up, toward the target.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    x: Vec3,
+    y: Vec3,
+    z: Vec3,
+}
+
+impl Frame {
+    fn toward(dir: Vec3) -> Self {
+        let mut z = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::Z);
+        if dir.length_squared() > 1e-6 {
+            z = dir.normalize();
+        }
+        let up = if z.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
+        let x = up.cross(z).normalize_or(Vec3::X);
+        let y = z.cross(x);
+        Self { x, y, z }
+    }
+    fn apply(&self, v: [f32; 3]) -> Vec3 {
+        self.x * v[0] + self.y * v[1] + self.z * v[2]
+    }
+}
+
+fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t) * (1.0 - t)
+}
+
+const HAND_JOINTS: [&str; 8] = [
+    "RightHand",
+    "mixamorig:RightHand",
+    "hand_r",
+    "Hand_R",
+    "hand.R",
+    "Hand.R",
+    "right_hand",
+    "R_Hand",
+];
+
+impl World {
+    /// Start an effect. Its layers spawn, move and end by themselves; the
+    /// handle stops it early (an interrupted cast) or ends its status look.
+    pub fn play_fx(&mut self, fx: &Fx, play: FxPlay) -> EngineResult<FxHandle> {
+        if !(play.power.is_finite() && play.power > 0.0 && play.height > 0.0) {
+            return Err(EngineError::InvalidValue(format!(
+                "play_fx: power and height must be above 0, got {} and {}",
+                play.power, play.height
+            )));
+        }
+        for end in [play.from, play.to] {
+            if let FxEnd::Entity(e) = end {
+                self.entity(e)?;
+            }
+        }
+        if self.fx_player.playing.len() >= MAX_PLAYING_FX {
+            return Err(EngineError::ResourceLimit(format!(
+                "at most {MAX_PLAYING_FX} effects at once"
+            )));
+        }
+        let shared = self.fx_player.shared(fx);
+        self.fx_player.next += 1;
+        let handle = FxHandle(self.fx_player.next);
+        let n = shared.layers.len();
+        self.fx_player.playing.push(Playing {
+            handle,
+            fx: shared,
+            play,
+            time: 0.0,
+            launch: play.cast_time,
+            impact: None,
+            stopped: None,
+            live: (0..n).map(|_| Live::None).collect(),
+            flight: None,
+        });
+        Ok(handle)
+    }
+
+    /// Stop an effect: an unfinished cast fizzles (nothing flies), a
+    /// status look ends (fading out). Unknown handles are ignored.
+    pub fn stop_fx(&mut self, h: FxHandle) {
+        if let Some(p) = self.fx_player.playing.iter_mut().find(|p| p.handle == h) {
+            if p.stopped.is_none() {
+                p.stopped = Some(p.time);
+            }
+        }
+    }
+
+    pub fn fx_player(&self) -> &FxPlayer {
+        &self.fx_player
+    }
+
+    /// Where a joint of an animated entity is in the world now.
+    pub fn joint_position(&self, id: EntityId, joint: &str) -> Option<Vec3> {
+        let e = self.animated_entity(id).ok()?;
+        let index = e.animator.model().skeleton.joint_index(joint)?;
+        let globals = e.animator.joint_globals();
+        Some(e.transform.transform_point3(globals.get(index)?.w_axis.truncate()))
+    }
+
+    fn fx_point(&self, end: FxEnd, height: f32, part: u8, toward: Vec3) -> Vec3 {
+        match end {
+            FxEnd::Point(p) => match part {
+                2 => p - Vec3::Y * height * 0.6,
+                _ => p,
+            },
+            FxEnd::Entity(e) => {
+                let feet = self
+                    .world_transform(e)
+                    .map(|m| m.w_axis.truncate())
+                    .unwrap_or(Vec3::ZERO);
+                match part {
+                    0 => feet + Vec3::Y * height * 0.6,
+                    1 => HAND_JOINTS
+                        .iter()
+                        .find_map(|j| self.joint_position(e, j))
+                        .unwrap_or_else(|| {
+                            let f = Vec3::new(toward.x, 0.0, toward.z).normalize_or(Vec3::Z);
+                            feet + Vec3::Y * height * 0.62 + f * 0.45
+                        }),
+                    _ => feet,
+                }
+            }
+        }
+    }
+
+    pub(crate) fn tick_fx(&mut self, dt: f32) {
+        let mut playing = std::mem::take(&mut self.fx_player.playing);
+        for p in &mut playing {
+            p.time += dt;
+            self.step_fx(p);
+        }
+        playing.retain(|p| !p.live.iter().all(|l| matches!(l, Live::Done)));
+        // Effects started during the step land behind the old ones.
+        playing.append(&mut self.fx_player.playing);
+        self.fx_player.playing = playing;
+    }
+
+    fn step_fx(&mut self, p: &mut Playing) {
+        let h = p.play.height;
+        let target_chest = self.fx_point(p.play.to, h, 0, Vec3::Z);
+        let caster_chest = self.fx_point(p.play.from, h, 0, Vec3::Z);
+        let dir = target_chest - caster_chest;
+        let hand = self.fx_point(p.play.from, h, 1, dir);
+        // The cast ends: fix the flight and the impact time.
+        if p.impact.is_none() && p.time >= p.launch && p.stopped.is_none() {
+            let travel = p.fx.travel_time(hand.distance(target_chest));
+            p.impact = Some(p.launch + travel);
+            p.flight = Some((hand, target_chest));
+        }
+        let fizzled = p.impact.is_none() && p.stopped.is_some();
+        let power = p.play.power;
+        let grow = power.powf(p.fx.power_size);
+        let bright = power.sqrt();
+        let fx = p.fx.clone();
+        for (i, layer) in fx.layers.iter().enumerate() {
+            if matches!(p.live[i], Live::Done) {
+                continue;
+            }
+            // The layer's window on the timeline.
+            let (start, end) = match layer.phase {
+                FxPhase::Cast => {
+                    let end = p.impact.map_or(p.stopped.unwrap_or(f32::MAX), |_| p.launch);
+                    (0.0, end)
+                }
+                FxPhase::Travel => match p.impact {
+                    Some(i) => (p.launch, i),
+                    None => (f32::MAX, f32::MAX),
+                },
+                FxPhase::Impact => match p.impact {
+                    Some(i) => (i, i + 1.0),
+                    None => (f32::MAX, f32::MAX),
+                },
+                FxPhase::Status => match p.impact {
+                    Some(i) => (i, p.stopped.map_or(f32::MAX, |s| s.max(i))),
+                    None => (f32::MAX, f32::MAX),
+                },
+            };
+            let start = start + layer.delay;
+            let end = match layer.duration {
+                Some(d) => start + d,
+                None => end,
+            };
+            // A fizzled cast never reaches travel, impact or status.
+            let never = start == f32::MAX || (fizzled && layer.phase != FxPhase::Cast);
+            if never {
+                if fizzled || p.stopped.is_some_and(|s| p.time > s + 0.1) {
+                    self.end_layer(&mut p.live[i], layer);
+                }
+                continue;
+            }
+            let fade_end = end + layer.fade_out;
+            if p.time < start {
+                continue;
+            }
+            if p.time >= fade_end {
+                self.end_layer(&mut p.live[i], layer);
+                continue;
+            }
+            let span = (end - start).max(1e-3);
+            let k = ((p.time - start) / span).clamp(0.0, 1.0);
+            let mut fade = 1.0;
+            if layer.fade_in > 0.0 {
+                fade *= ((p.time - start) / layer.fade_in).clamp(0.0, 1.0);
+            }
+            if p.time > end && layer.fade_out > 0.0 {
+                fade *= 1.0 - ((p.time - end) / layer.fade_out).clamp(0.0, 1.0);
+            }
+            // The anchor and its frame.
+            let flight = p.flight.unwrap_or((hand, target_chest));
+            let frame = Frame::toward(flight.1 - flight.0);
+            let base = match layer.at {
+                FxAnchor::Caster => caster_chest,
+                FxAnchor::CasterHand => hand,
+                FxAnchor::CasterFeet => self.fx_point(p.play.from, h, 2, dir),
+                FxAnchor::Target => target_chest,
+                FxAnchor::TargetFeet => self.fx_point(p.play.to, h, 2, dir),
+                FxAnchor::Projectile => {
+                    let (a, b) = flight;
+                    let (l, i) = (p.launch, p.impact.unwrap_or(p.launch));
+                    let t = if i > l {
+                        ((p.time - l) / (i - l)).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    // A live target: the bolt homes in on where it is now.
+                    a.lerp(target_chest, t) * 0.5 + a.lerp(b, t) * 0.5
+                }
+                FxAnchor::Between => (flight.0 + flight.1) * 0.5,
+            };
+            let at = base + frame.apply(layer.offset) * grow;
+            let seed = p.play.seed.wrapping_mul(31).wrapping_add(i as u32 * 7919);
+            self.drive_layer(
+                &mut p.live[i],
+                layer,
+                LayerState {
+                    at,
+                    frame,
+                    k,
+                    fade,
+                    grow,
+                    bright,
+                    power,
+                    seed,
+                    span: flight.0.distance(flight.1),
+                    ending: p.time > end,
+                },
+            );
+        }
+    }
+
+    fn end_layer(&mut self, live: &mut Live, layer: &FxLayer) {
+        match std::mem::replace(live, Live::Done) {
+            Live::Volume(id) => {
+                self.fx_volumes_mut().remove(id);
+            }
+            Live::Emitter(id) => {
+                let _ = self.particles_mut().stop(id);
+            }
+            Live::Lamp(id) => self.remove_lamp(id),
+            Live::Sound(id) => {
+                if let FxWhat::Sound(s) = &layer.what {
+                    if s.looped {
+                        self.stop_sound(id, 0.25);
+                    }
+                }
+            }
+            Live::None | Live::Done => {}
+        }
+    }
+
+    fn drive_layer(&mut self, live: &mut Live, layer: &FxLayer, s: LayerState) {
+        match &layer.what {
+            FxWhat::Volume(v) => {
+                let vol = volume_of(v, &s);
+                match *live {
+                    Live::None => {
+                        if let Ok(id) = self.fx_volumes_mut().spawn(vol) {
+                            *live = Live::Volume(id);
+                        } else {
+                            *live = Live::Done;
+                        }
+                    }
+                    Live::Volume(id) => {
+                        if let Some(slot) = self.fx_volumes_mut().get_mut(id) {
+                            *slot = vol;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            FxWhat::Particles(pl) => match *live {
+                Live::None => {
+                    let e = emitter_of(pl, &s);
+                    if pl.burst > 0 {
+                        let _ = self.particles_mut().burst(e);
+                        if pl.rate <= 0.0 {
+                            *live = Live::Done;
+                            return;
+                        }
+                    }
+                    if pl.rate > 0.0 {
+                        let e = e.with_mode(crate::particles::ParticleMode::Continuous);
+                        *live = match self.particles_mut().start(e) {
+                            Ok(id) => Live::Emitter(id),
+                            Err(_) => Live::Done,
+                        };
+                    } else {
+                        *live = Live::Done;
+                    }
+                }
+                Live::Emitter(id) => {
+                    if s.ending {
+                        let _ = self.particles_mut().stop(id);
+                        *live = Live::Done;
+                    } else {
+                        let _ = self.particles_mut().set_emitter_position(id, s.at);
+                    }
+                }
+                _ => {}
+            },
+            FxWhat::Light(l) => {
+                let i = (l.intensity[0] + (l.intensity[1] - l.intensity[0]) * s.k) * s.fade * s.bright;
+                let lamp = Lamp::point(s.at, l.color.0, i.max(0.0), l.range * s.grow)
+                    .flicker(l.flicker.clamp(0.0, 1.0));
+                match *live {
+                    Live::None => {
+                        *live = match self.add_lamp(lamp) {
+                            Ok(id) => Live::Lamp(id),
+                            Err(_) => Live::Done,
+                        }
+                    }
+                    Live::Lamp(id) => {
+                        let _ = self.set_lamp(id, lamp);
+                    }
+                    _ => {}
+                }
+            }
+            FxWhat::Sound(snd) => match *live {
+                Live::None => {
+                    let Some(sound) = snd.sound.as_ref() else {
+                        *live = Live::Done;
+                        return;
+                    };
+                    let mut play = PlaySound::at(s.at)
+                        .volume((snd.volume * s.power.powf(0.3)).min(2.0))
+                        .pitch(snd.pitch / s.grow.sqrt());
+                    if snd.looped {
+                        play = play.looped().fade_in(0.15);
+                    }
+                    let id = self.play_sound(sound, play);
+                    *live = if snd.looped {
+                        Live::Sound(id)
+                    } else {
+                        Live::Done
+                    };
+                }
+                Live::Sound(id) => {
+                    self.audio_mut().set_position(id, s.at);
+                }
+                _ => {}
+            },
+            FxWhat::Decal(d) => {
+                if matches!(*live, Live::None) {
+                    let kind = match d.decal {
+                        FxDecalKind::Scorch => DecalKind::Scorch,
+                        FxDecalKind::Crack => DecalKind::Crack,
+                        FxDecalKind::Frost => DecalKind::Frost,
+                        FxDecalKind::Impact => DecalKind::Impact,
+                        FxDecalKind::Splat => DecalKind::Splat,
+                        FxDecalKind::Power => DecalKind::Power,
+                    };
+                    // On the ground under the anchor.
+                    let ground = self
+                        .cast_ray(s.at + Vec3::Y * 0.5, -Vec3::Y, 4.0)
+                        .map(|hit| (hit.point, hit.normal))
+                        .unwrap_or((s.at, Vec3::Y));
+                    let angle = (s.seed % 628) as f32 * 0.01;
+                    let decal = Decal::new(kind, ground.0, ground.1, d.size * s.grow)
+                        .tint(d.tint.0)
+                        .emission(d.glow * s.bright)
+                        .angle(angle)
+                        .lifetime(d.lasts)
+                        .fade(0.05, 1.0f32.min(d.lasts * 0.5));
+                    let _: Option<DecalId> = self.spawn_decal(decal).ok();
+                    *live = Live::Done;
+                }
+            }
+        }
+    }
+}
+
+struct LayerState {
+    at: Vec3,
+    frame: Frame,
+    /// 0..1 through the layer's life.
+    k: f32,
+    fade: f32,
+    grow: f32,
+    bright: f32,
+    power: f32,
+    seed: u32,
+    /// Hand to target, metres.
+    span: f32,
+    ending: bool,
+}
+
+fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
+    let r = (v.radius[0] + (v.radius[1] - v.radius[0]) * ease_out(s.k)) * s.grow;
+    let r = r.max(0.002);
+    let look = match v.look {
+        FxVolumeLook::Fire => FxLook::Fire,
+        FxVolumeLook::Smoke => FxLook::Smoke,
+        FxVolumeLook::Mist => FxLook::Mist,
+        FxVolumeLook::Glow => FxLook::Glow,
+        FxVolumeLook::Frost => FxLook::Frost,
+        FxVolumeLook::Shimmer => FxLook::Shimmer,
+    };
+    let mut out = match look {
+        FxLook::Fire => FxVolume::fire(s.at, r),
+        FxLook::Smoke => FxVolume::smoke(s.at, r, v.color.0),
+        FxLook::Mist => FxVolume::mist(s.at, r, v.color.0),
+        FxLook::Glow => FxVolume::glow(s.at, r, v.color.0),
+        FxLook::Frost => FxVolume::frost(s.at, r),
+        FxLook::Shimmer => FxVolume::shimmer(s.at, r, 1.0),
+    };
+    if look == FxLook::Fire || look == FxLook::Frost {
+        out.color = v.color.0;
+    }
+    let axis = match v.axis {
+        FxAxis::Travel => s.frame.z,
+        FxAxis::Up => Vec3::Y,
+    };
+    let length = match v.length {
+        Some(FxLength::Metres(m)) => m * s.grow,
+        Some(FxLength::Named(FxLengthName::Between)) => s.span,
+        None => 0.0,
+    };
+    if length > 0.0 {
+        out = out.capsule(axis, length);
+        out.center += axis * length * v.shift;
+    }
+    out.density *= v.density;
+    if let Some([a, b]) = v.heat {
+        out.heat = (a + (b - a) * s.k) * s.bright;
+    } else {
+        out.heat *= s.bright;
+    }
+    if let Some(f) = v.flow {
+        out.flow = s.frame.apply(f) * s.grow;
+    }
+    if let Some(d) = v.detail {
+        out.detail = d;
+    }
+    if let Some(t) = v.turbulence {
+        out.turbulence = t;
+    }
+    if let Some(e) = v.erosion {
+        out.erosion = e;
+    }
+    out.opacity = s.fade.clamp(0.0, 1.0);
+    out.seed = s.seed;
+    out
+}
+
+fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
+    let silhouette = match p.silhouette {
+        FxSilhouette::Orb => ParticleSilhouette::SoftOrb,
+        FxSilhouette::Flame => ParticleSilhouette::Flame,
+        FxSilhouette::Spark => ParticleSilhouette::SparkStreak,
+        FxSilhouette::Smoke => ParticleSilhouette::SmokeCloud,
+        FxSilhouette::Shard => ParticleSilhouette::Shard,
+        FxSilhouette::Rune => ParticleSilhouette::RuneMote,
+        FxSilhouette::Puff => ParticleSilhouette::Puff,
+        FxSilhouette::Fire => ParticleSilhouette::Fire,
+        FxSilhouette::Chunk => ParticleSilhouette::Chunk,
+    };
+    let size_over_life = match p.size_over_life {
+        Some(FxSizeOverLife::Constant) => SizeOverLife::Constant,
+        Some(FxSizeOverLife::FadeInOut) | None => SizeOverLife::FadeInOut,
+        Some(FxSizeOverLife::Shrink) => SizeOverLife::Shrink,
+        Some(FxSizeOverLife::GrowThenFade) => SizeOverLife::GrowThenFade,
+        Some(FxSizeOverLife::Expand) => SizeOverLife::Expand,
+    };
+    let [a0, a1] = p.alpha.unwrap_or([1.0, 1.0]);
+    let c = p.color.0.with_alpha(a0);
+    let c2 = p.end_color.unwrap_or(p.color).0.with_alpha(a1);
+    let abs = |v: Vec3| v.abs();
+    let mut e = ParticleEmitter::new(s.at)
+        .with_rate(p.rate * s.power)
+        .with_burst_count(((p.burst as f32) * s.power).round() as u32)
+        .with_silhouette(silhouette)
+        .with_blend(if p.additive {
+            ParticleBlend::Additive
+        } else {
+            ParticleBlend::Alpha
+        })
+        .with_shape(if p.ring {
+            ParticleShape::Ring
+        } else {
+            ParticleShape::Sphere
+        })
+        .with_spread(abs(s.frame.apply(p.spread)) * s.grow)
+        .with_velocity(s.frame.apply(p.velocity) * s.grow)
+        .with_velocity_jitter(abs(s.frame.apply(p.jitter)) * s.grow)
+        .with_acceleration(s.frame.apply(p.acceleration))
+        .with_lifetime(p.lifetime)
+        .with_size(p.size * s.grow)
+        .with_size_variation(p.size_variation.clamp(0.0, 1.0))
+        .with_size_over_life(size_over_life)
+        .with_color(c)
+        .with_secondary_color(c2)
+        .with_emissive_intensity(p.glow * s.bright)
+        .with_turbulence(p.turbulence)
+        .with_drag(p.drag)
+        .with_velocity_stretch(p.stretch)
+        .with_spin(p.spin)
+        .with_seed(s.seed);
+    if p.lit > 0.0 {
+        e = e.with_lighting(p.lit.clamp(0.0, 1.0));
+    }
+    if p.burst > 0 && p.rate <= 0.0 {
+        e = e.with_mode(crate::particles::ParticleMode::Burst);
+    }
+    e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOLT: &str = r##"{
+      "name": "test bolt",
+      "speed": 20,
+      "layers": [
+        { "phase": "cast", "at": "caster_hand", "kind": "volume", "look": "fire", "radius": [0.05, 0.15] },
+        { "phase": "travel", "at": "projectile", "kind": "volume", "look": "fire", "radius": [0.2, 0.2],
+          "length": 0.6, "shift": -0.5, "flow": [0, 0.5, -3] },
+        { "phase": "travel", "at": "projectile", "kind": "light", "color": "#ff8a3c", "intensity": [4, 4], "range": 5 },
+        { "phase": "impact", "at": "target", "duration": 0.6, "fade_out": 0.3, "kind": "volume", "look": "smoke",
+          "radius": [0.3, 1.0], "color": [40, 36, 34] },
+        { "phase": "impact", "at": "target", "kind": "particles", "burst": 40, "silhouette": "spark", "additive": true,
+          "color": "#ffd080", "size": 0.03, "lifetime": 0.8, "jitter": [3, 3, 3] }
+      ]
+    }"##;
+
+    #[test]
+    fn an_effect_file_reads_and_rejects_typos() {
+        let fx = Fx::from_json(BOLT, Path::new(".")).unwrap();
+        assert_eq!(fx.layers.len(), 5);
+        assert!((fx.travel_time(10.0) - 0.5).abs() < 1e-6);
+        let typo = BOLT.replace("\"radius\": [0.05", "\"radius_\": [0.05");
+        assert!(Fx::from_json(&typo, Path::new(".")).is_err());
+        let bad_colour = BOLT.replace("#ff8a3c", "#ff8a3");
+        assert!(Fx::from_json(&bad_colour, Path::new(".")).is_err());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_bolt_casts_flies_lands_and_ends() {
+        let mut world = World::new();
+        let fx = Fx::from_json(BOLT, Path::new(".")).unwrap();
+        let h = world
+            .play_fx(
+                &fx,
+                FxPlay::points((0.0, 1.5, 0.0), (0.0, 1.5, 10.0)).cast_time(0.5),
+            )
+            .unwrap();
+        let dt = 1.0 / 60.0;
+        let mut saw_cast = false;
+        let mut saw_flight_at = None;
+        for step in 0..240 {
+            world.tick_fx(dt);
+            let n = world.fx_volumes().len();
+            let t = step as f32 * dt;
+            if t < 0.45 {
+                saw_cast |= n == 1;
+            }
+            if (0.55..0.95).contains(&t) && n >= 1 && saw_flight_at.is_none() {
+                saw_flight_at = Some(t);
+            }
+        }
+        assert!(saw_cast, "the cast glow shows in the hand");
+        assert!(saw_flight_at.is_some(), "the bolt flies");
+        assert!(!world.fx_player().is_playing(h), "it ends by itself");
+        assert_eq!(world.fx_volumes().len(), 0, "and leaves nothing behind");
+        assert!(world.lamps().count() == 0, "its light is gone too");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn an_interrupted_cast_never_flies() {
+        let mut world = World::new();
+        let fx = Fx::from_json(BOLT, Path::new(".")).unwrap();
+        let h = world
+            .play_fx(
+                &fx,
+                FxPlay::points((0.0, 1.5, 0.0), (0.0, 1.5, 10.0)).cast_time(1.0),
+            )
+            .unwrap();
+        for _ in 0..20 {
+            world.tick_fx(1.0 / 60.0);
+        }
+        world.stop_fx(h);
+        for _ in 0..120 {
+            world.tick_fx(1.0 / 60.0);
+            assert!(world.lamps().count() == 0, "no bolt light after a fizzle");
+        }
+        assert!(!world.fx_player().is_playing(h));
+        assert_eq!(world.fx_volumes().len(), 0);
+    }
+}
