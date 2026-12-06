@@ -13,6 +13,10 @@ pub struct GrassFrame {
     pub scale: f32,
     pub time: f32,
     pub wind: f32,
+    /// Grow on a ground map (streamed ground) instead of the clipmap's
+    /// formula: the map's origin (x, z), cell and size, and the dry
+    /// ground's colour (linear).
+    pub map: Option<([f32; 2], f32, u32, [f32; 3])>,
 }
 
 #[repr(C)]
@@ -607,6 +611,8 @@ pub struct ClipmapPipelines {
     grass_pipeline: wgpu::RenderPipeline,
     bind_layout: wgpu::BindGroupLayout,
     layer_layout: wgpu::BindGroupLayout,
+    /// The grass's ground map (group 3, grass only).
+    ground_layout: wgpu::BindGroupLayout,
 }
 
 pub struct ClipmapRenderer {
@@ -627,6 +633,63 @@ pub struct ClipmapRenderer {
     layer_bind: wgpu::BindGroup,
     /// Which layers `layer_bind` holds (`None` until the first `ensure_layers`).
     layers_for: Option<Option<TerrainLayers>>,
+    /// Draws the land and its water. Off when this renderer only grows
+    /// grass on streamed ground (see `grass_only`).
+    land: bool,
+    /// The ground map texture (height, green) the grass of streamed ground
+    /// grows on; 1 x 1 until one is set.
+    ground_tex: wgpu::Texture,
+    ground_bind: wgpu::BindGroup,
+    ground_size: u32,
+    /// Which map the texture holds (its address).
+    ground_for: usize,
+}
+
+fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("clipmap-ground-layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    })
+}
+
+fn ground_texture(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    size: u32,
+) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("clipmap-ground-map"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("clipmap-ground-bg"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view),
+        }],
+    });
+    (texture, bind)
 }
 
 #[repr(C)]
@@ -902,9 +965,15 @@ impl ClipmapPipelines {
         });
 
         let layer_layout = layer_bind_layout(device);
+        let ground_layout = ground_bind_layout(device);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("clipmap-pipeline-layout"),
             bind_group_layouts: &[&bind_layout, shadow_layout, &layer_layout],
+            push_constant_ranges: &[],
+        });
+        let grass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("clipmap-grass-layout"),
+            bind_group_layouts: &[&bind_layout, shadow_layout, &layer_layout, &ground_layout],
             push_constant_ranges: &[],
         });
 
@@ -1016,7 +1085,7 @@ impl ClipmapPipelines {
 
         let grass_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("clipmap-grass"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&grass_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_grass"),
@@ -1052,6 +1121,7 @@ impl ClipmapPipelines {
             grass_pipeline,
             bind_layout,
             layer_layout,
+            ground_layout,
         }
     }
 }
@@ -1098,6 +1168,7 @@ impl ClipmapRenderer {
         );
 
         let layer_bind = build_layer_bind(device, queue, &pipes.layer_layout, None);
+        let (ground_tex, ground_bind) = ground_texture(device, &pipes.ground_layout, 1);
         Self {
             pipes,
             grass_buf,
@@ -1114,7 +1185,62 @@ impl ClipmapRenderer {
             last_ring_center: None,
             layer_bind,
             layers_for: None,
+            land: true,
+            ground_tex,
+            ground_bind,
+            ground_size: 1,
+            ground_for: 0,
         }
+    }
+
+    /// A renderer that only grows grass, on the ground map of a streamed
+    /// world (no land, no water of its own).
+    pub fn grass_only(mut self) -> Self {
+        self.land = false;
+        self
+    }
+
+    pub fn is_grass_only(&self) -> bool {
+        !self.land
+    }
+
+    /// Upload the ground map when it changed (grass on streamed ground).
+    pub fn ensure_ground_map(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &std::sync::Arc<crate::ground_map::GroundMap>,
+    ) {
+        let key = std::sync::Arc::as_ptr(map) as usize;
+        if self.ground_for == key {
+            return;
+        }
+        if self.ground_size != map.n {
+            let (tex, bind) = ground_texture(device, &self.pipes.ground_layout, map.n);
+            self.ground_tex = tex;
+            self.ground_bind = bind;
+            self.ground_size = map.n;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.ground_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&map.data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(map.n * 8),
+                rows_per_image: Some(map.n),
+            },
+            wgpu::Extent3d {
+                width: map.n,
+                height: map.n,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.ground_for = key;
     }
 
     /// Upload the ground texture layers when they change.
@@ -1145,7 +1271,9 @@ impl ClipmapRenderer {
         }
         // Same pipelines, new grid: no shader compile on a size change.
         let layers = self.layers_for;
+        let land = self.land;
         *self = Self::new(device, queue, self.pipes.clone(), config.clone());
+        self.land = land;
         if let Some(layers) = layers {
             self.ensure_layers(device, queue, layers);
         }
@@ -1171,6 +1299,10 @@ impl ClipmapRenderer {
         let (grass_u, blades) = match (&proc.grass, grass.scale > 0.0) {
             (Some(g), true) => GrassUniform::around(eye, g, grass.scale, grass.time, grass.wind),
             _ => (GrassUniform::default(), 0),
+        };
+        let grass_u = match grass.map {
+            Some((origin, cell, n, dry)) => grass_u.on_map(origin, cell, n, dry),
+            None => grass_u,
         };
         self.grass_blades = blades;
         if blades > 0 && self.last_grass != Some(grass_u) {
@@ -1252,6 +1384,9 @@ impl ClipmapRenderer {
         shadow_bind: &wgpu::BindGroup,
         pipeline: &wgpu::RenderPipeline,
     ) {
+        if !self.land {
+            return;
+        }
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.set_bind_group(2, &self.layer_bind, &[]);
@@ -1277,6 +1412,7 @@ impl ClipmapRenderer {
         pass.set_bind_group(0, &ring.bind_group, &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.set_bind_group(2, &self.layer_bind, &[]);
+        pass.set_bind_group(3, &self.ground_bind, &[]);
         pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
     }
 
@@ -1286,6 +1422,9 @@ impl ClipmapRenderer {
         shadow_bind: &wgpu::BindGroup,
         portal_mask: bool,
     ) {
+        if !self.land {
+            return;
+        }
         pass.set_pipeline(if portal_mask {
             &self.pipes.water_pipeline_portal
         } else {

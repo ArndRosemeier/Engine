@@ -345,6 +345,15 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 11. **Ground height comes from the terrain you made.** Use your height
    function (`HeightField::height_at`, your own noise) or
    `world.cast_ray(...)` to place things on the ground.
+12. **Never design a 3D scene without a reference picture.** First, before
+    any code, have an image model draw a few views of the scene from its
+    description alone: inspiration for composition, not a spec. Then block
+    the scene out, shoot it with `tools/verify.py`, and have an image model
+    repaint that same frame (same camera, every shape kept) into how it
+    should look. Keep the picture beside the scene and compare after every
+    pass: the difference is the work list, and what the engine cannot draw
+    becomes an engine feature. Do this for everyday views (random player
+    cameras), not only the hero shot.
 
 ## Where to find things
 

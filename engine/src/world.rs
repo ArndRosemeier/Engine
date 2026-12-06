@@ -1162,6 +1162,8 @@ pub struct World {
     global_illumination: Option<GlobalIllumination>,
     /// Smooth destructible terrain, meshed by the renderer on the GPU.
     voxel_terrain: Option<crate::voxel_terrain::VoxelTerrain>,
+    /// Height and cover around the camera for grass on streamed ground.
+    ground_map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     /// The world stream, if one is set (taken out while it updates).
     stream: Option<Box<crate::stream::WorldStream>>,
     /// Volume revision when the voxel terrain was set: chunks changed after
@@ -1363,6 +1365,7 @@ impl Default for World {
             eye_adaptation_stops: 0.0,
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
+            ground_map: None,
             voxel_baseline_rev: 0,
             water: None,
             water_terrain_rev: 0,

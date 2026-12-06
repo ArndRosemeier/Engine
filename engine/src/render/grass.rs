@@ -39,9 +39,17 @@ pub(crate) struct GrassUniform {
     height: f32,
     time: f32,
     wind: f32,
+    /// The ground map (streamed ground): its first sample (x, z), the
+    /// spacing and samples per side.
+    map_origin: [f32; 2],
+    map_cell: f32,
+    map_n: u32,
+    /// The dry ground's colour (linear); w is 1 when the blades grow on
+    /// the ground map instead of the clipmap's formula.
+    dry: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<GrassUniform>() == 48);
+const _: () = assert!(std::mem::size_of::<GrassUniform>() == 80);
 
 impl GrassUniform {
     /// Grids around `eye` for these settings; `scale` stretches the distance
@@ -86,8 +94,20 @@ impl GrassUniform {
             height: grass.height,
             time,
             wind,
+            ..Self::default()
         };
         (u, n0 * n0 + n1 * n1)
+    }
+
+    /// Grow on a ground map (see [`crate::ground_map`]) instead of the
+    /// clipmap terrain: heights and green come from the map, the colour
+    /// from the voxel ground's grass and `dry`.
+    pub(crate) fn on_map(mut self, origin: [f32; 2], cell: f32, n: u32, dry: [f32; 3]) -> Self {
+        self.map_origin = origin;
+        self.map_cell = cell;
+        self.map_n = n;
+        self.dry = [dry[0], dry[1], dry[2], 1.0];
+        self
     }
 }
 
@@ -103,8 +123,30 @@ struct GrassParams {
     height: f32,
     time: f32,
     wind: f32,
+    map_origin: vec2<f32>,
+    map_cell: f32,
+    map_n: u32,
+    dry: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grass: GrassParams;
+// Streamed ground: height (r) and green (g) around the camera.
+@group(3) @binding(0) var ground_map: texture_2d<f32>;
+
+// Height and green on the ground map, bilinear; z is 0 outside it.
+fn ground_map_at(xz: vec2<f32>) -> vec3<f32> {
+    let f = (xz - grass.map_origin) / grass.map_cell;
+    let top = f32(grass.map_n - 1u);
+    if f.x < 0.0 || f.y < 0.0 || f.x > top || f.y > top {
+        return vec3<f32>(0.0);
+    }
+    let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
+    let t = f - vec2<f32>(i);
+    let a = textureLoad(ground_map, i, 0).rg;
+    let b = textureLoad(ground_map, i + vec2<i32>(1, 0), 0).rg;
+    let c = textureLoad(ground_map, i + vec2<i32>(0, 1), 0).rg;
+    let d = textureLoad(ground_map, i + vec2<i32>(1, 1), 0).rg;
+    return vec3<f32>(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), 1.0);
+}
 
 struct GrassOut {
     @builtin(position) clip: vec4<f32>,
@@ -174,22 +216,46 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         return grass_none();
     }
 
-    // Ground: height, slope and which layer is here.
-    let hf = sample_field(xz);
-    if hf.water > 0.5 {
-        return grass_none();
+    // Ground: height, slope, how much grass grows and of which kind.
+    var ground_h = 0.0;
+    var ground_n = vec3<f32>(0.0, 1.0, 0.0);
+    var cover = 0.0;
+    var heathy = 0.0;
+    var patches = 0.0;
+    let on_map = grass.dry.w > 0.5;
+    if on_map {
+        // Streamed ground: the generator's height and green.
+        let g = ground_map_at(xz);
+        if g.z < 0.5 {
+            return grass_none();
+        }
+        let e = grass.map_cell;
+        let gx = ground_map_at(xz + vec2<f32>(e, 0.0)).x;
+        let gz = ground_map_at(xz + vec2<f32>(0.0, e)).x;
+        ground_h = g.x;
+        ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
+        // Like the voxel ground: grass on the flat, none on steep faces.
+        cover = g.y * smoothstep(0.66, 0.8, ground_n.y);
+        patches = value_noise(xz * 0.05, terrain.seed ^ 0x5151u);
+    } else {
+        let hf = sample_field(xz);
+        if hf.water > 0.5 {
+            return grass_none();
+        }
+        let e = 0.6;
+        let gx = sample_field(xz + vec2<f32>(e, 0.0)).ground;
+        let gz = sample_field(xz + vec2<f32>(0.0, e)).ground;
+        ground_h = hf.ground;
+        ground_n = normalize(vec3<f32>(hf.ground - gx, e, hf.ground - gz));
+        let m = ground_mix(xz, hf.ground, ground_n.y);
+        cover = m.w[0] + m.w[1] * 0.55;
+        // Meadow (heather) grows shorter and darker than open grass.
+        heathy = m.w[1] / max(m.w[0] + m.w[1], 1e-4);
+        patches = m.patches;
     }
-    let e = 0.6;
-    let gx = sample_field(xz + vec2<f32>(e, 0.0)).ground;
-    let gz = sample_field(xz + vec2<f32>(0.0, e)).ground;
-    let ground_n = normalize(vec3<f32>(hf.ground - gx, e, hf.ground - gz));
-    let m = ground_mix(xz, hf.ground, ground_n.y);
-    let cover = m.w[0] + m.w[1] * 0.55;
     if r3 > cover * 1.15 {
         return grass_none();
     }
-    // Meadow (heather) grows shorter and darker than open grass.
-    let heathy = m.w[1] / max(m.w[0] + m.w[1], 1e-4);
     let tall = 0.7 + 0.6 * (value_noise(xz * 0.07, terrain.seed ^ 0x6161u) * 0.5 + 0.5);
     let h = grass.height * (0.55 + 0.9 * r0 * r1 + 0.25 * r3) * tall
         * mix(1.0, 0.55, heathy) * fade * clamp(cover * 1.4, 0.35, 1.0);
@@ -226,7 +292,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     // Keep the blade's length: a strongly bent blade gets lower.
     let bend_len = length(bend);
     let up_h = h * inverseSqrt(1.0 + (bend_len * bend_len) / max(h * h, 1e-6));
-    let p = vec3<f32>(xz.x, hf.ground, xz.y)
+    let p = vec3<f32>(xz.x, ground_h - select(0.0, 0.04, on_map), xz.y)
         + side * (across * width * taper)
         + vec3<f32>(0.0, up_h * t, 0.0)
         + bend * (t * t);
@@ -239,14 +305,21 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
 
     // Colour: the ground layer's own texture under the blade (a coarse mip),
     // varied per blade, lighter towards the tip.
-    let layer = select(0, 1, heathy > 0.5);
-    let uv = vec2<f32>(xz.x, -xz.y) * layer_tile(layer);
-    var base = textureSampleLevel(layer_albedo, layer_sampler, uv, layer, 5.0).rgb;
-    if layers.inv_tile_b.y < 0.5 {
-        base = terrain.grass.rgb;
+    var base = terrain.grass.rgb;
+    if on_map {
+        // The voxel ground's grass, drying to the ground's dry colour.
+        let broad = value_noise(xz * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
+        let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
+        base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover));
+    } else {
+        let layer = select(0, 1, heathy > 0.5);
+        let uv = vec2<f32>(xz.x, -xz.y) * layer_tile(layer);
+        if layers.inv_tile_b.y >= 0.5 {
+            base = textureSampleLevel(layer_albedo, layer_sampler, uv, layer, 5.0).rgb;
+        }
     }
     base *= 0.78 + 0.44 * r2;
-    base *= 0.88 + 0.24 * (m.patches * 0.5 + 0.5);
+    base *= 0.88 + 0.24 * (patches * 0.5 + 0.5);
     // Clumps of drier, yellower grass, and the odd straw-coloured blade.
     let dry = vec3<f32>(0.62, 0.56, 0.3) * dot(base, vec3<f32>(0.33)) * 2.4;
     let clump = smoothstep(0.55, 0.9, value_noise(xz * 0.11, terrain.seed ^ 0x9191u) * 0.5 + 0.5);

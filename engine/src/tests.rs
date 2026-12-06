@@ -4781,3 +4781,19 @@ fn light_shafts_are_off_until_asked_and_follow_the_murk_of_the_air() {
     assert!(world.set_light_shafts(60.0).is_err());
     assert!(world.set_light_shafts(f32::NAN).is_err());
 }
+
+#[test]
+fn ground_map_samples_the_generator_and_stays_on_its_grid() {
+    use crate::ground_map::GroundMap;
+    let height = |x: f32, z: f32| 0.5 * x + 2.0 * z;
+    let green = |x: f32, _z: f32| if x < 0.0 { 0.0 } else { 3.0 };
+    let map = GroundMap::build(glam::Vec2::new(10.3, -4.7), 8.0, 0.5, &height, &green);
+    // Snapped: the origin is a whole number of cells, so blades don't swim.
+    assert_eq!((map.origin / map.cell).fract(), glam::Vec2::ZERO);
+    assert!(map.origin.x <= 2.3 && map.end().x >= 18.3);
+    // Bilinear on a plane is exact; green is clamped to 0..1.
+    let [h, g] = map.sample(12.25, -3.1).unwrap();
+    assert!((h - height(12.25, -3.1)).abs() < 1e-3, "{h}");
+    assert_eq!(g, 1.0);
+    assert_eq!(map.sample(map.end().x + 0.1, -4.0), None);
+}

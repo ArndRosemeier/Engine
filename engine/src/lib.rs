@@ -60,6 +60,7 @@ mod frame_clock;
 pub mod gpu_field;
 pub mod gpu_info;
 pub mod grading;
+pub mod ground_map;
 pub(crate) mod ground_probe;
 pub mod hierarchy;
 pub mod hud;

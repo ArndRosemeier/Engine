@@ -220,7 +220,13 @@ near and far ground both show it. `t.with_flowers(1.0)` grows wildflower
 fields on the grass (a wash of scarlet, gold, violet, pink or cream from afar,
 dots close by; `flower_field(x, z)` gives the same amount and colour on the CPU,
 so a game can stand real flowers in them), and `t.with_painted_rock(1.0)` bands
-the rock's level beds red, ochre and cream. Coordinates stay
+the rock's level beds red, ochre and cream.
+`t.with_grass(Some(Grass { height: 0.45, density: 2.0, distance: 60.0 }))`
+grows grass blades on the streamed ground near the camera, the same blades
+as on `ProcTerrain`: thick where `green` is 1, thinning to bare ground at 0,
+none on steep rock or above the snow line. The stream samples your
+`height` and `ground_cover` into a small map around the focus on a worker
+thread (`world.ground_map()`), and the blades stand on it. Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 
