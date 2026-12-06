@@ -29,6 +29,16 @@ pub const MAX_GROUND_LAYERS: usize = 8;
 #[derive(Clone, Debug)]
 pub struct GroundLayers {
     layers: Vec<Arc<TextureLayer>>,
+    crops: [Option<Crop>; MAX_GROUND_LAYERS],
+}
+
+/// What stands on a layer and hides it from afar: grain on a field's soil,
+/// long grass on a meadow. Past `distance * 0.6` the layer's colour turns
+/// towards `color`, fully at `distance` (where the grass blades end).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crop {
+    pub color: crate::color::Color,
+    pub distance: f32,
 }
 
 impl GroundLayers {
@@ -49,7 +59,33 @@ impl GroundLayers {
         }
         Ok(Self {
             layers: layers.into_iter().map(Arc::new).collect(),
+            crops: [None; MAX_GROUND_LAYERS],
         })
+    }
+
+    /// Far off, layer `layer` reads as the crop standing on it (sRGB
+    /// `color`, as the grass or grain blades look there) instead of its bare
+    /// texture: from `distance * 0.6` to `distance` metres from the eye,
+    /// which should be the grass distance, so the colour takes over where
+    /// the blades end.
+    pub fn with_crop(
+        mut self,
+        layer: usize,
+        color: crate::color::Color,
+        distance: f32,
+    ) -> EngineResult<Self> {
+        if layer >= self.layers.len() || !(distance.is_finite() && distance > 1.0) {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: crop on layer {layer} of {} at {distance} m",
+                self.layers.len()
+            )));
+        }
+        self.crops[layer] = Some(Crop { color, distance });
+        Ok(self)
+    }
+
+    pub fn crops(&self) -> &[Option<Crop>; MAX_GROUND_LAYERS] {
+        &self.crops
     }
 
     pub fn layers(&self) -> &[Arc<TextureLayer>] {
