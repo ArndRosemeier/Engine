@@ -2520,6 +2520,7 @@ mod animation_blending {
     use crate::anim::{AnimatedModel, AnimationProfile, FootIk, Locomotion};
     use crate::color::rgb;
     use crate::mesh::Mesh;
+    use crate::physics::Character;
     use crate::physics::{Body, PhysicsGround, PhysicsSettings};
     use crate::place::Place;
     use crate::world::{EntityId, World};
@@ -2751,6 +2752,37 @@ mod animation_blending {
         let [l, r] = world.sole_points(id).unwrap();
         let (a, b) = (l.y - ground, r.y - ground);
         (a.min(b), a.max(b))
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_walked_character_does_not_stand_on_its_own_capsule() {
+        // The player: a character controller (a capsule around the legs)
+        // with foot IK. The probe under each foot must pass through the
+        // character's own capsule, or a foot inside it climbs onto it.
+        let Some(model) = character() else { return };
+        let mut world = World::default();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::Plane(0.0),
+                ..Default::default()
+            })
+            .unwrap();
+        let id = world
+            .spawn_animated_shared(model, Place::default())
+            .unwrap();
+        world.play_animation(id, "idle").unwrap();
+        world.add_character(id, Character::default()).unwrap();
+        world.set_foot_ik(id, Some(FootIk::default())).unwrap();
+        for _ in 0..90 {
+            world.tick_physics(1.0 / 60.0);
+            world.tick_animations(1.0 / 60.0);
+        }
+        let (low, high) = soles_above(&world, id, 0.0);
+        assert!(
+            low.abs() < 0.03 && high < 0.06,
+            "both soles on the ground: {low} and {high} m above it"
+        );
     }
 
     #[test]

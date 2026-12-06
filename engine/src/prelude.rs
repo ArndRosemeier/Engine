@@ -10,6 +10,7 @@ pub use crate::audio::{
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;
 pub use crate::chunk_stream::{ChunkBuilder, ChunkPayload, ChunkStream};
+pub use crate::clouds::VolumetricClouds;
 pub use crate::collision::{
     ActorBody, ActorMove, ColliderId, ColliderLayer, ColliderShape, CollisionWorld, StaticCollider,
 };
@@ -26,7 +27,7 @@ pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
 pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
-pub use crate::ground_paint::GroundLayers;
+pub use crate::ground_paint::{Crop, GroundLayers};
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;
@@ -34,6 +35,7 @@ pub use crate::lamps::{Lamp, LampId, LampShape};
 pub use crate::landscape::Landscape;
 pub use crate::limits::EngineLimits;
 pub use crate::lod::{LodId, LodLevel};
+pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
 pub use crate::mesh::{Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial};
 pub use crate::model::{scatter_places, Model, ModelScene};
 pub use crate::parallel::build_all;
@@ -93,10 +95,12 @@ pub use crate::vegetation::{
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};
+pub use crate::walls::{drystone_wall, drystone_wall_with, WallModel, WallSpec};
 pub use crate::water::{Water, WaterRegion, WaterSample, WaterSource};
 pub use crate::water_mesh::{band_mesh, polygon_fill_mesh, rect_fill_mesh, ribbon_mesh};
 pub use crate::world::world_effects::Fire;
 pub use crate::world::AnimatedEntity;
+pub use crate::world::ColliderBox;
 pub use crate::world::FluidId;
 pub use crate::world::Loaded;
 pub use crate::world::WorldScan;

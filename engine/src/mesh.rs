@@ -160,7 +160,7 @@ pub struct Growth {
     /// joints, more on the side away from the sun.
     pub moss: f32,
     /// 0 none to 1 crusted: how many lichen rosettes (pale grey-green, ochre
-    /// and orange, a few centimetres to a hand across) stand on the faces.
+    /// and orange, mostly a few centimetres across, a few a hand across) stand on the faces.
     pub lichen: f32,
     /// 0 none to 1 dark: streaks of grime where rain runs down standing faces.
     pub stains: f32,

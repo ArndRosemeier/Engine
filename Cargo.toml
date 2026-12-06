@@ -53,6 +53,7 @@ members = [
     "examples/light_shafts",
     "examples/ui_skin",
     "examples/spell_fx",
+    "examples/drystone_walls",
 ]
 default-members = ["engine"]
 

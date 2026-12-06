@@ -20,6 +20,8 @@ struct ParamsUniform {
     info: [f32; 4],
     inv_tile: [[f32; 4]; 2],
     normal_scale: [[f32; 4]; 2],
+    /// Per layer: the crop's colour (linear) and the distance it takes over at (0: none).
+    crop: [[f32; 4]; MAX_GROUND_LAYERS],
 }
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -262,6 +264,11 @@ impl GroundPaintGpu {
             for (i, t) in l.layers().iter().enumerate() {
                 p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
                 p.normal_scale[i / 4][i % 4] = t.normal_scale;
+            }
+            for (i, c) in l.crops().iter().enumerate() {
+                if let Some(c) = c {
+                    p.crop[i] = [c.color.r, c.color.g, c.color.b, c.distance];
+                }
             }
             let at = |m: &Option<Arc<PaintMap>>| {
                 m.as_ref()

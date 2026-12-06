@@ -378,7 +378,7 @@ impl World {
                 } else {
                     lift
                 };
-                self.ground_below_in(&patch, from, 2.0 * max + 0.5)
+                self.ground_below_in(&patch, from, 2.0 * max + 0.5, Some(id))
                     .map(|g| ((g - root.y).clamp(-max, max), want - lift))
             });
             (id, parts, settings, to_model)

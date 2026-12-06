@@ -631,6 +631,10 @@ impl Renderer {
                     self.sky.upload_sky_view(&self.queue, light);
                     sky_u = sky_u.with_atmosphere(world);
                 }
+                if world.volumetric_clouds().is_some() {
+                    self.sky.ensure_cloud_noise(&self.device, &self.queue);
+                    sky_u = sky_u.with_volumetric_clouds(world, world.time());
+                }
             }
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));

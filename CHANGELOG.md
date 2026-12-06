@@ -7,6 +7,34 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.111 (2026-12-06)
+
+- Cut-stone masonry: piers, ledges and arches built block by block in relief (masonry_box, masonry_arch)
+
+## 0.110 (2026-12-06)
+
+- Foot IK no longer stands a foot on the character's own capsule: the ground probe under each foot passes through the entity's own physics body (a walked player's idle had one leg lifted)
+
+## 0.109 (2026-12-06)
+
+- Slow suites never start on their own: only by hand (AGENTS.md).
+
+## 0.108 (2026-12-06)
+
+- Fields read as their crop from afar: GroundLayers::with_crop(layer, colour, distance) turns a painted layer (a field's soil under its barley) towards the crop's colour where the grass blades end, so far barley stays gold instead of bare soil
+
+## 0.107 (2026-12-06)
+
+- CI per push in about 2 minutes: Windows checks clippy only (its tests, the full tests and the verify runs are the slow suite, by hand), no debug info in CI builds, the cache keeps third_party wgpu and only main saves it.
+
+## 0.106 (2026-12-06)
+
+- Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), lichen in small, paler crusts with moss in drifts on tops, and wildflower heads cut round into petals per species (poppy, cornflower, yarrow florets, buttercup, knapweed) instead of flat diamonds, a little fewer of them
+
+## 0.105 (2026-12-06)
+
+- Volumetric clouds (World::set_volumetric_clouds): real cumulus with depth, marched through a shell of the sky and lit by the sun through the cloud above and by the sky, in place of the flat cloud layer
+
 ## 0.104 (2026-12-06)
 
 - A physically based atmosphere (World::set_atmosphere): the sky's colours, the sun's colour, sky light on surfaces (warmer on the sun's side) and aerial perspective all come from real air, like Unreal's Sky Atmosphere

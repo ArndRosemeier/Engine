@@ -1490,12 +1490,17 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
         var cover = 0.0;
         var tint = vec3<f32>(0.0);
         if far < 1.0 {
-            let s = lichen_spots(world_p, 0.32, amount);
+            // Many small crusts (a few centimetres), now and then a big old one.
+            var s = lichen_spots(world_p, 0.13, amount);
+            let big = lichen_spots(world_p + vec3<f32>(3.1, 7.7, 1.3), 0.42, amount * 0.22);
+            if big.x > s.x {
+                s = big;
+            }
             if s.x > 0.0 {
                 // Mottled crust: grainy, a little darker in its folds.
                 let mottle = fbm3_lod(world_p * 45.0, 0.5, foot * 45.0);
                 tint = lichen_colour(s.z) * (0.75 + 0.3 * mottle) * (1.0 + 0.2 * s.y);
-                cover = s.x * (0.65 + 0.3 * saturate(mottle));
+                cover = s.x * (0.45 + 0.3 * saturate(mottle));
             }
         }
         // Far off: blotches of crust, not an even wash.
@@ -1511,7 +1516,9 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
         let joint = 1.0 - smoothstep(0.04, 0.2, height);
         let away = 1.0 - 0.6 * saturate(dot(normalize(geo_n.xz + vec2<f32>(1e-4, 0.0)), normalize(u.light_dir.xz + vec2<f32>(1e-4, 0.0)))) * (1.0 - abs(geo_n.y));
         let patches = value3(world_p * 0.55 + vec3<f32>(7.0, 3.0, 1.0)) * 0.6 + value3(world_p * 2.3) * 0.4;
-        let reach = up * 0.85 + joint * select(0.0, 0.3, mat.has_normal > 0.5) * patches + patches * 0.55;
+        // Tops grow moss in cushions and drifts, not as an even green lid.
+        let drift = smoothstep(0.25, 0.7, value3(world_p * 3.1 + vec3<f32>(2.0, 5.0, 8.0)) * 0.6 + patches * 0.4);
+        let reach = up * 0.85 * (0.55 + 0.45 * drift) + joint * select(0.0, 0.3, mat.has_normal > 0.5) * patches + patches * 0.55;
         let moss = smoothstep(0.95 - 0.55 * g.x, 1.12 - 0.55 * g.x, reach * away);
         if moss > 0.0 {
             // Cushions: a fine lumpy texture, fading to its mean far off.
@@ -1531,14 +1538,17 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
 }
 
 fn lichen_colour(pick: f32) -> vec3<f32> {
-    // Pale grey-green crusts most, ochre and orange ones fewer.
-    if pick < 0.55 {
-        return vec3<f32>(0.56, 0.58, 0.44);
+    // Pale grey-green crusts most, a few yellow-ochre, rare muted orange.
+    if pick < 0.5 {
+        return vec3<f32>(0.52, 0.54, 0.46);
     }
-    if pick < 0.8 {
-        return vec3<f32>(0.66, 0.46, 0.10);
+    if pick < 0.75 {
+        return vec3<f32>(0.46, 0.50, 0.34);
     }
-    return vec3<f32>(0.66, 0.26, 0.03);
+    if pick < 0.92 {
+        return vec3<f32>(0.62, 0.52, 0.24);
+    }
+    return vec3<f32>(0.58, 0.34, 0.10);
 }
 
 // ---- Weathering (World::set_weathering) ----
@@ -2084,6 +2094,8 @@ struct GroundPaint {
     info: vec4<f32>,
     inv_tile: array<vec4<f32>, 2>,
     normal_scale: array<vec4<f32>, 2>,
+    // Per layer: crop colour (linear) and the distance it takes over at (0: none).
+    crop: array<vec4<f32>, 8>,
 };
 @group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
@@ -2105,6 +2117,13 @@ struct GpSample {
     // x: occlusion, y: roughness, z: relief height (0 deepest).
     orh: vec3<f32>,
 };
+
+fn gp_w(w: GpWeights, i: i32) -> f32 {
+    if i < 4 {
+        return w.a[i];
+    }
+    return w.b[i - 4];
+}
 
 fn gp_tile(i: i32) -> f32 {
     return gp.inv_tile[i / 4][i % 4];
@@ -2412,7 +2431,22 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
             // Broad brightness drift so repeats do not line up far off.
-            let painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            var painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            // Far off, a layer reads as the crop standing on it (grain on a
+            // field), taking over where the grass blades end.
+            let eye_d = distance(p.xz, u.eye.xz);
+            var crop = vec4<f32>(0.0);
+            for (var i = 0; i < 8; i++) {
+                let c = gp.crop[i];
+                if c.w > 0.0 {
+                    let w = gp_w(wt, i) * smoothstep(c.w * 0.6, c.w, eye_d);
+                    crop += vec4<f32>(c.rgb * w, w);
+                }
+            }
+            if crop.w > 0.001 {
+                let tone = 0.85 + 0.3 * broad;
+                painted = mix(painted, crop.rgb / crop.w * tone, min(crop.w / max(total, 1e-3), 1.0));
+            }
             base = mix(base, painted, k);
             n = normalize(mix(n, s.n, k));
             roughness = mix(roughness, s.orh.y, k);

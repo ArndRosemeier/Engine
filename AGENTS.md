@@ -442,8 +442,10 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Auto exposure: eyes that adjust to dark tunnels and bright sun | `examples/eye_adaptation` |
 | Sunbeams and moonbeams: light shafts through trees and windows | `examples/light_shafts` |
 | A real sky and air, like Unreal's Sky Atmosphere: sky colours, sun colour, sky light and aerial perspective from the air | README "A physically based atmosphere" (`World::set_atmosphere`) |
+| Real clouds with depth (cumulus lit by the sun and sky) | README "Volumetric clouds" (`World::set_volumetric_clouds`) |
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
+| Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -455,7 +457,9 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
 
 - Work on a branch and open a pull request into `main`. CI must be green:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `python tools/test.py` (the essential tests) on Windows and Linux.
+  on Windows and Linux, and `python tools/test.py` (the essential tests) on
+  Linux. A push costs about 2 minutes of CI; keep it there. Windows tests,
+  full tests and verify runs are the slow suite ("Run workflow").
 - Tests: only essential tests (they catch bugs that break games) run on every
   build, and each has a 10 ms budget that `tools/test.py` measures; one over
   it needs `// Over budget: <reason>` above its `#[test]`. Every other test is
@@ -469,8 +473,8 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
   request finish within 2 minutes (the time the tests run; installing and
   compiling don't count). `tools/test.py` fails when the essential tests
   together run longer. Never raise the budget to fit a test: make it faster
-  or make it a full test. Slow suites (the full tests, the verify runs) run
-  only when started by hand or for a good reason named in the workflow.
+  or make it a full test. Slow suites (Windows tests, the full tests, the
+  verify runs) never start on their own: only by hand ("Run workflow").
 - Raise the version by exactly 0.001 per merge:
   `python tools/bump_version.py "What this brings, in plain words"`.
 - Start a new runnable example with `python tools/new_example.py <name>

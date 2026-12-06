@@ -191,6 +191,22 @@ twentieth of a degree; the GPU pays one lookup for the sky and a few
 multiplications per pixel for the haze. Weather fog (`SkyWeather::fog`) is
 drawn on top as before.
 
+**Volumetric clouds:** `world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?`
+swaps the physical sky's flat cloud layer for real clouds with depth, marched
+through a shell of the sky (bases at `bottom_m`, towers up to
+`thickness_m` deep, each about `size_m` across), the way Unreal's and Horizon
+Zero Dawn's clouds work. The shapes come from a tiling 3D noise
+(Perlin-Worley billows, Worley-eroded edges, wisps at the bases), made once
+when clouds are first asked for. Each point is lit by the sun through the
+cloud above it (Beer's law, the powder darkening of thin edges, a forward and
+a back lobe, three octaves of multiple scattering) and by the sky from
+above, so tops are bright, bases grey-blue and edges glow towards the sun.
+Cover, density, storm darkness and drift still come from `SkyWeather`. With
+the atmosphere on, the sun and sky light come from the air and far clouds
+sink into the horizon haze. `steps` (default 40) trades smoothness for
+speed. The march runs per sky pixel at full resolution, so lower it for 4K
+on smaller GPUs.
+
 **Destruction:** `world.set_voxel_terrain(Some(VoxelTerrain::new(volume)))`
 gives diggable ground (see `examples/voxel_destruction`);
 `world.shatter(entity, impact_point, Shatter::default())?` breaks a mesh into
@@ -264,7 +280,9 @@ ground). The stream samples `paint` on two grids around the focus (every
 0.5 m out to 128 m, every 6 m out to 1.5 km; `world.ground_paint()`) and
 the ground shows the sets height-blended: a road's flags give out unevenly
 into the turf instead of meeting it along a line, and steep banks take the
-sets from the side. Coordinates stay
+sets from the side. A layer that carries a crop (a field's
+soil under its barley) can read as the crop from afar, where the blades
+end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 
@@ -1023,6 +1041,8 @@ driver compile. Nothing to call: it is automatic.
 |---|---|
 | `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Sixteen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, and the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year |
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
+| `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
+| `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
 | `stream` | `WorldStream` + your `WorldGenerator`: huge worlds streamed around the camera (diggable voxels near, height tiles to the horizon, populated tiles, water window) |
@@ -1089,6 +1109,7 @@ cargo run --release -p <name>
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
 | `spell_fx` | Spell effects as data: volumetric fire, smoke, mist and frost, looks that grow on bodies, glowing sigils and lightning, sounds, scaled by spell power |
+| `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1181,9 +1202,10 @@ have a CI budget of 2 minutes of running time (building them does not count):
 `tools/test.py` fails past it, so CI time cannot creep up unnoticed.
 
 Warnings are errors in this workspace. The `ci` check runs formatting,
-clippy (`-D warnings`, every example included) and the essential tests on Windows and
-Linux for every pull request and push; the full tests and the verify runs run when
-the workflow is started by hand ("Run workflow"), with the Rust version pinned in
+clippy (`-D warnings`, every example included) on Windows and Linux and the essential
+tests on Linux for every pull request and push, in about 2 minutes; the essential tests
+on Windows, the full tests and the verify runs run when the workflow is started by
+hand ("Run workflow"), with the Rust version pinned in
 `.github/workflows/ci.yml`; raise it on purpose and fix the new lints. Screenshots work headless (for example
 under Xvfb with a software Vulkan driver), which is how renders are checked
 without a GPU.
@@ -1299,12 +1321,13 @@ cut at half.
 `Growth::old_stone()` for centuries-old ruins, `Growth::weathered()` for a
 few decades) ages any mesh, textured or not, on top of its maps:
 
-- **moss** in dark green cushions on what faces up (tops, ledges, fallen
-  blocks) and in the deep joints of its height map, more on the side away
-  from the sun;
-- **lichen** in lobed rosettes a few centimetres to a hand across, pale
-  grey-green, ochre and orange, on every face not turned to the ground;
-  far off they become blotches of crust;
+- **moss** in dark green cushions and drifts on what faces up (tops,
+  ledges, fallen blocks) and in the deep joints of its height map, more on
+  the side away from the sun;
+- **lichen** in lobed crusts a few centimetres across, now and then an old
+  one a hand across, mostly pale grey-green, some yellow-ochre, rarely a
+  muted orange, on every face not turned to the ground; far off they become
+  blotches of crust;
 - **stains**: dark streaks where rain runs down standing faces.
 
 It is measured in the world, so every piece of a ruin ages alike however it

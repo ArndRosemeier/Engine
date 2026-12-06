@@ -50,6 +50,7 @@ mod world_crowds;
 #[path = "world_fluids.rs"]
 mod world_fluids;
 pub use world_fluids::FluidId;
+pub use world_physics::ColliderBox;
 #[path = "world_decals.rs"]
 mod world_decals;
 #[path = "world_effects.rs"]
@@ -1103,6 +1104,8 @@ pub struct World {
     physical_sky: Option<crate::sky::PhysicalSky>,
     /// The physically based air under the physical sky, with its tables.
     atmosphere: Option<Box<crate::atmosphere::AtmosphereState>>,
+    /// Volumetric clouds in place of the physical sky's flat ones.
+    volumetric_clouds: Option<crate::clouds::VolumetricClouds>,
     /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
     atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
@@ -1343,6 +1346,7 @@ impl Default for World {
             sky: None,
             physical_sky: None,
             atmosphere: None,
+            volumetric_clouds: None,
             atmo_sky_light: None,
             moons: Vec::new(),
             weather_rain: None,
