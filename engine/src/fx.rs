@@ -176,6 +176,10 @@ pub struct FxVolumeLayer {
     pub turbulence: Option<f32>,
     #[serde(default)]
     pub erosion: Option<f32>,
+    /// A capsule's radius at its back end (the tail), as a share of its
+    /// radius: below 1 a flame tapering off, above 1 smoke spreading.
+    #[serde(default = "one")]
+    pub taper: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -380,13 +384,11 @@ impl Fx {
     /// Load an effect file (sounds relative to it).
     pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path).map_err(|e| {
-            EngineError::InvalidValue(format!("effect {}: {e}", path.display()))
-        })?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| EngineError::InvalidValue(format!("effect {}: {e}", path.display())))?;
         let dir = path.parent().unwrap_or(Path::new("."));
-        Self::from_json(&text, dir).map_err(|e| {
-            EngineError::InvalidValue(format!("effect {}: {e}", path.display()))
-        })
+        Self::from_json(&text, dir)
+            .map_err(|e| EngineError::InvalidValue(format!("effect {}: {e}", path.display())))
     }
 
     pub fn validate(&self) -> EngineResult<()> {
@@ -626,7 +628,7 @@ impl World {
         }
         for end in [play.from, play.to] {
             if let FxEnd::Entity(e) = end {
-                self.entity(e)?;
+                self.world_transform(e)?;
             }
         }
         if self.fx_player.playing.len() >= MAX_PLAYING_FX {
@@ -671,7 +673,28 @@ impl World {
         let e = self.animated_entity(id).ok()?;
         let index = e.animator.model().skeleton.joint_index(joint)?;
         let globals = e.animator.joint_globals();
-        Some(e.transform.transform_point3(globals.get(index)?.w_axis.truncate()))
+        Some(
+            e.transform
+                .transform_point3(globals.get(index)?.w_axis.truncate()),
+        )
+    }
+
+    /// The middle and the top of an animated body, from where its joints
+    /// are now (works for people and four-legged beasts alike).
+    fn fx_body(&self, id: EntityId) -> Option<(Vec3, f32)> {
+        let e = self.animated_entity(id).ok()?;
+        let globals = e.animator.joint_globals();
+        if globals.is_empty() {
+            return None;
+        }
+        let mut lo = Vec3::splat(f32::MAX);
+        let mut hi = Vec3::splat(f32::MIN);
+        for g in &globals {
+            let p = e.transform.transform_point3(g.w_axis.truncate());
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        Some(((lo + hi) * 0.5, hi.y))
     }
 
     fn fx_point(&self, end: FxEnd, height: f32, part: u8, toward: Vec3) -> Vec3 {
@@ -686,7 +709,14 @@ impl World {
                     .map(|m| m.w_axis.truncate())
                     .unwrap_or(Vec3::ZERO);
                 match part {
-                    0 => feet + Vec3::Y * height * 0.6,
+                    0 => match self.fx_body(e) {
+                        // A little below the joints' middle: the chest of
+                        // a person, the barrel of a beast.
+                        Some((mid, _top)) => {
+                            Vec3::new(mid.x, feet.y + (mid.y - feet.y).max(0.2) * 0.95, mid.z)
+                        }
+                        None => feet + Vec3::Y * height * 0.6,
+                    },
                     1 => HAND_JOINTS
                         .iter()
                         .find_map(|j| self.joint_position(e, j))
@@ -805,6 +835,11 @@ impl World {
                 FxAnchor::Between => (flight.0 + flight.1) * 0.5,
             };
             let at = base + frame.apply(layer.offset) * grow;
+            let travelled = if layer.at == FxAnchor::Projectile {
+                base.distance(flight.0)
+            } else {
+                f32::MAX
+            };
             let seed = p.play.seed.wrapping_mul(31).wrapping_add(i as u32 * 7919);
             self.drive_layer(
                 &mut p.live[i],
@@ -819,6 +854,7 @@ impl World {
                     power,
                     seed,
                     span: flight.0.distance(flight.1),
+                    travelled,
                     ending: p.time > end,
                 },
             );
@@ -896,7 +932,8 @@ impl World {
                 _ => {}
             },
             FxWhat::Light(l) => {
-                let i = (l.intensity[0] + (l.intensity[1] - l.intensity[0]) * s.k) * s.fade * s.bright;
+                let i =
+                    (l.intensity[0] + (l.intensity[1] - l.intensity[0]) * s.k) * s.fade * s.bright;
                 let lamp = Lamp::point(s.at, l.color.0, i.max(0.0), l.range * s.grow)
                     .flicker(l.flicker.clamp(0.0, 1.0));
                 match *live {
@@ -978,6 +1015,9 @@ struct LayerState {
     seed: u32,
     /// Hand to target, metres.
     span: f32,
+    /// How far the projectile has come (trails never reach back past
+    /// the hand); huge for other anchors.
+    travelled: f32,
     ending: bool,
 }
 
@@ -1012,7 +1052,13 @@ fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
         Some(FxLength::Named(FxLengthName::Between)) => s.span,
         None => 0.0,
     };
-    if length > 0.0 {
+    // A trail behind a projectile is only as long as the way it has come.
+    let length = if v.shift < 0.0 {
+        length.min(s.travelled / (-v.shift * 2.0).max(0.5))
+    } else {
+        length
+    };
+    if length > 0.01 {
         out = out.capsule(axis, length);
         out.center += axis * length * v.shift;
     }
@@ -1034,6 +1080,7 @@ fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
     if let Some(e) = v.erosion {
         out.erosion = e;
     }
+    out.taper = v.taper;
     out.opacity = s.fade.clamp(0.0, 1.0);
     out.seed = s.seed;
     out

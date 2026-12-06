@@ -21,6 +21,8 @@ pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};
 pub use crate::error::{EngineError, EngineResult};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
+pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
+pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
 pub use crate::ground_paint::GroundLayers;
 pub use crate::hud::Anchor;
@@ -56,8 +58,6 @@ pub use crate::ragdoll::{Knock, RagdollEvent, RagdollSettings, RagdollState};
 pub use crate::reflections::{
     ReflectionProbe, ReflectionProbeId, ScreenSpaceReflections, MAX_REFLECTION_PROBES,
 };
-pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
-pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::ribbons::{RibbonId, RibbonProfile, RibbonStyle, RibbonWorld};
 pub use crate::rocks::{rock_model, rock_model_with, RockModel, RockShape};
 pub use crate::rooms::{Opening, OpeningId, Room, RoomId};

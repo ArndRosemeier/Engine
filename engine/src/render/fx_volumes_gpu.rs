@@ -67,7 +67,7 @@ fn to_raw(v: &FxVolume) -> VolumeRaw {
         color_density: [c.r, c.g, c.b, v.density],
         flow_heat: [v.flow.x, v.flow.y, v.flow.z, v.heat],
         params: [v.detail, v.turbulence, v.erosion, v.opacity],
-        meta: [look_code(v.look), v.seed, 0, 0],
+        meta: [look_code(v.look), v.seed, v.taper.to_bits(), 0],
     }
 }
 
@@ -101,6 +101,8 @@ pub struct FxVolumeGpu {
     shimmer: Vec<VolumeRaw>,
     time: f32,
     frame: u32,
+    /// Where each volume was at the last sync, to tell moving ones apart.
+    last_centres: std::collections::HashMap<u64, Vec3>,
 }
 
 impl FxVolumeGpu {
@@ -125,8 +127,8 @@ impl FxVolumeGpu {
         });
         let vs_fs = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let fs = wgpu::ShaderStages::FRAGMENT;
-        let texture = |binding, sample_type, view_dimension, multisampled| {
-            wgpu::BindGroupLayoutEntry {
+        let texture =
+            |binding, sample_type, view_dimension, multisampled| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: fs,
                 ty: wgpu::BindingType::Texture {
@@ -135,8 +137,7 @@ impl FxVolumeGpu {
                     multisampled,
                 },
                 count: None,
-            }
-        };
+            };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-volume-layout"),
             entries: &[
@@ -241,11 +242,26 @@ impl FxVolumeGpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fs),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::COLOR,
-                    })],
+                    targets: &[
+                        Some(wgpu::ColorTargetState {
+                            format,
+                            blend,
+                            write_mask: wgpu::ColorWrites::COLOR,
+                        }),
+                        // The TAA reactive mask: the largest coverage wins.
+                        Some(wgpu::ColorTargetState {
+                            format: super::taa::REACTIVE_FORMAT,
+                            blend: Some(wgpu::BlendState {
+                                color: wgpu::BlendComponent {
+                                    src_factor: wgpu::BlendFactor::One,
+                                    dst_factor: wgpu::BlendFactor::One,
+                                    operation: wgpu::BlendOperation::Max,
+                                },
+                                alpha: wgpu::BlendComponent::REPLACE,
+                            }),
+                            write_mask: wgpu::ColorWrites::RED,
+                        }),
+                    ],
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -303,6 +319,7 @@ impl FxVolumeGpu {
             shimmer: Vec::new(),
             time: 0.0,
             frame: 0,
+            last_centres: Default::default(),
         }
     }
 
@@ -313,16 +330,28 @@ impl FxVolumeGpu {
     }
 
     /// Take this frame's volumes from the world.
-    pub fn sync(&mut self, volumes: impl Iterator<Item = FxVolume>, time: f32) {
+    pub fn sync(&mut self, volumes: impl Iterator<Item = (u64, FxVolume)>, time: f32) {
         self.draw.clear();
         self.shimmer.clear();
-        for v in volumes {
+        let mut centres = std::collections::HashMap::new();
+        for (id, v) in volumes {
+            let mut raw = to_raw(&v);
+            // Movement since the last frame, in radii: a fast volume is
+            // marked reactive for TAA, a still one keeps its history (which
+            // also smooths the ray-march noise).
+            let moved = self
+                .last_centres
+                .get(&id)
+                .map_or(0.0, |c| c.distance(v.center) / v.radius.max(0.01));
+            raw.meta[3] = moved.to_bits();
+            centres.insert(id, v.center);
             if v.look == FxLook::Shimmer {
-                self.shimmer.push(to_raw(&v));
+                self.shimmer.push(raw);
             } else {
-                self.draw.push(to_raw(&v));
+                self.draw.push(raw);
             }
         }
+        self.last_centres = centres;
         self.time = time;
     }
 
@@ -389,7 +418,12 @@ impl FxVolumeGpu {
         self.bind = None;
     }
 
-    fn ensure_copy(&mut self, device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) {
+    fn ensure_copy(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) {
         if self.copy.as_ref().is_some_and(|c| c.2 == size) {
             return;
         }
@@ -421,6 +455,7 @@ impl FxVolumeGpu {
         encoder: &mut wgpu::CommandEncoder,
         scene_view: &wgpu::TextureView,
         scene_texture: &wgpu::Texture,
+        reactive: &wgpu::TextureView,
         scene: &wgpu::BindGroup,
         view_proj: Mat4,
         eye: Vec3,
@@ -510,14 +545,24 @@ impl FxVolumeGpu {
         }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("fx-volumes"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: scene_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: scene_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: reactive,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
             timestamp_writes: None,
@@ -635,8 +680,12 @@ struct BoxOut {
   @location(0) world: vec3<f32>,
   @location(1) @interpolate(flat) id: u32,
 };
+// The widest radius along the capsule (it spreads when taper > 1).
+fn outer_radius(v: Vol) -> f32 {
+  return v.center_radius.w * max(1.0, bitcast<f32>(v.kind.z));
+}
 fn extent(v: Vol) -> vec3<f32> {
-  return abs(v.axis_half.xyz) * v.axis_half.w + vec3<f32>(v.center_radius.w);
+  return abs(v.axis_half.xyz) * v.axis_half.w + vec3<f32>(outer_radius(v));
 }
 fn box_vertex(vi: u32, ii: u32, grow: f32) -> BoxOut {
   let v = vols[ii];
@@ -674,7 +723,7 @@ fn frame_of(v: Vol) -> Frame {
 }
 // Entry and exit of the ray through the box tightly around the shape.
 fn ray_box(v: Vol, f: Frame, ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {
-  let r = v.center_radius.w;
+  let r = outer_radius(v);
   let half = vec3<f32>(r, r, r + v.axis_half.w);
   let o = ro - v.center_radius.xyz;
   let lo = vec3<f32>(dot(o, f.x), dot(o, f.y), dot(o, f.z));
@@ -686,13 +735,17 @@ fn ray_box(v: Vol, f: Frame, ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {
   let tmax = max(t0, t1);
   return vec2<f32>(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
 }
-// 1 at the shape's core, 0 at its surface, below 0 outside.
-fn shape(v: Vol, p: vec3<f32>) -> f32 {
+// x: 1 at the shape's core, 0 at its surface, below 0 outside.
+// y: how far toward the tail (the back end of the axis), 0 to 1.
+fn shape(v: Vol, p: vec3<f32>) -> vec2<f32> {
   let a = v.axis_half.xyz;
   let h = v.axis_half.w;
   let o = p - v.center_radius.xyz;
   let along = clamp(dot(o, a), -h, h);
-  return 1.0 - length(o - a * along) / v.center_radius.w;
+  var tail = 0.0;
+  if (h > 0.0) { tail = 0.5 - 0.5 * along / h; }
+  let r = v.center_radius.w * mix(1.0, bitcast<f32>(v.kind.z), tail);
+  return vec2<f32>(1.0 - length(o - a * along) / max(r, 1e-4), tail);
 }
 fn noise(q: vec3<f32>) -> vec4<f32> {
   return textureSampleLevel(noise_tex, noise_samp, q, 0.0);
@@ -705,15 +758,19 @@ fn ign(p: vec2<f32>) -> f32 {
   return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-struct Medium { density: f32, heat: f32, ridge: f32 };
+struct Medium { density: f32, heat: f32, ridge: f32, tail: f32 };
 // The medium at `p`: how much of it there is, how hot (fire) and how much
 // filament (mist, glow). `detail` is billows across the volume's width, so
 // a bigger volume keeps its look.
 fn medium(v: Vol, p: vec3<f32>, look: u32) -> Medium {
   var m: Medium;
-  let s = shape(v, p);
+  let sh = shape(v, p);
+  let s = sh.x;
+  m.tail = sh.y;
   if (s <= 0.0) { return m; }
-  let r = v.center_radius.w;
+  // Billows sized to the capsule's middle width, so a spreading trail
+  // keeps the look along its length.
+  let r = v.center_radius.w * (1.0 + bitcast<f32>(v.kind.z)) * 0.5;
   let scale = v.params.x / (8.0 * r);
   let turb = v.params.y;
   let erosion = v.params.z;
@@ -734,16 +791,19 @@ fn medium(v: Vol, p: vec3<f32>, look: u32) -> Medium {
   let qa = q0 + warp * turb * 0.9 + vec3<f32>(0.0, 0.0, phase * 0.5);
   let qb = q0 + warp.zxy * turb * 0.9 + vec3<f32>(0.31, 0.17, phase * 0.5 - 0.5);
   let n = mix(noise(qa), noise(qb + vec3<f32>(0.37, 0.71, 0.13)), w);
-  let fine = noise(q0 * 3.7 + warp * turb * 2.0);
+  let fine = noise(q0 * 2.4 + warp * turb * 1.5);
   var billow = n.r * 0.6 + n.g * 0.4;
-  // Fine grain bites into the billows' edges.
-  billow -= (fine.b - 0.45) * 0.28 + (fine.r - 0.5) * 0.12;
+  // Fine grain bites into the billows' edges (lightly: strong grain reads
+  // as hair, not as curls).
+  billow -= (fine.r - 0.5) * 0.22 + (fine.b - 0.45) * 0.08;
   // The cover rises toward the core: dense middle, broken edge.
   let edge = pow(1.0 - s, 1.0 + erosion);
   let thr = mix(0.12, 0.78, edge);
   let width = mix(0.35, 0.07, erosion);
   m.density = smoothstep(thr, thr + width, billow) * smoothstep(0.0, 0.08, s);
-  m.heat = clamp(s * 1.25 - 0.18 + (billow - 0.5) * 1.1 + (fine.g - 0.5) * 0.5, 0.0, 1.0);
+  // A thinning tail has cooled: hot at the head, embers at the end.
+  let cool = sh.y * max(1.0 - bitcast<f32>(v.kind.z), 0.0) * 0.75;
+  m.heat = clamp(s * 1.25 - 0.18 - cool + (billow - 0.5) * 1.1 + (fine.g - 0.5) * 0.5, 0.0, 1.0);
   m.ridge = mix(n.a, fine.a, 0.35);
   return m;
 }
@@ -777,7 +837,9 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
   return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cos_t, 1e-4), 1.5));
 }
 
-@fragment fn fs_volume(in: BoxOut) -> @location(0) vec4<f32> {
+struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> };
+
+@fragment fn fs_volume(in: BoxOut) -> FxOut {
   let v = vols[in.id];
   let look = v.kind.x;
   let rd = normalize(in.world - view.eye);
@@ -799,7 +861,12 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
   let sun = (1.0 - u.ambient) * u.light_color;
   let sky = u.ambient * (u.sky_up * 0.6 + u.sky_down * 0.4);
   let cos_t = dot(rd, sun_dir);
-  let lamps = lamp_scatter(v.center_radius.xyz, r * r);
+  // Lamps at both ends of a capsule, blended along it: a long trail is
+  // lit by the fire at its head, not evenly.
+  let ends = v.axis_half.xyz * v.axis_half.w;
+  let soft = r * r + 0.04;
+  let lamps_head = lamp_scatter(v.center_radius.xyz + ends, soft);
+  let lamps_tail = lamp_scatter(v.center_radius.xyz - ends, soft);
   var trans = 1.0;
   var light = vec3<f32>(0.0);
   for (var i = 0; i < steps; i++) {
@@ -807,6 +874,7 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
     let p = view.eye + rd * t;
     let m = medium(v, p, look);
     if (m.density <= 0.001) { continue; }
+    let lamps = mix(lamps_head, lamps_tail, m.tail);
     var sigma_t = m.density * sigma_scale;
     var emit = vec3<f32>(0.0);
     var scatter = vec3<f32>(0.0);
@@ -836,7 +904,20 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
       if (look == 2u) { albedo = vec3<f32>(0.05, 0.045, 0.06); g = 0.1; }
       if (look == 4u) { g = 0.45; }
       let powder = 1.0 - exp(-m.density * 2.0);
-      scatter = albedo * (sun * phase_hg(cos_t, g) * 4.0 * sun_vis * powder + sky + lamps);
+      // Lamps (a fireball at the head of a trail, fire inside an impact
+      // cloud) light the side facing them; the medium shadows the rest.
+      let lamp_at = v.center_radius.xyz + ends * (1.0 - 2.0 * m.tail);
+      let to_lamp = lamp_at - p;
+      let lamp_d = length(to_lamp);
+      var lamp_vis = 1.0;
+      if (lamp_d > r * 0.1) {
+        let ld = to_lamp / lamp_d;
+        let reach = min(lamp_d, r * 1.5);
+        let l1 = medium(v, p + ld * reach * 0.25, look).density;
+        let l2 = medium(v, p + ld * reach * 0.7, look).density;
+        lamp_vis = exp(-(l1 * 0.3 + l2 * 0.5) * sigma_scale * reach * 1.5);
+      }
+      scatter = albedo * (sun * phase_hg(cos_t, g) * 4.0 * sun_vis * powder + sky + lamps * lamp_vis * powder);
       if (look == 2u) {
         let fil = smoothstep(0.8, 0.97, m.ridge);
         emit = tint * heat * fil * m.density * (0.8 / r);
@@ -857,10 +938,15 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
   let centre = v.center_radius.xyz;
   let hz = haze_amount(centre);
   let rgb = mix(light, u.haze_color * (1.0 - trans), hz * 0.8) * opacity;
-  return vec4<f32>(rgb, alpha);
+  // Emissive volumes cover little but still move: mark their glow too.
+  // Only moving volumes: a still one keeps the TAA history, which also
+  // smooths the ray-march noise.
+  let glow = clamp(dot(light, vec3<f32>(0.3, 0.5, 0.2)) * 0.5, 0.0, 1.0);
+  let moving = smoothstep(0.02, 0.2, bitcast<f32>(v.kind.w));
+  return FxOut(vec4<f32>(rgb, alpha), vec4<f32>(max(alpha, glow) * opacity * moving, 0.0, 0.0, 0.0));
 }
 
-@fragment fn fs_shimmer(in: BoxOut) -> @location(0) vec4<f32> {
+@fragment fn fs_shimmer(in: BoxOut) -> FxOut {
   let v = vols[in.id];
   let rd = normalize(in.world - view.eye);
   let f = frame_of(v);
@@ -873,7 +959,7 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
   var cover = 0.0;
   for (var i = 0; i < 8; i++) {
     let p = view.eye + rd * mix(t0, t1, (f32(i) + 0.5) / 8.0);
-    cover += max(shape(v, p), 0.0);
+    cover += max(shape(v, p).x, 0.0);
   }
   cover = clamp(cover / 8.0 * 2.5, 0.0, 1.0);
   if (cover <= 0.002) { discard; }
@@ -886,7 +972,7 @@ fn phase_hg(cos_t: f32, g: f32) -> f32 {
   let bend = n * v.flow_heat.w * cover * 0.06 * v.center_radius.w / dist;
   let uv = in.clip.xy / view.size;
   let rgb = textureSampleLevel(scene_copy, scene_samp, clamp(uv + bend, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-  return vec4<f32>(rgb, 1.0);
+  return FxOut(vec4<f32>(rgb, 1.0), vec4<f32>(cover, 0.0, 0.0, 0.0));
 }
 "#;
 

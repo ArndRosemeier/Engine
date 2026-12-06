@@ -30,8 +30,10 @@ impl Renderer {
             }
         }
         self.ribbons.sync(&self.queue, world.ribbon_frame());
-        self.fx_volumes
-            .sync(world.fx_volumes().visible().copied(), world.time());
+        self.fx_volumes.sync(
+            world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
+            world.time(),
+        );
         let (particle_commands, particle_dt, particle_time) = world.particles_frame();
         self.particles
             .sync(&self.queue, particle_commands, particle_dt, particle_time);

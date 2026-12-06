@@ -106,6 +106,7 @@ impl Renderer {
                 &mut encoder,
                 &scene_view,
                 &scene_texture,
+                self.taa.reactive_view(),
                 self.pipelines.scene_bind_group(self.main_uniform_slot),
                 view_proj,
                 camera.eye(),

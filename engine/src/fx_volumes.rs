@@ -85,6 +85,10 @@ pub struct FxVolume {
     pub opacity: f32,
     /// Varies the noise between volumes that look alike.
     pub seed: u32,
+    /// A capsule's radius at the back end of its axis (the tail), as a
+    /// share of `radius`: 1 even, 0.2 a flame tapering to a point, 2 smoke
+    /// spreading as it trails. Fire also cools toward a thin tail.
+    pub taper: f32,
 }
 
 impl FxVolume {
@@ -104,6 +108,7 @@ impl FxVolume {
             erosion: 0.5,
             opacity: 1.0,
             seed: 1,
+            taper: 1.0,
         }
     }
 
@@ -192,6 +197,12 @@ impl FxVolume {
         self.half_length = (length * 0.5).max(0.0);
         self
     }
+    /// The capsule's radius at the back end of its axis, as a share of
+    /// `radius` (0 to 4): below 1 it tapers, above 1 it spreads.
+    pub fn taper(mut self, v: f32) -> Self {
+        self.taper = v;
+        self
+    }
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self
@@ -231,7 +242,7 @@ impl FxVolume {
 
     /// The farthest the volume reaches from its centre.
     pub fn reach(&self) -> f32 {
-        self.radius + self.half_length
+        self.radius * self.taper.max(1.0) + self.half_length
     }
 
     pub fn validate(&self) -> EngineResult<()> {
@@ -247,6 +258,7 @@ impl FxVolume {
                 self.turbulence,
                 self.erosion,
                 self.opacity,
+                self.taper,
             ]
             .iter()
             .all(|v| v.is_finite());
@@ -267,6 +279,12 @@ impl FxVolume {
                 self.density, self.heat, self.detail
             )));
         }
+        if !(0.0..=4.0).contains(&self.taper) {
+            return Err(EngineError::InvalidValue(format!(
+                "fx volume taper must be 0 to 4, got {}",
+                self.taper
+            )));
+        }
         if !(0.0..=1.0).contains(&self.opacity)
             || !(0.0..=1.0).contains(&self.erosion)
             || !(0.0..=2.0).contains(&self.turbulence)
@@ -283,6 +301,12 @@ impl FxVolume {
 /// A volume made with [`FxVolumes::spawn`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FxVolumeId(u64);
+
+impl FxVolumeId {
+    pub(crate) fn raw(self) -> u64 {
+        self.0
+    }
+}
 
 /// The world's volumetric effects (`World::fx_volumes_mut`).
 #[derive(Debug, Default)]
@@ -351,11 +375,11 @@ impl FxVolumes {
     }
 
     /// Every volume that is valid and visible, for the renderer.
-    pub(crate) fn visible(&self) -> impl Iterator<Item = &FxVolume> {
+    pub(crate) fn visible(&self) -> impl Iterator<Item = (FxVolumeId, &FxVolume)> {
         self.items
             .iter()
-            .map(|(_, v)| v)
-            .filter(|v| v.opacity > 0.0 && v.validate().is_ok())
+            .map(|(i, v)| (*i, v))
+            .filter(|(_, v)| v.opacity > 0.0 && v.validate().is_ok())
     }
 }
 
@@ -368,7 +392,11 @@ mod tests {
         let mut fx = FxVolumes::default();
         let a = fx.spawn(FxVolume::fire((0.0, 1.0, 0.0), 0.5)).unwrap();
         let b = fx
-            .spawn(FxVolume::smoke((0.0, 2.0, 0.0), 1.0, Color::rgb(40, 40, 40)))
+            .spawn(FxVolume::smoke(
+                (0.0, 2.0, 0.0),
+                1.0,
+                Color::rgb(40, 40, 40),
+            ))
             .unwrap();
         assert_ne!(a, b);
         fx.get_mut(a).unwrap().radius = 0.8;
@@ -378,9 +406,7 @@ mod tests {
         assert_eq!(fx.visible().count(), 1);
         assert!(fx.remove(a));
         assert!(!fx.remove(a));
-        assert!(fx
-            .set(a, FxVolume::fire(Vec3::ZERO, 1.0))
-            .is_err());
+        assert!(fx.set(a, FxVolume::fire(Vec3::ZERO, 1.0)).is_err());
         assert!(fx.spawn(FxVolume::fire(Vec3::ZERO, -1.0)).is_err());
     }
 }

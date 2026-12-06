@@ -58,6 +58,8 @@ pub mod fluid;
 pub mod fly;
 pub mod fracture;
 mod frame_clock;
+pub mod fx;
+pub mod fx_volumes;
 pub mod gpu_field;
 pub mod gpu_info;
 pub mod grading;
@@ -75,8 +77,6 @@ pub mod lod;
 pub mod mesh;
 pub mod model;
 pub mod parallel;
-pub mod fx;
-pub mod fx_volumes;
 pub mod particles;
 pub mod physics;
 pub mod place;
@@ -151,6 +151,8 @@ pub use contact::{ContactGrid, ContactSnapshot};
 pub use custom_material::{CustomMaterial, CustomMaterialId};
 pub use debris::Shatter;
 pub use error::{EngineError, EngineResult};
+pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
+pub use fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes, MAX_FX_VOLUMES};
 /// The maths types the engine's API uses (`Vec3`, `Mat4`, `Quat`...).
 pub use glam;
 pub use gpu_field::{
@@ -188,8 +190,6 @@ pub use proc_terrain::{
 };
 pub use props::{PropModel, PropPack};
 pub use ragdoll::{Knock, RagdollEvent, RagdollSettings, RagdollState};
-pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
-pub use fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes, MAX_FX_VOLUMES};
 pub use ribbons::{RibbonId, RibbonProfile, RibbonStyle, RibbonWorld};
 pub use rooms::{Opening, OpeningId, Room, RoomId};
 /// For your save data: `#[derive(engine::serde::Serialize, engine::serde::Deserialize)]`
