@@ -407,6 +407,12 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
   guards against a game-breaking bug and fits the budget. Run the full set
   when you change what the slow tests cover (water, fluids, streaming,
   ragdolls, crowds, animation).
+- **CI test budget: 2 minutes.** The tests CI runs on every push and pull
+  request finish within 2 minutes (the time the tests run; installing and
+  compiling don't count). `tools/test.py` fails when the essential tests
+  together run longer. Never raise the budget to fit a test: make it faster
+  or make it a full test. Slow suites (the full tests, the verify runs) run
+  only when started by hand or for a good reason named in the workflow.
 - Raise the version by exactly 0.001 per merge:
   `python tools/bump_version.py "What this brings, in plain words"`.
 - Start a new runnable example with `python tools/new_example.py <name>
