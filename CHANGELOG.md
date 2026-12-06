@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.105 (2026-12-06)
 
-- Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), and lichen in small, paler crusts with moss in drifts on tops
+- Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), lichen in small, paler crusts with moss in drifts on tops, and wildflower heads cut round into petals per species (poppy, cornflower, yarrow florets, buttercup, knapweed) instead of flat diamonds, a little fewer of them
 
 ## 0.104 (2026-12-06)
 

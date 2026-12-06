@@ -205,6 +205,9 @@ struct GrassOut {
     @location(2) color: vec3<f32>,
     // 0 at the root, 1 at the tip.
     @location(3) t: f32,
+    // A flower head: x, y across and along it (-1..1 on its diamond), z 1 on
+    // the head's triangles, w the species.
+    @location(4) head: vec4<f32>,
 };
 
 fn grass_none() -> GrassOut {
@@ -215,6 +218,7 @@ fn grass_none() -> GrassOut {
     out.n = vec3<f32>(0.0, 1.0, 0.0);
     out.color = vec3<f32>(0.0);
     out.t = 0.0;
+    out.head = vec4<f32>(0.0);
     return out;
 }
 
@@ -342,7 +346,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     }
     // Within a drift they gather in small clusters, as wildflowers do.
     let cluster = smoothstep(0.45, 0.8, value_noise(at * 1.3, terrain.seed ^ 0x3579u) * 0.5 + 0.5);
-    let flower_p = select(0.0, grass.extra.x * (0.02 + 0.5 * wild) * (0.25 + 0.75 * drift) * (0.3 + 1.7 * cluster), on_map);
+    let flower_p = select(0.0, grass.extra.x * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
     var kind = 0u;
     if r4 < flower_p {
         kind = 1u;
@@ -384,7 +388,13 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var t = f32(seg) / 3.0;
     var flower_t = array<f32, 4>(0.0, 0.86, 0.93, 1.0);
     var seed_t = array<f32, 4>(0.0, 0.66, 0.8, 1.0);
+    // A flower head is a diamond as tall as it is wide, cut round (and into
+    // petals) in the fragment shader; its size by species, a little bigger
+    // further off so it still shows as a dot of colour.
+    let head = flower_size(species) * (1.0 + 0.5 * r3) * mix(1.2, 2.2, smoothstep(6.0, 30.0, dist)) * 1.5;
     if kind == 1u {
+        let k = clamp(head / max(h, 0.05), 0.02, 0.4);
+        flower_t = array<f32, 4>(0.0, 1.0 - k, 1.0 - 0.5 * k, 1.0);
         t = flower_t[seg];
     } else if kind == 2u {
         t = seed_t[seg];
@@ -397,9 +407,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         * sqrt(max(h / grass.height, 0.2)) * mix(1.0, 0.6, wild);
     var taper = pow(max(1.0 - t, 0.0), 0.7);
     if kind == 1u {
-        // Thin stem, then the head: its size by species, a little bigger
-        // further off so it still shows as a dot of colour.
-        let head = flower_size(species) * (1.0 + 0.5 * r3) * mix(1.2, 2.2, smoothstep(6.0, 30.0, dist));
+        // Thin stem, then the head.
         width = select(0.006, head, seg == 2u);
         taper = 1.0;
     } else if kind == 2u {
@@ -469,11 +477,66 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     out.n = nrm;
     out.color = base;
     out.t = t;
+    out.head = vec4<f32>(0.0);
+    if kind == 1u && seg >= 1u {
+        // Stem top (y -1), the widest pair (x -1, 1), the tip (y 1).
+        let hx = select(0.0, select(-1.0, 1.0, (vi & 1u) == 1u), seg == 2u);
+        let hy = select(select(-1.0, 0.0, seg == 2u), 1.0, seg == 3u);
+        out.head = vec4<f32>(hx, hy, 1.0, f32(species) + 0.25 + 0.5 * r5);
+    }
     return out;
+}
+
+// A flower head's shape and colour at (x, y) on its diamond: 0 where it is
+// cut away. Poppies are four broad petals round a dark eye, cornflowers a
+// ragged ring, yarrow a flat cushion of tiny florets, buttercups five
+// glossy petals, knapweed a tufted purple button.
+fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
+    let species = u32(floor(h.w));
+    let r = length(h.xy) / 0.7071;
+    let a = atan2(h.y, h.x) + fract(h.w) * 6.2831853;
+    var edge = 1.0;
+    var col = flower_species(species);
+    switch species {
+        case 0u: {
+            edge = 0.82 + 0.18 * cos(4.0 * a);
+            col = mix(vec3<f32>(0.03, 0.02, 0.02), col, smoothstep(0.18, 0.3, r));
+        }
+        case 1u: {
+            edge = 0.72 + 0.28 * abs(cos(4.0 * a)) * (0.7 + 0.3 * cos(17.0 * a));
+            col = mix(vec3<f32>(0.18, 0.08, 0.3), col, smoothstep(0.15, 0.3, r));
+        }
+        case 2u: {
+            // Florets: small dots on a jittered grid, the gaps cut away.
+            let g = h.xy * 4.5;
+            let c = fract(g) - 0.5;
+            let j = fract(sin(dot(floor(g), vec2<f32>(12.9898, 78.233)) + h.w) * 43758.5453);
+            edge = select(0.0, 0.95, length(c) < 0.32 + 0.12 * j);
+            col *= 0.85 + 0.25 * j;
+        }
+        case 3u: {
+            edge = 0.7 + 0.3 * cos(5.0 * a);
+            col = mix(col * 1.1, col * 0.7, smoothstep(0.0, 0.3, r) * (1.0 - smoothstep(0.3, 0.9, r)));
+        }
+        default: {
+            edge = 0.86 + 0.14 * cos(13.0 * a);
+            col *= 0.8 + 0.3 * r;
+        }
+    }
+    let keep = select(0.0, 1.0, r <= edge);
+    return vec4<f32>(col * (0.85 + 0.3 * fract(h.w * 7.0)), keep);
 }
 
 @fragment
 fn fs_grass(in: GrassOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    var colour = in.color;
+    if in.head.z > 0.99 {
+        let f = flower_head(in.head, in.color);
+        if f.w < 0.5 {
+            discard;
+        }
+        colour = f.rgb;
+    }
     let v = normalize(frame.eye - in.world_p);
     var n = normalize(in.n);
     if dot(n, v) < 0.0 {
@@ -489,7 +552,7 @@ fn fs_grass(in: GrassOut, @builtin(front_facing) front: bool) -> @location(0) ve
         * mix(0.5, 1.0, in.t);
     light.gi = gi_irradiance(in.world_p, n);
     // Darker in the dense lower part of the sward.
-    let albedo = in.color * mix(0.6, 1.35, in.t * in.t);
+    let albedo = colour * mix(0.6, 1.35, in.t * in.t);
     var lit = pbr_shade(albedo, n, v, light, 0.75, 0.0, vis, sun_diffuse);
     // Sun shining through the blade when it is behind it.
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.t;
