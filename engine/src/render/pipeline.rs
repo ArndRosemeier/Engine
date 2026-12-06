@@ -467,6 +467,90 @@ fn sky_radiance(dir: vec3<f32>, roughness: f32, light: SceneLight) -> vec3<f32> 
     return mix(sharp, sky_irradiance(dir, light), roughness * roughness);
 }
 
+// How light behaves in the surface being shaded beyond plain PBR: skin, hair,
+// cloth. A shader sets it before shading (the skinned characters' does, from
+// their material); private globals start at zero, so every other surface is
+// plain. One place for all three, so the sun, sky and every lamp agree.
+struct SurfaceLook {
+    // Skin: how far each colour channel's light wraps past the shadow line
+    // (rgb, red furthest: light scattered under the skin comes out red), and
+    // light through thin parts lit from behind, ears and nostrils (a).
+    scatter: vec4<f32>,
+    // Cloth: sheen colour (rgb) and its roughness (a), the soft glow velvet,
+    // wool and cotton show at grazing angles. Black: none.
+    sheen: vec4<f32>,
+    // Hair: the strands' direction in the world (xyz, zero: no strands) and
+    // the strength of their highlights (w).
+    strand: vec4<f32>,
+    // Multiplies the sun's diffuse for skin's wrap the way the caller's
+    // `sun_diffuse` does (characters keep their full-strength sun); 0 is 1.
+    sun_boost: f32,
+};
+var<private> look: SurfaceLook;
+
+// Light that wraps past the shadow line in skin, per channel: an
+// energy-normalised wrap less plain Lambert, so the lit side is unchanged and
+// the terminator turns soft and warm. Zero for every other surface.
+fn look_wrap(nl: f32) -> vec3<f32> {
+    let w = look.scatter.rgb;
+    if max(w.r, max(w.g, w.b)) <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let wrapped = clamp((vec3<f32>(nl) + w) / ((vec3<f32>(1.0) + w) * (vec3<f32>(1.0) + w)), vec3<f32>(0.0), vec3<f32>(1.0));
+    return max(wrapped - vec3<f32>(max(nl, 0.0)), vec3<f32>(0.0));
+}
+
+// Skin lit from behind: light through ears, nostrils and fingers, strongest
+// looking into the light along the silhouette. Tinted like the scatter.
+fn look_through(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+    if look.scatter.a <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    // Only from behind (the light on the far side of the skin from the eye),
+    // and only along the silhouette, where the skin is thin enough.
+    let back = pow(clamp(dot(v, -l), 0.0, 1.0), 3.0);
+    let rim = 1.0 - max(dot(n, v), 0.0);
+    let tint = look.scatter.rgb / max(look.scatter.r, 1e-3);
+    return base * tint * (look.scatter.a * back * rim * rim);
+}
+
+// Cloth sheen from one light (Charlie distribution, Neubelt visibility), in
+// the same units as the specular term: radiance per unit of light colour.
+fn look_sheen(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, nl: f32) -> vec3<f32> {
+    if look.sheen.a <= 0.0 || nl <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let a = max(look.sheen.a * look.sheen.a, 0.005);
+    let h = safe_half(l, v);
+    let nh = max(dot(n, h), 0.0);
+    let sin2 = max(1.0 - nh * nh, 0.0078125);
+    let d = (2.0 + 1.0 / a) * pow(sin2, 0.5 / a) / (2.0 * PI);
+    let nv = max(dot(n, v), 1e-4);
+    let vis = 1.0 / (4.0 * (nl + nv - nl * nv));
+    return min(look.sheen.rgb * (d * vis * nl * PI), vec3<f32>(SUN_SPEC_MAX));
+}
+
+// Hair highlights from one light (Kajiya-Kay along the strand, two lobes as
+// Scheuermann's: a white one shifted toward the root, a longer one in the
+// hair's own colour toward the tip), in the specular term's units.
+fn look_strands(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
+    let t = look.strand.xyz;
+    if dot(t, t) < 0.25 || look.strand.w <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let h = safe_half(l, v);
+    let t1 = normalize(t + n * 0.1);
+    let t2 = normalize(t - n * 0.15);
+    let th1 = dot(t1, h);
+    let th2 = dot(t2, h);
+    let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), 120.0);
+    let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 24.0);
+    // Cards face every way: light from behind the head still reaches the
+    // strands on top, so fade on the wrapped facing, not plain n.l.
+    let facing = smoothstep(-0.2, 0.4, dot(n, l));
+    return (vec3<f32>(s1 * 0.12) + base * (s2 * 0.35)) * (look.strand.w * facing);
+}
+
 fn pbr_shade(
     base: vec3<f32>,
     n: vec3<f32>,
@@ -505,7 +589,16 @@ fn pbr_shade(
         // speckled with NaN black.
         spec = min(d * g * f / (4.0 * nv) * PI, vec3<f32>(SUN_SPEC_MAX));
     }
-    let direct = diffuse_color * sun_diffuse * sun + spec * sun;
+    // The caller's sun diffuse is already soft (characters wrap it), so skin
+    // only moves its colour at the shadow line toward red, at the same
+    // brightness, rather than adding light there (lamps add it: see lamp_light).
+    let boost = select(look.sun_boost, 1.0, look.sun_boost <= 0.0);
+    let sw = look_wrap(nl);
+    let warm = (sw - vec3<f32>(dot(sw, vec3<f32>(0.2126, 0.7152, 0.0722)))) * boost;
+    let sun_rgb = max(vec3<f32>(sun_diffuse) + warm, vec3<f32>(0.0));
+    let direct = diffuse_color * sun_rgb * sun + spec * sun
+        + look_through(base, n, v, light.dir) * sun
+        + (look_sheen(n, v, light.dir, nl) + look_strands(base, n, v, light.dir)) * sun;
 
     // Sky light. Pre-integrated GGX reflectance (Karis' analytic fit of the
     // split-sum lookup), so rough surfaces do not pick up a grazing sheen.
@@ -534,7 +627,9 @@ fn pbr_shade(
     }
     let env_spec = fr * env_rad * light.env_strength;
     let env_diffuse = diffuse_color * sky_e * (vec3<f32>(1.0) - fr);
-    return direct + (env_diffuse + env_spec) * light.ao;
+    // Sheen in sky light: a soft rim (a fit of the sheen's directional albedo).
+    let env_sheen = look.sheen.rgb * sky_e * select(0.0, 0.1 + 0.35 * pow(1.0 - nv, 3.0), look.sheen.a > 0.0);
+    return direct + (env_diffuse + env_spec + env_sheen) * light.ao;
 }
 "#;
 

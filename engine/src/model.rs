@@ -956,7 +956,56 @@ pub(crate) fn material_maps(
     }
     let strength = material.emissive_strength().unwrap_or(1.0);
     maps.emissive_factor = material.emissive_factor().map(|c| c * strength);
+    maps.look = material_look(material);
     Ok(maps)
+}
+
+/// A material's [`SurfaceLook`] from the standard glTF extensions:
+/// `KHR_materials_diffuse_transmission` makes skin (the factor is the light
+/// through ears and nostrils, the colour how far each channel scatters past
+/// the shadow line: `[1.0, 0.4, 0.2]` is the default skin),
+/// `KHR_materials_anisotropy` hair (strength and rotation from +U: the
+/// strands' direction), `KHR_materials_sheen` cloth.
+pub(crate) fn material_look(material: &gltf::Material<'_>) -> crate::mesh::SurfaceLook {
+    use crate::mesh::SurfaceLook;
+    let num = |v: &serde_json::Value, key: &str, default: f32| -> f32 {
+        v.get(key)
+            .and_then(|x| x.as_f64())
+            .map(|x| x as f32)
+            .filter(|x| x.is_finite())
+            .unwrap_or(default)
+    };
+    let rgb = |v: &serde_json::Value, key: &str, default: [f32; 3]| -> [f32; 3] {
+        let Some(a) = v.get(key).and_then(|x| x.as_array()) else {
+            return default;
+        };
+        let mut out = default;
+        for (o, x) in out.iter_mut().zip(a) {
+            if let Some(x) = x.as_f64().filter(|x| x.is_finite()) {
+                *o = (x as f32).clamp(0.0, 1.0);
+            }
+        }
+        out
+    };
+    let mut look = SurfaceLook::default();
+    if let Some(t) = material.extension_value("KHR_materials_diffuse_transmission") {
+        let factor = num(t, "diffuseTransmissionFactor", 0.0).clamp(0.0, 1.0);
+        if factor > 0.0 {
+            let c = rgb(t, "diffuseTransmissionColorFactor", [1.0, 1.0, 1.0]);
+            let skin = SurfaceLook::skin();
+            look.scatter = c.map(|c| c * skin.scatter[0]);
+            look.through = factor;
+        }
+    }
+    if let Some(a) = material.extension_value("KHR_materials_anisotropy") {
+        look.strands = num(a, "anisotropyStrength", 0.0).clamp(0.0, 1.0);
+        look.strand_rotation = num(a, "anisotropyRotation", 0.0);
+    }
+    if let Some(sh) = material.extension_value("KHR_materials_sheen") {
+        look.sheen = rgb(sh, "sheenColorFactor", [0.0; 3]);
+        look.sheen_roughness = num(sh, "sheenRoughnessFactor", 0.0).clamp(0.0, 1.0);
+    }
+    look
 }
 
 /// Write `source`'s red channel (resampled to fit) into `target`'s red; no
@@ -978,6 +1027,29 @@ fn put_red(target: &mut AlbedoMap, source: Option<&AlbedoMap>) {
 #[cfg(test)]
 mod scene_tests {
     use super::*;
+
+    #[test]
+    fn surface_looks_come_from_the_standard_material_extensions() {
+        let json = r#"{"asset":{"version":"2.0"},"materials":[
+            {"name":"skin","extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.3,"diffuseTransmissionColorFactor":[1.0,0.4,0.2]}}},
+            {"name":"hair","extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.8,"anisotropyRotation":1.5}}},
+            {"name":"shirt","extensions":{"KHR_materials_sheen":{"sheenColorFactor":[0.2,0.3,0.4],"sheenRoughnessFactor":0.6}}},
+            {"name":"plain"}]}"#;
+        let gltf = gltf::Gltf::from_slice(json.as_bytes()).expect("parse");
+        let looks: Vec<_> = gltf.materials().map(|m| material_look(&m)).collect();
+        let skin = crate::mesh::SurfaceLook::skin().scatter[0];
+        assert!(
+            (looks[0].scatter[0] - skin).abs() < 1e-6
+                && (looks[0].scatter[2] - 0.2 * skin).abs() < 1e-6
+        );
+        assert!((looks[0].through - 0.3).abs() < 1e-6);
+        assert!(
+            (looks[1].strands - 0.8).abs() < 1e-6 && (looks[1].strand_rotation - 1.5).abs() < 1e-6
+        );
+        assert_eq!(looks[2].sheen, [0.2, 0.3, 0.4]);
+        assert!((looks[2].sheen_roughness - 0.6).abs() < 1e-6);
+        assert!(looks[3].is_plain());
+    }
 
     fn write_png(path: &Path, w: u32, h: u32, rgb: [u8; 3]) {
         image::RgbImage::from_pixel(w, h, image::Rgb(rgb))

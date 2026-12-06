@@ -66,6 +66,9 @@ pub struct SkinMesh {
     /// How the model's morph targets move this mesh (a face's expressions,
     /// blinks); empty for most meshes.
     pub morphs: Vec<MeshMorph>,
+    /// The glTF material's name (empty if it has none), for
+    /// [`AnimatedModel::set_look`].
+    pub material: String,
 }
 
 impl SkinMesh {
@@ -171,6 +174,31 @@ pub struct AnimatedModel {
 }
 
 impl AnimatedModel {
+    /// Gives every mesh whose material name starts with `material` the
+    /// surface `look` (skin, hair, cloth: see [`SurfaceLook`](crate::mesh::SurfaceLook)); returns how
+    /// many meshes it changed. For models whose files don't say it with the
+    /// glTF extensions [`SurfaceLook`](crate::mesh::SurfaceLook) reads. Set it before spawning.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # fn f() -> EngineResult<()> {
+    /// let mut hero = AnimatedModel::load("hero.glb")?;
+    /// hero.set_look("skin", SurfaceLook::skin());
+    /// hero.set_look("hair", SurfaceLook::hair());
+    /// hero.set_look("shirt", SurfaceLook::cloth([0.2, 0.2, 0.2]));
+    /// # Ok(()) }
+    /// ```
+    pub fn set_look(&mut self, material: &str, look: crate::mesh::SurfaceLook) -> usize {
+        let mut changed = 0;
+        for mesh in &mut self.meshes {
+            if mesh.material.starts_with(material) {
+                mesh.maps.look = look;
+                changed += 1;
+            }
+        }
+        changed
+    }
+
     pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
         Self::load_with(path, PathBuf::from("."), &EngineLimits::default())
     }
@@ -1680,6 +1708,7 @@ fn load_animated_document(
                 albedo,
                 maps: material_maps(&primitive.material(), images)?,
                 morphs: Vec::new(),
+                material: primitive.material().name().unwrap_or_default().to_string(),
             });
         }
     }
@@ -2108,6 +2137,7 @@ pub(crate) mod tests {
                 albedo: None,
                 maps: Default::default(),
                 morphs,
+                material: String::new(),
             }],
             clips: Vec::new(),
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)],
