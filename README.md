@@ -280,7 +280,9 @@ ground). The stream samples `paint` on two grids around the focus (every
 0.5 m out to 128 m, every 6 m out to 1.5 km; `world.ground_paint()`) and
 the ground shows the sets height-blended: a road's flags give out unevenly
 into the turf instead of meeting it along a line, and steep banks take the
-sets from the side. Coordinates stay
+sets from the side. A layer that carries a crop (a field's
+soil under its barley) can read as the crop from afar, where the blades
+end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 

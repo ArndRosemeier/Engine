@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.108 (2026-12-06)
+
+- Fields read as their crop from afar: GroundLayers::with_crop(layer, colour, distance) turns a painted layer (a field's soil under its barley) towards the crop's colour where the grass blades end, so far barley stays gold instead of bare soil
+
 ## 0.107 (2026-12-06)
 
 - CI per push in about 2 minutes: Windows checks clippy only (its tests, the full tests and the verify runs are the slow suite, by hand), no debug info in CI builds, the cache keeps third_party wgpu and only main saves it.

@@ -2094,6 +2094,8 @@ struct GroundPaint {
     info: vec4<f32>,
     inv_tile: array<vec4<f32>, 2>,
     normal_scale: array<vec4<f32>, 2>,
+    // Per layer: crop colour (linear) and the distance it takes over at (0: none).
+    crop: array<vec4<f32>, 8>,
 };
 @group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
@@ -2115,6 +2117,13 @@ struct GpSample {
     // x: occlusion, y: roughness, z: relief height (0 deepest).
     orh: vec3<f32>,
 };
+
+fn gp_w(w: GpWeights, i: i32) -> f32 {
+    if i < 4 {
+        return w.a[i];
+    }
+    return w.b[i - 4];
+}
 
 fn gp_tile(i: i32) -> f32 {
     return gp.inv_tile[i / 4][i % 4];
@@ -2422,7 +2431,22 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
             // Broad brightness drift so repeats do not line up far off.
-            let painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            var painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            // Far off, a layer reads as the crop standing on it (grain on a
+            // field), taking over where the grass blades end.
+            let eye_d = distance(p.xz, u.eye.xz);
+            var crop = vec4<f32>(0.0);
+            for (var i = 0; i < 8; i++) {
+                let c = gp.crop[i];
+                if c.w > 0.0 {
+                    let w = gp_w(wt, i) * smoothstep(c.w * 0.6, c.w, eye_d);
+                    crop += vec4<f32>(c.rgb * w, w);
+                }
+            }
+            if crop.w > 0.001 {
+                let tone = 0.85 + 0.3 * broad;
+                painted = mix(painted, crop.rgb / crop.w * tone, min(crop.w / max(total, 1e-3), 1.0));
+            }
             base = mix(base, painted, k);
             n = normalize(mix(n, s.n, k));
             roughness = mix(roughness, s.orh.y, k);
