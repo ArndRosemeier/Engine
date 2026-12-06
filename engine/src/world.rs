@@ -1101,6 +1101,10 @@ pub struct World {
     sky: Option<Sky>,
     /// Time of day and weather driving sun, sky, haze and exposure.
     physical_sky: Option<crate::sky::PhysicalSky>,
+    /// The physically based air under the physical sky, with its tables.
+    atmosphere: Option<Box<crate::atmosphere::AtmosphereState>>,
+    /// Its sky light as the renderer takes it (see `atmosphere_sky_light`).
+    atmo_sky_light: Option<([glam::Vec3; 4], f32)>,
     moons: Vec<crate::sky::MoonSpec>,
     /// The weather's rain falling around the camera, and its strength (see
     /// `World::tick_rain`).
@@ -1334,6 +1338,8 @@ impl Default for World {
             haze: None,
             sky: None,
             physical_sky: None,
+            atmosphere: None,
+            atmo_sky_light: None,
             moons: Vec::new(),
             weather_rain: None,
             rain_particles: true,

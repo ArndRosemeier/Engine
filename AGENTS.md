@@ -422,6 +422,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Stone and other surfaces that hold up from close by | `examples/materials_up_close` |
 | Auto exposure: eyes that adjust to dark tunnels and bright sun | `examples/eye_adaptation` |
 | Sunbeams and moonbeams: light shafts through trees and windows | `examples/light_shafts` |
+| A real sky and air, like Unreal's Sky Atmosphere: sky colours, sun colour, sky light and aerial perspective from the air | README "A physically based atmosphere" (`World::set_atmosphere`) |
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |

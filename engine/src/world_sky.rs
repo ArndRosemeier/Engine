@@ -106,6 +106,100 @@ impl World {
         self.physical_sky
     }
 
+    /// Light the physical sky with a physically based atmosphere (see
+    /// [`crate::atmosphere`]): the sky's colours, the sun's colour, the sky
+    /// light on surfaces and the haze over distance all come from the air
+    /// it describes. `None` (the default) keeps the analytic sky. Only has
+    /// an effect while a physical sky is set.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// world.set_physical_sky(Some(PhysicalSky::at_hour(17.0)));
+    /// // A warm summer haze, deepened so a few kilometres read as far.
+    /// world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?;
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_atmosphere(
+        &mut self,
+        air: Option<crate::atmosphere::Atmosphere>,
+    ) -> EngineResult<()> {
+        match air {
+            None => self.atmosphere = None,
+            Some(air) => {
+                air.validate()?;
+                match self.atmosphere.as_deref_mut() {
+                    Some(state) => state.set_atmosphere(air),
+                    None => {
+                        self.atmosphere =
+                            Some(Box::new(crate::atmosphere::AtmosphereState::new(air)))
+                    }
+                }
+            }
+        }
+        self.atmo_sky_light = None;
+        self.tick_sky();
+        Ok(())
+    }
+
+    /// The atmosphere set with [`World::set_atmosphere`].
+    pub fn atmosphere(&self) -> Option<crate::atmosphere::Atmosphere> {
+        self.atmosphere.as_ref().map(|s| s.atmosphere())
+    }
+
+    /// The atmosphere's light as of the last frame (sun, sky light, sky
+    /// table), when one is on and a physical sky is set.
+    pub fn atmosphere_light(&self) -> Option<&crate::atmosphere::AtmosphereLight> {
+        self.physical_sky?;
+        self.atmosphere.as_ref()?.light()
+    }
+
+    /// The haze's numbers for the scene shaders: the sun's light at the eye
+    /// (w 1 = on), Rayleigh and Mie scattering times the distance scale,
+    /// the higher orders' light (w Mie g), and the scale heights.
+    pub(crate) fn atmosphere_haze(&self) -> Option<[[f32; 4]; 4]> {
+        let sky = self.physical_sky?;
+        let state = self.atmosphere.as_deref()?;
+        let l = state.light()?;
+        let a = state.atmosphere();
+        let day = crate::sky::sky_day(sky.sun().y);
+        let sun = l.sun * sky.weather.sun.clamp(0.0, 1.0);
+        // Under cloud the air still glows with the light the clouds spread.
+        let dull = 1.0 - sky.weather.sun.clamp(0.0, 1.0);
+        let amb = l.haze_ambient + l.irradiance_up * dull * 0.3;
+        let k = a.distance_scale;
+        let mie_s = a.mie_scattering * a.haze;
+        Some([
+            [sun.x, sun.y, sun.z, 1.0],
+            [
+                a.rayleigh.x * k,
+                a.rayleigh.y * k,
+                a.rayleigh.z * k,
+                mie_s * k,
+            ],
+            [
+                amb.x * day.max(0.02),
+                amb.y * day.max(0.02),
+                amb.z * day.max(0.02),
+                a.mie_g,
+            ],
+            [
+                a.rayleigh_height_m,
+                a.mie_height_m,
+                (a.mie_scattering + a.mie_absorption) / a.mie_scattering.max(1e-12),
+                0.0,
+            ],
+        ])
+    }
+
+    /// Sky light from the atmosphere, already divided by `light.ambient`
+    /// (up, horizon, down, sun side), and how much it replaces the sky
+    /// dome's tints (0 at night .. 1 by day).
+    pub(crate) fn atmosphere_sky_light(&self) -> Option<([Vec3; 4], f32)> {
+        self.physical_sky?;
+        self.atmo_sky_light
+    }
+
     /// The physical sky's moons (up to [`crate::sky::MAX_MOONS`]), each with
     /// its own size, cycle and path; their light adds up at night. Empty
     /// (the default) keeps the one usual moon.
@@ -378,5 +472,55 @@ impl World {
         let visibility = (3.9 / l.fog_density).min(self.view_distance.max(50.0) * 1.5);
         self.haze = Some(Haze::new(c(l.fog_color), visibility));
         let _ = self.bloom.set_exposure((l.exposure / 0.55).clamp(0.1, 8.0));
+        self.tick_atmosphere(&sky, &l);
+    }
+
+    /// The atmosphere's part of the physical sky: the sun's colour, the sky
+    /// light and the haze, blended in by day over what `tick_sky` set.
+    fn tick_atmosphere(&mut self, sky: &crate::sky::PhysicalSky, l: &crate::sky::SkyLighting) {
+        let altitude = self.camera.eye().y.max(0.0) + 2.0;
+        let Some(state) = self.atmosphere.as_deref_mut() else {
+            self.atmo_sky_light = None;
+            return;
+        };
+        let a = state.update(sky.sun(), altitude);
+        let wx = sky.weather;
+        let day = l.day;
+        let ambient = self.light.ambient.max(0.05);
+        self.light.ambient = ambient;
+        // Clouds take the direct light and spread it over the sky.
+        let direct = a.sun * wx.sun.clamp(0.0, 1.0);
+        let spread = a.sun * (1.0 - wx.sun.clamp(0.0, 1.0)) * sky.sun().y.max(0.0) * 0.7;
+        let dark = 1.0 - 0.6 * wx.dark.clamp(0.0, 1.0);
+        let up = (a.irradiance_up + spread) * dark;
+        let side_e = (a.irradiance_side + spread * 0.5) * dark;
+        let down = (a.irradiance_down + spread * 0.2) * dark;
+        // sky_irradiance blends down, horizon, up as s^2, 2st, t^2: a
+        // sideways surface (t = 1/2) gets (down + 2 horizon + up) / 4.
+        let horizon = (side_e * 2.0 - (up + down) * 0.5).max(Vec3::ZERO);
+        let sun_side = a.irradiance_sun_side * wx.sun.clamp(0.0, 1.0) * dark;
+        let sun_color = direct / (1.0 - ambient).max(0.05);
+        self.light.color = self.light.color.lerp(sun_color, day);
+        self.atmo_sky_light = Some((
+            [
+                up / ambient,
+                horizon / ambient,
+                down / ambient,
+                sun_side / ambient,
+            ],
+            day,
+        ));
+        // The air's own haze replaces the sky's; only weather fog stays.
+        let fog = 0.0062 * wx.fog.max(0.0).powf(2.2) + 0.0011 * wx.rain.max(0.0);
+        if fog > 1e-5 {
+            let visibility = (3.9 / fog).min(self.view_distance.max(50.0) * 1.5);
+            let color = self
+                .haze
+                .map(|h| h.color)
+                .unwrap_or(crate::color::Color::WHITE);
+            self.haze = Some(Haze::new(color, visibility));
+        } else {
+            self.haze = None;
+        }
     }
 }

@@ -495,9 +495,14 @@ fn cloud_fbm(position: Vec2, drift: f32) -> f32 {
     result
 }
 
+/// How much it is day (0 night .. 1 day) for a sun this high (`sun.y`).
+pub fn sky_day(sun_up: f32) -> f32 {
+    smoothstep(-0.12, 0.15, sun_up)
+}
+
 pub fn sky_lighting_moons(sun: Vec3, moons: &[MoonView], wx: SkyWeather) -> SkyLighting {
     let sun_up = sun.y;
-    let day = smoothstep(-0.12, 0.15, sun_up);
+    let day = sky_day(sun_up);
     let night = 1.0 - smoothstep(-0.2, 0.02, sun_up);
     let golden = smoothstep(0.35, 0.02, sun_up) * day;
     let overcast = smoothstep(0.55, 1.0, wx.cover) * 0.9;

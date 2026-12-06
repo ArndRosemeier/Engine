@@ -517,6 +517,12 @@ impl Renderer {
         let right = forward.cross(camera.up()).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
         let sky_light = SkyLight::from_world(world);
+        let atmo_haze = world.atmosphere_haze().unwrap_or([
+            [0.0; 4],
+            [0.0; 4],
+            [0.0; 4],
+            [8000.0, 1200.0, 1.1, 0.0],
+        ]);
         let uniforms = Uniforms {
             view_proj: vp.to_cols_array_2d(),
             light_dir: [light_dir.x, light_dir.y, light_dir.z],
@@ -560,6 +566,11 @@ impl Renderer {
                 // z: how much the air scatters the sun or moon (shafts).
                 [w.edge_wear(), w.cavity_dirt(), world.shaft_scatter(), 0.0]
             },
+            sky_side: [sky_light.side[0], sky_light.side[1], sky_light.side[2], 0.0],
+            atmo_sun: atmo_haze[0],
+            atmo_scatter: atmo_haze[1],
+            atmo_ambient: atmo_haze[2],
+            atmo_shape: atmo_haze[3],
             glow: world.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land
@@ -572,6 +583,10 @@ impl Renderer {
                 SkyUniforms::from_scene(&sky, camera, world.light(), aspect, world.time());
             if let Some(physical) = world.physical_sky() {
                 sky_u = sky_u.with_physical(&physical, world.moons(), camera, world.time());
+                if let Some(light) = world.atmosphere_light() {
+                    self.sky.upload_sky_view(&self.queue, light);
+                    sky_u = sky_u.with_atmosphere(world);
+                }
             }
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));

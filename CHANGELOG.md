@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.104 (2026-12-06)
+
+- A physically based atmosphere (World::set_atmosphere): the sky's colours, the sun's colour, sky light on surfaces (warmer on the sun's side) and aerial perspective all come from real air, like Unreal's Sky Atmosphere
+
 ## 0.103 (2026-12-06)
 
 - Lush grass on streamed ground: blades gather into tufts, a new WorldGenerator::wild(x, z) grows long grass with seed heads on verges and margins, and the terrain's wildflowers stand in it as real flowers on stems (five kinds, in drifts and clusters); far blades settle into the sward instead of bristling
