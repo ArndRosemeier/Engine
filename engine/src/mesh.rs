@@ -187,7 +187,7 @@ impl SurfaceLook {
     /// Skin: soft, warm shadow lines and red light through ears.
     pub fn skin() -> Self {
         Self {
-            scatter: [0.5, 0.2, 0.1],
+            scatter: [0.35, 0.2, 0.14],
             through: 0.25,
             ..Self::default()
         }

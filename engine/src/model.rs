@@ -963,7 +963,7 @@ pub(crate) fn material_maps(
 /// A material's [`SurfaceLook`] from the standard glTF extensions:
 /// `KHR_materials_diffuse_transmission` makes skin (the factor is the light
 /// through ears and nostrils, the colour how far each channel scatters past
-/// the shadow line: `[1.0, 0.4, 0.2]` is the default skin),
+/// the shadow line: `[1.0, 0.57, 0.4]` is the default skin),
 /// `KHR_materials_anisotropy` hair (strength and rotation from +U: the
 /// strands' direction), `KHR_materials_sheen` cloth.
 pub(crate) fn material_look(material: &gltf::Material<'_>) -> crate::mesh::SurfaceLook {
