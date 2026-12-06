@@ -13,18 +13,21 @@ pub struct GroundMap {
     pub origin: Vec2,
     pub cell: f32,
     pub n: u32,
-    /// Height (m) and green (0 bare .. 1 grass) per sample, row by row.
-    pub data: Vec<[f32; 2]>,
+    /// Height (m), green (0 bare .. 1 grass) and grain (0 none .. 1 a
+    /// ripe field) per sample, row by row; the fourth is unused.
+    pub data: Vec<[f32; 4]>,
 }
 
 impl GroundMap {
-    /// Sample `height` and `green` around `center`, `half` metres each way.
+    /// Sample `height`, `green` and `grain` around `center`, `half` metres
+    /// each way.
     pub fn build(
         center: Vec2,
         half: f32,
         cell: f32,
         height: &(dyn Fn(f32, f32) -> f32 + Sync),
         green: &(dyn Fn(f32, f32) -> f32 + Sync),
+        grain: &(dyn Fn(f32, f32) -> f32 + Sync),
     ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
@@ -39,10 +42,18 @@ impl GroundMap {
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
                 let h = height(x, z);
-                let g = green(x, z).clamp(0.0, 1.0);
+                let unit = |v: f32| {
+                    if v.is_finite() {
+                        v.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                };
                 [
                     if h.is_finite() { h } else { 0.0 },
-                    if g.is_finite() { g } else { 0.0 },
+                    unit(green(x, z)),
+                    unit(grain(x, z)),
+                    0.0,
                 ]
             })
             .collect();
@@ -59,8 +70,8 @@ impl GroundMap {
         self.origin + Vec2::splat(self.cell * (self.n - 1) as f32)
     }
 
-    /// Height and green at a point, bilinear; `None` outside the map.
-    pub fn sample(&self, x: f32, z: f32) -> Option<[f32; 2]> {
+    /// Height, green and grain at a point, bilinear; `None` outside the map.
+    pub fn sample(&self, x: f32, z: f32) -> Option<[f32; 3]> {
         let f = (Vec2::new(x, z) - self.origin) / self.cell;
         let max = (self.n - 1) as f32;
         if !(f.x >= 0.0 && f.y >= 0.0 && f.x <= max && f.y <= max) {
@@ -80,6 +91,6 @@ impl GroundMap {
             let hi = c[k] + (d[k] - c[k]) * tx;
             lo + (hi - lo) * tz
         };
-        Some([mix(0), mix(1)])
+        Some([mix(0), mix(1), mix(2)])
     }
 }

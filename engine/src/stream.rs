@@ -152,6 +152,16 @@ pub trait WorldGenerator: Send + Sync + 'static {
         None
     }
 
+    /// Ripe grain standing on the ground at a point (barley, wheat, rye):
+    /// 0 none (the default) to 1 a full field. Where it stands, the grass
+    /// blades near the camera ([`VoxelTerrain::with_grass`]) grow as tall,
+    /// thin golden stalks. Give the field dry ground (a low `green` in
+    /// [`ground_cover`](Self::ground_cover)) so it is golden from afar too.
+    fn grain(&self, x: f32, z: f32) -> f32 {
+        let _ = (x, z);
+        0.0
+    }
+
     /// Whether this world has water at all (skips the water window when
     /// false). Defaults to having a sea, or water at the origin.
     fn has_water(&self) -> bool {
@@ -1512,6 +1522,7 @@ impl WorldStream {
                             None => 1.0,
                         }
                 },
+                &|x, z| off_beach(gen.height(x, z)) * gen.grain(x, z),
             );
             let _ = tx.send(JobOut::Ground { map });
         });

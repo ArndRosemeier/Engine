@@ -226,7 +226,10 @@ grows grass blades on the streamed ground near the camera, the same blades
 as on `ProcTerrain`: thick where `green` is 1, thinning to bare ground at 0,
 none on steep rock or above the snow line. The stream samples your
 `height` and `ground_cover` into a small map around the focus on a worker
-thread (`world.ground_map()`), and the blades stand on it. Coordinates stay
+thread (`world.ground_map()`), and the blades stand on it.
+Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
+and the blades there grow as even, tall, thin golden stalks (give the
+field a low `green` so it reads golden from afar too). Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 

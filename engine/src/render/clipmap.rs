@@ -676,7 +676,7 @@ fn ground_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rg32Float,
+        format: wgpu::TextureFormat::Rgba32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -1231,7 +1231,7 @@ impl ClipmapRenderer {
             bytemuck::cast_slice(&map.data),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(map.n * 8),
+                bytes_per_row: Some(map.n * 16),
                 rows_per_image: Some(map.n),
             },
             wgpu::Extent3d {
