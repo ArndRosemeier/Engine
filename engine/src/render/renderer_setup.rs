@@ -418,7 +418,10 @@ impl Renderer {
                 },
             );
         }
+        let ground_paint =
+            ground_paint::GroundPaintGpu::new(&device, &queue, &pipelines.ground_paint_layout);
         Ok(Self {
+            ground_paint,
             pipeline_cache,
             pipeline_cache_settled: false,
             clipmap_pipelines,

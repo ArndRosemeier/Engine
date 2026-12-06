@@ -738,26 +738,18 @@ fn layer_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// One texture array per map kind (albedo, normal + height, ORM), a layer
-/// per ground layer, with full mip chains. `None` binds 1x1 placeholders and
-/// switches texturing off in the shader.
-fn build_layer_bind(
+/// One texture array per map kind (albedo, normal + height, ORM) of these
+/// texture sets, a layer per set, with full mip chains; 1x1 placeholders
+/// (white, flat, rough) when there are none. Shared by the clipmap's ground
+/// and the painted streamed ground.
+pub(crate) fn layer_arrays(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    layers: Option<TerrainLayers>,
-) -> wgpu::BindGroup {
+    sets: &[std::sync::Arc<crate::texgen::TextureLayer>],
+    label: &str,
+) -> [wgpu::TextureView; 3] {
     use super::material::{mip_chain, MapKind};
     use crate::mesh::AlbedoMap;
-    let sets: Vec<std::sync::Arc<crate::texgen::TextureLayer>> = match layers {
-        Some(l) => {
-            let all = l.as_array();
-            let list: Vec<crate::texgen::Layer> = all.iter().map(|&n| n.into()).collect();
-            crate::texgen::prepare(&list);
-            all.iter().map(|&n| crate::texgen::layer(n)).collect()
-        }
-        None => Vec::new(),
-    };
     let size = sets.first().map_or(1, |t| t.size);
     let count = sets.len().max(1) as u32;
     let make =
@@ -784,7 +776,7 @@ fn build_layer_bind(
                 wgpu::TextureFormat::Rgba8Unorm
             };
             let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("clipmap-ground-layers"),
+                label: Some(label),
                 size: wgpu::Extent3d {
                     width: size,
                     height: size,
@@ -832,8 +824,13 @@ fn build_layer_bind(
     let albedo = make(MapKind::Color, &|t| t.albedo.clone(), [255, 255, 255, 255]);
     let normal = make(MapKind::Normal, &|t| t.normal.clone(), [128, 128, 255, 255]);
     let orm = make(MapKind::Data, &|t| t.orm.clone(), [255, 235, 0, 255]);
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("clipmap-layer-sampler"),
+    [albedo, normal, orm]
+}
+
+/// The repeating, anisotropic sampler ground texture sets are read with.
+pub(crate) fn layer_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("ground-layer-sampler"),
         address_mode_u: wgpu::AddressMode::Repeat,
         address_mode_v: wgpu::AddressMode::Repeat,
         address_mode_w: wgpu::AddressMode::Repeat,
@@ -842,7 +839,29 @@ fn build_layer_bind(
         mipmap_filter: wgpu::FilterMode::Linear,
         anisotropy_clamp: 8,
         ..Default::default()
-    });
+    })
+}
+
+/// One texture array per map kind (albedo, normal + height, ORM), a layer
+/// per ground layer, with full mip chains. `None` binds 1x1 placeholders and
+/// switches texturing off in the shader.
+fn build_layer_bind(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    layers: Option<TerrainLayers>,
+) -> wgpu::BindGroup {
+    let sets: Vec<std::sync::Arc<crate::texgen::TextureLayer>> = match layers {
+        Some(l) => {
+            let all = l.as_array();
+            let list: Vec<crate::texgen::Layer> = all.iter().map(|&n| n.into()).collect();
+            crate::texgen::prepare(&list);
+            all.iter().map(|&n| crate::texgen::layer(n)).collect()
+        }
+        None => Vec::new(),
+    };
+    let [albedo, normal, orm] = layer_arrays(device, queue, &sets, "clipmap-ground-layers");
+    let sampler = layer_sampler(device);
     let mut p = LayerParamsUniform {
         inv_tile_a: [1.0; 4],
         inv_tile_b: [1.0, 0.0, 0.0, 0.0],

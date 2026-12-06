@@ -21,6 +21,7 @@ pub use crate::error::{EngineError, EngineResult};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
+pub use crate::ground_paint::GroundLayers;
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;

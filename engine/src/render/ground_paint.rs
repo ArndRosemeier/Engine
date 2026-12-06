@@ -1,0 +1,288 @@
+//! The painted streamed ground on the GPU (see [`crate::ground_paint`]):
+//! the texture sets as arrays, the near and far paint maps as textures, and
+//! the numbers the voxel shader needs, in one bind group (group 2 of the
+//! voxel pipelines, bindings 8 and up so they never meet a custom
+//! material's group 2).
+
+use std::sync::Arc;
+
+use wgpu::util::DeviceExt;
+
+use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ParamsUniform {
+    /// Near map: origin x, origin z, cell (m), samples per side (0: none).
+    near: [f32; 4],
+    far: [f32; 4],
+    /// x: layer count (0: not painted).
+    info: [f32; 4],
+    inv_tile: [[f32; 4]; 2],
+    normal_scale: [[f32; 4]; 2],
+}
+
+pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ground-paint-layout"),
+        entries: &[
+            tex(8),
+            tex(9),
+            tex(10),
+            sampler(11),
+            tex(12),
+            tex(13),
+            sampler(14),
+            wgpu::BindGroupLayoutEntry {
+                binding: 15,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    })
+}
+
+struct MapTex {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    n: u32,
+    /// The map uploaded (Arc address), 0 for none.
+    for_map: usize,
+}
+
+impl MapTex {
+    fn new(device: &wgpu::Device, n: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ground-paint-map"),
+            size: wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        Self {
+            texture,
+            view,
+            n,
+            for_map: 0,
+        }
+    }
+
+    fn upload(&self, queue: &wgpu::Queue, map: &PaintMap) {
+        for half in 0..2 {
+            let bytes: Vec<u8> = map
+                .weights
+                .iter()
+                .flat_map(|w| w[half * 4..half * 4 + 4].iter().copied())
+                .collect();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: half as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(map.n * 4),
+                    rows_per_image: Some(map.n),
+                },
+                wgpu::Extent3d {
+                    width: map.n,
+                    height: map.n,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+}
+
+pub(crate) struct GroundPaintGpu {
+    bind: wgpu::BindGroup,
+    arrays: [wgpu::TextureView; 3],
+    layer_sampler: wgpu::Sampler,
+    map_sampler: wgpu::Sampler,
+    maps: [MapTex; 2],
+    params: wgpu::Buffer,
+    /// The texture sets uploaded (Arc address), 0 for none.
+    layers_for: usize,
+}
+
+impl GroundPaintGpu {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Self {
+        let arrays = super::clipmap::layer_arrays(device, queue, &[], "ground-paint-layers");
+        let layer_sampler = super::clipmap::layer_sampler(device);
+        let map_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ground-paint-map-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let maps = [MapTex::new(device, 1), MapTex::new(device, 1)];
+        let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("ground-paint-params"),
+            contents: bytemuck::bytes_of(&ParamsUniform::zeroed()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let bind = Self::make_bind(
+            device,
+            layout,
+            &arrays,
+            &layer_sampler,
+            &maps,
+            &map_sampler,
+            &params,
+        );
+        Self {
+            bind,
+            arrays,
+            layer_sampler,
+            map_sampler,
+            maps,
+            params,
+            layers_for: 0,
+        }
+    }
+
+    fn make_bind(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        arrays: &[wgpu::TextureView; 3],
+        layer_sampler: &wgpu::Sampler,
+        maps: &[MapTex; 2],
+        map_sampler: &wgpu::Sampler,
+        params: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        fn view(binding: u32, v: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(v),
+            }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ground-paint-bind"),
+            layout,
+            entries: &[
+                view(8, &arrays[0]),
+                view(9, &arrays[1]),
+                view(10, &arrays[2]),
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::Sampler(layer_sampler),
+                },
+                view(12, &maps[0].view),
+                view(13, &maps[1].view),
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::Sampler(map_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 15,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    pub fn bind(&self) -> &wgpu::BindGroup {
+        &self.bind
+    }
+
+    /// Upload what changed: the texture sets, either paint map.
+    pub fn sync(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        layers: Option<&Arc<GroundLayers>>,
+        paint: &[Option<Arc<PaintMap>>; 2],
+    ) {
+        let mut rebind = false;
+        let layers_key = layers.map_or(0, |l| Arc::as_ptr(l) as usize);
+        if layers_key != self.layers_for {
+            let sets = layers.map_or(&[][..], |l| l.layers());
+            self.arrays = super::clipmap::layer_arrays(device, queue, sets, "ground-paint-layers");
+            self.layers_for = layers_key;
+            rebind = true;
+        }
+        for (level, map) in paint.iter().enumerate() {
+            let key = map.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);
+            if key == self.maps[level].for_map {
+                continue;
+            }
+            if let Some(m) = map {
+                if self.maps[level].n != m.n {
+                    self.maps[level] = MapTex::new(device, m.n);
+                    rebind = true;
+                }
+                self.maps[level].upload(queue, m);
+            }
+            self.maps[level].for_map = key;
+        }
+        let mut p = ParamsUniform::zeroed();
+        let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
+        if let Some(l) = painted {
+            p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
+            for (i, t) in l.layers().iter().enumerate() {
+                p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
+                p.normal_scale[i / 4][i % 4] = t.normal_scale;
+            }
+            let at = |m: &Option<Arc<PaintMap>>| {
+                m.as_ref()
+                    .map_or([0.0; 4], |m| [m.origin.x, m.origin.y, m.cell, m.n as f32])
+            };
+            p.near = at(&paint[0]);
+            p.far = at(&paint[1]);
+        }
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
+        if rebind {
+            self.bind = Self::make_bind(
+                device,
+                layout,
+                &self.arrays,
+                &self.layer_sampler,
+                &self.maps,
+                &self.map_sampler,
+                &self.params,
+            );
+        }
+    }
+}
+
+use bytemuck::Zeroable;

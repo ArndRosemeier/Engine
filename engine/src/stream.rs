@@ -162,6 +162,17 @@ pub trait WorldGenerator: Send + Sync + 'static {
         0.0
     }
 
+    /// How much of each ground texture set covers a point (see
+    /// [`crate::ground_paint`] and [`VoxelTerrain::with_ground_layers`]),
+    /// in the order the sets were given: each 0..1, together at most 1
+    /// (more is scaled down). Where they add up to less than 1, the rest is
+    /// the terrain's procedural ground; all 0 (the default) is that ground
+    /// alone. Called for many points on worker threads: keep it cheap.
+    fn paint(&self, x: f32, z: f32) -> [f32; crate::ground_paint::MAX_GROUND_LAYERS] {
+        let _ = (x, z);
+        [0.0; crate::ground_paint::MAX_GROUND_LAYERS]
+    }
+
     /// Whether this world has water at all (skips the water window when
     /// false). Defaults to having a sea, or water at the origin.
     fn has_water(&self) -> bool {
@@ -463,7 +474,16 @@ enum JobOut {
     Ground {
         map: crate::ground_map::GroundMap,
     },
+    Paint {
+        level: usize,
+        map: crate::ground_paint::PaintMap,
+    },
 }
+
+/// The two paint maps (see crate::ground_paint): metres between samples,
+/// how far each reaches from the focus, and how far the focus moves before
+/// it is rebuilt.
+const PAINT_LEVELS: [(f32, f32, f32); 2] = [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0)];
 
 /// Samples of the grass ground map, metres apart.
 const GROUND_MAP_CELL: f32 = 0.5;
@@ -478,6 +498,7 @@ enum JobKey {
     Tile(IVec2),
     Water,
     Ground,
+    Paint(usize),
 }
 
 /// The generator as a [`VolumeSource`]: density in voxels, columns sampled
@@ -688,6 +709,9 @@ pub struct WorldStream {
     // The ground map for grass (see crate::ground_map).
     ground_centre: Option<(Vec2, f32)>,
     ground_pending: Option<crate::ground_map::GroundMap>,
+    // The paint maps, near and far (see crate::ground_paint).
+    paint_centre: [Option<Vec2>; 2],
+    paint_pending: [Option<crate::ground_paint::PaintMap>; 2],
     errors: Vec<EngineError>,
     stats: StreamStats,
 }
@@ -748,6 +772,8 @@ impl WorldStream {
             water_pending: None,
             ground_centre: None,
             ground_pending: None,
+            paint_centre: [None, None],
+            paint_pending: [None, None],
             errors: Vec::new(),
             stats: StreamStats::default(),
         }
@@ -858,6 +884,10 @@ impl WorldStream {
         world.set_voxel_terrain(None);
         world.set_ground_map(None);
         self.ground_centre = None;
+        for level in 0..2 {
+            world.set_ground_paint(level, None);
+        }
+        self.paint_centre = [None, None];
         if self.water_centre.is_some() {
             world.set_water(None);
         }
@@ -894,6 +924,7 @@ impl WorldStream {
         let t5 = Instant::now();
         self.update_water(world, focus);
         self.update_ground(world, focus);
+        self.update_paint(world, focus);
         self.store_stray_edits(world);
         let t6 = Instant::now();
         if std::env::var_os("ENGINE_STREAM_TRACE").is_some() && (t6 - started).as_secs_f32() > 0.003
@@ -975,6 +1006,10 @@ impl WorldStream {
                 JobOut::Ground { map } => {
                     self.inflight.remove(&JobKey::Ground);
                     self.ground_pending = Some(map);
+                }
+                JobOut::Paint { level, map } => {
+                    self.inflight.remove(&JobKey::Paint(level));
+                    self.paint_pending[level] = Some(map);
                 }
             }
         }
@@ -1178,6 +1213,7 @@ impl WorldStream {
                 },
                 JobKey::Water => unreachable!("water jobs are spawned by update_water"),
                 JobKey::Ground => unreachable!("ground maps are spawned by update_ground"),
+                JobKey::Paint(_) => unreachable!("paint maps are spawned by update_paint"),
             };
             let _ = tx.send(out);
         });
@@ -1526,6 +1562,50 @@ impl WorldStream {
             );
             let _ = tx.send(JobOut::Ground { map });
         });
+    }
+
+    /// Keep the paint maps around the focus when the ground has texture
+    /// sets: rebuilt on a worker when the focus has moved; the first one is
+    /// built at once, so the first frame is already painted.
+    fn update_paint(&mut self, world: &mut World, focus: Vec3) {
+        if world
+            .voxel_terrain()
+            .and_then(|t| t.ground_layers())
+            .is_none()
+        {
+            for level in 0..2 {
+                if world.ground_paint()[level].is_some() {
+                    world.set_ground_paint(level, None);
+                }
+            }
+            self.paint_centre = [None, None];
+            return;
+        }
+        let c = Vec2::new(focus.x, focus.z);
+        for (level, &(cell, half, step)) in PAINT_LEVELS.iter().enumerate() {
+            if let Some(map) = self.paint_pending[level].take() {
+                world.set_ground_paint(level, Some(Arc::new(map)));
+            }
+            let stale = self.paint_centre[level].is_none_or(|old| (old - c).length() > step);
+            if !stale || self.inflight.contains(&JobKey::Paint(level)) {
+                continue;
+            }
+            self.paint_centre[level] = Some(c);
+            let gen = self.gen.clone();
+            if world.ground_paint()[level].is_none() {
+                let map =
+                    crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
+                world.set_ground_paint(level, Some(Arc::new(map)));
+                continue;
+            }
+            self.inflight.insert(JobKey::Paint(level));
+            let tx = self.tx.clone();
+            self.pool.spawn(move || {
+                let map =
+                    crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
+                let _ = tx.send(JobOut::Paint { level, map });
+            });
+        }
     }
 
     fn update_water(&mut self, world: &mut World, focus: Vec3) {

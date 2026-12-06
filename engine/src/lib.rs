@@ -61,6 +61,7 @@ pub mod gpu_field;
 pub mod gpu_info;
 pub mod grading;
 pub mod ground_map;
+pub mod ground_paint;
 pub(crate) mod ground_probe;
 pub mod hierarchy;
 pub mod hud;

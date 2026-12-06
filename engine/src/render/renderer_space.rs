@@ -82,6 +82,7 @@ impl Renderer {
                 &self.pipelines.voxel_opaque
             });
             pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
+            pass.set_bind_group(2, self.ground_paint.bind(), &[]);
             self.voxel.draw(pass, &draws);
         }
 

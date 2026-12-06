@@ -49,6 +49,13 @@ impl Renderer {
         }
 
         self.sync_custom_materials(world);
+        self.ground_paint.sync(
+            &self.device,
+            &self.queue,
+            &self.pipelines.ground_paint_layout,
+            world.voxel_terrain().and_then(|t| t.ground_layers()),
+            world.ground_paint(),
+        );
 
         // Grass on streamed ground grows through the clipmap's grass, on a
         // clipmap that draws no land of its own.

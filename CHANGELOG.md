@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.102 (2026-12-06)
+
+- Painted streamed ground: up to eight photo texture sets laid on WorldStream ground where the generator's new paint(x, z) says, height-blended so a road's flags give out unevenly into the turf, steep banks textured from the side (VoxelTerrain::with_ground_layers, GroundLayers, world.ground_paint())
+
 ## 0.101 (2026-12-06)
 
 - CI test budget: the essential tests together must run within 2 minutes; tools/test.py fails past it (slow tests stay full tests, run by hand).
