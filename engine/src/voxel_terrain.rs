@@ -30,6 +30,7 @@ pub struct VoxelTerrain {
     painted_rock: f32,
     cover: Option<GroundCoverFn>,
     grass: Option<crate::proc_terrain::Grass>,
+    ground_layers: Option<std::sync::Arc<crate::ground_paint::GroundLayers>>,
     far: FarTiles,
 }
 
@@ -410,6 +411,7 @@ impl VoxelTerrain {
             painted_rock: 0.0,
             cover: None,
             grass: None,
+            ground_layers: None,
             far: FarTiles::default(),
         }
     }
@@ -518,6 +520,20 @@ impl VoxelTerrain {
     pub fn with_grass(mut self, grass: Option<crate::proc_terrain::Grass>) -> Self {
         self.grass = grass.filter(|g| g.height > 0.0 && g.distance > 0.0 && g.density > 0.0);
         self
+    }
+
+    /// Paint the ground with texture sets (see [`crate::ground_paint`]):
+    /// where [`crate::stream::WorldGenerator::paint`] says, each point shows
+    /// a height-blended mix of these instead of the procedural colours.
+    /// `None` (the default): procedural colours only.
+    pub fn with_ground_layers(mut self, layers: Option<crate::ground_paint::GroundLayers>) -> Self {
+        self.ground_layers = layers.map(std::sync::Arc::new);
+        self
+    }
+
+    /// The ground's texture sets, if any ([`Self::with_ground_layers`]).
+    pub fn ground_layers(&self) -> Option<&std::sync::Arc<crate::ground_paint::GroundLayers>> {
+        self.ground_layers.as_ref()
     }
 
     /// The grass blades, if any ([`Self::with_grass`]).

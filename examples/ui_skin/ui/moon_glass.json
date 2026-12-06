@@ -1,0 +1,16 @@
+{
+  "name": "moon-glass",
+  "fonts": {
+    "title": "fonts/Cinzel-Bold.ttf",
+    "body": "fonts/AlegreyaSans-Medium.ttf",
+    "bold": "fonts/AlegreyaSans-Bold.ttf",
+    "ink": "fonts/IMFellEnglish-Regular.ttf",
+    "ink_italic": "fonts/IMFellEnglish-Italic.ttf",
+    "ink_caps": "fonts/IMFellEnglishSC-Regular.ttf"
+  },
+  "materials": {
+    "vellum": [
+      {"colors": ["#ffffff"], "texture": "img/vellum.webp", "tile": 0}
+    ]
+  }
+}

@@ -9,6 +9,7 @@ mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
 mod grass;
+mod ground_paint;
 mod instance_cull;
 mod lights;
 mod material;
@@ -883,6 +884,8 @@ pub struct Renderer {
     /// (building elements, rebuilt bundles).
     static_shadow_epoch: u64,
     clipmap: Option<ClipmapRenderer>,
+    /// Texture sets and paint maps of a painted streamed ground.
+    ground_paint: ground_paint::GroundPaintGpu,
     /// Ground pipelines, built on a worker thread at startup.
     clipmap_pipelines: pipeline_cache::Prewarm<std::sync::Arc<clipmap::ClipmapPipelines>>,
     /// Compiled pipelines saved to disk (Vulkan); `None` where unsupported.

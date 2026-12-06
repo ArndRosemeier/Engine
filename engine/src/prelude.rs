@@ -22,6 +22,7 @@ pub use crate::error::{EngineError, EngineResult};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
+pub use crate::ground_paint::GroundLayers;
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;
@@ -78,6 +79,10 @@ pub use crate::texture::{
     TerrainMaterialDesc, TextureId,
 };
 pub use crate::ui::{UiFrame, UiPanel};
+pub use crate::ui_skin::{
+    AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, LabelSide, Portrait,
+    SkinUi, SlotView, Target, Tooltip, UiSkin,
+};
 pub use crate::vegetation::{
     shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, TreeModel,
     TreeSpecies,
