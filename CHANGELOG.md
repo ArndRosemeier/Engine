@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.100 (2026-12-06)
 
-- CI test budget: the essential tests together must run within 2 minutes; tools/test.py fails past it (slow tests stay full tests, run by hand).
+- Skinned game UI from data (UiSkin): the moon-glass look (brass orrery rings, cracked moon-glass, ink on vellum) for portraits, the ability arc, target, compass, buffs, log, tooltips, inventory orrery with drag and drop, journal and map; idle motion and reduced motion; examples/ui_skin
 
 ## 0.099 (2026-12-06)
 

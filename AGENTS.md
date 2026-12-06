@@ -269,6 +269,42 @@ fn bang(world: &mut World, at: Vec3) {
 # fn main() {}
 ```
 
+A themed HUD from a skin file (README "Skinned game UI"): load the skin
+once, draw every frame in design units.
+
+```rust,no_run
+use engine::egui::{pos2, vec2};
+use engine::prelude::*;
+
+fn setup_skin() -> EngineResult<UiSkin> {
+    UiSkin::load("ui/skin.json") // only what differs from the built-in moon-glass skin
+}
+
+/// Returns the ability socket clicked this frame.
+fn skinned_hud(frame: &Frame, skin: &UiSkin, hp: f32, cooldowns: &[f32; 3]) -> Option<usize> {
+    let ui = frame.ui.skin(skin, frame.time).design_height(900.0);
+    ui.portrait("me", pos2(118.0, 118.0), &Portrait {
+        image: Some("img/me.png"),
+        radius: 58.0,
+        health: hp,
+        power: Some(0.8),
+        name: "Ysolde",
+        subtitle: "Paladin",
+        ..Default::default()
+    });
+    let slots: Vec<AbilitySlot> = (0..3)
+        .map(|i| AbilitySlot { key: ["1", "2", "3"][i], cooldown_left: cooldowns[i], cooldown_total: 10.0, usable: true, ..Default::default() })
+        .collect();
+    let cx = ui.size().x * 0.5;
+    let bar = ui.hotbar("abilities", &Hotbar { center: pos2(cx, 2280.0), radius: 1500.0, spread_deg: 4.0, slots: &slots, gcd: 0.0, cast: None });
+    if let Some(i) = bar.hovered {
+        ui.tooltip(("tip", i), bar.hovered_at + vec2(-115.0, -160.0), &Tooltip { title: "Smite", title_color: None, lines: &[("Instant", "quiet")], width: 240.0 });
+    }
+    bar.clicked
+}
+# fn main() {}
+```
+
 For animated characters (clips chosen by rules on speed, flags and
 triggers, with footstep events) see `examples/anim_states`; for custom
 shader looks see the next section.
@@ -386,6 +422,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Stone and other surfaces that hold up from close by | `examples/materials_up_close` |
 | Auto exposure: eyes that adjust to dark tunnels and bright sun | `examples/eye_adaptation` |
 | Sunbeams and moonbeams: light shafts through trees and windows | `examples/light_shafts` |
+| A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

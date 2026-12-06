@@ -92,7 +92,7 @@ impl Model {
     }
 }
 
-fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
+pub(crate) fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
     let base = std::fs::canonicalize(base_dir).map_err(|error| {
         EngineError::Io(std::io::Error::new(
             error.kind(),
