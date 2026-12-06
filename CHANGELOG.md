@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.098 (2026-12-06)
+
+- Ripe grain on streamed ground: WorldGenerator::grain(x, z) makes the grass blades there grow as tall, even, golden stalks (barley and wheat fields).
+
 ## 0.097 (2026-12-06)
 
 - Grass blades on streamed ground: VoxelTerrain::with_grass grows the clipmap's grass on WorldStream worlds, standing on a ground map the stream samples from the generator (world.ground_map()). `examples/open_world` grows it.

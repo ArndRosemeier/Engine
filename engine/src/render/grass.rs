@@ -129,23 +129,23 @@ struct GrassParams {
     dry: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grass: GrassParams;
-// Streamed ground: height (r) and green (g) around the camera.
+// Streamed ground: height (r), green (g) and grain (b) around the camera.
 @group(3) @binding(0) var ground_map: texture_2d<f32>;
 
-// Height and green on the ground map, bilinear; z is 0 outside it.
-fn ground_map_at(xz: vec2<f32>) -> vec3<f32> {
+// Height, green and grain on the ground map, bilinear; w is 0 outside it.
+fn ground_map_at(xz: vec2<f32>) -> vec4<f32> {
     let f = (xz - grass.map_origin) / grass.map_cell;
     let top = f32(grass.map_n - 1u);
     if f.x < 0.0 || f.y < 0.0 || f.x > top || f.y > top {
-        return vec3<f32>(0.0);
+        return vec4<f32>(0.0);
     }
     let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
     let t = f - vec2<f32>(i);
-    let a = textureLoad(ground_map, i, 0).rg;
-    let b = textureLoad(ground_map, i + vec2<i32>(1, 0), 0).rg;
-    let c = textureLoad(ground_map, i + vec2<i32>(0, 1), 0).rg;
-    let d = textureLoad(ground_map, i + vec2<i32>(1, 1), 0).rg;
-    return vec3<f32>(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), 1.0);
+    let a = textureLoad(ground_map, i, 0).rgb;
+    let b = textureLoad(ground_map, i + vec2<i32>(1, 0), 0).rgb;
+    let c = textureLoad(ground_map, i + vec2<i32>(0, 1), 0).rgb;
+    let d = textureLoad(ground_map, i + vec2<i32>(1, 1), 0).rgb;
+    return vec4<f32>(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), 1.0);
 }
 
 struct GrassOut {
@@ -222,11 +222,12 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var cover = 0.0;
     var heathy = 0.0;
     var patches = 0.0;
+    var grain = 0.0;
     let on_map = grass.dry.w > 0.5;
     if on_map {
         // Streamed ground: the generator's height and green.
         let g = ground_map_at(xz);
-        if g.z < 0.5 {
+        if g.w < 0.5 {
             return grass_none();
         }
         let e = grass.map_cell;
@@ -235,7 +236,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         ground_h = g.x;
         ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
         // Like the voxel ground: grass on the flat, none on steep faces.
-        cover = g.y * smoothstep(0.66, 0.8, ground_n.y);
+        // Grain stands as thick as grass does.
+        grain = g.z;
+        cover = max(g.y, g.z) * smoothstep(0.66, 0.8, ground_n.y);
         patches = value_noise(xz * 0.05, terrain.seed ^ 0x5151u);
     } else {
         let hf = sample_field(xz);
@@ -257,7 +260,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         return grass_none();
     }
     let tall = 0.7 + 0.6 * (value_noise(xz * 0.07, terrain.seed ^ 0x6161u) * 0.5 + 0.5);
-    let h = grass.height * (0.55 + 0.9 * r0 * r1 + 0.25 * r3) * tall
+    // Grain is sown: stalks of one even height, about twice the grass.
+    let even = mix(0.55 + 0.9 * r0 * r1 + 0.25 * r3, 0.9 + 0.2 * r0, grain);
+    let h = grass.height * even * mix(tall, 2.0 + 0.2 * tall, grain)
         * mix(1.0, 0.55, heathy) * fade * clamp(cover * 1.4, 0.35, 1.0);
     if h < 0.025 {
         return grass_none();
@@ -279,7 +284,8 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     if vi >= 6u {
         across = 0.0;
     }
-    let width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * sqrt(max(h / grass.height, 0.2));
+    let width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
+        * sqrt(max(h / grass.height, 0.2));
     let taper = pow(max(1.0 - t, 0.0), 0.7);
 
     // Lean and wind: gusts roll across the field along the wind direction.
@@ -311,6 +317,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         let broad = value_noise(xz * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
         let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
         base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover));
+        // Ripe grain: straw gold, paler towards the ears.
+        let straw = mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad);
+        base = mix(base, straw * mix(0.85, 1.25, t), grain);
     } else {
         let layer = select(0, 1, heathy > 0.5);
         let uv = vec2<f32>(xz.x, -xz.y) * layer_tile(layer);
