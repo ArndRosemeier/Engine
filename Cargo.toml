@@ -52,6 +52,7 @@ members = [
     "examples/eye_adaptation",
     "examples/light_shafts",
     "examples/ui_skin",
+    "examples/drystone_walls",
 ]
 default-members = ["engine"]
 

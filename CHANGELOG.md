@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.105 (2026-12-06)
+
+- Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), and lichen in small, paler crusts with moss in drifts on tops
+
 ## 0.104 (2026-12-06)
 
 - A physically based atmosphere (World::set_atmosphere): the sky's colours, the sun's colour, sky light on surfaces (warmer on the sun's side) and aerial perspective all come from real air, like Unreal's Sky Atmosphere

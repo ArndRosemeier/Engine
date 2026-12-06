@@ -50,6 +50,7 @@ mod world_crowds;
 #[path = "world_fluids.rs"]
 mod world_fluids;
 pub use world_fluids::FluidId;
+pub use world_physics::ColliderBox;
 #[path = "world_decals.rs"]
 mod world_decals;
 #[path = "world_effects.rs"]

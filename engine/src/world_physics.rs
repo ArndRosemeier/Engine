@@ -4,7 +4,38 @@
 
 use super::*;
 
+/// A fixed box collider with no mesh, from [`World::add_collider_box`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ColliderBox(u32);
+
+/// Owner key of the mesh-less colliders among the physics statics.
+const COLLIDER_BOX_OWNER: u64 = u64::MAX - 0x0c0b;
+
 impl World {
+    /// A fixed box that bodies and characters bump into, with nothing drawn:
+    /// for things drawn as LOD instances (field walls, fences, rocks), whose
+    /// meshes cannot carry bodies, or for invisible barriers. `place` is the
+    /// box's middle and turn (its stretch and scale are ignored); `half` its
+    /// half extents.
+    pub fn add_collider_box(&mut self, place: Place, half: Vec3) -> EngineResult<ColliderBox> {
+        if !(half.is_finite() && half.min_element() > 0.0) {
+            return Err(EngineError::InvalidValue(format!(
+                "collider box half extents must be positive, got {half}"
+            )));
+        }
+        let (_, rot, pos) = place.to_matrix().to_scale_rotation_translation();
+        let id = self.next_id as u32;
+        self.next_id += 1;
+        self.physics
+            .add_static_box(COLLIDER_BOX_OWNER, id, pos, rot, half);
+        Ok(ColliderBox(id))
+    }
+
+    /// Take a collider box away (whatever rested on it wakes and falls).
+    pub fn remove_collider_box(&mut self, id: ColliderBox) {
+        self.physics.remove_static(COLLIDER_BOX_OWNER, id.0);
+    }
+
     /// Give an entity a rigid body: from now on physics moves it (or, for
     /// fixed bodies, other bodies bump into it). Moving the entity with
     /// [`Self::set_place`] still works and teleports the body. Adding a body
