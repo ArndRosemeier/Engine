@@ -139,6 +139,84 @@ pub struct MaterialMaps {
     /// (parallax occlusion), with no extra triangles. 0 (the default) keeps
     /// the surface flat; texgen layers use a few centimetres.
     pub relief: f32,
+    /// How light behaves in the surface beyond plain PBR (skin, hair, cloth);
+    /// skinned characters only. From glTF's `KHR_materials_diffuse_transmission`
+    /// (skin), `KHR_materials_anisotropy` (hair) and `KHR_materials_sheen`
+    /// (cloth), or set with [`crate::AnimatedModel::set_look`].
+    pub look: SurfaceLook,
+}
+
+/// How light behaves in a character's surface beyond plain PBR. The default
+/// is plain; [`SurfaceLook::skin`], [`SurfaceLook::hair`] and
+/// [`SurfaceLook::cloth`] give the three looks people are made of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceLook {
+    /// Skin: how far each colour channel's light wraps past the shadow line
+    /// where the skin curves tightly (a 1 cm radius: nose, ears, lips; less on
+    /// flatter skin), 0 to 1. Red furthest: light scattered under the skin
+    /// comes out red.
+    pub scatter: [f32; 3],
+    /// Skin: light through thin parts lit from behind (ears, nostrils), 0 to 1.
+    pub through: f32,
+    /// Cloth: sheen colour (linear), the soft glow of fabric at grazing
+    /// angles. Black: none.
+    pub sheen: [f32; 3],
+    /// Cloth: how wide the sheen spreads, 0 to 1.
+    pub sheen_roughness: f32,
+    /// Hair: strength of the strand highlights (0: none).
+    pub strands: f32,
+    /// Hair: the strands' direction in the texture, in radians from +U
+    /// (glTF anisotropy rotation); MetaHuman cards run along +V (pi/2).
+    pub strand_rotation: f32,
+}
+
+impl Default for SurfaceLook {
+    fn default() -> Self {
+        Self {
+            scatter: [0.0; 3],
+            through: 0.0,
+            sheen: [0.0; 3],
+            sheen_roughness: 0.0,
+            strands: 0.0,
+            strand_rotation: 0.0,
+        }
+    }
+}
+
+impl SurfaceLook {
+    /// Skin: soft, warm shadow lines and red light through ears.
+    pub fn skin() -> Self {
+        Self {
+            scatter: [0.35, 0.2, 0.14],
+            through: 0.25,
+            ..Self::default()
+        }
+    }
+
+    /// Hair cards whose strands run along the texture's V (MetaHuman, most
+    /// card hair): two highlights along the strands.
+    pub fn hair() -> Self {
+        Self {
+            strands: 1.0,
+            strand_rotation: std::f32::consts::FRAC_PI_2,
+            ..Self::default()
+        }
+    }
+
+    /// Cloth with a sheen of `color` (linear; around 0.1 to 0.4 for cotton
+    /// and wool, brighter for velvet).
+    pub fn cloth(color: [f32; 3]) -> Self {
+        Self {
+            sheen: color,
+            sheen_roughness: 0.5,
+            ..Self::default()
+        }
+    }
+
+    /// True when this is the plain look.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Default for MaterialMaps {
@@ -157,6 +235,7 @@ impl Default for MaterialMaps {
             close_detail: 1.0,
             breakup: 1.0,
             relief: 0.0,
+            look: SurfaceLook::default(),
         }
     }
 }

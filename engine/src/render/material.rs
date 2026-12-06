@@ -24,6 +24,12 @@ pub struct MaterialParams {
     /// Triplanar mapping: x tiles per metre (0: mesh UVs), y close detail,
     /// z breakup, w relief depth in metres (see [`MaterialMaps`]).
     pub triplanar: [f32; 4],
+    /// Skin scatter per channel (rgb) and light through (a); see `SurfaceLook`.
+    pub scatter: [f32; 4],
+    /// Cloth sheen colour (rgb) and roughness (a).
+    pub sheen: [f32; 4],
+    /// Hair: strand highlight strength (x) and the strands' angle from +U (y).
+    pub strand: [f32; 4],
 }
 
 impl MaterialParams {
@@ -50,6 +56,19 @@ impl MaterialParams {
                 maps.breakup,
                 maps.relief,
             ],
+            scatter: [
+                maps.look.scatter[0],
+                maps.look.scatter[1],
+                maps.look.scatter[2],
+                maps.look.through,
+            ],
+            sheen: [
+                maps.look.sheen[0],
+                maps.look.sheen[1],
+                maps.look.sheen[2],
+                maps.look.sheen_roughness,
+            ],
+            strand: [maps.look.strands, maps.look.strand_rotation, 0.0, 0.0],
         }
     }
 }
@@ -68,6 +87,9 @@ struct MaterialParams {{
     has_normal: f32,
     normal_uv: vec4<f32>,
     triplanar: vec4<f32>,
+    scatter: vec4<f32>,
+    sheen: vec4<f32>,
+    strand: vec4<f32>,
 }};
 @group({group}) @binding(2) var normal_tex: texture_2d<f32>;
 @group({group}) @binding(3) var orm_tex: texture_2d<f32>;
@@ -107,6 +129,29 @@ fn mapped_normal(n: vec3<f32>, p: vec3<f32>, mesh_uv: vec2<f32>) -> vec3<f32> {{
         return n;
     }}
     return mapped * inverseSqrt(len2);
+}}
+
+// The world direction of the texture's axis at `angle` radians from +U (in
+// the same cotangent frame as mapped_normal), flattened onto the surface:
+// the strands' direction on hair cards. Zero where the UVs degenerate.
+fn uv_direction(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, angle: f32) -> vec3<f32> {{
+    let dp1 = dpdx(p);
+    let dp2 = dpdy(p);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let dp2perp = cross(dp2, n);
+    let dp1perp = cross(n, dp1);
+    // As in mapped_normal: +U is the negated textbook tangent; +V points
+    // against the bitangent there because glTF's V runs down the image.
+    let tangent = -(dp2perp * duv1.x + dp1perp * duv2.x);
+    let bitangent = -(dp2perp * duv1.y + dp1perp * duv2.y);
+    let d = tangent * cos(angle) + bitangent * sin(angle);
+    let flat = d - n * dot(d, n);
+    let len2 = dot(flat, flat);
+    if len2 < 1e-24 {{
+        return vec3<f32>(0.0);
+    }}
+    return flat * inverseSqrt(len2);
 }}
 
 // Occlusion (x), roughness and metallic multipliers (y, z) at `uv`.
@@ -646,5 +691,20 @@ mod tests {
         let levels = mip_chain(&map, MapKind::Color);
         let px = &levels[1].2;
         assert!((185..=190).contains(&px[0]), "got {}", px[0]);
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// The Rust struct and the WGSL one must agree byte for byte, or every
+    /// material after the first in the table reads its neighbour's numbers.
+    #[test]
+    fn material_params_match_their_wgsl_layout() {
+        // 4 scalars, emissive + has_normal, then five vec4s.
+        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 5 * 16);
+        assert!(material_wgsl(2)
+            .contains("scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,"));
     }
 }

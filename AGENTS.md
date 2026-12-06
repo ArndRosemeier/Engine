@@ -364,6 +364,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Glass and other see-through things | README "See-through things", `examples/glass` |
 | Lava, holograms, force fields: your own shader code | README "Custom materials", `examples/materials`, and below |
 | Characters, animation, foot IK | README "Character animation", `examples/characters` |
+| Skin, hair and cloth on characters | README "Materials in depth" (`SurfaceLook`, `AnimatedModel::set_look`) |
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
 | Lights at night | README "Lamps", `examples/lamps` |

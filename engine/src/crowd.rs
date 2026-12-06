@@ -350,6 +350,7 @@ pub(crate) fn simplify_skin_mesh(
         order.iter().map(|&i| v[i]).collect()
     }
     Some(SkinMesh {
+        material: mesh.material.clone(),
         positions: take(&order, &mesh.positions),
         normals: take(&order, &mesh.normals),
         colors: take(&order, &mesh.colors),
@@ -378,6 +379,7 @@ pub(crate) fn simplify_skin_mesh(
             triplanar: mesh.maps.triplanar,
             close_detail: mesh.maps.close_detail,
             breakup: mesh.maps.breakup,
+            look: mesh.maps.look,
             relief: mesh.maps.relief,
         },
         // Too far to see a face move.

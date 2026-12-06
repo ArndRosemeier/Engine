@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.096 (2026-12-06)
+
+- Skin, hair and cloth looks for characters: warm light under skin and red ears against the light, strand highlights and soft edges on hair cards, sheen on fabric. Read from the standard glTF material extensions or set by material name with AnimatedModel::set_look.
+
 ## 0.095 (2026-12-05)
 
 - Light shafts: the sun or moon lights murky air, and trees, walls and towers cast their shadows through it (World::set_light_shafts).

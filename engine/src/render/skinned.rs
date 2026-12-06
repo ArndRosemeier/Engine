@@ -272,11 +272,31 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
+    // The material's look (skin, hair, cloth) for every light below.
+    // Light scatters a few millimetres under skin, so the soft band it makes
+    // at the shadow line is wide where the skin curves tightly (nose, ears,
+    // lips: it shows) and narrow on a flat cheek. Curvature from how fast the
+    // normal turns per metre on screen, full at a 1 cm radius.
+    let curvature = length(fwidth(geo_n)) / max(length(fwidth(in.world_p)), 1e-6);
+    look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
+    look.sheen = mat.sheen;
+    look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
+    if mat.strand.x > 0.0 {
+        look.strand = vec4<f32>(uv_direction(n, in.world_p, in.uv, mat.strand.y), mat.strand.x);
+    }
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
     let base = in.color * texel;
-    // Under MSAA alpha becomes coverage (soft lashes, hair cards); without it, cut at half.
-    if base.a < SKIN_ALPHA_CUT {
+    // Under MSAA alpha becomes coverage (soft lashes, hair cards). Without it
+    // the cut moves per pixel and frame (hashed alpha), so TAA blends a
+    // strand's soft edge and thin tip instead of cutting it at half: hair
+    // and brows keep their wisps rather than turning to jagged ribbons.
+    var cut = SKIN_ALPHA_CUT;
+    if SKIN_ALPHA_DITHER {
+        cut = fract(52.9829189 * fract(dot(floor(in.clip.xy), vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
+        cut = clamp(cut, 0.02, 0.98);
+    }
+    if base.a < cut {
         discard;
     }
     // Characters keep their full-strength sun (no ambient budget split).
@@ -347,12 +367,13 @@ pub fn create_skinned_pipelines(
         label: Some("skinned-shader"),
         source: wgpu::ShaderSource::Wgsl(
             format!(
-                "const SKIN_ALPHA_CUT: f32 = {};\n{}{SKIN_WGSL}{SKINNED_SHADER}{}",
+                "const SKIN_ALPHA_CUT: f32 = {};\nconst SKIN_ALPHA_DITHER: bool = {};\n{}{SKIN_WGSL}{SKINNED_SHADER}{}",
                 if super::stencil::scene_samples() > 1 {
                     "0.0"
                 } else {
                     "0.5"
                 },
+                super::stencil::scene_samples() == 1,
                 super::pipeline::scene_shader_prefix(),
                 super::material::material_wgsl(2)
             )

@@ -1166,6 +1166,23 @@ default from `Quality::Medium`), shows only on edges you can see across
 Off by default; `examples/materials_up_close` uses it
 (`ENGINE_CLOSEUP_VIEW=block`, `ENGINE_CLOSEUP_WEAR=off` to compare).
 
+**Skin, hair and cloth on characters.** Animated models can say how light
+behaves in each material beyond plain PBR, with `SurfaceLook`:
+`SurfaceLook::skin()` gives skin a soft, warm shadow line (light scattered
+under it comes out red; widest where the skin curves tightly: nose, ears,
+lips) and red light through ears and nostrils lit from behind;
+`SurfaceLook::hair()` gives hair cards two highlights along the strands (a
+white one, and a longer one in the hair's colour); `SurfaceLook::cloth(color)`
+gives fabric its soft sheen at grazing angles. The sun, the sky and every lamp
+see them. A glTF file says it with the standard extensions
+(`KHR_materials_diffuse_transmission` for skin, `KHR_materials_anisotropy`
+for hair, `KHR_materials_sheen` for cloth); a game can set it on a loaded
+model by material name: `hero.set_look("skin", SurfaceLook::skin())`.
+Without MSAA (the default with TAA), see-through texels on characters (hair
+cards, lashes, brows) are cut at a threshold that changes per pixel and
+frame, so TAA blends strands' soft edges and thin tips instead of a hard
+cut at half.
+
 ## Safety
 
 - Bad mesh, colour or NaN input returns `EngineError`.

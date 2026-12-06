@@ -418,7 +418,9 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         let l = falloff.xyz;
         var a = falloff.w;
         let nl = dot(n, l);
-        if nl <= 0.0 || a <= 1e-4 {
+        // Skin takes light a little past its shadow line (see look_wrap).
+        let wrap = look_wrap(nl);
+        if (nl <= 0.0 && max(wrap.r, max(wrap.g, wrap.b)) <= 0.0 && look.scatter.a <= 0.0) || a <= 1e-4 {
             continue;
         }
         if lamp.color.w >= 0.0 {
@@ -447,7 +449,11 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         // mirror image on smooth paint or glass has no upper bound, and a
         // value past the half-float range is stored as infinity.
         let spec = min(dist * g * f / (4.0 * nv) * PI, vec3<f32>(SUN_SPEC_MAX));
-        sum += (diffuse_color * nl + spec) * lamp.color.rgb * a;
+        var lit = diffuse_color * wrap + look_through(base, n, v, l);
+        if nl > 0.0 {
+            lit += diffuse_color * nl + spec + look_sheen(n, v, l, nl) + look_strands(base, n, v, l);
+        }
+        sum += lit * lamp.color.rgb * a;
     }
     return sum;
 }
