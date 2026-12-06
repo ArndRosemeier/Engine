@@ -1107,7 +1107,9 @@ Only essential tests run on every build: the ones that catch bugs that break
 games. Each has a budget of 10 ms, which `tools/test.py` measures (a test
 over it needs `// Over budget: <reason>` above its `#[test]`). The others are
 marked `#[ignore = "full"]` and run only on demand, with no budget, as do the
-doc examples and the verify runs of the examples.
+doc examples and the verify runs of the examples. All essential tests together
+have a CI budget of 2 minutes of running time (building them does not count):
+`tools/test.py` fails past it, so CI time cannot creep up unnoticed.
 
 Warnings are errors in this workspace. The `ci` check runs formatting,
 clippy (`-D warnings`, every example included) and the essential tests on Windows and
