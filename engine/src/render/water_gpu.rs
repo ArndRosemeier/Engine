@@ -1492,6 +1492,7 @@ fn scene_light() -> SceneLight {
     light.sky_up = u.sky_up;
     light.sky_horizon = u.sky_horizon;
     light.sky_down = u.sky_down;
+    light.sky_side = u.sky_side.rgb;
     light.env_strength = u.env_strength;
     light.ao = 1.0;
     light.gi = vec4<f32>(0.0);

@@ -1503,6 +1503,8 @@ pub(crate) struct SkyLight {
     pub up: [f32; 3],
     pub horizon: [f32; 3],
     pub down: [f32; 3],
+    /// Extra light on the sun's side (the atmosphere's; zero otherwise).
+    pub side: [f32; 3],
 }
 
 impl SkyLight {
@@ -1541,10 +1543,21 @@ impl SkyLight {
             };
         }
         let down = down.min(glam::Vec3::splat(1.0));
+        // A physically based atmosphere gives the sky light itself, blended
+        // in by day over the dome's tints.
+        if let Some(([a_up, a_hz, a_down, a_side], day)) = world.atmosphere_sky_light() {
+            return Self {
+                up: up.lerp(a_up, day).into(),
+                horizon: horizon.lerp(a_hz, day).into(),
+                down: down.lerp(a_down, day).into(),
+                side: (a_side * day).into(),
+            };
+        }
         Self {
             up: up.into(),
             horizon: horizon.into(),
             down: down.into(),
+            side: [0.0; 3],
         }
     }
 }

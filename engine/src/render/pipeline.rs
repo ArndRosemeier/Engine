@@ -51,13 +51,27 @@ pub struct Uniforms {
     /// Weathering ([`crate::world::Weathering`]): x edge wear, y cavity dirt,
     /// both 0..1; zw unused.
     pub weathering: [f32; 4],
+    /// Extra sky light on the side facing the sun (rgb, same scale as
+    /// `sky_up`; less on the side facing away); w unused.
+    pub sky_side: [f32; 4],
+    /// Physically based air ([`crate::atmosphere`]): the sun's light at the
+    /// eye (rgb) and w 1 while it is on.
+    pub atmo_sun: [f32; 4],
+    /// Rayleigh scattering per metre at y = 0, times the distance scale
+    /// (rgb); w the Mie scattering likewise.
+    pub atmo_scatter: [f32; 4],
+    /// The light of all higher scattering orders (rgb); w Mie's asymmetry g.
+    pub atmo_ambient: [f32; 4],
+    /// x Rayleigh and y Mie scale heights (m), z Mie extinction over its
+    /// scattering; w unused.
+    pub atmo_shape: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
     /// colour), a its strength.
     pub glow: [[f32; 4]; crate::mesh::GLOW_CHANNELS],
 }
 
-const _: () = assert!(std::mem::size_of::<Uniforms>() == 272 + 16 * crate::mesh::GLOW_CHANNELS);
+const _: () = assert!(std::mem::size_of::<Uniforms>() == 352 + 16 * crate::mesh::GLOW_CHANNELS);
 
 impl Uniforms {
     pub fn empty() -> Self {
@@ -88,6 +102,11 @@ impl Uniforms {
             season: 0.0,
             weather: [0.0; 4],
             weathering: [0.0; 4],
+            sky_side: [0.0; 4],
+            atmo_sun: [0.0; 4],
+            atmo_scatter: [0.0; 4],
+            atmo_ambient: [0.0; 4],
+            atmo_shape: [8000.0, 1200.0, 1.1, 0.0],
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
         }
     }
@@ -126,6 +145,11 @@ struct Uniforms {
     season: f32,
     weather: vec4<f32>,
     weathering: vec4<f32>,
+    sky_side: vec4<f32>,
+    atmo_sun: vec4<f32>,
+    atmo_scatter: vec4<f32>,
+    atmo_ambient: vec4<f32>,
+    atmo_shape: vec4<f32>,
     glow: array<vec4<f32>, 16>,
 };
 
@@ -190,6 +214,7 @@ fn shade_surface_occluded(
     light.sky_up = u.sky_up;
     light.sky_horizon = u.sky_horizon;
     light.sky_down = u.sky_down;
+    light.sky_side = u.sky_side.rgb;
     light.env_strength = u.env_strength;
     light.ao = screen_ao(u.view_proj * vec4<f32>(world_p, 1.0), u.ao_strength) * occlusion;
     light.gi = gi_irradiance(world_p, n);
@@ -238,8 +263,15 @@ fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 // valley below it is milk within five. Taking the density at the midpoint
 // instead ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â the obvious shortcut ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â all but switches the haze off as soon as the
 // eye climbs a mountain, and the view from up there is the one that matters.
-fn haze(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    var color = color_in;
+    if u.atmo_sun.w > 0.5 {
+        color = air_perspective(color, world_p);
+    }
     if u.haze_density <= 0.0 {
+        if u.atmo_sun.w > 0.5 {
+            return color + air_light(world_p) + shaft_light(world_p);
+        }
         return color;
     }
     let d = distance(u.eye, world_p);
@@ -254,6 +286,49 @@ fn haze(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     let optical = air * u.haze_density;
     let f = 1.0 - exp(-optical * optical);
     return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p) + shaft_light(world_p);
+}
+
+// Air depth from the eye to `world_p` for air thinning every `h` metres
+// with height (y = 0 is sea level): metres of air at ground density.
+fn air_column(h: f32, y0: f32, y1: f32, d: f32) -> f32 {
+    let a0 = exp(-max(y0, 0.0) / h);
+    let a1 = exp(-max(y1, 0.0) / h);
+    let rise = y1 - y0;
+    if abs(rise) > 1.0 {
+        return d * h * (a0 - a1) / rise;
+    }
+    return d * a0;
+}
+
+// Aerial perspective from the physically based atmosphere
+// (crate::atmosphere): the scene fades by the air's transmittance and
+// gains the light the air scatters toward the eye: sunlight through the
+// Rayleigh and Mie phase functions (bluish away from the sun, a warm glow
+// toward it) plus the higher orders as an even glow. Single scattering with
+// the sun's light taken at the eye (Hoffman and Preetham 2002, with the
+// air thinning by height).
+fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    let ray = world_p - u.eye;
+    let d = length(ray);
+    if d < 1e-3 {
+        return color;
+    }
+    let dir = ray / d;
+    let m_r = air_column(u.atmo_shape.x, u.eye.y, world_p.y, d);
+    let m_m = air_column(u.atmo_shape.y, u.eye.y, world_p.y, d);
+    let tau_r = u.atmo_scatter.rgb * m_r;
+    let s_m = u.atmo_scatter.w * m_m;
+    let tau = tau_r + vec3<f32>(s_m * u.atmo_shape.z);
+    let trans = exp(-tau);
+    let c = dot(dir, normalize(u.light_dir));
+    let p_r = 3.0 / (16.0 * PI) * (1.0 + c * c);
+    let g = u.atmo_ambient.w;
+    let p_m = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
+    let share = (vec3<f32>(1.0) - trans) / max(tau, vec3<f32>(1e-6));
+    // Radiance times pi, the engine's unit (see crate::atmosphere).
+    let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI;
+    let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
+    return color * trans + sun + ms;
 }
 
 // Sun- or moonlight scattered toward the eye by the air in front of
@@ -438,6 +513,9 @@ struct SceneLight {
     ambient: f32,
     sky_up: vec3<f32>,
     sky_horizon: vec3<f32>,
+    // Extra sky light toward the sun's side (less away from it); zero
+    // unless the atmosphere is on.
+    sky_side: vec3<f32>,
     sky_down: vec3<f32>,
     env_strength: f32,
     // Screen-space ambient occlusion, 1 = open sky. Sky light only.
@@ -454,7 +532,19 @@ struct SceneLight {
 fn sky_irradiance(n: vec3<f32>, light: SceneLight) -> vec3<f32> {
     let t = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     let s = 1.0 - t;
-    return light.sky_down * (s * s) + light.sky_horizon * (2.0 * s * t) + light.sky_up * (t * t);
+    return light.sky_down * (s * s) + light.sky_horizon * (2.0 * s * t) + light.sky_up * (t * t)
+        + sky_toward_sun(n, light);
+}
+
+// The sun's side of the sky is brighter (and warmer): surfaces facing it
+// get more sky light, those facing away less.
+fn sky_toward_sun(n: vec3<f32>, light: SceneLight) -> vec3<f32> {
+    let flat = vec2<f32>(light.dir.x, light.dir.z);
+    let len = length(flat);
+    if len < 1e-4 {
+        return vec3<f32>(0.0);
+    }
+    return light.sky_side * dot(n.xz, flat / len);
 }
 
 // Sky seen along `dir`, blurred toward the irradiance as roughness grows.
@@ -464,6 +554,7 @@ fn sky_radiance(dir: vec3<f32>, roughness: f32, light: SceneLight) -> vec3<f32> 
     if y < 0.0 {
         sharp = mix(light.sky_horizon, light.sky_down, sqrt(-y));
     }
+    sharp = max(sharp + sky_toward_sun(dir, light) * 2.0, vec3<f32>(0.0));
     return mix(sharp, sky_irradiance(dir, light), roughness * roughness);
 }
 
@@ -1769,6 +1860,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         sky.sky_up = u.sky_up;
         sky.sky_horizon = u.sky_horizon;
         sky.sky_down = u.sky_down;
+        sky.dir = normalize(u.light_dir);
+        sky.sky_side = u.sky_side.rgb;
         // Cards stand in for leaves facing every way: light them with the
         // sky's average rather than the card's own normal.
         let sky_fill = (sky_irradiance(n, sky) + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), sky)) * 0.5;

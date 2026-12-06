@@ -174,6 +174,23 @@ wraps a mesh in a generated PBR layer without UVs.
 drives sun, ambient light, fog and exposure. `set_wind(0..2)` and
 `set_season(0..1)` move and colour the vegetation.
 
+**A physically based atmosphere:** add
+`world.set_atmosphere(Some(Atmosphere::earth().haze(8.0).distance_scale(6.0)))?`
+to a physical sky and the light comes from real air, the way Unreal's Sky
+Atmosphere works (Hillaire 2020): the sky's colour in every direction (deep
+blue overhead, pale at the horizon, a warm glow round a low sun), the sun's
+colour after its path through the air, sky light on surfaces from that same
+sky (warmer on the side facing the sun), and aerial perspective: far things
+fade into the air's own light, golden towards the sun and blue away from it.
+`haze` adds dust and water (1 very clear, 5 to 15 a summer haze),
+`distance_scale` thickens the air between the eye and the scene so a world of
+a few kilometres shows the depth of a real landscape, and `ground_albedo` sets
+the light thrown back up from the ground. The tables are computed on the CPU
+(about 40 ms in a release build) only when the sun moves by more than a
+twentieth of a degree; the GPU pays one lookup for the sky and a few
+multiplications per pixel for the haze. Weather fog (`SkyWeather::fog`) is
+drawn on top as before.
+
 **Destruction:** `world.set_voxel_terrain(Some(VoxelTerrain::new(volume)))`
 gives diggable ground (see `examples/voxel_destruction`);
 `world.shatter(entity, impact_point, Shatter::default())?` breaks a mesh into

@@ -54,6 +54,16 @@ pub struct SkyUniforms {
     pub moon_path: [[f32; 4]; crate::sky::MAX_MOONS],
     /// Per moon: (debris density 0..1, cracks 0..1, unused, unused).
     pub moon_broken: [[f32; 4]; crate::sky::MAX_MOONS],
+    /// Physically based atmosphere ([`crate::atmosphere`]): x 1 while the
+    /// sky reads the sky-view table, yzw unused.
+    pub atmo: [f32; 4],
+    /// The sun's light at the eye after the air (rgb), w unused.
+    pub atmo_sun: [f32; 4],
+    /// Rayleigh scattering per metre (rgb) and Mie extinction (w) at the
+    /// ground, for the clouds' fade into the air.
+    pub atmo_beta: [f32; 4],
+    /// The sky's light from straight up (rgb), for the clouds' shade.
+    pub atmo_zenith: [f32; 4],
 }
 
 impl SkyUniforms {
@@ -102,7 +112,34 @@ impl SkyUniforms {
             moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
             moon_path: [[0.0; 4]; crate::sky::MAX_MOONS],
             moon_broken: [[0.0; 4]; crate::sky::MAX_MOONS],
+            atmo: [0.0; 4],
+            atmo_sun: [0.0; 4],
+            atmo_beta: [0.0; 4],
+            atmo_zenith: [0.0; 4],
         }
+    }
+
+    /// The atmosphere's sky on top of the physical sky's parameters.
+    pub fn with_atmosphere(mut self, world: &crate::world::World) -> Self {
+        let (Some(light), Some(air), Some(sky)) = (
+            world.atmosphere_light(),
+            world.atmosphere(),
+            world.physical_sky(),
+        ) else {
+            return self;
+        };
+        let sun = light.sun * sky.weather.sun.clamp(0.0, 1.0);
+        let zenith = light.irradiance_up;
+        self.atmo = [1.0, 0.0, 0.0, 0.0];
+        self.atmo_sun = [sun.x, sun.y, sun.z, 0.0];
+        self.atmo_beta = [
+            air.rayleigh.x,
+            air.rayleigh.y,
+            air.rayleigh.z,
+            (air.mie_scattering + air.mie_absorption) * air.haze,
+        ];
+        self.atmo_zenith = [zenith.x, zenith.y, zenith.z, 0.0];
+        self
     }
 
     /// The physical sky's parameters on top of the camera basis.
@@ -173,9 +210,45 @@ pub struct SkyPipelines {
     pub pipeline_portal: wgpu::RenderPipeline,
     pub uniform_bufs: [wgpu::Buffer; super::pipeline::SCENE_UNIFORM_SLOTS],
     pub bind_groups: [wgpu::BindGroup; super::pipeline::SCENE_UNIFORM_SLOTS],
+    /// The atmosphere's sky-view table and the version it holds.
+    pub sky_view: wgpu::Texture,
+    pub sky_view_version: Option<u64>,
 }
 
 impl SkyPipelines {
+    /// Upload the atmosphere's sky-view table when it changed.
+    pub fn upload_sky_view(
+        &mut self,
+        queue: &wgpu::Queue,
+        light: &crate::atmosphere::AtmosphereLight,
+    ) {
+        if self.sky_view_version == Some(light.version) {
+            return;
+        }
+        let w = crate::atmosphere::SKY_VIEW_W as u32;
+        let h = crate::atmosphere::SKY_VIEW_H as u32;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.sky_view,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&light.sky_view),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 16),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.sky_view_version = Some(light.version);
+    }
+
     pub fn bind_group(&self, slot: usize) -> &wgpu::BindGroup {
         self.bind_groups.get(slot).unwrap_or_else(|| {
             panic!(
@@ -218,9 +291,41 @@ struct SkyUniforms {
     moon_glow: array<vec4<f32>, 4>,
     moon_path: array<vec4<f32>, 4>,
     moon_broken: array<vec4<f32>, 4>,
+    atmo: vec4<f32>,
+    atmo_sun: vec4<f32>,
+    atmo_beta: vec4<f32>,
+    atmo_zenith: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyUniforms;
+@group(0) @binding(1) var sky_view: texture_2d<f32>;
+
+// The atmosphere's sky-view table (crate::atmosphere): columns from the
+// sun's azimuth to the opposite one, rows from the nadir up, squared about
+// the horizon. Radiance times pi.
+fn atmo_sky(direction: vec3<f32>) -> vec3<f32> {
+    let pi = 3.141592653589793;
+    let dims = vec2<f32>(textureDimensions(sky_view));
+    var sun_flat = vec2<f32>(s.sun_dir.x, s.sun_dir.z);
+    if length(sun_flat) < 1e-5 {
+        sun_flat = vec2<f32>(1.0, 0.0);
+    }
+    sun_flat = normalize(sun_flat);
+    let f = vec2<f32>(direction.x, direction.z);
+    let along = dot(f, sun_flat);
+    let across = abs(f.x * sun_flat.y - f.y * sun_flat.x);
+    let az = atan2(across, along + 1e-7);
+    let el = asin(clamp(direction.y, -1.0, 1.0));
+    let c = clamp(el / (pi * 0.5), -1.0, 1.0);
+    let v = 0.5 + 0.5 * sign(c) * sqrt(abs(c));
+    let xy = vec2<f32>(clamp(az / pi, 0.0, 1.0), v) * (dims - vec2<f32>(1.0));
+    let i0 = vec2<i32>(floor(xy));
+    let i1 = min(i0 + vec2<i32>(1), vec2<i32>(dims) - vec2<i32>(1));
+    let t = xy - floor(xy);
+    let a = mix(textureLoad(sky_view, i0, 0).rgb, textureLoad(sky_view, vec2<i32>(i1.x, i0.y), 0).rgb, t.x);
+    let b = mix(textureLoad(sky_view, vec2<i32>(i0.x, i1.y), 0).rgb, textureLoad(sky_view, i1, 0).rgb, t.x);
+    return mix(a, b, t.y);
+}
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -633,7 +738,27 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     }
     var color = sky_c + disc_color + vec3<f32>(0.0, 0.0003, 0.00075);
     let cz = max(cos_theta, 0.0);
-    color += min(sun_e * fex, vec3<f32>(80.0)) * (0.05 * pow(cz, 6000.0) + 0.003 * pow(cz, 400.0))
+    var glare = min(sun_e * fex, vec3<f32>(80.0));
+    // Cloud light: the sun's and the sky's, and how the air between fades
+    // the clouds (Preetham's numbers, or the atmosphere's).
+    var cloud_sun = sun_e * fex * 0.22 * 0.04;
+    var cloud_sky = lin * 0.04 + vec3<f32>(0.0, 0.0003, 0.00075);
+    var cloud_air = fex;
+    var cloud_floor = l0;
+    if s.atmo.x > 0.5 {
+        let sun_rgb = s.atmo_sun.rgb;
+        let sun_max = max(max(sun_rgb.r, sun_rgb.g), max(sun_rgb.b, 1e-5));
+        let sun_disc = sun_rgb / sun_max * disc * (1.0 - s.overcast)
+            * mix(9.0, 30.0, smoothstep(0.0, 0.35, sun.y)) * smoothstep(0.0, 0.05, sun_max);
+        color = atmo_sky(direction) + sun_disc;
+        glare = min(sun_rgb * 40.0, vec3<f32>(80.0));
+        cloud_sun = sun_rgb * 0.9;
+        cloud_sky = s.atmo_zenith.rgb;
+        cloud_air = exp(-(s.atmo_beta.rgb * 8000.0 + vec3<f32>(s.atmo_beta.w * 1200.0))
+            / max(direction.y, 0.035));
+        cloud_floor = vec3<f32>(0.0);
+    }
+    color += glare * (0.05 * pow(cz, 6000.0) + 0.003 * pow(cz, 400.0))
         * (1.0 - s.overcast) * smoothstep(-0.05, 0.02, direction.y);
 
     let twi = twilight(direction, sun);
@@ -667,8 +792,8 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         let horizon_fade = smoothstep(0.0, 0.03 + 0.06 * cloud_elevation, direction.y);
         let mask = smoothstep(threshold, threshold + 0.3, cloud_noise) * horizon_fade;
         let day_factor = smoothstep(-0.08, 0.3, sun.y);
-        let sun_color = sun_e * fex * 0.22 * 0.04;
-        let sky_ambient = lin * 0.04 + vec3<f32>(0.0, 0.0003, 0.00075);
+        let sun_color = cloud_sun;
+        let sky_ambient = cloud_sky;
         let depth = max(0.0, cloud_noise - threshold);
         let beer = exp(-depth * 4.0);
         let powder = 1.0 - beer * beer;
@@ -683,8 +808,8 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         cloud_color += moonlit_cloud(direction, shade, edge) * (1.0 - day_factor);
         cloud_color *= 1.0 - s.cloud.y * 0.72;
         let alpha = (1.0 - exp(-depth * s.cloud.x * 12.0)) * horizon_fade;
-        color -= l0 * 0.04 * alpha;
-        let aerial = mix(color, cloud_color, fex);
+        color -= cloud_floor * 0.04 * alpha;
+        let aerial = mix(color, cloud_color, cloud_air);
         color = mix(color, aerial, alpha);
     }
 
@@ -791,21 +916,54 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
         moon_path: [[0.0; 4]; crate::sky::MAX_MOONS],
         moon_broken: [[0.0; 4]; crate::sky::MAX_MOONS],
+        atmo: [0.0; 4],
+        atmo_sun: [0.0; 4],
+        atmo_beta: [0.0; 4],
+        atmo_zenith: [0.0; 4],
     };
 
     let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("sky-bind-layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
             },
-            count: None,
-        }],
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ],
     });
+    // The atmosphere's sky-view table (crate::atmosphere), filled when one
+    // is on; read with textureLoad, so 32-bit floats need no filtering.
+    let sky_view = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sky-view-lut"),
+        size: wgpu::Extent3d {
+            width: crate::atmosphere::SKY_VIEW_W as u32,
+            height: crate::atmosphere::SKY_VIEW_H as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let sky_view_view = sky_view.create_view(&wgpu::TextureViewDescriptor::default());
 
     let uniform_bufs = std::array::from_fn(|slot| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -818,10 +976,16 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(&format!("sky-bind-{slot}")),
             layout: &bind_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_bufs[slot].as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_bufs[slot].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&sky_view_view),
+                },
+            ],
         })
     });
 
@@ -875,6 +1039,8 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         pipeline_portal,
         uniform_bufs,
         bind_groups,
+        sky_view,
+        sky_view_version: None,
     }
 }
 

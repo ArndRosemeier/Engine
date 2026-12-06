@@ -39,6 +39,7 @@
 pub mod advanced;
 pub mod anim;
 pub mod anim_graph;
+pub mod atmosphere;
 pub mod audio;
 pub mod building;
 pub mod camera;
