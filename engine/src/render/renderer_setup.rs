@@ -396,6 +396,19 @@ impl Renderer {
                     water_gpu,
                 )
             });
+        let fx_volumes = fx_volumes_gpu::FxVolumeGpu::new(
+            &device,
+            HDR_FORMAT,
+            &pipelines.bind_layout,
+            &skinned.joint_bind_layout,
+            &depth_texture,
+        );
+        let fx_lines = fx_lines_gpu::FxLinesGpu::new(
+            &device,
+            HDR_FORMAT,
+            &pipelines.bind_layout,
+            &depth_texture,
+        );
         shadow.init_cutout(&device, &pipelines.albedo_layout);
         let gpu_profiler = gpu_profile_interval.map(|every| {
             GpuProfiler::new(
@@ -556,6 +569,8 @@ impl Renderer {
             poses: Vec::new(),
             last_color: None,
             capture_next_frame: false,
+            fx_volumes,
+            fx_lines,
             particles,
             cpu_spans: crate::cpu_trace::Spans::default(),
             ribbons,
@@ -655,6 +670,8 @@ impl Renderer {
         self.depth_texture = depth_texture;
         self.depth_view = depth_view;
         self.particles.set_depth(&self.device, &self.depth_texture);
+        self.fx_volumes.set_depth(&self.depth_texture);
+        self.fx_lines.set_depth(&self.depth_texture);
         self.occlusion.resize(&self.device, &self.depth_texture);
         self.ssao.resize(&self.device, &self.depth_texture, sw, sh);
         self.shadow

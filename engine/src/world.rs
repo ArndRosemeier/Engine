@@ -1276,6 +1276,10 @@ pub struct World {
     audio: crate::audio::AudioScene,
     auto_audio: world_audio::AutoAudio,
     ribbons: RibbonWorld,
+    fx_volumes: crate::fx_volumes::FxVolumes,
+    body_fx: crate::body_fx::BodyFxs,
+    fx_lines: crate::fx_lines::FxLines,
+    pub(crate) fx_player: crate::fx::FxPlayer,
     quality: crate::quality::Quality,
     taa: bool,
     /// Share of the window the scene is drawn at (1 = full size).
@@ -1442,6 +1446,10 @@ impl Default for World {
             audio: crate::audio::AudioScene::new(),
             auto_audio: Default::default(),
             ribbons: RibbonWorld::default(),
+            fx_volumes: crate::fx_volumes::FxVolumes::default(),
+            body_fx: crate::body_fx::BodyFxs::default(),
+            fx_lines: crate::fx_lines::FxLines::default(),
+            fx_player: crate::fx::FxPlayer::default(),
             quality: crate::quality::Quality::High,
             taa: true,
             render_scale: 1.0,
@@ -1483,6 +1491,31 @@ impl World {
     }
     pub(crate) fn ribbon_frame(&self) -> Vec<crate::ribbons::RibbonSnapshot> {
         self.ribbons.snapshots()
+    }
+
+    /// Volumetric fire, smoke, mist, glow and heat shimmer
+    /// ([`crate::FxVolume`]).
+    pub fn fx_volumes_mut(&mut self) -> &mut crate::fx_volumes::FxVolumes {
+        &mut self.fx_volumes
+    }
+    pub fn fx_volumes(&self) -> &crate::fx_volumes::FxVolumes {
+        &self.fx_volumes
+    }
+    /// Looks that grow on animated bodies: frost, char, veins, holy light
+    /// (see [`crate::body_fx`]).
+    pub fn body_fx_mut(&mut self) -> &mut crate::body_fx::BodyFxs {
+        &mut self.body_fx
+    }
+    pub fn body_fx(&self) -> &crate::body_fx::BodyFxs {
+        &self.body_fx
+    }
+    /// Crisp glowing lines: halos, sigils, lattices, lightning (see
+    /// [`crate::fx_lines`]).
+    pub fn fx_lines_mut(&mut self) -> &mut crate::fx_lines::FxLines {
+        &mut self.fx_lines
+    }
+    pub fn fx_lines(&self) -> &crate::fx_lines::FxLines {
+        &self.fx_lines
     }
 
     pub fn particles_mut(&mut self) -> &mut ParticleWorld {

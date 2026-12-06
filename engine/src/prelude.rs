@@ -7,6 +7,7 @@ pub use crate::audio::{
     Acoustics, Audio, Bus, ClipId, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId, Stock,
     VoiceId,
 };
+pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;
 pub use crate::chunk_stream::{ChunkBuilder, ChunkPayload, ChunkStream};
 pub use crate::clouds::VolumetricClouds;
@@ -22,6 +23,9 @@ pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};
 pub use crate::error::{EngineError, EngineResult};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
+pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
+pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
+pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
 pub use crate::ground_paint::{Crop, GroundLayers};
 pub use crate::hud::Anchor;
@@ -31,6 +35,7 @@ pub use crate::lamps::{Lamp, LampId, LampShape};
 pub use crate::landscape::Landscape;
 pub use crate::limits::EngineLimits;
 pub use crate::lod::{LodId, LodLevel};
+pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
 pub use crate::mesh::{Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial};
 pub use crate::model::{scatter_places, Model, ModelScene};
 pub use crate::parallel::build_all;

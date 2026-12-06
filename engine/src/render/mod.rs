@@ -3,6 +3,8 @@ mod clipmap;
 mod crowd;
 mod decals;
 pub(crate) mod frustum;
+mod fx_lines_gpu;
+mod fx_volumes_gpu;
 mod geometry;
 mod gi;
 mod gpu_mesh;
@@ -1063,6 +1065,8 @@ pub struct Renderer {
     /// whole swapchain image every frame costs bandwidth nobody uses.
     capture_next_frame: bool,
     particles: ParticleGpu,
+    fx_volumes: fx_volumes_gpu::FxVolumeGpu,
+    fx_lines: fx_lines_gpu::FxLinesGpu,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,
     postprocess: Postprocess,

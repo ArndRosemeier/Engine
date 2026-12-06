@@ -465,6 +465,7 @@ impl World {
     pub(crate) fn tick_effects(&mut self, dt: f32) {
         self.particles.auto_advance(dt);
         self.ribbons.auto_advance(dt);
+        self.tick_fx(dt);
     }
 
     pub(crate) fn tick_auto_quality(&mut self, dt: f32) {

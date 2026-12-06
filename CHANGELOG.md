@@ -7,6 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.112 (2026-12-06)
+
+- Spell effects as data: ray-marched fire, smoke, mist and frost that scale with spell power; frost, char, dark veins, holy light and glow growing on bodies; glowing sigils and lightning; sounds. The spell_fx example plays fire bolt, frost bolt, heal, shadow curse, mez and lightning.
+
+## 0.111 (2026-12-06)
+
+- Cut-stone masonry: piers, ledges and arches built block by block in relief (masonry_box, masonry_arch)
+
 ## 0.110 (2026-12-06)
 
 - Foot IK no longer stands a foot on the character's own capsule: the ground probe under each foot passes through the entity's own physics body (a walked player's idle had one leg lifted)
