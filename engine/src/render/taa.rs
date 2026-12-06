@@ -7,8 +7,11 @@
 //! to many samples per pixel, and the dithered LOD cross-fade, whose pattern
 //! also shifts every frame, averages into a smooth fade.
 //!
-//! Reprojection follows the camera only (no per-object motion vectors), so
-//! fast-moving objects lean on the colour clamp.
+//! Pixels of things that move on their own (animated characters) carry
+//! motion vectors (see `super::motion`) and fetch their history where the
+//! surface really was; all others reproject by the camera. The motion is
+//! read at the nearest pixel of the 3x3 neighbourhood, so a moving edge
+//! takes its motion from the foreground.
 //!
 //! With a render scale below 1 the scene is drawn smaller than the window
 //! and this pass also upscales (like FSR 2 or Unreal's TSR): the history is
@@ -78,6 +81,26 @@ struct History {
     view: wgpu::TextureView,
 }
 
+/// The scene-sized motion target (see `super::motion`).
+fn motion_target(device: &wgpu::Device, depth: &wgpu::Texture) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("motion-target"),
+            size: wgpu::Extent3d {
+                width: depth.width(),
+                height: depth.height(),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: super::motion::MOTION_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 pub struct Taa {
     pipeline: wgpu::RenderPipeline,
     /// The upscaling resolve, used when the scene is smaller than the window.
@@ -95,6 +118,8 @@ pub struct Taa {
     prev_vp: Option<Mat4>,
     /// Depth-only view of the scene depth (stencil cannot be bound).
     depth_view: wgpu::TextureView,
+    /// Motion vectors, scene-sized (see `super::motion`).
+    motion_view: wgpu::TextureView,
     /// Window (output and history) size.
     width: u32,
     height: u32,
@@ -157,6 +182,7 @@ impl Taa {
                     },
                     count: None,
                 },
+                tex(5),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -221,6 +247,7 @@ impl Taa {
             valid: false,
             prev_vp: None,
             depth_view: depth_only(depth),
+            motion_view: motion_target(device, depth),
             width,
             height,
             upscaling,
@@ -236,6 +263,7 @@ impl Taa {
         height: u32,
     ) {
         self.depth_view = depth_only(depth);
+        self.motion_view = motion_target(device, depth);
         self.history = [
             history(device, width, height),
             history(device, width, height),
@@ -251,6 +279,16 @@ impl Taa {
     /// every frame (with TAA off too) to bring it up to the window's size.
     pub fn upscaling(&self) -> bool {
         self.upscaling
+    }
+
+    /// The motion target the motion pass draws into before [`Self::encode`].
+    pub fn motion_view(&self) -> &wgpu::TextureView {
+        &self.motion_view
+    }
+
+    /// Last frame's unjittered view-projection (this one's after a reset).
+    pub fn prev_view_projection(&self, vp: Mat4) -> Mat4 {
+        self.prev_vp.unwrap_or(vp)
     }
 
     /// Forget the history (camera cut, TAA switched off).
@@ -302,6 +340,10 @@ impl Taa {
                         wgpu::BindGroupEntry {
                             binding: 4,
                             resource: self.uniform.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&self.motion_view),
                         },
                     ],
                 })
@@ -413,6 +455,25 @@ struct Taa {
 @group(0) @binding(2) var depth_tex: DEPTH_TYPE;
 @group(0) @binding(3) var lin: sampler;
 @group(0) @binding(4) var<uniform> t: Taa;
+@group(0) @binding(5) var motion_tex: texture_2d<f32>;
+
+// Where this pixel's surface was last frame, in texture units: by its own
+// motion vector where something drew one at `q` (the neighbourhood's
+// nearest pixel), else by the camera from the depth there.
+// `ndc` is the pixel's unjittered position.
+fn history_uv(ndc: vec2<f32>, q: vec2<i32>, depth: f32) -> vec3<f32> {
+    let uv = ndc * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    let m = textureLoad(motion_tex, q, 0).xy;
+    if m.x < 500.0 {
+        return vec3<f32>(uv - m, 1.0);
+    }
+    let world = t.inv_vp * vec4<f32>(ndc, depth, 1.0);
+    let prev = t.prev_vp * world;
+    if abs(prev.w) < 1e-8 {
+        return vec3<f32>(0.0);
+    }
+    return vec3<f32>((prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5), 1.0);
+}
 
 struct VOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -483,7 +544,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
     // nearest depth in it, so edges reproject with the foreground.
     var m1 = vec3<f32>(0.0);
     var m2 = vec3<f32>(0.0);
-    var depth = 0.0;
+    var depth = -1.0;
+    var near_q = px;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), size - 1);
@@ -491,7 +553,11 @@ fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
             m1 += c;
             m2 += c * c;
             // Reversed Z: larger is nearer.
-            depth = max(depth, textureLoad(depth_tex, q, 0));
+            let d = textureLoad(depth_tex, q, 0);
+            if d > depth {
+                depth = d;
+                near_q = q;
+            }
         }
     }
     let mean = m1 / 9.0;
@@ -500,13 +566,9 @@ fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
     let hi = mean + sigma * 1.25;
 
     let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0) - t.jitter;
-    let world = t.inv_vp * vec4<f32>(ndc, depth, 1.0);
-    let prev = t.prev_vp * world;
-    if abs(prev.w) < 1e-8 {
-        return vec4(cur, 1.0);
-    }
-    let prev_uv = (prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-    if any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
+    let found = history_uv(ndc, near_q, depth);
+    let prev_uv = found.xy;
+    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
         return vec4(cur, 1.0);
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
@@ -533,7 +595,8 @@ fn fs_taau(i: VOut) -> @location(0) vec4<f32> {
     var sum = vec3<f32>(0.0);
     var wsum = 0.0;
     var wmax = 0.0;
-    var depth = 0.0;
+    var depth = -1.0;
+    var near_q = q0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let q = clamp(q0 + vec2<i32>(x, y), vec2<i32>(0), size - 1);
@@ -545,7 +608,11 @@ fn fs_taau(i: VOut) -> @location(0) vec4<f32> {
             wmax = max(wmax, w);
             m1 += c;
             m2 += c * c;
-            depth = max(depth, textureLoad(depth_tex, q, 0));
+            let dq = textureLoad(depth_tex, q, 0);
+            if dq > depth {
+                depth = dq;
+                near_q = q;
+            }
         }
     }
     let cur = sum / max(wsum, 1e-5);
@@ -558,13 +625,9 @@ fn fs_taau(i: VOut) -> @location(0) vec4<f32> {
     let hi = max(mean + sigma * 1.25, cur);
     // This pixel's own unjittered centre.
     let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
-    let world = t.inv_vp * vec4<f32>(ndc, depth, 1.0);
-    let prev = t.prev_vp * world;
-    if abs(prev.w) < 1e-8 {
-        return vec4(unsquash(cur), 1.0);
-    }
-    let prev_uv = (prev.xy / prev.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
-    if any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
+    let found = history_uv(ndc, near_q, depth);
+    let prev_uv = found.xy;
+    if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
         return vec4(unsquash(cur), 1.0);
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);

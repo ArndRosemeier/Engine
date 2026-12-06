@@ -135,6 +135,10 @@ impl Renderer {
             }
             let aspect = width as f32 / height as f32;
             let vp = Self::main_scene_camera(world).view_projection(aspect);
+            if taa_on {
+                let prev_vp = self.taa.prev_view_projection(vp);
+                self.encode_motion(&mut encoder, world, vp, prev_vp);
+            }
             let (view, _) = self.postprocess.scene_target();
             self.taa.encode(
                 &self.device,

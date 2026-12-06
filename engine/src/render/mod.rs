@@ -20,6 +20,7 @@ mod particle_sort;
 mod particles_gpu;
 mod pipeline;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
+mod motion;
 pub(crate) mod pipeline_cache;
 mod portal;
 mod postprocess;
@@ -864,6 +865,8 @@ pub struct Renderer {
     terrain: TerrainPipelines,
     water: WaterPipelines,
     skinned: SkinnedPipelines,
+    /// Motion vectors for TAA (see `motion`).
+    motion: motion::MotionGpu,
     crowd: crowd::CrowdGpu,
     sky: SkyPipelines,
     shadow: ShadowGpu,
