@@ -1335,6 +1335,121 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     return out;
 }
 
+// ---- Growth (Growth on MaterialMaps: moss, lichen, rain stains) ----
+
+// Lichen: round rosettes on a jittered grid of `cell` metres, one at most
+// per cell, each its own size and colour. Returns (cover, rim, colour pick);
+// cover 0 where none stands. Only the 2x2x2 cells round the point can reach
+// it: rosettes sit in the middle half of their cell and are smaller than it.
+fn lichen_spots(p: vec3<f32>, cell: f32, amount: f32) -> vec3<f32> {
+    let q = p / cell;
+    let base = floor(q - 0.5);
+    var best = vec3<f32>(0.0);
+    for (var i = 0; i < 8; i++) {
+        let c = base + vec3<f32>(f32(i & 1), f32((i >> 1) & 1), f32((i >> 2) & 1));
+        let h = hash33(c + vec3<f32>(41.0, 7.0, 13.0));
+        if h.x > amount {
+            continue;
+        }
+        let at = c + 0.25 + 0.5 * hash33(c);
+        let r = 0.22 + 0.3 * h.y;
+        // Lobed, ragged outlines: the distance wobbles with two noises.
+        let lobes = (value3(q * 4.0 + h * 17.0) - 0.5) * 0.5 + (value3(q * 11.0) - 0.5) * 0.25;
+        let d = length(q - at) / r * (1.0 + lobes);
+        if d < 1.0 {
+            // Crust thins and breaks up towards the middle of old rosettes.
+            let worn = smoothstep(0.55, 0.0, d) * smoothstep(0.45, 0.75, value3(q * 9.0 + 3.0)) * h.y;
+            let cover = (1.0 - smoothstep(0.8, 1.0, d)) * (1.0 - worn * 0.8);
+            let rim = smoothstep(0.55, 0.9, d) * cover;
+            if cover > best.x {
+                best = vec3<f32>(cover, rim, h.z);
+            }
+        }
+    }
+    return best;
+}
+
+// Age on a surface: moss on what faces up and in the joints (more on the
+// side away from the sun), lichen rosettes on the faces, dark streaks where
+// rain runs down standing faces. All measured in the world, so every piece
+// of a ruin ages alike however it lies.
+fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height: f32) -> MaterialOut {
+    var o = surf;
+    let g = mat.growth;
+    let foot = length(fwidth(world_p));
+    var rgb = o.color.rgb;
+
+    // Rain stains: long streaks down standing faces, darkest under the tops.
+    if g.z > 0.0 {
+        let standing = 1.0 - smoothstep(0.35, 0.75, abs(geo_n.y));
+        let streak = value3(vec3<f32>(world_p.x * 6.0, world_p.y * 0.15, world_p.z * 6.0));
+        let fine = value3(vec3<f32>(world_p.x * 19.0, world_p.y * 0.6, world_p.z * 19.0));
+        let broad = value3(world_p * 0.3 + vec3<f32>(5.0, 1.0, 3.0));
+        let dark = standing * smoothstep(0.5, 0.72, streak * 0.55 + fine * 0.2 + broad * 0.35) * g.z;
+        rgb *= 1.0 - 0.6 * dark;
+        o.roughness = max(o.roughness, mix(o.roughness, 0.9, dark));
+    }
+
+    // Lichen: crusts on faces that are not turned to the ground.
+    if g.y > 0.0 && geo_n.y > -0.4 {
+        let patchy = smoothstep(0.3, 0.7, value3(world_p * 0.7 + vec3<f32>(2.0, 9.0, 4.0)));
+        let amount = g.y * (0.45 + 0.55 * patchy);
+        // Far off the rosettes are smaller than a pixel: show their mean.
+        let far = smoothstep(0.012, 0.04, foot);
+        var cover = 0.0;
+        var tint = vec3<f32>(0.0);
+        if far < 1.0 {
+            let s = lichen_spots(world_p, 0.32, amount);
+            if s.x > 0.0 {
+                // Mottled crust: grainy, a little darker in its folds.
+                let mottle = fbm3_lod(world_p * 45.0, 0.5, foot * 45.0);
+                tint = lichen_colour(s.z) * (0.75 + 0.3 * mottle) * (1.0 + 0.2 * s.y);
+                cover = s.x * (0.65 + 0.3 * saturate(mottle));
+            }
+        }
+        // Far off: blotches of crust, not an even wash.
+        let mean = amount * 0.5 * smoothstep(0.25, 0.75, value3(world_p * 1.6 + vec3<f32>(1.0, 4.0, 2.0)));
+        let mean_tint = vec3<f32>(0.50, 0.44, 0.27);
+        rgb = mix(mix(rgb, tint, cover), mix(rgb, mean_tint, mean), far);
+        o.roughness = mix(o.roughness, 0.95, max(cover, mean) * (1.0 - far * 0.5));
+    }
+
+    // Moss: cushions on tops and ledges and in the joints.
+    if g.x > 0.0 {
+        let up = smoothstep(0.2, 0.85, geo_n.y);
+        let joint = 1.0 - smoothstep(0.04, 0.2, height);
+        let away = 1.0 - 0.6 * saturate(dot(normalize(geo_n.xz + vec2<f32>(1e-4, 0.0)), normalize(u.light_dir.xz + vec2<f32>(1e-4, 0.0)))) * (1.0 - abs(geo_n.y));
+        let patches = value3(world_p * 0.55 + vec3<f32>(7.0, 3.0, 1.0)) * 0.6 + value3(world_p * 2.3) * 0.4;
+        let reach = up * 0.85 + joint * select(0.0, 0.3, mat.has_normal > 0.5) * patches + patches * 0.55;
+        let moss = smoothstep(0.95 - 0.55 * g.x, 1.12 - 0.55 * g.x, reach * away);
+        if moss > 0.0 {
+            // Cushions: a fine lumpy texture, fading to its mean far off.
+            let fine = fbm3_lod(world_p * 28.0, 0.55, foot * 28.0);
+            let green = mix(vec3<f32>(0.022, 0.036, 0.008), vec3<f32>(0.085, 0.110, 0.025), saturate(fine * 1.4 - 0.5));
+            let gold = vec3<f32>(0.16, 0.15, 0.04);
+            let colour = mix(green, gold, smoothstep(0.6, 0.9, patches) * 0.5);
+            rgb = mix(rgb, colour, moss);
+            o.roughness = mix(o.roughness, 1.0, moss);
+            // Soft cushions round off the stone's own bumps.
+            let bump = (vec3<f32>(fbm3_lod(world_p * 19.0, 0.5, foot * 19.0), 0.0, fbm3_lod(world_p * 19.0 + 5.0, 0.5, foot * 19.0)) - vec3<f32>(1.0, 0.0, 1.0)) * 0.35;
+            o.normal = normalize(mix(o.normal, normalize(geo_n + bump), moss * 0.8));
+        }
+    }
+    o.color = vec4<f32>(rgb, o.color.a);
+    return o;
+}
+
+fn lichen_colour(pick: f32) -> vec3<f32> {
+    // Pale grey-green crusts most, ochre and orange ones fewer.
+    if pick < 0.55 {
+        return vec3<f32>(0.56, 0.58, 0.44);
+    }
+    if pick < 0.8 {
+        return vec3<f32>(0.66, 0.46, 0.10);
+    }
+    return vec3<f32>(0.66, 0.26, 0.03);
+}
+
 // ---- Weathering (World::set_weathering) ----
 
 // Worn outside edges and grime in inside corners. The screen's occlusion
@@ -1553,6 +1668,9 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         }
         if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) {
             surf = weather_surface(surf, in.world_p, height);
+        }
+        if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) {
+            surf = grow_surface(surf, in.world_p, geo_n, height);
         }
         // Rain: a film that darkens porous surfaces and makes them glossy,
         // and on faces that look up, puddles with rings where drops land.

@@ -144,6 +144,65 @@ pub struct MaterialMaps {
     /// (skin), `KHR_materials_anisotropy` (hair) and `KHR_materials_sheen`
     /// (cloth), or set with [`crate::AnimatedModel::set_look`].
     pub look: SurfaceLook,
+    /// Age on the surface: moss, lichen and rain stains (see [`Growth`]).
+    pub growth: Growth,
+}
+
+/// Age on stone, brick and old wood, as data on the material: moss in
+/// cushions on the tops and ledges and in the joints, round crusts of lichen
+/// on the faces, dark stains where rain runs down. It follows the world
+/// (moss on what faces up, stains on what stands), so one look ages every
+/// piece of a ruin, however it is turned. Off (all 0) by default;
+/// [`Mesh::set_growth`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Growth {
+    /// 0 none to 1 thick: how far moss spreads from the tops, ledges and
+    /// joints, more on the side away from the sun.
+    pub moss: f32,
+    /// 0 none to 1 crusted: how many lichen rosettes (pale grey-green, ochre
+    /// and orange, a few centimetres to a hand across) stand on the faces.
+    pub lichen: f32,
+    /// 0 none to 1 dark: streaks of grime where rain runs down standing faces.
+    pub stains: f32,
+}
+
+impl Growth {
+    /// Centuries-old stone in a damp, mild climate: ruins, old walls.
+    pub fn old_stone() -> Self {
+        Self {
+            moss: 0.6,
+            lichen: 0.6,
+            stains: 0.5,
+        }
+    }
+
+    /// Stone a few decades old: a little lichen, a hint of moss.
+    pub fn weathered() -> Self {
+        Self {
+            moss: 0.2,
+            lichen: 0.35,
+            stains: 0.25,
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.moss <= 0.0 && self.lichen <= 0.0 && self.stains <= 0.0
+    }
+
+    fn validate(&self) -> EngineResult<()> {
+        for (name, v) in [
+            ("moss", self.moss),
+            ("lichen", self.lichen),
+            ("stains", self.stains),
+        ] {
+            if !(0.0..=1.0).contains(&v) {
+                return Err(EngineError::InvalidValue(format!(
+                    "growth {name} must be between 0 and 1, got {v}"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// How light behaves in a character's surface beyond plain PBR. The default
@@ -236,6 +295,7 @@ impl Default for MaterialMaps {
             breakup: 1.0,
             relief: 0.0,
             look: SurfaceLook::default(),
+            growth: Growth::default(),
         }
     }
 }
@@ -248,6 +308,7 @@ impl MaterialMaps {
             && self.emissive.is_none()
             && self.emissive_factor == [0.0; 3]
             && self.triplanar == 0.0
+            && self.growth.is_none()
     }
 
     pub fn validate(&self) -> EngineResult<()> {
@@ -292,7 +353,7 @@ impl MaterialMaps {
                 "material map factors must be finite".into(),
             ));
         }
-        Ok(())
+        self.growth.validate()
     }
 }
 
@@ -981,6 +1042,18 @@ impl Mesh {
     /// Neutral maps are dropped, so plain meshes keep the cheap path.
     pub fn set_material_maps(&mut self, maps: MaterialMaps) -> EngineResult<()> {
         maps.validate()?;
+        self.maps = (!maps.is_neutral()).then_some(maps);
+        Ok(())
+    }
+
+    /// Age the surface: moss, lichen and rain stains ([`Growth`]), on top of
+    /// its texture maps if it has any.
+    pub fn set_growth(&mut self, growth: Growth) -> EngineResult<()> {
+        growth.validate()?;
+        let maps = MaterialMaps {
+            growth,
+            ..self.maps.clone().unwrap_or_default()
+        };
         self.maps = (!maps.is_neutral()).then_some(maps);
         Ok(())
     }

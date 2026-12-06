@@ -162,7 +162,7 @@ pub use lamps::{Lamp, LampId, LampShape};
 pub use landscape::Landscape;
 pub use limits::EngineLimits;
 pub use mesh::{
-    AlbedoMap, BuiltMesh, MaterialMaps, Mesh, PointId, PreparedMesh, Shape, SurfaceLook,
+    AlbedoMap, BuiltMesh, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape, SurfaceLook,
     SurfaceMaterial,
 };
 pub use model::{scatter_places, Model, ModelScene};

@@ -4808,3 +4808,25 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
     assert_eq!(map.sample(12.0, -10.0).unwrap()[2], 0.0);
     assert_eq!(map.sample(map.end().x + 0.1, -4.0), None);
 }
+
+#[test]
+fn growth_ages_a_mesh_and_refuses_nonsense() {
+    use crate::mesh::Growth;
+    let mut mesh = Mesh::new();
+    // Growth alone is enough to give a plain mesh material maps.
+    mesh.set_growth(Growth::old_stone()).unwrap();
+    assert_eq!(mesh.material_maps().unwrap().growth, Growth::old_stone());
+    // Taking it off again leaves the mesh plain.
+    mesh.set_growth(Growth::default()).unwrap();
+    assert!(mesh.material_maps().is_none());
+    let too_much = Growth {
+        moss: 1.5,
+        ..Growth::default()
+    };
+    assert!(mesh.set_growth(too_much).is_err());
+    let nan = Growth {
+        lichen: f32::NAN,
+        ..Growth::default()
+    };
+    assert!(mesh.set_growth(nan).is_err());
+}
