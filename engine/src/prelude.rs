@@ -9,6 +9,7 @@ pub use crate::audio::{
 };
 pub use crate::camera::Camera;
 pub use crate::chunk_stream::{ChunkBuilder, ChunkPayload, ChunkStream};
+pub use crate::clouds::VolumetricClouds;
 pub use crate::collision::{
     ActorBody, ActorMove, ColliderId, ColliderLayer, ColliderShape, CollisionWorld, StaticCollider,
 };

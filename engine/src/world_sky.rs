@@ -142,6 +142,35 @@ impl World {
         Ok(())
     }
 
+    /// Real clouds with depth in place of the physical sky's flat layer
+    /// (see [`crate::clouds`]): marched through a shell of the sky, lit by
+    /// the sun through the cloud above each point and by the sky. Their
+    /// cover, density, darkness and drift follow the physical sky's
+    /// weather. `None` (the default) keeps the flat clouds.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # let mut world = World::new();
+    /// world.set_physical_sky(Some(PhysicalSky::at_hour(16.0).with_weather(SkyWeather { cover: 0.5, ..SkyWeather::CLEAR })));
+    /// world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
+    /// # Ok::<(), EngineError>(())
+    /// ```
+    pub fn set_volumetric_clouds(
+        &mut self,
+        clouds: Option<crate::clouds::VolumetricClouds>,
+    ) -> EngineResult<()> {
+        if let Some(c) = &clouds {
+            c.validate()?;
+        }
+        self.volumetric_clouds = clouds;
+        Ok(())
+    }
+
+    /// The clouds set with [`World::set_volumetric_clouds`].
+    pub fn volumetric_clouds(&self) -> Option<crate::clouds::VolumetricClouds> {
+        self.volumetric_clouds
+    }
+
     /// The atmosphere set with [`World::set_atmosphere`].
     pub fn atmosphere(&self) -> Option<crate::atmosphere::Atmosphere> {
         self.atmosphere.as_ref().map(|s| s.atmosphere())

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.105 (2026-12-06)
+
+- Volumetric clouds (World::set_volumetric_clouds): real cumulus with depth, marched through a shell of the sky and lit by the sun through the cloud above and by the sky, in place of the flat cloud layer
+
 ## 0.104 (2026-12-06)
 
 - A physically based atmosphere (World::set_atmosphere): the sky's colours, the sun's colour, sky light on surfaces (warmer on the sun's side) and aerial perspective all come from real air, like Unreal's Sky Atmosphere
