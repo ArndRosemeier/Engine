@@ -73,6 +73,7 @@ pub mod lamps;
 pub mod landscape;
 pub mod limits;
 pub mod lod;
+pub mod masonry;
 pub mod mesh;
 pub mod model;
 pub mod parallel;
