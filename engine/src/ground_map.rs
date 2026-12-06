@@ -13,14 +13,15 @@ pub struct GroundMap {
     pub origin: Vec2,
     pub cell: f32,
     pub n: u32,
-    /// Height (m), green (0 bare .. 1 grass) and grain (0 none .. 1 a
-    /// ripe field) per sample, row by row; the fourth is unused.
+    /// Height (m), green (0 bare .. 1 grass), grain (0 none .. 1 a ripe
+    /// field) and wild (0 grazed .. 1 long grass and wildflowers) per
+    /// sample, row by row.
     pub data: Vec<[f32; 4]>,
 }
 
 impl GroundMap {
-    /// Sample `height`, `green` and `grain` around `center`, `half` metres
-    /// each way.
+    /// Sample `height`, `green`, `grain` and `wild` around `center`, `half`
+    /// metres each way.
     pub fn build(
         center: Vec2,
         half: f32,
@@ -28,6 +29,7 @@ impl GroundMap {
         height: &(dyn Fn(f32, f32) -> f32 + Sync),
         green: &(dyn Fn(f32, f32) -> f32 + Sync),
         grain: &(dyn Fn(f32, f32) -> f32 + Sync),
+        wild: &(dyn Fn(f32, f32) -> f32 + Sync),
     ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
@@ -53,7 +55,7 @@ impl GroundMap {
                     if h.is_finite() { h } else { 0.0 },
                     unit(green(x, z)),
                     unit(grain(x, z)),
-                    0.0,
+                    unit(wild(x, z)),
                 ]
             })
             .collect();

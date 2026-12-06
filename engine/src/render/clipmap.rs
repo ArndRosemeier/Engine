@@ -14,9 +14,20 @@ pub struct GrassFrame {
     pub time: f32,
     pub wind: f32,
     /// Grow on a ground map (streamed ground) instead of the clipmap's
-    /// formula: the map's origin (x, z), cell and size, and the dry
-    /// ground's colour (linear).
-    pub map: Option<([f32; 2], f32, u32, [f32; 3])>,
+    /// formula.
+    pub map: Option<GrassMap>,
+}
+
+/// The ground map grass grows on (streamed ground): its first sample
+/// (x, z), cell and samples per side, the dry ground's colour (linear) and
+/// how much the grass flowers (0..1).
+#[derive(Clone, Copy, Debug)]
+pub struct GrassMap {
+    pub origin: [f32; 2],
+    pub cell: f32,
+    pub n: u32,
+    pub dry: [f32; 3],
+    pub flowers: f32,
 }
 
 #[repr(C)]
@@ -922,19 +933,7 @@ impl ClipmapPipelines {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("clipmap-shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!(
-                    "{}{SHADER}{}{}{}{}{}{}",
-                    super::pipeline::LIGHTING_WGSL,
-                    super::shadow::SHADOW_UNIFORMS_WGSL,
-                    super::shadow::CLIPMAP_SHADOW_WGSL,
-                    super::shadow::SHADOW_EVAL_WGSL,
-                    super::lights::LAMP_EVAL_WGSL,
-                    super::grass::GRASS_WGSL,
-                    super::decals::decal_wgsl(1, 19, 16, true),
-                )
-                .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(clipmap_source().into()),
         });
 
         let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1320,7 +1319,7 @@ impl ClipmapRenderer {
             _ => (GrassUniform::default(), 0),
         };
         let grass_u = match grass.map {
-            Some((origin, cell, n, dry)) => grass_u.on_map(origin, cell, n, dry),
+            Some(m) => grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers),
             None => grass_u,
         };
         self.grass_blades = blades;
@@ -1578,4 +1577,27 @@ fn build_rings(
         });
     }
     out
+}
+
+/// The clipmap's whole shader: land, water and grass.
+fn clipmap_source() -> String {
+    format!(
+        "{}{SHADER}{}{}{}{}{}{}",
+        super::pipeline::LIGHTING_WGSL,
+        super::shadow::SHADOW_UNIFORMS_WGSL,
+        super::shadow::CLIPMAP_SHADOW_WGSL,
+        super::shadow::SHADOW_EVAL_WGSL,
+        super::lights::LAMP_EVAL_WGSL,
+        super::grass::GRASS_WGSL,
+        super::decals::decal_wgsl(1, 19, 16, true),
+    )
+}
+
+#[cfg(test)]
+mod shader_tests {
+    #[test]
+    #[ignore = "full"]
+    fn the_clipmap_and_grass_shader_validates() {
+        crate::render::assert_valid_wgsl(&super::clipmap_source());
+    }
 }
