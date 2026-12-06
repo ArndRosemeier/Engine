@@ -1,0 +1,30 @@
+{
+  "name": "lightning",
+  "layers": [
+    { "phase": "impact", "at": "between", "kind": "sound", "file": "sounds/lightning.mp3" },
+    { "phase": "cast", "at": "caster_hand", "fade_out": 0.1,
+      "kind": "volume", "look": "glow", "color": "#cfe0ff", "radius": [0.04, 0.14], "heat": [1, 5], "detail": 7 },
+    { "phase": "cast", "at": "caster_hand", "kind": "particles", "rate": 60,
+      "silhouette": "spark", "additive": true, "color": "#f0f6ff", "end_color": "#7aa8ff",
+      "size": 0.008, "lifetime": 0.25, "spread": [0.08, 0.08, 0.08], "jitter": [1.5, 1.5, 1.5],
+      "stretch": 0.02, "glow": 6 },
+
+    { "phase": "impact", "at": "between", "duration": 0.45, "fade_out": 0.12,
+      "kind": "sigil", "shape": "lightning", "radius": [0.12, 0.12], "strikes": 22,
+      "width": 0.018, "color": "#d8e6ff", "glow": [9, 6] },
+    { "phase": "impact", "at": "between", "duration": 0.45, "fade_out": 0.12,
+      "kind": "sigil", "shape": "lightning", "radius": [0.2, 0.2], "strikes": 15,
+      "width": 0.008, "color": "#8fb0ff", "glow": [4, 3] },
+    { "phase": "impact", "at": "target", "duration": 0.45, "fade_out": 0.2,
+      "kind": "volume", "look": "glow", "color": "#cfe0ff", "radius": [0.25, 0.35], "heat": [6, 2], "detail": 7 },
+    { "phase": "impact", "at": "target", "kind": "particles", "burst": 80,
+      "silhouette": "spark", "additive": true, "color": "#ffffff", "end_color": "#7aa8ff",
+      "size": 0.012, "lifetime": 0.5, "spread": [0.15, 0.15, 0.15], "jitter": [5, 4, 5],
+      "acceleration": [0, -6, 0], "drag": 0.5, "stretch": 0.03, "glow": 8 },
+    { "phase": "impact", "at": "between", "duration": 0.45, "fade_out": 0.15, "kind": "light",
+      "color": "#c0d4ff", "intensity": [18, 10], "range": 10, "flicker": 0.6 },
+    { "phase": "impact", "at": "target", "duration": 1.2, "fade_out": 0.8,
+      "kind": "body", "look": "glow", "color": "#a8c4ff", "amount": [1, 0.3] },
+    { "phase": "impact", "at": "target_feet", "kind": "decal", "decal": "scorch", "size": 1.2, "lasts": 6 }
+  ]
+}

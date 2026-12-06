@@ -100,6 +100,10 @@ pub struct Taa {
     height: u32,
     /// Whether the scene is drawn smaller than the window.
     upscaling: bool,
+    /// Scene-sized mask of pixels whose content moves on its own (spell
+    /// volumes, heat haze): there the history counts for little, so fast
+    /// effects do not smear. Effects write it, the resolve reads and clears it.
+    reactive: History,
 }
 
 impl Taa {
@@ -157,6 +161,7 @@ impl Taa {
                     },
                     count: None,
                 },
+                tex(5),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -224,7 +229,13 @@ impl Taa {
             width,
             height,
             upscaling,
+            reactive: reactive_mask(device, depth),
         }
+    }
+
+    /// The mask effects mark their moving pixels in (R8, scene-sized).
+    pub fn reactive_view(&self) -> &wgpu::TextureView {
+        &self.reactive.view
     }
 
     /// New window size: fresh history (bind groups follow in `encode`).
@@ -236,6 +247,7 @@ impl Taa {
         height: u32,
     ) {
         self.depth_view = depth_only(depth);
+        self.reactive = reactive_mask(device, depth);
         self.history = [
             history(device, width, height),
             history(device, width, height),
@@ -303,6 +315,10 @@ impl Taa {
                             binding: 4,
                             resource: self.uniform.as_entire_binding(),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&self.reactive.view),
+                        },
                     ],
                 })
             };
@@ -344,6 +360,21 @@ impl Taa {
             pass.set_bind_group(0, &binds[read], &[]);
             pass.draw(0..3, 0..1);
         }
+        // The mask is read: clear it for the next frame's effects.
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("taa-reactive-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.reactive.view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
         encoder.copy_texture_to_texture(
             self.history[write].texture.as_image_copy(),
             output.as_image_copy(),
@@ -369,6 +400,28 @@ fn depth_only(depth: &wgpu::Texture) -> wgpu::TextureView {
 
 fn mat_finite(m: Mat4) -> bool {
     m.to_cols_array().iter().all(|v| v.is_finite())
+}
+
+/// Format of the reactive mask.
+pub const REACTIVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+fn reactive_mask(device: &wgpu::Device, depth: &wgpu::Texture) -> History {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("taa-reactive"),
+        size: wgpu::Extent3d {
+            width: depth.width().max(1),
+            height: depth.height().max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: REACTIVE_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    History { texture, view }
 }
 
 fn history(device: &wgpu::Device, width: u32, height: u32) -> History {
@@ -413,6 +466,8 @@ struct Taa {
 @group(0) @binding(2) var depth_tex: DEPTH_TYPE;
 @group(0) @binding(3) var lin: sampler;
 @group(0) @binding(4) var<uniform> t: Taa;
+// Pixels of moving effects (spell volumes): little history there.
+@group(0) @binding(5) var reactive_tex: texture_2d<f32>;
 
 struct VOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 
@@ -510,7 +565,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
         return vec4(cur, 1.0);
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
-    let out = mix(hist, squash(cur), t.blend);
+    let react = textureLoad(reactive_tex, px, 0).r;
+    let out = mix(hist, squash(cur), mix(t.blend, 0.85, react));
     return vec4(unsquash(out), 1.0);
 }
 
@@ -568,7 +624,8 @@ fn fs_taau(i: VOut) -> @location(0) vec4<f32> {
         return vec4(unsquash(cur), 1.0);
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
-    let alpha = clamp(t.blend * mix(0.3, 1.5, wmax), 0.02, 0.5);
+    let react = textureLoad(reactive_tex, clamp(q0, vec2<i32>(0), size - 1), 0).r;
+    let alpha = mix(clamp(t.blend * mix(0.3, 1.5, wmax), 0.02, 0.5), 0.85, react);
     return vec4(unsquash(mix(hist, cur, alpha)), 1.0);
 }
 "#;
