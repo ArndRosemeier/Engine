@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.103 (2026-12-06)
+
+- A physically based atmosphere (World::set_atmosphere): the sky's colours, the sun's colour, sky light on surfaces (warmer on the sun's side) and aerial perspective all come from real air, like Unreal's Sky Atmosphere
+
 ## 0.102 (2026-12-06)
 
 - Painted streamed ground: up to eight photo texture sets laid on WorldStream ground where the generator's new paint(x, z) says, height-blended so a road's flags give out unevenly into the turf, steep banks textured from the side (VoxelTerrain::with_ground_layers, GroundLayers, world.ground_paint())
