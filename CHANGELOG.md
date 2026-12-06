@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.105 (2026-12-06)
 
-- Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), lichen in small, paler crusts with moss in drifts on tops, and wildflower heads cut round into petals per species (poppy, cornflower, yarrow florets, buttercup, knapweed) instead of flat diamonds, a little fewer of them
+- Volumetric clouds (World::set_volumetric_clouds): real cumulus with depth, marched through a shell of the sky and lit by the sun through the cloud above and by the sky, in place of the flat cloud layer
 
 ## 0.104 (2026-12-06)
 

@@ -45,6 +45,7 @@ pub mod building;
 pub mod camera;
 pub mod census;
 pub mod chunk_stream;
+pub mod clouds;
 pub mod collision;
 pub mod color;
 pub mod contact;
