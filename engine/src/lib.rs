@@ -103,6 +103,7 @@ pub mod texture;
 pub mod stream;
 pub mod tree;
 pub mod ui;
+pub mod ui_skin;
 pub mod vegetation;
 pub mod version;
 pub mod vfx;

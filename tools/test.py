@@ -8,6 +8,8 @@ Essential tests catch bugs that break games built on the engine. Each one
 has a budget of 10 ms. This script
 measures every essential test on its own and fails when one takes longer,
 unless the line right above its `#[test]` reads `// Over budget: <reason>`.
+All essential tests together have the CI test budget of 2 minutes (the time
+the tests run; building them does not count): the run fails past it.
 
 Every other test is marked `#[ignore = "full"]` and runs only with --full,
 which has no time budget, together with the doc examples (README, AGENTS.md
@@ -26,10 +28,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET_MS = 10.0
+# The CI test budget (every repo of the project): what runs on every push
+# finishes within 2 minutes. Never raise it to fit a test: make the test
+# faster or make it a full test.
+TOTAL_BUDGET_S = 120.0
 LINE = re.compile(r"^test (\S+) \.\.\. (\w+)(?: <([0-9.]+)s>)?")
 
 
@@ -94,7 +101,9 @@ def main() -> int:
     # Lets the stable test runner time each test (--report-time).
     env["RUSTC_BOOTSTRAP"] = "1"
     results = []  # (name, outcome, ms, exe)
-    for exe in test_binaries():
+    binaries = test_binaries()
+    started = time.monotonic()
+    for exe in binaries:
         cmd = [exe, "-Z", "unstable-options", "--report-time"]
         if args.full:
             cmd.append("--include-ignored")
@@ -116,6 +125,7 @@ def main() -> int:
         results = [
             (n, o, time_alone(exe, n, env) if o == "ok" and ms > BUDGET_MS else ms, exe) for n, o, ms, exe in results
         ]
+    wall = time.monotonic() - started
     if args.full and not args.filter:
         doc = subprocess.run(["cargo", "test", "-p", "engine", "--doc"], cwd=ROOT)
         if doc.returncode != 0:
@@ -136,6 +146,15 @@ def main() -> int:
     total = sum(r[2] for r in ran)
     print(f"test: {len(ran)}{kind} tests in {total:.0f} ms, {len(failed)} failed", end="")
     print(f", {skipped} full tests not run (python tools/test.py --full)" if skipped else "")
+    over_total = not args.full and wall > TOTAL_BUDGET_S
+    if over_total:
+        print(
+            f"test: the essential tests ran {wall:.0f} s, over the CI budget of {TOTAL_BUDGET_S:.0f} s. "
+            'Make the slowest ones faster or mark them #[ignore = "full"].',
+            file=sys.stderr,
+        )
+    elif not args.full:
+        print(f"test: ran in {wall:.1f} s of the {TOTAL_BUDGET_S:.0f} s CI budget")
     bad = [o for o in over if o[2] is None]
     for name, ms, reason in over:
         if reason:
@@ -148,7 +167,7 @@ def main() -> int:
             )
     for name, _, _, _ in failed:
         print(f"test: FAILED {name}", file=sys.stderr)
-    return 1 if failed or bad or not ran else 0
+    return 1 if failed or bad or over_total or not ran else 0
 
 
 if __name__ == "__main__":

@@ -51,6 +51,7 @@ members = [
     "examples/materials_up_close",
     "examples/eye_adaptation",
     "examples/light_shafts",
+    "examples/ui_skin",
 ]
 default-members = ["engine"]
 
@@ -70,7 +71,7 @@ egui-wgpu = "0.32.3"
 egui-winit = "0.32.3"
 glam = { version = "0.33", features = ["bytemuck"] }
 gltf = { version = "1.4", default-features = true, features = ["utils", "extras", "extensions", "KHR_materials_emissive_strength", "KHR_texture_transform"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 noise = "0.9"
 pollster = "0.4"
 rayon = "1.10"

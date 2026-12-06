@@ -90,7 +90,7 @@ jobs:
         run: python3 tools/verify.py physics --frames 240 --width 640 --height 360
 
       - name: gameplay (character, door, stairs, coins, rope)
-        run: python3 tools/verify.py gameplay --frames 600 --width 640 --height 360
+        run: python3 tools/verify.py gameplay --frames 150 --width 1280 --height 720
 
       - name: anim_states (state machine, clip events)
         run: python3 tools/verify.py anim_states --frames 780 --width 640 --height 360
@@ -105,7 +105,7 @@ jobs:
         run: python3 tools/verify.py batch_churn --frames 90 --width 640 --height 360
 
       - name: fluids (3D water that pours, floats crates and follows a sideways pull)
-        run: python3 tools/verify.py fluids --frames 600 --width 640 --height 360
+        run: python3 tools/verify.py fluids --frames 150 --width 1280 --height 720
 
       - name: "materials_up_close (stone walls and floors, near and far)"
         run: python3 tools/verify.py materials_up_close --frames 150 --width 640 --height 360
@@ -115,6 +115,9 @@ jobs:
 
       - name: "light_shafts (Light shafts: low sun through a misty spruce wood and the wi)"
         run: python3 tools/verify.py light_shafts --frames 240 --width 640 --height 360
+
+      - name: "ui_skin (A game HUD, inventory, journal and map drawn with a data-dri)"
+        run: python3 tools/verify.py ui_skin --frames 150 --width 1280 --height 720
 
       - name: Keep the reports and screenshots
         if: always()

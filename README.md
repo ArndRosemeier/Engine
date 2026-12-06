@@ -717,6 +717,34 @@ returns the index of the button clicked. Items on the same anchor stack
 instead of overlapping. For anything else, `frame.ui.ctx()` is the full egui
 context: panels, buttons, images, `frame.ui.modal(...)`.
 
+**Skinned game UI (`UiSkin`):** a HUD and game pages with a look of their
+own, drawn from data. `let skin = UiSkin::load("ui/skin.json")?` once (or
+`UiSkin::moon_glass()`), then every frame
+`let ui = frame.ui.skin(&skin, frame.time).design_height(900.0)` and
+widgets placed in design units (`ui.at(Anchor::TopRight, vec2(250.0, 52.0))`
+measures from a corner): `ui.portrait(id, at, &Portrait { .. })` (a ring
+with crescent health and power gauges, frost creeping over at low health, a
+threat ring), `ui.hotbar(id, &Hotbar { .. })` (sockets on an arc; cooldowns
+frost over like a moon's phase and a glint runs round when they clear; it
+returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
+`ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
+`ui.round_button(..)`, `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
+`ui.toast(..)`; for pages `ui.dim`, `ui.glass_panel`, `ui.orrery` with
+`ui.hex_slot` and `ui.item_cell` (drag and drop: `dropped_from` names the
+slot an item came from), `ui.book` with `ui.ink_text`, `ink_label`,
+`ink_image`, `ink_stroke` and `ink_rule`, which write themselves in when the
+book opens. The skin file is JSON merged onto the built-in moon-glass skin
+(`engine/src/ui_skin/moon_glass.json` lists every key): a `palette` of named
+colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
+`radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
+file, each optionally pulsing), `text` styles, `motion` (seconds per turn of
+the rings, orbit of the moons, sway, breath, mote rate...) and `shape`
+numbers. Colours are `#rrggbb`, `#rrggbbaa` or a palette name, with `@0.5`
+for alpha. Everything idles gently on the game clock (verify runs give the
+same pictures); `skin.set_reduced_motion(true)` stills the loops and makes
+event animations instant for players who want that. `examples/ui_skin`
+shows all of it, with a second skin file (`K` switches).
+
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and
@@ -1001,6 +1029,7 @@ cargo run --release -p <name>
 | `materials_up_close` | Stone walls and floors from up close and far away: detail near the camera, no visible tiling |
 | `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
+| `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1088,7 +1117,9 @@ Only essential tests run on every build: the ones that catch bugs that break
 games. Each has a budget of 10 ms, which `tools/test.py` measures (a test
 over it needs `// Over budget: <reason>` above its `#[test]`). The others are
 marked `#[ignore = "full"]` and run only on demand, with no budget, as do the
-doc examples and the verify runs of the examples.
+doc examples and the verify runs of the examples. All essential tests together
+have a CI budget of 2 minutes of running time (building them does not count):
+`tools/test.py` fails past it, so CI time cannot creep up unnoticed.
 
 Warnings are errors in this workspace. The `ci` check runs formatting,
 clippy (`-D warnings`, every example included) and the essential tests on Windows and
