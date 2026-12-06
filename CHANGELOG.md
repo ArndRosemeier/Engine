@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.107 (2026-12-06)
+
+- CI per push in about 2 minutes: Windows checks clippy only (its tests, the full tests and the verify runs are the slow suite, by hand), no debug info in CI builds, the cache keeps third_party wgpu and only main saves it.
+
 ## 0.106 (2026-12-06)
 
 - Dry-stone walls built stone by stone (drystone_wall: courses, through-stones, coping, three details), mesh-less collider boxes (World::add_collider_box), lichen in small, paler crusts with moss in drifts on tops, and wildflower heads cut round into petals per species (poppy, cornflower, yarrow florets, buttercup, knapweed) instead of flat diamonds, a little fewer of them
