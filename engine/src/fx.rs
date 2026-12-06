@@ -517,7 +517,7 @@ impl Fx {
             if !(l.delay >= 0.0 && l.fade_in >= 0.0 && l.fade_out >= 0.0) {
                 return bad(format!("layer {i}: delay and fades must be 0 or more"));
             }
-            if l.duration.is_some_and(|d| !(d > 0.0)) {
+            if l.duration.is_some_and(|d| d.is_nan() || d <= 0.0) {
                 return bad(format!("layer {i}: duration must be above 0"));
             }
             match &l.what {
@@ -542,7 +542,7 @@ impl Fx {
                 }
                 FxWhat::Body(b) => {
                     if !b.amount.iter().all(|a| (0.0..=1.0).contains(a))
-                        || b.glow.is_some_and(|g| !(g >= 0.0))
+                        || b.glow.is_some_and(|g| g.is_nan() || g < 0.0)
                     {
                         return bad(format!(
                             "layer {i}: body amount must be 0 to 1 and glow 0 or more"
@@ -1374,6 +1374,65 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
     e
 }
 
+/// The lines of a sigil layer this frame.
+fn sigil_lines(g: &FxSigilLayer, s: &LayerState) -> Vec<crate::fx_lines::FxLine> {
+    use crate::fx_lines::{shapes, FxLine};
+    let r = (g.radius[0] + (g.radius[1] - g.radius[0]) * s.k) * s.grow;
+    let glow = (g.glow[0] + (g.glow[1] - g.glow[0]) * s.k) * s.bright;
+    let color = g.color.0;
+    let width = g.width * s.grow.sqrt();
+    let turn = s.age * g.spin * std::f32::consts::TAU + (s.seed % 360) as f32 * 0.0175;
+    let normal = match g.plane {
+        FxSigilPlane::Level => Vec3::Y,
+        FxSigilPlane::Facing => s.frame.z,
+    };
+    let style = |l: FxLine| l.width(width).glow(glow).opacity(s.fade.clamp(0.0, 1.0));
+    match g.shape {
+        FxSigilShape::Polygon => vec![style(FxLine::closed(
+            shapes::polygon(s.at, normal, r, g.sides, turn),
+            color,
+        ))],
+        FxSigilShape::Ring => vec![style(FxLine::closed(
+            shapes::polygon(s.at, normal, r, 48, turn),
+            color,
+        ))],
+        FxSigilShape::Star => vec![style(FxLine::closed(
+            shapes::star(s.at, normal, r, g.sides, g.step, turn),
+            color,
+        ))],
+        FxSigilShape::Lattice => {
+            let rot = glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_x(turn * 0.37);
+            shapes::lattice(s.at, r, rot)
+                .into_iter()
+                .map(|[a, b]| style(FxLine::open(vec![a, b], color)))
+                .collect()
+        }
+        FxSigilShape::Lightning => {
+            let strike = (s.age * g.strikes) as u32;
+            let seed = s.seed.wrapping_add(strike.wrapping_mul(7919));
+            let main = shapes::lightning(s.from, s.to, 10, g.radius[0].max(0.02), seed);
+            // The air around the stroke glows: a wide faint copy under it.
+            let mut out = vec![
+                style(FxLine::open(main.clone(), color))
+                    .width(width * 7.0)
+                    .glow(glow * 0.08),
+                style(FxLine::open(main.clone(), color)),
+            ];
+            for f in 0..2u32 {
+                let at = main[(8 + f as usize * 9).min(main.len() - 1)];
+                let len = s.from.distance(s.to) * 0.25;
+                let dir = (s.to - s.from).normalize_or(Vec3::Z);
+                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X)
+                    * if (seed >> f) & 1 == 0 { 1.0 } else { -1.0 };
+                let end = at + (dir + side * 0.8 + Vec3::Y * 0.2).normalize() * len;
+                let fork = shapes::lightning(at, end, 6, 0.35, seed ^ ((f + 1) * 977));
+                out.push(style(FxLine::open(fork, color)).width(width * 0.6));
+            }
+            out
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1457,64 +1516,5 @@ mod tests {
         }
         assert!(!world.fx_player().is_playing(h));
         assert_eq!(world.fx_volumes().len(), 0);
-    }
-}
-
-/// The lines of a sigil layer this frame.
-fn sigil_lines(g: &FxSigilLayer, s: &LayerState) -> Vec<crate::fx_lines::FxLine> {
-    use crate::fx_lines::{shapes, FxLine};
-    let r = (g.radius[0] + (g.radius[1] - g.radius[0]) * s.k) * s.grow;
-    let glow = (g.glow[0] + (g.glow[1] - g.glow[0]) * s.k) * s.bright;
-    let color = g.color.0;
-    let width = g.width * s.grow.sqrt();
-    let turn = s.age * g.spin * std::f32::consts::TAU + (s.seed % 360) as f32 * 0.0175;
-    let normal = match g.plane {
-        FxSigilPlane::Level => Vec3::Y,
-        FxSigilPlane::Facing => s.frame.z,
-    };
-    let style = |l: FxLine| l.width(width).glow(glow).opacity(s.fade.clamp(0.0, 1.0));
-    match g.shape {
-        FxSigilShape::Polygon => vec![style(FxLine::closed(
-            shapes::polygon(s.at, normal, r, g.sides, turn),
-            color,
-        ))],
-        FxSigilShape::Ring => vec![style(FxLine::closed(
-            shapes::polygon(s.at, normal, r, 48, turn),
-            color,
-        ))],
-        FxSigilShape::Star => vec![style(FxLine::closed(
-            shapes::star(s.at, normal, r, g.sides, g.step, turn),
-            color,
-        ))],
-        FxSigilShape::Lattice => {
-            let rot = glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_x(turn * 0.37);
-            shapes::lattice(s.at, r, rot)
-                .into_iter()
-                .map(|[a, b]| style(FxLine::open(vec![a, b], color)))
-                .collect()
-        }
-        FxSigilShape::Lightning => {
-            let strike = (s.age * g.strikes) as u32;
-            let seed = s.seed.wrapping_add(strike.wrapping_mul(7919));
-            let main = shapes::lightning(s.from, s.to, 10, g.radius[0].max(0.02), seed);
-            // The air around the stroke glows: a wide faint copy under it.
-            let mut out = vec![
-                style(FxLine::open(main.clone(), color))
-                    .width(width * 7.0)
-                    .glow(glow * 0.08),
-                style(FxLine::open(main.clone(), color)),
-            ];
-            for f in 0..2u32 {
-                let at = main[(8 + f as usize * 9).min(main.len() - 1)];
-                let len = s.from.distance(s.to) * 0.25;
-                let dir = (s.to - s.from).normalize_or(Vec3::Z);
-                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X)
-                    * if (seed >> f) & 1 == 0 { 1.0 } else { -1.0 };
-                let end = at + (dir + side * 0.8 + Vec3::Y * 0.2).normalize() * len;
-                let fork = shapes::lightning(at, end, 6, 0.35, seed ^ (f + 1) * 977);
-                out.push(style(FxLine::open(fork, color)).width(width * 0.6));
-            }
-            out
-        }
     }
 }
