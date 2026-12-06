@@ -332,7 +332,12 @@ fn main() -> EngineResult<()> {
             };
             let stream =
                 WorldStream::new(generator, StreamSettings::default()).with_terrain(move |t| {
-                    let t = t.with_beach(2.5);
+                    // Grass blades near the camera, thinning where the ground is dry.
+                    let t = t.with_beach(2.5).with_grass(Some(Grass {
+                        height: 0.4,
+                        density: 1.5,
+                        distance: 50.0,
+                    }));
                     if colourful {
                         t.with_flowers(1.0).with_painted_rock(1.0)
                     } else {
@@ -395,6 +400,19 @@ fn main() -> EngineResult<()> {
             "the ground has the generator's cover",
             frame.first || cover.is_some_and(|c| (0.0..=1.0).contains(&c.green)),
         );
+        // Grass blades stand on the stream's ground map around the camera.
+        let map = world.ground_map().cloned();
+        world.check(
+            "the grass map covers the camera",
+            frame.time < 3.0
+                || map
+                    .as_ref()
+                    .is_some_and(|m| m.sample(camera.position.x, camera.position.z).is_some()),
+        );
+        if let Some(m) = map {
+            let green = m.data.iter().map(|d| d[1]).sum::<f32>() / m.data.len() as f32;
+            world.report("grass_map_green", green);
+        }
 
         if let Some(stream) = world.stream() {
             let s = stream.stats();

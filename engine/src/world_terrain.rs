@@ -42,6 +42,19 @@ impl World {
         self.stream.as_deref_mut()
     }
 
+    /// The ground map the grass of a streamed world grows on (see
+    /// [`crate::ground_map`]), if there is one.
+    pub fn ground_map(&self) -> Option<&std::sync::Arc<crate::ground_map::GroundMap>> {
+        self.ground_map.as_ref()
+    }
+
+    pub(crate) fn set_ground_map(
+        &mut self,
+        map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
+    ) {
+        self.ground_map = map;
+    }
+
     /// Load around the camera until the ground is there (or `timeout_s`).
     /// Call it once on the first frame so nothing starts in the void.
     pub fn prepare_stream(&mut self, timeout_s: f32) -> bool {

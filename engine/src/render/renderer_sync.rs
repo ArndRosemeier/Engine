@@ -50,8 +50,38 @@ impl Renderer {
 
         self.sync_custom_materials(world);
 
-        if let Some(proc) = world.proc_terrain() {
+        // Grass on streamed ground grows through the clipmap's grass, on a
+        // clipmap that draws no land of its own.
+        let streamed_grass = if world.proc_terrain().is_none() {
+            world
+                .voxel_terrain()
+                .and_then(|t| t.grass().map(|g| (g, t.dry_ground())))
+                .zip(world.ground_map().cloned())
+        } else {
+            None
+        };
+        let grass_only_proc = streamed_grass.as_ref().map(|((g, _), _)| {
+            crate::proc_terrain::ProcTerrain::gpu_clipmap(
+                crate::terrain::TerrainRules::default(),
+                crate::proc_terrain::ClipmapConfig {
+                    rings: 1,
+                    resolution: 8,
+                    cell_size: 1.0,
+                },
+            )
+            .with_layers(None)
+            .with_grass(Some(*g))
+        });
+        if let Some(proc) = world.proc_terrain().or(grass_only_proc.as_ref()) {
             let format = HDR_FORMAT;
+            let grass_only = streamed_grass.is_some();
+            if self
+                .clipmap
+                .as_ref()
+                .is_some_and(|c| c.is_grass_only() != grass_only)
+            {
+                self.clipmap = None;
+            }
             match self.clipmap.as_mut() {
                 Some(clip) => clip.ensure_config(&self.device, &self.queue, &proc.config),
                 None => {
@@ -63,16 +93,26 @@ impl Renderer {
                             &self.shadow.resource_layout,
                         )),
                     };
-                    self.clipmap = Some(ClipmapRenderer::new(
-                        &self.device,
-                        &self.queue,
-                        pipes,
-                        proc.config.clone(),
-                    ));
+                    let clip =
+                        ClipmapRenderer::new(&self.device, &self.queue, pipes, proc.config.clone());
+                    self.clipmap = Some(if grass_only { clip.grass_only() } else { clip });
                 }
             }
             if let Some(clip) = self.clipmap.as_mut() {
                 clip.ensure_layers(&self.device, &self.queue, proc.layers);
+                let map = match &streamed_grass {
+                    Some(((_, dry), map)) => {
+                        clip.ensure_ground_map(&self.device, &self.queue, map);
+                        let d = dry.to_vec4();
+                        Some((
+                            [map.origin.x, map.origin.y],
+                            map.cell,
+                            map.n,
+                            [d.x, d.y, d.z],
+                        ))
+                    }
+                    None => None,
+                };
                 let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
                 let vp = taa::jittered(world.camera().view_projection(aspect), self.taa_jitter);
                 let light_dir = world.light().direction.normalize_or_zero();
@@ -100,6 +140,7 @@ impl Renderer {
                         scale: world.grass_scale(),
                         time: world.time(),
                         wind: world.wind(),
+                        map,
                     },
                 );
             }

@@ -450,7 +450,16 @@ enum JobOut {
         centre: IVec2,
         water: Box<crate::water::Water>,
     },
+    Ground {
+        map: crate::ground_map::GroundMap,
+    },
 }
+
+/// Samples of the grass ground map, metres apart.
+const GROUND_MAP_CELL: f32 = 0.5;
+/// How far past the grass the ground map reaches, and (three quarters of
+/// it) how far the focus moves before it is rebuilt.
+const GROUND_MAP_SLACK: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum JobKey {
@@ -458,6 +467,7 @@ enum JobKey {
     Far(FarTileKey),
     Tile(IVec2),
     Water,
+    Ground,
 }
 
 /// The generator as a [`VolumeSource`]: density in voxels, columns sampled
@@ -665,6 +675,9 @@ pub struct WorldStream {
     // Water window.
     water_centre: Option<IVec2>,
     water_pending: Option<(IVec2, Box<crate::water::Water>)>,
+    // The ground map for grass (see crate::ground_map).
+    ground_centre: Option<(Vec2, f32)>,
+    ground_pending: Option<crate::ground_map::GroundMap>,
     errors: Vec<EngineError>,
     stats: StreamStats,
 }
@@ -723,6 +736,8 @@ impl WorldStream {
             ready_tiles: Vec::new(),
             water_centre: None,
             water_pending: None,
+            ground_centre: None,
+            ground_pending: None,
             errors: Vec::new(),
             stats: StreamStats::default(),
         }
@@ -831,6 +846,8 @@ impl WorldStream {
             self.unload_tile(world, c);
         }
         world.set_voxel_terrain(None);
+        world.set_ground_map(None);
+        self.ground_centre = None;
         if self.water_centre.is_some() {
             world.set_water(None);
         }
@@ -866,6 +883,7 @@ impl WorldStream {
         self.unload(world, focus);
         let t5 = Instant::now();
         self.update_water(world, focus);
+        self.update_ground(world, focus);
         self.store_stray_edits(world);
         let t6 = Instant::now();
         if std::env::var_os("ENGINE_STREAM_TRACE").is_some() && (t6 - started).as_secs_f32() > 0.003
@@ -943,6 +961,10 @@ impl WorldStream {
                 JobOut::Water { centre, water } => {
                     self.inflight.remove(&JobKey::Water);
                     self.water_pending = Some((centre, water));
+                }
+                JobOut::Ground { map } => {
+                    self.inflight.remove(&JobKey::Ground);
+                    self.ground_pending = Some(map);
                 }
             }
         }
@@ -1145,6 +1167,7 @@ impl WorldStream {
                     tile: build_tile(&*gen, coord, settings.tile_size),
                 },
                 JobKey::Water => unreachable!("water jobs are spawned by update_water"),
+                JobKey::Ground => unreachable!("ground maps are spawned by update_ground"),
             };
             let _ = tx.send(out);
         });
@@ -1436,6 +1459,63 @@ impl WorldStream {
     }
 
     // -------------------------------------------------------------- water
+
+    /// Keep the ground map for grass around the focus: rebuilt on a worker
+    /// when the focus has moved a little, so the blades never run out.
+    fn update_ground(&mut self, world: &mut World, focus: Vec3) {
+        let Some(grass) = world.voxel_terrain().and_then(|t| t.grass()) else {
+            if world.ground_map().is_some() {
+                world.set_ground_map(None);
+            }
+            self.ground_centre = None;
+            return;
+        };
+        if let Some(map) = self.ground_pending.take() {
+            world.set_ground_map(Some(Arc::new(map)));
+        }
+        let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
+        if reach < 2.0 {
+            return;
+        }
+        let half = reach + GROUND_MAP_SLACK;
+        let c = Vec2::new(focus.x, focus.z);
+        let stale = self.ground_centre.is_none_or(|(old, h)| {
+            (old - c).length() > GROUND_MAP_SLACK * 0.75 || (h - half).abs() > 1.0
+        });
+        if !stale || self.inflight.contains(&JobKey::Ground) {
+            return;
+        }
+        self.inflight.insert(JobKey::Ground);
+        self.ground_centre = Some((c, half));
+        let gen = self.gen.clone();
+        let tx = self.tx.clone();
+        // No grass on the sand: it fades out over the beach's top 1.5 m.
+        let beach = world.voxel_terrain().and_then(|t| t.beach());
+        let off_beach = move |h: f32| {
+            beach.map_or(1.0, |top| {
+                let t = ((h - top) / 1.5).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            })
+        };
+        self.pool.spawn(move || {
+            let map = crate::ground_map::GroundMap::build(
+                c,
+                half,
+                GROUND_MAP_CELL,
+                &|x, z| gen.height(x, z),
+                &|x, z| {
+                    let h = gen.height(x, z);
+                    off_beach(h)
+                        * match gen.ground_cover(x, z) {
+                            Some(g) if h > g.snow_line => 0.0,
+                            Some(g) => g.green,
+                            None => 1.0,
+                        }
+                },
+            );
+            let _ = tx.send(JobOut::Ground { map });
+        });
+    }
 
     fn update_water(&mut self, world: &mut World, focus: Vec3) {
         if !self.gen.has_water() {

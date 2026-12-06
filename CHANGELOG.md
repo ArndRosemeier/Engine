@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.097 (2026-12-06)
+
+- Grass blades on streamed ground: VoxelTerrain::with_grass grows the clipmap's grass on WorldStream worlds, standing on a ground map the stream samples from the generator (world.ground_map()). `examples/open_world` grows it.
+- AGENTS.md rule 12: never design a 3D scene without a reference picture (concept views from the description first, then paint-overs of your own frames).
+
 ## 0.096 (2026-12-06)
 
 - Skin, hair and cloth looks for characters: warm light under skin and red ears against the light, strand highlights and soft edges on hair cards, sheen on fabric. Read from the standard glTF material extensions or set by material name with AnimatedModel::set_look.

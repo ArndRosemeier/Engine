@@ -29,6 +29,7 @@ pub struct VoxelTerrain {
     flowers: f32,
     painted_rock: f32,
     cover: Option<GroundCoverFn>,
+    grass: Option<crate::proc_terrain::Grass>,
     far: FarTiles,
 }
 
@@ -408,6 +409,7 @@ impl VoxelTerrain {
             flowers: 0.0,
             painted_rock: 0.0,
             cover: None,
+            grass: None,
             far: FarTiles::default(),
         }
     }
@@ -506,6 +508,21 @@ impl VoxelTerrain {
     ) -> Self {
         self.cover = Some(GroundCoverFn(Arc::new(cover)));
         self
+    }
+
+    /// Grass blades on the green ground of a streamed world (see
+    /// [`crate::stream::WorldStream`]): grown on the GPU around the camera
+    /// like the clipmap terrain's, as dense as the ground cover is green, so
+    /// dry ground and snow stay bare. `None` (the default): no blades.
+    /// Blades stand on the generator's height, so they do not follow digging.
+    pub fn with_grass(mut self, grass: Option<crate::proc_terrain::Grass>) -> Self {
+        self.grass = grass.filter(|g| g.height > 0.0 && g.distance > 0.0 && g.density > 0.0);
+        self
+    }
+
+    /// The grass blades, if any ([`Self::with_grass`]).
+    pub fn grass(&self) -> Option<crate::proc_terrain::Grass> {
+        self.grass
     }
 
     /// The ground cover at a point, if the terrain has one.
