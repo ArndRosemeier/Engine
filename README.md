@@ -1192,6 +1192,25 @@ cards, lashes, brows) are cut at a threshold that changes per pixel and
 frame, so TAA blends strands' soft edges and thin tips instead of a hard
 cut at half.
 
+
+### Age: moss, lichen and rain stains
+
+`mesh.set_growth(Growth { moss, lichen, stains })?` (each 0 to 1;
+`Growth::old_stone()` for centuries-old ruins, `Growth::weathered()` for a
+few decades) ages any mesh, textured or not, on top of its maps:
+
+- **moss** in dark green cushions on what faces up (tops, ledges, fallen
+  blocks) and in the deep joints of its height map, more on the side away
+  from the sun;
+- **lichen** in lobed rosettes a few centimetres to a hand across, pale
+  grey-green, ochre and orange, on every face not turned to the ground;
+  far off they become blotches of crust;
+- **stains**: dark streaks where rain runs down standing faces.
+
+It is measured in the world, so every piece of a ruin ages alike however it
+lies, and it is data on the material (`MaterialMaps::growth`): one call per
+material, no textures to paint.
+
 ## Safety
 
 - Bad mesh, colour or NaN input returns `EngineError`.

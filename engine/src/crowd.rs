@@ -381,6 +381,7 @@ pub(crate) fn simplify_skin_mesh(
             breakup: mesh.maps.breakup,
             look: mesh.maps.look,
             relief: mesh.maps.relief,
+            growth: mesh.maps.growth,
         },
         // Too far to see a face move.
         morphs: Vec::new(),

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.099 (2026-12-06)
+
+- Age on stone: Mesh::set_growth(Growth { moss, lichen, stains }) grows moss on tops and ledges, lichen rosettes on faces and rain streaks down standing faces, as data on the material.
+
 ## 0.098 (2026-12-06)
 
 - Ripe grain on streamed ground: WorldGenerator::grain(x, z) makes the grass blades there grow as tall, even, golden stalks (barley and wheat fields).
