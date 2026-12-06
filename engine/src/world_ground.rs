@@ -89,14 +89,22 @@ impl World {
             return None;
         }
         let patch = self.ground_patches(&[(p, 0.5)]).pop().unwrap_or_default();
-        self.ground_below_in(&patch, p, depth)
+        self.ground_below_in(&patch, p, depth, None)
     }
 
-    /// [`Self::ground_below`] with the meshes gathered already.
-    pub(crate) fn ground_below_in(&self, patch: &GroundPatch, p: Vec3, depth: f32) -> Option<f32> {
+    /// [`Self::ground_below`] with the meshes gathered already. Physics
+    /// bodies count too, except `ignore`'s own (a character's capsule
+    /// around its feet is not ground).
+    pub(crate) fn ground_below_in(
+        &self,
+        patch: &GroundPatch,
+        p: Vec3,
+        depth: f32,
+        ignore: Option<EntityId>,
+    ) -> Option<f32> {
         let drawn = patch.height_below(p, depth);
         let other = self
-            .cast_ray(p, Vec3::NEG_Y, depth)
+            .cast_ray_ignoring(p, Vec3::NEG_Y, depth, ignore)
             .map(|h| h.point.y)
             .filter(|y| *y <= p.y + 1e-4);
         match (drawn, other) {

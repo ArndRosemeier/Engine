@@ -31,6 +31,7 @@ pub use crate::lamps::{Lamp, LampId, LampShape};
 pub use crate::landscape::Landscape;
 pub use crate::limits::EngineLimits;
 pub use crate::lod::{LodId, LodLevel};
+pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
 pub use crate::mesh::{Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial};
 pub use crate::model::{scatter_places, Model, ModelScene};
 pub use crate::parallel::build_all;
