@@ -55,6 +55,20 @@ impl World {
         self.ground_map = map;
     }
 
+    /// The paint weights of a streamed ground (see [`crate::ground_paint`]):
+    /// `[near, far]`, each `None` until it is built.
+    pub fn ground_paint(&self) -> &[Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 2] {
+        &self.ground_paint
+    }
+
+    pub(crate) fn set_ground_paint(
+        &mut self,
+        level: usize,
+        map: Option<std::sync::Arc<crate::ground_paint::PaintMap>>,
+    ) {
+        self.ground_paint[level] = map;
+    }
+
     /// Load around the camera until the ground is there (or `timeout_s`).
     /// Call it once on the first frame so nothing starts in the void.
     pub fn prepare_stream(&mut self, timeout_s: f32) -> bool {

@@ -4810,6 +4810,51 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
 }
 
 #[test]
+fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
+    use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
+    // A road along x = 0, two metres wide, on turf; a NaN far off.
+    let paint = |x: f32, z: f32| {
+        let mut w = [0.0; MAX_GROUND_LAYERS];
+        if z > 40.0 {
+            w[0] = f32::NAN;
+        } else if x.abs() < 1.0 {
+            w[1] = 1.0;
+        } else {
+            w[0] = 0.75;
+            w[2] = 0.75;
+        }
+        w
+    };
+    let map = PaintMap::build(glam::Vec2::new(3.3, 1.1), 16.0, 0.5, &paint);
+    assert_eq!((map.origin / map.cell).fract(), glam::Vec2::ZERO);
+    assert_eq!(map.sample(0.0, 0.0).unwrap()[1], 1.0);
+    // More than 1 together is scaled down to 1.
+    let w = map.sample(5.0, 0.0).unwrap();
+    assert!(
+        (w[0] - 0.5).abs() < 0.01 && (w[2] - 0.5).abs() < 0.01,
+        "{w:?}"
+    );
+    assert_eq!(
+        PaintMap::quantize([f32::NAN; MAX_GROUND_LAYERS]),
+        [0; MAX_GROUND_LAYERS]
+    );
+    assert_eq!(map.sample(map.end().x + 1.0, 0.0), None);
+    // Sets must exist, be few enough and match in size.
+    let set = |size: u32| crate::texgen::TextureLayer {
+        size,
+        tile_metres: 2.0,
+        albedo: vec![255; (size * size * 4) as usize],
+        normal: vec![128; (size * size * 4) as usize],
+        orm: vec![200; (size * size * 4) as usize],
+        normal_scale: 1.0,
+    };
+    assert!(GroundLayers::new(vec![]).is_err());
+    assert!(GroundLayers::new(vec![set(4), set(8)]).is_err());
+    assert!(GroundLayers::new((0..9).map(|_| set(4)).collect()).is_err());
+    assert_eq!(GroundLayers::new(vec![set(4), set(4)]).unwrap().len(), 2);
+}
+
+#[test]
 fn growth_ages_a_mesh_and_refuses_nonsense() {
     use crate::mesh::Growth;
     let mut mesh = Mesh::new();

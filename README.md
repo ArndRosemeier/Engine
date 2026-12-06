@@ -229,7 +229,17 @@ none on steep rock or above the snow line. The stream samples your
 thread (`world.ground_map()`), and the blades stand on it.
 Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
 and the blades there grow as even, tall, thin golden stalks (give the
-field a low `green` so it reads golden from afar too). Coordinates stay
+field a low `green` so it reads golden from afar too). Painted ground: give
+the terrain up to eight texture sets,
+`t.with_ground_layers(Some(GroundLayers::new(vec![turf, road, chalk])?))`
+(each a `TextureLayer::load(folder, tile_metres)` made from a photograph),
+and return from the generator's `paint(x, z)` how much of each covers a
+point (0..1 each, at most 1 together; the rest stays the procedural
+ground). The stream samples `paint` on two grids around the focus (every
+0.5 m out to 128 m, every 6 m out to 1.5 km; `world.ground_paint()`) and
+the ground shows the sets height-blended: a road's flags give out unevenly
+into the turf instead of meeting it along a line, and steep banks take the
+sets from the side. Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 

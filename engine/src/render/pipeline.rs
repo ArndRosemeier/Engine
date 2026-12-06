@@ -1981,6 +1981,214 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(flower_color(i), amount);
 }
 
+// Painted streamed ground (crate::ground_paint): texture sets laid where the
+// generator's paint maps say, height-blended. Group 2 of the voxel pipelines.
+struct GroundPaint {
+    // origin x, origin z, cell metres, samples per side (0: no map).
+    near: vec4<f32>,
+    far: vec4<f32>,
+    // x: layer count (0: not painted).
+    info: vec4<f32>,
+    inv_tile: array<vec4<f32>, 2>,
+    normal_scale: array<vec4<f32>, 2>,
+};
+@group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
+@group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
+@group(2) @binding(10) var gp_orm: texture_2d_array<f32>;
+@group(2) @binding(11) var gp_sampler: sampler;
+@group(2) @binding(12) var gp_near: texture_2d_array<f32>;
+@group(2) @binding(13) var gp_far: texture_2d_array<f32>;
+@group(2) @binding(14) var gp_map_sampler: sampler;
+@group(2) @binding(15) var<uniform> gp: GroundPaint;
+
+struct GpWeights {
+    a: vec4<f32>,
+    b: vec4<f32>,
+};
+
+struct GpSample {
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    // x: occlusion, y: roughness, z: relief height (0 deepest).
+    orh: vec3<f32>,
+};
+
+fn gp_tile(i: i32) -> f32 {
+    return gp.inv_tile[i / 4][i % 4];
+}
+
+fn gp_nscale(i: i32) -> f32 {
+    return gp.normal_scale[i / 4][i % 4];
+}
+
+// How far inside a map a point is, faded over `fade` metres at its edge.
+fn gp_inside(m: vec4<f32>, xz: vec2<f32>, fade: f32) -> f32 {
+    if m.w < 2.0 {
+        return 0.0;
+    }
+    let span = m.z * (m.w - 1.0);
+    let d = min(xz - m.xy, m.xy + vec2<f32>(span) - xz);
+    return smoothstep(0.0, fade, min(d.x, d.y));
+}
+
+fn gp_weights(xz: vec2<f32>) -> GpWeights {
+    var o: GpWeights;
+    o.a = vec4<f32>(0.0);
+    o.b = vec4<f32>(0.0);
+    let near = gp_inside(gp.near, xz, 12.0);
+    if near > 0.0 {
+        let uv = ((xz - gp.near.xy) / gp.near.z + 0.5) / gp.near.w;
+        o.a = textureSampleLevel(gp_near, gp_map_sampler, uv, 0, 0.0) * near;
+        o.b = textureSampleLevel(gp_near, gp_map_sampler, uv, 1, 0.0) * near;
+    }
+    if near < 1.0 {
+        let far = gp_inside(gp.far, xz, 200.0) * (1.0 - near);
+        if far > 0.0 {
+            let uv = ((xz - gp.far.xy) / gp.far.z + 0.5) / gp.far.w;
+            o.a += textureSampleLevel(gp_far, gp_map_sampler, uv, 0, 0.0) * far;
+            o.b += textureSampleLevel(gp_far, gp_map_sampler, uv, 1, 0.0) * far;
+        }
+    }
+    return o;
+}
+
+// Seen from above: u along +x, v along -z. `far` fades in a second, larger
+// and turned sample that hides the tiling in the distance.
+fn gp_flat(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
+    let inv_tile = gp_tile(i);
+    let k = gp_nscale(i);
+    let uv = vec2<f32>(xz.x, -xz.y) * inv_tile;
+    let gx = vec2<f32>(dx.x, -dx.z) * inv_tile;
+    let gy = vec2<f32>(dy.x, -dy.z) * inv_tile;
+    var out: GpSample;
+    var albedo = textureSampleGrad(gp_albedo, gp_sampler, uv, i, gx, gy).rgb;
+    if far > 0.0 {
+        let r = mat2x2<f32>(0.8 * 0.27, 0.6 * 0.27, -0.6 * 0.27, 0.8 * 0.27);
+        let uv2 = r * uv + vec2<f32>(0.37, 0.71);
+        albedo = mix(albedo, textureSampleGrad(gp_albedo, gp_sampler, uv2, i, r * gx, r * gy).rgb, far * 0.5);
+    }
+    out.albedo = albedo;
+    let nm = textureSampleGrad(gp_normal, gp_sampler, uv, i, gx, gy);
+    var t = nm.xyz * 2.0 - 1.0;
+    t = vec3<f32>(t.xy * k, t.z);
+    // Whiteout blend onto the ground normal.
+    out.n = normalize(vec3<f32>(t.x + geo.x, abs(t.z) * geo.y, t.y + geo.z));
+    let orm = textureSampleGrad(gp_orm, gp_sampler, uv, i, gx, gy);
+    out.orh = vec3<f32>(orm.r, orm.g, nm.a);
+    return out;
+}
+
+// World-space triplanar for banks and cliffs.
+fn gp_tri(i: i32, wp: vec3<f32>, geo: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
+    let inv_tile = gp_tile(i);
+    let k = gp_nscale(i);
+    var w = pow(abs(geo), vec3<f32>(4.0));
+    w = w / max(w.x + w.y + w.z, 1e-5);
+    let sg = select(vec3<f32>(-1.0), vec3<f32>(1.0), geo >= vec3<f32>(0.0));
+    let p = wp * inv_tile;
+    let uvx = vec2<f32>(p.z * sg.x, -p.y);
+    let uvy = vec2<f32>(p.x * sg.y, -p.z);
+    let uvz = vec2<f32>(-p.x * sg.z, -p.y);
+    let ax = dx * inv_tile;
+    let ay = dy * inv_tile;
+    let xx = vec2<f32>(ax.z * sg.x, -ax.y);
+    let xy = vec2<f32>(ay.z * sg.x, -ay.y);
+    let yx = vec2<f32>(ax.x * sg.y, -ax.z);
+    let yy = vec2<f32>(ay.x * sg.y, -ay.z);
+    let zx = vec2<f32>(-ax.x * sg.z, -ax.y);
+    let zy = vec2<f32>(-ay.x * sg.z, -ay.y);
+    var out: GpSample;
+    out.albedo = textureSampleGrad(gp_albedo, gp_sampler, uvx, i, xx, xy).rgb * w.x
+        + textureSampleGrad(gp_albedo, gp_sampler, uvy, i, yx, yy).rgb * w.y
+        + textureSampleGrad(gp_albedo, gp_sampler, uvz, i, zx, zy).rgb * w.z;
+    let ox = textureSampleGrad(gp_orm, gp_sampler, uvx, i, xx, xy);
+    let oy = textureSampleGrad(gp_orm, gp_sampler, uvy, i, yx, yy);
+    let oz = textureSampleGrad(gp_orm, gp_sampler, uvz, i, zx, zy);
+    let nx = textureSampleGrad(gp_normal, gp_sampler, uvx, i, xx, xy);
+    let ny = textureSampleGrad(gp_normal, gp_sampler, uvy, i, yx, yy);
+    let nz = textureSampleGrad(gp_normal, gp_sampler, uvz, i, zx, zy);
+    var tx = nx.xyz * 2.0 - 1.0;
+    var ty = ny.xyz * 2.0 - 1.0;
+    var tz = nz.xyz * 2.0 - 1.0;
+    tx = vec3<f32>(tx.xy * k, tx.z);
+    ty = vec3<f32>(ty.xy * k, ty.z);
+    tz = vec3<f32>(tz.xy * k, tz.z);
+    tx.x *= sg.x;
+    ty.x *= sg.y;
+    tz.x *= -sg.z;
+    tx = vec3<f32>(tx.xy + geo.zy, abs(tx.z) * geo.x);
+    ty = vec3<f32>(ty.xy + geo.xz, abs(ty.z) * geo.y);
+    tz = vec3<f32>(tz.xy + geo.xy, abs(tz.z) * geo.z);
+    out.n = normalize(tx.zyx * w.x + ty.xzy * w.y + tz.xyz * w.z);
+    let o = ox * w.x + oy * w.y + oz * w.z;
+    let h = nx.a * w.x + ny.a * w.y + nz.a * w.z;
+    out.orh = vec3<f32>(o.r, o.g, h);
+    return out;
+}
+
+// One layer, from above on gentle ground and from the side on steep.
+fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
+    let side = 1.0 - smoothstep(0.55, 0.75, geo.y);
+    if side <= 0.0 {
+        return gp_flat(i, wp.xz, geo, far, dx, dy);
+    }
+    if side >= 1.0 {
+        return gp_tri(i, wp, geo, dx, dy);
+    }
+    let a = gp_flat(i, wp.xz, geo, far, dx, dy);
+    let b = gp_tri(i, wp, geo, dx, dy);
+    var out: GpSample;
+    out.albedo = mix(a.albedo, b.albedo, side);
+    out.n = normalize(mix(a.n, b.n, side));
+    out.orh = mix(a.orh, b.orh, side);
+    return out;
+}
+
+// Relief height of one layer from above: all the height blend needs before
+// it knows which layers show.
+fn gp_relief(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>) -> f32 {
+    let inv_tile = gp_tile(i);
+    let uv = vec2<f32>(xz.x, -xz.y) * inv_tile;
+    return textureSampleGrad(gp_normal, gp_sampler, uv, i,
+        vec2<f32>(dx.x, -dx.z) * inv_tile, vec2<f32>(dy.x, -dy.z) * inv_tile).a;
+}
+
+// The painted surface: the relief of every present layer picks the one on
+// top, then only the layers that show through are sampled in full.
+fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
+    let count = min(i32(gp.info.x), 8);
+    var w = array<f32, 8>(wt.a.x, wt.a.y, wt.a.z, wt.a.w, wt.b.x, wt.b.y, wt.b.z, wt.b.w);
+    let far = smoothstep(25.0, 90.0, distance(u.eye, wp));
+    var key = array<f32, 8>(-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0);
+    var best = 0.0;
+    for (var i = 0; i < count; i++) {
+        if w[i] > 0.004 {
+            key[i] = w[i] + gp_relief(i, wp.xz, dx, dy) * 0.5;
+            best = max(best, key[i]);
+        }
+    }
+    var out: GpSample;
+    out.albedo = vec3<f32>(0.0);
+    out.n = vec3<f32>(0.0);
+    out.orh = vec3<f32>(0.0);
+    var total = 0.0;
+    for (var i = 0; i < count; i++) {
+        let b = key[i] - best + 0.18;
+        if w[i] > 0.004 && b > 0.0 {
+            let s = gp_layer(i, wp, geo, far, dx, dy);
+            out.albedo += s.albedo * b;
+            out.n += s.n * b;
+            out.orh += s.orh * b;
+            total += b;
+        }
+    }
+    let inv = 1.0 / max(total, 1e-5);
+    out.albedo *= inv;
+    out.n = normalize(out.n + geo * 1e-4);
+    out.orh *= inv;
+    return out;
+}
+
 // Voxel terrain: grass on flat ground, earth on moderate slopes, layered rock
 // on steep faces, overhangs and cave walls. Everything is sampled in world
 // space, so crater sides and tunnels never show stretched texture.
@@ -1996,7 +2204,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let grain = fbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
     let fine = grain.x;
     let strata = fbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
-    let n = normalize(n0 + (grain - 0.5) * 0.18);
+    let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
+    // Texture gradients for the painted ground, taken in uniform control flow.
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
 
     var rock = in.color.rgb * (0.62 + 0.5 * strata) * (0.86 + 0.28 * fine);
     var earth = vec3<f32>(0.33, 0.25, 0.17) * (0.8 + 0.35 * broad) * (0.9 + 0.2 * fine);
@@ -2091,8 +2302,29 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let snow = vec3<f32>(0.86, 0.89, 0.94) * (0.94 + 0.08 * fine);
     let natural = mix(mix(mix(rock, earth, earth_w), grass, grass_w), snow, snow_w);
     let dug = clamp(in.uv.y, 0.0, 1.0);
-    let base = mix(natural, bare, dug);
-    let roughness = mix(in.surface.x, 0.95, max(grass_w, snow_w) * (1.0 - dug));
+    var base = mix(natural, bare, dug);
+    var roughness = mix(in.surface.x, 0.95, max(grass_w, snow_w) * (1.0 - dug));
+    var n = n_bump;
+
+    // Painted ground: texture sets where the generator's paint maps say,
+    // their edges wandering a little so no map cell shows as a line.
+    if gp.info.x > 0.5 {
+        let warp = vec2<f32>(
+            fbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
+            fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
+        ) - 0.5;
+        let wt = gp_weights(p.xz + warp * 1.4);
+        let total = dot(wt.a, vec4<f32>(1.0)) + dot(wt.b, vec4<f32>(1.0));
+        if total > 0.004 {
+            let s = gp_surface(p, n0, wt, dpx, dpy);
+            let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
+            // Broad brightness drift so repeats do not line up far off.
+            let painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            base = mix(base, painted, k);
+            n = normalize(mix(n, s.n, k));
+            roughness = mix(roughness, s.orh.y, k);
+        }
+    }
 
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
@@ -2155,6 +2387,8 @@ pub struct Pipelines {
     pub material_sampler: wgpu::Sampler,
     pub neutral_maps: super::material::NeutralMaps,
     pub white_albedo: wgpu::BindGroup,
+    /// Group 2 of the voxel pipelines: the painted ground.
+    pub ground_paint_layout: wgpu::BindGroupLayout,
 }
 
 impl Pipelines {
@@ -2259,6 +2493,13 @@ pub fn create_pipelines(
         push_constant_ranges: &[],
     });
 
+    let ground_paint_layout = super::ground_paint::layout(device);
+    let voxel_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("voxel-pipeline-layout"),
+        bind_group_layouts: &[&bind_layout, &albedo_layout, &ground_paint_layout],
+        push_constant_ranges: &[],
+    });
+
     let make = |label: &str,
                 blend: wgpu::BlendState,
                 _depth_write: bool,
@@ -2271,7 +2512,11 @@ pub fn create_pipelines(
         let alpha_to_coverage = blend == wgpu::BlendState::REPLACE && fs_entry != "fs_voxel";
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
-            layout: Some(&pipeline_layout),
+            layout: Some(if fs_entry == "fs_voxel" {
+                &voxel_layout
+            } else {
+                &pipeline_layout
+            }),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
@@ -2470,6 +2715,7 @@ pub fn create_pipelines(
         material_sampler,
         neutral_maps,
         white_albedo,
+        ground_paint_layout,
     }
 }
 
