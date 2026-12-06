@@ -162,6 +162,16 @@ pub trait WorldGenerator: Send + Sync + 'static {
         0.0
     }
 
+    /// Uncut ground at a point: 0 (the default) grazed or mown, 1 left wild.
+    /// Where it is wild the grass blades near the camera
+    /// ([`VoxelTerrain::with_grass`]) grow twice as long, with seed heads,
+    /// and the wildflowers ([`VoxelTerrain::with_flowers`]) stand in them
+    /// as real flowers: verges, field margins, the foot of walls.
+    fn wild(&self, x: f32, z: f32) -> f32 {
+        let _ = (x, z);
+        0.0
+    }
+
     /// How much of each ground texture set covers a point (see
     /// [`crate::ground_paint`] and [`VoxelTerrain::with_ground_layers`]),
     /// in the order the sets were given: each 0..1, together at most 1
@@ -1559,6 +1569,7 @@ impl WorldStream {
                         }
                 },
                 &|x, z| off_beach(gen.height(x, z)) * gen.grain(x, z),
+                &|x, z| off_beach(gen.height(x, z)) * gen.wild(x, z),
             );
             let _ = tx.send(JobOut::Ground { map });
         });

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.103 (2026-12-06)
+
+- Lush grass on streamed ground: blades gather into tufts, a new WorldGenerator::wild(x, z) grows long grass with seed heads on verges and margins, and the terrain's wildflowers stand in it as real flowers on stems (five kinds, in drifts and clusters); far blades settle into the sward instead of bristling
+
 ## 0.102 (2026-12-06)
 
 - Painted streamed ground: up to eight photo texture sets laid on WorldStream ground where the generator's new paint(x, z) says, height-blended so a road's flags give out unevenly into the turf, steep banks textured from the side (VoxelTerrain::with_ground_layers, GroundLayers, world.ground_paint())
