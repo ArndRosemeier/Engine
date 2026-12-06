@@ -4788,6 +4788,7 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
     let height = |x: f32, z: f32| 0.5 * x + 2.0 * z;
     let green = |x: f32, _z: f32| if x < 0.0 { 0.0 } else { 3.0 };
     let grain = |_x: f32, z: f32| if z > -4.0 { 0.5 } else { f32::NAN };
+    let wild = |x: f32, _z: f32| x * 0.01;
     let map = GroundMap::build(
         glam::Vec2::new(10.3, -4.7),
         8.0,
@@ -4795,6 +4796,7 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
         &height,
         &green,
         &grain,
+        &wild,
     );
     // Snapped: the origin is a whole number of cells, so blades don't swim.
     assert_eq!((map.origin / map.cell).fract(), glam::Vec2::ZERO);
@@ -4807,6 +4809,10 @@ fn ground_map_samples_the_generator_and_stays_on_its_grid() {
     // A generator's NaN becomes nothing, not a hole in the map.
     assert_eq!(map.sample(12.0, -10.0).unwrap()[2], 0.0);
     assert_eq!(map.sample(map.end().x + 0.1, -4.0), None);
+    // Wild ground rides in the fourth channel, clamped like green.
+    let i = map.data.len() - 1;
+    let x = map.end().x;
+    assert!((map.data[i][3] - (x * 0.01).clamp(0.0, 1.0)).abs() < 1e-5);
 }
 
 #[test]

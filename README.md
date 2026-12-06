@@ -244,6 +244,14 @@ as on `ProcTerrain`: thick where `green` is 1, thinning to bare ground at 0,
 none on steep rock or above the snow line. The stream samples your
 `height` and `ground_cover` into a small map around the focus on a worker
 thread (`world.ground_map()`), and the blades stand on it.
+Uncut ground (verges, field margins, banks): return 0..1 from the
+generator's `wild(x, z)`, and the grass there grows twice as long, in
+tussocks, with seed heads; the terrain's wildflowers (`with_flowers`) stand in
+it as real flowers on stems (poppy, cornflower, yarrow, buttercup, knapweed),
+in drifts of mostly one kind and gathered in small clusters, and a few in the
+grazed grass too. Everywhere the blades gather into tufts of their own
+height and shade, and settle lower into the sward towards the end of the
+grass, so a far hillside does not bristle.
 Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
 and the blades there grow as even, tall, thin golden stalks (give the
 field a low `green` so it reads golden from afar too). Painted ground: give

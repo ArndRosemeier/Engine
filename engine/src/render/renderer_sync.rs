@@ -62,7 +62,7 @@ impl Renderer {
         let streamed_grass = if world.proc_terrain().is_none() {
             world
                 .voxel_terrain()
-                .and_then(|t| t.grass().map(|g| (g, t.dry_ground())))
+                .and_then(|t| t.grass().map(|g| (g, (t.dry_ground(), t.flowers()))))
                 .zip(world.ground_map().cloned())
         } else {
             None
@@ -108,15 +108,16 @@ impl Renderer {
             if let Some(clip) = self.clipmap.as_mut() {
                 clip.ensure_layers(&self.device, &self.queue, proc.layers);
                 let map = match &streamed_grass {
-                    Some(((_, dry), map)) => {
+                    Some(((_, (dry, flowers)), map)) => {
                         clip.ensure_ground_map(&self.device, &self.queue, map);
                         let d = dry.to_vec4();
-                        Some((
-                            [map.origin.x, map.origin.y],
-                            map.cell,
-                            map.n,
-                            [d.x, d.y, d.z],
-                        ))
+                        Some(clipmap::GrassMap {
+                            origin: [map.origin.x, map.origin.y],
+                            cell: map.cell,
+                            n: map.n,
+                            dry: [d.x, d.y, d.z],
+                            flowers: *flowers,
+                        })
                     }
                     None => None,
                 };

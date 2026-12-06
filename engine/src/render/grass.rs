@@ -47,9 +47,11 @@ pub(crate) struct GrassUniform {
     /// The dry ground's colour (linear); w is 1 when the blades grow on
     /// the ground map instead of the clipmap's formula.
     dry: [f32; 4],
+    /// x: how much the grass flowers (0..1, streamed ground); yzw unused.
+    extra: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<GrassUniform>() == 80);
+const _: () = assert!(std::mem::size_of::<GrassUniform>() == 96);
 
 impl GrassUniform {
     /// Grids around `eye` for these settings; `scale` stretches the distance
@@ -102,7 +104,15 @@ impl GrassUniform {
     /// Grow on a ground map (see [`crate::ground_map`]) instead of the
     /// clipmap terrain: heights and green come from the map, the colour
     /// from the voxel ground's grass and `dry`.
-    pub(crate) fn on_map(mut self, origin: [f32; 2], cell: f32, n: u32, dry: [f32; 3]) -> Self {
+    pub(crate) fn on_map(
+        mut self,
+        origin: [f32; 2],
+        cell: f32,
+        n: u32,
+        dry: [f32; 3],
+        flowers: f32,
+    ) -> Self {
+        self.extra = [flowers.clamp(0.0, 1.0), 0.0, 0.0, 0.0];
         self.map_origin = origin;
         self.map_cell = cell;
         self.map_n = n;
@@ -127,6 +137,7 @@ struct GrassParams {
     map_cell: f32,
     map_n: u32,
     dry: vec4<f32>,
+    extra: vec4<f32>,
 };
 @group(0) @binding(3) var<uniform> grass: GrassParams;
 // Streamed ground: height (r), green (g) and grain (b) around the camera.
@@ -146,6 +157,45 @@ fn ground_map_at(xz: vec2<f32>) -> vec4<f32> {
     let c = textureLoad(ground_map, i + vec2<i32>(0, 1), 0).rgb;
     let d = textureLoad(ground_map, i + vec2<i32>(1, 1), 0).rgb;
     return vec4<f32>(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), 1.0);
+}
+
+// Wild (long grass and wildflowers) on the ground map, bilinear.
+fn ground_wild_at(xz: vec2<f32>) -> f32 {
+    let f = (xz - grass.map_origin) / grass.map_cell;
+    let top = f32(grass.map_n - 1u);
+    if f.x < 0.0 || f.y < 0.0 || f.x > top || f.y > top {
+        return 0.0;
+    }
+    let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
+    let t = f - vec2<f32>(i);
+    let a = textureLoad(ground_map, i, 0).a;
+    let b = textureLoad(ground_map, i + vec2<i32>(1, 0), 0).a;
+    let c = textureLoad(ground_map, i + vec2<i32>(0, 1), 0).a;
+    let d = textureLoad(ground_map, i + vec2<i32>(1, 1), 0).a;
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+// Wildflower species (albedo, linear): poppy, cornflower, yarrow,
+// buttercup, knapweed.
+fn flower_species(i: u32) -> vec3<f32> {
+    switch i {
+        case 0u: { return vec3<f32>(0.72, 0.035, 0.02); }
+        case 1u: { return vec3<f32>(0.10, 0.17, 0.72); }
+        case 2u: { return vec3<f32>(0.80, 0.78, 0.68); }
+        case 3u: { return vec3<f32>(0.88, 0.62, 0.02); }
+        default: { return vec3<f32>(0.42, 0.10, 0.46); }
+    }
+}
+
+// Head size (m) of each species: yarrow and poppies broad, buttercups small.
+fn flower_size(i: u32) -> f32 {
+    switch i {
+        case 0u: { return 0.06; }
+        case 1u: { return 0.045; }
+        case 2u: { return 0.07; }
+        case 3u: { return 0.032; }
+        default: { return 0.045; }
+    }
 }
 
 struct GrassOut {
@@ -223,23 +273,41 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var heathy = 0.0;
     var patches = 0.0;
     var grain = 0.0;
+    var wild = 0.0;
+    var at = xz;
+    // Clumps: blades gather round tuft centres (0.7 m apart), each tuft its
+    // own height and shade, so the sward reads as tussocks, not a comb.
+    let tuft_cell = vec2<i32>(floor(xz / 0.7));
+    let tuft = (vec2<f32>(tuft_cell) + vec2<f32>(
+        hash21(tuft_cell.x, tuft_cell.y, k ^ 0x5555u),
+        hash21(tuft_cell.x, tuft_cell.y, k ^ 0x6666u),
+    )) * 0.7;
+    let tuft_h = hash21(tuft_cell.x, tuft_cell.y, k ^ 0x7777u);
+    let tuft_hue = hash21(tuft_cell.x, tuft_cell.y, k ^ 0x8888u);
     let on_map = grass.dry.w > 0.5;
     if on_map {
         // Streamed ground: the generator's height and green.
-        let g = ground_map_at(xz);
+        let g0 = ground_map_at(xz);
+        if g0.w < 0.5 {
+            return grass_none();
+        }
+        // Sown grain stands in even rows; grass gathers into its tufts.
+        at = mix(xz, tuft, 0.45 * (1.0 - g0.z));
+        let g = ground_map_at(at);
         if g.w < 0.5 {
             return grass_none();
         }
         let e = grass.map_cell;
-        let gx = ground_map_at(xz + vec2<f32>(e, 0.0)).x;
-        let gz = ground_map_at(xz + vec2<f32>(0.0, e)).x;
+        let gx = ground_map_at(at + vec2<f32>(e, 0.0)).x;
+        let gz = ground_map_at(at + vec2<f32>(0.0, e)).x;
         ground_h = g.x;
         ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
         // Like the voxel ground: grass on the flat, none on steep faces.
-        // Grain stands as thick as grass does.
+        // Grain stands as thick as grass does; wild ground is thick too.
         grain = g.z;
-        cover = max(g.y, g.z) * smoothstep(0.66, 0.8, ground_n.y);
-        patches = value_noise(xz * 0.05, terrain.seed ^ 0x5151u);
+        wild = ground_wild_at(at) * (1.0 - grain);
+        cover = max(max(g.y, g.z), wild) * smoothstep(0.66, 0.8, ground_n.y);
+        patches = value_noise(at * 0.05, terrain.seed ^ 0x5151u);
     } else {
         let hf = sample_field(xz);
         if hf.water > 0.5 {
@@ -259,46 +327,98 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     if r3 > cover * 1.15 {
         return grass_none();
     }
+
+    // What this blade is: grass, a flower on its stem, or a seed head.
+    // Flowers stand in drifts of mostly one species (some tens of metres),
+    // thick where the ground is wild, a few in the turf.
+    let r4 = hash21(cell.x, cell.y, k ^ 0x5A5Au);
+    let r5 = hash21(cell.x, cell.y, k ^ 0xA5A5u);
+    let drift_w = at + 30.0 * vec2<f32>(value_noise(at * 0.013, terrain.seed ^ 0x1234u), value_noise(at * 0.013, terrain.seed ^ 0x4321u));
+    let drift_cell = vec2<i32>(floor(drift_w / 26.0));
+    let drift = smoothstep(0.1, 0.6, value_noise(at * 0.045, terrain.seed ^ 0x2468u) * 0.5 + 0.5);
+    var species = u32(hash21(drift_cell.x, drift_cell.y, k ^ 0x1357u) * 5.0) % 5u;
+    if r5 < 0.3 {
+        species = u32(r5 / 0.3 * 5.0) % 5u;
+    }
+    // Within a drift they gather in small clusters, as wildflowers do.
+    let cluster = smoothstep(0.45, 0.8, value_noise(at * 1.3, terrain.seed ^ 0x3579u) * 0.5 + 0.5);
+    let flower_p = select(0.0, grass.extra.x * (0.02 + 0.5 * wild) * (0.25 + 0.75 * drift) * (0.3 + 1.7 * cluster), on_map);
+    var kind = 0u;
+    if r4 < flower_p {
+        kind = 1u;
+    } else if r4 < flower_p + 0.16 * wild {
+        kind = 2u;
+    }
+
     let tall = 0.7 + 0.6 * (value_noise(xz * 0.07, terrain.seed ^ 0x6161u) * 0.5 + 0.5);
     // Grain is sown: stalks of one even height, about twice the grass.
     let even = mix(0.55 + 0.9 * r0 * r1 + 0.25 * r3, 0.9 + 0.2 * r0, grain);
-    let h = grass.height * even * mix(tall, 2.0 + 0.2 * tall, grain)
-        * mix(1.0, 0.55, heathy) * fade * clamp(cover * 1.4, 0.35, 1.0);
+    let tufted = mix(0.7 + 0.6 * tuft_h, 1.0, grain);
+    var h = grass.height * even * tufted * mix(tall, 2.0 + 0.2 * tall, grain)
+        * mix(1.0, 0.55, heathy) * mix(1.0, 2.1, wild) * fade * clamp(cover * 1.4, 0.35, 1.0);
+    // Far off, blades settle into the sward instead of standing out as
+    // spikes against the ground; grain keeps its height (fields read as
+    // fields).
+    h *= mix(1.0, mix(0.5, 1.0, grain), smoothstep(12.0, grass.outer, dist));
+    if kind != 0u {
+        // Flowers and seed heads stand above the grass round them.
+        h = grass.height * (0.9 + 0.9 * wild) * (0.75 + 0.5 * r0) * fade;
+    }
     if h < 0.025 {
         return grass_none();
     }
 
     // Blade frame: a random facing, turned partly towards the camera so
-    // blades never vanish edge-on.
+    // blades never vanish edge-on; flower heads face it fully.
     let yaw = r1 * 6.2831853;
     var side = vec3<f32>(cos(yaw), 0.0, sin(yaw));
-    let to_eye = normalize(vec3<f32>(-rel.x, 0.0, -rel.y) + vec3<f32>(1e-4, 0.0, 0.0));
+    let to_eye = normalize(vec3<f32>(frame.eye.x - at.x, 0.0, frame.eye.z - at.y) + vec3<f32>(1e-4, 0.0, 0.0));
     let facing_cam = vec3<f32>(-to_eye.z, 0.0, to_eye.x);
-    side = normalize(mix(side, facing_cam * sign(dot(side, facing_cam) + 1e-4), 0.45));
+    side = normalize(mix(side, facing_cam * sign(dot(side, facing_cam) + 1e-4), select(0.45, 1.0, kind != 0u)));
     let fwd = vec3<f32>(-side.z, 0.0, side.x);
 
-    // Vertex along the blade: pairs at t = 0, 1/3, 2/3, then the tip.
+    // Vertex along the blade: pairs at t = 0, 1/3, 2/3, then the tip. A
+    // flower's stem runs to 0.86, its head opens to 0.93 and closes at the
+    // tip; a seed head is a slim spike on the last third.
     let seg = min(vi / 2u, 3u);
-    let t = f32(seg) / 3.0;
+    var t = f32(seg) / 3.0;
+    var flower_t = array<f32, 4>(0.0, 0.86, 0.93, 1.0);
+    var seed_t = array<f32, 4>(0.0, 0.66, 0.8, 1.0);
+    if kind == 1u {
+        t = flower_t[seg];
+    } else if kind == 2u {
+        t = seed_t[seg];
+    }
     var across = select(-0.5, 0.5, (vi & 1u) == 1u);
     if vi >= 6u {
         across = 0.0;
     }
-    let width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
-        * sqrt(max(h / grass.height, 0.2));
-    let taper = pow(max(1.0 - t, 0.0), 0.7);
+    var width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
+        * sqrt(max(h / grass.height, 0.2)) * mix(1.0, 0.6, wild);
+    var taper = pow(max(1.0 - t, 0.0), 0.7);
+    if kind == 1u {
+        // Thin stem, then the head: its size by species, a little bigger
+        // further off so it still shows as a dot of colour.
+        let head = flower_size(species) * (1.0 + 0.5 * r3) * mix(1.2, 2.2, smoothstep(6.0, 30.0, dist));
+        width = select(0.006, head, seg == 2u);
+        taper = 1.0;
+    } else if kind == 2u {
+        width = select(0.005, 0.016, seg == 2u);
+        taper = 1.0;
+    }
 
     // Lean and wind: gusts roll across the field along the wind direction.
     let wind_dir = vec3<f32>(0.9216, 0.0, 0.3871);
-    let wave = sin(dot(xz, wind_dir.xz) * 0.18 - grass.time * 1.7 + value_noise(xz * 0.05, terrain.seed) * 2.0);
-    let flutter = sin(grass.time * 4.3 + r0 * 30.0 + dot(xz, vec2<f32>(0.9, 0.4)));
+    let wave = sin(dot(at, wind_dir.xz) * 0.18 - grass.time * 1.7 + value_noise(at * 0.05, terrain.seed) * 2.0);
+    let flutter = sin(grass.time * 4.3 + r0 * 30.0 + dot(at, vec2<f32>(0.9, 0.4)));
     let gust = grass.wind * (0.35 + 0.4 * (wave * 0.5 + 0.5)) + grass.wind * 0.06 * flutter;
-    let lean = (0.15 + 0.25 * r2) * h;
+    // Long wild grass flops over more than a grazed sward.
+    let lean = (0.15 + 0.25 * r2) * h * mix(1.0, 1.6, wild) * select(1.0, 0.4, kind != 0u);
     var bend = fwd * lean + wind_dir * gust * h * 0.75;
     // Keep the blade's length: a strongly bent blade gets lower.
     let bend_len = length(bend);
     let up_h = h * inverseSqrt(1.0 + (bend_len * bend_len) / max(h * h, 1e-6));
-    let p = vec3<f32>(xz.x, ground_h - select(0.0, 0.04, on_map), xz.y)
+    let p = vec3<f32>(at.x, ground_h - select(0.0, 0.04, on_map), at.y)
         + side * (across * width * taper)
         + vec3<f32>(0.0, up_h * t, 0.0)
         + bend * (t * t);
@@ -314,7 +434,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var base = terrain.grass.rgb;
     if on_map {
         // The voxel ground's grass, drying to the ground's dry colour.
-        let broad = value_noise(xz * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
+        let broad = value_noise(at * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
         let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
         base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover));
         // Ripe grain: straw gold, paler towards the ears.
@@ -329,10 +449,19 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     }
     base *= 0.78 + 0.44 * r2;
     base *= 0.88 + 0.24 * (patches * 0.5 + 0.5);
-    // Clumps of drier, yellower grass, and the odd straw-coloured blade.
+    // Each tuft its own shade: bluer, yellower, darker.
+    base *= mix(vec3<f32>(1.06, 1.04, 0.8), vec3<f32>(0.9, 1.0, 1.08), tuft_hue) * (0.85 + 0.3 * tuft_h);
+    // Clumps of drier, yellower grass, and the odd straw-coloured blade;
+    // wild grass is going to seed and paler.
     let dry = vec3<f32>(0.62, 0.56, 0.3) * dot(base, vec3<f32>(0.33)) * 2.4;
-    let clump = smoothstep(0.55, 0.9, value_noise(xz * 0.11, terrain.seed ^ 0x9191u) * 0.5 + 0.5);
-    base = mix(base, dry, clamp(0.45 * clump + 0.3 * step(0.93, r3), 0.0, 0.8));
+    let clump = smoothstep(0.55, 0.9, value_noise(at * 0.11, terrain.seed ^ 0x9191u) * 0.5 + 0.5);
+    base = mix(base, dry, clamp(0.45 * clump + 0.3 * step(0.93, r3) + 0.1 * wild, 0.0, 0.8));
+    if kind == 1u && seg >= 2u {
+        base = flower_species(species) * (0.85 + 0.3 * r2);
+    } else if kind == 2u && seg >= 2u {
+        // Seed heads: straw, some purplish like bents.
+        base = mix(vec3<f32>(0.55, 0.45, 0.24), vec3<f32>(0.32, 0.2, 0.24), step(0.6, r5));
+    }
 
     var out: GrassOut;
     out.clip = frame.view_proj * vec4<f32>(p, 1.0);
