@@ -425,6 +425,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | A real sky and air, like Unreal's Sky Atmosphere: sky colours, sun colour, sky light and aerial perspective from the air | README "A physically based atmosphere" (`World::set_atmosphere`) |
 | Real clouds with depth (cumulus lit by the sun and sky) | README "Volumetric clouds" (`World::set_volumetric_clouds`) |
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
+| Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

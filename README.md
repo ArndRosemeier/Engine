@@ -1006,6 +1006,7 @@ driver compile. Nothing to call: it is automatic.
 |---|---|
 | `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Sixteen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, and the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year |
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
+| `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
 | `stream` | `WorldStream` + your `WorldGenerator`: huge worlds streamed around the camera (diggable voxels near, height tiles to the horizon, populated tiles, water window) |
@@ -1071,6 +1072,7 @@ cargo run --release -p <name>
 | `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
+| `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1281,12 +1283,13 @@ cut at half.
 `Growth::old_stone()` for centuries-old ruins, `Growth::weathered()` for a
 few decades) ages any mesh, textured or not, on top of its maps:
 
-- **moss** in dark green cushions on what faces up (tops, ledges, fallen
-  blocks) and in the deep joints of its height map, more on the side away
-  from the sun;
-- **lichen** in lobed rosettes a few centimetres to a hand across, pale
-  grey-green, ochre and orange, on every face not turned to the ground;
-  far off they become blotches of crust;
+- **moss** in dark green cushions and drifts on what faces up (tops,
+  ledges, fallen blocks) and in the deep joints of its height map, more on
+  the side away from the sun;
+- **lichen** in lobed crusts a few centimetres across, now and then an old
+  one a hand across, mostly pale grey-green, some yellow-ochre, rarely a
+  muted orange, on every face not turned to the ground; far off they become
+  blotches of crust;
 - **stains**: dark streaks where rain runs down standing faces.
 
 It is measured in the world, so every piece of a ruin ages alike however it
