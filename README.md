@@ -191,6 +191,22 @@ twentieth of a degree; the GPU pays one lookup for the sky and a few
 multiplications per pixel for the haze. Weather fog (`SkyWeather::fog`) is
 drawn on top as before.
 
+**Volumetric clouds:** `world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?`
+swaps the physical sky's flat cloud layer for real clouds with depth, marched
+through a shell of the sky (bases at `bottom_m`, towers up to
+`thickness_m` deep, each about `size_m` across), the way Unreal's and Horizon
+Zero Dawn's clouds work. The shapes come from a tiling 3D noise
+(Perlin-Worley billows, Worley-eroded edges, wisps at the bases), made once
+when clouds are first asked for. Each point is lit by the sun through the
+cloud above it (Beer's law, the powder darkening of thin edges, a forward and
+a back lobe, three octaves of multiple scattering) and by the sky from
+above, so tops are bright, bases grey-blue and edges glow towards the sun.
+Cover, density, storm darkness and drift still come from `SkyWeather`. With
+the atmosphere on, the sun and sky light come from the air and far clouds
+sink into the horizon haze. `steps` (default 40) trades smoothness for
+speed. The march runs per sky pixel at full resolution, so lower it for 4K
+on smaller GPUs.
+
 **Destruction:** `world.set_voxel_terrain(Some(VoxelTerrain::new(volume)))`
 gives diggable ground (see `examples/voxel_destruction`);
 `world.shatter(entity, impact_point, Shatter::default())?` breaks a mesh into
