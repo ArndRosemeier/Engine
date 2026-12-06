@@ -95,3 +95,469 @@ pub fn fixture_clear(f: &Fixture, polys: &[&Poly], inside: impl Fn(&[f64], f64, 
     }
     polys.iter().all(|p| { let p: &[f64] = p; pts.iter().all(|&(x, z, r)| !inside(p, x, z) && dist(p, x, z) >= r) })
 }
+
+// ---------------------------------------------------------------- meshes
+
+use super::building::{beam, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
+use super::rng::Rng;
+
+const TIMBER: Rgb = [128, 100, 78];
+const DARK: Rgb = [84, 62, 48];
+const LIGHT_WOOD: Rgb = [196, 166, 126];
+const STONE: Rgb = [206, 198, 184];
+const RUBBLE: Rgb = [170, 160, 146];
+const SOOT: Rgb = [92, 84, 78];
+const IRON: Rgb = [70, 72, 78];
+/// Worked iron that must read as iron in daylight.
+const FORGED: Rgb = [112, 116, 126];
+const WATER: Rgb = [52, 74, 84];
+const EARTH: Rgb = [110, 86, 62];
+const LEAVES: Rgb = [96, 138, 72];
+const LINEN: Rgb = [236, 230, 214];
+/// Awnings and washing: dyed cloth.
+const CLOTHS: [Rgb; 7] = [[196, 72, 58], [64, 104, 156], [214, 172, 72], [92, 140, 92], [176, 112, 64], [146, 82, 132], [230, 222, 204]];
+/// The catch on a fish stall.
+const FISH: [Rgb; 4] = [[190, 196, 202], [128, 146, 160], [170, 180, 168], [206, 150, 140]];
+/// Wares on a stall's counter.
+const WARES: [Rgb; 6] = [[196, 60, 44], [120, 168, 84], [236, 206, 120], [190, 136, 76], [126, 120, 170], [178, 104, 72]];
+
+/// How deep below the lowest ground under its foot a fixture is set (m).
+const SINK: f64 = 0.02;
+/// How far a bench's legs reach below its middle's ground (m).
+const LEG_DOWN: f64 = 0.45;
+/// How far above a piece's lowest point its foot reaches (m).
+const SEAT_REACH: f64 = 0.5;
+
+/// Laid as the ground lies, at its middle's height, not seated.
+fn lies(k: FixtureKind) -> bool {
+    matches!(k, FixtureKind::Garden | FixtureKind::Field | FixtureKind::Paddock | FixtureKind::Bench)
+}
+
+fn pick<T: Copy>(r: &mut Rng, items: &[T]) -> T {
+    items[(r.float() * items.len() as f64).floor() as usize]
+}
+
+/// The fixtures among `list` that `pick` takes as one mesh, positions
+/// relative to `origin`, each set on the ground `height` gives.
+pub fn fixture_mesh(list: &[Fixture], height: &dyn Fn(f64, f64) -> f64, origin: [f64; 3], detail: bool, take: &dyn Fn(f64, f64) -> bool) -> BuildingMesh {
+    let mut all = BuildingMesh::default();
+    for f in list {
+        if !take(f.x, f.z) {
+            continue;
+        }
+        let (c, s) = (f.yaw.cos(), f.yaw.sin());
+        let frame = Frame { cx: f.x, cz: f.z, ux: c, uz: s, vx: -s, vz: c, y: height(f.x, f.z), o: origin };
+        let mut o = Out { t: frame, m: BuildingMesh::default() };
+        draw(&mut o, f, &mut Rng::new((f.id as u32).wrapping_mul(7919).wrapping_add(17)), detail);
+        if !lies(f.kind) {
+            seat(&|x, z| height(x + origin[0], z + origin[2]) - origin[1], &mut o.m.position, SINK);
+        }
+        all.append(&o.m);
+    }
+    all
+}
+
+/// Lowers (or raises) a piece so its foot is `sink` below the lowest ground under it.
+fn seat(ground: &dyn Fn(f64, f64) -> f64, pos: &mut [[f32; 3]], sink: f64) {
+    let bottom = pos.iter().map(|p| p[1] as f64).fold(f64::INFINITY, f64::min);
+    let mut under = f64::INFINITY;
+    for p in pos.iter() {
+        if (p[1] as f64) > bottom + SEAT_REACH {
+            continue;
+        }
+        under = under.min(ground(p[0] as f64, p[2] as f64));
+    }
+    if !(bottom.is_finite() && under.is_finite()) {
+        return;
+    }
+    let dy = (under - sink - bottom) as f32;
+    for p in pos.iter_mut() {
+        p[1] += dy;
+    }
+}
+
+fn slab(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, c: Rgb) {
+    o.cube(a0, a1, y0, y1, b0, b1, BuildingMat::Oak, c, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn legs(o: &mut Out, a0: f64, a1: f64, b0: f64, b1: f64, top: f64, t: f64, c: Rgb) {
+    for (a, b) in [(a0 + t, b0 + t), (a1 - t, b0 + t), (a0 + t, b1 - t), (a1 - t, b1 - t)] {
+        o.cube(a - t, a + t, 0.0, top, b - t, b + t, BuildingMat::Oak, c, false);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prism(o: &mut Out, a: f64, b: f64, r: f64, y0: f64, y1: f64, n: usize, m: BuildingMat, c: Rgb, top: bool) {
+    let tau = std::f64::consts::TAU;
+    let p = |k: usize, y: f64| -> V3 {
+        let t = (k as f64 / n as f64) * tau;
+        [a + t.cos() * r, y, b + t.sin() * r]
+    };
+    for k in 0..n {
+        let t = ((k as f64 + 0.5) / n as f64) * tau;
+        let (s0, s1) = ((k as f64 / n as f64) * tau * r, ((k + 1) as f64 / n as f64) * tau * r);
+        o.quad([p(k, y0), p(k + 1, y0), p(k + 1, y1), p(k, y1)], [t.cos(), 0.0, t.sin()], [[s0, y0], [s1, y0], [s1, y1], [s0, y1]], m, c);
+        if top {
+            let (q0, q1) = (p(k, y1), p(k + 1, y1));
+            o.tri([q0, q1, [a, y1, b]], [0.0, 1.0, 0.0], [[q0[0], q0[2]], [q1[0], q1[2]], [a, b]], m, c);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dome(o: &mut Out, a: f64, b: f64, r: f64, y0: f64, h: f64, n: usize, m: BuildingMat, c: Rgb) {
+    let bands = 4;
+    let tau = std::f64::consts::TAU;
+    let hp = std::f64::consts::FRAC_PI_2;
+    let p = |k: usize, i: usize| -> V3 {
+        let t = (i as f64 / bands as f64) * hp;
+        let q = (k as f64 / n as f64) * tau;
+        [a + q.cos() * r * t.cos(), y0 + h * t.sin(), b + q.sin() * r * t.cos()]
+    };
+    for k in 0..n {
+        for i in 0..bands {
+            let q = ((k as f64 + 0.5) / n as f64) * tau;
+            let t = ((i as f64 + 0.5) / bands as f64) * hp;
+            let nrm = [q.cos() * t.cos() * h, t.sin() * r, q.sin() * t.cos() * h];
+            let pts = [p(k, i), p(k + 1, i), p(k + 1, i + 1), p(k, i + 1)];
+            if i == bands - 1 {
+                o.tri([pts[0], pts[1], pts[2]], nrm, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]], m, c);
+            } else {
+                o.quad(pts, nrm, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], m, c);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gable(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, m: BuildingMat, c: Rgb) {
+    let am = (a0 + a1) / 2.0;
+    let (rise, run) = (y1 - y0, am - a0);
+    for (ae, s) in [(a0, -1.0), (a1, 1.0)] {
+        let p = [[ae, y0, b0], [am, y1, b0], [am, y1, b1], [ae, y0, b1]];
+        let uv = p.map(|q: V3| [q[2], (q[0] - ae).hypot(q[1] - y0)]);
+        o.quad(p, [s * rise, run, 0.0], uv, m, c);
+        o.quad(p, [-s * rise, -run, 0.0], uv, m, c);
+    }
+    for b in [b0, b1] {
+        o.tri([[a0, y0, b], [a1, y0, b], [am, y1, b]], [0.0, 0.0, if b == b0 { -1.0 } else { 1.0 }], [[a0, y0], [a1, y0], [am, y1]], m, c);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lean(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, m: BuildingMat, c: Rgb) {
+    let p = [[a0, y0, b0], [a1, y1, b0], [a1, y1, b1], [a0, y0, b1]];
+    let n = [y0 - y1, a1 - a0, 0.0];
+    let uv = p.map(|q: V3| [q[2], q[0]]);
+    o.quad(p, n, uv, m, c);
+    o.quad(p, [-n[0], -n[1], 0.0], uv, m, c);
+}
+
+fn flat(o: &mut Out, a0: f64, a1: f64, y: f64, b0: f64, b1: f64, m: BuildingMat, c: Rgb) {
+    o.quad([[a0, y, b0], [a1, y, b0], [a1, y, b1], [a0, y, b1]], [0.0, 1.0, 0.0], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], m, c);
+}
+
+fn dim(c: Rgb, k: f64) -> Rgb {
+    c.map(|v| (v as f64 * k).round() as u8)
+}
+
+fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
+    use BuildingMat as M;
+    let sides = if detail { 10 } else { 6 };
+    match f.kind {
+        FixtureKind::Bench => {
+            slab(o, -0.17, 0.17, BENCH_SEAT - 0.06, BENCH_SEAT, -0.9, 0.9, TIMBER);
+            for b in [-0.75, 0.75] {
+                o.cube(-0.13, 0.13, -LEG_DOWN, BENCH_SEAT - 0.06, b - 0.04, b + 0.04, M::Oak, DARK, false);
+            }
+        }
+        FixtureKind::Table => {
+            slab(o, -0.4, 0.4, 0.72, 0.78, -0.8, 0.8, TIMBER);
+            legs(o, -0.4, 0.4, -0.8, 0.8, 0.72, 0.05, DARK);
+            if detail {
+                o.cube(-0.1, 0.0, 0.78, 0.92, 0.2, 0.3, M::Oak, LIGHT_WOOD, false);
+                o.cube(0.05, 0.15, 0.78, 0.9, -0.35, -0.25, M::Slate, IRON, false);
+            }
+        }
+        FixtureKind::Barrel => {
+            prism(o, 0.0, 0.0, 0.3, 0.0, 0.9, sides, M::Oak, TIMBER, true);
+            if detail {
+                for y in [0.15, 0.72] {
+                    prism(o, 0.0, 0.0, 0.315, y, y + 0.05, sides, M::Slate, IRON, false);
+                }
+            }
+        }
+        FixtureKind::Stall => {
+            let cloth = pick(r, &CLOTHS);
+            o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            for (a, b, h) in [(-1.55, -1.3, 2.25), (-1.55, 1.3, 2.25), (0.45, -1.3, 1.95), (0.45, 1.3, 1.95)] {
+                o.cube(a - 0.05, a + 0.05, 0.0, h, b - 0.05, b + 0.05, M::Oak, DARK, false);
+            }
+            let p = [[-1.7, 2.3, -1.4], [0.75, 1.9, -1.4], [0.75, 1.9, 1.4], [-1.7, 2.3, 1.4]];
+            let n = [0.16, 0.99, 0.0];
+            let uv = p.map(|q: V3| [q[0], q[2]]);
+            o.quad(p, n, uv, M::Plaster, cloth);
+            o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, dim(cloth, 0.75));
+            if detail {
+                o.quad([[0.75, 1.9, -1.4], [0.75, 1.9, 1.4], [0.75, 1.62, 1.4], [0.75, 1.62, -1.4]], [1.0, 0.0, 0.0], [[-1.4, 1.9], [1.4, 1.9], [1.4, 1.62], [-1.4, 1.62]], M::Plaster, cloth);
+                for i in 0..4 {
+                    let b = -0.9 + i as f64 * 0.6 + r.range(-0.1, 0.1);
+                    let w = r.range(0.14, 0.24);
+                    let h = r.range(0.1, 0.22);
+                    let c = pick(r, &WARES);
+                    o.cube(-0.25, 0.25, 0.92, 0.92 + h, b - w, b + w, M::Plaster, c, false);
+                }
+            }
+        }
+        FixtureKind::Well => {
+            prism(o, 0.0, 0.0, 0.78, 0.0, 0.75, if detail { 14 } else { 8 }, M::Ashlar, STONE, true);
+            flat(o, -0.6, 0.6, 0.76, -0.6, 0.6, M::Slate, WATER);
+            for b in [-0.72, 0.72] {
+                o.cube(-0.07, 0.07, 0.7, 2.2, b - 0.07, b + 0.07, M::Oak, DARK, false);
+            }
+            o.cube(-0.05, 0.05, 1.6, 1.7, -0.78, 0.78, M::Oak, TIMBER, false);
+            gable(o, -0.65, 0.65, 2.15, 2.6, -0.95, 0.95, M::Shingle, TIMBER);
+            if detail {
+                o.cube(-0.12, 0.12, 1.15, 1.4, -0.12, 0.12, M::Oak, TIMBER, false);
+            }
+        }
+        FixtureKind::Forge => {
+            o.cube(-0.55, 0.55, 0.0, 0.8, -0.6, 0.6, M::Rubble, RUBBLE, false);
+            flat(o, -0.4, 0.4, 0.81, -0.45, 0.45, M::Slate, [150, 64, 34]);
+            o.cube(0.15, 0.55, 0.8, 1.9, -0.45, 0.45, M::Rubble, SOOT, false);
+            o.cube(0.2, 0.5, 1.9, 2.7, -0.2, 0.2, M::Rubble, SOOT, false);
+        }
+        FixtureKind::Anvil => {
+            prism(o, 0.0, 0.0, 0.23, 0.0, 0.5, sides, M::Oak, TIMBER, true);
+            o.cube(-0.12, 0.12, 0.5, 0.6, -0.2, 0.2, M::Plaster, FORGED, false);
+            o.cube(-0.07, 0.07, 0.6, 0.68, -0.13, 0.13, M::Plaster, FORGED, false);
+            o.cube(-0.13, 0.13, 0.68, 0.8, -0.3, 0.26, M::Plaster, FORGED, false);
+            if detail {
+                o.cube(-0.07, 0.07, 0.71, 0.79, 0.26, 0.44, M::Plaster, FORGED, false);
+            }
+        }
+        FixtureKind::Quench => {
+            o.cube(-0.25, 0.25, 0.0, 0.55, -0.45, 0.45, M::Oak, TIMBER, false);
+            if detail {
+                for y in [0.08, 0.44] {
+                    o.cube(-0.26, 0.26, y, y + 0.05, -0.46, 0.46, M::Plaster, FORGED, false);
+                }
+            }
+            flat(o, -0.2, 0.2, 0.5, -0.4, 0.4, M::Slate, WATER);
+        }
+        FixtureKind::Oven => {
+            o.cube(-0.6, 0.6, 0.0, 0.6, -0.6, 0.6, M::Rubble, RUBBLE, false);
+            dome(o, 0.0, 0.0, 0.55, 0.6, 0.6, sides, M::Rubble, [196, 160, 128]);
+            o.quad([[-0.56, 0.62, -0.2], [-0.56, 0.62, 0.2], [-0.5, 0.92, 0.2], [-0.5, 0.92, -0.2]], [-1.0, 0.0, 0.0], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], M::Slate, [34, 26, 22]);
+        }
+        FixtureKind::Workbench => {
+            slab(o, -0.3, 0.3, 0.8, 0.88, -0.9, 0.9, LIGHT_WOOD);
+            legs(o, -0.3, 0.3, -0.9, 0.9, 0.8, 0.05, DARK);
+            if detail {
+                o.cube(-0.15, 0.15, 0.88, 0.98, 0.3, 0.7, M::Oak, TIMBER, false);
+                o.cube(-0.05, 0.05, 0.88, 0.93, -0.6, -0.2, M::Slate, IRON, false);
+            }
+        }
+        FixtureKind::Trough => {
+            o.cube(-0.25, 0.25, 0.0, 0.5, -0.9, 0.9, M::Oak, DARK, false);
+            flat(o, -0.2, 0.2, 0.45, -0.85, 0.85, M::Slate, WATER);
+        }
+        FixtureKind::Woodpile => {
+            o.cube(-0.3, 0.3, 0.0, 0.9, -0.8, 0.8, M::Oak, LIGHT_WOOD, false);
+            if detail {
+                for i in 0..3 {
+                    let y = i as f64 * 0.28;
+                    o.cube(0.3, 0.32, 0.1 + y, 0.32 + y, -0.75, 0.75, M::Oak, [176, 146, 108], false);
+                }
+            }
+            lean(o, -0.4, 0.45, 1.25, 1.0, -0.9, 0.9, M::Shingle, TIMBER);
+        }
+        FixtureKind::Chopblock => {
+            prism(o, 0.0, 0.0, 0.28, 0.0, 0.45, sides, M::Oak, TIMBER, true);
+            if detail {
+                o.cube(-0.03, 0.03, 0.45, 0.62, -0.015, 0.015, M::Oak, LIGHT_WOOD, false);
+                o.cube(-0.06, 0.06, 0.6, 0.66, -0.02, 0.1, M::Slate, IRON, false);
+            }
+        }
+        FixtureKind::Garden => {
+            for b in [-0.6, 0.6] {
+                o.cube(-1.0, 1.0, 0.0, 0.14, b - 0.42, b + 0.42, M::Rubble, EARTH, false);
+                if detail {
+                    for i in 0..5 {
+                        let a = -0.8 + i as f64 * 0.4;
+                        let top = 0.3 + r.range(0.0, 0.1);
+                        o.cube(a - 0.12, a + 0.12, 0.14, top, b - 0.12, b + 0.12, M::Thatch, LEAVES, false);
+                    }
+                }
+            }
+        }
+        FixtureKind::Washline => {
+            for b in [-1.5, 1.5] {
+                o.cube(-0.05, 0.05, 0.0, 1.85, b - 0.05, b + 0.05, M::Oak, DARK, false);
+            }
+            o.cube(-0.01, 0.01, 1.76, 1.78, -1.5, 1.5, M::Oak, LINEN, false);
+            for i in 0..(if detail { 4 } else { 2 }) {
+                let b = -1.1 + i as f64 * 0.7 + r.range(-0.1, 0.1);
+                let w = r.range(0.2, 0.32);
+                let h = r.range(0.45, 0.8);
+                let c = pick(r, &CLOTHS);
+                let p = [[0.0, 1.76, b - w], [0.0, 1.76, b + w], [0.0, 1.76 - h, b + w], [0.0, 1.76 - h, b - w]];
+                let uv = p.map(|q: V3| [q[2], q[1]]);
+                o.quad(p, [1.0, 0.0, 0.0], uv, M::Plaster, c);
+                o.quad(p, [-1.0, 0.0, 0.0], uv, M::Plaster, c);
+            }
+        }
+        FixtureKind::Chickens => {
+            for (a, b) in [(-0.35, -0.45), (0.35, -0.45), (-0.35, 0.45), (0.35, 0.45)] {
+                o.cube(a - 0.04, a + 0.04, 0.0, 0.35, b - 0.04, b + 0.04, M::Oak, DARK, false);
+            }
+            o.cube(-0.4, 0.4, 0.35, 0.95, -0.5, 0.5, M::Oak, TIMBER, false);
+            gable(o, -0.5, 0.5, 0.95, 1.25, -0.6, 0.6, M::Shingle, DARK);
+            if detail {
+                o.quad([[-0.12, 0.4, 0.52], [0.12, 0.4, 0.52], [0.12, 0.0, 1.0], [-0.12, 0.0, 1.0]], [0.0, 0.77, 0.64], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], M::Oak, LIGHT_WOOD);
+            }
+        }
+        FixtureKind::Grave => {
+            o.cube(-0.45, 0.95, -0.02, 0.18, -0.38, 0.38, M::Rubble, EARTH, false);
+            let c = pick(r, &[STONE, RUBBLE, [186, 182, 172]]);
+            o.cube(1.0, 1.13, 0.0, 0.75, -0.28, 0.28, M::Ashlar, c, false);
+        }
+        FixtureKind::Offering => {
+            o.cube(-0.32, 0.32, 0.0, 0.85, -0.32, 0.32, M::Ashlar, STONE, false);
+            o.cube(-0.38, 0.38, 0.85, 0.95, -0.38, 0.38, M::Ashlar, STONE, false);
+            if detail {
+                prism(o, 0.0, 0.0, 0.16, 0.95, 1.03, 8, M::Slate, [150, 120, 80], true);
+            }
+        }
+        FixtureKind::Hayrack => {
+            o.cube(-0.35, 0.35, 0.0, 1.3, -0.85, 0.85, M::Oak, DARK, false);
+            o.cube(-0.3, 0.3, 0.6, 1.45, -0.8, 0.8, M::Thatch, [236, 214, 150], false);
+        }
+        FixtureKind::Crane => {
+            for (a0, a1, b0, b1) in [(-0.9, 0.9, -0.14, 0.14), (-0.14, 0.14, -0.9, 0.9)] {
+                o.cube(a0, a1, 0.0, 0.22, b0, b1, M::Oak, DARK, false);
+            }
+            o.cube(-0.18, 0.18, 0.22, 6.5, -0.18, 0.18, M::Oak, TIMBER, false);
+            beam(o, [-0.6, 6.3, 0.0], [4.6, 6.75, 0.0], 0.13, DARK, M::Oak);
+            beam(o, [0.1, 3.6, 0.0], [2.8, 6.55, 0.0], 0.09, TIMBER, M::Oak);
+            beam(o, [0.0, 0.22, 0.7], [0.0, 2.2, 0.12], 0.07, TIMBER, M::Oak);
+            beam(o, [0.0, 0.22, -0.7], [0.0, 2.2, -0.12], 0.07, TIMBER, M::Oak);
+            o.cube(4.42, 4.46, 2.4, 6.7, -0.02, 0.02, M::Oak, LINEN, false);
+            o.cube(3.9, 5.0, 1.3, 2.4, -0.55, 0.55, M::Oak, LIGHT_WOOD, false);
+            if detail {
+                prism(o, -0.55, 0.0, 0.32, 0.7, 1.15, sides, M::Oak, TIMBER, true);
+                o.cube(-0.62, -0.48, 0.55, 1.3, 0.36, 0.42, M::Oak, DARK, false);
+                o.cube(-0.62, -0.48, 0.55, 1.3, -0.42, -0.36, M::Oak, DARK, false);
+                o.cube(-0.95, -0.85, 0.85, 1.0, 0.36, 0.6, M::Slate, IRON, false);
+            }
+        }
+        FixtureKind::Cargo => {
+            let n = if detail { 9 } else { 6 };
+            let mut base: Vec<(f64, f64, f64, f64)> = Vec::new();
+            for i in 0..n {
+                let h = r.range(0.5, 0.8);
+                let c = pick(r, &[LIGHT_WOOD, TIMBER, [168, 138, 98]]);
+                let (a, b, w, y);
+                if i < 6 {
+                    let row = i % 2;
+                    a = if row == 1 { 0.5 } else { -0.5 } + r.range(-0.1, 0.1);
+                    b = -0.9 + ((i / 2) % 3) as f64 * 0.9 + r.range(-0.08, 0.08);
+                    w = r.range(0.32, 0.44);
+                    y = 0.0;
+                    base.push((a, b, w, h));
+                } else {
+                    let under = base[i - 6];
+                    a = under.0;
+                    b = under.1;
+                    w = under.2.min(r.range(0.32, 0.44));
+                    y = under.3;
+                }
+                o.cube(a - w, a + w, y, y + h, b - w, b + w, M::Oak, c, false);
+            }
+            if detail {
+                prism(o, 0.7, 1.0, 0.28, 0.0, 0.82, sides, M::Oak, TIMBER, true);
+                o.cube(-0.85, -0.45, 0.0, 0.32, 0.75, 1.15, M::Thatch, [190, 170, 130], false);
+            }
+        }
+        FixtureKind::Nets => {
+            for b in [-1.6, 1.6] {
+                o.cube(-0.06, 0.06, 0.0, 2.3, b - 0.06, b + 0.06, M::Oak, DARK, false);
+            }
+            o.cube(-0.03, 0.03, 2.08, 2.14, -1.6, 1.6, M::Oak, DARK, false);
+            let net = pick(r, &[[92, 98, 76], [118, 96, 70], [70, 86, 90]]);
+            let p = [[0.0, 2.08, -1.5], [0.0, 2.08, 1.5], [0.0, 0.35, 1.3], [0.0, 0.45, -1.35]];
+            let uv = p.map(|q: V3| [q[2], q[1]]);
+            o.quad(p, [1.0, 0.0, 0.0], uv, M::Thatch, net);
+            o.quad(p, [-1.0, 0.0, 0.0], uv, M::Thatch, net);
+            if detail {
+                for i in 0..6 {
+                    let b = -1.3 + i as f64 * 0.52;
+                    o.cube(-0.06, 0.06, 1.96, 2.06, b - 0.06, b + 0.06, M::Plaster, [206, 150, 70], false);
+                }
+            }
+        }
+        FixtureKind::Fishstall => {
+            o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            for (a, b, h) in [(-1.35, -1.2, 2.15), (-1.35, 1.2, 2.15), (0.45, -1.2, 1.85), (0.45, 1.2, 1.85)] {
+                o.cube(a - 0.05, a + 0.05, 0.0, h, b - 0.05, b + 0.05, M::Oak, DARK, false);
+            }
+            let p = [[-1.5, 2.2, -1.3], [0.6, 1.8, -1.3], [0.6, 1.8, 1.3], [-1.5, 2.2, 1.3]];
+            let n = [0.19, 0.98, 0.0];
+            let uv = p.map(|q: V3| [q[0], q[2]]);
+            o.quad(p, n, uv, M::Plaster, LINEN);
+            o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, [200, 194, 178]);
+            if detail {
+                for i in 0..4 {
+                    let b = -0.9 + i as f64 * 0.6;
+                    o.cube(-0.32, 0.32, 0.92, 0.98, b - 0.26, b + 0.26, M::Oak, DARK, false);
+                    for k in 0..3 {
+                        let c = pick(r, &FISH);
+                        let a = -0.24 + k as f64 * 0.17;
+                        o.cube(a, a + 0.1, 0.98, 1.04, b - 0.2, b + 0.2, M::Slate, c, false);
+                    }
+                }
+                prism(o, 0.75, -0.7, 0.3, 0.0, 0.5, sides, M::Oak, TIMBER, true);
+            }
+        }
+        FixtureKind::Field | FixtureKind::Paddock => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// Fixture meshes match the TypeScript generator's.
+    #[test]
+    #[ignore = "full"]
+    fn meshes_match_typescript() {
+        use FixtureKind::*;
+        let kinds = [Well, Stall, Bench, Table, Barrel, Forge, Anvil, Quench, Oven, Workbench, Trough, Woodpile, Chopblock, Garden, Washline, Chickens, Grave, Offering, Hayrack, Crane, Cargo, Nets, Fishstall];
+        let height = |x: f64, z: f64| 3.0 * (x / 40.0).sin() + 2.0 * (z / 55.0).cos();
+        let data: Value = serde_json::from_str(include_str!("testdata_fixtures.json")).unwrap();
+        for case in data.as_array().unwrap() {
+            let v = &case["f"];
+            let id = v["id"].as_u64().unwrap() as usize;
+            let f = Fixture { id, kind: kinds[(id - 1) / 3], x: v["x"].as_f64().unwrap(), z: v["z"].as_f64().unwrap(), yaw: v["yaw"].as_f64().unwrap(), building: None };
+            let detail = case["detail"].as_bool().unwrap();
+            let m = fixture_mesh(&[f], &height, [f.x, 0.0, f.z], detail, &|_, _| true);
+            assert_eq!(m.position.len() as u64, case["verts"].as_u64().unwrap(), "{:?} {detail}", f.kind);
+            assert_eq!(m.triangle_count() as u64, case["tris"].as_u64().unwrap(), "{:?} {detail}", f.kind);
+            let mut sum = [0f64; 4];
+            for p in &m.position {
+                for i in 0..3 {
+                    sum[i] += p[i] as f64;
+                }
+            }
+            for uv in &m.uv {
+                sum[3] += (uv[0] + uv[1]) as f64;
+            }
+            for i in 0..4 {
+                let want = case["sum"][i].as_f64().unwrap();
+                assert!((sum[i] - want).abs() < 0.05 + want.abs() * 1e-5, "{:?} {detail} sum {i}: {} vs {want}", f.kind, sum[i]);
+            }
+        }
+    }
+}
