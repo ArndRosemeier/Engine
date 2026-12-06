@@ -173,6 +173,12 @@ fn setup_lab(world: &mut World, at: Vec3) -> EngineResult<()> {
             .turbulence(0.9)
             .erosion(0.3),
     )?;
+    let ring = shapes::polygon(p + Vec3::new(0.0, 0.6, 0.0), Vec3::Y, 0.4, 7, 0.0);
+    world.fx_lines_mut().spawn(
+        FxLine::closed(ring, rgb(255, 220, 150))
+            .width(0.01)
+            .glow(6.0),
+    )?;
     if setting("SPELL_FX_LAB_DARK").is_none() {
         world.add_lamp(Lamp::point(p, rgb(255, 138, 60), 7.0, 7.0))?;
     }
@@ -213,6 +219,9 @@ fn main() -> EngineResult<()> {
     let view = setting("SPELL_FX_VIEW").unwrap_or_else(|| "caster".into());
     let row = setting("SPELL_FX_ROW").is_some();
     let lab = setting("SPELL_FX_LAB").is_some();
+    // A look growing on the deer alone (`SPELL_FX_BODY=frost|char|veins|holy|glow`).
+    let body_look = setting("SPELL_FX_BODY");
+    let mut body_id: Option<BodyFxId> = None;
     let mut spells: Vec<Fx> = Vec::new();
     let mut scene: Option<Scene> = None;
     let mut next_cast = 0.5;
@@ -242,6 +251,16 @@ fn main() -> EngineResult<()> {
             if lab {
                 setup_lab(world, at)?;
             }
+            if let Some(look) = body_look.as_deref() {
+                let fx = match look {
+                    "char" => BodyFx::char(s.target),
+                    "veins" => BodyFx::veins(s.target, rgb(150, 70, 255)),
+                    "holy" => BodyFx::holy(s.target),
+                    "glow" => BodyFx::glow(s.target, rgb(120, 200, 255)),
+                    _ => BodyFx::frost(s.target),
+                };
+                body_id = Some(world.body_fx_mut().spawn(fx.amount(0.0))?);
+            }
             scene = Some(s);
         }
         let Some(s) = scene.as_ref() else {
@@ -262,7 +281,12 @@ fn main() -> EngineResult<()> {
         if frame.input.pressed(Key::Space) {
             next_cast = frame.time;
         }
-        if !row && !lab && !spells.is_empty() && frame.time >= next_cast {
+        if let Some(id) = body_id {
+            if let Some(f) = world.body_fx_mut().get_mut(id) {
+                f.amount = (frame.time / 3.0).min(1.0);
+            }
+        }
+        if !row && !lab && body_id.is_none() && !spells.is_empty() && frame.time >= next_cast {
             let play = FxPlay::between(s.caster, s.target)
                 .cast_time(1.2)
                 .power(power)

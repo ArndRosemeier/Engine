@@ -100,6 +100,27 @@ impl Renderer {
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
             let (scene_view, scene_texture) = (scene_view.clone(), scene_texture.clone());
+            let bodies: Vec<_> = world
+                .body_fx()
+                .visible()
+                .filter_map(|fx| {
+                    let gpu = self.gpu_skinned.get(&fx.entity)?;
+                    self.frustum
+                        .intersects(gpu.bounds)
+                        .then(|| (gpu, fx_volumes_gpu::BodyRaw::of(fx)))
+                })
+                .collect();
+            self.fx_volumes.encode_bodies(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                &scene_texture,
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                view_proj,
+                camera.eye(),
+                &bodies,
+            );
             self.fx_volumes.encode(
                 &self.device,
                 &self.queue,
@@ -109,6 +130,18 @@ impl Renderer {
                 self.taa.reactive_view(),
                 self.pipelines.scene_bind_group(self.main_uniform_slot),
                 view_proj,
+                camera.eye(),
+            );
+            self.fx_lines.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                self.taa.reactive_view(),
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                (scene_texture.width(), scene_texture.height()),
+                view_proj,
+                camera.projection_matrix(aspect),
                 camera.eye(),
             );
             self.particles.encode_draw(

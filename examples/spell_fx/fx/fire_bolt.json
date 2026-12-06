@@ -2,6 +2,9 @@
   "name": "fire bolt",
   "speed": 22,
   "layers": [
+    { "phase": "cast", "at": "caster_hand", "kind": "sound", "file": "sounds/fire_cast.mp3", "volume": 0.8 },
+    { "phase": "travel", "at": "projectile", "kind": "sound", "file": "sounds/fire_flight.mp3", "volume": 0.9, "looped": true },
+    { "phase": "impact", "at": "target", "kind": "sound", "file": "sounds/fire_impact.mp3" },
     { "phase": "cast", "at": "caster_hand", "fade_out": 0.15,
       "kind": "volume", "look": "fire", "radius": [0.03, 0.13], "heat": [2, 5],
       "flow": [0, 1.2, 0], "detail": 5, "turbulence": 1.0 },

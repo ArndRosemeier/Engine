@@ -26,6 +26,7 @@
 //! # Ok(()) }
 //! ```
 use crate::audio::{PlaySound, Sound, SoundId};
+use crate::body_fx::BodyFx;
 use crate::decals::{Decal, DecalId, DecalKind};
 use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId};
 use crate::lamps::{Lamp, LampId};
@@ -319,9 +320,118 @@ fn decal_life() -> f32 {
     8.0
 }
 
+/// The figure of a sigil layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxSigilShape {
+    /// A regular polygon of `sides` corners (a halo: 6 to 8).
+    Polygon,
+    /// A circle.
+    Ring,
+    /// A star polygon: `sides` corners, every `step`-th joined (a seal).
+    Star,
+    /// An icosahedron's edges: a crystal cage.
+    Lattice,
+    /// A forked bolt from the caster's hand to the target, re-struck
+    /// `strikes` times a second.
+    Lightning,
+}
+
+/// The plane a flat sigil lies in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxSigilPlane {
+    /// Level, like a halo or a rune circle on the ground.
+    #[default]
+    Level,
+    /// Facing the target (a ward in front of the caster).
+    Facing,
+}
+
+/// Crisp lines of light ([`crate::FxLine`]): halos, seals, lattices,
+/// lightning.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxSigilLayer {
+    pub shape: FxSigilShape,
+    /// Radius at the start and end, metres at power 1 (lightning: how far
+    /// it kicks sideways, as a share of its length).
+    pub radius: [f32; 2],
+    #[serde(default = "six")]
+    pub sides: u32,
+    #[serde(default = "two")]
+    pub step: u32,
+    #[serde(default)]
+    pub plane: FxSigilPlane,
+    /// Turns per second about its axis (lattice: tumbles).
+    #[serde(default)]
+    pub spin: f32,
+    /// Line width, metres.
+    #[serde(default = "line_width")]
+    pub width: f32,
+    #[serde(default = "white")]
+    pub color: FxColor,
+    /// Glow at the start and end.
+    #[serde(default = "line_glow")]
+    pub glow: [f32; 2],
+    /// Lightning: new paths per second.
+    #[serde(default = "strikes")]
+    pub strikes: f32,
+}
+
+fn six() -> u32 {
+    6
+}
+fn two() -> u32 {
+    2
+}
+fn line_width() -> f32 {
+    0.01
+}
+fn line_glow() -> [f32; 2] {
+    [3.0, 3.0]
+}
+fn strikes() -> f32 {
+    12.0
+}
+
+/// What grows on the anchor's body ([`crate::BodyLook`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FxBodyLook {
+    Frost,
+    Char,
+    Veins,
+    Holy,
+    Glow,
+}
+
+/// A look on the anchor's body (caster or target; animated bodies only):
+/// frost creeping over it, char, veins, holy light.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxBodyLayer {
+    pub look: FxBodyLook,
+    /// How far it has grown at the layer's start and end (0..1).
+    #[serde(default = "full_amount")]
+    pub amount: [f32; 2],
+    /// Colour of its glowing parts (the look's own colour if left out).
+    #[serde(default)]
+    pub color: Option<FxColor>,
+    /// Brightness of its glowing parts (the look's own if left out).
+    #[serde(default)]
+    pub glow: Option<f32>,
+}
+
+fn full_amount() -> [f32; 2] {
+    [1.0, 1.0]
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FxWhat {
+    Body(FxBodyLayer),
+    Sigil(FxSigilLayer),
     Volume(FxVolumeLayer),
     Particles(FxParticleLayer),
     Light(FxLightLayer),
@@ -430,6 +540,26 @@ impl Fx {
                         return bad(format!("layer {i}: light needs a range above 0"));
                     }
                 }
+                FxWhat::Body(b) => {
+                    if !b.amount.iter().all(|a| (0.0..=1.0).contains(a))
+                        || b.glow.is_some_and(|g| !(g >= 0.0))
+                    {
+                        return bad(format!(
+                            "layer {i}: body amount must be 0 to 1 and glow 0 or more"
+                        ));
+                    }
+                }
+                FxWhat::Sigil(g) => {
+                    if !(g.radius.iter().all(|r| *r >= 0.0)
+                        && g.width > 0.0
+                        && g.glow.iter().all(|v| *v >= 0.0)
+                        && g.strikes > 0.0)
+                    {
+                        return bad(format!(
+                            "layer {i}: sigil radius and glow must be 0 or more, width and strikes above 0"
+                        ));
+                    }
+                }
                 FxWhat::Sound(_) | FxWhat::Decal(_) => {}
             }
         }
@@ -450,6 +580,15 @@ impl Fx {
 pub enum FxEnd {
     Entity(EntityId),
     Point(Vec3),
+}
+
+impl FxEnd {
+    fn entity(&self) -> Option<EntityId> {
+        match self {
+            FxEnd::Entity(e) => Some(*e),
+            FxEnd::Point(_) => None,
+        }
+    }
 }
 
 /// How to play an effect: who casts it at whom, how long the cast takes,
@@ -522,6 +661,8 @@ enum Live {
     Emitter(EmitterId),
     Lamp(LampId),
     Sound(SoundId),
+    Body(crate::body_fx::BodyFxId),
+    Lines(Vec<crate::fx_lines::FxLineId>),
     Done,
 }
 
@@ -854,8 +995,18 @@ impl World {
                     power,
                     seed,
                     span: flight.0.distance(flight.1),
+                    from: flight.0,
+                    to: flight.1,
+                    age: p.time - start,
                     travelled,
                     ending: p.time > end,
+                    body: match layer.at {
+                        FxAnchor::Caster | FxAnchor::CasterHand | FxAnchor::CasterFeet => {
+                            p.play.from.entity()
+                        }
+                        FxAnchor::Target | FxAnchor::TargetFeet => p.play.to.entity(),
+                        _ => None,
+                    },
                 },
             );
         }
@@ -870,6 +1021,14 @@ impl World {
                 let _ = self.particles_mut().stop(id);
             }
             Live::Lamp(id) => self.remove_lamp(id),
+            Live::Body(id) => {
+                self.body_fx_mut().remove(id);
+            }
+            Live::Lines(ids) => {
+                for id in ids {
+                    self.fx_lines_mut().remove(id);
+                }
+            }
             Live::Sound(id) => {
                 if let FxWhat::Sound(s) = &layer.what {
                     if s.looped {
@@ -973,6 +1132,66 @@ impl World {
                 }
                 _ => {}
             },
+            FxWhat::Sigil(g) => {
+                let lines = sigil_lines(g, &s);
+                let ids = match std::mem::replace(live, Live::Done) {
+                    Live::Lines(ids) if ids.len() == lines.len() => ids,
+                    Live::Lines(ids) => {
+                        for id in ids {
+                            self.fx_lines_mut().remove(id);
+                        }
+                        Vec::new()
+                    }
+                    _ => Vec::new(),
+                };
+                if ids.is_empty() {
+                    let new: Vec<_> = lines
+                        .into_iter()
+                        .filter_map(|l| self.fx_lines_mut().spawn(l).ok())
+                        .collect();
+                    *live = Live::Lines(new);
+                } else {
+                    for (id, l) in ids.iter().zip(lines) {
+                        if let Some(slot) = self.fx_lines_mut().get_mut(*id) {
+                            *slot = l;
+                        }
+                    }
+                    *live = Live::Lines(ids);
+                }
+            }
+            FxWhat::Body(b) => {
+                let Some(entity) = s.body else {
+                    *live = Live::Done;
+                    return;
+                };
+                let base = match b.look {
+                    FxBodyLook::Frost => BodyFx::frost(entity),
+                    FxBodyLook::Char => BodyFx::char(entity),
+                    FxBodyLook::Veins => BodyFx::veins(entity, Color::rgb(150, 70, 255)),
+                    FxBodyLook::Holy => BodyFx::holy(entity),
+                    FxBodyLook::Glow => BodyFx::glow(entity, Color::WHITE),
+                };
+                let amount = (b.amount[0] + (b.amount[1] - b.amount[0]) * s.k) * s.fade;
+                let mut fx = base.amount(amount.clamp(0.0, 1.0)).seed(s.seed);
+                if let Some(c) = &b.color {
+                    fx.color = c.0;
+                }
+                fx.glow = b.glow.unwrap_or(fx.glow) * s.bright;
+                match *live {
+                    Live::None => {
+                        *live = match self.body_fx_mut().spawn(fx) {
+                            Ok(id) => Live::Body(id),
+                            Err(_) => Live::Done,
+                        }
+                    }
+                    Live::Body(id) => {
+                        if let Some(slot) = self.body_fx_mut().get_mut(id) {
+                            *slot = fx;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             FxWhat::Decal(d) => {
                 if matches!(*live, Live::None) {
                     let kind = match d.decal {
@@ -1019,6 +1238,13 @@ struct LayerState {
     /// the hand); huge for other anchors.
     travelled: f32,
     ending: bool,
+    /// The body the anchor is on (caster or target), if it is an entity.
+    body: Option<EntityId>,
+    /// The flight: hand to target chest.
+    from: Vec3,
+    to: Vec3,
+    /// Seconds since the layer started.
+    age: f32,
 }
 
 fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
@@ -1231,5 +1457,64 @@ mod tests {
         }
         assert!(!world.fx_player().is_playing(h));
         assert_eq!(world.fx_volumes().len(), 0);
+    }
+}
+
+/// The lines of a sigil layer this frame.
+fn sigil_lines(g: &FxSigilLayer, s: &LayerState) -> Vec<crate::fx_lines::FxLine> {
+    use crate::fx_lines::{shapes, FxLine};
+    let r = (g.radius[0] + (g.radius[1] - g.radius[0]) * s.k) * s.grow;
+    let glow = (g.glow[0] + (g.glow[1] - g.glow[0]) * s.k) * s.bright;
+    let color = g.color.0;
+    let width = g.width * s.grow.sqrt();
+    let turn = s.age * g.spin * std::f32::consts::TAU + (s.seed % 360) as f32 * 0.0175;
+    let normal = match g.plane {
+        FxSigilPlane::Level => Vec3::Y,
+        FxSigilPlane::Facing => s.frame.z,
+    };
+    let style = |l: FxLine| l.width(width).glow(glow).opacity(s.fade.clamp(0.0, 1.0));
+    match g.shape {
+        FxSigilShape::Polygon => vec![style(FxLine::closed(
+            shapes::polygon(s.at, normal, r, g.sides, turn),
+            color,
+        ))],
+        FxSigilShape::Ring => vec![style(FxLine::closed(
+            shapes::polygon(s.at, normal, r, 48, turn),
+            color,
+        ))],
+        FxSigilShape::Star => vec![style(FxLine::closed(
+            shapes::star(s.at, normal, r, g.sides, g.step, turn),
+            color,
+        ))],
+        FxSigilShape::Lattice => {
+            let rot = glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_x(turn * 0.37);
+            shapes::lattice(s.at, r, rot)
+                .into_iter()
+                .map(|[a, b]| style(FxLine::open(vec![a, b], color)))
+                .collect()
+        }
+        FxSigilShape::Lightning => {
+            let strike = (s.age * g.strikes) as u32;
+            let seed = s.seed.wrapping_add(strike.wrapping_mul(7919));
+            let main = shapes::lightning(s.from, s.to, 10, g.radius[0].max(0.02), seed);
+            // The air around the stroke glows: a wide faint copy under it.
+            let mut out = vec![
+                style(FxLine::open(main.clone(), color))
+                    .width(width * 7.0)
+                    .glow(glow * 0.08),
+                style(FxLine::open(main.clone(), color)),
+            ];
+            for f in 0..2u32 {
+                let at = main[(8 + f as usize * 9).min(main.len() - 1)];
+                let len = s.from.distance(s.to) * 0.25;
+                let dir = (s.to - s.from).normalize_or(Vec3::Z);
+                let side = dir.cross(Vec3::Y).normalize_or(Vec3::X)
+                    * if (seed >> f) & 1 == 0 { 1.0 } else { -1.0 };
+                let end = at + (dir + side * 0.8 + Vec3::Y * 0.2).normalize() * len;
+                let fork = shapes::lightning(at, end, 6, 0.35, seed ^ (f + 1) * 977);
+                out.push(style(FxLine::open(fork, color)).width(width * 0.6));
+            }
+            out
+        }
     }
 }

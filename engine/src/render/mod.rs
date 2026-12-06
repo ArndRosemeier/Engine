@@ -3,6 +3,7 @@ mod clipmap;
 mod crowd;
 mod decals;
 pub(crate) mod frustum;
+mod fx_lines_gpu;
 mod fx_volumes_gpu;
 mod geometry;
 mod gi;
@@ -1062,6 +1063,7 @@ pub struct Renderer {
     capture_next_frame: bool,
     particles: ParticleGpu,
     fx_volumes: fx_volumes_gpu::FxVolumeGpu,
+    fx_lines: fx_lines_gpu::FxLinesGpu,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,
     postprocess: Postprocess,

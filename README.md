@@ -728,6 +728,39 @@ Destruction makes its own dust and chunks: `world.dig(pos, r)`,
 (`tile.add_fire(..)`, `tile.add_effect(..)`). Particles run by themselves;
 call `particles_mut().advance(dt)` only for slow motion or fixed steps.
 
+**Spell effects:** an effect is a JSON file of layers on a timeline: `cast`
+(at the caster's hand while the spell charges), `travel` (a projectile flying
+at `speed` m/s), `impact` and `status` (on the target while a debuff lasts).
+`let fire = Fx::load("fx/fire_bolt.json")?;` then
+`world.play_fx(&fire, FxPlay::between(caster, target).cast_time(1.2).power(2.0))?`
+plays it and returns a handle (`world.stop_fx(handle)` ends the status). Power
+makes the effect bigger (power^`power_size`, 0.5 by default), brighter and
+denser, so a strong spell looks the part. A layer is one of:
+
+- `volume`: ray-marched medium (`FxVolume`, also usable alone through
+  `world.fx_volumes_mut()`): `fire` glows by temperature with soot where it
+  cools, `smoke` is lit by sun, sky and lamps and shadows itself, `mist`
+  eats light and carries glowing filaments, `glow` is light alone, `frost`
+  is cold scattering vapour, `shimmer` bends the scene behind it (heat haze,
+  a spell's lens). Balls or capsules; `taper` thins a trail to a flame tip
+  or spreads it into smoke.
+- `body`: a look that grows over the caster's or target's animated mesh
+  (`BodyFx`, `world.body_fx_mut()`): `frost` rime, `char` with ember
+  cracks, `veins` with a running pulse, `holy` light, a `glow` rim. It sticks
+  to the skin as the body moves and `amount` grows it.
+- `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
+  in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
+  crystal `lattice`, forked `lightning` from hand to target.
+- `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
+  for the layer's life).
+
+Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
+`projectile` and `between`; `offset` is in the layer's frame (z toward the
+target). `examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
+mesmerize and lightning with their sounds, a gallery to try them
+(`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
+`SPELL_FX_BODY=frost` to watch a body look grow.
+
 **Input:** `frame.input.down(Key::W)`, `pressed(Key::Space)` (this frame only),
 `mouse_down(MouseButton::Left)`, `move_xz()` for WASD, `mouse_delta()`.
 `FlyCamera` does all of it for a free camera.
@@ -1055,7 +1088,7 @@ cargo run --release -p <name>
 | `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
-| `spell_fx` | Spell effects: volumetric fire, smoke, mist, glow and heat shimmer |
+| `spell_fx` | Spell effects as data: volumetric fire, smoke, mist and frost, looks that grow on bodies, glowing sigils and lightning, sounds, scaled by spell power |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

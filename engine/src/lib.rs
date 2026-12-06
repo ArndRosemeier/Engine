@@ -41,6 +41,7 @@ pub mod anim;
 pub mod anim_graph;
 pub mod atmosphere;
 pub mod audio;
+pub mod body_fx;
 pub mod building;
 pub mod camera;
 pub mod census;
@@ -59,6 +60,7 @@ pub mod fly;
 pub mod fracture;
 mod frame_clock;
 pub mod fx;
+pub mod fx_lines;
 pub mod fx_volumes;
 pub mod gpu_field;
 pub mod gpu_info;
@@ -141,6 +143,7 @@ pub use audio::{
     Acoustics, Audio, AudioScene, Bus, ClipId, MusicLayer, MusicTrack, Play, PlaySound, Reverb,
     Sound, SoundId, Stock, VoiceId,
 };
+pub use body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook, MAX_BODY_FX};
 pub use camera::Camera;
 pub use chunk_stream::{ChunkBuilder, ChunkPayload, ChunkStream};
 pub use collision::{
@@ -152,6 +155,7 @@ pub use custom_material::{CustomMaterial, CustomMaterialId};
 pub use debris::Shatter;
 pub use error::{EngineError, EngineResult};
 pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
+pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, MAX_FX_LINE_SEGMENTS};
 pub use fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes, MAX_FX_VOLUMES};
 /// The maths types the engine's API uses (`Vec3`, `Mat4`, `Quat`...).
 pub use glam;

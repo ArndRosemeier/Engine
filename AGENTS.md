@@ -305,6 +305,25 @@ fn skinned_hud(frame: &Frame, skin: &UiSkin, hp: f32, cooldowns: &[f32; 3]) -> O
 # fn main() {}
 ```
 
+Spell effects are data (README "Spell effects"): load the JSON once,
+play it per cast. Power scales size, light and particle counts.
+
+```rust,no_run
+use engine::prelude::*;
+
+fn setup_spells() -> EngineResult<Fx> {
+    Fx::load("fx/fire_bolt.json") // layers: cast, travel, impact, status
+}
+fn cast(world: &mut World, fire: &Fx, caster: EntityId, target: EntityId) -> EngineResult<FxHandle> {
+    world.play_fx(fire, FxPlay::between(caster, target).cast_time(1.0).power(2.0))
+}
+/// A look that grows on a body by itself, outside any effect file.
+fn freeze(world: &mut World, target: EntityId, amount: f32) -> EngineResult<BodyFxId> {
+    world.body_fx_mut().spawn(BodyFx::frost(target).amount(amount))
+}
+# fn main() {}
+```
+
 For animated characters (clips chosen by rules on speed, flags and
 triggers, with footstep events) see `examples/anim_states`; for custom
 shader looks see the next section.
@@ -424,7 +443,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Sunbeams and moonbeams: light shafts through trees and windows | `examples/light_shafts` |
 | A real sky and air, like Unreal's Sky Atmosphere: sky colours, sun colour, sky light and aerial perspective from the air | README "A physically based atmosphere" (`World::set_atmosphere`) |
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
-| Spell effects: fireballs, smoke, shadow mist, holy light, heat shimmer | `examples/spell_fx` |
+| Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

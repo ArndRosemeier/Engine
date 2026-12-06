@@ -30,6 +30,7 @@ impl Renderer {
             }
         }
         self.ribbons.sync(&self.queue, world.ribbon_frame());
+        self.fx_lines.sync(world.fx_lines().visible());
         self.fx_volumes.sync(
             world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
             world.time(),
