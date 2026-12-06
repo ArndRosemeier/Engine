@@ -1165,9 +1165,10 @@ have a CI budget of 2 minutes of running time (building them does not count):
 `tools/test.py` fails past it, so CI time cannot creep up unnoticed.
 
 Warnings are errors in this workspace. The `ci` check runs formatting,
-clippy (`-D warnings`, every example included) and the essential tests on Windows and
-Linux for every pull request and push; the full tests and the verify runs run when
-the workflow is started by hand ("Run workflow"), with the Rust version pinned in
+clippy (`-D warnings`, every example included) on Windows and Linux and the essential
+tests on Linux for every pull request and push, in about 2 minutes; the essential tests
+on Windows, the full tests and the verify runs run when the workflow is started by
+hand ("Run workflow"), with the Rust version pinned in
 `.github/workflows/ci.yml`; raise it on purpose and fix the new lints. Screenshots work headless (for example
 under Xvfb with a software Vulkan driver), which is how renders are checked
 without a GPU.

@@ -437,7 +437,9 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
 
 - Work on a branch and open a pull request into `main`. CI must be green:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `python tools/test.py` (the essential tests) on Windows and Linux.
+  on Windows and Linux, and `python tools/test.py` (the essential tests) on
+  Linux. A push costs about 2 minutes of CI; keep it there. Windows tests,
+  full tests and verify runs are the slow suite ("Run workflow").
 - Tests: only essential tests (they catch bugs that break games) run on every
   build, and each has a 10 ms budget that `tools/test.py` measures; one over
   it needs `// Over budget: <reason>` above its `#[test]`. Every other test is

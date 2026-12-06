@@ -1,9 +1,10 @@
 name: ci
 
-# Every pull request into main (and every push to main) must build, pass the
-# essential tests and be clippy-clean on Windows and Linux. The full tests and
-# the verify runs are on demand: start this workflow by hand ("Run workflow").
-# See "Testing" in README.md.
+# Every pull request into main (and every push to main) must be clippy-clean on
+# Windows and Linux and pass the essential tests on Linux, in about 2 minutes
+# (the CI budget; see "Testing" in README.md). The slow suite is on demand:
+# start this workflow by hand ("Run workflow") for the essential tests on
+# Windows, the full tests and doc examples, and the verify runs.
 on:
   pull_request:
     branches: [main]
@@ -20,6 +21,9 @@ env:
   # Clippy gains lints with every Rust release; a pinned toolchain keeps CI
   # from going red on its own. Raise it on purpose and fix what it finds.
   RUST_TOOLCHAIN: "1.97.0"
+  # No debug info in CI builds: the test build is a third faster (more on
+  # Windows, where linking writes PDBs), and nothing here reads it.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   check:
@@ -42,7 +46,12 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
 
+      # Only main saves the cache; pull requests start from main's. Workspace
+      # crates are kept too: third_party/wgpu would otherwise build every run.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
         if: runner.os == 'Linux'
@@ -51,7 +60,9 @@ jobs:
       - name: Clippy (engine and every example)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Essential tests (10 ms budget each)
+      # Linux on every push; Windows (3 minutes of compiling) in the slow suite.
+      - name: Essential tests (10 ms each, 2 minutes in all)
+        if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch'
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py
 
       - name: Full tests and doc examples (on demand)
