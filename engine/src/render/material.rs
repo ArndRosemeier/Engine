@@ -30,6 +30,8 @@ pub struct MaterialParams {
     pub sheen: [f32; 4],
     /// Hair: strand highlight strength (x) and the strands' angle from +U (y).
     pub strand: [f32; 4],
+    /// Age: moss (x), lichen (y), rain stains (z); see `Growth`.
+    pub growth: [f32; 4],
 }
 
 impl MaterialParams {
@@ -69,6 +71,12 @@ impl MaterialParams {
                 maps.look.sheen_roughness,
             ],
             strand: [maps.look.strands, maps.look.strand_rotation, 0.0, 0.0],
+            growth: [
+                maps.growth.moss,
+                maps.growth.lichen,
+                maps.growth.stains,
+                0.0,
+            ],
         }
     }
 }
@@ -90,6 +98,7 @@ struct MaterialParams {{
     scatter: vec4<f32>,
     sheen: vec4<f32>,
     strand: vec4<f32>,
+    growth: vec4<f32>,
 }};
 @group({group}) @binding(2) var normal_tex: texture_2d<f32>;
 @group({group}) @binding(3) var orm_tex: texture_2d<f32>;
@@ -702,9 +711,10 @@ mod look_tests {
     /// material after the first in the table reads its neighbour's numbers.
     #[test]
     fn material_params_match_their_wgsl_layout() {
-        // 4 scalars, emissive + has_normal, then five vec4s.
-        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 5 * 16);
-        assert!(material_wgsl(2)
-            .contains("scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,"));
+        // 4 scalars, emissive + has_normal, then six vec4s.
+        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 6 * 16);
+        assert!(material_wgsl(2).contains(
+            "scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,\n    growth: vec4<f32>,"
+        ));
     }
 }

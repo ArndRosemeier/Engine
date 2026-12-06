@@ -265,6 +265,9 @@ pub(crate) fn texture_key(
             mix(m.close_detail.to_bits() as u64);
             mix(m.breakup.to_bits() as u64);
             mix(m.relief.to_bits() as u64);
+            for g in [m.growth.moss, m.growth.lichen, m.growth.stains] {
+                mix(g.to_bits() as u64);
+            }
         }
         h
     })
