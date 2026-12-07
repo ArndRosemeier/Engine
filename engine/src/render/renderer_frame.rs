@@ -719,12 +719,18 @@ impl Renderer {
             .global_illumination()
             .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()));
         self.shadow.set_gi(gi_placement);
+        // The voxel ground is meshed finely around the camera and around
+        // the far side of open portals (World::far_views).
+        let mut voxel_eyes = vec![scene_camera.eye()];
+        if world.voxel_terrain().is_some() {
+            voxel_eyes.extend(world.far_views_in(SpaceId::DEFAULT));
+        }
         self.voxel.update(
             &self.device,
             &self.queue,
             encoder,
             world.voxel_terrain(),
-            scene_camera.eye(),
+            &voxel_eyes,
         );
         self.mark_gpu(encoder, Mark::VoxelDone);
         self.cpu_spans.mark("world.voxel", &mut t);

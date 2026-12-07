@@ -274,6 +274,84 @@ impl World {
         &self.portals
     }
 
+    /// Places the camera should be ready to see from besides its own eye,
+    /// in the default space: where a portal is about to open, say. A
+    /// streamed world loads its land (and solid ground) around them too,
+    /// models keep their detail for them and the voxel ground is meshed
+    /// finely there. At most [`MAX_FAR_VIEWS`]; an empty list clears them.
+    ///
+    /// Open portals add their own: an opening within [`FAR_VIEW_PULL_M`] of
+    /// the camera, which the camera is in front of, adds the eye it lends
+    /// the view through it. So a portal needs no call; set far views to
+    /// load a destination before its portal opens (during a spell's cast).
+    pub fn set_far_views(&mut self, points: &[Vec3]) -> EngineResult<()> {
+        if points.len() > MAX_FAR_VIEWS {
+            return Err(EngineError::InvalidValue(format!(
+                "{} far views; at most {MAX_FAR_VIEWS}",
+                points.len()
+            )));
+        }
+        if let Some(p) = points.iter().find(|p| !p.is_finite()) {
+            return Err(EngineError::InvalidValue(format!(
+                "far view {p} is not a finite point"
+            )));
+        }
+        self.far_views = points.to_vec();
+        Ok(())
+    }
+
+    /// Every place the camera can see from this frame besides its own eye:
+    /// the far views set with [`Self::set_far_views`], then the eyes lent
+    /// by nearby open portals. Each comes with the space it looks into.
+    pub fn far_views(&self) -> Vec<(Vec3, SpaceId)> {
+        let mut out: Vec<(Vec3, SpaceId)> = self
+            .far_views
+            .iter()
+            .map(|p| (*p, SpaceId::DEFAULT))
+            .collect();
+        let eye = self.camera.eye();
+        if !eye.is_finite() {
+            return out;
+        }
+        let live = self.live_space;
+        for portal in &self.portals {
+            let (Some(a), Some(b)) = (
+                self.entities.get(&portal.a()),
+                self.entities.get(&portal.b()),
+            ) else {
+                continue;
+            };
+            for (src, dst) in portal.directions(a.space, b.space, live) {
+                let Ok(plane) = self.portal_plane(src) else {
+                    continue;
+                };
+                if plane.signed_distance(eye) <= -crate::portal::PORTAL_VISIBILITY_PLANE_EPS
+                    || plane.center.distance(eye) > FAR_VIEW_PULL_M
+                {
+                    continue;
+                }
+                let dst_e = if dst == portal.a() { a } else { b };
+                let virt = crate::portal::portal_matrix(plane.transform, dst_e.transform)
+                    .transform_point3(eye);
+                if !virt.is_finite() || (dst_e.space == live && virt.distance(eye) < FAR_VIEW_MIN_M)
+                {
+                    continue;
+                }
+                out.push((virt, dst_e.space));
+            }
+        }
+        out
+    }
+
+    /// The far views that look into `space`, as points.
+    pub(crate) fn far_views_in(&self, space: SpaceId) -> Vec<Vec3> {
+        self.far_views()
+            .into_iter()
+            .filter(|(_, s)| *s == space)
+            .map(|(p, _)| p)
+            .collect()
+    }
+
     /// All openings in `live` the camera is facing, nearest first.
     pub(crate) fn visible_portals(
         &self,

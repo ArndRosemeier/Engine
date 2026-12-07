@@ -986,7 +986,9 @@ impl VoxelTerrainGpu {
     }
 
     /// The octree cut for this camera position.
-    fn select(&self, terrain: &VoxelTerrain, eye: Vec3) -> Vec<NodeKey> {
+    /// Regions to draw, finer near any of `eyes` (the camera first, then
+    /// the far views of open portals).
+    fn select(&self, terrain: &VoxelTerrain, eyes: &[Vec3]) -> Vec<NodeKey> {
         let chunk_world = terrain.volume().chunk_world_size();
         let detail = terrain.detail_distance();
         let Some(top) = self.occupancy.last() else {
@@ -1003,7 +1005,10 @@ impl VoxelTerrainGpu {
             .collect();
         while let Some(node) = stack.pop() {
             let (min, max) = node.aabb(chunk_world);
-            let dist = (eye.clamp(min, max) - eye).length();
+            let dist = eyes
+                .iter()
+                .map(|eye| (eye.clamp(min, max) - *eye).length())
+                .fold(f32::INFINITY, f32::min);
             let size = chunk_world * node.chunks() as f32;
             if node.level == 0 || dist > detail * size {
                 out.push(node);
@@ -1059,7 +1064,7 @@ impl VoxelTerrainGpu {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         terrain: Option<&VoxelTerrain>,
-        eye: Vec3,
+        eyes: &[Vec3],
     ) {
         let Some(terrain) = terrain else {
             if self.present || !self.nodes.is_empty() {
@@ -1136,7 +1141,7 @@ impl VoxelTerrainGpu {
         let rewrite_instances = self.instance_key != Some(instance_key);
         self.instance_key = Some(instance_key);
 
-        let desired = self.select(terrain, eye);
+        let desired = self.select(terrain, eyes);
         let desired_set: HashSet<NodeKey> = desired.iter().copied().collect();
         let max_level = terrain.max_lod();
 
@@ -1145,7 +1150,9 @@ impl VoxelTerrainGpu {
         let chunk_world = volume.chunk_world_size();
         let distance = |n: &NodeKey| {
             let (min, max) = n.aabb(chunk_world);
-            (eye.clamp(min, max) - eye).length_squared()
+            eyes.iter()
+                .map(|eye| (eye.clamp(min, max) - *eye).length_squared())
+                .fold(f32::INFINITY, f32::min)
         };
         let mut work: Vec<(u8, f32, NodeKey, u32)> = Vec::new();
         for &node in &desired {

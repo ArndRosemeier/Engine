@@ -217,6 +217,12 @@ pub struct StreamSettings {
     /// Tiles are populated out to this distance, in metres. Keep it at or
     /// beyond the farthest LOD distance of your models.
     pub content_distance: f32,
+    /// Around each far view (the far side of an open portal, see
+    /// [`World::far_views`]): how far the ground is drawn, and how far its
+    /// tiles are populated, in metres. Kept short: a view through a
+    /// doorway needs the land near it, not the horizon.
+    pub far_view_distance: f32,
+    pub far_view_content: f32,
     /// Water simulation window edge (metres) and cell size.
     pub water_window: f32,
     pub water_cell: f32,
@@ -240,6 +246,8 @@ impl Default for StreamSettings {
             far_cells: 32,
             tile_size: 128.0,
             content_distance: 1200.0,
+            far_view_distance: 1500.0,
+            far_view_content: 400.0,
             water_window: 384.0,
             water_cell: 1.0,
             threads: 0,
@@ -275,6 +283,13 @@ impl StreamSettings {
         }
         if !(self.content_distance.is_finite() && self.content_distance >= 0.0) {
             return bad("content_distance must be >= 0");
+        }
+        if !(self.far_view_distance.is_finite()
+            && self.far_view_distance >= 0.0
+            && self.far_view_content.is_finite()
+            && self.far_view_content >= 0.0)
+        {
+            return bad("far_view_distance and far_view_content must be >= 0");
         }
         if !(self.water_window.is_finite()
             && self.water_cell.is_finite()
@@ -700,6 +715,8 @@ pub struct WorldStream {
     inflight: HashSet<JobKey>,
     focus: Option<Vec3>,
     last_focus: Vec3,
+    /// This frame's far views (see `World::far_views`), in the default space.
+    views: Vec<Vec3>,
     // Voxel blocks.
     blocks: HashSet<IVec2>,
     block_chunks: HashMap<IVec2, usize>,
@@ -768,6 +785,7 @@ impl WorldStream {
             inflight: HashSet::new(),
             focus: None,
             last_focus: Vec3::splat(f32::NAN),
+            views: Vec::new(),
             blocks: HashSet::new(),
             block_chunks: HashMap::new(),
             ready_blocks: Vec::new(),
@@ -848,6 +866,17 @@ impl WorldStream {
                 .all(|k| self.far_built.contains_key(k))
     }
 
+    /// Whether the solid ground around `p` is loaded: the voxel block under
+    /// it and its neighbours. For a far view: the ground is there before
+    /// anyone walks through a portal onto it.
+    pub fn ground_ready_at(&self, p: Vec3) -> bool {
+        let centre = self.block_of(p);
+        let r = self.settings.voxel_blocks as i32;
+        p.is_finite()
+            && (-r..=r)
+                .all(|dz| (-r..=r).all(|dx| self.blocks.contains(&(centre + IVec2::new(dx, dz)))))
+    }
+
     fn block_of(&self, p: Vec3) -> IVec2 {
         if !p.is_finite() {
             return IVec2::ZERO;
@@ -914,6 +943,11 @@ impl WorldStream {
             return;
         }
         self.last_focus = focus;
+        self.views = world
+            .far_views_in(crate::portal::SpaceId::DEFAULT)
+            .into_iter()
+            .filter(|p| p.is_finite())
+            .collect();
         self.receive();
 
         let wanted_blocks = self.wanted_blocks(focus);
@@ -1037,7 +1071,46 @@ impl WorldStream {
             }
         }
         out.sort_by_key(|b| (*b - c).abs().max_element());
+        // Then the ground around each far view, so a walker crossing a
+        // portal lands on solid ground.
+        for v in &self.views {
+            let vc = self.block_of(*v);
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    let b = vc + IVec2::new(dx, dz);
+                    if !out.contains(&b) {
+                        out.push(b);
+                    }
+                }
+            }
+        }
         out
+    }
+
+    /// The far views as ground points.
+    fn view_points(&self) -> Vec<Vec2> {
+        self.views.iter().map(|v| Vec2::new(v.x, v.z)).collect()
+    }
+
+    /// Distance from the nearest of the focus and the far views, where a
+    /// far view's distance counts `reach / view_reach` times (so each has
+    /// its own reach on one scale): `d <= reach` means wanted.
+    fn reach_distance(
+        &self,
+        f: Vec2,
+        views: &[Vec2],
+        reach: f32,
+        view_reach: f32,
+        d: impl Fn(Vec2) -> f32,
+    ) -> f32 {
+        let mut best = d(f);
+        if view_reach > 0.0 {
+            let scale = reach / view_reach;
+            for v in views {
+                best = best.min(d(*v) * scale);
+            }
+        }
+        best
     }
 
     fn far_tree(&self, focus: Vec3, voxel: &[IVec2]) -> FarTree {
@@ -1049,23 +1122,41 @@ impl WorldStream {
         }
         let size = base * (1u64 << top) as f32;
         let f = Vec2::new(focus.x, focus.z);
-        let lo = ((f - view) / size).floor().as_ivec2();
-        let hi = ((f + view) / size).floor().as_ivec2();
-        let (vlo, vhi) = voxel.iter().fold(
-            (IVec2::splat(i32::MAX), IVec2::splat(i32::MIN)),
-            |(a, b), v| (a.min(*v), b.max(*v)),
-        );
+        let views = self.view_points();
+        let vr = self.settings.far_view_distance;
+        let mut lo = ((f - view) / size).floor().as_ivec2();
+        let mut hi = ((f + view) / size).floor().as_ivec2();
+        for v in &views {
+            lo = lo.min(((*v - vr) / size).floor().as_ivec2());
+            hi = hi.max(((*v + vr) / size).floor().as_ivec2());
+        }
         let mut tree = FarTree::default();
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let key = FarTileKey { level: top, x, z };
-                if self.far_rect_distance(key, f) <= view {
+                if self.far_reach(key, f, &views) <= view {
                     tree.roots.push(key);
-                    self.far_expand(key, f, vlo, vhi, &mut tree);
+                    self.far_expand(key, f, &views, voxel, &mut tree);
                 }
             }
         }
         tree
+    }
+
+    /// A far tile's distance on the focus's scale (see `reach_distance`).
+    fn far_reach(&self, key: FarTileKey, f: Vec2, views: &[Vec2]) -> f32 {
+        let s = &self.settings;
+        self.reach_distance(f, views, s.view_distance, s.far_view_distance, |p| {
+            self.far_rect_distance(key, p)
+        })
+    }
+
+    /// The nearest of the focus and the far views to a far tile, in metres.
+    fn far_nearest(&self, key: FarTileKey, f: Vec2, views: &[Vec2]) -> f32 {
+        views
+            .iter()
+            .map(|v| self.far_rect_distance(key, *v))
+            .fold(self.far_rect_distance(key, f), f32::min)
     }
 
     fn far_size(&self, level: u8) -> f32 {
@@ -1098,23 +1189,32 @@ impl WorldStream {
         (f.clamp(min, max) - f).length()
     }
 
-    fn far_expand(&self, key: FarTileKey, f: Vec2, vlo: IVec2, vhi: IVec2, tree: &mut FarTree) {
+    fn far_expand(
+        &self,
+        key: FarTileKey,
+        f: Vec2,
+        views: &[Vec2],
+        voxel: &[IVec2],
+        tree: &mut FarTree,
+    ) {
         let size = self.far_size(key.level);
         // Block range this tile covers.
         let per = 1i32 << key.level;
         let blo = IVec2::new(key.x, key.z) * per;
         let bhi = blo + IVec2::splat(per - 1);
-        let over_voxels = blo.cmple(vhi).all() && bhi.cmpge(vlo).all();
+        let over_voxels = voxel
+            .iter()
+            .any(|b| blo.cmple(*b).all() && bhi.cmpge(*b).all());
         let split = key.level > 0
-            && (self.far_rect_distance(key, f) < self.settings.far_detail * size || over_voxels);
+            && (self.far_nearest(key, f, views) < self.settings.far_detail * size || over_voxels);
         if !split {
             tree.leaves.insert(key);
             return;
         }
         tree.split.insert(key);
         for child in far_children(key) {
-            if self.far_rect_distance(child, f) <= self.settings.view_distance {
-                self.far_expand(child, f, vlo, vhi, tree);
+            if self.far_reach(child, f, views) <= self.settings.view_distance {
+                self.far_expand(child, f, views, voxel, tree);
             }
         }
     }
@@ -1126,19 +1226,36 @@ impl WorldStream {
             return Vec::new();
         }
         let f = Vec2::new(focus.x, focus.z);
-        let lo = ((f - reach) / size).floor().as_ivec2();
-        let hi = ((f + reach) / size).floor().as_ivec2();
+        let views = self.view_points();
+        let vr = self.settings.far_view_content;
+        let mut lo = ((f - reach) / size).floor().as_ivec2();
+        let mut hi = ((f + reach) / size).floor().as_ivec2();
+        for v in views.iter().filter(|_| vr > 0.0) {
+            lo = lo.min(((*v - vr) / size).floor().as_ivec2());
+            hi = hi.max(((*v + vr) / size).floor().as_ivec2());
+        }
         let mut out = Vec::new();
         for z in lo.y..=hi.y {
             for x in lo.x..=hi.x {
                 let c = IVec2::new(x, z);
-                if tile_distance(c, size, f) <= reach {
+                if self.tile_reach(c, f, &views) <= reach {
                     out.push(c);
                 }
             }
         }
-        out.sort_by(|a, b| tile_distance(*a, size, f).total_cmp(&tile_distance(*b, size, f)));
+        out.sort_by(|a, b| {
+            self.tile_reach(*a, f, &views)
+                .total_cmp(&self.tile_reach(*b, f, &views))
+        });
         out
+    }
+
+    /// A populated tile's distance on the focus's content scale.
+    fn tile_reach(&self, c: IVec2, f: Vec2, views: &[Vec2]) -> f32 {
+        let s = &self.settings;
+        self.reach_distance(f, views, s.content_distance, s.far_view_content, |p| {
+            tile_distance(c, s.tile_size, p)
+        })
     }
 
     // -------------------------------------------------------------- scheduling
@@ -1156,11 +1273,12 @@ impl WorldStream {
         // ancestor is built) counts as twice as far; far ground with nothing
         // to stand in for it is urgent (it would show a hole).
         let mut ranked: Vec<(f32, JobKey)> = Vec::new();
+        let views = self.view_points();
         for k in far.leaves.iter().copied() {
             if self.far_built.contains_key(&k) {
                 continue;
             }
-            let d = self.far_rect_distance(k, f);
+            let d = self.far_nearest(k, f, &views);
             let rank = if self.far_has_built_ancestor(k) {
                 d * 2.0
             } else {
@@ -1180,13 +1298,21 @@ impl WorldStream {
                 jobs.push(JobKey::Block(*b));
                 first_block = false;
             } else {
-                ranked.push((self.block_rect_distance(*b, f), JobKey::Block(*b)));
+                let d = views
+                    .iter()
+                    .map(|v| self.block_rect_distance(*b, *v))
+                    .fold(self.block_rect_distance(*b, f), f32::min);
+                ranked.push((d, JobKey::Block(*b)));
             }
         }
         let size = self.settings.tile_size;
         for t in tiles {
             if !self.tiles.contains_key(t) && !ready_tiles.contains(t) {
-                ranked.push((tile_distance(*t, size, f), JobKey::Tile(*t)));
+                let d = views
+                    .iter()
+                    .map(|v| tile_distance(*t, size, *v))
+                    .fold(tile_distance(*t, size, f), f32::min);
+                ranked.push((d, JobKey::Tile(*t)));
             }
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1273,9 +1399,10 @@ impl WorldStream {
     }
 
     fn block_keep_range(&self, focus: Vec3) -> impl Fn(IVec2) -> bool {
-        let c = self.block_of(focus);
+        let mut centres = vec![self.block_of(focus)];
+        centres.extend(self.views.iter().map(|v| self.block_of(*v)));
         let r = self.settings.voxel_blocks as i32 + 1;
-        move |b: IVec2| (b - c).abs().max_element() <= r
+        move |b: IVec2| centres.iter().any(|c| (b - *c).abs().max_element() <= r)
     }
 
     fn unload_block(&mut self, world: &mut World, block: IVec2) {
@@ -1404,15 +1531,20 @@ impl WorldStream {
             return;
         }
         let f = Vec2::new(focus.x, focus.z);
+        let views = self.view_points();
         let size = self.settings.tile_size;
         let reach = self.settings.content_distance + size;
         let budget = self.settings.install_budget_ms;
         // Nearest first.
-        self.ready_tiles
-            .sort_by(|a, b| tile_distance(b.0, size, f).total_cmp(&tile_distance(a.0, size, f)));
+        let mut ready = std::mem::take(&mut self.ready_tiles);
+        ready.sort_by(|a, b| {
+            self.tile_reach(b.0, f, &views)
+                .total_cmp(&self.tile_reach(a.0, f, &views))
+        });
+        self.ready_tiles = ready;
         let mut first = self.stats.installed == 0;
         while let Some((coord, tile)) = self.ready_tiles.pop() {
-            if tile_distance(coord, size, f) > reach || self.tiles.contains_key(&coord) {
+            if self.tile_reach(coord, f, &views) > reach || self.tiles.contains_key(&coord) {
                 continue;
             }
             let resident = self.install_tile(world, tile);
@@ -1500,13 +1632,13 @@ impl WorldStream {
             self.unload_block(world, b);
         }
         let f = Vec2::new(focus.x, focus.z);
-        let size = self.settings.tile_size;
-        let reach = self.settings.content_distance + size;
+        let views = self.view_points();
+        let reach = self.settings.content_distance + self.settings.tile_size;
         let gone: Vec<IVec2> = self
             .tiles
             .keys()
             .copied()
-            .filter(|c| tile_distance(*c, size, f) > reach)
+            .filter(|c| self.tile_reach(*c, f, &views) > reach)
             .collect();
         // Unloading is cheap but not free: a few per frame is plenty.
         for c in gone.into_iter().take(16) {
@@ -2129,6 +2261,60 @@ mod tests {
             .volume()
             .chunk_keys()
             .all(|k| (k.x as f32 * 32.0 - 2000.0).abs() < block * 3.0));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn far_views_load_the_ground_and_tiles_around_them() {
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let model = world
+            .spawn_lod(vec![crate::lod::LodLevel::new(
+                Shape::box_at((0.0, 0.5, 0.0), (1.0, 1.0, 1.0), rgb(200, 100, 50)).unwrap(),
+                100.0,
+            )])
+            .unwrap();
+        let settings = StreamSettings {
+            far_view_content: 100.0,
+            ..small()
+        };
+        world
+            .set_stream(Some(WorldStream::new(
+                TestWorld {
+                    model: Some(model),
+                    water: false,
+                },
+                settings,
+            )))
+            .unwrap();
+        // Far past the content distance (200 m) and the voxel blocks.
+        let far = Vec3::new(1200.0, 10.0, 300.0);
+        world.set_far_views(&[far]).unwrap();
+        pump(&mut world);
+        let s = world.stream().unwrap();
+        assert!(s.ground_ready_at(far), "solid ground under the far view");
+        let tile = (Vec2::new(far.x, far.z) / s.settings.tile_size)
+            .floor()
+            .as_ivec2();
+        assert!(
+            s.tiles.contains_key(&tile),
+            "the far view's tile is populated"
+        );
+        let size = s.far_size(0);
+        assert!(
+            s.far_shown.iter().any(|k| k.level == 0
+                && Vec2::new(k.x as f32, k.z as f32) * size
+                    == (Vec2::new(far.x, far.z) / size).floor() * size),
+            "fine far ground under the far view"
+        );
+        // Without the view, it all goes again.
+        world.set_far_views(&[]).unwrap();
+        for _ in 0..40 {
+            world.tick_stream();
+        }
+        let s = world.stream().unwrap();
+        assert!(!s.ground_ready_at(far));
+        assert!(!s.tiles.contains_key(&tile));
     }
 
     #[test]

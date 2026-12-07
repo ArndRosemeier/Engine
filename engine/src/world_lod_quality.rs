@@ -81,6 +81,7 @@ impl World {
                 levels: ids,
                 places: Vec::new(),
                 assigned_for: None,
+                assigned_views: Vec::new(),
                 bounds: None,
                 assigned_zone: None,
             },
@@ -125,6 +126,7 @@ impl World {
                 levels: ids,
                 places: Vec::new(),
                 assigned_for: None,
+                assigned_views: Vec::new(),
                 bounds: None,
                 assigned_zone: None,
             },
@@ -509,25 +511,48 @@ impl World {
             return;
         }
         let eye = self.camera.eye();
+        // Open portals lend eyes too: what is seen through them keeps its
+        // detail (see World::far_views).
+        let mut eyes = vec![eye];
+        eyes.extend(self.far_views().into_iter().map(|(p, _)| p));
         let (bias, fade) = (self.lod_bias, self.lod_fade);
         let mut stale_sets: Vec<&mut LodSet> = Vec::new();
         for set in self.lods.values_mut() {
             // Far sets need a proportionally longer move to change visibly
             // (a metre at a kilometre moves a fade by a fraction of a percent).
-            let near = set
-                .bounds
-                .map_or(0.0, |(c, r)| (c.distance(eye) - r).max(0.0));
+            let near = set.bounds.map_or(0.0, |(c, r)| {
+                eyes.iter()
+                    .map(|e| (c.distance(*e) - r).max(0.0))
+                    .fold(f32::INFINITY, f32::min)
+            });
             let threshold = set.move_threshold(bias, fade).max(near * 0.01);
+            let views_changed = set.assigned_views.len() != eyes.len() - 1;
             let stale = match set.assigned_for {
                 None => true,
-                Some((at, b)) => b != bias || at.distance(eye) >= threshold,
+                Some((at, b)) => {
+                    b != bias
+                        || at.distance(eye) >= threshold
+                        || views_changed
+                        || set
+                            .assigned_views
+                            .iter()
+                            .zip(&eyes[1..])
+                            .any(|(a, e)| a.distance(*e) >= threshold)
+                }
             };
             if !stale {
                 continue;
             }
+            if views_changed {
+                set.assigned_zone = None;
+            }
             // Wholly within the same pair of thresholds as last time: no
-            // instance can have changed level.
-            let zone = set.zone(eye, bias, fade);
+            // instance can have changed level (one eye only).
+            let zone = if eyes.len() == 1 {
+                set.zone(eye, bias, fade)
+            } else {
+                None
+            };
             if zone.is_some()
                 && zone == set.assigned_zone
                 && set.assigned_for.is_some_and(|(_, b)| b == bias)
@@ -536,11 +561,12 @@ impl World {
             }
             set.assigned_zone = zone;
             set.assigned_for = Some((eye, bias));
+            set.assigned_views = eyes[1..].to_vec();
             stale_sets.push(set);
         }
         let assign_set = |set: &&mut LodSet| {
             let ends: Vec<f32> = set.levels.iter().map(|(_, d)| *d).collect();
-            let lists = crate::lod::assign(&set.places, &ends, eye, bias, fade);
+            let lists = crate::lod::assign(&set.places, &ends, &eyes, bias, fade);
             set.levels
                 .iter()
                 .map(|(e, _)| *e)
