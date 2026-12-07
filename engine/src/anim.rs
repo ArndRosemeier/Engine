@@ -425,6 +425,9 @@ pub struct Animator {
     blend_time: f32,
     /// The clip being faded out.
     fade: Option<Fade>,
+    /// Clips blended with this one at its phase (a blend space, see
+    /// [`crate::anim_graph::BlendSpace`]).
+    partners: Partners,
     /// Feet on uneven ground; see [`FootIk`].
     pub(crate) ik: Option<IkState>,
     /// A pose laid over the clips (a ragdoll, getting up), see [`PoseOverride`].
@@ -446,10 +449,18 @@ pub(crate) struct PoseOverride {
     pub weight: f32,
 }
 
+/// Most clips blended with the one playing (a blend space's other samples).
+pub(crate) const MAX_PARTNERS: usize = 8;
+
+/// Clips blended with the playing clip at its phase: `(clip index,
+/// weight)`; weight 0 marks an unused slot. The playing clip gets the rest.
+pub(crate) type Partners = [(usize, f32); MAX_PARTNERS];
+
 /// A clip fading out under the one now playing.
 #[derive(Clone, Copy, Debug)]
 struct Fade {
     clip_index: usize,
+    partners: Partners,
     time: f32,
     looping: bool,
     rate: f32,
@@ -703,6 +714,7 @@ impl Animator {
             locomotion_rate: 1.0,
             blend_time: 0.2,
             fade: None,
+            partners: [(0, 0.0); MAX_PARTNERS],
             ik: None,
             pose_override: None,
             layers: Vec::new(),
@@ -966,6 +978,7 @@ impl Animator {
         if self.blend_time > 0.0 && (idx != self.clip_index || !looping) {
             self.fade = Some(Fade {
                 clip_index: self.clip_index,
+                partners: self.partners,
                 time: self.time,
                 looping: self.looping,
                 rate: self.rate(),
@@ -976,14 +989,44 @@ impl Animator {
         self.clip_index = idx;
         self.time = 0.0;
         self.looping = looping;
+        self.partners = [(0, 0.0); MAX_PARTNERS];
         if !looping {
             self.locomotion_rate = 1.0;
         }
         Ok(())
     }
 
+    /// Blend other clips with the playing one, each at the playing clip's
+    /// phase (so gaits of different lengths keep step): `(clip index,
+    /// weight)`, the playing clip taking `1 - sum`. Indices must be valid.
+    pub(crate) fn set_partners(&mut self, partners: &[(usize, f32)]) {
+        self.partners = [(0, 0.0); MAX_PARTNERS];
+        for (slot, &(clip, w)) in self.partners.iter_mut().zip(partners) {
+            *slot = (clip, w.clamp(0.0, 1.0));
+        }
+    }
+
     fn rate(&self) -> f32 {
-        self.speed * self.locomotion_rate
+        self.speed * self.locomotion_rate * self.partner_sync()
+    }
+
+    /// With partners the cycle lasts the weighted mean of the clips'
+    /// lengths: a walk-jog mix steps at a cadence between the two.
+    fn partner_sync(&self) -> f32 {
+        let total: f32 = self.partners.iter().map(|p| p.1).sum();
+        if total <= 0.0 {
+            return 1.0;
+        }
+        let d = |i: usize| self.model.clips.get(i).map_or(0.0, |c| c.duration);
+        let main = d(self.clip_index);
+        let mixed = main * (1.0 - total).max(0.0)
+            + self.partners.iter().map(|&(c, w)| d(c) * w).sum::<f32>();
+        let norm = (1.0 - total).max(0.0) + total;
+        if main > 0.0 && mixed > 0.0 {
+            main / (mixed / norm)
+        } else {
+            1.0
+        }
     }
 
     pub fn is_looping(&self) -> bool {
@@ -1066,9 +1109,23 @@ impl Animator {
     }
 
     fn blend_locals(&self, s: &mut PoseScratch) {
-        sample_locals(&self.model, self.clip_index, self.time, &mut s.locals);
+        sample_mix(
+            &self.model,
+            self.clip_index,
+            self.time,
+            &self.partners,
+            &mut s.locals,
+            &mut s.mix,
+        );
         if let Some(f) = self.fade {
-            sample_locals(&self.model, f.clip_index, f.time, &mut s.other);
+            sample_mix(
+                &self.model,
+                f.clip_index,
+                f.time,
+                &f.partners,
+                &mut s.other,
+                &mut s.mix,
+            );
             let w = (f.elapsed / f.duration.max(1e-6)).clamp(0.0, 1.0);
             let w = w * w * (3.0 - 2.0 * w);
             for (cur, old) in s.locals.iter_mut().zip(&s.other) {
@@ -1147,7 +1204,54 @@ pub fn sample_joint_matrices(model: &AnimatedModel, clip_index: usize, time: f32
 pub struct PoseScratch {
     locals: Vec<(Vec3, Quat, Vec3)>,
     other: Vec<(Vec3, Quat, Vec3)>,
+    mix: Vec<(Vec3, Quat, Vec3)>,
     pub global: Vec<Mat4>,
+}
+
+/// One clip at `time` blended with its partners, each sampled at the same
+/// phase of its own length (normalised: rotations summed on one side of the
+/// sphere, then made unit again).
+fn sample_mix(
+    model: &AnimatedModel,
+    clip_index: usize,
+    time: f32,
+    partners: &Partners,
+    locals: &mut Vec<(Vec3, Quat, Vec3)>,
+    tmp: &mut Vec<(Vec3, Quat, Vec3)>,
+) {
+    sample_locals(model, clip_index, time, locals);
+    let used = partners.iter().filter(|p| p.1 > 0.0);
+    let total: f32 = used.clone().map(|p| p.1).sum();
+    if total <= 0.0 {
+        return;
+    }
+    let duration = |i: usize| model.clips.get(i).map_or(0.0, |c| c.duration);
+    let main_d = duration(clip_index);
+    let phase = if main_d > 0.0 { time / main_d } else { 0.0 };
+    let w_main = (1.0 - total).max(0.0);
+    let mut rot: Vec<glam::Vec4> = locals
+        .iter_mut()
+        .map(|l| {
+            l.0 *= w_main;
+            l.2 *= w_main;
+            glam::Vec4::from(l.1) * w_main
+        })
+        .collect();
+    for &(clip, w) in used {
+        sample_locals(model, clip, phase * duration(clip), tmp);
+        for ((acc, r), p) in locals.iter_mut().zip(rot.iter_mut()).zip(tmp.iter()) {
+            acc.0 += p.0 * w;
+            acc.2 += p.2 * w;
+            let q = glam::Vec4::from(p.1);
+            *r += if r.dot(q) < 0.0 { -q } else { q } * w;
+        }
+    }
+    let norm = w_main + total;
+    for (acc, r) in locals.iter_mut().zip(rot) {
+        acc.0 /= norm;
+        acc.2 /= norm;
+        acc.1 = Quat::from_vec4(r).normalize();
+    }
 }
 
 /// Local TRS of every joint for one clip at `time` (bind pose where the clip

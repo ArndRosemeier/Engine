@@ -90,6 +90,8 @@ VARIANTS: list[Launch] = [
     Launch("prefabs: lantern in hand", "prefabs", {"ENGINE_PREFABS_VIEW": "walker"}),
     Launch("prefabs: carts dropped from the sky", "prefabs", {"ENGINE_PREFABS_DROP": "1"}),
     Launch("anim_states: the scripted demo", "anim_states", {"ENGINE_ANIM_DEMO": "1"}),
+    Launch("anim_states: walk and jog blended by speed", "anim_states",
+           {"ENGINE_ANIM_DEMO": "1", "ENGINE_ANIM_BLEND": "1"}),
     Launch("glass: from the far side", "glass", {"ENGINE_GLASS_YAW": "270"}),
     Launch("characters: from the side", "characters", {"ENGINE_CHARACTERS_VIEW": "side"}),
     Launch("characters: without foot IK (compare)", "characters",
