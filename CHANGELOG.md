@@ -7,9 +7,25 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.174 (2026-12-07)
+
+- Inns to be at home in: a wide fireplace with armchairs and a rug, round tables with stools, a kitchen behind the counter, straw, braids and bread, lanterns and herbs on the beams; places for a bard, a game, a loner and the server's routes. Towns are solid (town_solids, spawn_town_solids): houses, walls, furniture, and front steps one walks up into the inn
+
+## 0.173 (2026-12-07)
+
+- House cats in towns: they wander, sit and groom, loaf, nap, stalk and pounce, jump onto barrels, wells, benches and fence posts, visit a player who stands still and dart off when rushed (engine::cats, settlement::perches)
+
+## 0.172 (2026-12-07)
+
+- Caves carved into generated ground (a dungeon under a hill) show bare rock and earth: no grass or painted ground from the surface above, and no red-crag beds.
+- A water window that moves on no longer floods dry ground it did not reach before: a cave floor far under the old window's land came back under a film of water, and a camera there rendered as underwater.
+## 0.171 (2026-12-07)
+
+- Feet no longer walk every prop in the world each frame: far groups of trees and props are skipped and new ground shapes are made on all cores, so the animation step costs less than half (3.3 to 1.3 ms in a cloud run of Solvane at Oakhaven). ENGINE_CPU_TRACE now splits the animation step (anim.*, ground.*).
+
 ## 0.170 (2026-12-07)
 
-- Furnished insides: plank trestle tables and benches, turned jugs, tankards, plates and candles, herbs drying on the beams, iron lanterns (interior_lamps), temple banners, altar cloth, candle stands and an aisle runner
+- Verify reports say the window's real size (window) and how long loading took (loading_seconds, wall_seconds_after_loading), so a run's seconds per frame read right again
 
 ## 0.169 (2026-12-07)
 

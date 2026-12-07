@@ -47,6 +47,7 @@ pub mod audio;
 pub mod body_fx;
 pub mod building;
 pub mod camera;
+pub mod cats;
 pub mod census;
 pub mod chunk_stream;
 pub mod clouds;

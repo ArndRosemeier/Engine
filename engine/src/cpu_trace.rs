@@ -59,7 +59,7 @@ impl CpuTrace {
 }
 
 /// Spans a part of the engine collects for the trace, taken by the app.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Spans {
     pub(crate) on: bool,
     list: Vec<(&'static str, f32)>,

@@ -20,6 +20,7 @@ pub mod interior;
 pub mod life;
 pub mod livestock;
 pub mod lots;
+pub mod perches;
 pub mod rng;
 pub mod solids;
 pub mod streets;

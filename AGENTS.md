@@ -131,8 +131,9 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
   `report.json` (start here), `screenshot.png` (the last frame, look at it)
   and `shot-<N>.png` for `--shots`.
 - `report.json` has `passed`, `problems` (why it failed), the game's `checks`
-  and `values`, entity, body and lamp counts, the camera, and panics or
-  engine errors with their message.
+  and `values`, entity, body and lamp counts, the camera, the real
+  `window` size, `loading_seconds` (time until a loading screen went
+  away), and panics or engine errors with their message.
 - The run uses a fixed 1/60 s step, so the same program gives the same
   frames every time. Input is empty: drive the game for a check with a demo
   mode (see `ENGINE_PHYSICS_DEMO` in `examples/physics`) or by time.
@@ -438,6 +439,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
 | Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
+| House cats in a town that sit, groom, nap, hunt, climb barrels and fences, visit a still player and dart off when rushed (`Cats`, `settlement::perches`) | README "Cats", `examples/village` (`VILLAGE_CATS=<glb>`, `VILLAGE_VIEW=cats`) |
 | Townsfolk going about their day: homes, trades, work at forges, stalls and wells, the inn of an evening, guards on watch (`TownLife`, `Townsfolk`) | README "Townsfolk", `examples/village` (`VILLAGE_PEOPLE=1`) |
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
@@ -455,7 +457,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed; walls; the fields, farms and paddocks round them (`TownSite::farmland`) | `examples/village` |
-| Inside a town's inns, shops and temples: furnished rooms you walk into, at game size (`settlement::interior`, `TownLook::interiors`) | `examples/village` (`VILLAGE_VIEW` inn, shop or temple) |
+| Inside a town's inns, shops and temples: furnished rooms you walk into, at game size (`settlement::interior`, `TownLook::interiors`); a town's houses, walls and furniture as colliders (`draw::spawn_town_solids`) | `examples/village` (`VILLAGE_VIEW` inn, hearth, kitchen, shop, temple or walkin) |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |

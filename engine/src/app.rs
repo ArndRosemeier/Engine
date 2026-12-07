@@ -519,6 +519,7 @@ impl App {
         self.apply_fullscreen(&window, wants_fullscreen);
 
         let anim_t = Instant::now();
+        self.world.step_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
         if self.fatal_error.is_none() {
             self.world.set_time(time);
             timed!(self, "tick.stream", self.world.tick_stream());
@@ -557,6 +558,9 @@ impl App {
             renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
             let sync_t = Instant::now();
             let size = renderer.size();
+            if let Some(v) = self.verify.as_mut() {
+                v.set_window(size.width, size.height);
+            }
             self.world
                 .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
             renderer.sync_world(&mut self.world);
@@ -655,6 +659,7 @@ impl App {
             }
             let render_ms = elapsed_ms(render_t);
             let mut engine_spans = std::mem::take(&mut self.tick_spans);
+            engine_spans.extend(self.world.step_spans.take());
             engine_spans.extend(renderer.cpu_spans.take());
             if let Some(trace) = self.cpu_trace.as_mut() {
                 trace.add("game update", update_ms);
@@ -733,7 +738,11 @@ impl App {
             let up_since = match self.loading.is_some() {
                 true => *self.loading_up_since.get_or_insert_with(Instant::now),
                 false => {
-                    self.loading_up_since = None;
+                    if self.loading_up_since.take().is_some() {
+                        if let Some(v) = self.verify.as_mut() {
+                            v.loading_ended();
+                        }
+                    }
                     Instant::now()
                 }
             };

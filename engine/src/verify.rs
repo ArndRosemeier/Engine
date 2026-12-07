@@ -47,6 +47,10 @@ pub(crate) struct Verify {
     tolerance: f64,
     title: String,
     started: Instant,
+    /// When the last loading screen went away (`World::hide_loading`).
+    loaded_at: Option<Instant>,
+    /// The window's size in pixels, as last drawn.
+    window: Option<[u32; 2]>,
 }
 
 /// Whether this is a verify run (`ENGINE_VERIFY` set): work that would
@@ -117,7 +121,21 @@ impl Verify {
             tolerance,
             title: title.to_string(),
             started: Instant::now(),
+            loaded_at: None,
+            window: None,
         }))
+    }
+
+    /// A loading screen went away now: the report splits the run's wall
+    /// time into loading and the frames after it.
+    pub fn loading_ended(&mut self) {
+        self.loaded_at = Some(Instant::now());
+    }
+
+    /// The window's size this frame, for the report (the game's settings
+    /// may say otherwise: `ENGINE_WIDTH`/`ENGINE_HEIGHT` override them).
+    pub fn set_window(&mut self, width: u32, height: u32) {
+        self.window = Some([width, height]);
     }
 
     pub fn screenshot_path(&self) -> PathBuf {
@@ -199,6 +217,9 @@ impl Verify {
             _ => None,
         };
         let wall_s = self.started.elapsed().as_secs_f64();
+        let loading_s = self
+            .loaded_at
+            .map(|at| at.duration_since(self.started).as_secs_f64());
         let camera = world.camera();
         let report = Report {
             passed: problems.is_empty(),
@@ -218,6 +239,9 @@ impl Verify {
             frames: frames_run,
             sim_seconds: world.time(),
             wall_seconds: wall_s,
+            loading_seconds: loading_s,
+            wall_seconds_after_loading: loading_s.map(|l| wall_s - l),
+            window: self.window,
             screenshot: screenshot.map(|p| p.display().to_string()),
             image,
             checks: &log.checks,
@@ -283,12 +307,21 @@ struct Report<'a> {
     gpu: Option<String>,
     frames: u32,
     sim_seconds: f32,
+    /// Real time from program start to the report, loading included.
     wall_seconds: f64,
+    /// Real time from program start until the last loading screen went
+    /// away; `None` when the game showed none. `frames` count only after it.
+    loading_seconds: Option<f64>,
+    /// `wall_seconds` minus `loading_seconds`: the time `frames` took.
+    wall_seconds_after_loading: Option<f64>,
+    /// The window's real size in pixels (after `ENGINE_WIDTH`/`HEIGHT`).
+    window: Option<[u32; 2]>,
     screenshot: Option<String>,
     image: Option<ImageDiff>,
     checks: &'a std::collections::BTreeMap<String, crate::world::world_verify::CheckState>,
     values: &'a std::collections::BTreeMap<String, serde_json::Value>,
-    /// The game's startup settings, and the `ENGINE_*` variables over them.
+    /// The game's own startup settings (as the game wrote them: `window`
+    /// is the real size), and the `ENGINE_*` variables over them.
     settings: &'a crate::settings::Settings,
     env_overrides: &'a [String],
     world: WorldSummary,
@@ -430,7 +463,7 @@ mod tests {
         assert!(!world.check("broken", false));
         world.report("score", 42);
         assert_eq!(world.failed_checks(), vec!["broken".to_string()]);
-        let v = Verify {
+        let mut v = Verify {
             dir: std::env::temp_dir().join(format!("engine-verify-r-{}", std::process::id())),
             frames: 1,
             shots: Vec::new(),
@@ -438,8 +471,12 @@ mod tests {
             tolerance: DEFAULT_TOLERANCE,
             title: "test".into(),
             started: Instant::now(),
+            loaded_at: None,
+            window: None,
         };
         std::fs::create_dir_all(&v.dir).unwrap();
+        v.set_window(1920, 1080);
+        v.loading_ended();
         let result = v.finish(&world, 1, None, None);
         assert!(matches!(result, Err(EngineError::Verify(_))));
         let text = std::fs::read_to_string(v.report_path()).unwrap();
@@ -447,6 +484,12 @@ mod tests {
         assert_eq!(json["passed"], false);
         assert_eq!(json["values"]["score"], 42);
         assert_eq!(json["checks"]["broken"]["failures"], 1);
+        // The real window size and the time spent loading are reported.
+        assert_eq!(json["window"], serde_json::json!([1920, 1080]));
+        let loading = json["loading_seconds"].as_f64().unwrap();
+        let after = json["wall_seconds_after_loading"].as_f64().unwrap();
+        let wall = json["wall_seconds"].as_f64().unwrap();
+        assert!((loading + after - wall).abs() < 1e-9);
         std::fs::remove_dir_all(&v.dir).ok();
     }
 }
