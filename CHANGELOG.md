@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.188 (2026-12-07)
 
-- The hitch log stays quiet under a loading screen: there the main thread is meant to load (the screen has its own thread), so its long frames are not hitches. After loading the log should be empty
+- The hitch log stays quiet under a loading screen: there the main thread is meant to load (the screen has its own thread), so its long frames are not hitches. After loading the log should be empty. ENGINE_GPU_PROFILE_EVERY no longer hangs a game at start when a loading screen draws the window at the same time (its wait for the timestamps could miss the answer and then wait for good; it now polls until the answer is there, and says so after 20 s instead of hanging)
 
 ## 0.187 (2026-12-07)
 

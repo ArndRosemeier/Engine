@@ -185,13 +185,7 @@ impl GpuProfiler {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             send.send(result).expect("GPU profile map receiver exists");
         });
-        device
-            .poll(wgpu::PollType::Wait)
-            .expect("GPU profile device poll failed");
-        receive
-            .recv()
-            .expect("GPU profile map callback disappeared")
-            .expect("GPU profile buffer map failed");
+        wait_mapped(device, &receive);
 
         let mapped = slice.get_mapped_range();
         let timestamps: &[u64] = bytemuck::cast_slice(&mapped);
@@ -242,19 +236,42 @@ impl GpuProfiler {
     }
 }
 
+/// Wait until the map asked for just now is done. One wait is not always
+/// enough: another thread that polls the device (a loading screen drawing
+/// the window) can be in the middle of its poll when the map is asked for,
+/// and then this thread's wait returns before the map's callback has run.
+/// Waiting on the channel alone after that hung a game at start, for good,
+/// since nothing polled again. So: poll until the callback has run.
+fn wait_mapped(
+    device: &wgpu::Device,
+    receive: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) {
+    let since = std::time::Instant::now();
+    loop {
+        device
+            .poll(wgpu::PollType::Wait)
+            .expect("GPU profile device poll failed");
+        match receive.try_recv() {
+            Ok(mapped) => return mapped.expect("GPU profile buffer map failed"),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                panic!("GPU profile map callback disappeared")
+            }
+        }
+        if since.elapsed().as_secs() >= 20 {
+            panic!("GPU profile: the timestamps were not readable after 20 s");
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+}
+
 fn read_stamps(device: &wgpu::Device, buffer: &wgpu::Buffer, count: u32) -> Vec<u64> {
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         send.send(result).expect("GPU profile map receiver exists");
     });
-    device
-        .poll(wgpu::PollType::Wait)
-        .expect("GPU profile device poll failed");
-    receive
-        .recv()
-        .expect("GPU profile map callback disappeared")
-        .expect("GPU profile buffer map failed");
+    wait_mapped(device, &receive);
     let stamps: Vec<u64> = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
     buffer.unmap();
     assert_eq!(stamps.len(), count as usize, "GPU profile stamp count");
