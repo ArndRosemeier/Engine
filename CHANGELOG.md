@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.114 (2026-12-07)
+
+- Settlements: plan a town or village from a seed and the ground (streets, plots, houses, trades, fixtures) and draw it (engine::settlement, examples/village)
+
 ## 0.113 (2026-12-06)
 
 - Motion vectors: animated characters stay sharp under TAA and the render-scale upscale (ENGINE_MOTION_VECTORS=0 to compare)
