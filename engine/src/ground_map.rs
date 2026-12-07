@@ -96,3 +96,110 @@ impl GroundMap {
         Some([mix(0), mix(1), mix(2)])
     }
 }
+
+/// The top of the land around the camera, for the lighting of a streamed
+/// world with caves: under it there is no sun, no sky light and no daylight
+/// haze (see `land_top` in `render/shadow.rs`). Coarse, and never above the
+/// real ground: each sample holds the lowest height of its neighbourhood,
+/// so the foot of a cliff and the floor of a gorge stay in the open.
+/// [`crate::stream::WorldStream`] builds it on a worker thread.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LandTop {
+    /// The first sample's (x, z).
+    pub origin: Vec2,
+    /// Metres between samples.
+    pub cell: f32,
+    /// Samples per side.
+    pub n: u32,
+    /// Heights (m), row by row along z.
+    pub heights: Vec<f32>,
+}
+
+impl LandTop {
+    /// Sample `height` around `center`, `half` metres each way, then take
+    /// the lowest of each sample and its eight neighbours.
+    pub fn build(
+        center: Vec2,
+        half: f32,
+        cell: f32,
+        height: &(dyn Fn(f32, f32) -> f32 + Sync),
+    ) -> Self {
+        use rayon::prelude::*;
+        let cell = cell.max(0.5);
+        let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
+        let span = (center + Vec2::splat(half) - origin).max_element();
+        let n = ((span / cell).ceil() as u32 + 1).clamp(2, 1024);
+        let raw: Vec<f32> = (0..n * n)
+            .into_par_iter()
+            .map(|i| {
+                let h = height(
+                    origin.x + (i % n) as f32 * cell,
+                    origin.y + (i / n) as f32 * cell,
+                );
+                if h.is_finite() {
+                    h
+                } else {
+                    f32::MIN
+                }
+            })
+            .collect();
+        let at = |x: i64, z: i64| {
+            let x = x.clamp(0, n as i64 - 1) as usize;
+            let z = z.clamp(0, n as i64 - 1) as usize;
+            raw[z * n as usize + x]
+        };
+        let heights = (0..(n * n) as i64)
+            .map(|i| {
+                let (x, z) = (i % n as i64, i / n as i64);
+                let mut low = f32::MAX;
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        low = low.min(at(x + dx, z + dz));
+                    }
+                }
+                low
+            })
+            .collect();
+        Self {
+            origin,
+            cell,
+            n,
+            heights,
+        }
+    }
+
+    /// The top at a point (bilinear), or `None` outside the map.
+    pub fn sample(&self, x: f32, z: f32) -> Option<f32> {
+        let f = (Vec2::new(x, z) - self.origin) / self.cell;
+        let max = (self.n - 1) as f32;
+        if !(f.x >= 0.0 && f.y >= 0.0 && f.x <= max && f.y <= max) {
+            return None;
+        }
+        let i = f.floor().min(Vec2::splat(max - 1.0));
+        let t = f - i;
+        let (ix, iz, n) = (i.x as usize, i.y as usize, self.n as usize);
+        let h = |x: usize, z: usize| self.heights[z * n + x];
+        let a = h(ix, iz) + (h(ix + 1, iz) - h(ix, iz)) * t.x;
+        let b = h(ix, iz + 1) + (h(ix + 1, iz + 1) - h(ix, iz + 1)) * t.x;
+        Some(a + (b - a) * t.y)
+    }
+}
+
+#[cfg(test)]
+mod land_top_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn the_land_top_is_never_above_the_ground_near_a_cliff() {
+        // A plateau at 100 m that drops to 0 at x = 0.
+        let cliff = |x: f32, _z: f32| if x < 0.0 { 100.0 } else { 0.0 };
+        let top = LandTop::build(Vec2::ZERO, 64.0, 4.0, &cliff);
+        // At the foot of the cliff and a cell into the plateau it reads the
+        // low ground; well inside the plateau it reads the plateau.
+        assert_eq!(top.sample(1.0, 0.0), Some(0.0));
+        assert_eq!(top.sample(-3.0, 0.0), Some(0.0));
+        assert_eq!(top.sample(-20.0, 0.0), Some(100.0));
+        assert_eq!(top.sample(200.0, 0.0), None);
+    }
+}

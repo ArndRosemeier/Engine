@@ -500,6 +500,10 @@ enum JobOut {
         level: usize,
         map: crate::ground_map::GroundMap,
     },
+    LandTop {
+        centre: Vec2,
+        top: Option<crate::ground_map::LandTop>,
+    },
     Paint {
         level: usize,
         map: crate::ground_paint::PaintMap,
@@ -514,6 +518,12 @@ const PAINT_LEVELS: [(f32, f32, f32); 3] =
     [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0), (1.0, 160.0, 40.0)];
 
 /// Samples of the grass ground map, metres apart.
+/// The land's top for the lighting (see crate::ground_map::LandTop): how
+/// far it reaches from its centre, metres between samples, and how far the
+/// focus moves before it is made again.
+const LAND_TOP_HALF: f32 = 512.0;
+const LAND_TOP_CELL: f32 = 4.0;
+const LAND_TOP_MOVE: f32 = 128.0;
 const GROUND_MAP_CELL: f32 = 0.5;
 /// How far past the grass the ground map reaches, and (three quarters of
 /// it) how far the focus moves before it is rebuilt.
@@ -527,6 +537,7 @@ enum JobKey {
     Water,
     Ground(usize),
     Paint(usize),
+    LandTop,
 }
 
 /// The generator as a [`VolumeSource`]: density in voxels, columns sampled
@@ -753,6 +764,11 @@ pub struct WorldStream {
     // [round the focus, round the first far view].
     ground_centre: [Option<(Vec2, f32)>; 2],
     ground_pending: [Option<crate::ground_map::GroundMap>; 2],
+    /// Where the land's top was last made round (or is being made).
+    land_top_centre: Option<Vec2>,
+    /// A finished one, waiting for `update_land_top` (`None` inside: no
+    /// caves there, so no map).
+    land_top_pending: Option<Option<crate::ground_map::LandTop>>,
     // The paint maps, near and far (see crate::ground_paint).
     paint_centre: [Option<Vec2>; 3],
     paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
@@ -817,6 +833,8 @@ impl WorldStream {
             water_pending: None,
             ground_centre: [None, None],
             ground_pending: [None, None],
+            land_top_centre: None,
+            land_top_pending: None,
             paint_centre: [None, None, None],
             paint_pending: [None, None, None],
             errors: Vec::new(),
@@ -941,6 +959,9 @@ impl WorldStream {
         world.set_ground_map(None);
         world.set_ground_map_view(None);
         self.ground_centre = [None, None];
+        world.set_land_top(None);
+        self.land_top_centre = None;
+        self.land_top_pending = None;
         for level in 0..3 {
             world.set_ground_paint(level, None);
         }
@@ -986,6 +1007,7 @@ impl WorldStream {
         let t5 = Instant::now();
         self.update_water(world, focus);
         self.update_ground(world, focus);
+        self.update_land_top(world, focus);
         self.update_paint(world, focus);
         self.store_stray_edits(world);
         let t6 = Instant::now();
@@ -1068,6 +1090,14 @@ impl WorldStream {
                 JobOut::Ground { level, map } => {
                     self.inflight.remove(&JobKey::Ground(level));
                     self.ground_pending[level] = Some(map);
+                }
+                JobOut::LandTop { centre, top } => {
+                    self.inflight.remove(&JobKey::LandTop);
+                    // A map made for a place the focus has since left by a
+                    // jump is dropped; the next one is on its way.
+                    if self.land_top_centre == Some(centre) {
+                        self.land_top_pending = Some(top);
+                    }
                 }
                 JobOut::Paint { level, map } => {
                     self.inflight.remove(&JobKey::Paint(level));
@@ -1367,6 +1397,7 @@ impl WorldStream {
                 },
                 JobKey::Water => unreachable!("water jobs are spawned by update_water"),
                 JobKey::Ground(_) => unreachable!("ground maps are spawned by update_ground"),
+                JobKey::LandTop => unreachable!("the land's top is spawned by update_land_top"),
                 JobKey::Paint(_) => unreachable!("paint maps are spawned by update_paint"),
             };
             let _ = tx.send(out);
@@ -1747,6 +1778,35 @@ impl WorldStream {
                 let _ = tx.send(JobOut::Ground { level, map });
             });
         }
+    }
+
+    /// Keep the land's top round the focus for the lighting, where the
+    /// generator carves caves (`carved_below`): made on a worker, and again
+    /// when the focus has moved a good way.
+    fn update_land_top(&mut self, world: &mut World, focus: Vec3) {
+        if let Some(top) = self.land_top_pending.take() {
+            world.set_land_top(top.map(Arc::new));
+        }
+        let c = Vec2::new(focus.x, focus.z);
+        let stale = self
+            .land_top_centre
+            .is_none_or(|old| (old - c).length() > LAND_TOP_MOVE);
+        if !stale || self.inflight.contains(&JobKey::LandTop) {
+            return;
+        }
+        self.inflight.insert(JobKey::LandTop);
+        self.land_top_centre = Some(c);
+        let gen = self.gen.clone();
+        let tx = self.tx.clone();
+        self.pool.spawn(move || {
+            let half = Vec2::splat(LAND_TOP_HALF);
+            let top = gen.carved_below(c - half, c + half).map(|_| {
+                crate::ground_map::LandTop::build(c, LAND_TOP_HALF, LAND_TOP_CELL, &|x, z| {
+                    gen.height(x, z)
+                })
+            });
+            let _ = tx.send(JobOut::LandTop { centre: c, top });
+        });
     }
 
     /// Keep the paint maps around the focus when the ground has texture

@@ -68,6 +68,23 @@ impl World {
         self.ground_map_view = map;
     }
 
+    /// The top of the land round the camera in a streamed world with caves
+    /// (see [`crate::ground_map::LandTop`]), if there is one: the lighting
+    /// keeps the sun, the sky and the daylight haze out from under it.
+    pub fn land_top(&self) -> Option<&std::sync::Arc<crate::ground_map::LandTop>> {
+        self.land_top.as_ref()
+    }
+
+    pub(crate) fn set_land_top(&mut self, top: Option<std::sync::Arc<crate::ground_map::LandTop>>) {
+        self.land_top = top;
+        self.land_top_epoch += 1;
+    }
+
+    /// Goes up whenever the land's top is set anew.
+    pub(crate) fn land_top_epoch(&self) -> u64 {
+        self.land_top_epoch
+    }
+
     /// The paint weights of a streamed ground (see [`crate::ground_paint`]):
     /// `[near, far, view]` (view: round the first far view, a portal's far
     /// end), each `None` until it is built.

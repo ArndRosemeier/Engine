@@ -855,6 +855,16 @@ thick or dug into the ground: the probes sit 2 m apart, so thinner walls let
 them see the night outside. `ENGINE_LAMPS_VIEW=cellar` in `examples/lamps` is a
 torch-lit cellar to compare (`ENGINE_GI_LAMPS=0`).
 
+**Caves are dark by day.** Under the land (caves and halls a `WorldGenerator`'s
+`density` cuts into the ground) there is no sun, no sky light and no daylight
+haze, however deep the cave and however far its walls: the sun's shadow maps
+take the hill above as a caster, the probes know the cave is air and that no
+sky lies past their box under the ground, and beyond the probes a point well
+under the land's top gets no open-sky light. What lights a cave is what you
+put there: lamps, glowing things, and the daylight that really falls in
+through a mouth or a shaft. A shaft more than about 30 m deep gets its sky
+light only from the sun's shadows and the lamps, not from the probes.
+
 **Parents and prefabs:** `world.attach(wheel, cart, Place::new(0.8, 0.3, 1.0))?`
 hangs one entity on another: it follows wherever the parent goes, and
 `set_place` on a child is relative to its parent. `spawn_pivot(place)` is an
