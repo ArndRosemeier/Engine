@@ -63,8 +63,8 @@ def main() -> int:
     ap.add_argument("--out", help="output folder (default <target dir>/verify/<package>)")
     ap.add_argument("--manifest-path", help="Cargo.toml of the game's workspace (default: this engine's)")
     ap.add_argument("--debug", action="store_true", help="debug build instead of release")
-    ap.add_argument("--width", type=int, default=1280)
-    ap.add_argument("--height", type=int, default=720)
+    ap.add_argument("--width", type=int, help="window width (default: ENGINE_WIDTH, else 1280)")
+    ap.add_argument("--height", type=int, help="window height (default: ENGINE_HEIGHT, else 720)")
     args = ap.parse_args()
 
     manifest = Path(args.manifest_path).resolve() if args.manifest_path else ROOT / "Cargo.toml"
@@ -89,8 +89,12 @@ def main() -> int:
     env = dict(os.environ)
     env["ENGINE_VERIFY"] = str(out)
     env["ENGINE_VERIFY_FRAMES"] = str(args.frames)
-    env.setdefault("ENGINE_WIDTH", str(args.width))
-    env.setdefault("ENGINE_HEIGHT", str(args.height))
+    # --width/--height win, then ENGINE_WIDTH/ENGINE_HEIGHT, then 1280x720.
+    width = args.width if args.width is not None else int(env.get("ENGINE_WIDTH") or 1280)
+    height = args.height if args.height is not None else int(env.get("ENGINE_HEIGHT") or 720)
+    env["ENGINE_WIDTH"] = str(width)
+    env["ENGINE_HEIGHT"] = str(height)
+    print(f"verify: window {width}x{height}", file=sys.stderr)
     if args.shots:
         env["ENGINE_VERIFY_SHOTS"] = args.shots
     if args.reference:
@@ -101,7 +105,7 @@ def main() -> int:
     cmd = [str(exe)]
     if sys.platform.startswith("linux") and not env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY"):
         if shutil.which("xvfb-run"):
-            cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {args.width}x{args.height}x24", *cmd]
+            cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {width}x{height}x24", *cmd]
         else:
             print("verify: no display and no xvfb-run; install xvfb", file=sys.stderr)
             return 1

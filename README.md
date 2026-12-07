@@ -1546,7 +1546,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |
 | `ENGINE_FIXED_DT=0.016` | Every frame steps exactly this long, so two runs show the same frame (for picture comparisons) |
-| `ENGINE_VERIFY=<folder>` | Verify run: fixed 1/60 s steps, run `ENGINE_VERIFY_FRAMES` frames (default 120), write `screenshot.png` and `report.json` into the folder, exit 1 if a `world.check` failed. `ENGINE_VERIFY_SHOTS=30,60` adds frames, `ENGINE_VERIFY_REFERENCE=<png>` compares the last frame (`ENGINE_VERIFY_TOLERANCE`, default 0.002 of the pixels). Easiest through `tools/verify.py` |
+| `ENGINE_VERIFY=<folder>` | Verify run: fixed 1/60 s steps, run `ENGINE_VERIFY_FRAMES` frames (default 120), write `screenshot.png` and `report.json` into the folder, exit 1 if a `world.check` failed. `ENGINE_VERIFY_SHOTS=30,60` adds frames (frames under a loading screen don't count; `ENGINE_VERIFY_LOADING_S`, default 600, fails a run whose loading screen stays up longer), `ENGINE_VERIFY_REFERENCE=<png>` compares the last frame (`ENGINE_VERIFY_TOLERANCE`, default 0.002 of the pixels). Easiest through `tools/verify.py` |
 | `ENGINE_AUTOFLY=1` | `FlyCamera` flies ahead in a slow curve by itself (for smoothness and speed checks) |
 | `ENGINE_GPU_PROFILE_EVERY=N` | Print GPU timings every N frames: shadow, AO, scene, water, TAA, post; plus a split of the scene pass (sky, land, grass, voxel, meshes, ...) where the GPU supports it |
 | `ENGINE_HITCH_MS` | Log frames whose work is slower than this (default 33) to the file set with `World::set_hitch_log`: phases, game spans, Engine's slow steps, GPU uploads |
@@ -1633,6 +1633,15 @@ The exit code is 0 when the run passed. `target/verify/<package>/` then holds
 seconds, the picture comparison, the game's checks and values, and a summary
 of the world (entities, bodies, lamps, camera). A panic or a fatal error also
 ends up in the report. On Linux without a display it runs under `xvfb-run`.
+The window is `--width`/`--height`, else `ENGINE_WIDTH`/`ENGINE_HEIGHT`, else
+1280x720 (`verify.py` prints which).
+
+Frames under a loading screen (`World::show_loading`) don't count: the run is
+so many frames of the game after it loaded, however long loading took on that
+machine, and shots are numbered the same way. While the screen is up each frame
+also takes its fixed step in real time, so the game's clock keeps pace with
+loading done on other threads. A run whose loading screen is still up after
+`ENGINE_VERIFY_LOADING_S` seconds (default 600) fails.
 
 The game states what must hold, every frame or whenever it matters:
 
