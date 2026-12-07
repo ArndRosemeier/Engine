@@ -394,30 +394,9 @@ impl<'a> SkinUi<'a> {
         } else {
             2048.0
         };
-        let (id, aspect) = self.image_level(name, px)?;
-        if tile > 0.0 {
-            // Repeating needs a repeating texture: keep one copy of the image for it.
-            let key = (format!("rep:{name}"), 0);
-            let mut st = self.state();
-            if let Some(t) = st.textures.get(&key) {
-                return Some((t.id(), tile, aspect));
-            }
-            let base = std::env::current_dir().ok()?;
-            let path = crate::model::resolve_allowed_path(&self.skin.dir.join(name), &base).ok()?;
-            let img = image::open(&path).ok()?.to_rgba8();
-            let (w, h) = img.dimensions();
-            let color =
-                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
-            let tex = self.ctx.load_texture(
-                format!("skin-rep:{name}"),
-                color,
-                TextureOptions::LINEAR_REPEAT,
-            );
-            let tid = tex.id();
-            st.textures.insert(key, tex);
-            return Some((tid, tile, aspect));
-        }
-        Some((id, 0.0, aspect))
+        // (Repeating needs repeating textures: a set of its own.)
+        let (id, aspect) = self.image_level_as(name, px, tile > 0.0)?;
+        Some((id, tile.max(0.0), aspect))
     }
 
     /// Fill geometry (local units) with a named material of the skin.
@@ -573,22 +552,65 @@ impl<'a> SkinUi<'a> {
     // ---- images ------------------------------------------------------
 
     fn image_level(&self, path: &str, px: f32) -> Option<(egui::TextureId, f32)> {
+        self.image_level_as(path, px, false)
+    }
+
+    /// The copy of image `path` to draw `px` pixels across and the image's
+    /// aspect, once it is read; `repeat` for textures that tile.
+    fn image_level_as(&self, path: &str, px: f32, repeat: bool) -> Option<(egui::TextureId, f32)> {
+        use super::state::ImageSlot;
+        let (repeated, options);
+        let key = if repeat {
+            repeated = format!("rep:{path}");
+            options = TextureOptions::LINEAR_REPEAT;
+            repeated.as_str()
+        } else {
+            options = TextureOptions::LINEAR;
+            path
+        };
         let mut st = self.state();
-        if !st.images.contains_key(path) {
-            let full = self.skin.dir.join(path);
-            let loaded = match super::state::load_image(&self.ctx, &full, path) {
-                Ok(m) => Some(m),
-                Err(e) => {
-                    if st.warned.insert(e.clone()) {
-                        eprintln!("[engine] UI image {path}: {e}");
-                    }
+        // First asked for: a background thread reads the file (opening and
+        // decoding it here stopped a frame for tens of milliseconds), and
+        // the image shows a frame or two later. Verify and screenshot runs
+        // read it at once, so their frames stay the same every time.
+        let read = match st.images.get(key) {
+            None => {
+                let full = self.skin.dir.join(path);
+                if crate::verify::steady_frames() || std::env::var_os("ENGINE_SCREENSHOT").is_some()
+                {
+                    Some(super::state::read_image(&full))
+                } else {
+                    let slot = ImageSlot::Reading(super::state::read_image_beside(full));
+                    st.images.insert(key.to_string(), slot);
                     None
                 }
-            };
-            st.images.insert(path.to_string(), loaded);
+            }
+            Some(ImageSlot::Reading(rx)) => match rx.try_recv() {
+                Ok(read) => Some(read),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("the thread reading it stopped".to_string()))
+                }
+            },
+            Some(ImageSlot::Ready(_) | ImageSlot::Missing) => None,
+        };
+        match read {
+            Some(Ok(read)) => {
+                let m = super::state::image_textures(&self.ctx, read, key, options);
+                st.images.insert(key.to_string(), ImageSlot::Ready(m));
+            }
+            Some(Err(e)) => {
+                if st.warned.insert(e.clone()) {
+                    eprintln!("[engine] UI image {path}: {e}");
+                }
+                st.images.insert(key.to_string(), ImageSlot::Missing);
+            }
+            None => {}
         }
-        let m = st.images.get(path)?.as_ref()?;
-        Some((m.level_for(px).id(), m.aspect))
+        match st.images.get(key)? {
+            ImageSlot::Ready(m) => Some((m.level_for(px).id(), m.aspect)),
+            ImageSlot::Reading(_) | ImageSlot::Missing => None,
+        }
     }
 
     /// Load these images now (at setup), so a missing file is an error at
@@ -600,7 +622,9 @@ impl<'a> SkinUi<'a> {
             let m = super::state::load_image(&self.ctx, &full, p).map_err(|e| {
                 crate::error::EngineError::InvalidValue(format!("UI image {p}: {e}"))
             })?;
-            self.state().images.insert(p.to_string(), Some(m));
+            self.state()
+                .images
+                .insert(p.to_string(), super::state::ImageSlot::Ready(m));
         }
         Ok(())
     }

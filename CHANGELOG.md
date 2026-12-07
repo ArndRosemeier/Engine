@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.183 (2026-12-07)
+## 0.184 (2026-12-07)
 
 - Bivouacs: `settlement::camp::plan_bivouac` lays out the small open camp of a scouting party, bandits or hunters (a cook fire with a spit on trodden ground, hide lean-tos with bedrolls, logs to sit on, a bone totem with skulls and red rags, a drying rack, spears in the ground, bones; `BivouacSite::stones` adds an arc of standing stones behind the totem), drawn like a war-camp by `spawn_camp`. Camps now say where their people are: `CampPlan::spots` (sit by a fire, sleep on a bed, stand guard at the edge, cook, chant before the totem, stand about), `CampPlan::trodden` (ground worn bare) and `CampPlan::solids()` (what one cannot walk through, as posts; every spot lies clear; `draw::spawn_camp_solids` adds them as colliders). Example: `VILLAGE_CULTURE=bivouac` (views camp, fire, aerial).
+
+## 0.183 (2026-12-07)
+
+- The frame comes first: the main thread and the frame's threads run one step above normal priority (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy (ENGINE_FRAME_PRIORITY=normal turns it off). UI skin images are read and shrunk on a background thread at first use instead of stopping a frame (they show a frame or two later; preload still reads at once). The hitch log now also says how many cores the game and the whole machine kept busy, and how long the main thread waited for the frame's threads
 
 ## 0.182 (2026-12-07)
 
