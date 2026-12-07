@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.180 (2026-12-07)
+
+- The last two loops a running game reached on the shared rayon pool from the main thread (new LOD sets, ground meshes of uploaded meshes) run on the frame's own threads, so they cannot stall a frame for a clock tick or two on Windows either; background workers keep the work they share out to themselves. The hitch log says how long the main thread itself was on a CPU in each phase of a slow frame (far less than the phase took: it waited, for other threads, a lock, the GPU driver or a core), and ENGINE_HITCH_LOG=<file> turns the log on for a game that does not set one. `World::set_hitch_ms` sets from where a frame counts as a hitch (33 ms to start with).
+
 ## 0.179 (2026-12-07)
 
 - Rays and sphere sweeps hit collider boxes (World::add_collider_box: a camera stops at a town's house walls, a ray up finds the roof). Inn second pass: a fieldstone chimney to the ceiling, a pelt rug and fur throws with ragged edges, armchairs with turned legs and arm rails, barrels, sacks and a chest along the taproom's free walls
