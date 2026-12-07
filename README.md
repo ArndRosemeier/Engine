@@ -271,7 +271,8 @@ grass, so a far hillside does not bristle.
 Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
 and the blades there grow as even, tall, thin golden stalks (give the
 field a low `green` so it reads golden from afar too). Painted ground: give
-the terrain up to eight texture sets,
+the terrain up to sixteen texture sets (only those painted at a pixel cost
+anything there),
 `t.with_ground_layers(Some(GroundLayers::new(vec![turf, road, chalk])?))`
 (each a `TextureLayer::load(folder, tile_metres)` made from a photograph),
 and return from the generator's `paint(x, z)` how much of each covers a

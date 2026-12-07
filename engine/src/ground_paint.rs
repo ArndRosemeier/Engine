@@ -22,7 +22,7 @@ use crate::error::{EngineError, EngineResult};
 use crate::texgen::TextureLayer;
 
 /// How many texture sets one ground can blend.
-pub const MAX_GROUND_LAYERS: usize = 8;
+pub const MAX_GROUND_LAYERS: usize = 16;
 
 /// The texture sets a streamed ground is painted with, in the order of
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
