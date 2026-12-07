@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.139 (2026-12-07)
+
+- Faces from glTF files: a model's named morph targets (blink, smile, pain) load as live ones, so World::set_morph_weight works on them
+
 ## 0.138 (2026-12-07)
 
 - Depth of field and motion blur, both off by default: world.set_depth_of_field (a fixed focus or whatever is at the screen centre, the near side optional) and world.set_motion_blur (streaks along the motion vectors and the camera's movement); ENGINE_DOF and ENGINE_MOTION_BLUR force them off or on to compare
