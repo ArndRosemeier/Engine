@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.133 (2026-12-07)
+## 0.134 (2026-12-07)
 
 - Motion vectors for moving things beyond characters: a sword in a hand, a thrown crate, turning windmill sails, doors and carts (any single mesh whose place changed since the last frame) and the far agents of crowds now tell TAA where they were, so they stay sharp instead of smearing or going jagged at a lower render scale
+
+## 0.133 (2026-12-07)
+
+- Grass, clover and moss in the joints of painted ground: GroundLayers::with_joints(layer, amount) lets short grass and clover root between a road's flags or a yard's cobbles (each blade picks the deepest point of its cell), and moss and dark earth fill the joints in patches. Streamed grass reads the painted ground's relief for it.
 
 ## 0.132 (2026-12-07)
 

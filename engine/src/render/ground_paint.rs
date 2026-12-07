@@ -25,7 +25,28 @@ struct ParamsUniform {
     normal_scale: [[f32; 4]; QUADS],
     /// Per layer: the crop's colour (linear) and the distance it takes over at (0: none).
     crop: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Per layer: how thickly grass grows in its joints (0: none).
+    joints: [[f32; 4]; QUADS],
 }
+
+/// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
+pub(crate) const GROUND_PAINT_WGSL: &str = r#"
+// Painted streamed ground (crate::ground_paint): texture sets laid where the
+// generator's paint maps say, height-blended.
+struct GroundPaint {
+    // origin x, origin z, cell metres, samples per side (0: no map).
+    near: vec4<f32>,
+    far: vec4<f32>,
+    // x: layer count (0: not painted), y: 1 when any layer has joints.
+    info: vec4<f32>,
+    inv_tile: array<vec4<f32>, 4>,
+    normal_scale: array<vec4<f32>, 4>,
+    // Per layer: crop colour (linear) and the distance it takes over at (0: none).
+    crop: array<vec4<f32>, 16>,
+    // Per layer: grass in the joints (0..1).
+    joints: array<vec4<f32>, 4>,
+};
+"#;
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
@@ -147,6 +168,9 @@ pub(crate) struct GroundPaintGpu {
     params: wgpu::Buffer,
     /// The texture sets uploaded (Arc address), 0 for none.
     layers_for: usize,
+    /// Goes up whenever a texture or map is replaced, so binds made from
+    /// them elsewhere (the grass) know to rebuild.
+    generation: u64,
 }
 
 impl GroundPaintGpu {
@@ -182,7 +206,33 @@ impl GroundPaintGpu {
             maps,
             params,
             layers_for: 0,
+            generation: 1,
         }
+    }
+
+    /// What the grass needs to find the joints of the painted sets: the
+    /// relief (normal array, height in alpha), the near paint map, their
+    /// samplers and the parameters.
+    pub fn grass_resources(
+        &self,
+    ) -> (
+        &wgpu::TextureView,
+        &wgpu::TextureView,
+        &wgpu::Sampler,
+        &wgpu::Sampler,
+        &wgpu::Buffer,
+    ) {
+        (
+            &self.arrays[1],
+            &self.maps[0].view,
+            &self.layer_sampler,
+            &self.map_sampler,
+            &self.params,
+        )
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn make_bind(
@@ -268,6 +318,12 @@ impl GroundPaintGpu {
                 p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
                 p.normal_scale[i / 4][i % 4] = t.normal_scale;
             }
+            for (i, &j) in l.joints().iter().enumerate() {
+                p.joints[i / 4][i % 4] = j;
+                if j > 0.0 {
+                    p.info[1] = 1.0;
+                }
+            }
             for (i, c) in l.crops().iter().enumerate() {
                 if let Some(c) = c {
                     p.crop[i] = [c.color.r, c.color.g, c.color.b, c.distance];
@@ -282,6 +338,7 @@ impl GroundPaintGpu {
         }
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
         if rebind {
+            self.generation += 1;
             self.bind = Self::make_bind(
                 device,
                 layout,

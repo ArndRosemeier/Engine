@@ -283,7 +283,10 @@ the ground shows the sets height-blended: a road's flags give out unevenly
 into the turf instead of meeting it along a line, and steep banks take the
 sets from the side. A layer that carries a crop (a field's
 soil under its barley) can read as the crop from afar, where the blades
-end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. Coordinates stay
+end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. A layer of
+flags or cobbles can grow weeds in its joints: `.with_joints(4, 0.7)?` (0..1; 0.3 a kept street,
+0.7 an old road) roots short grass and clover where the set's relief is low and lays moss
+and dark earth there in patches (needs the terrain's grass). Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 

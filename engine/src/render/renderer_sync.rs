@@ -127,6 +127,7 @@ impl Renderer {
                     }
                     None => None,
                 };
+                clip.ensure_ground_bind(&self.device, &self.ground_paint);
                 let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
                 let vp = taa::jittered(world.camera().view_projection(aspect), self.taa_jitter);
                 let light_dir = world.light().direction.normalize_or_zero();
