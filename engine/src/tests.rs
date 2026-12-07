@@ -2840,6 +2840,189 @@ mod animation_blending {
             assert!(low > -0.01, "a sole {low} m into the slab");
         }
     }
+
+    /// The head's forward (model +Z at bind) as it is now, in world space.
+    fn head_forward(world: &World, id: EntityId, model: &AnimatedModel) -> (Vec3, Vec3) {
+        let sk = &model.skeleton;
+        let head = sk.joint_index("head").unwrap();
+        let mut bind = Vec::new();
+        crate::anim::globals_from_locals(sk, &model.bind_local, &mut bind);
+        let local = bind[head].to_scale_rotation_translation().1.inverse() * Vec3::Z;
+        let g = world.bone_transform(id, "head").unwrap();
+        let (_, r, t) = g.to_scale_rotation_translation();
+        (t, (r * local).normalize())
+    }
+
+    fn settle(world: &mut World) {
+        for _ in 0..90 {
+            world.tick_animations(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_head_turns_toward_a_point_within_its_limits() {
+        use crate::anim_ik::LookAt;
+        let Some(model) = character() else { return };
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(model.clone(), Place::default())
+            .unwrap();
+        world.play_animation(id, "idle").unwrap();
+        settle(&mut world);
+        let (eye, before) = head_forward(&world, id, &model);
+        // Off to one side and a little up: well within the limits.
+        let target = eye + Vec3::new(2.0, 0.6, 2.0);
+        let want = (target - eye).normalize();
+        world.set_look_at(id, Some(LookAt::at(target))).unwrap();
+        settle(&mut world);
+        let (_, after) = head_forward(&world, id, &model);
+        let angle = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+        assert!(angle(before, want) > 35.0, "test target is to the side");
+        assert!(
+            angle(after, want) < 8.0,
+            "looks at it: {}",
+            angle(after, want)
+        );
+
+        // Straight behind: the head stays near the clip's.
+        world
+            .set_look_at(id, Some(LookAt::at(eye - Vec3::Z * 3.0)))
+            .unwrap();
+        settle(&mut world);
+        let (_, behind) = head_forward(&world, id, &model);
+        assert!(
+            angle(behind, before) < 10.0,
+            "no owl neck: {}",
+            angle(behind, before)
+        );
+
+        // Off again: eases back to the clip and lets go (against a twin
+        // that never looked, at the same clip time).
+        world.set_look_at(id, None).unwrap();
+        settle(&mut world);
+        settle(&mut world);
+        let mut twin = World::default();
+        let t = twin
+            .spawn_animated_shared(model.clone(), Place::default())
+            .unwrap();
+        twin.play_animation(t, "idle").unwrap();
+        for _ in 0..5 {
+            settle(&mut twin);
+        }
+        let (_, back) = head_forward(&world, id, &model);
+        let (_, clip) = head_forward(&twin, t, &model);
+        assert!(
+            angle(back, clip) < 0.5,
+            "back to the clip: {}",
+            angle(back, clip)
+        );
+        assert!(
+            world.animated_entity(id).unwrap().animator.upper.is_none(),
+            "state dropped"
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_hand_reaches_a_point_and_a_place_on_the_other_hand() {
+        use crate::anim_ik::{Hand, HandIk};
+        let Some(model) = character() else { return };
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(
+                model.clone(),
+                Place::new(1.0, 0.0, -2.0).yaw_deg(30.0).unwrap(),
+            )
+            .unwrap();
+        world.play_animation(id, "idle").unwrap();
+        settle(&mut world);
+        let hand = joint(&world, id, "hand_r");
+        let target = hand + Vec3::new(0.1, 0.35, 0.2);
+        world
+            .set_hand_ik(id, Hand::Right, Some(HandIk::to_point(target)))
+            .unwrap();
+        settle(&mut world);
+        let reached = joint(&world, id, "hand_r");
+        assert!(
+            reached.distance(target) < 0.02,
+            "hand at {reached}, wanted {target}"
+        );
+
+        // The right hand in front of the chest, the left hand onto a place
+        // 8 cm along it (a two-handed grip).
+        let forward = Vec3::new(30f32.to_radians().sin(), 0.0, 30f32.to_radians().cos());
+        let front = Vec3::new(1.0, 1.1, -2.0) + forward * 0.35;
+        world
+            .set_hand_ik(id, Hand::Right, Some(HandIk::to_point(front)))
+            .unwrap();
+        world
+            .set_hand_ik(
+                id,
+                Hand::Left,
+                Some(HandIk::to_joint("hand_r", Vec3::new(0.0, 0.08, 0.0))),
+            )
+            .unwrap();
+        settle(&mut world);
+        let grip = world
+            .bone_transform(id, "hand_r")
+            .unwrap()
+            .transform_point3(Vec3::new(0.0, 0.08, 0.0));
+        let left = joint(&world, id, "hand_l");
+        assert!(left.distance(grip) < 0.03, "left hand {left}, grip {grip}");
+
+        // Errors name what is wrong.
+        assert!(world
+            .set_hand_ik(
+                id,
+                Hand::Left,
+                Some(HandIk::to_joint("no_such_bone", Vec3::ZERO))
+            )
+            .is_err());
+        assert!(world
+            .set_hand_ik(
+                id,
+                Hand::Left,
+                Some(HandIk::to_point(Vec3::ZERO).weight(2.0))
+            )
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn the_chest_aims_at_a_target() {
+        use crate::anim_ik::Aim;
+        let Some(model) = character() else { return };
+        let mut world = World::default();
+        let id = world
+            .spawn_animated_shared(model.clone(), Place::default())
+            .unwrap();
+        world.play_animation(id, "idle").unwrap();
+        settle(&mut world);
+        let chest = |w: &World| {
+            let sk = &model.skeleton;
+            let j = sk.joint_index("spine_03").unwrap();
+            let mut bind = Vec::new();
+            crate::anim::globals_from_locals(sk, &model.bind_local, &mut bind);
+            let local = bind[j].to_scale_rotation_translation().1.inverse() * Vec3::Z;
+            let (_, r, t) = w
+                .bone_transform(id, "spine_03")
+                .unwrap()
+                .to_scale_rotation_translation();
+            (t, (r * local).normalize())
+        };
+        let (at, _) = chest(&world);
+        let target = at + Vec3::new(-3.0, 1.5, 3.0);
+        world.set_aim(id, Some(Aim::at(target))).unwrap();
+        settle(&mut world);
+        let (at, dir) = chest(&world);
+        let err = dir
+            .dot((target - at).normalize())
+            .clamp(-1.0, 1.0)
+            .acos()
+            .to_degrees();
+        assert!(err < 5.0, "chest aims: {err} degrees off");
+    }
 }
 
 mod navigation {

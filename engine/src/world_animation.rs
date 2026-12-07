@@ -3,6 +3,7 @@
 //! Part of `impl World`, split from `world.rs` by topic.
 
 use super::*;
+use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 
 impl World {
     /// Spawn a skinned model with clip playback.
@@ -199,6 +200,64 @@ impl World {
             self.anim_events.drain(..extra);
         }
         self.tick_foot_ik(dt);
+        for e in self.animated.values_mut() {
+            if let Some(upper) = e.animator.upper.as_mut() {
+                upper.tick(dt, e.transform.inverse());
+                if upper.idle() {
+                    e.animator.upper = None;
+                }
+            }
+        }
+    }
+
+    /// Run `f` on `id`'s look-at, aim and hand IK (made on first use).
+    fn with_upper_ik(
+        &mut self,
+        id: EntityId,
+        what: &str,
+        f: impl FnOnce(&mut crate::anim_ik::UpperIk, &crate::anim::Skeleton) -> EngineResult<()>,
+    ) -> EngineResult<()> {
+        let e = self.animated.get_mut(&id).ok_or_else(|| {
+            EngineError::InvalidValue(format!(
+                "{what}: entity {id} is not animated (spawn_animated)"
+            ))
+        })?;
+        let model = e.animator.model().clone();
+        let upper = e.animator.upper.get_or_insert_with(|| {
+            Box::new(crate::anim_ik::UpperIk::new(
+                &model.skeleton,
+                &model.bind_local,
+            ))
+        });
+        f(upper, &model.skeleton)
+    }
+
+    /// Turn `id`'s head (and a little of its upper spine) toward a world
+    /// point, within limits a neck can turn; `None` eases back to the
+    /// clips. Call again every frame to follow something that moves (the
+    /// gaze eases after it). Errors if the skeleton has no head joint.
+    pub fn set_look_at(&mut self, id: EntityId, look: Option<LookAt>) -> EngineResult<()> {
+        self.with_upper_ik(id, "set_look_at", |u, _| u.set_look(look))
+    }
+
+    /// Turn `id`'s spine so a joint's axis (a bow hand, a staff) or the
+    /// chest points at a world point: an aim offset over whatever the legs
+    /// play. `None` eases back. A look-at set too turns the head after it.
+    pub fn set_aim(&mut self, id: EntityId, aim: Option<Aim>) -> EngineResult<()> {
+        self.with_upper_ik(id, "set_aim", |u, sk| u.set_aim(sk, aim))
+    }
+
+    /// Make one of `id`'s hands reach a world point, or a place on one of
+    /// its own joints (the second grip on a two-handed weapon); `None`
+    /// eases back to the clip. Finds the arm by bone names (UE, Mixamo,
+    /// Blender).
+    pub fn set_hand_ik(
+        &mut self,
+        id: EntityId,
+        hand: Hand,
+        ik: Option<HandIk>,
+    ) -> EngineResult<()> {
+        self.with_upper_ik(id, "set_hand_ik", |u, sk| u.set_hand(sk, hand, ik))
     }
 
     /// Let a state machine choose `id`'s clips (see [`AnimGraph`]): it

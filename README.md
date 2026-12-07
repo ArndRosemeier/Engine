@@ -749,6 +749,26 @@ attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 standing still the whole body swings (footwork and all), running only the
 upper body. Clip events fire for layer clips too (`e.state` is the layer).
 
+**Look-at, aim and hand IK:** turn the head toward what a character watches,
+point the chest (and a bow or staff) at a target, and put a hand on a point or
+on the other hand, on top of whatever the clips and layers play.
+```rust,ignore
+// Head and neck follow the lantern; a quarter of the turn goes to the spine.
+world.set_look_at(hero, Some(LookAt::at(lantern).limits(75.0, 45.0).spine(0.25)))?;
+// The spine turns so the hand's joint axis points at the orc (bows, wands).
+world.set_aim(hero, Some(Aim::at(orc_chest).with("hand_r", Vec3::Y)))?;
+// The right hand on a door knob; the left hand on a spear held in the right.
+world.set_hand_ik(hero, Hand::Right, Some(HandIk::to_point(knob)))?;
+world.set_hand_ik(hero, Hand::Left, Some(HandIk::to_joint("hand_r", Vec3::new(0.0, 0.08, 0.0))))?;
+world.set_look_at(hero, None)?; // eases back to the clip
+```
+Targets are world points, set every frame or once; weights and targets ease
+in and out (`.response(per_s)`, `.weight(w)`). The torso and arms are found
+from the joint names (UE, Mixamo, Blender rigs). Look-at keeps within its yaw
+and pitch limits and lets go of targets behind the character; the arm reaches
+exactly with a two-bone solve and the hand keeps the clip's rotation. They
+apply after foot IK, aim first, then look, then the hands.
+
 **Outfits: garments and armour on a character:** a garment made for the
 character's skeleton (a .glb with the same joint names and rest pose, one
 skinned mesh) is added with `attach_meshes`, which binds it to the body's
