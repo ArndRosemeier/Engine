@@ -72,7 +72,8 @@ struct FrameJob(*const (dyn Fn() + Sync));
 unsafe impl Send for FrameJob {}
 
 thread_local! {
-    /// This thread is inside a frame job: work it starts runs right here.
+    /// This thread is inside a frame job, or is a background worker: work
+    /// it starts runs right here.
     static IN_FRAME_JOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -425,6 +426,9 @@ pub fn background_thread() {
 /// the OS would otherwise let a streaming job hold a core for a whole time
 /// slice (up to ~15 ms on Windows) while the frame waits on it.
 pub(crate) fn lower_thread_priority() {
+    // Work a background thread shares out stays on it: the frame's own
+    // threads are for the frame.
+    IN_FRAME_JOB.with(|f| f.set(true));
     #[cfg(windows)]
     // SAFETY: changes only the current thread's scheduling priority.
     unsafe {
@@ -516,6 +520,14 @@ mod tests {
         let mut grown = vec![1_u64; 300];
         frame_each_mut(&mut grown, || (), |(), i, v| *v += i as u64);
         assert_eq!(grown[299], 300);
+        // A background worker keeps its work to itself.
+        let background = std::thread::spawn(move || {
+            lower_thread_priority();
+            let here = std::thread::current().id();
+            let threads = frame_map_in(&pool, &items, |_| std::thread::current().id());
+            threads.into_iter().all(|t| t == here)
+        });
+        assert!(background.join().expect("the background thread ran"));
     }
 
     /// The frame's threads really take part, a panic on any of them reaches

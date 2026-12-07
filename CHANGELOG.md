@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.180 (2026-12-07)
+## 0.181 (2026-12-07)
 
 - Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly
+
+## 0.180 (2026-12-07)
+
+- The last two loops a running game reached on the shared rayon pool from the main thread (new LOD sets, ground meshes of uploaded meshes) run on the frame's own threads, so they cannot stall a frame for a clock tick or two on Windows either; background workers keep the work they share out to themselves. The hitch log says how long the main thread itself was on a CPU in each phase of a slow frame (far less than the phase took: it waited, for other threads, a lock, the GPU driver or a core), and ENGINE_HITCH_LOG=<file> turns the log on for a game that does not set one. `World::set_hitch_ms` sets from where a frame counts as a hitch (33 ms to start with).
 
 ## 0.179 (2026-12-07)
 
