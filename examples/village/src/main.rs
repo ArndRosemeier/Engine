@@ -527,7 +527,7 @@ fn main() -> EngineResult<()> {
                         let at = Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32);
                         world
                             .particles_mut()
-                            .start(ParticleEmitter::flames(at, 0.45))?;
+                            .start(ParticleEmitter::flames(at, 0.8))?;
                         world
                             .particles_mut()
                             .start(ParticleEmitter::smoke(at + Vec3::Y * 0.8, 0.5))?;

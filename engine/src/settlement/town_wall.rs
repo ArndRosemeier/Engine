@@ -295,9 +295,9 @@ const STONE: Rgb = [178, 170, 156];
 /// Fieldstone under a palisade.
 const FIELD: Rgb = [150, 142, 128];
 /// Pine logs, stained dark with resin (on the oak layer, which the draw lifts).
-const PINE: Rgb = [100, 82, 66];
+const PINE: Rgb = [70, 60, 52];
 /// Sawn planks of the walk and the towers, a little lighter.
-const PLANKS: Rgb = [128, 108, 88];
+const PLANKS: Rgb = [92, 80, 70];
 /// Cedar shingles on the towers' roofs.
 const SHINGLES: Rgb = [150, 132, 116];
 /// Iron bands and baskets.
@@ -309,7 +309,7 @@ const COALS: Rgb = [70, 50, 40];
 const FOOT: f64 = 1.6;
 const GATEWAY: f64 = 5.2;
 /// A palisade's footing stands this high; its gateway is this high.
-const FOOTING: f64 = 0.6;
+const FOOTING: f64 = 0.8;
 const PAL_GATEWAY: f64 = 3.7;
 /// Merlons: wide, high and deep (m), with gaps as wide between.
 const MERLON: (f64, f64, f64) = (1.0, 1.0, 0.6);
@@ -783,7 +783,7 @@ fn log(o: &mut Out, x: f64, z: f64, y0: f64, y1: f64, r: f64, tip: f64, seed: u3
             n,
             [[u0, 0.0], [u1, 0.0], [(u0 + u1) / 2.0, tip]],
             BuildingMat::Oak,
-            shade_rgb(c, 1.35),
+            shade_rgb(c, 1.6),
         );
     }
 }
@@ -962,17 +962,78 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
         field,
         false,
     );
+    // Plank cladding between corner posts, braced across each face.
+    let ci = h - 0.12;
     o.cube(
-        -h,
-        h,
+        -ci,
+        ci,
         t.y + FOOTING,
         stage - 0.18,
-        -h,
-        h,
+        -ci,
+        ci,
         BuildingMat::Oak,
-        PINE,
+        PLANKS,
         false,
     );
+    for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let (pa, pb) = (sa * (h - 0.14), sb * (h - 0.14));
+        o.cube(
+            pa - 0.16,
+            pa + 0.16,
+            t.y + FOOTING - 0.2,
+            stage - 0.18,
+            pb - 0.16,
+            pb + 0.16,
+            BuildingMat::Oak,
+            PINE,
+            false,
+        );
+    }
+    if detail {
+        let (y0, y1) = (t.y + FOOTING + 0.3, stage - 0.4);
+        let e = h - 0.3;
+        for q in 0..4u32 {
+            let face = |a: f64, y: f64| -> V3 {
+                match q {
+                    0 => [a, y, -ci - 0.06],
+                    1 => [ci + 0.06, y, a],
+                    2 => [-a, y, ci + 0.06],
+                    _ => [-ci - 0.06, y, -a],
+                }
+            };
+            o.tube(
+                face(-e, y0),
+                face(e, y1),
+                0.09,
+                5,
+                0.0,
+                q,
+                BuildingMat::Oak,
+                PINE,
+            );
+            o.tube(
+                face(e, y0),
+                face(-e, y1),
+                0.09,
+                5,
+                0.0,
+                q + 4,
+                BuildingMat::Oak,
+                PINE,
+            );
+            let ym = (y0 + y1) / 2.0;
+            o.tube(
+                face(-e - 0.2, ym),
+                face(e + 0.2, ym),
+                0.08,
+                5,
+                0.0,
+                q + 8,
+                BuildingMat::Oak,
+                PINE,
+            );
+        }
+    }
     let k = h + 0.35;
     o.cube(
         -k,
