@@ -24,6 +24,7 @@
 
 use std::collections::HashMap;
 
+use super::farmland::CropKind;
 use super::geom2::{dist_point_poly_edge, dist_sq_point_seg, point_in_poly, Poly};
 use super::town::{BuildingForm, FixtureKind, StreetKind, TownPlan};
 
@@ -111,6 +112,13 @@ pub struct TownPaint {
     /// surface, the strip down the middle of a gravel lane in between.
     /// Multiply the land's own green by it.
     pub green: f32,
+    /// Ripe grain standing here (a field of wheat, rye, barley or oats),
+    /// 0..1: answer it from
+    /// [`grain`](crate::stream::WorldGenerator::grain).
+    pub grain: f32,
+    /// Uncut ground (a hay meadow, a fallow strip), 0..1: answer it from
+    /// [`wild`](crate::stream::WorldGenerator::wild).
+    pub wild: f32,
 }
 
 impl Default for TownPaint {
@@ -121,6 +129,8 @@ impl Default for TownPaint {
             earth: 0.0,
             ruts: 0.0,
             green: 1.0,
+            grain: 0.0,
+            wild: 0.0,
         }
     }
 }
@@ -162,6 +172,37 @@ const DRIP: f64 = 0.5;
 /// Half the track of a cart's wheels, m.
 const WHEEL: f64 = 0.7;
 
+/// A field of the farmland, for the ground.
+struct FieldShape {
+    poly: Poly,
+    crop: CropKind,
+    /// The rows' direction (unit x, z).
+    ux: f64,
+    uz: f64,
+}
+
+/// Grid cell for looking up fields, m.
+const FIELD_CELL: f64 = 24.0;
+/// The grass edge of a strip (the balk) fades into the crop over this, m.
+const FIELD_EDGE: f64 = 0.6;
+/// The plough's lands: ridges and furrows this far apart, m. (Wider than
+/// real furrows: the paint is read every half metre near the eye.)
+const FURROW: f64 = 1.8;
+/// Rows of beans, cabbages and flax, m (as wide, for the same reason).
+const CROP_ROW: f64 = 2.0;
+
+/// What grows at a point of the farmland.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldAt {
+    /// The crop.
+    pub crop: CropKind,
+    /// How far inside the strip (m): its grass edge is the first decimetres.
+    pub inside: f64,
+    /// Across the rows (m, from an arbitrary line): furrows and crop rows
+    /// repeat along it.
+    pub across: f64,
+}
+
 /// The ground of one planned town; see the [module](self).
 pub struct TownGround {
     seed: u32,
@@ -172,6 +213,9 @@ pub struct TownGround {
     spots: Vec<Spot>,
     /// Cell -> indices into segs, pads and spots.
     grid: HashMap<(i32, i32), Near>,
+    fields: Vec<FieldShape>,
+    /// Field cell -> indices into fields.
+    field_grid: HashMap<(i32, i32), Vec<u32>>,
 }
 
 /// What lies near one grid cell: street segments (u32::MAX: the market),
@@ -242,7 +286,34 @@ impl TownGround {
             pads: Vec::new(),
             spots: Vec::new(),
             grid: HashMap::new(),
+            fields: Vec::new(),
+            field_grid: HashMap::new(),
         };
+        for f in &plan.farmland.fields {
+            let id = g.fields.len() as u32;
+            let (min, max) = poly_box(&f.poly, 0.0);
+            let (a, b) = (
+                (
+                    (min[0] / FIELD_CELL).floor() as i32,
+                    (min[1] / FIELD_CELL).floor() as i32,
+                ),
+                (
+                    (max[0] / FIELD_CELL).floor() as i32,
+                    (max[1] / FIELD_CELL).floor() as i32,
+                ),
+            );
+            for i in a.0..=b.0 {
+                for j in a.1..=b.1 {
+                    g.field_grid.entry((i, j)).or_default().push(id);
+                }
+            }
+            g.fields.push(FieldShape {
+                poly: f.poly.clone(),
+                crop: f.crop,
+                ux: f.rows.cos(),
+                uz: f.rows.sin(),
+            });
+        }
         for st in &plan.streets {
             let surface = style.of(st.kind);
             if surface == Surface::Grass {
@@ -335,8 +406,78 @@ impl TownGround {
         self.style
     }
 
-    /// What lies on the ground at (x, z).
+    /// The field at (x, z), if the farmland has one there.
+    pub fn field(&self, x: f64, z: f64) -> Option<FieldAt> {
+        let key = (
+            (x / FIELD_CELL).floor() as i32,
+            (z / FIELD_CELL).floor() as i32,
+        );
+        let ids = self.field_grid.get(&key)?;
+        ids.iter().find_map(|&id| {
+            let f = &self.fields[id as usize];
+            point_in_poly(&f.poly, x, z).then(|| FieldAt {
+                crop: f.crop,
+                inside: dist_point_poly_edge(&f.poly, x, z),
+                across: -x * f.uz + z * f.ux,
+            })
+        })
+    }
+
+    /// What lies on the ground at (x, z): the town's surfaces and, round
+    /// it, the crops of its fields (furrows on ploughed land, rows of beans
+    /// and cabbages, standing grain, uncut meadows).
     pub fn paint(&self, x: f64, z: f64) -> TownPaint {
+        let mut p = self.street_paint(x, z);
+        if let Some(f) = self.field(x, z) {
+            let laid = p.paved + p.gravel + p.earth + p.ruts;
+            let t = ((1.0 - laid) as f64).max(0.0)
+                * smoothstep(
+                    0.0,
+                    FIELD_EDGE,
+                    f.inside + noise(x, z, 1.3, self.seed ^ 19) * 0.2,
+                );
+            if t > 0.0 {
+                let wave =
+                    |spacing: f64| 0.5 + 0.5 * (f.across * std::f64::consts::TAU / spacing).sin();
+                let (mut earth, mut ruts, mut green) = (0.0, 0.0, 1.0);
+                match f.crop {
+                    c if c.is_grain() => {
+                        p.grain = p.grain.max(t as f32);
+                    }
+                    // The stripes ride on an even mix, so where the ground
+                    // is read coarsely (far off) they blur, not speckle.
+                    CropKind::Ploughed => {
+                        let furrow = wave(FURROW);
+                        ruts = (0.2 + 0.25 * furrow) * t;
+                        earth = t - ruts;
+                        green = 1.0 - t;
+                    }
+                    CropKind::Beans | CropKind::Cabbage | CropKind::Flax => {
+                        let between = smoothstep(0.3, 0.7, wave(CROP_ROW));
+                        earth = (0.45 + 0.4 * between) * t;
+                        green = 1.0 - (0.4 + 0.5 * between) * t;
+                    }
+                    CropKind::Fallow => p.wild = p.wild.max((0.5 * t) as f32),
+                    CropKind::Meadow => p.wild = p.wild.max(t as f32),
+                    _ => {}
+                }
+                p.earth += earth as f32;
+                p.ruts += ruts as f32;
+                p.green = (p.green as f64 * green) as f32;
+                let total = p.paved + p.gravel + p.earth + p.ruts;
+                if total > 1.0 {
+                    p.paved /= total;
+                    p.gravel /= total;
+                    p.earth /= total;
+                    p.ruts /= total;
+                }
+            }
+        }
+        p
+    }
+
+    /// The town's own surfaces at (x, z).
+    fn street_paint(&self, x: f64, z: f64) -> TownPaint {
         let Some((segs, pads, spots)) = self.grid.get(&cell_of(x, z)) else {
             return TownPaint::default();
         };
@@ -442,6 +583,7 @@ impl TownGround {
             earth: w[2] as f32,
             ruts: w[3] as f32,
             green: (1.0 - cover * (1.0 - mid)).clamp(0.0, 1.0) as f32,
+            ..Default::default()
         }
     }
 

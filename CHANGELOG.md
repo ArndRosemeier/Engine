@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.156 (2026-12-07)
+
+- Farmland round towns (farmsteads, strips of crops, paddocks, haystacks; crops on painted ground), older-looking town walls, far ground paint without speckles
+
 ## 0.155 (2026-12-07)
 
 - Night under broken moons: a broken moon's debris is drawn as a broad band of shards and boulders instead of a thin bright line, MoonSpec::shine draws a moon's disc and debris brighter without lighting the land more, and cloud shadows no longer take moonlight a second time (only a faint moon shadow is left).

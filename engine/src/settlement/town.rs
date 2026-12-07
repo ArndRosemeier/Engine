@@ -8,8 +8,8 @@
 //! planner makes every size, from a waystation to a capital and past it
 //! ([`size_rules`]).
 //!
-//! Not ported yet from the TypeScript planner: farmland round the town, the
-//! harbour and a capital's town wall (a capital is planned without its wall).
+//! Round it, if the site asks ([`TownSite::farmland`]): the fields,
+//! farmsteads and paddocks that feed it ([`super::farmland`]).
 
 use std::f64::consts::PI;
 
@@ -18,6 +18,7 @@ use super::clip::{
     difference, intersection, shape_area, shapes_to_polys, stroke_polylines, union, Cap, Join,
     Shape,
 };
+use super::farmland::{farmland_reach, plan_farmland, Farmland, FarmlandInput};
 use super::fixtures::fixture_clear;
 use super::geom2::{
     chaikin, dist_sq_point_seg, ensure_ccw, min_area_rect, point_in_poly, poly_area, poly_bounds,
@@ -397,6 +398,10 @@ pub struct TownSite<'a> {
     /// A wall round the town in place of its size's (a capital has one);
     /// what it is built of is the culture's [`Culture::rampart`].
     pub wall: Option<WallRules>,
+    /// Plan the fields, farmsteads and paddocks round it
+    /// ([`super::farmland`]): its roads then run on out through the fields.
+    /// Off by default.
+    pub farmland: bool,
 }
 
 /// A quarter where another people lives, inside a town: the buildings in
@@ -446,6 +451,7 @@ impl<'a> TownSite<'a> {
             harbour: None,
             districts: Vec::new(),
             wall: None,
+            farmland: false,
         }
     }
 }
@@ -1020,6 +1026,10 @@ pub struct TownPlan {
     pub harbour: Option<HarbourPlan>,
     /// Its wall, gates and towers, if it has one.
     pub wall: Option<TownWall>,
+    /// The fields, farmsteads, paddocks, fences and haystacks round it
+    /// (empty unless [`TownSite::farmland`]); the farms' buildings are in
+    /// `buildings`, their tracks in `streets`, their fixtures in `fixtures`.
+    pub farmland: Farmland,
 }
 
 /// A yard forge's half width along the wall and its flue's top (m).
@@ -1266,7 +1276,13 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         None if s.by_road => through_road(&mut rng.fork(&["roads".into()])),
         None => road_directions(&mut rng.fork(&["roads".into()]), s.roads),
     };
-    let road_length = radius * 1.5;
+    // Out through the town and on through the fields.
+    let road_length = radius * 1.5
+        + if site.farmland {
+            farmland_reach(radius) * 1.25 + 20.0
+        } else {
+            0.0
+        };
     let roads: Vec<Poly> = dirs
         .iter()
         .enumerate()
@@ -2153,6 +2169,44 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         );
     }
 
+    // 9. The fields, farmsteads and paddocks round it.
+    let farmland = if site.farmland {
+        let people: i64 = buildings.iter().map(|b| b.household).sum();
+        let ring = wall.as_ref().map_or(&outline, |w| &w.ring);
+        let mut fix = |bs: &[TownBuilding], k: FixtureKind, x: f64, z: f64, yaw: f64, b: usize| {
+            fx.add(bs, k, x, z, yaw, Some(b))
+        };
+        let land = plan_farmland(FarmlandInput {
+            site,
+            rng: rng.fork(&["farmland".into()]),
+            cx,
+            cz,
+            outline: ring,
+            roads: &roads,
+            radius,
+            people,
+            buildings: &mut buildings,
+            streets: &mut streets,
+            fix: &mut fix,
+            wet,
+            road_width: ROAD_W,
+        });
+        // The roads end a little beyond the fields (the world's road network takes over from there).
+        for st in streets.iter_mut().filter(|st| st.kind == StreetKind::Road) {
+            let mut k = 2;
+            while k < st.pts.len() && point_in_poly(&land.edge, st.pts[k], st.pts[k + 1]) {
+                k += 2;
+            }
+            st.pts.truncate(st.pts.len().min(k + 12));
+        }
+        land
+    } else {
+        Farmland {
+            edge: outline.clone(),
+            ..Default::default()
+        }
+    };
+
     // The people's way of building, once every building has its trade:
     // homes in their form, no storey over the most it builds.
     // A quarter of another people re-rolls its covers from its own seed.
@@ -2207,6 +2261,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         districts: site.districts.clone(),
         harbour,
         wall,
+        farmland,
     }
 }
 

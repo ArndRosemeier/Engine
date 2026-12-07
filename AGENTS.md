@@ -452,7 +452,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | A themed, animated game UI (HUD, inventory, journal, map) from a skin file | `examples/ui_skin` |
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
-| Towns and villages: streets, plots, houses, trades and fixtures from a seed | `examples/village` |
+| Towns and villages: streets, plots, houses, trades and fixtures from a seed; walls; the fields, farms and paddocks round them (`TownSite::farmland`) | `examples/village` |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
