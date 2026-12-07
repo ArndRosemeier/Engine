@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.118 (2026-12-07)
+
+- Outfits: AnimatedModel::attach_meshes binds a garment's skinned mesh to a character's joints by name, and World::set_animated_model changes a character's model (an outfit) while its animation goes on.
+
 ## 0.117 (2026-12-07)
 
 - Far trees keep their shape: the far crown is a few hulls wrapped round clumps of the real leaf tufts instead of one smooth ball, so oaks stay lumpy, cypresses spindly and pines flat-topped from afar

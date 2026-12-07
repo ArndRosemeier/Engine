@@ -738,6 +738,23 @@ attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 .whole_body_below("speed", 0.5))` plays it on a trigger while the states go on;
 standing still the whole body swings (footwork and all), running only the
 upper body. Clip events fire for layer clips too (`e.state` is the layer).
+
+**Outfits: garments and armour on a character:** a garment made for the
+character's skeleton (a .glb with the same joint names and rest pose, one
+skinned mesh) is added with `attach_meshes`, which binds it to the body's
+joints by name; `set_animated_model` gives a character the dressed model while
+its animation goes on (clip, time, state machine, foot IK).
+```rust,ignore
+let body = AnimatedModel::load("hero.glb")?; // keep the undressed body
+let mut dressed = body.clone();
+for g in ["garments/tunic.glb", "garments/hauberk.glb"] {
+    dressed.attach_meshes(&AnimatedModel::load(g)?)?;
+}
+world.set_animated_model(hero, Arc::new(dressed))?; // on every equip change
+```
+A garment skinned in another rest pose, or to a joint the body lacks, is
+refused with the joint's name. Skin under a garment can be dropped by editing
+the body mesh's `indices` before the swap.
 `world.layer_weight(id, "upper")` says how strongly one shows. Press L in
 `examples/characters` to compare with a whole-body clip.
 
