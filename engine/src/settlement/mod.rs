@@ -20,6 +20,7 @@ pub mod interior;
 pub mod livestock;
 pub mod lots;
 pub mod rng;
+pub mod solids;
 pub mod streets;
 pub mod town;
 pub mod town_wall;

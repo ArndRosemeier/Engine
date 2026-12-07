@@ -57,6 +57,13 @@ pub enum InteriorFixtureKind {
     Flue,
     /// A leaf of the front door, standing open against the wall inside.
     Door,
+    /// A round table on one foot (people sit round it on stools).
+    RoundTable,
+    /// A three-legged stool.
+    Stool,
+    /// A timber-framed, plastered wall between two rooms, floor to ceiling
+    /// (a doorway is the gap between two of them; a lintel spans it).
+    Partition,
 }
 
 /// A fixture: an axis-aligned block (in the building's frame) from its
@@ -94,6 +101,8 @@ pub enum InteriorSpotKind {
     Tend,
     Warm,
     Drill,
+    /// At a kitchen's range or worktable.
+    Cook,
 }
 
 /// Where someone stands or sits to do something, and which way they face
@@ -431,6 +440,8 @@ impl Planner {
                 f.kind,
                 BlockKind::Fix(InteriorFixtureKind::Bench)
                     | BlockKind::Fix(InteriorFixtureKind::Table)
+                    | BlockKind::Fix(InteriorFixtureKind::RoundTable)
+                    | BlockKind::Fix(InteriorFixtureKind::Stool)
             ) {
                 gap.max(self.aisle)
             } else {
@@ -529,14 +540,31 @@ impl Planner {
             }
             return;
         }
+        // An inn's (or a hall's) is a wide open fireplace one can stand in
+        // front of in a crowd; a home's a smaller one.
+        let wide: &[(f64, f64, f64)] =
+            if matches!(b.kind, BuildingKind::Inn) || b.trade == "ruler" || b.trade == "guild" {
+                &[(3.2, 1.25, 2.0), (2.6, 1.1, 1.8), (1.5, 0.9, 1.3)]
+            } else {
+                &[(2.0, 1.0, 1.6), (1.5, 0.9, 1.3)]
+            };
         if c.wall == ChimneyWall::Back {
-            if self.add(K::Hearth, ca, hb - 0.45, 1.5, 0.9, 1.3, 0.3) {
-                self.spot(InteriorSpotKind::Warm, ca, hb - 1.55, FACE_B);
+            for &(w, d, h) in wide {
+                if self.add(K::Hearth, ca, hb - d / 2.0, w, d, h, 0.3) {
+                    self.spot(InteriorSpotKind::Warm, ca, hb - d - 1.1, FACE_B);
+                    break;
+                }
             }
         } else {
             let side = if ca < 0.0 { -1.0 } else { 1.0 };
-            let a = side * (self.ha - 0.45);
-            if self.add(K::Hearth, a, cbb, 0.9, 1.5, 1.3, 0.3) {
+            let Some((a, d)) = wide.iter().find_map(|&(w, d, h)| {
+                let a = side * (self.ha - d / 2.0);
+                self.add(K::Hearth, a, cbb, d, w, h, 0.3).then_some((a, d))
+            }) else {
+                return;
+            };
+            let a = a - side * (d / 2.0 - 0.45);
+            {
                 self.spot(
                     InteriorSpotKind::Warm,
                     a - side * 1.1,
@@ -733,6 +761,56 @@ impl Planner {
         false
     }
 
+    /// A round table with a stool on each of four sides; people sit facing it.
+    fn round_table(&mut self, a: f64, b: f64, sit: InteriorSpotKind, gap: f64) -> bool {
+        use InteriorFixtureKind as K;
+        let (d, out) = (1.2, 0.85);
+        if !self.fits(a, b, d + 1.0, d + 1.0, gap, 0.0) {
+            return false;
+        }
+        let (f0, s0) = (self.fixtures.len(), self.spots.len());
+        self.batch = true;
+        self.add(K::RoundTable, a, b, d, d, 0.76, 0.0);
+        for (da, db, yaw) in [
+            (out, 0.0, FACE_NA),
+            (-out, 0.0, FACE_A),
+            (0.0, out, FACE_NB),
+            (0.0, -out, FACE_B),
+        ] {
+            self.add(K::Stool, a + da, b + db, 0.4, 0.4, 0.46, 0.0);
+            self.spot(sit, a + da, b + db, yaw);
+        }
+        self.batch = false;
+        if self.all_reachable() {
+            return true;
+        }
+        self.fixtures.truncate(f0);
+        self.spots.truncate(s0);
+        false
+    }
+
+    /// Up to `max` round tables wherever they fit, from the room's middle outwards.
+    fn round_tables(&mut self, sit: InteriorSpotKind, max: usize, gap: f64) -> usize {
+        let mut at: Vec<(f64, f64)> = vec![];
+        let mut b = -self.hb + 1.1;
+        while b < self.hb - 1.1 {
+            let mut a = -self.ha + 1.1;
+            while a < self.ha - 1.1 {
+                at.push((a, b));
+                a += 0.3;
+            }
+            b += 0.3;
+        }
+        at.sort_by(|x, y| (x.0.abs() + x.1.abs()).total_cmp(&(y.0.abs() + y.1.abs())));
+        let mut n = 0;
+        for (a, b) in at {
+            if n < max && self.round_table(a, b, sit, gap) {
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// Up to `max` tables wherever they fit, from the room's middle outwards.
     fn tables(&mut self, sit: InteriorSpotKind, max: usize, len: f64, gap: f64) -> usize {
         let mut at: Vec<(f64, f64, bool)> = vec![];
@@ -759,25 +837,158 @@ impl Planner {
 
 fn tavern(p: &mut Planner) {
     use InteriorFixtureKind as K;
-    // The counter across the back, the keeper behind it, barrels against the back wall.
-    let cw = p.ha.min(3.8);
-    let ca = p.ha - cw / 2.0 - 0.9;
-    let hb = p.hb;
-    p.add(K::Counter, ca, hb - 1.8, cw, 0.6, 1.05, 0.0);
-    p.spot(InteriorSpotKind::Serve, ca, hb - 1.1, FACE_NB);
-    let mut a = ca - cw / 2.0 + 0.4;
-    while a < ca + cw / 2.0 {
-        p.add(K::Barrel, a, hb - 0.3, 0.6, 0.6, 0.9, 0.05);
-        a += 0.75;
+    // The kitchen across the back on the side away from the fire, the
+    // counter before it; else the counter across the back.
+    let fire = p
+        .fixtures
+        .iter()
+        .find(|f| f.kind == BlockKind::Fix(K::Hearth))
+        .map_or(0.0, |f| f.a);
+    let side = if fire > 0.3 { -1.0 } else { 1.0 };
+    if !kitchen(p, side) {
+        let cw = p.ha.min(3.8);
+        let ca = p.ha - cw / 2.0 - 0.9;
+        let hb = p.hb;
+        p.add(K::Counter, ca, hb - 1.8, cw, 0.6, 1.05, 0.0);
+        p.spot(InteriorSpotKind::Serve, ca, hb - 1.1, FACE_NB);
+        let mut a = ca - cw / 2.0 + 0.4;
+        while a < ca + cw / 2.0 {
+            p.add(K::Barrel, a, hb - 0.3, 0.6, 0.6, 0.9, 0.05);
+            a += 0.75;
+        }
+        p.spot(InteriorSpotKind::Drink, ca - cw / 4.0, hb - 2.55, FACE_B);
+        p.spot(InteriorSpotKind::Drink, ca + cw / 4.0, hb - 2.55, FACE_B);
     }
-    p.spot(InteriorSpotKind::Drink, ca - cw / 4.0, hb - 2.55, FACE_B);
-    p.spot(InteriorSpotKind::Drink, ca + cw / 4.0, hb - 2.55, FACE_B);
-    if p.tables(InteriorSpotKind::Drink, 6, 1.6, AISLE) == 0
+}
+
+/// An inn's tables, after its bar and its stairs: round ones in the middle
+/// (cosier), long ones where they fit after.
+fn tavern_tables(p: &mut Planner) {
+    let mut round = p.round_tables(InteriorSpotKind::Drink, 4, AISLE);
+    if round < 3 {
+        round += p.round_tables(InteriorSpotKind::Drink, 3 - round, 1.0);
+    }
+    if round + p.tables(InteriorSpotKind::Drink, 6 - round.min(3), 1.6, AISLE) == 0
         && p.tables(InteriorSpotKind::Drink, 3, 1.2, AISLE_NARROW) == 0
     {
         p.tables(InteriorSpotKind::Drink, 2, 0.8, AISLE_NARROW);
     }
     p.aisle = AISLE_NARROW;
+}
+
+/// Thickness of a wall between rooms (m).
+const PARTITION: f64 = 0.2;
+
+/// An inn's kitchen in the back corner on `side` (+1: +a), walled off with
+/// a doorway behind the counter: the range against the back wall, a
+/// worktable, a shelf of crocks, a barrel; the counter before its wall
+/// with the kegs behind it. False (and nothing placed) where it does not fit.
+fn kitchen(p: &mut Planner, side: f64) -> bool {
+    use InteriorFixtureKind as K;
+    let (ha, hb) = (p.ha, p.hb);
+    if ha < 3.4 || hb < 4.6 {
+        return false;
+    }
+    let kd = (hb * 0.62).clamp(3.6, 4.6);
+    let pb = hb - kd;
+    let t = PARTITION;
+    // A box from a0..a1 (either order) and b0..b1.
+    let span = |x0: f64, x1: f64| ((x0 + x1) / 2.0, (x1 - x0).abs());
+    for kw in [5.4, 4.6, 3.8] {
+        let kw: f64 = kw;
+        if kw > ha * 2.0 - 3.0 {
+            continue;
+        }
+        let inner = side * (ha - kw);
+        let outer = side * ha;
+        let (f0, s0) = (p.fixtures.len(), p.spots.len());
+        let mut ok = true;
+        let mut wall = |p: &mut Planner, a0: f64, a1: f64, b0: f64, b1: f64| {
+            let (a, w) = span(a0, a1);
+            let (b, d) = span(b0, b1);
+            let (w, d) = (w - 0.002, d - 0.002);
+            if p.fits(a, b, w, d, 0.0, 0.0) {
+                p.push(K::Partition, a, b, w, d, 9.0);
+            } else {
+                ok = false;
+            }
+        };
+        // The side wall, then the front wall with the doorway near its inner end.
+        let (d0, d1) = (inner + side * 0.6, inner + side * 1.9);
+        wall(
+            p,
+            inner - side * t / 2.0,
+            inner + side * t / 2.0,
+            pb - t / 2.0,
+            hb,
+        );
+        wall(p, inner + side * t / 2.0, d0, pb - t / 2.0, pb + t / 2.0);
+        wall(p, d1, outer, pb - t / 2.0, pb + t / 2.0);
+        p.batch = true;
+        // The counter, with room behind it for the keeper and the kegs, and
+        // a way round its outer end.
+        let cw = (kw - 1.0 - 1.1).min(4.2);
+        let ca = outer - side * (1.1 + cw / 2.0);
+        let cb = pb - t / 2.0 - 1.7 - 0.3;
+        ok &= p.add(K::Counter, ca, cb, cw, 0.6, 1.05, 0.0);
+        p.spot(
+            InteriorSpotKind::Serve,
+            ca - side * cw * 0.2,
+            cb + 0.75,
+            FACE_NB,
+        );
+        p.spot(InteriorSpotKind::Drink, ca - cw / 4.0, cb - 0.75, FACE_B);
+        p.spot(InteriorSpotKind::Drink, ca + cw / 4.0, cb - 0.75, FACE_B);
+        let mut a = d1 + side * 0.5;
+        while (outer - a) * side > 1.5 {
+            p.add(K::Barrel, a, pb - t / 2.0 - 0.3, 0.55, 0.55, 0.9, 0.02);
+            a += side * 0.7;
+        }
+        // In the kitchen: the range, the worktable, a shelf, a barrel.
+        let mid = inner + side * kw / 2.0;
+        if p.add(K::Oven, mid, hb - 0.5, 1.9, 1.0, 1.5, 0.1) {
+            p.spot(InteriorSpotKind::Cook, mid, hb - 1.6, FACE_B);
+        }
+        let tw = (kw - 2.0).clamp(1.2, 2.4);
+        let tb = (pb + t / 2.0 + hb - 1.0) / 2.0;
+        if p.add(K::Workbench, mid, tb, tw, 0.85, 0.9, 0.55) {
+            p.spot(InteriorSpotKind::Cook, mid + side * 0.3, tb - 0.9, FACE_B);
+        }
+        p.add(
+            K::Shelf,
+            outer - side * 0.22,
+            (pb + hb) / 2.0 + 0.3,
+            0.42,
+            1.6,
+            1.9,
+            0.0,
+        );
+        p.add(
+            K::Barrel,
+            inner + side * 0.45,
+            hb - 0.4,
+            0.6,
+            0.6,
+            0.9,
+            0.02,
+        );
+        p.add(
+            K::Tub,
+            outer - side * 0.45,
+            pb + t / 2.0 + 0.45,
+            0.7,
+            0.6,
+            0.55,
+            0.0,
+        );
+        p.batch = false;
+        if ok && p.all_reachable() {
+            return true;
+        }
+        p.fixtures.truncate(f0);
+        p.spots.truncate(s0);
+    }
+    false
 }
 
 fn corner_bed(p: &mut Planner, sides: [f64; 2]) {
@@ -1222,6 +1433,9 @@ pub fn plan_interior(b: &TownBuilding, use_as: InteriorUse) -> InteriorPlan {
             }
             if !stair_first {
                 stair = climb(&mut p, &mut r);
+            }
+            if k == 0 && b.kind == BuildingKind::Inn {
+                tavern_tables(&mut p);
             }
             (p, stair)
         };
@@ -1888,6 +2102,296 @@ fn trestles(o: &mut Out, a0: f64, a1: f64, top: f64, b0: f64, b1: f64, inset: f6
     );
 }
 
+/// Tankards, a jug, plates, a bowl and a candle on a table's board, within
+/// `ra` x `rb` of its middle.
+fn table_wares(o: &mut Out, f: &InteriorFixture, ra: f64, rb: f64, seed: u32) {
+    let wob = |i: u32| {
+        super::building::wobble(
+            i,
+            seed ^ ((f.a * 97.0) as i32 as u32) ^ ((f.b * 61.0) as i32 as u32),
+        )
+    };
+    let round = f.kind == InteriorFixtureKind::RoundTable;
+    let n = 3 + ((wob(1) + 1.0) * 1.5) as u32;
+    let mut put: Vec<[f64; 2]> = vec![];
+    for i in 0..n + 6 {
+        if put.len() as u32 >= n {
+            break;
+        }
+        let (ta, tb) = (f.a + wob(10 + i) * ra, f.b + wob(20 + i) * rb);
+        if round && (ta - f.a).hypot(tb - f.b) > ra {
+            continue;
+        }
+        if put.iter().any(|p| (p[0] - ta).hypot(p[1] - tb) < 0.2) {
+            continue;
+        }
+        let w = match put.len() {
+            0 => Ware::Jug,
+            1 if wob(50) > 0.0 => Ware::Candle,
+            2 | 4 => Ware::Plate,
+            5 => Ware::Bowl,
+            _ => Ware::Tankard,
+        };
+        let c = match w {
+            Ware::Jug | Ware::Bowl => shade_rgb(CLAY, 0.9 + 0.1 * wob(60 + i)),
+            Ware::Plate => [150, 122, 92],
+            _ => PEWTER,
+        };
+        ware(o, w, ta, tb, f.h, c);
+        put.push([ta, tb]);
+    }
+}
+
+/// An open fireplace: a stone hearth slab out into the room, jambs, a sooty
+/// firebox with firedogs, logs and embers (an inn's has a cauldron on a
+/// chain), an oak mantel beam with a shelf, a plastered hood and the
+/// chimney breast up to the ceiling. It faces the room: away from the back
+/// wall when wider than deep, else away from its side wall.
+fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: bool) {
+    let back = f.w >= f.d;
+    let (wide, deep) = if back { (f.w, f.d) } else { (f.d, f.w) };
+    let side = if f.a > 0.0 { 1.0 } else { -1.0 };
+    // A box across (s) and into the wall from the room face (t), in the frame.
+    let put = |o: &mut Out,
+               s0: f64,
+               s1: f64,
+               y0: f64,
+               y1: f64,
+               t0: f64,
+               t1: f64,
+               m: BuildingMat,
+               c: Rgb| {
+        if back {
+            let face = f.b - f.d / 2.0;
+            bx(o, f.a + s0, f.a + s1, y0, y1, face + t0, face + t1, m, c);
+        } else {
+            let face = f.a - side * f.w / 2.0;
+            let (x0, x1) = (face + side * t0, face + side * t1);
+            bx(o, x0.min(x1), x0.max(x1), y0, y1, f.b + s0, f.b + s1, m, c);
+        }
+    };
+    let at = |s: f64, y: f64, t: f64| -> [f64; 3] {
+        if back {
+            [f.a + s, y, f.b - f.d / 2.0 + t]
+        } else {
+            [f.a - side * f.w / 2.0 + side * t, y, f.b + s]
+        }
+    };
+    let (hw, h) = (wide / 2.0, f.h);
+    let jamb = (wide * 0.16).clamp(0.2, 0.45);
+    let open = hw - jamb;
+    let slab = 0.07;
+    let sooty = [74, 64, 58];
+    // Hearth slab, jambs, back, the throat over the fire.
+    put(
+        o,
+        -hw - 0.15,
+        hw + 0.15,
+        0.0,
+        slab,
+        -0.45,
+        deep,
+        BuildingMat::Ashlar,
+        shade_rgb(STONE, 0.8),
+    );
+    put(
+        o,
+        -hw,
+        -open,
+        slab,
+        h - 0.3,
+        0.0,
+        deep,
+        BuildingMat::Ashlar,
+        STONE,
+    );
+    put(
+        o,
+        open,
+        hw,
+        slab,
+        h - 0.3,
+        0.0,
+        deep,
+        BuildingMat::Ashlar,
+        STONE,
+    );
+    put(
+        o,
+        -open,
+        open,
+        slab,
+        h,
+        deep - 0.18,
+        deep,
+        BuildingMat::Rubble,
+        sooty,
+    );
+    put(
+        o,
+        -open,
+        open,
+        h - 0.3,
+        h,
+        0.3,
+        deep,
+        BuildingMat::Rubble,
+        sooty,
+    );
+    // The mantel beam and its shelf.
+    put(
+        o,
+        -hw - 0.1,
+        hw + 0.1,
+        h - 0.3,
+        h,
+        -0.08,
+        0.3,
+        BuildingMat::Oak,
+        DARK,
+    );
+    put(
+        o,
+        -hw - 0.2,
+        hw + 0.2,
+        h,
+        h + 0.06,
+        -0.2,
+        0.25,
+        BuildingMat::Oak,
+        TIMBER,
+    );
+    // The hood, then the breast to the ceiling (as wide as the joists leave for it).
+    let hood = ((ceiling - h) * 0.35).clamp(0.3, 0.9);
+    put(
+        o,
+        -hw + 0.05,
+        hw - 0.05,
+        h + 0.06,
+        h + 0.06 + hood,
+        0.02,
+        deep,
+        BuildingMat::Plaster,
+        shade_rgb(LIME, 0.82),
+    );
+    let [wa, wb] = breast_half(f);
+    let bw = if back { wa } else { wb };
+    let bd = (if back { wb } else { wa }) * 2.0;
+    put(
+        o,
+        -bw,
+        bw,
+        h + 0.06 + hood,
+        ceiling,
+        deep - bd,
+        deep,
+        BuildingMat::Plaster,
+        shade_rgb(LIME, 0.72),
+    );
+    // Embers, firedogs and logs.
+    put(
+        o,
+        -open + 0.12,
+        open - 0.12,
+        slab,
+        slab + 0.03,
+        0.25,
+        deep - 0.3,
+        BuildingMat::Slate,
+        [168, 72, 34],
+    );
+    for s in [-open * 0.55, open * 0.55] {
+        put(
+            o,
+            s - 0.02,
+            s + 0.02,
+            slab,
+            slab + 0.34,
+            0.18,
+            0.22,
+            BuildingMat::Slate,
+            IRON,
+        );
+        put(
+            o,
+            s - 0.02,
+            s + 0.02,
+            slab + 0.12,
+            slab + 0.16,
+            0.2,
+            deep - 0.25,
+            BuildingMat::Slate,
+            IRON,
+        );
+    }
+    let charred = [64, 50, 42];
+    for (k, (t, y)) in [(0.55, 0.22), (0.75, 0.24), (0.62, 0.36)]
+        .into_iter()
+        .enumerate()
+    {
+        let l = open * (0.75 - 0.1 * k as f64);
+        o.tube(
+            at(-l, slab + y, t),
+            at(l, slab + y + 0.02, t + 0.05),
+            0.075,
+            6,
+            0.1,
+            seed ^ k as u32,
+            BuildingMat::Oak,
+            charred,
+        );
+    }
+    if wide >= 2.4 {
+        // A cauldron on a chain from the throat, to one side of the fire.
+        let s = open * 0.4;
+        let p = at(s, slab + 0.45, deep * 0.5);
+        lathe(
+            o,
+            p[0],
+            p[2],
+            p[1],
+            &[
+                (0.0, 0.0),
+                (0.14, 0.02),
+                (0.24, 0.13),
+                (0.25, 0.27),
+                (0.22, 0.33),
+                (0.24, 0.35),
+            ],
+            14,
+            BuildingMat::Slate,
+            [46, 44, 44],
+        );
+        put(
+            o,
+            s - 0.012,
+            s + 0.012,
+            slab + 0.8,
+            h - 0.3,
+            deep * 0.5 - 0.012,
+            deep * 0.5 + 0.012,
+            BuildingMat::Slate,
+            IRON,
+        );
+    }
+    if dress {
+        // On the mantel shelf: candles at the ends, a jug, plates and tankards between.
+        let y = h + 0.06;
+        let wares = [
+            (-hw + 0.05, Ware::Candle, WAX),
+            (-hw * 0.55, Ware::Jug, CLAY),
+            (-hw * 0.2, Ware::Tankard, PEWTER),
+            (hw * 0.15, Ware::Bowl, shade_rgb(CLAY, 0.85)),
+            (hw * 0.5, Ware::Tankard, PEWTER),
+            (hw - 0.05, Ware::Candle, WAX),
+        ];
+        for (s, w, c) in wares {
+            let p = at(s, y, 0.02);
+            ware(o, w, p[0], p[2], y, c);
+        }
+    }
+}
+
 fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: bool) {
     use InteriorFixtureKind as K;
     let (a0, a1, b0, b1) = (
@@ -1933,35 +2437,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
             let inset = (f.w.max(f.d) * 0.12).clamp(0.08, 0.3);
             trestles(o, a0, a1, f.h - k, b0, b1, inset, DARK);
             if dress && f.kind == K::Table {
-                // Tankards, a jug, plates and a candle on the board.
-                let n = 3 + ((wob(1) + 1.0) * 1.5) as u32;
-                let mut put: Vec<[f64; 2]> = vec![];
-                for i in 0..n + 3 {
-                    if put.len() as u32 >= n {
-                        break;
-                    }
-                    let (ta, tb) = (
-                        f.a + wob(10 + i) * (f.w / 2.0 - 0.15),
-                        f.b + wob(20 + i) * (f.d / 2.0 - 0.15),
-                    );
-                    if put.iter().any(|p| (p[0] - ta).hypot(p[1] - tb) < 0.2) {
-                        continue;
-                    }
-                    let w = match put.len() {
-                        0 => Ware::Jug,
-                        1 if wob(50) > 0.0 => Ware::Candle,
-                        2 | 4 => Ware::Plate,
-                        5 => Ware::Bowl,
-                        _ => Ware::Tankard,
-                    };
-                    let c = match w {
-                        Ware::Jug | Ware::Bowl => shade_rgb(CLAY, 0.9 + 0.1 * wob(60 + i)),
-                        Ware::Plate => [150, 122, 92],
-                        _ => PEWTER,
-                    };
-                    ware(o, w, ta, tb, f.h, c);
-                    put.push([ta, tb]);
-                }
+                table_wares(o, f, f.w / 2.0 - 0.15, f.d / 2.0 - 0.15, seed);
             }
         }
         K::Bed => {
@@ -2220,7 +2696,151 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
             o.cube(a0, a1, 0.0, f.h, b0, b1, BuildingMat::Oak, DARK, true);
         }
         K::Stair | K::Well => {}
-        K::Hearth | K::Forge | K::Oven => {
+        K::Hearth => fireplace(o, f, ceiling, seed, dress),
+        K::RoundTable => {
+            let r = f.w.min(f.d) / 2.0;
+            // The top: a thick disc of boards (darker rim), on one turned
+            // foot with a cross of feet on the floor.
+            lathe(
+                o,
+                f.a,
+                f.b,
+                f.h - 0.06,
+                &[(0.0, 0.0), (r, 0.0), (r, 0.06)],
+                20,
+                BuildingMat::Oak,
+                TIMBER,
+            );
+            lathe(
+                o,
+                f.a,
+                f.b,
+                0.05,
+                &[
+                    (0.12, 0.0),
+                    (0.07, 0.12),
+                    (0.06, f.h * 0.5),
+                    (0.08, f.h * 0.55),
+                    (0.06, f.h * 0.6),
+                    (0.06, f.h - 0.11),
+                ],
+                10,
+                BuildingMat::Oak,
+                DARK,
+            );
+            bx(
+                o,
+                f.a - r * 0.6,
+                f.a + r * 0.6,
+                0.0,
+                0.06,
+                f.b - 0.05,
+                f.b + 0.05,
+                BuildingMat::Oak,
+                DARK,
+            );
+            bx(
+                o,
+                f.a - 0.05,
+                f.a + 0.05,
+                0.0,
+                0.06,
+                f.b - r * 0.6,
+                f.b + r * 0.6,
+                BuildingMat::Oak,
+                DARK,
+            );
+            if dress {
+                table_wares(o, f, r * 0.62, r * 0.62, seed);
+            }
+        }
+        K::Stool => {
+            let r = f.w.min(f.d) / 2.0;
+            lathe(
+                o,
+                f.a,
+                f.b,
+                f.h - 0.05,
+                &[(0.0, 0.0), (r * 0.9, 0.0), (r, 0.05)],
+                12,
+                BuildingMat::Oak,
+                TIMBER,
+            );
+            for i in 0..3 {
+                let t = i as f64 * 2.0 * PI / 3.0 + wob(5);
+                let (fa, fb) = (f.a + t.cos() * r * 0.75, f.b + t.sin() * r * 0.75);
+                let (ta, tb) = (f.a + t.cos() * r * 0.45, f.b + t.sin() * r * 0.45);
+                o.tube(
+                    [fa, 0.0, fb],
+                    [ta, f.h - 0.05, tb],
+                    0.025,
+                    5,
+                    0.0,
+                    seed,
+                    BuildingMat::Oak,
+                    DARK,
+                );
+            }
+        }
+        K::Partition => {
+            // Plaster between oak posts, on an oak sill, a rail at door height.
+            let along = f.w >= f.d;
+            bx(
+                o,
+                a0 + 0.01,
+                a1 - 0.01,
+                0.0,
+                ceiling,
+                b0 + 0.01,
+                b1 - 0.01,
+                BuildingMat::Plaster,
+                LIME,
+            );
+            bx(o, a0, a1, 0.0, 0.14, b0, b1, BuildingMat::Oak, DARK);
+            let rail = (ceiling * 0.62).min(2.7);
+            bx(
+                o,
+                a0,
+                a1,
+                rail,
+                rail + 0.16,
+                b0,
+                b1,
+                BuildingMat::Oak,
+                TIMBER,
+            );
+            let len = if along { f.w } else { f.d };
+            let n = ((len / 1.4).round() as usize).max(1);
+            for i in 0..=n {
+                let x = -len / 2.0 + 0.07 + (len - 0.14) * i as f64 / n as f64;
+                if along {
+                    bx(
+                        o,
+                        f.a + x - 0.07,
+                        f.a + x + 0.07,
+                        0.0,
+                        ceiling,
+                        b0 - 0.005,
+                        b1 + 0.005,
+                        BuildingMat::Oak,
+                        TIMBER,
+                    );
+                } else {
+                    bx(
+                        o,
+                        a0 - 0.005,
+                        a1 + 0.005,
+                        0.0,
+                        ceiling,
+                        f.b + x - 0.07,
+                        f.b + x + 0.07,
+                        BuildingMat::Oak,
+                        TIMBER,
+                    );
+                }
+            }
+        }
+        K::Forge | K::Oven => {
             bx(o, a0, a1, 0.0, f.h, b0, b1, BuildingMat::Rubble, SOOT);
             let [wa, wb] = breast_half(f);
             bx(
@@ -2613,6 +3233,11 @@ pub fn interior_lamps(plan: &InteriorPlan) -> Vec<(usize, [f64; 3])> {
             let near = |a: f64| {
                 up.iter().any(|q| {
                     a > q.a0 - 0.4 && a < q.a1 + 0.4 && mid > q.b0 - 0.4 && mid < q.b1 + 0.4
+                }) || plan.fixtures.iter().any(|f| {
+                    f.storey == k
+                        && f.kind == InteriorFixtureKind::Partition
+                        && (a - f.a).abs() < f.w / 2.0 + 0.4
+                        && (mid - f.b).abs() < f.d / 2.0 + 0.4
                 })
             };
             // Slide along the beam off a stair well.
@@ -3072,6 +3697,76 @@ pub fn interior_mesh(
         for f in plan.fixtures.iter().filter(|f| f.storey == k) {
             draw_fixture(&mut o, f, h, b.seed, dress);
         }
+        // A lintel over each doorway between two walls in line.
+        let walls: Vec<&InteriorFixture> = plan
+            .fixtures
+            .iter()
+            .filter(|f| f.storey == k && f.kind == InteriorFixtureKind::Partition)
+            .collect();
+        let top = plan.door_h.min(h - 0.4);
+        for (i, p) in walls.iter().enumerate() {
+            for q in &walls[i + 1..] {
+                let along = p.w >= p.d && q.w >= q.d;
+                let across = p.w < p.d && q.w < q.d;
+                if along && (p.b - q.b).abs() < 0.01 {
+                    let (l, r) = if p.a < q.a { (p, q) } else { (q, p) };
+                    let (g0, g1) = (l.a + l.w / 2.0, r.a - r.w / 2.0);
+                    if g1 - g0 > 0.5 && g1 - g0 < 2.6 {
+                        let (b0, b1) = (p.b - p.d / 2.0, p.b + p.d / 2.0);
+                        bx(
+                            &mut o,
+                            g0,
+                            g1,
+                            top + 0.2,
+                            h,
+                            b0 + 0.01,
+                            b1 - 0.01,
+                            BuildingMat::Plaster,
+                            LIME,
+                        );
+                        bx(
+                            &mut o,
+                            g0 - 0.1,
+                            g1 + 0.1,
+                            top,
+                            top + 0.2,
+                            b0 - 0.01,
+                            b1 + 0.01,
+                            BuildingMat::Oak,
+                            DARK,
+                        );
+                    }
+                } else if across && (p.a - q.a).abs() < 0.01 {
+                    let (l, r) = if p.b < q.b { (p, q) } else { (q, p) };
+                    let (g0, g1) = (l.b + l.d / 2.0, r.b - r.d / 2.0);
+                    if g1 - g0 > 0.5 && g1 - g0 < 2.6 {
+                        let (a0, a1) = (p.a - p.w / 2.0, p.a + p.w / 2.0);
+                        bx(
+                            &mut o,
+                            a0 + 0.01,
+                            a1 - 0.01,
+                            top + 0.2,
+                            h,
+                            g0,
+                            g1,
+                            BuildingMat::Plaster,
+                            LIME,
+                        );
+                        bx(
+                            &mut o,
+                            a0 - 0.01,
+                            a1 + 0.01,
+                            top,
+                            top + 0.2,
+                            g0 - 0.1,
+                            g1 + 0.1,
+                            BuildingMat::Oak,
+                            DARK,
+                        );
+                    }
+                }
+            }
+        }
         let lamps: Vec<[f64; 3]> = interior_lamps(plan)
             .into_iter()
             .filter(|l| l.0 == k)
@@ -3275,7 +3970,10 @@ pub fn interior_solids(plan: &InteriorPlan) -> Vec<InteriorBox> {
         }
         for f in plan.fixtures.iter().filter(|f| f.storey == k) {
             use InteriorFixtureKind as K;
-            if !matches!(f.kind, K::Rail | K::Hearth | K::Flue | K::Forge | K::Oven) {
+            if !matches!(
+                f.kind,
+                K::Rail | K::Hearth | K::Flue | K::Forge | K::Oven | K::Partition
+            ) {
                 continue;
             }
             out.push(InteriorBox {
@@ -3378,12 +4076,30 @@ mod tests {
                     .iter()
                     .filter(|f| f.kind == InteriorFixtureKind::Table)
                     .count();
-                assert!(tables >= 1, "an inn without tables");
+                let round = p
+                    .fixtures
+                    .iter()
+                    .filter(|f| f.kind == InteriorFixtureKind::RoundTable)
+                    .count();
+                assert!(tables + round >= 1, "an inn without tables");
                 assert!(p
                     .fixtures
                     .iter()
                     .any(|f| f.kind == InteriorFixtureKind::Counter));
                 assert!(p.spots.iter().any(|s| s.kind == InteriorSpotKind::Serve));
+                eprintln!(
+                    "inn {}: {} long and {} round tables, kitchen {}, hearth {:?}",
+                    b.id,
+                    tables,
+                    round,
+                    p.fixtures
+                        .iter()
+                        .any(|f| f.kind == InteriorFixtureKind::Partition),
+                    p.fixtures
+                        .iter()
+                        .find(|f| f.kind == InteriorFixtureKind::Hearth)
+                        .map(|f| (f.w, f.d))
+                );
             }
             let m = interior_mesh(&p, b, [b.cx, 0.0, b.cz], true);
             assert!(m.triangle_count() > 100);

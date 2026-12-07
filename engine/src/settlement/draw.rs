@@ -581,6 +581,27 @@ pub fn spawn_town(
     spawn_town_with(world, plan, height, TownLook::default())
 }
 
+/// Makes a town solid: a fixed collider box for each of
+/// [`town_solids`](super::solids::town_solids) (houses, open buildings'
+/// walls, floors, stairs and furniture, fixtures, the town wall). Pass the
+/// same `interiors` as the [`TownLook`] the town is drawn with.
+pub fn spawn_town_solids(
+    world: &mut World,
+    plan: &TownPlan,
+    interiors: bool,
+) -> EngineResult<Vec<crate::world::ColliderBox>> {
+    super::solids::town_solids(plan, interiors)
+        .into_iter()
+        .map(|s| {
+            world.add_collider_box(
+                Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
+                    .with_yaw_deg(s.yaw_deg as f32),
+                Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
+            )
+        })
+        .collect()
+}
+
 /// [`spawn_town`] with a chosen look.
 pub fn spawn_town_with(
     world: &mut World,
@@ -732,5 +753,74 @@ mod tests {
             }
             assert!(m.normal.iter().flatten().all(|x| x.is_finite()));
         }
+    }
+}
+
+#[cfg(test)]
+mod walk_in_tests {
+    use super::*;
+    use crate::physics::{PhysicsGround, PhysicsSettings};
+    use crate::settlement::interior::{enterable, plan_interior, InteriorUse};
+    use crate::settlement::town::{plan_town, BuildingForm, BuildingKind, TownSite};
+    use crate::world::World;
+    use crate::Character;
+    use glam::Vec3;
+
+    #[test]
+    #[ignore = "full"]
+    fn someone_walks_up_the_steps_and_into_the_inn() {
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat));
+        let inn = plan
+            .buildings
+            .iter()
+            .find(|b| b.form == BuildingForm::Framed && b.kind == BuildingKind::Inn && enterable(b))
+            .expect("an inn");
+        let g = plan_interior(inn, InteriorUse::Own).storeys[0];
+        let at = |a: f64, y: f64, bb: f64| {
+            Vec3::new(
+                (inn.cx + inn.angle.cos() * a + inn.vx * bb) as f32,
+                (inn.floor_y + y) as f32,
+                (inn.cz + inn.angle.sin() * a + inn.vz * bb) as f32,
+            )
+        };
+        let mut world = World::default();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::Plane(inn.ground_y as f32),
+                ..Default::default()
+            })
+            .unwrap();
+        spawn_town_solids(&mut world, &plan, true).unwrap();
+        let start = at(0.0, -(inn.floor_y - inn.ground_y) + 0.05, g.b0 - 4.0);
+        let id = world.spawn(
+            Mesh::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), crate::color::rgb(1, 1, 1)).unwrap(),
+        );
+        world
+            .set_place(id, Place::new(start.x, start.y, start.z))
+            .unwrap();
+        world.add_character(id, Character::default()).unwrap();
+        let into = Vec3::new(inn.vx as f32, 0.0, inn.vz as f32).normalize();
+        let door = at(0.0, g.y, g.b0);
+        let mut feet = start;
+        for i in 0..300 {
+            world.walk(id, into * 2.5).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            feet = world.world_transform(id).unwrap().w_axis.truncate();
+            if i % 20 == 0 {
+                eprintln!(
+                    "{i}: past {:.2} up {:.2}",
+                    (feet - door).dot(into),
+                    feet.y - door.y
+                );
+            }
+        }
+        let past = (feet - door).dot(into);
+        assert!(past > 2.0, "went in: {past} m past the door");
+        assert!(
+            (feet.y - door.y).abs() < 0.1,
+            "on the floor: {}",
+            feet.y - door.y
+        );
     }
 }

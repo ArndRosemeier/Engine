@@ -48,7 +48,7 @@ use engine::settlement::town::{
 };
 use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
-    draw::{chimney_tops, spawn_camp, spawn_town_with, TownLook},
+    draw::{chimney_tops, spawn_camp, spawn_town_solids, spawn_town_with, TownLook},
     geom2::point_in_poly,
     ground::{TownGround, TownGroundStyle},
     interior::{enterable, interior_lamps, plan_interior, InteriorFixtureKind, InteriorUse},
@@ -353,6 +353,10 @@ struct Scene {
     /// The farm animals (farm views, `VILLAGE_ANIMALS`) and the ground they walk on.
     herds: Option<Herds>,
     ground: Option<Arc<dyn Fn(f32, f32) -> f32>>,
+    /// View `walkin`: someone walking in through the inn's door (the
+    /// walker, the way in, where the room starts: the door's middle and
+    /// how far inside counts as in).
+    walker: Option<(EntityId, Vec3, Vec3)>,
 }
 
 /// An orc war-camp on red steppe ground instead of a village
@@ -595,7 +599,8 @@ fn main() -> EngineResult<()> {
                     texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
                     let g = world.spawn(meadow);
                     world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
-                    world.spawn(market);
+                    let m = world.spawn(market);
+                    world.add_body(m, Body::fixed().shape(BodyShape::Mesh))?;
                     let mut streets = Mesh::new();
                     for st in &plan.streets {
                         if st.kind != StreetKind::Path {
@@ -609,7 +614,8 @@ fn main() -> EngineResult<()> {
                 let mut herd_view: Option<(Vec3, Vec3)> = None;
                 // Live hens replace the dressing's when the animals are the real ones.
                 let live_hens = std::env::var("VILLAGE_ANIMALS").is_ok() && site.farmland;
-                let inside_view = matches!(view.as_str(), "inn" | "shop" | "temple");
+                let inside_view =
+                    matches!(view.as_str(), "inn" | "kitchen" | "shop" | "temple" | "walkin");
                 let interiors =
                     inside_view || std::env::var("VILLAGE_INTERIORS").is_ok_and(|v| v != "0");
                 spawn_town_with(
@@ -686,7 +692,7 @@ fn main() -> EngineResult<()> {
                     if inside_view {
                         let want =
                             |b: &&&engine::settlement::town::TownBuilding| match view.as_str() {
-                                "inn" => b.kind == BuildingKind::Inn,
+                                "inn" | "kitchen" | "walkin" => b.kind == BuildingKind::Inn,
                                 "temple" => b.kind == BuildingKind::Temple,
                                 _ => {
                                     !b.trade.is_empty()
@@ -718,12 +724,43 @@ fn main() -> EngineResult<()> {
                             let side = if g.a1 > 2.5 { 0.45 * g.a1 } else { 0.0 };
                             scene.eye = at(side, g.y + 1.65, g.b0 + 0.45);
                             scene.at = at(-side * 0.6, g.y + 1.2, g.b1);
+                            if view == "kitchen" {
+                                // Behind the counter, looking through the kitchen's doorway.
+                                let walls: Vec<_> = inside
+                                    .fixtures
+                                    .iter()
+                                    .filter(|f| f.kind == InteriorFixtureKind::Partition && f.w > f.d)
+                                    .collect();
+                                world.check("the inn has a kitchen", walls.len() == 2);
+                                if let [l, r] = walls[..] {
+                                    let (l, r) = if l.a < r.a { (l, r) } else { (r, l) };
+                                    let door = ((l.a + l.w / 2.0) + (r.a - r.w / 2.0)) / 2.0;
+                                    scene.eye = at(door - 0.6, g.y + 1.7, l.b - 1.3);
+                                    scene.at = at(door + 0.4, g.y + 1.0, g.b1);
+                                }
+                            }
                             world.report("inside fixtures", inside.fixtures.len());
                             // The eye gets used to the dim room (as a player's does), and
                             // the sun lights the dusty air in beams through the windows.
                             world.set_eye_adaptation(Some(EyeAdaptation::default()));
                             world.set_light_shafts(4.0)?;
                             world.report("inside storeys", inside.storeys.len());
+                            if view == "walkin" {
+                                // The town made solid, and someone four metres out
+                                // from the door who walks straight in.
+                                let boxes = spawn_town_solids(world, &plan, true)?;
+                                world.report("solid boxes", boxes.len());
+                                let start = at(0.0, b.door_ground_y - b.floor_y + 0.1, g.b0 - 4.0);
+                                let body = world.spawn(Shape::box_at(
+                                    (0.0, 0.9, 0.0),
+                                    (0.6, 1.8, 0.6),
+                                    rgb(200, 150, 110),
+                                )?);
+                                world.set_place(body, Place::new(start.x, start.y, start.z))?;
+                                world.add_character(body, Character::default())?;
+                                let into = Vec3::new(b.vx as f32, 0.0, b.vz as f32).normalize();
+                                scene.walker = Some((body, into, at(0.0, g.y, g.b0)));
+                            }
                         }
                     }
                 }
@@ -1106,6 +1143,30 @@ fn main() -> EngineResult<()> {
             world.report("animals grazing", grazing);
             world.report("animals walking", walking);
             world.report("animals standing", standing);
+        }
+        if let Some((body, into, door)) = scene.walker {
+            // Walk in until two metres past the door, then stand.
+            let feet = world.world_transform(body)?.w_axis.truncate();
+            let past = (feet - door).dot(into);
+            let speed = if past < 2.0 { 2.5 } else { 0.0 };
+            world.walk(body, into * speed)?;
+            // The camera behind and above, pulled in where a wall or the ceiling is.
+            let pivot = feet + Vec3::Y * 2.0;
+            let back = (-into + Vec3::Y * 0.35).normalize();
+            let room = world
+                .cast_sphere_ignoring(pivot, back, 0.25, 4.5, body)
+                .map_or(4.5, |h| (h.distance - 0.1).max(0.6));
+            scene.eye = pivot + back * room;
+            scene.at = feet + into * 3.0 + Vec3::Y * 1.3;
+            world.report("walked in (m past the door)", past);
+            world.report("walker feet over the floor (m)", feet.y - door.y);
+            if frame.time > 4.0 {
+                world.check("the walker went in through the inn's door", past > 1.5);
+                world.check(
+                    "the walker stands on the inn's floor",
+                    (feet.y - door.y).abs() < 0.3,
+                );
+            }
         }
         let d = (scene.at - scene.eye).normalize();
         world.look_first_person(
