@@ -295,9 +295,9 @@ const STONE: Rgb = [178, 170, 156];
 /// Fieldstone under a palisade.
 const FIELD: Rgb = [150, 142, 128];
 /// Pine logs, stained dark with resin (on the oak layer, which the draw lifts).
-const PINE: Rgb = [70, 60, 52];
+const PINE: Rgb = [62, 60, 58];
 /// Sawn planks of the walk and the towers, a little lighter.
-const PLANKS: Rgb = [92, 80, 70];
+const PLANKS: Rgb = [84, 80, 76];
 /// Cedar shingles on the towers' roofs.
 const SHINGLES: Rgb = [150, 132, 116];
 /// Iron bands and baskets.
@@ -572,6 +572,46 @@ fn stone_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, de
         BuildingMat::Ashlar,
         c,
     );
+    // A battered plinth at its foot.
+    turned_box(
+        m,
+        origin,
+        at,
+        (-h - 0.35, h + 0.35),
+        (-h - 0.35, h + 0.35),
+        (t.y - FOOT, t.y + 1.3),
+        BuildingMat::Ashlar,
+        shade_rgb(c, 0.9),
+    );
+    if detail {
+        // Arrow slits, staggered up its faces.
+        for side in 0..4 {
+            let a = t.angle + side as f64 * FRAC_PI_2;
+            for (q, y) in [t.y + 3.2, top - 3.6].into_iter().enumerate() {
+                let s = if (q + side) % 2 == 0 {
+                    -h * 0.35
+                } else {
+                    h * 0.35
+                };
+                turned_box(
+                    m,
+                    origin,
+                    (t.x, t.z, a),
+                    (s - 0.09, s + 0.09),
+                    (h, h + 0.02),
+                    (y, y + 1.3),
+                    BuildingMat::Rock,
+                    SLIT,
+                );
+            }
+        }
+        if w.gates
+            .iter()
+            .any(|g| (g.x - t.x).hypot(g.z - t.z) < g.half + h + 0.5)
+        {
+            banner(m, origin, t, h, top - 1.3, (t.x * 10.0) as i64 as u32);
+        }
+    }
     // The fighting top juts out a hand on a course of corbels.
     let k = h + 0.3;
     turned_box(
@@ -616,6 +656,50 @@ fn stone_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, de
             );
         }
     }
+}
+
+/// A dark slot in stone.
+const SLIT: Rgb = [34, 32, 30];
+/// Banner cloths: deep blue, red and green.
+const BANNERS: [Rgb; 3] = [[52, 66, 118], [138, 40, 36], [60, 92, 64]];
+
+/// A banner hung from a tower's outer face (its -b side), a little wavy,
+/// with a swallowtail.
+fn banner(m: &mut BuildingMesh, origin: V3, t: &TownTower, h: f64, y0: f64, seed: u32) {
+    let mut o = out_in(turned(origin, t.x, t.z, t.angle));
+    let c = BANNERS[(seed % 3) as usize];
+    let (half, len) = (0.65, 3.8);
+    let (cols, rows) = (4, 8);
+    let p = |i: usize, j: usize| -> V3 {
+        let a = -half + 2.0 * half * i as f64 / cols as f64;
+        let f = j as f64 / rows as f64;
+        let mut y = y0 - len * f;
+        if j == rows {
+            // The swallowtail: the middle cut up.
+            y += 0.7 * (1.0 - (a / half).abs() * 1.4).max(0.0);
+        }
+        let wave = 0.05 * (a * 5.0 + j as f64 * 0.9).sin() * f;
+        [a, y, -h - 0.04 - wave - 0.03 * f]
+    };
+    for i in 0..cols {
+        for j in 0..rows {
+            let q = [p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)];
+            let uv = q.map(|v| [v[0], v[1]]);
+            o.quad(q, [0.0, 0.0, -1.0], uv, BuildingMat::Plaster, c);
+        }
+    }
+    // The pole it hangs from.
+    o.tube(
+        [-half - 0.15, y0 + 0.05, -h - 0.1],
+        [half + 0.15, y0 + 0.05, -h - 0.1],
+        0.04,
+        5,
+        0.0,
+        3,
+        BuildingMat::Iron,
+        IRON_BAND,
+    );
+    m.append(&o.m);
 }
 
 /// A gateway's arch: its half span, its spring and its rise over the road.
@@ -678,16 +762,41 @@ fn stone_gate(m: &mut BuildingMesh, origin: V3, w: &TownWall, g: &TownGate, deta
                 c,
             );
             if detail {
-                // The voussoirs: a ring of darker stone round the arch, proud of the face.
-                let e = d + side * 0.04;
+                // The voussoirs: a ring of darker stone blocks round the
+                // arch, proud of the face, a dark joint between each.
+                let e = d + side * 0.1;
                 let (z0, z1) = (arch_y(outer, s0), arch_y(outer, s1));
+                let kc = shade_rgb(ring_c, 0.92 + 0.1 * wobble(k as u32, 11));
                 o.quad(
                     [[s0, y0, e], [s1, y1, e], [s1, z1, e], [s0, z0, e]],
                     [0.0, 0.0, side],
                     [[s0, y0], [s1, y1], [s1, z1], [s0, z0]],
                     BuildingMat::Ashlar,
-                    ring_c,
+                    kc,
                 );
+                // Its outer edge (the extrados), facing up and out.
+                o.quad(
+                    [[s0, z0, d], [s1, z1, d], [s1, z1, e], [s0, z0, e]],
+                    [-(z1 - z0), s1 - s0, 0.0],
+                    [[s0, 0.0], [s1, 0.0], [s1, 0.1], [s0, 0.1]],
+                    BuildingMat::Ashlar,
+                    kc,
+                );
+                if k > 0 {
+                    let j = e + side * 0.005;
+                    o.quad(
+                        [
+                            [s0 - 0.02, y0, j],
+                            [s0 + 0.02, y0, j],
+                            [s0 + 0.02, z0, j],
+                            [s0 - 0.02, z0, j],
+                        ],
+                        [0.0, 0.0, side],
+                        [[0.0, 0.0], [0.04, 0.0], [0.04, z0 - y0], [0.0, z0 - y0]],
+                        BuildingMat::Rock,
+                        SLIT,
+                    );
+                }
             }
         }
         // The arch's underside, facing in towards its middle.
@@ -702,6 +811,18 @@ fn stone_gate(m: &mut BuildingMesh, origin: V3, w: &TownWall, g: &TownGate, deta
             ring_c,
         );
     }
+    // Paving through the gateway.
+    o.cube(
+        -ar.a,
+        ar.a,
+        g.y - 0.3,
+        g.y + 0.04,
+        -b - 2.0,
+        b + 2.0,
+        BuildingMat::Flags,
+        [196, 188, 172],
+        false,
+    );
     o.quad(
         [
             [-ar.a, top, -b],
@@ -975,6 +1096,31 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
         PLANKS,
         false,
     );
+    if detail {
+        // Board joints down the cladding.
+        let n = ((2.0 * ci / 0.28) as usize).max(1);
+        for q in 1..n {
+            let a = -ci + 2.0 * ci * q as f64 / n as f64;
+            for (a0, a1, b0, b1) in [
+                (a - 0.012, a + 0.012, -ci - 0.01, -ci),
+                (a - 0.012, a + 0.012, ci, ci + 0.01),
+                (-ci - 0.01, -ci, a - 0.012, a + 0.012),
+                (ci, ci + 0.01, a - 0.012, a + 0.012),
+            ] {
+                o.cube(
+                    a0,
+                    a1,
+                    t.y + FOOTING,
+                    stage - 0.18,
+                    b0,
+                    b1,
+                    BuildingMat::Rock,
+                    SLIT,
+                    false,
+                );
+            }
+        }
+    }
     for (sa, sb) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         let (pa, pb) = (sa * (h - 0.14), sb * (h - 0.14));
         o.cube(

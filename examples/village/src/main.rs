@@ -21,7 +21,8 @@
 //! `dwarf`, `elf`); `frontier` builds Oakhaven: dark pine frames, steep
 //! shingle roofs and a palisade with timber towers and beacons (views `gate`,
 //! `walk` on the wall walk, `wallair`); a capital (`VILLAGE_SIZE=4`) gets
-//! its stone wall (same views); `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
+//! its stone wall (same views), and `VILLAGE_WALL=stone|palisade` walls any
+//! town; `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
@@ -34,7 +35,7 @@ use engine::settlement::town::{
     plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind, StreetKind, TownPlan,
     TownSite, WallRules,
 };
-use engine::settlement::town_wall::{beacons, inside_wall};
+use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
     draw::{chimney_tops, spawn_camp, spawn_town},
     geom2::point_in_poly,
@@ -462,6 +463,19 @@ fn main() -> EngineResult<()> {
                             from: 0.45,
                         },
                     ];
+                }
+                // VILLAGE_WALL=stone|palisade walls any town.
+                if let Ok(k) = std::env::var("VILLAGE_WALL") {
+                    site.culture.rampart = if k == "palisade" {
+                        Rampart::Palisade
+                    } else {
+                        Rampart::Stone
+                    };
+                    site.wall = Some(WallRules {
+                        out: 9.0,
+                        height: if k == "palisade" { 4.6 } else { 8.0 },
+                        every: if k == "palisade" { 38.0 } else { 50.0 },
+                    });
                 }
                 let plan = plan_town(&site);
 
