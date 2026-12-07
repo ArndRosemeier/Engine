@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.123 (2026-12-07)
+
+- Clover in the grass: trefoil leaves lying open in patches of a grazed sward on streamed ground
+
 ## 0.122 (2026-12-07)
 
 - Outfits: AnimatedModel::attach_meshes binds a garment's skinned mesh to a character's joints by name, and World::set_animated_model changes a character's model (an outfit) while its animation goes on.
