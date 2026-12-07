@@ -995,7 +995,11 @@ colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
 `radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
 file, each optionally pulsing), `text` styles, `motion` (seconds per turn of
 the rings, orbit of the moons, sway, breath, mote rate...) and `shape`
-numbers. Colours are `#rrggbb`, `#rrggbbaa` or a palette name, with `@0.5`
+numbers (`shape.filigree` 0..1 engraves the brass: rivets, scrolls and
+leaves round portraits, buttons and the ability arc, armillary bands turning
+round big portraits; `shape.star_chart` puts that many twinkling stars, with
+tropics and an ecliptic, under the target astrolabe's glass; 0 turns either
+off). Colours are `#rrggbb`, `#rrggbbaa` or a palette name, with `@0.5`
 for alpha. Everything idles gently on the game clock (verify runs give the
 same pictures); `skin.set_reduced_motion(true)` stills the loops and makes
 event animations instant for players who want that. `examples/ui_skin`

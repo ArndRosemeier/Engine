@@ -135,6 +135,15 @@ pub struct ShapeKnobs {
     pub gcd_frost: f32,
     /// Shards between the sockets of a hotbar arc.
     pub hotbar_shards: bool,
+    /// Engraved brass round portraits, buttons and the hotbar: rivets,
+    /// scroll-work, an outer hairline and, on big portraits, armillary
+    /// bands that turn slowly. 0 = plain rings, 1 = full.
+    #[serde(default)]
+    pub filigree: f32,
+    /// Stars in the target astrolabe's star chart (with faint
+    /// constellation lines and engraved tropics); 0 = an empty glass.
+    #[serde(default)]
+    pub star_chart: u32,
 }
 
 /// A resolved paint layer.
