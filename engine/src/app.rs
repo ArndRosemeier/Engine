@@ -423,7 +423,7 @@ impl App {
             } else if !modal_was_open {
                 if self.world.pointer_lock() {
                     self.world.set_pointer_lock(false);
-                } else {
+                } else if self.world.escape_quits() {
                     event_loop.exit();
                     return;
                 }

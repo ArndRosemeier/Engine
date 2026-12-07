@@ -98,6 +98,9 @@ pub struct IvyGrowth {
 
 struct Sprig {
     base: Vec3,
+    /// A climbing sprig's face: the middle of its foot, its horizontal
+    /// direction and half its width, to keep grown cards on it.
+    face: Option<(Vec3, Vec3, f32)>,
     axis: Vec3,
     out: Vec3,
     size: f32,
@@ -180,20 +183,27 @@ impl IvyGrowth {
             y += step * self.rng.range(0.7, 1.2);
             let thin = 1.0 - 0.6 * (y / top.max(0.1)).powi(2);
             if self.rng.chance(thin) {
-                let lift = self.rng.range(0.01, 0.06);
-                // Leaves spread round the stem into a mat.
-                let xs = (x + self.rng.range(-0.22, 0.22)).clamp(-width * 0.5, width * 0.5);
+                // Ivy clings: the leaves lie on the stone, a hand's breadth
+                // off it at most, or from the side they read as a strip
+                // floating in front of the wall.
+                let lift = self.rng.range(0.005, 0.02);
+                let size = self.ivy.sprig * self.rng.range(0.7, 1.25);
+                // Leaves spread round the stem into a mat, but stay on the
+                // face: a card past the corner hangs in the air.
+                let edge = (width * 0.5 - size * 0.5).max(0.0);
+                let xs = (x + self.rng.range(-0.22, 0.22)).clamp(-edge, edge);
                 let base = foot + along * xs + Vec3::Y * y + out * lift;
-                // Sprigs point every way in the face, mostly up and out.
+                // Sprigs point every way in the face, mostly up, barely out.
                 let a = self.rng.range(-1.9, 1.9);
-                let tilt = self.rng.range(0.15, 0.55);
+                let tilt = self.rng.range(0.04, 0.16);
                 let axis =
                     (along * a.sin() + Vec3::Y * a.cos()).normalize() * (1.0 - tilt) + out * tilt;
                 self.sprigs.push(Sprig {
                     base,
+                    face: Some((foot, along, width * 0.5)),
                     axis: axis.normalize(),
                     out,
-                    size: self.ivy.sprig * self.rng.range(0.7, 1.25),
+                    size,
                     wind: 0.05,
                     tint: self.rng.float(),
                     occ: self.rng.range(0.0, 0.3),
@@ -224,6 +234,7 @@ impl IvyGrowth {
             let axis = (-Vec3::Y * a.cos() + side * a.sin()) * 0.7 + out * 0.3;
             self.sprigs.push(Sprig {
                 base,
+                face: None,
                 axis: axis.normalize(),
                 out,
                 size: self.ivy.sprig * self.rng.range(0.6, 1.1) * (1.0 - 0.35 * t),
@@ -245,13 +256,34 @@ impl IvyGrowth {
         let level = |keep: usize, grow: f32| -> EngineResult<Mesh> {
             let mut leaves = Part::default();
             for s in self.sprigs.iter().step_by(keep) {
-                let side = s.axis.cross(s.out).normalize_or(Vec3::X);
-                let card_n = side.cross(s.axis).normalize_or(s.out);
+                // Grown cards keep their tips on the face: a bigger card at
+                // the same tilt would stand further off the stone.
+                let axis = if grow > 1.0 {
+                    let flat = s.axis - s.out * s.axis.dot(s.out);
+                    (flat + s.out * (s.axis.dot(s.out) / grow)).normalize_or(s.axis)
+                } else {
+                    s.axis
+                };
+                let side = axis.cross(s.out).normalize_or(Vec3::X);
+                let card_n = side.cross(axis).normalize_or(s.out);
                 let size = s.size * grow;
+                let mut base = s.base;
+                if let Some((foot, along, half)) = s.face {
+                    // The card's reach along the face either way of its base.
+                    let (sa, aa) = (side.dot(along).abs() * size * 0.5, axis.dot(along) * size);
+                    let (lo, hi) = (-half + sa - aa.min(0.0), half - sa - aa.max(0.0));
+                    let x = (base - foot).dot(along);
+                    let to = if lo <= hi {
+                        x.clamp(lo, hi)
+                    } else {
+                        0.5 * (lo + hi)
+                    };
+                    base += along * (to - x);
+                }
                 add_card(
                     &mut leaves,
-                    s.base,
-                    s.axis,
+                    base,
+                    axis,
                     side,
                     size,
                     size,
@@ -284,11 +316,16 @@ mod tests {
         let mut ivy = IvyGrowth::new(Ivy::default(), 3);
         ivy.climb(Vec3::new(0.0, 0.0, 1.1), Vec3::X, Vec3::Z, 2.2, 8.0);
         let m = ivy.build().unwrap();
-        let (lo, hi) = m.near.bounds().unwrap();
-        assert!(
-            lo.y > -0.5 && hi.y < 8.5 && hi.x < 1.6 && lo.z > 0.9,
-            "{lo} {hi}"
-        );
+        // On the face, not past its corners, and lying on the stone (a
+        // card that stands off reads as a strip floating beside the wall).
+        for mesh in [&m.near, &m.far] {
+            let (lo, hi) = mesh.bounds().unwrap();
+            assert!(
+                lo.y > -0.5 && hi.y < 8.5 && lo.x > -1.11 && hi.x < 1.11,
+                "{lo} {hi}"
+            );
+            assert!(lo.z > 1.09 && hi.z < 1.1 + 0.15, "{lo} {hi}");
+        }
         assert!(
             m.near.face_count() > 3 * m.far.face_count() / 2,
             "{} {}",

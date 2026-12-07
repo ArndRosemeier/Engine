@@ -218,8 +218,7 @@ impl AnimatedModel {
             )));
         }
 
-        let (document, buffers, images) =
-            gltf::import(&path).map_err(|e| EngineError::Model(e.to_string()))?;
+        let (document, buffers, images) = crate::model::import_gltf(&path)?;
 
         let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
         if total_buf > limits.max_gltf_buffer_bytes {

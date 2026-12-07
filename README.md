@@ -188,8 +188,11 @@ fade into the air's own light, golden towards the sun and blue away from it.
 `distance_scale` thickens the air between the eye and the scene so a world of
 a few kilometres shows the depth of a real landscape, and `ground_albedo` sets
 the light thrown back up from the ground. The tables are computed on the CPU
-(about 40 ms in a release build) only when the sun moves by more than a
-twentieth of a degree; the GPU pays one lookup for the sky and a few
+(about 20 to 40 ms in a release build) only when the sun moves by more than a
+twentieth of a degree. In a running day (the hour set every frame) that work
+runs on a background thread and the new sky shows a frame or two later, so a
+moving sun costs no frame time; the first sky, a jump of the hour and verify
+runs work it out within the frame. The GPU pays one lookup for the sky and a few
 multiplications per pixel for the haze. Weather fog (`SkyWeather::fog`) is
 drawn on top as before.
 
@@ -208,6 +211,20 @@ the atmosphere on, the sun and sky light come from the air and far clouds
 sink into the horizon haze. `steps` (default 40) trades smoothness for
 speed. The march runs per sky pixel at full resolution, so lower it for 4K
 on smaller GPUs.
+
+**Clouds that cover the sun:** volumetric clouds shade the land under them.
+Each frame a 1024-texel map, 16 km across, holds how much sunlight gets
+through the cloud shell (marched from the same shapes the sky draws), and
+every lit surface looks itself up in it along the sun's ray: cloud shadows
+drift over the hills with the wind, the sun's light and the shadows it casts
+go soft and faint under thin cloud and vanish under thick, the hazy air lies
+dark in a cloud's shadow (so looking towards a sun behind broken cloud, rays
+fan out from the gaps, over the land and below the clouds in the sky), local
+fog dims under them, and the sun's disc hides behind a cloud however far it
+is. `VolumetricClouds::cumulus().shadows(0.5)` halves the effect, `0.0`
+turns it off; it fades out as the sun sinks. See `examples/cloud_shadows`
+(`CLOUDS_VIEW=sun|land|air`, `CLOUDS_SPEED=200` for a time-lapse) and
+compare with `ENGINE_CLOUD_SHADOWS=0`.
 
 **Destruction:** `world.set_voxel_terrain(Some(VoxelTerrain::new(volume)))`
 gives diggable ground (see `examples/voxel_destruction`);
@@ -927,13 +944,18 @@ denser, so a strong spell looks the part. A layer is one of:
 - `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
   in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
   crystal `lattice`, forked `lightning` from hand to target.
+- `roots`: gnarled roots that burst out of the ground round the anchor,
+  overshoot, wind up the body (`count`, `reach`, `rise` as a share of the
+  body's height, `thickness`, `wrap` in turns, `grow` seconds, `color`) and
+  sink back when the layer ends. Low `rise` with a big `thickness` gives
+  broken stumps round the target. One root alone: `root_mesh(&RootSpec)`.
 - `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
   for the layer's life).
 
 Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
 `projectile` and `between`; `offset` is in the layer's frame (z toward the
 target). `examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
-mesmerize and lightning with their sounds, a gallery to try them
+mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
 
@@ -978,6 +1000,25 @@ for alpha. Everything idles gently on the game clock (verify runs give the
 same pictures); `skin.set_reduced_motion(true)` stills the loops and makes
 event animations instant for players who want that. `examples/ui_skin`
 shows all of it, with a second skin file (`K` switches).
+
+Front-end screens (a main menu, character select and creation, a pause
+menu, options) use menu widgets on the same skin: `ui.button(id, rect,
+"Begin", ButtonKind::Primary, enabled)` (`Normal`, `Primary` for the one
+main action, `Danger` for delete and leave), `ui.slider(id, rect, "Height",
+"1.72 m", &mut value, lo..=hi)` (label and what the value means above a
+brass track; the knob glides when code sets the value), `ui.choice(id, rect,
+&["Woman", "Man"], &mut index)`, `ui.swatch(id, at, radius, colour,
+selected)`, `ui.text_field(id, rect, &mut name, "hint", max_chars)` (returns
+`changed`, `submitted` on Enter, `focused`), `ui.medallion(id, at, radius,
+glyph, label, picked, enabled)` (a crest or sigil to pick; the picked one
+glows and its ring turns), `ui.card(id, rect, selected)` (a glass card to
+click; draw its contents over it) and `ui.titled_panel(rect, "People")`.
+Their text styles (`button`, `caption`, `value`, `field`, `medal`,
+`heading`...) are in the skin file like the rest. `UI_SKIN_VIEW=menu` (or
+`N`) in `examples/ui_skin` shows them as a character creation panel. Escape closes the
+window by default; a game with its own pause menu calls
+`world.set_escape_quits(false)` and reads Escape itself (it still closes
+modals and releases a locked pointer first).
 
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
@@ -1247,7 +1288,8 @@ driver compile. Nothing to call: it is automatic.
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
 | `vegetation::ivy` | `IvyGrowth::new(Ivy::default(), seed)`, then `.climb(foot, along, out, width, height)` for vines up a standing face and `.hang(&edge, out)` for strands from a ledge or arch ring; `.build()` gives near and far meshes (`lod_levels()`) of glossy evergreen leaf sprigs from the vegetation atlas that light, sway and cast shadows like the trees |
-| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (thatch laid in courses with rolled edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls, split-log stacks, hens round their house, greens in the garden beds, round-pole fences along the back yards (`dress::yard_fences`) ivy up some walls (`spawn_town_ivy`), boxes of flowers under windows, climbing roses arching over doors, and walls darkening towards the ground); `chimney_tops` gives where smoke rises. Each people builds its own way: `TownSite::culture` is a `Culture` (data, serde: how homes are built, roof covers, most storeys, hedges or fences); `Culture::halfling()` digs its homes into turf mounds (a front wall arched under the grass, a round door and round windows, a brick chimney out of the mound, grass hanging over the edge, wildflowers, pots by the door), roofs the rest with turf or thatch and bounds the yards with hedges (`VILLAGE_CULTURE=halfling VILLAGE_VIEW=home`). `Culture::coastal()` builds as a harbour town does: lime-washed houses over rubble limestone, low tile and slate roofs, painted shutters on every window, no jetties, bleached timber balconies, ground floors opened to the street in round stone arches (shops and doors in their vaults), and, when dressed, lanterns on iron brackets, pots of plants along the walls and rain streaks under the sills; each choice is a `Culture` field (`walls`, `pitch`, `washes`, `paints`, `timbers`, `shutters`, `jetties`, `stone_base`, `arcades`, `balconies`, `street_life`), rolled per building into its `Style` (`VILLAGE_CULTURE=coastal VILLAGE_VIEW=home`). Orcs do not build towns: `settlement::camp::plan_camp(&CampSite::new(seed, x, z, radius, &height))` lays out a war-camp inside a ring palisade of sharpened stakes with gates, ridge and dome tents of patched hides around a bonfire, a fighting pit, a watch tower, pens, banners, racks, drums, skulls and leaning standing stones with chains; `camp_mesh` draws it and `draw::spawn_camp(world, &plan, &height, age)` spawns it as near and far LOD (`VILLAGE_CULTURE=orc VILLAGE_VIEW=gate|inside|aerial`). The ground a town lies on, for streamed painted ground: `settlement::ground::TownGround::new(&plan, TownGroundStyle::for_plan(&plan))` answers per point which surface lies there (`paint(x, z)`: paved, gravel, trodden earth and muddy ruts as weights for four `GroundLayers`, and how much grass may grow), surfacing streets by kind (cobbles edge to edge; gravel on the wheel lines with grass down the middle; bare earth with the wheel lines worn into ruts) with trodden earth round doors, wells, stalls and work places and bare soil along the walls, and `height(x, z, land)` levels a pad under each framed house that eases back into the land (draw the town on that same height); `VILLAGE_GROUND=painted` shows it with weeds in the cobbles' joints. A town by the sea (`TownSite::harbour`, a `HarbourSite` on the shore, and `TownSite::water`) gets a harbour (`settlement::harbour`): a stone quay along the waterline paved with flagstones, timber piers on piles out to deep water with bollards and berths, cranes and cargo by the piers, nets and fish stalls along the quay, a way down from the market, and its tavern, harbour master, warehouses and fisherfolk fronting the quay; `spawn_town` draws it (`VILLAGE_CULTURE=coastal VILLAGE_VIEW=quay`, a town on a slope down to a sea). A port of AssetGenerator's `@futuremagic/settlement`; farmland, ships and town walls are not ported yet |
+| `vegetation::ledge` | `LedgeGrowth::new(Ledge::default(), seed)`, then `.edge(&lip, out, depth)` for each top edge of a ledge, parapet or ruined deck and `.settle_on(&stone)` to root it on the piece's own mesh (nothing over a missing block); `.build()` gives near and far meshes (`lod_levels()`): moss cushions that creep over the lip and hang down the face, and grass tufts that make a ragged fringe against the sky (broad blades far off, so the skyline keeps it) |
+| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (thatch laid in courses with rolled edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls, split-log stacks, hens round their house, greens in the garden beds, round-pole fences along the back yards (`dress::yard_fences`) ivy up some walls (`spawn_town_ivy`), boxes of flowers under windows, climbing roses arching over doors, and walls darkening towards the ground); `chimney_tops` gives where smoke rises. Each people builds its own way: `TownSite::culture` is a `Culture` (data, serde: how homes are built, roof covers, most storeys, hedges or fences); `Culture::halfling()` digs its homes into turf mounds (a front wall arched under the grass, a round door and round windows, a brick chimney out of the mound, grass hanging over the edge, wildflowers, pots by the door), roofs the rest with turf or thatch and bounds the yards with hedges (`VILLAGE_CULTURE=halfling VILLAGE_VIEW=home`). `Culture::coastal()` builds as a harbour town does: lime-washed houses over rubble limestone, low tile and slate roofs, painted shutters on every window, no jetties, bleached timber balconies, ground floors opened to the street in round stone arches (shops and doors in their vaults), and, when dressed, lanterns on iron brackets, pots of plants along the walls and rain streaks under the sills; each choice is a `Culture` field (`walls`, `pitch`, `washes`, `paints`, `timbers`, `shutters`, `jetties`, `stone_base`, `arcades`, `balconies`, `street_life`), rolled per building into its `Style` (`VILLAGE_CULTURE=coastal VILLAGE_VIEW=home`). Other peoples live in quarters of their own: `TownSite::districts` holds `District`s (a `Culture` in a wedge round the market, from a share of the radius outward), and every building there builds that people's way (`Style::people` says whose). `Culture::dwarf()` builds low houses of dark basalt (`BuildingMat::Basalt`) under low slate roofs, with iron grilles on the windows, heavy lintels and door frames, massive chimneys and no flower boxes; `Culture::elf()` builds slender houses of pale cut limestone under steep green copper roofs (`RoofCover::Copper`, with standing seams) with spire finials, pointed hood mouldings over doors and windows and balconies (`VILLAGE_CULTURE=valenport VILLAGE_VIEW=dwarf|elf`: the coastal town with dwarf, elf and halfling quarters). Orcs do not build towns: `settlement::camp::plan_camp(&CampSite::new(seed, x, z, radius, &height))` lays out a war-camp inside a ring palisade of sharpened stakes with gates, ridge and dome tents of patched hides around a bonfire, a fighting pit, a watch tower, pens, banners, racks, drums, skulls and leaning standing stones with chains; `camp_mesh` draws it and `draw::spawn_camp(world, &plan, &height, age)` spawns it as near and far LOD (`VILLAGE_CULTURE=orc VILLAGE_VIEW=gate|inside|aerial`). The ground a town lies on, for streamed painted ground: `settlement::ground::TownGround::new(&plan, TownGroundStyle::for_plan(&plan))` answers per point which surface lies there (`paint(x, z)`: paved, gravel, trodden earth and muddy ruts as weights for four `GroundLayers`, and how much grass may grow), surfacing streets by kind (cobbles edge to edge; gravel on the wheel lines with grass down the middle; bare earth with the wheel lines worn into ruts) with trodden earth round doors, wells, stalls and work places and bare soil along the walls, and `height(x, z, land)` levels a pad under each framed house that eases back into the land (draw the town on that same height); `VILLAGE_GROUND=painted` shows it with weeds in the cobbles' joints. A town by the sea (`TownSite::harbour`, a `HarbourSite` on the shore, and `TownSite::water`) gets a harbour (`settlement::harbour`): a stone quay along the waterline paved with flagstones, timber piers on piles out to deep water with bollards and berths, cranes and cargo by the piers, nets and fish stalls along the quay, a way down from the market, and its tavern, harbour master, warehouses and fisherfolk fronting the quay; `spawn_town` draws it (`VILLAGE_CULTURE=coastal VILLAGE_VIEW=quay`, a town on a slope down to a sea). A walled town (a capital, or any `TownSite::wall`) gets `TownPlan::wall` (`settlement::town_wall`): a ring a little outside its edge, a gate where each road goes through, towers between; `Culture::rampart` says what it is: `Rampart::Stone` (dressed stone on a plinth, square towers with corbelled tops, merlons, arrow slits and banners, a round-arched gateway with voussoirs and oak leaves) or `Rampart::Palisade` (sharpened pine logs bound with iron on a fieldstone footing, a wall walk behind on posts, braced timber towers under shingle roofs with beacon baskets, `town_wall::beacons`, a timber gatehouse with a walkway over the road); `wall_blocks` says what it stops, `gate_leaves` gives the leaves to swing (`spawn_town` draws them open). `Culture::frontier()` builds as Oakhaven does: dark pine frames over fieldstone, steep shingle roofs, a palisade (`VILLAGE_CULTURE=frontier VILLAGE_VIEW=gate|walk|wallair`; `VILLAGE_WALL=stone` walls any town). A port of AssetGenerator's `@futuremagic/settlement`; farmland and ships are not ported yet |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
 | `stream` | `WorldStream` + your `WorldGenerator`: huge worlds streamed around the camera (diggable voxels near, height tiles to the horizon, populated tiles, water window) |
@@ -1318,6 +1360,7 @@ cargo run --release -p <name>
 | `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
 | `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
 | `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
+| `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
@@ -1346,6 +1389,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
 | `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
+| `ENGINE_CLOUD_SHADOWS=0` | Volumetric clouds cast no shadows on the land and air, to compare |
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
 | `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
 | `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |

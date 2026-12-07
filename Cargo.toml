@@ -57,6 +57,7 @@ members = [
     "examples/village",
     "examples/shadows",
     "examples/local_fog",
+    "examples/cloud_shadows",
     "examples/eyes",
 ]
 default-members = ["engine"]

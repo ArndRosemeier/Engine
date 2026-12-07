@@ -71,8 +71,7 @@ impl Model {
             )));
         }
 
-        let (document, buffers, images) =
-            gltf::import(&path).map_err(|e| EngineError::Model(e.to_string()))?;
+        let (document, buffers, images) = import_gltf(&path)?;
 
         let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
         if total_buf > limits.max_gltf_buffer_bytes {
@@ -642,6 +641,43 @@ pub(crate) fn write_minimal_skinned_gltf(dir: &Path, alpha_mode: &str, with_rgb_
     std::fs::write(dir.join("model.gltf"), json).expect("write gltf");
 }
 
+/// `gltf::import`, but it also reads accessors that have neither a buffer
+/// view nor sparse data. glTF says such an accessor is all zeros (exporters
+/// write empty morph targets that way); the `gltf` crate's validation
+/// rejects them, so a file whose only complaints are those is read without
+/// it, and the readers hand back no data for them (zeros).
+pub(crate) fn import_gltf(
+    path: &Path,
+) -> EngineResult<(
+    gltf::Document,
+    Vec<gltf::buffer::Data>,
+    Vec<gltf::image::Data>,
+)> {
+    let bytes = std::fs::read(path)?;
+    let gltf = match gltf::Gltf::from_slice(&bytes) {
+        Ok(g) => g,
+        Err(gltf::Error::Validation(errors))
+            if !errors.is_empty()
+                && errors.iter().all(|(at, e)| {
+                    *e == gltf::json::validation::Error::Missing
+                        && at.as_str().starts_with("accessors[")
+                        && at.as_str().ends_with("].bufferView")
+                }) =>
+        {
+            gltf::Gltf::from_slice_without_validation(&bytes)
+                .map_err(|e| EngineError::Model(e.to_string()))?
+        }
+        Err(e) => return Err(EngineError::Model(e.to_string())),
+    };
+    let base = path.parent().unwrap_or_else(|| Path::new("./"));
+    let gltf::Gltf { document, blob } = gltf;
+    let buffers = gltf::import_buffers(&document, Some(base), blob)
+        .map_err(|e| EngineError::Model(e.to_string()))?;
+    let images = gltf::import_images(&document, Some(base), &buffers)
+        .map_err(|e| EngineError::Model(e.to_string()))?;
+    Ok((document, buffers, images))
+}
+
 /// `gltf::import` inside the sandbox root and the size limits.
 pub(crate) fn import_limited(
     path: &Path,
@@ -661,8 +697,7 @@ pub(crate) fn import_limited(
             limits.max_gltf_buffer_bytes
         )));
     }
-    let (document, buffers, images) =
-        gltf::import(&path).map_err(|e| EngineError::Model(e.to_string()))?;
+    let (document, buffers, images) = import_gltf(&path)?;
     let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
     if total_buf > limits.max_gltf_buffer_bytes {
         return Err(EngineError::ResourceLimit(format!(
@@ -1049,6 +1084,33 @@ mod scene_tests {
         assert_eq!(looks[2].sheen, [0.2, 0.3, 0.4]);
         assert!((looks[2].sheen_roughness - 0.6).abs() < 1e-6);
         assert!(looks[3].is_plain());
+    }
+
+    /// glTF says an accessor with neither a buffer view nor sparse data is
+    /// all zeros (exporters write empty morph targets so); the `gltf` crate's
+    /// validation refuses it, and a character with one did not load.
+    #[test]
+    fn an_accessor_without_data_reads_as_zeros() {
+        let dir = std::env::temp_dir().join(format!("engine-zero-accessor-{}", std::process::id()));
+        write_minimal_static_gltf(&dir, "OPAQUE", false);
+        let path = dir.join("model.gltf");
+        let json = std::fs::read_to_string(&path).expect("read");
+        let json = json
+            .replace(
+                r#""indices":1,"material":0}"#,
+                r#""indices":1,"material":0,"targets":[{"POSITION":2}]}"#,
+            )
+            .replace(
+                r#"{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}"#,
+                r#"{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"},
+    {"componentType":5126,"count":3,"type":"VEC3","max":[0,0,0],"min":[0,0,0]}"#,
+            );
+        assert!(json.contains("targets"), "the test file has a morph target");
+        std::fs::write(&path, json).expect("write");
+        let (doc, _, _) = import_gltf(&path).expect("an empty accessor is valid glTF");
+        assert_eq!(doc.accessors().count(), 3);
+        Model::load_with(&path, &dir, &EngineLimits::default()).expect("loads");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn write_png(path: &Path, w: u32, h: u32, rgb: [u8; 3]) {

@@ -38,6 +38,7 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Iron => MedievalLayer::Iron.into(),
         BuildingMat::Rock => NaturalLayer::RockFace.into(),
         BuildingMat::Flags => MedievalLayer::Flagstone.into(),
+        BuildingMat::Basalt => FacadeLayer::Granite.into(),
     }
 }
 
@@ -80,6 +81,7 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Rock => (0.0, 0.08, 0.3),
         // Walked on: no moss, a little lichen, salt and wet stains.
         BuildingMat::Flags => (0.0, 0.05, 0.35),
+        BuildingMat::Basalt => (0.12, 0.06, 0.4),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -311,6 +313,53 @@ pub fn town_pieces(
         })
         .collect();
     let mut pieces: Vec<TownPiece> = per_cell.into_iter().flatten().collect();
+    // The wall: its stretches, towers and gates cut into the same cells, the
+    // gates' leaves standing open.
+    if let Some(w) = &plan.wall {
+        let mut wcells: Vec<(i64, i64)> = w
+            .ring
+            .chunks_exact(2)
+            .map(|p| key(p[0], p[1]))
+            .chain(w.towers.iter().map(|t| key(t.x, t.z)))
+            .chain(w.gates.iter().map(|g| key(g.x, g.z)))
+            .collect();
+        wcells.sort_unstable();
+        wcells.dedup();
+        let leaves: Vec<_> = w
+            .gates
+            .iter()
+            .map(|g| (key(g.x, g.z), super::town_wall::gate_leaves(w, g)))
+            .collect();
+        let per_cell: Vec<Vec<TownPiece>> = wcells
+            .par_iter()
+            .map(|&(i, j)| {
+                let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
+                let take = |x: f64, z: f64| key(x, z) == (i, j);
+                let mut near = super::town_wall::wall_mesh(w, origin, true, &take);
+                let mut far = super::town_wall::wall_mesh(w, origin, false, &take);
+                for (_, ls) in leaves.iter().filter(|(k, _)| *k == (i, j)) {
+                    for l in ls {
+                        let m = l.turned(0.92, origin);
+                        near.append(&m);
+                        far.append(&m);
+                    }
+                }
+                let (near, far) = (split_by_mat(&near), split_by_mat(&far));
+                near.into_iter()
+                    .zip(far)
+                    .enumerate()
+                    .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
+                    .map(|(k, (near, far))| TownPiece {
+                        origin,
+                        mat: BuildingMat::ALL[k],
+                        near,
+                        far,
+                    })
+                    .collect()
+            })
+            .collect();
+        pieces.extend(per_cell.into_iter().flatten());
+    }
     // The harbour: quay and piers, one piece per material round the quay's middle.
     if let Some(h) = &plan.harbour {
         let [qx, qz] = super::geom2::poly_centroid(&h.quay);

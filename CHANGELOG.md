@@ -7,6 +7,47 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.152 (2026-12-07)
+
+- Despawning a mesh with a custom material no longer crashes the next frame ("draw source is live")
+- glTF files with empty accessors (no buffer view, no sparse data: all zeros, as exporters write empty morph targets) load instead of failing validation
+
+## 0.151 (2026-12-07)
+
+- Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N). World::set_escape_quits(false): Escape no longer closes the window, so a game can open its own pause menu with it
+
+## 0.150 (2026-12-07)
+
+- A running day costs no frame time: when the sun moves, the atmosphere's new sky (20 to 40 ms of work) is worked out on a background thread instead of stalling a frame every second.
+
+## 0.149 (2026-12-07)
+
+- Town walls: a walled town (a capital, or TownSite::wall) gets its wall planned and drawn: a ring outside its edge, a gate on each road, towers between. Two kinds (Culture::rampart): dressed stone (plinth, corbelled towers with merlons, arrow slits and banners, a round-arched gateway with voussoirs and oak leaves) and a frontier palisade (sharpened pine logs bound with iron on a fieldstone footing, a wall walk, braced timber towers with shingle roofs and beacon baskets, a timber gatehouse with a walkway). New Culture::frontier (Oakhaven: dark pine frames, steep shingle roofs, palisade). Village example: VILLAGE_CULTURE=frontier, VILLAGE_WALL=stone|palisade, views gate, walk and wallair
+
+## 0.148 (2026-12-07)
+
+- Spell effects: a roots layer, gnarled roots that burst from the ground and coil round the target (the druid's root spell)
+
+## 0.147 (2026-12-07)
+
+- Clouds that cover the sun: volumetric clouds cast drifting shadows on the land (a cloud shadow map from the same shapes the sky draws), the sun and its shadows go soft and faint under thin cloud, hazy air and local fog darken in a cloud's shadow so rays fan from the gaps, and the sun's disc hides behind far clouds instead of shining through the horizon haze. VolumetricClouds::shadows, ENGINE_CLOUD_SHADOWS=0, examples/cloud_shadows
+
+## 0.146 (2026-12-07)
+
+- Skinned UI: a label in a translucent colour fades whole (outline and shadow too), and SkinUi::label_faded fades any label, so a place name fades in and out without a dark ghost
+
+## 0.145 (2026-12-07)
+
+- Growth on ledges (LedgeGrowth): moss cushions that creep over the lip of a ledge, parapet or ruined deck and hang down its face, and grass tufts along its top that make a ragged fringe against the sky; rooted on the piece's own stone, so nothing stands over a missing block
+
+## 0.144 (2026-12-07)
+
+- Quarters of other peoples: a town site takes districts (District: a people's Culture in a wedge round the market), and the buildings there build that people's way. New cultures: Culture::dwarf (low houses of dark basalt, a new BuildingMat::Basalt that takes little lichen, low slate roofs, iron grilles, heavy lintels and door frames, massive chimneys, no flower boxes) and Culture::elf (pale cut limestone, steep green copper roofs with standing seams, RoofCover::Copper, spire finials, pointed hood mouldings over doors and windows, balconies). Village example: VILLAGE_CULTURE=valenport (the coastal town with dwarf, elf and halfling quarters), views dwarf and elf
+
+## 0.143 (2026-12-07)
+
+- Ivy lies on the stone: climbing leaves stay within 2 cm of the face, tilt out only a little and never reach past the face's corners (near and far), so from an angle ivy no longer reads as a green strip floating beside a wall
+
 ## 0.142 (2026-12-07)
 
 - Fog that sits in places: LocalFog boxes and ellipsoids (ground mist, dust in a hall, smoke, fog banks) lit by the sun through its shadows, the sky and probes, and lamps; examples/local_fog

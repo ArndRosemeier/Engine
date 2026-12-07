@@ -6,11 +6,12 @@
 //!
 //! Keys: 1 to 0, - and = use abilities (or click them), Tab changes target,
 //! Q and E turn, L loots a slain target, I / J / M open the inventory,
-//! journal and map (again to close), K switches between the two skin files
+//! journal and map (again to close), N a character creation panel made of
+//! the menu widgets, K switches between the two skin files
 //! in `ui/`, R turns reduced motion on and off. Drag items between the bags
 //! and the rings.
 //!
-//! `UI_SKIN_VIEW=hud|inv|jour|map` opens a view at start, `UI_SKIN_FILE=ember`
+//! `UI_SKIN_VIEW=hud|inv|jour|map|menu` opens a view at start, `UI_SKIN_FILE=ember`
 //! starts with the other skin, `UI_SKIN_BACKDROP=1` shows the painting the
 //! mock was drawn over instead of the 3D scene (to compare with the mock).
 use engine::egui::{pos2, vec2, Align2, Color32, Rect};
@@ -422,6 +423,19 @@ enum View {
     Inventory,
     Journal,
     Map,
+    /// Menu widgets: a character creation panel (N).
+    Menu,
+}
+
+/// The creation panel's choices (View::Menu).
+struct NewHero {
+    people: usize,
+    body: usize,
+    height: f32,
+    jaw: f32,
+    hair: usize,
+    eyes: usize,
+    name: String,
 }
 
 struct Game {
@@ -447,6 +461,7 @@ struct Game {
     bag: [Option<(Item, u32)>; 24],
     skin_file: usize,
     backdrop: bool,
+    hero: NewHero,
 }
 
 impl Game {
@@ -478,6 +493,7 @@ impl Game {
             Ok("inv") => View::Inventory,
             Ok("jour") => View::Journal,
             Ok("map") => View::Map,
+            Ok("menu") => View::Menu,
             _ => View::Hud,
         };
         let mut cooldowns = [0.0; 12];
@@ -519,6 +535,15 @@ impl Game {
             bag,
             skin_file: usize::from(std::env::var("UI_SKIN_FILE").is_ok_and(|v| v == "ember")),
             backdrop: std::env::var("UI_SKIN_BACKDROP").is_ok_and(|v| v == "1"),
+            hero: NewHero {
+                people: 2,
+                body: 0,
+                height: 1.35,
+                jaw: 0.2,
+                hair: 1,
+                eyes: 0,
+                name: "Ysolde".into(),
+            },
         }
     }
 
@@ -853,6 +878,13 @@ fn main() -> EngineResult<()> {
                 View::Hud
             } else {
                 View::Map
+            };
+        }
+        if input.pressed(Key::N) {
+            game.view = if game.view == View::Menu {
+                View::Hud
+            } else {
+                View::Menu
             };
         }
         if input.pressed(Key::K) {
@@ -1369,6 +1401,12 @@ fn main() -> EngineResult<()> {
                     )
                     .clicked;
             }
+            View::Menu => {
+                ui.dim(1.0);
+                ui.dim(1.0);
+                ui.block("menu", Rect::from_min_size(pos2(0.0, 0.0), ui.size()));
+                close = new_hero(&ui, &mut game.hero);
+            }
             View::Map => {
                 ui.dim(1.0);
                 ui.block("map", Rect::from_min_size(pos2(0.0, 0.0), ui.size()));
@@ -1402,11 +1440,167 @@ fn main() -> EngineResult<()> {
                 View::Inventory => "inventory",
                 View::Journal => "journal",
                 View::Map => "map",
+                View::Menu => "menu",
             },
         );
         world.report("skin", skins[game.skin_file].name().to_string());
         Ok(())
     })
+}
+
+/// A character creation panel from the menu widgets: medallions for the
+/// people, a choice for the body, sliders, swatches, a name field and buttons.
+/// Returns true when it should close.
+fn new_hero(ui: &SkinUi, h: &mut NewHero) -> bool {
+    use engine::ui_skin::{ButtonKind, Glyph};
+    const PEOPLES: [(&str, &str); 6] = [
+        ("Human", "img/po_player.webp"),
+        ("Elf", "img/po_elf.webp"),
+        ("Dwarf", "img/po_dwarf.webp"),
+        ("Mage", "img/po_mage.webp"),
+        ("Gnoll", "img/po_gnoll.webp"),
+        ("Halfling", ""),
+    ];
+    const HEIGHTS: [(f32, f32); 6] = [
+        (1.55, 1.95),
+        (1.7, 2.0),
+        (1.25, 1.45),
+        (1.55, 1.95),
+        (1.8, 2.2),
+        (0.95, 1.15),
+    ];
+    let left = Rect::from_min_size(pos2(60.0, 90.0), vec2(330.0, 700.0));
+    ui.titled_panel(left, "People");
+    let c = pos2(left.center().x, 330.0);
+    for (i, (name, img)) in PEOPLES.iter().enumerate() {
+        let a = (i as f32 / PEOPLES.len() as f32) * std::f32::consts::TAU;
+        let at = c + vec2(a.sin() * 105.0, -a.cos() * 105.0);
+        let glyph = if img.is_empty() {
+            Glyph::Text("H")
+        } else {
+            Glyph::Image(img)
+        };
+        if ui
+            .medallion(("people", i), at, 30.0, glyph, name, h.people == i, i != 3)
+            .clicked
+        {
+            h.people = i;
+            let (lo, hi) = HEIGHTS[i];
+            h.height = (lo + hi) * 0.5;
+        }
+    }
+    ui.label(
+        pos2(left.center().x, 520.0),
+        Align2::CENTER_TOP,
+        "Body",
+        "caption",
+    );
+    ui.choice(
+        "body",
+        Rect::from_min_size(pos2(left.min.x + 40.0, 544.0), vec2(250.0, 38.0)),
+        &["Woman", "Man"],
+        &mut h.body,
+    );
+
+    let right = Rect::from_min_size(pos2(ui.size().x - 390.0, 90.0), vec2(330.0, 700.0));
+    ui.titled_panel(right, "Appearance");
+    let (lo, hi) = HEIGHTS[h.people];
+    let row = |y: f32| Rect::from_min_size(pos2(right.min.x + 30.0, y), vec2(270.0, 40.0));
+    let ht = format!("{:.2} m", h.height);
+    ui.slider("height", row(160.0), "Height", &ht, &mut h.height, lo..=hi);
+    let jaw = ["Fine", "Soft", "Even", "Strong", "Heavy"]
+        [((h.jaw + 1.0) * 2.0).round().clamp(0.0, 4.0) as usize];
+    ui.slider("jaw", row(220.0), "Jaw", jaw, &mut h.jaw, -1.0..=1.0);
+    ui.label(
+        pos2(right.center().x, 290.0),
+        Align2::CENTER_TOP,
+        "Hair colour",
+        "caption",
+    );
+    const HAIR: [Color32; 5] = [
+        Color32::from_rgb(52, 34, 22),
+        Color32::from_rgb(20, 18, 18),
+        Color32::from_rgb(120, 82, 46),
+        Color32::from_rgb(150, 62, 30),
+        Color32::from_rgb(214, 206, 196),
+    ];
+    for (i, col) in HAIR.iter().enumerate() {
+        let at = pos2(right.min.x + 60.0 + i as f32 * 52.0, 334.0);
+        if ui.swatch(("hair", i), at, 16.0, *col, h.hair == i).clicked {
+            h.hair = i;
+        }
+    }
+    ui.label(
+        pos2(right.center().x, 370.0),
+        Align2::CENTER_TOP,
+        "Eyes",
+        "caption",
+    );
+    const EYES: [Color32; 4] = [
+        Color32::from_rgb(90, 60, 30),
+        Color32::from_rgb(70, 110, 150),
+        Color32::from_rgb(80, 120, 70),
+        Color32::from_rgb(200, 160, 60),
+    ];
+    for (i, col) in EYES.iter().enumerate() {
+        let at = pos2(right.min.x + 86.0 + i as f32 * 52.0, 414.0);
+        if ui.swatch(("eyes", i), at, 16.0, *col, h.eyes == i).clicked {
+            h.eyes = i;
+        }
+    }
+    if ui
+        .button(
+            "random",
+            Rect::from_min_size(pos2(right.min.x + 60.0, 460.0), vec2(210.0, 44.0)),
+            "Random face",
+            ButtonKind::Normal,
+            true,
+        )
+        .clicked
+    {
+        h.jaw = ((h.jaw + 1.0) * 1.7).fract() * 2.0 - 1.0;
+        h.hair = (h.hair + 2) % HAIR.len();
+    }
+    let card = Rect::from_min_size(pos2(right.min.x + 24.0, 530.0), vec2(282.0, 90.0));
+    ui.card("lore", card, true);
+    ui.paragraph(
+        card.min + vec2(16.0, 14.0),
+        card.width() - 32.0,
+        "Stout folk of the deep halls, slow to trust and slower to forget.",
+        "body",
+    );
+    ui.button(
+        "delete",
+        Rect::from_min_size(pos2(right.min.x + 90.0, 650.0), vec2(150.0, 36.0)),
+        "Delete",
+        ButtonKind::Danger,
+        true,
+    );
+
+    let bottom = 640.0;
+    let cx = ui.size().x * 0.5;
+    ui.label(
+        pos2(cx - 340.0, bottom + 22.0),
+        Align2::RIGHT_CENTER,
+        "Name",
+        "caption",
+    );
+    let named = ui.text_field(
+        "name",
+        Rect::from_min_size(pos2(cx - 320.0, bottom), vec2(380.0, 44.0)),
+        &mut h.name,
+        "Name your character",
+        16,
+    );
+    let ok = h.name.chars().count() >= 3;
+    let begin = ui.button(
+        "begin",
+        Rect::from_min_size(pos2(cx + 90.0, bottom - 6.0), vec2(230.0, 56.0)),
+        "Begin",
+        ButtonKind::Primary,
+        ok,
+    );
+    begin.clicked || (named.submitted && ok)
 }
 
 /// The map of the Suncoast Downs: strokes and names that ink themselves in.

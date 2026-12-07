@@ -1083,6 +1083,16 @@ impl Mesh {
     }
 
     /// Whether this mesh carries authored normals (see [`Self::set_point_normal`]).
+    /// Every face as triangles (quads split), in the mesh's own frame.
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.faces.iter().flat_map(move |f| {
+            let p = |i: usize| self.points[f[i].0 as usize];
+            let first = [p(0), p(1), p(2)];
+            let second = (f.len() == 4).then(|| [p(0), p(2), p(3)]);
+            std::iter::once(first).chain(second)
+        })
+    }
+
     pub fn has_normals(&self) -> bool {
         !self.normals.is_empty()
     }

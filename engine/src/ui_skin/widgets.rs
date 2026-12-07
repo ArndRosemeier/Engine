@@ -1279,6 +1279,11 @@ impl SkinUi<'_> {
     }
 
     fn glyph(&self, xf: Xf, glyph: Glyph, s: f32) {
+        self.glyph_at(xf, glyph, s, 1.0);
+    }
+
+    /// A glyph of size `s` at `xf`'s origin, faded by `alpha`.
+    pub(crate) fn glyph_at(&self, xf: Xf, glyph: Glyph, s: f32, alpha: f32) {
         let k = s / 24.0;
         let col = self.skin.rgba("brass_hi");
         match glyph {
@@ -1291,23 +1296,35 @@ impl SkinUi<'_> {
                     pos2(-16.0, -6.0),
                 ]
                 .map(|p| pos2(p.x * k, p.y * k));
-                self.line(xf, &body, 2.5 * k, col, 1.0);
+                self.line(xf, &body, 2.5 * k, col, alpha);
                 let handle: Vec<Pos2> = (0..=16)
                     .map(|i| {
                         let a = std::f32::consts::PI * i as f32 / 16.0;
                         pos2(-a.cos() * 10.0 * k, (-6.0 - a.sin() * 9.0) * k)
                     })
                     .collect();
-                self.line(xf, &handle, 2.5 * k, col, 1.0);
+                self.line(xf, &handle, 2.5 * k, col, alpha);
             }
             Glyph::Close => {
                 let d = 7.0 * k * 1.4;
-                self.line(xf, &[pos2(-d, -d), pos2(d, d)], 2.0 * k.max(0.8), col, 1.0);
-                self.line(xf, &[pos2(-d, d), pos2(d, -d)], 2.0 * k.max(0.8), col, 1.0);
+                self.line(
+                    xf,
+                    &[pos2(-d, -d), pos2(d, d)],
+                    2.0 * k.max(0.8),
+                    col,
+                    alpha,
+                );
+                self.line(
+                    xf,
+                    &[pos2(-d, d), pos2(d, -d)],
+                    2.0 * k.max(0.8),
+                    col,
+                    alpha,
+                );
             }
-            Glyph::Image(img) => self.disc_image(xf, Pos2::ZERO, s, img, 1.0),
+            Glyph::Image(img) => self.disc_image(xf, Pos2::ZERO, s, img, alpha),
             Glyph::Text(t) => {
-                self.text(xf, Pos2::ZERO, Align2::CENTER_CENTER, t, "close", 1.0);
+                self.text(xf, Pos2::ZERO, Align2::CENTER_CENTER, t, "close", alpha);
             }
         }
     }
