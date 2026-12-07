@@ -660,10 +660,6 @@ impl App {
             let render_ms = elapsed_ms(render_t);
             let mut engine_spans = std::mem::take(&mut self.tick_spans);
             engine_spans.extend(self.world.step_spans.take());
-            let wake_ms = crate::parallel::take_frame_wake_ms();
-            if self.world.step_spans.on {
-                engine_spans.push(("pool.wake", wake_ms));
-            }
             engine_spans.extend(renderer.cpu_spans.take());
             if let Some(trace) = self.cpu_trace.as_mut() {
                 trace.add("game update", update_ms);

@@ -27,68 +27,310 @@ where
 }
 
 /// The threads that share out a frame's own work (animation, recording
-/// draws, LOD assignment). Background jobs (world streaming, chunk builds,
-/// the game's own workers) never run here, so frame work cannot queue
-/// behind them: rayon's global pool may be full of slow builds while the
-/// frame waits. Every call joins before it returns (`install`, `par_iter`),
-/// so a frame step finishes completely before the next one starts.
-pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        // The calling thread waits while these work. Background workers
-        // run at a lower priority, so these win the cores they need.
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(cores.clamp(1, 8))
-            .thread_name(|i| format!("engine-frame-{i}"))
-            .build()
-            .expect("build the frame thread pool")
-    })
-}
-
-/// Time the caller spent waiting for a frame thread to pick its work up,
-/// since the last [`take_frame_wake_ms`] (nanoseconds).
-static FRAME_WAKE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// `ENGINE_FRAME_KICK=0` leaves the frame threads to rayon's own waking.
-fn frame_kick() -> bool {
-    static KICK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *KICK.get_or_init(|| std::env::var("ENGINE_FRAME_KICK").map_or(true, |v| v.trim() != "0"))
-}
-
-/// Wake every sleeping frame thread, before work is handed to them.
+/// draws, LOD assignment), with the thread that asks: [`frame_map`],
+/// [`frame_each`], [`beside_frame`].
 ///
-/// Rayon wakes no sleeper for work that comes from outside the pool while
-/// one of its threads is "awake but idle", and trusts that thread to find
-/// the work. An idle thread yields its core between looks, and on Windows
-/// a yield hands the core to any other thread ready there (a background
-/// worker of lower priority too), which then keeps it until the next clock
-/// tick or two. The frame waited 15 or 33 ms for that one thread, every
-/// few seconds while the ground streamed. Woken, the others take the work.
-fn wake_frame_threads() {
-    if frame_kick() {
-        frame_pool().spawn_broadcast(|_| {});
+/// Not a rayon pool, on purpose. A rayon thread that waits (for work, or
+/// for a part another thread took) yields its core between looks, and on
+/// Windows a yield hands the core to any thread ready there, a background
+/// worker of lower priority too, which keeps it until the next clock tick
+/// or two. The frame then stood still for 15 or 33 ms behind one thread,
+/// every few seconds while the world streamed. Here nothing yields: idle
+/// threads sleep, the asking thread works too and never waits for a
+/// thread that has not started, so a late thread costs nothing.
+pub(crate) struct FramePool {
+    shared: std::sync::Arc<FrameShared>,
+    /// One caller at a time; another finds it taken and works alone.
+    submit: std::sync::Mutex<()>,
+    workers: usize,
+}
+
+struct FrameShared {
+    state: std::sync::Mutex<FrameState>,
+    /// A job was published.
+    work: std::sync::Condvar,
+    /// The last thread left a job.
+    done: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct FrameState {
+    job: Option<FrameJob>,
+    /// Counts published jobs, so a thread joins each one once.
+    generation: u64,
+    /// Threads inside the published job now.
+    active: usize,
+    panic: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// What the workers run: borrowed from the caller's stack, which outlives
+/// every use (see [`FramePool::run`]).
+#[derive(Clone, Copy)]
+struct FrameJob(*const (dyn Fn() + Sync));
+// SAFETY: the closure is `Sync`, and the pointer is only used while the
+// publishing call keeps it alive.
+unsafe impl Send for FrameJob {}
+
+thread_local! {
+    /// This thread is inside a frame job: work it starts runs right here.
+    static IN_FRAME_JOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Clears the published job and waits for the threads inside it, also
+/// when the caller's own part panics.
+struct FrameJobEnd<'a>(&'a FrameShared);
+
+impl Drop for FrameJobEnd<'_> {
+    fn drop(&mut self) {
+        IN_FRAME_JOB.with(|f| f.set(false));
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.job = None;
+        while state.active > 0 {
+            state = self.0.done.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
-/// Run `work` on the frame's threads and wait for it (what
-/// `frame_pool().install` does, with the threads woken first). The time
-/// until a thread starts on it is counted for `ENGINE_CPU_TRACE`
-/// (`pool.wake`).
-pub(crate) fn frame_install<R: Send>(work: impl FnOnce() -> R + Send) -> R {
-    wake_frame_threads();
-    let asked = std::time::Instant::now();
-    frame_pool().install(|| {
-        let waited = asked.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        FRAME_WAKE_NS.fetch_add(waited, std::sync::atomic::Ordering::Relaxed);
-        work()
+impl FramePool {
+    /// A pool with `workers` threads beside the caller's own.
+    pub(crate) fn new(workers: usize) -> Self {
+        let shared = std::sync::Arc::new(FrameShared {
+            state: std::sync::Mutex::new(FrameState::default()),
+            work: std::sync::Condvar::new(),
+            done: std::sync::Condvar::new(),
+        });
+        let mut started = 0;
+        for i in 0..workers {
+            let shared = std::sync::Arc::clone(&shared);
+            let spawned = std::thread::Builder::new()
+                .name(format!("engine-frame-{i}"))
+                .spawn(move || frame_worker(&shared));
+            // A thread the system refuses is one fewer helper, not an error.
+            started += usize::from(spawned.is_ok());
+        }
+        Self {
+            shared,
+            submit: std::sync::Mutex::new(()),
+            workers: started,
+        }
+    }
+
+    /// Threads that can work at once, the caller's included.
+    pub(crate) fn threads(&self) -> usize {
+        self.workers + 1
+    }
+
+    /// Run `here` on this thread while the pool's threads each run
+    /// `beside` once, and return when all of them are out of it. `here`
+    /// calls `beside` itself where the work is shared. Inside a frame job,
+    /// or while another thread uses the pool, only `here` runs: `beside`
+    /// must be work that `here` completes alone.
+    pub(crate) fn run<R>(&self, beside: &(dyn Fn() + Sync), here: impl FnOnce() -> R) -> R {
+        if self.workers == 0 || IN_FRAME_JOB.with(|f| f.get()) {
+            return here();
+        }
+        let _one_caller = match self.submit.try_lock() {
+            Ok(guard) => guard,
+            // A caller that panicked left nothing behind: the lock guards no data.
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return here(),
+        };
+        // SAFETY: only the lifetime changes. Workers take the pointer under
+        // the state lock while `job` is set, counting themselves in
+        // `active`; `FrameJobEnd` unsets it and waits for `active` to reach
+        // zero before this call returns or unwinds, so `beside` is alive
+        // whenever a worker calls it.
+        let job = FrameJob(unsafe {
+            std::mem::transmute::<*const (dyn Fn() + Sync + '_), *const (dyn Fn() + Sync + 'static)>(
+                beside,
+            )
+        });
+        {
+            let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.job = Some(job);
+            state.generation += 1;
+            // One left behind when the caller's own part panicked first.
+            state.panic = None;
+        }
+        self.shared.work.notify_all();
+        IN_FRAME_JOB.with(|f| f.set(true));
+        let out = {
+            let _end = FrameJobEnd(&self.shared);
+            here()
+        };
+        let panic = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .panic
+            .take();
+        if let Some(panic) = panic {
+            std::panic::resume_unwind(panic);
+        }
+        out
+    }
+}
+
+fn frame_worker(shared: &FrameShared) {
+    IN_FRAME_JOB.with(|f| f.set(true));
+    let mut seen = 0;
+    let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let job = match state.job {
+            Some(job) if state.generation != seen => job,
+            _ => {
+                state = shared.work.wait(state).unwrap_or_else(|e| e.into_inner());
+                continue;
+            }
+        };
+        seen = state.generation;
+        state.active += 1;
+        drop(state);
+        // SAFETY: `active` was raised under the lock while the job was
+        // published, so its closure lives until it is lowered again below.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*job.0)() }));
+        state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(panic) = ran {
+            state.panic.get_or_insert(panic);
+        }
+        state.active -= 1;
+        if state.active == 0 {
+            shared.done.notify_all();
+        }
+    }
+}
+
+/// The frame's own pool: up to seven threads beside the main one.
+pub(crate) fn frame_pool() -> &'static FramePool {
+    static POOL: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        FramePool::new(cores.clamp(1, 8) - 1)
     })
 }
 
-/// Milliseconds the frame waited for its threads to start on work handed
-/// to them since the last call.
-pub(crate) fn take_frame_wake_ms() -> f32 {
-    FRAME_WAKE_NS.swap(0, std::sync::atomic::Ordering::Relaxed) as f32 / 1.0e6
+/// A pointer several threads write through, each to its own items.
+struct Shared<T>(*mut T);
+// SAFETY: every user hands each index to exactly one thread.
+unsafe impl<T: Send> Sync for Shared<T> {}
+impl<T> Shared<T> {
+    /// # Safety
+    /// `i` is inside the allocation and no other thread uses item `i`.
+    unsafe fn at(&self, i: usize) -> *mut T {
+        self.0.add(i)
+    }
+}
+
+/// Call `work(state, i)` for every `i` below `n`, shared out over the
+/// frame's threads and this one; each thread makes its own `state` with
+/// `init` (scratch buffers). Returns when every call has returned. A
+/// panic in a call is passed on.
+pub(crate) fn frame_each_in<S>(
+    pool: &FramePool,
+    n: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) + Sync,
+) {
+    if n == 0 {
+        return;
+    }
+    // Small parts, so a thread that starts late or is slower takes less.
+    let part = (n / (pool.threads() * 8)).max(1);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let share = || {
+        let mut state = None;
+        loop {
+            let start = next.fetch_add(part, std::sync::atomic::Ordering::Relaxed);
+            if start >= n {
+                break;
+            }
+            let state = state.get_or_insert_with(&init);
+            for i in start..(start + part).min(n) {
+                work(state, i);
+            }
+        }
+    };
+    if n == 1 {
+        share();
+    } else {
+        pool.run(&share, share);
+    }
+}
+
+/// [`frame_each_in`] on the frame's own pool.
+pub(crate) fn frame_each<S>(
+    n: usize,
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize) + Sync,
+) {
+    frame_each_in(frame_pool(), n, init, work);
+}
+
+/// `make` for every item on the frame's threads and this one; the results
+/// in the items' order.
+pub(crate) fn frame_map<T: Sync, R: Send>(items: &[T], make: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    frame_map_in(frame_pool(), items, make)
+}
+
+pub(crate) fn frame_map_in<T: Sync, R: Send>(
+    pool: &FramePool,
+    items: &[T],
+    make: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let n = items.len();
+    let mut out: Vec<R> = Vec::with_capacity(n);
+    let slots = Shared(out.as_mut_ptr());
+    // SAFETY: each index below `n` (the capacity) is written once, by the
+    // one thread that took it.
+    frame_each_in(
+        pool,
+        n,
+        || (),
+        |(), i| unsafe { slots.at(i).write(make(&items[i])) },
+    );
+    // SAFETY: `frame_each_in` returned, so all `n` items are written (had a
+    // call panicked it would have unwound, leaving the length at zero).
+    unsafe { out.set_len(n) };
+    out
+}
+
+/// [`frame_map`] for items taken by value.
+pub(crate) fn frame_map_vec<T: Send, R: Send>(
+    mut items: Vec<T>,
+    make: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let n = items.len();
+    // The items are moved out one by one below; the vector only frees.
+    // SAFETY: zero is within the length.
+    unsafe { items.set_len(0) };
+    let from = Shared(items.as_mut_ptr());
+    let mut out: Vec<R> = Vec::with_capacity(n);
+    let slots = Shared(out.as_mut_ptr());
+    // SAFETY: each index below `n` is read once and written once, by the
+    // one thread that took it.
+    frame_each(
+        n,
+        || (),
+        |(), i| unsafe { slots.at(i).write(make(from.at(i).read())) },
+    );
+    // SAFETY: as in `frame_map_in`.
+    unsafe { out.set_len(n) };
+    out
+}
+
+/// `work(state, i, item)` for every item, each thread with its own
+/// `state` from `init`.
+pub(crate) fn frame_each_mut<T: Send, S>(
+    items: &mut [T],
+    init: impl Fn() -> S + Sync,
+    work: impl Fn(&mut S, usize, &mut T) + Sync,
+) {
+    let all = Shared(items.as_mut_ptr());
+    // SAFETY: each index is inside the slice and goes to one thread.
+    frame_each(items.len(), init, |state, i| {
+        work(state, i, unsafe { &mut *all.at(i) })
+    });
 }
 
 /// Run `job` on a frame thread while `main` runs here, and return both
@@ -97,10 +339,11 @@ pub(crate) fn take_frame_wake_ms() -> f32 {
 /// For work a frame needs every frame beside the calls that must stay on
 /// the main thread (the ones that take `&mut World`): stepping a traffic
 /// or crowd simulation while the last step's result is handed to the
-/// world. The frame threads are already running and idle while the game's
-/// closure runs, so `job` starts at once. A thread started for it each
-/// frame can wait many milliseconds for a core when background workers
-/// keep them all busy, and the frame waits with it.
+/// world. The frame threads are idle while the game's closure runs, so
+/// `job` starts at once; if none has taken it when `main` is done, it runs
+/// here. A thread started for it each frame can wait many milliseconds for
+/// a core when background workers keep them all busy, and the frame waits
+/// with it.
 ///
 /// ```
 /// # use engine::parallel::beside_frame;
@@ -121,15 +364,31 @@ pub fn beside_frame<A, B>(job: impl FnOnce() -> A + Send, main: impl FnOnce() ->
 where
     A: Send,
 {
-    let mut made = None;
-    wake_frame_threads();
-    let here = frame_pool().in_place_scope(|scope| {
-        scope.spawn(|_| made = Some(job()));
-        main()
+    beside_in(frame_pool(), job, main)
+}
+
+fn beside_in<A: Send, B>(
+    pool: &FramePool,
+    job: impl FnOnce() -> A + Send,
+    main: impl FnOnce() -> B,
+) -> (A, B) {
+    let job = std::sync::Mutex::new(Some(job));
+    let made = std::sync::Mutex::new(None);
+    // Whoever gets to the job first runs it, once.
+    let take = || {
+        let job = job.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(job) = job {
+            let a = job();
+            *made.lock().unwrap_or_else(|e| e.into_inner()) = Some(a);
+        }
+    };
+    let here = pool.run(&take, || {
+        let here = main();
+        take();
+        here
     });
-    // The scope returns only after its job ran; had the job panicked, the
-    // scope would have passed the panic on instead.
-    (made.expect("the scope waited for its job"), here)
+    let made = made.into_inner().unwrap_or_else(|e| e.into_inner());
+    (made.expect("the job ran before the pool returned"), here)
 }
 
 /// The threads for the engine's own work that runs over many frames
@@ -188,22 +447,129 @@ mod tests {
     use crate::error::EngineError;
 
     #[test]
-    #[ignore = "full"]
-    fn a_job_beside_the_frame_borrows_and_passes_its_panic_on() {
+    fn a_job_beside_the_frame_borrows_and_runs_on_a_frame_thread() {
+        let pool = FramePool::new(2);
         let mut total = 0_u64;
         let main_thread = std::thread::current().id();
-        let (other, here) = beside_frame(
+        let (started, wait) = std::sync::mpsc::channel();
+        let (other, here) = beside_in(
+            &pool,
             || {
+                started.send(()).expect("the main half waits");
                 total = (1..=100).sum();
                 std::thread::current().id()
             },
-            || std::thread::current().id(),
+            || {
+                // The main half is still busy when a frame thread starts.
+                wait.recv_timeout(std::time::Duration::from_secs(5))
+                    .expect("a frame thread took the job");
+                std::thread::current().id()
+            },
         );
         assert_eq!(total, 5050);
         assert_eq!(here, main_thread, "the main half stays on the caller");
-        assert_ne!(other, main_thread, "the job runs on a frame thread");
-        let failed = std::panic::catch_unwind(|| beside_frame(|| panic!("job failed"), || 1));
+        assert_ne!(other, main_thread, "the job ran on a frame thread");
+        // A main half that is done first runs the job itself (no thread at
+        // all here).
+        let alone = FramePool::new(0);
+        assert_eq!(beside_in(&alone, || 2, || 1), (2, 1));
+    }
+
+    /// The frame's loops: every item once, results in order, whatever
+    /// thread took which part.
+    #[test]
+    fn frame_work_is_shared_out_once_and_in_order() {
+        let pool = FramePool::new(3);
+        assert_eq!(pool.threads(), 4);
+        let items: Vec<u32> = (0..1000).collect();
+        for _ in 0..50 {
+            let out = frame_map_in(&pool, &items, |&i| i * 2);
+            assert_eq!(out, (0..1000).map(|i| i * 2).collect::<Vec<_>>());
+        }
+        let hits: Vec<std::sync::atomic::AtomicU32> =
+            (0..257).map(|_| Default::default()).collect();
+        let states = std::sync::atomic::AtomicU32::new(0);
+        frame_each_in(
+            &pool,
+            hits.len(),
+            || states.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            |_, i| {
+                hits[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            },
+        );
+        assert!(hits
+            .iter()
+            .all(|h| h.load(std::sync::atomic::Ordering::Relaxed) == 1));
+        let states = states.into_inner();
+        assert!((1..=4).contains(&states), "one state per thread: {states}");
+        // Work started inside frame work runs right there, to the end.
+        let nested = frame_map_in(&pool, &items[..64], |&i| {
+            frame_map_in(&pool, &items[..8], |&k| k + i)
+                .iter()
+                .sum::<u32>()
+        });
+        assert_eq!(nested[3], 28 + 8 * 3);
+        // By value, and through `&mut`.
+        let words: Vec<String> = (0..300).map(|i| i.to_string()).collect();
+        let lens = frame_map_vec(words, |w| w.len());
+        assert_eq!(lens.iter().sum::<usize>(), 10 + 90 * 2 + 200 * 3);
+        let mut grown = vec![1_u64; 300];
+        frame_each_mut(&mut grown, || (), |(), i, v| *v += i as u64);
+        assert_eq!(grown[299], 300);
+    }
+
+    /// The frame's threads really take part, a panic on any of them reaches
+    /// the caller and the pool lives on, and a second caller does not wait
+    /// for the first: it works alone.
+    #[test]
+    #[ignore = "full"]
+    fn frame_threads_take_part_pass_panics_on_and_a_second_caller_works_alone() {
+        let pool = FramePool::new(3);
+        let items: Vec<u32> = (0..64).collect();
+        let failed = std::panic::catch_unwind(|| {
+            frame_map_in(&pool, &items, |&i| {
+                assert!(i != 61, "item failed");
+                i
+            })
+        });
         assert!(failed.is_err());
+        let alone = FramePool::new(0);
+        let failed =
+            std::panic::catch_unwind(|| beside_in(&alone, || -> u8 { panic!("job failed") }, || 1));
+        assert!(failed.is_err());
+        let failed = std::panic::catch_unwind(|| {
+            let (started, wait) = std::sync::mpsc::channel::<()>();
+            beside_in(
+                &FramePool::new(1),
+                move || -> u8 {
+                    let _started = started;
+                    panic!("job failed")
+                },
+                // Returns once the job dropped its end, panicking.
+                move || {
+                    wait.recv_timeout(std::time::Duration::from_secs(5))
+                        .is_err()
+                },
+            )
+        });
+        assert!(failed.is_err(), "a frame thread's panic reaches the caller");
+        // The pool that saw a panic still shares work out.
+        let threads = frame_map_in(&pool, &items, |_| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::current().id()
+        });
+        let distinct: std::collections::HashSet<_> = threads.into_iter().collect();
+        assert!(distinct.len() > 1, "only {} thread worked", distinct.len());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        let out = frame_map_in(&pool, &items, |&i| i + 1);
+                        assert_eq!(out.iter().sum::<u32>(), 64 * 65 / 2);
+                    }
+                });
+            }
+        });
     }
 
     /// Jobs over many frames run on low-priority threads of their own, so
@@ -230,9 +596,7 @@ mod tests {
         assert!(name.is_some_and(|n| n.starts_with("engine-background-")));
         assert!(nice >= 10, "nice {nice}");
         assert!(index.is_some());
-        // Not the frame's threads, and not rayon's global ones.
-        let frame = frame_pool().install(|| std::thread::current().name().map(str::to_owned));
-        assert!(frame.is_some_and(|n| n.starts_with("engine-frame-")));
+        // Not rayon's global threads (the name says so above).
     }
 
     #[test]

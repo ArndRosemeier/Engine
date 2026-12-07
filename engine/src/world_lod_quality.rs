@@ -593,10 +593,10 @@ impl World {
         let updates: Vec<(EntityId, Vec<MeshInstance>)> = if places < LOD_PARALLEL_PLACES {
             stale_sets.iter().flat_map(assign_set).collect()
         } else {
-            use rayon::prelude::*;
-            crate::parallel::frame_install(|| {
-                stale_sets.par_iter().flat_map_iter(assign_set).collect()
-            })
+            crate::parallel::frame_map(&stale_sets, assign_set)
+                .into_iter()
+                .flatten()
+                .collect()
         };
         for (entity, list) in updates {
             self.replace_instances(entity, list);
