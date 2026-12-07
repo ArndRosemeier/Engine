@@ -7,6 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.189 (2026-12-07)
+
+- The hitch log stays quiet under a loading screen: there the main thread is meant to load (the screen has its own thread), so its long frames are not hitches. After loading the log should be empty. ENGINE_GPU_PROFILE_EVERY no longer hangs a game that starts under a loading screen (seen on Windows: the game froze and the device was lost). Frames drawn under the loading screen skip post-processing and the UI, and their timestamps were resolved anyway; a stamp that was never written makes some drivers wait for good. Only frames that wrote every stamp are timed now, and the wait for the result polls until it is there (another thread polling the device could make a single wait miss it)
+
+## 0.188 (2026-12-07)
+
+- Towns that come into view cost no frame: prepare_town builds a town off the main thread, PreparedTown::spawn_some hands it over a little each frame. And a town takes gigabytes less memory: every mesh a texture layer or the vegetation atlas textures now shares its maps' bytes (a town's thousand pieces and each ivy had their own copies, about 3 MB and 16 MB a mesh); TextureLayer's albedo, normal and orm are MapBytes (make them from a Vec<u8> with .into()), Mesh::set_albedo_map sets a shared map
+
 ## 0.187 (2026-12-07)
 
 - The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it

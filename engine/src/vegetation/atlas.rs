@@ -7,6 +7,7 @@
 
 use super::grow::{BARK_COLS, BARK_STRIPS};
 use super::rng::{hash2i, hash_to_float, smoothstep as smooth, Rng};
+use crate::mesh::MapBytes;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 use tiny_skia::{
@@ -28,10 +29,11 @@ pub const ATLAS_H: u32 = LEAF_H + BARK_H;
 pub const LEAF_V_SCALE: f32 = LEAF_H as f32 / ATLAS_H as f32;
 
 pub(crate) struct Atlas {
-    /// sRGB colour, straight alpha.
-    pub color: Vec<u8>,
+    /// sRGB colour, straight alpha. Shared by every mesh that wears it
+    /// (16 MB with the normals: copied per tree and per ivy it was gigabytes).
+    pub color: MapBytes,
     /// Tangent-space normals (glTF convention), alpha 255.
-    pub normal: Vec<u8>,
+    pub normal: MapBytes,
 }
 
 /// The shared atlas, built on first use.
@@ -49,7 +51,10 @@ fn build() -> Atlas {
         normal.extend_from_slice(&[128, 128, 255, 255]);
     }
     normal.extend_from_slice(&bark_nrm);
-    Atlas { color, normal }
+    Atlas {
+        color: color.into(),
+        normal: normal.into(),
+    }
 }
 
 // -------------------------------------------------------------------------

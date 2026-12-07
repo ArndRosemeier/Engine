@@ -2498,9 +2498,9 @@ mod tests {
         let set = || crate::texgen::TextureLayer {
             size: 4,
             tile_metres: 2.0,
-            albedo: vec![255; 64],
-            normal: vec![128; 64],
-            orm: vec![200; 64],
+            albedo: vec![255; 64].into(),
+            normal: vec![128; 64].into(),
+            orm: vec![200; 64].into(),
             normal_scale: 1.0,
         };
         let layers = GroundLayers::new(vec![set()]).unwrap();

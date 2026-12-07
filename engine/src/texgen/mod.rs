@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::error::{EngineError, EngineResult};
-use crate::mesh::{AlbedoMap, MaterialMaps, Mesh};
+use crate::mesh::{AlbedoMap, MapBytes, MaterialMaps, Mesh};
 use core::{finish, Finish, Tex};
 
 /// Default layer size in pixels.
@@ -57,13 +57,16 @@ pub struct TextureLayer {
     pub size: u32,
     /// Metres one tile covers.
     pub tile_metres: f32,
-    /// sRGB albedo, opaque, rows top-down (image convention).
-    pub albedo: Vec<u8>,
+    /// sRGB albedo, opaque, rows top-down (image convention). The three
+    /// maps' bytes are shared with every mesh the layer textures
+    /// ([`MapBytes`]: a town's thousand pieces hold one copy, not a
+    /// thousand); make them from a `Vec<u8>` with `.into()`.
+    pub albedo: MapBytes,
     /// Tangent-space normal (rgb, +y up the image, glTF convention) and
     /// relief height (a, 0 deepest).
-    pub normal: Vec<u8>,
+    pub normal: MapBytes,
     /// Occlusion (r) and roughness (g), linear; metallic (b) is 0.
-    pub orm: Vec<u8>,
+    pub orm: MapBytes,
     /// How strongly the normal map is applied by default.
     pub normal_scale: f32,
 }
@@ -95,18 +98,19 @@ impl TextureLayer {
         Ok(Self {
             size: w,
             tile_metres,
-            albedo,
-            normal,
-            orm,
+            albedo: albedo.into(),
+            normal: normal.into(),
+            orm: orm.into(),
             normal_scale: 1.0,
         })
     }
 
-    fn map(&self, rgba: &[u8]) -> AlbedoMap {
+    /// One of the layer's maps, sharing its bytes.
+    fn map(&self, rgba: &MapBytes) -> AlbedoMap {
         AlbedoMap {
             width: self.size,
             height: self.size,
-            rgba: rgba.to_vec().into(),
+            rgba: rgba.clone(),
         }
     }
 
@@ -134,7 +138,7 @@ impl TextureLayer {
 
     /// Like [`Self::apply_triplanar`] with a different tile size (metres).
     pub fn apply_scaled(&self, mesh: &mut Mesh, tile_metres: f32) -> EngineResult<()> {
-        mesh.set_albedo_rgba(self.size, self.size, self.albedo.clone())?;
+        mesh.set_albedo_map(self.map(&self.albedo))?;
         mesh.set_material_maps(MaterialMaps {
             triplanar: tile_metres.max(1e-3),
             ..self.material_maps()
@@ -143,7 +147,7 @@ impl TextureLayer {
 
     /// Texture `mesh` through its own UVs (one UV unit = one tile).
     pub fn apply_uv(&self, mesh: &mut Mesh) -> EngineResult<()> {
-        mesh.set_albedo_rgba(self.size, self.size, self.albedo.clone())?;
+        mesh.set_albedo_map(self.map(&self.albedo))?;
         mesh.set_material_maps(MaterialMaps {
             triplanar: 0.0,
             ..self.material_maps()
@@ -489,9 +493,9 @@ fn build(gen: Gen, fin: Finish, tile_metres: f32, size: u32) -> TextureLayer {
     TextureLayer {
         size,
         tile_metres,
-        albedo,
-        normal,
-        orm,
+        albedo: albedo.into(),
+        normal: normal.into(),
+        orm: orm.into(),
         normal_scale: 1.0,
     }
 }
@@ -556,6 +560,29 @@ mod tests {
         assert_eq!(maps.triplanar, 4.0);
         assert!(maps.normal.is_some() && maps.orm.is_some());
         assert!(mesh.albedo().is_some());
+    }
+
+    /// Every mesh a layer textures shares the layer's bytes. Copied per
+    /// mesh, a town's thousand pieces held 3 GB of the same few textures.
+    #[test]
+    fn meshes_share_their_layers_maps() {
+        let layer = TextureLayer {
+            size: 4,
+            tile_metres: 2.0,
+            albedo: vec![255; 64].into(),
+            normal: vec![128; 64].into(),
+            orm: vec![200; 64].into(),
+            normal_scale: 1.0,
+        };
+        let (mut a, mut b) = (Mesh::new(), Mesh::new());
+        layer.apply_uv(&mut a).expect("applies");
+        layer.apply_triplanar(&mut b).expect("applies");
+        let rgba = |m: &Mesh| m.albedo().expect("albedo").rgba.clone();
+        assert!(rgba(&a).shares_with(&rgba(&b)) && rgba(&a).shares_with(&layer.albedo));
+        let maps = |m: &Mesh| m.material_maps().expect("maps").clone();
+        let normal = |m: &Mesh| maps(m).normal.expect("normal").rgba;
+        let orm = |m: &Mesh| maps(m).orm.expect("orm").rgba;
+        assert!(normal(&a).shares_with(&normal(&b)) && orm(&a).shares_with(&layer.orm));
     }
 
     #[test]
