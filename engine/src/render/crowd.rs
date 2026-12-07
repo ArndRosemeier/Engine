@@ -32,6 +32,127 @@ const INSTANCE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     11 => Float32x4,
 ];
 
+/// One agent in the motion pass: this frame's instance and last frame's.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct CrowdMotionRaw {
+    cur: CrowdInstanceRaw,
+    prev: CrowdInstanceRaw,
+}
+
+/// The motion pass reads only what places a vertex (16 attributes at most).
+const MOTION_VERTEX_ATTRS: [wgpu::VertexAttribute; 4] = [
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x3,
+        offset: std::mem::offset_of!(SkinnedVertex, position) as u64,
+        shader_location: 0,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x2,
+        offset: std::mem::offset_of!(SkinnedVertex, uv) as u64,
+        shader_location: 1,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint16x4,
+        offset: std::mem::offset_of!(SkinnedVertex, joints) as u64,
+        shader_location: 2,
+    },
+    wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: std::mem::offset_of!(SkinnedVertex, weights) as u64,
+        shader_location: 3,
+    },
+];
+
+const MOTION_INSTANCE_ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
+    4 => Float32x4,
+    5 => Float32x4,
+    6 => Float32x4,
+    7 => Float32x4,
+    8 => Float32x4,
+    9 => Float32x4,
+    10 => Float32x4,
+    11 => Float32x4,
+    12 => Float32x4,
+    13 => Float32x4,
+    14 => Float32x4,
+    15 => Float32x4,
+];
+
+/// Motion vectors of the far agents (see `super::motion`): the pose and
+/// place now and a frame ago, from the same baked clips.
+const CROWD_MOTION_WGSL: &str = r#"
+@group(2) @binding(0) var albedo_tex: texture_2d<f32>;
+@group(2) @binding(1) var albedo_sampler: sampler;
+
+struct Motion {
+    cur_vp: mat4x4<f32>,
+    prev_vp: mat4x4<f32>,
+};
+@group(3) @binding(0) var<uniform> motion: Motion;
+
+struct VelIn {
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) joints: vec4<u32>,
+    @location(3) weights: vec4<f32>,
+    @location(4) m0: vec4<f32>,
+    @location(5) m1: vec4<f32>,
+    @location(6) m2: vec4<f32>,
+    @location(7) m3: vec4<f32>,
+    @location(8) clip: vec4<f32>,
+    @location(9) fade: vec4<f32>,
+    @location(10) p0: vec4<f32>,
+    @location(11) p1: vec4<f32>,
+    @location(12) p2: vec4<f32>,
+    @location(13) p3: vec4<f32>,
+    @location(14) prev_clip: vec4<f32>,
+    @location(15) prev_fade: vec4<f32>,
+};
+
+struct VelOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) cur: vec4<f32>,
+    @location(2) prev: vec4<f32>,
+};
+
+fn skin_at(clip: vec4<f32>, fade: vec4<f32>, joints: vec4<u32>, weights: vec4<f32>) -> Rows {
+    var r = pose_rows(clip, joints, weights);
+    if clip.w > 0.001 {
+        let o = pose_rows(fade, joints, weights);
+        r = Rows(mix(r.r0, o.r0, clip.w), mix(r.r1, o.r1, clip.w), mix(r.r2, o.r2, clip.w));
+    }
+    return r;
+}
+
+@vertex
+fn vs_velocity(v: VelIn) -> VelOut {
+    let p = vec4<f32>(v.position, 1.0);
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let world = model * vec4<f32>(apply_rows(skin_at(v.clip, v.fade, v.joints, v.weights), p), 1.0);
+    let prev_model = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3);
+    let prev_world = prev_model
+        * vec4<f32>(apply_rows(skin_at(v.prev_clip, v.prev_fade, v.joints, v.weights), p), 1.0);
+    var out: VelOut;
+    out.clip = u.view_proj * world;
+    out.uv = v.uv;
+    out.cur = motion.cur_vp * world;
+    out.prev = motion.prev_vp * prev_world;
+    return out;
+}
+
+@fragment
+fn fs_velocity(in: VelOut) -> @location(0) vec4<f32> {
+    if textureSample(albedo_tex, albedo_sampler, in.uv).a < 0.5 {
+        discard;
+    }
+    let cur = in.cur.xy / in.cur.w;
+    let prev = in.prev.xy / in.prev.w;
+    return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
+}
+"#;
+
 fn instance_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<CrowdInstanceRaw>() as wgpu::BufferAddress,
@@ -252,6 +373,10 @@ struct CrowdDraw {
     /// sun cascade in turn (`shadow[c]` of them for cascade `c`).
     visible: u32,
     shadow: [u32; 3],
+    /// Last frame's instance of each agent slot drawn far, for motion.
+    prev: Vec<Option<CrowdInstanceRaw>>,
+    /// The seen agents' [`CrowdMotionRaw`] rows (`visible` of them).
+    motion: Option<(wgpu::Buffer, usize)>,
 }
 
 pub(crate) struct CrowdGpu {
@@ -259,8 +384,11 @@ pub(crate) struct CrowdGpu {
     opaque: wgpu::RenderPipeline,
     opaque_portal: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    /// Writes the far agents' motion vectors (none under MSAA).
+    velocity: Option<wgpu::RenderPipeline>,
     draws: HashMap<u32, CrowdDraw>,
     scratch: Vec<CrowdInstanceRaw>,
+    motion_scratch: Vec<CrowdMotionRaw>,
 }
 
 impl CrowdGpu {
@@ -280,6 +408,7 @@ impl CrowdGpu {
         albedo_layout: &wgpu::BindGroupLayout,
         cascade_layout: &wgpu::BindGroupLayout,
         shadow_depth: wgpu::DepthStencilState,
+        motion_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         let anim_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crowd-anim-layout"),
@@ -387,13 +516,73 @@ impl CrowdGpu {
             multiview: None,
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         });
+        let velocity = (super::stencil::scene_samples() == 1).then(|| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("crowd-velocity"),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!(
+                        "{}{CROWD_POSE_WGSL}{CROWD_MOTION_WGSL}",
+                        super::pipeline::SCENE_UNIFORMS_WGSL
+                    )
+                    .into(),
+                ),
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("crowd-velocity-layout"),
+                bind_group_layouts: &[scene_layout, &anim_layout, albedo_layout, motion_layout],
+                push_constant_ranges: &[],
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("crowd-velocity"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_velocity"),
+                    buffers: &[
+                        wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<SkinnedVertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &MOTION_VERTEX_ATTRS,
+                        },
+                        wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<CrowdMotionRaw>() as u64,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &MOTION_INSTANCE_ATTRS,
+                        },
+                    ],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_velocity"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: super::motion::MOTION_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(super::motion::depth_test_state()),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        });
         Self {
             anim_layout,
             opaque,
             opaque_portal,
             shadow,
+            velocity,
             draws: HashMap::new(),
             scratch: Vec::new(),
+            motion_scratch: Vec::new(),
         }
     }
 
@@ -482,6 +671,8 @@ impl CrowdGpu {
                         capacity,
                         visible: 0,
                         shadow: [0; 3],
+                        prev: Vec::new(),
+                        motion: None,
                     },
                 );
             }
@@ -491,24 +682,55 @@ impl CrowdGpu {
             // Per cascade: a caster outside a cascade's box cannot shade
             // anything inside it (the box runs along the light).
             let mut shadow: [Vec<CrowdInstanceRaw>; 3] = Default::default();
-            for a in crowd.agents.iter().flatten().filter(|a| a.near.is_none()) {
+            self.motion_scratch.clear();
+            draw.prev.resize(crowd.agents.len(), None);
+            for (slot, agent) in crowd.agents.iter().enumerate() {
+                let last = draw.prev[slot].take();
+                let Some(a) = agent.as_ref().filter(|a| a.near.is_none()) else {
+                    continue;
+                };
                 let at = a.place.position;
                 let d = at.distance(eye);
                 if d > p.far_m {
                     continue;
                 }
-                let raw = || draw.bake.raw(crowd, &CrowdInstance::of(crowd, a));
+                let raw = draw.bake.raw(crowd, &CrowdInstance::of(crowd, a));
+                draw.prev[slot] = Some(raw);
                 let s = a.place.scale.max(0.01);
                 let (centre, radius) = (at + Vec3::Y * 0.9 * s, 1.3 * s);
                 if frustum.intersects_sphere(centre, radius) {
-                    self.scratch.push(raw());
+                    self.scratch.push(raw);
+                    if self.velocity.is_some() {
+                        // An agent just come into far range has no last
+                        // frame here: it moves with the camera this once.
+                        self.motion_scratch.push(CrowdMotionRaw {
+                            cur: raw,
+                            prev: last.unwrap_or(raw),
+                        });
+                    }
                 }
                 if d <= p.shadow_m {
                     for (list, cascade) in shadow.iter_mut().zip(cascades) {
                         if cascade.intersects_sphere(centre, radius) {
-                            list.push(raw());
+                            list.push(raw);
                         }
                     }
+                }
+            }
+            let rows = self.motion_scratch.len();
+            if rows > 0 {
+                if draw.motion.as_ref().is_none_or(|(_, cap)| *cap < rows) {
+                    let cap = rows.next_power_of_two().max(64);
+                    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("crowd-motion"),
+                        size: (cap * std::mem::size_of::<CrowdMotionRaw>()) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    draw.motion = Some((buffer, cap));
+                }
+                if let Some((buffer, _)) = &draw.motion {
+                    queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.motion_scratch));
                 }
             }
             draw.visible = self.scratch.len() as u32;
@@ -545,6 +767,48 @@ impl CrowdGpu {
                 pass.draw_indexed(0..mesh.index_count, 0, 0..d.visible);
             }
         }
+    }
+
+    /// The seen far agents' motion vectors, with the scene's and the
+    /// motion pass's uniforms.
+    pub fn draw_motion(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scene: &wgpu::BindGroup,
+        motion: &wgpu::BindGroup,
+    ) {
+        let Some(pipeline) = &self.velocity else {
+            return;
+        };
+        let mut set = false;
+        for d in self.draws.values().filter(|d| d.visible > 0) {
+            let Some((rows, _)) = &d.motion else {
+                continue;
+            };
+            if !set {
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, scene, &[]);
+                pass.set_bind_group(3, motion, &[]);
+                set = true;
+            }
+            pass.set_bind_group(1, &d.anim_bind, &[]);
+            pass.set_vertex_buffer(1, rows.slice(..));
+            for mesh in &d.meshes {
+                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
+                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, 0..d.visible);
+            }
+        }
+    }
+
+    /// Whether any far agent is seen (and the motion pass can draw them).
+    pub fn has_motion(&self) -> bool {
+        self.velocity.is_some()
+            && self
+                .draws
+                .values()
+                .any(|d| d.visible > 0 && d.motion.is_some())
     }
 
     /// Into sun cascade `cascade` (group 0 already holds its view).
@@ -584,6 +848,17 @@ fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn the_crowd_motion_shader_is_valid_wgsl() {
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{}{}",
+            crate::render::pipeline::SCENE_UNIFORMS_WGSL,
+            super::CROWD_POSE_WGSL,
+            super::CROWD_MOTION_WGSL
+        ));
+    }
+
     use super::*;
     use crate::crowd::{IDLE, WALK};
 

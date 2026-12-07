@@ -13,14 +13,18 @@
 //! The pass tests against the depth the world pass left (no depth writes),
 //! with the same vertex maths as the shaded pass, so only the visible
 //! surface of a moving thing writes its motion. Animated characters draw
-//! into it today (their last pose is kept per character, see
-//! `GpuSkinnedEntity::update`). Under MSAA the depth is multisampled and
-//! the pass only clears.
+//! into it (their last pose is kept per character, see
+//! `GpuSkinnedEntity::update`), and so do single meshes that moved since
+//! the last frame: a sword in a hand, a thrown crate, a door, a cart (their
+//! last transform is kept on the GPU mesh, see `rigid_moves`), and the far
+//! agents of crowds (their last instance is kept per agent slot, see
+//! `CrowdGpu::prepare`). Under MSAA the depth is multisampled and the pass
+//! only clears.
 
 use glam::Mat4;
 
 use super::Renderer;
-use crate::world::World;
+use crate::world::{EntityId, World};
 
 /// Two half floats: screen motion in texture units (x right, y down).
 pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -64,10 +68,78 @@ struct MotionUniform {
     prev_vp: [[f32; 4]; 4],
 }
 
+/// One moving single mesh in the rigid motion draw: this frame's and last
+/// frame's transform.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct RigidMotionRaw {
+    cur: [[f32; 4]; 4],
+    prev: [[f32; 4]; 4],
+}
+
+/// Motion of single meshes that moved as a whole: the position worked out
+/// as the scene's `vs_main` does it (so the depth test matches), and where
+/// the same point was a frame ago.
+const RIGID_MOTION_WGSL: &str = r#"
+struct Motion {
+    cur_vp: mat4x4<f32>,
+    prev_vp: mat4x4<f32>,
+};
+@group(1) @binding(0) var<uniform> motion: Motion;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+    @location(10) p0: vec4<f32>,
+    @location(11) p1: vec4<f32>,
+    @location(12) p2: vec4<f32>,
+    @location(13) p3: vec4<f32>,
+};
+
+struct VelOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) cur: vec4<f32>,
+    @location(1) prev: vec4<f32>,
+};
+
+@vertex
+fn vs_rigid(v: VsIn) -> VelOut {
+    let world = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3) * vec4<f32>(v.position, 1.0);
+    let prev_world = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3) * vec4<f32>(v.position, 1.0);
+    var out: VelOut;
+    out.clip = u.view_proj * world;
+    out.cur = motion.cur_vp * world;
+    out.prev = motion.prev_vp * prev_world;
+    return out;
+}
+
+@fragment
+fn fs_rigid(in: VelOut) -> @location(0) vec4<f32> {
+    let cur = in.cur.xy / in.cur.w;
+    let prev = in.prev.xy / in.prev.w;
+    return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
+}
+"#;
+
+fn rigid_source() -> String {
+    format!(
+        "{}{RIGID_MOTION_WGSL}",
+        super::pipeline::SCENE_UNIFORMS_WGSL
+    )
+}
+
 pub struct MotionGpu {
     pub layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
+    /// Draws moving single meshes (none under MSAA).
+    rigid: Option<wgpu::RenderPipeline>,
+    /// This frame's [`RigidMotionRaw`] rows, grown as needed.
+    rigid_rows: Option<(wgpu::Buffer, usize)>,
+    rigid_scratch: Vec<RigidMotionRaw>,
 }
 
 impl MotionGpu {
@@ -103,7 +175,80 @@ impl MotionGpu {
             layout,
             uniform,
             bind,
+            rigid: None,
+            rigid_rows: None,
+            rigid_scratch: Vec::new(),
         }
+    }
+
+    /// Build the pipeline that draws moving single meshes, against the
+    /// scene's uniforms (group 0). Not under MSAA (see the module notes).
+    pub fn build_rigid(&mut self, device: &wgpu::Device, scene_layout: &wgpu::BindGroupLayout) {
+        if super::stencil::scene_samples() != 1 {
+            return;
+        }
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rigid-motion"),
+            source: wgpu::ShaderSource::Wgsl(rigid_source().into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rigid-motion-layout"),
+            bind_group_layouts: &[scene_layout, &self.layout],
+            push_constant_ranges: &[],
+        });
+        let mesh = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<crate::mesh::Vertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+        };
+        let rows = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<RigidMotionRaw>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![
+                6 => Float32x4,
+                7 => Float32x4,
+                8 => Float32x4,
+                9 => Float32x4,
+                10 => Float32x4,
+                11 => Float32x4,
+                12 => Float32x4,
+                13 => Float32x4,
+            ],
+        };
+        self.rigid = Some(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("rigid-motion"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_rigid"),
+                    buffers: &[mesh, rows],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_rigid"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: MOTION_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    // Two-sided parts (banners, blades) too; a closed mesh's
+                    // back faces fail the depth test anyway.
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth_test_state()),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            }),
+        );
     }
 }
 
@@ -124,11 +269,70 @@ impl Renderer {
         };
         self.queue
             .write_buffer(&self.motion.uniform, 0, bytemuck::bytes_of(&params));
-        let pipeline = self
-            .skinned
-            .velocity
+        let on = motion_env_enabled();
+        let pipeline = self.skinned.velocity.as_ref().filter(|_| on);
+        let jittered = super::taa::jittered(vp, self.taa_jitter);
+        let frustum = super::frustum::Frustum::from_view_projection(jittered);
+        let space = world.living_in();
+        // Moving single meshes: their rows, written before the pass.
+        let mut rigid_draws: Vec<(EntityId, u32)> = Vec::new();
+        if on && self.motion.rigid.is_some() {
+            self.motion.rigid_scratch.clear();
+            let mut moves: Vec<_> = self.rigid_moves.iter().collect();
+            moves.sort_unstable_by_key(|(id, _)| **id);
+            for (id, (prev, cur)) in moves {
+                let Some(gpu) = self.gpu_meshes.get(id) else {
+                    continue;
+                };
+                let drawn = world
+                    .entity(*id)
+                    .is_ok_and(|e| e.space == space && !world.room_hidden(*id));
+                if !drawn
+                    || gpu.sways
+                    || gpu.opaque_index_count == 0
+                    || gpu.instance_count != 1
+                    || gpu.bounds.is_none_or(|b| !frustum.intersects(b))
+                {
+                    continue;
+                }
+                rigid_draws.push((*id, self.motion.rigid_scratch.len() as u32));
+                self.motion.rigid_scratch.push(RigidMotionRaw {
+                    cur: cur.to_cols_array_2d(),
+                    prev: prev.to_cols_array_2d(),
+                });
+            }
+            let need = self.motion.rigid_scratch.len();
+            if need > 0 {
+                if self
+                    .motion
+                    .rigid_rows
+                    .as_ref()
+                    .is_none_or(|(_, cap)| *cap < need)
+                {
+                    let cap = need.next_power_of_two().max(16);
+                    let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("rigid-motion-rows"),
+                        size: (cap * std::mem::size_of::<RigidMotionRaw>()) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    self.motion.rigid_rows = Some((buffer, cap));
+                }
+                if let Some((buffer, _)) = &self.motion.rigid_rows {
+                    self.queue.write_buffer(
+                        buffer,
+                        0,
+                        bytemuck::cast_slice(&self.motion.rigid_scratch),
+                    );
+                }
+            }
+        }
+        let rigid = self
+            .motion
+            .rigid
             .as_ref()
-            .filter(|_| motion_env_enabled());
+            .filter(|_| !rigid_draws.is_empty());
+        let crowds = on && self.crowd.has_motion();
         let clear = wgpu::Color {
             r: NO_MOTION,
             g: NO_MOTION,
@@ -146,20 +350,47 @@ impl Renderer {
                 },
             })],
             // Read-only: depth and stencil are only tested.
-            depth_stencil_attachment: pipeline.map(|_| wgpu::RenderPassDepthStencilAttachment {
-                view: &self.depth_view,
-                depth_ops: None,
-                stencil_ops: None,
-            }),
+            depth_stencil_attachment: (pipeline.is_some() || rigid.is_some() || crowds).then_some(
+                wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: None,
+                    stencil_ops: None,
+                },
+            ),
             occlusion_query_set: None,
             timestamp_writes: None,
         });
+        if let (Some(rigid), Some((rows, _))) = (rigid, &self.motion.rigid_rows) {
+            pass.set_pipeline(rigid);
+            pass.set_bind_group(
+                0,
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                &[],
+            );
+            pass.set_bind_group(1, &self.motion.bind, &[]);
+            pass.set_vertex_buffer(1, rows.slice(..));
+            for (id, row) in &rigid_draws {
+                let gpu = &self.gpu_meshes[id];
+                pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+                pass.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                let first = gpu.first_index;
+                pass.draw_indexed(
+                    first..first + gpu.opaque_index_count as u32,
+                    gpu.base_vertex,
+                    *row..*row + 1,
+                );
+            }
+        }
+        if crowds {
+            self.crowd.draw_motion(
+                &mut pass,
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                &self.motion.bind,
+            );
+        }
         let Some(pipeline) = pipeline else {
             return;
         };
-        let jittered = super::taa::jittered(vp, self.taa_jitter);
-        let frustum = super::frustum::Frustum::from_view_projection(jittered);
-        let space = world.living_in();
         pass.set_pipeline(pipeline);
         pass.set_bind_group(
             0,
@@ -186,5 +417,14 @@ impl Renderer {
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn the_rigid_motion_shader_is_valid_wgsl() {
+        crate::render::assert_valid_wgsl(&super::rigid_source());
     }
 }
