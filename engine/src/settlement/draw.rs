@@ -38,6 +38,7 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Iron => MedievalLayer::Iron.into(),
         BuildingMat::Rock => NaturalLayer::RockFace.into(),
         BuildingMat::Flags => MedievalLayer::Flagstone.into(),
+        BuildingMat::Basalt => FacadeLayer::Granite.into(),
     }
 }
 
@@ -80,6 +81,7 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Rock => (0.0, 0.08, 0.3),
         // Walked on: no moss, a little lichen, salt and wet stains.
         BuildingMat::Flags => (0.0, 0.05, 0.35),
+        BuildingMat::Basalt => (0.12, 0.06, 0.4),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {

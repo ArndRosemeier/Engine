@@ -40,10 +40,12 @@ pub enum BuildingMat {
     Rock = 13,
     /// Laid flagstones: a quay's or a square's paving.
     Flags = 14,
+    /// Dark cut stone (dwarves' basalt): takes little lichen.
+    Basalt = 15,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 15;
+pub const BUILDING_MAT_COUNT: usize = 16;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -63,6 +65,7 @@ impl BuildingMat {
         BuildingMat::Iron,
         BuildingMat::Rock,
         BuildingMat::Flags,
+        BuildingMat::Basalt,
     ];
 }
 
@@ -143,6 +146,8 @@ pub struct Look {
     pub door_painted: bool,
     /// Shutters painted this colour (else they match the window frames).
     pub shutter_paint: Option<Rgb>,
+    /// Flower boxes and climbing roses when dressed (dwarves keep none).
+    pub flowers: bool,
 }
 
 /// Which wall of a storey: the front has the door.
@@ -319,6 +324,7 @@ fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
         door: if door_painted { paint } else { timber },
         door_painted,
         shutter_paint: st.paint,
+        flowers: !st.heavy,
     }
 }
 
@@ -517,6 +523,12 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
                 opens,
             });
         }
+        // Dwarves build in dark cut basalt, top to bottom.
+        let mat = if b.style.heavy && matches!(mat, BuildingMat::Rubble | BuildingMat::Ashlar) {
+            BuildingMat::Basalt
+        } else {
+            mat
+        };
         let timbered = b.wall == WallKind::Timber && mat == BuildingMat::Plaster;
         storeys.push(HouseStorey {
             y0: y,
@@ -1647,7 +1659,7 @@ fn wall(
         nb: -da,
     };
     let n = w.n();
-    if o.dress && detail {
+    if o.dress && detail && l.flowers {
         wall_dressing(o, &w, len, y0, y1, opens);
     }
     // The face, split on a grid at the openings' edges.
@@ -1688,6 +1700,8 @@ fn wall(
     }
     let (frame_mat, frame_tint) = if m == BuildingMat::Plaster {
         (BuildingMat::Oak, l.timber)
+    } else if m == BuildingMat::Basalt {
+        (BuildingMat::Basalt, l.stone)
     } else {
         (BuildingMat::Ashlar, l.stone)
     };
@@ -3120,7 +3134,7 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                         t1 + 0.09,
                         t1 + 0.09 + k * 1.3,
                         0.1,
-                        BuildingMat::Ashlar,
+                        BuildingMat::Basalt,
                         shade_rgb(l.stone, 0.9),
                     );
                     if q.door && fi == 0 {
@@ -3133,7 +3147,7 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                                 t0,
                                 t1 + 0.09,
                                 0.08,
-                                BuildingMat::Ashlar,
+                                BuildingMat::Basalt,
                                 shade_rgb(l.stone, 0.9),
                             );
                         }
@@ -3154,16 +3168,19 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                 }
                 if st.pointed {
                     // A hood moulding: two arcs from the jambs meeting in a point above the head.
+                    // Each side an arc of radius 1.5 times the half width, centred
+                    // beyond the middle, so the two meet in a point.
                     let (mid, half) = ((s0 + s1) / 2.0, (s1 - s0) / 2.0 + 0.12);
-                    let rise = half * 1.25;
+                    let rr = half * 1.5;
+                    let top_th = ((rr - half) / rr).acos();
+                    let rise = rr * top_th.sin();
                     let base = t1 + 0.1;
                     let pts = |side: f64| -> Vec<V3> {
                         (0..=6)
                             .map(|i| {
-                                let t = i as f64 / 6.0;
-                                let th = t * std::f64::consts::FRAC_PI_2;
-                                let sv = mid + side * half * th.cos();
-                                let tv = base + rise * th.sin().powf(0.8);
+                                let th = top_th * i as f64 / 6.0;
+                                let sv = mid + side * (half - rr) + side * rr * th.cos();
+                                let tv = base + rr * th.sin();
                                 run.p(sv, tv, 0.05)
                             })
                             .collect()
@@ -4382,6 +4399,59 @@ mod tests {
         }
         assert!(arcades >= 3, "only {arcades} arcades");
         assert!(balconies >= 3, "only {balconies} balconies");
+    }
+
+    /// A town with quarters of other peoples: buildings in a quarter build
+    /// that people's way (dwarves in basalt with grilles, elves under copper
+    /// with spires), the rest stay the town's own; every mesh is whole.
+    #[test]
+    #[ignore = "full"]
+    fn quarters_build_their_peoples_way() {
+        use crate::settlement::town::{plan_town, Culture, District, TownSite};
+        let height = |x: f64, z: f64| 2.0 * (x / 45.0).sin() + 1.5 * (z / 60.0).cos();
+        let mut site = TownSite::new(3, 0.0, 0.0, 3.0, &height);
+        site.culture = Culture::coastal();
+        site.districts = vec![
+            District {
+                culture: Culture::dwarf(),
+                dir: 0.0,
+                spread: 0.6,
+                from: 0.3,
+            },
+            District {
+                culture: Culture::elf(),
+                dir: std::f64::consts::PI,
+                spread: 0.6,
+                from: 0.3,
+            },
+        ];
+        let plan = plan_town(&site);
+        let mut count = [0usize; 3];
+        for b in &plan.buildings {
+            count[b.style.people] += 1;
+            let held = |i: usize| site.districts[i].holds(0.0, 0.0, plan.radius, b.cx, b.cz);
+            match b.style.people {
+                0 => assert!(
+                    b.kind == BuildingKind::Temple || b.trade == "ruler" || !(held(0) || held(1))
+                ),
+                1 => {
+                    assert!(held(0) && b.style.heavy && b.style.grilles);
+                    assert!(b.floors <= 2 && b.cover == RoofCover::Slate);
+                    let s = house_shape(b);
+                    assert!(s.storeys.iter().all(|st| st.mat == BuildingMat::Basalt));
+                }
+                _ => {
+                    assert!(held(1) && b.style.pointed && b.cover == RoofCover::Copper);
+                    assert!(b.pitch >= 0.95 - 1e-9);
+                }
+            }
+            let m = building_mesh_with(b, [b.cx, b.floor_y, b.cz], true, true);
+            assert!(!m.index.is_empty());
+            assert!(m.index.iter().all(|&i| (i as usize) < m.position.len()));
+            assert!(m.position.iter().flatten().all(|v| v.is_finite()));
+        }
+        assert!(count[1] >= 3 && count[2] >= 3, "quarters {count:?}");
+        assert!(count[0] > count[1] && count[0] > count[2]);
     }
 
     /// The meshes match the TypeScript generator's: vertex and triangle

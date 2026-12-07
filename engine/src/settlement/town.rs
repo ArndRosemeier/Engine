@@ -693,7 +693,7 @@ impl Culture {
             shutters: Some(0.0),
             jetties: false,
             street_life: true,
-            stones: vec![[96, 96, 100], [88, 90, 96], [108, 104, 102], [82, 84, 88]],
+            stones: vec![[92, 104, 108], [86, 98, 104], [100, 108, 108], [80, 92, 98]],
             grilles: true,
             heavy: true,
             ..Culture::human()

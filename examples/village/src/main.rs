@@ -618,7 +618,29 @@ fn main() -> EngineResult<()> {
                     if let Some(b) = pick {
                         let [dx, dz, _] = b.door;
                         let (ox, oz) = (-b.vx, -b.vz);
-                        let (ex, ez) = (dx + ox * 10.0 + oz * 3.5, dz + oz * 10.0 - ox * 3.5);
+                        // Back from the door as far as the street allows (out of every house).
+                        let inside = |x: f64, z: f64| {
+                            plan.buildings.iter().any(|o| {
+                                let (px, pz) = (x - o.cx, z - o.cz);
+                                // u is v turned a quarter.
+                                let (ux, uz) = (o.vz, -o.vx);
+                                (px * ux + pz * uz).abs() < o.hu + 0.8
+                                    && (px * o.vx + pz * o.vz).abs() < o.hv + 0.8
+                            })
+                        };
+                        // Out in the street and along it, looking back at the front.
+                        let (ux, uz) = (oz, -ox);
+                        let mut spots = Vec::new();
+                        for side in [9.0, -9.0, 7.0, -7.0, 5.0, -5.0, 0.0] {
+                            for back in [3.0, 2.2] {
+                                spots
+                                    .push((dx + ox * back + ux * side, dz + oz * back + uz * side));
+                            }
+                        }
+                        let (ex, ez) = spots
+                            .into_iter()
+                            .find(|&(x, z)| !inside(x, z))
+                            .unwrap_or((dx + ox * 3.0, dz + oz * 3.0));
                         scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
                         scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 3.0, dz as f32);
                     }
