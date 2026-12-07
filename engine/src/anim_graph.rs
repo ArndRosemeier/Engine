@@ -18,6 +18,7 @@
 //! ```
 
 use crate::anim::{AnimatedModel, Animator};
+use crate::anim_layers::LayerPlay;
 use crate::error::{EngineError, EngineResult};
 use crate::world::EntityId;
 use std::collections::{BTreeSet, HashMap};
@@ -183,6 +184,58 @@ pub struct AnimEvent {
     pub state: String,
 }
 
+/// A clip the graph plays on a layer (see [`LayerPlay`]) when `when`
+/// starts to hold, while its states go on underneath: a swing on the upper
+/// body that leaves the run in the legs. A trigger can start an overlay and
+/// a transition in the same frame.
+///
+/// ```ignore
+/// AnimGraph::new("idle")
+///     // ... locomotion states ...
+///     .overlay(
+///         Overlay::new("upper", "sword attack", When::trigger("swing"))
+///             .play(LayerPlay::once().upper_body())
+///             // Standing still, the whole body swings (feet and all).
+///             .whole_body_below("speed", 0.5),
+///     )
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overlay {
+    pub layer: String,
+    pub clip: String,
+    pub when: When,
+    pub play: LayerPlay,
+    /// `(value, threshold)`: below the threshold the joints outside the
+    /// layer's mask take the clip too, fully at 0 (eased in between).
+    pub whole_body_below: Option<(String, f32)>,
+}
+
+impl Overlay {
+    /// Play `clip` once on `layer` when `when` starts to hold.
+    pub fn new(layer: impl Into<String>, clip: impl Into<String>, when: When) -> Self {
+        Self {
+            layer: layer.into(),
+            clip: clip.into(),
+            when,
+            play: LayerPlay::once(),
+            whole_body_below: None,
+        }
+    }
+
+    /// How to play it (once, looped, mask, additive, fades).
+    pub fn play(mut self, play: LayerPlay) -> Self {
+        self.play = play;
+        self
+    }
+
+    /// While `value` is below `threshold` the whole body plays the clip,
+    /// not only the mask's joints (a swing standing still moves the feet).
+    pub fn whole_body_below(mut self, value: impl Into<String>, threshold: f32) -> Self {
+        self.whole_body_below = Some((value.into(), threshold));
+        self
+    }
+}
+
 /// An animation state machine. Build it with [`AnimGraph::new`] and the
 /// builder methods, then give it to an animated entity with
 /// `World::set_anim_graph`. Transitions are checked in the order they were
@@ -193,6 +246,8 @@ pub struct AnimGraph {
     pub states: Vec<AnimState>,
     pub transitions: Vec<Transition>,
     pub events: Vec<ClipEvent>,
+    /// Clips played on layers over the states, see [`Overlay`].
+    pub overlays: Vec<Overlay>,
 }
 
 impl AnimGraph {
@@ -245,7 +300,14 @@ impl AnimGraph {
         self
     }
 
-    /// Report `name` each time `clip` plays past `at` seconds.
+    /// Play a clip on a layer when a condition starts to hold (see [`Overlay`]).
+    pub fn overlay(mut self, overlay: Overlay) -> Self {
+        self.overlays.push(overlay);
+        self
+    }
+
+    /// Report `name` each time `clip` plays past `at` seconds (on a layer
+    /// too; the event's `state` is then the layer's name).
     pub fn event(mut self, clip: impl Into<String>, at: f32, name: impl Into<String>) -> Self {
         self.events.push(ClipEvent {
             clip: clip.into(),
@@ -316,6 +378,25 @@ impl AnimGraph {
                 ));
             }
         }
+        for o in &self.overlays {
+            if !clips.contains(&o.clip.as_str()) {
+                return bad(format!(
+                    "overlay on layer {:?} plays clip {:?}, which the model does not have (clips: {clips:?})",
+                    o.layer, o.clip
+                ));
+            }
+            o.play.validate()?;
+            o.play.mask.resolve(&model.skeleton)?;
+            if o.whole_body_below
+                .as_ref()
+                .is_some_and(|(_, t)| !(t.is_finite() && *t > 0.0))
+            {
+                return bad(format!(
+                    "overlay {:?}: whole_body_below needs a threshold > 0",
+                    o.clip
+                ));
+            }
+        }
         for e in &self.events {
             if !clips.contains(&e.clip.as_str()) {
                 return bad(format!(
@@ -341,6 +422,12 @@ impl AnimGraph {
                 values.insert(v.clone());
             }
         }
+        for o in &self.overlays {
+            o.when.names(&mut values, &mut flags, &mut triggers);
+            if let Some((v, _)) = &o.whole_body_below {
+                values.insert(v.clone());
+            }
+        }
         (values, flags, triggers)
     }
 }
@@ -357,13 +444,67 @@ pub(crate) struct AnimGraphRun {
     /// Where the clip was before this frame's tick, for clip events.
     last_time: f32,
     last_clip: String,
+    /// Per overlay: its clip, and whether its condition held last frame.
+    overlay_clips: Vec<usize>,
+    overlay_held: Vec<bool>,
+    /// Per layer playing (by serial): where its clip was last frame.
+    layer_last: Vec<(u64, f32)>,
 }
 
 impl AnimGraphRun {
+    /// Clip events of the clips playing on layers.
+    fn layer_events(&mut self, entity: EntityId, animator: &Animator, out: &mut Vec<AnimEvent>) {
+        if self.graph.events.is_empty() {
+            return;
+        }
+        let model = animator.model();
+        let mut now_at = Vec::new();
+        for (layer, clip, now, serial, looping) in animator.layer_clocks() {
+            // A layer started this frame: events from its first moment on.
+            let before = self
+                .layer_last
+                .iter()
+                .find(|(s, _)| *s == serial)
+                .map_or(-1e-6, |l| l.1);
+            now_at.push((serial, now));
+            let Some(clip) = model.clips.get(clip) else {
+                continue;
+            };
+            let wrapped = looping && now < before;
+            for e in self.graph.events.iter().filter(|e| e.clip == clip.name) {
+                let passed = if wrapped {
+                    (e.at > before && e.at <= clip.duration) || e.at <= now
+                } else {
+                    e.at > before && e.at <= now
+                };
+                if passed {
+                    out.push(AnimEvent {
+                        entity,
+                        name: e.name.clone(),
+                        state: layer.to_owned(),
+                    });
+                }
+            }
+        }
+        self.layer_last = now_at;
+    }
+
     pub fn start(graph: AnimGraph, animator: &mut Animator) -> EngineResult<Self> {
         graph.validate(animator.model())?;
         let known = graph.names();
         let state = graph.state_index(&graph.start).expect("validated start");
+        let overlay_clips = graph
+            .overlays
+            .iter()
+            .map(|o| {
+                let clips = &animator.model().clips;
+                clips
+                    .iter()
+                    .position(|c| c.name == o.clip)
+                    .expect("validated clip")
+            })
+            .collect();
+        let overlay_held = vec![false; graph.overlays.len()];
         let mut run = Self {
             graph: Arc::new(graph),
             state,
@@ -373,6 +514,9 @@ impl AnimGraphRun {
             known,
             last_time: 0.0,
             last_clip: String::new(),
+            overlay_clips,
+            overlay_held,
+            layer_last: Vec::new(),
         };
         run.enter(state, None, animator)?;
         Ok(run)
@@ -449,6 +593,23 @@ impl AnimGraphRun {
                 .clip_duration()
                 .is_some_and(|d| animator.time() >= d - 1e-4);
         let graph = Arc::clone(&self.graph);
+        // Overlays first, while this frame's triggers are all still there.
+        for (i, o) in graph.overlays.iter().enumerate() {
+            let holds = o.when.holds(self, finished);
+            let mut triggers = Vec::new();
+            o.when.uses_trigger(&mut triggers);
+            if holds && (!self.overlay_held[i] || !triggers.is_empty()) {
+                // Clip and mask were checked when the graph was set.
+                let _ = animator.play_layer(&o.layer, &o.clip, o.play.clone());
+            }
+            self.overlay_held[i] = holds;
+            if let Some((value, threshold)) = &o.whole_body_below {
+                let v = self.values.get(value).copied().unwrap_or(0.0);
+                let x = (v / threshold).clamp(0.0, 1.0);
+                let rest = 1.0 - x * x * (3.0 - 2.0 * x);
+                animator.set_layer_rest(&o.layer, self.overlay_clips[i], rest);
+            }
+        }
         let current = &graph.states[self.state];
         let mut next = None;
         for t in &graph.transitions {
@@ -489,6 +650,7 @@ impl AnimGraphRun {
 
     /// After the clocks moved: the clip events playback passed.
     pub fn events(&mut self, entity: EntityId, animator: &Animator, out: &mut Vec<AnimEvent>) {
+        self.layer_events(entity, animator, out);
         let (now, clip) = (animator.time(), animator.clip_name());
         if clip != self.last_clip {
             self.last_clip = clip.to_owned();

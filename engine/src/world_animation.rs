@@ -258,6 +258,52 @@ impl World {
         Ok(())
     }
 
+    /// Play `clip` on the layer called `layer` over whatever the entity's
+    /// clips or graph play (see [`crate::anim_layers`]): a swing on the
+    /// upper body while the legs keep running, a flinch added on top. A
+    /// clip already on that layer fades out as this one fades in.
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # fn f(world: &mut World, hero: EntityId) -> EngineResult<()> {
+    /// world.play_layer(hero, "upper", "sword attack", LayerPlay::once().upper_body())?;
+    /// world.play_layer(hero, "hit", "hit react", LayerPlay::once().additive().weight(0.6))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn play_layer(
+        &mut self,
+        id: EntityId,
+        layer: &str,
+        clip: &str,
+        play: crate::anim_layers::LayerPlay,
+    ) -> EngineResult<()> {
+        self.animated
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?
+            .animator
+            .play_layer(layer, clip, play)
+    }
+
+    /// Fade out what plays on the layer called `layer` over `fade` seconds.
+    pub fn stop_layer(&mut self, id: EntityId, layer: &str, fade: f32) -> EngineResult<()> {
+        self.animated
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?
+            .animator
+            .stop_layer(layer, fade);
+        Ok(())
+    }
+
+    /// How strongly the layer called `layer` shows now (0 when idle).
+    pub fn layer_weight(&self, id: EntityId, layer: &str) -> EngineResult<f32> {
+        Ok(self
+            .animated
+            .get(&id)
+            .ok_or(EngineError::UnknownEntity)?
+            .animator
+            .layer_weight(layer))
+    }
+
     /// Let a character's feet find the ground (slopes, steps, rocks, other
     /// bodies), or `None` to switch it off. Finds the legs by bone name
     /// (UE, Mixamo and Blender style rigs); errors if it can't.

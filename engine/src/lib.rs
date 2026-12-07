@@ -39,6 +39,7 @@
 pub mod advanced;
 pub mod anim;
 pub mod anim_graph;
+pub mod anim_layers;
 pub mod atmosphere;
 pub mod audio;
 pub mod body_fx;
@@ -142,7 +143,8 @@ pub use anim::{
     AnimatedModel, AnimationAction, AnimationClip, AnimationProfile, Animator, FootIk, Locomotion,
     PoseScratch,
 };
-pub use anim_graph::{AnimEvent, AnimGraph, AnimState, When};
+pub use anim_graph::{AnimEvent, AnimGraph, AnimState, Overlay, When};
+pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
 pub use audio::{
     Acoustics, Audio, AudioScene, Bus, ClipId, MusicLayer, MusicTrack, Play, PlaySound, Reverb,
     Sound, SoundId, Stock, VoiceId,
