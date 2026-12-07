@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.135 (2026-12-07)
+
+- Town ground for streamed painted ground: settlement::ground::TownGround lays cobbles, gravel lanes with grass down the middle, earth roads with muddy ruts, trodden earth by doors, wells and stalls, and level pads under houses, all from a town plan. The village example shows it with VILLAGE_GROUND=painted. Joint weeds are a deeper green.
+
 ## 0.134 (2026-12-07)
 
 - Motion vectors for moving things beyond characters: a sword in a hand, a thrown crate, turning windmill sails, doors and carts (any single mesh whose place changed since the last frame) and the far agents of crowds now tell TAA where they were, so they stay sharp instead of smearing or going jagged at a lower render scale

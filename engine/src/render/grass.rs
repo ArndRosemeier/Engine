@@ -398,7 +398,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         at = best_at;
         ground_h = ground_map_at(at).x;
         jointed = true;
-        cover = 0.75;
+        cover = 1.0;
         wild = 0.0;
         grain = 0.0;
     }
@@ -553,6 +553,8 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         // Ripe grain: straw gold, paler towards the ears.
         let straw = mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad);
         base = mix(base, straw * mix(0.85, 1.25, t), grain);
+        // Joint weeds grow in the shade of the stones: a deeper green.
+        base *= select(1.0, 0.75, jointed);
     } else {
         let layer = select(0, 1, heathy > 0.5);
         let uv = vec2<f32>(xz.x, -xz.y) * layer_tile(layer);
