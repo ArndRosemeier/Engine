@@ -30,6 +30,15 @@ macro_rules! timed {
     }};
 }
 
+/// The main thread's CPU time so far, read only while the hitch log is on.
+macro_rules! cpu_now {
+    ($app:ident) => {
+        $app.world
+            .hitch_log()
+            .and_then(|_| crate::cpu_trace::thread_cpu_ms())
+    };
+}
+
 struct App {
     title: String,
     /// The game's startup settings (see `crate::settings`).
@@ -133,6 +142,10 @@ impl App {
                 let mut world = World::new().with_limits(settings.limits.clone());
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
+                // A debug override: log hitches without a change to the game.
+                if let Some(path) = std::env::var_os("ENGINE_HITCH_LOG").filter(|p| !p.is_empty()) {
+                    world.set_hitch_log(Some(path.into()));
+                }
                 world
             },
             settings,
@@ -383,6 +396,7 @@ impl App {
         } else {
             Default::default()
         };
+        let update_cpu = cpu_now!(self);
         let update = &mut self.update;
         let world = &mut self.world;
         let fps = self.fps;
@@ -519,6 +533,7 @@ impl App {
         self.apply_fullscreen(&window, wants_fullscreen);
 
         let anim_t = Instant::now();
+        let anim_cpu = cpu_now!(self);
         self.world.step_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
         if self.fatal_error.is_none() {
             self.world.set_time(time);
@@ -557,6 +572,7 @@ impl App {
                 .expect("renderer must exist before redraw");
             renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
             let sync_t = Instant::now();
+            let sync_cpu = cpu_now!(self);
             let size = renderer.size();
             if let Some(v) = self.verify.as_mut() {
                 v.set_window(size.width, size.height);
@@ -584,6 +600,7 @@ impl App {
                 renderer.request_capture();
             }
             let render_t = Instant::now();
+            let render_cpu = cpu_now!(self);
             // While a loading screen shows the window, the world is drawn
             // but not shown, and the UI is not drawn at all.
             // Unseen, it is drawn only now and then: enough to build its
@@ -658,6 +675,13 @@ impl App {
                 }
             }
             let render_ms = elapsed_ms(render_t);
+            let done_cpu = cpu_now!(self);
+            // How long the main thread itself ran in each phase. Update's
+            // share ends where the ticks start, and so on down the frame.
+            let on_cpu = (|| {
+                let at = [update_cpu?, anim_cpu?, sync_cpu?, render_cpu?, done_cpu?];
+                Some([0, 1, 2, 3].map(|i| (at[i + 1] - at[i]) as f32))
+            })();
             let mut engine_spans = std::mem::take(&mut self.tick_spans);
             engine_spans.extend(self.world.step_spans.take());
             engine_spans.extend(renderer.cpu_spans.take());
@@ -689,6 +713,7 @@ impl App {
                 between_ms,
                 pace_ms,
                 resize_ms,
+                on_cpu,
                 steps: engine_spans,
             };
             if self.frame_index < 5 && crate::render::pipeline_cache::log_enabled() {
@@ -1055,6 +1080,10 @@ struct HitchPhases {
     between_ms: f32,
     pace_ms: f32,
     resize_ms: f32,
+    /// The main thread's own CPU time from the start of update, of the
+    /// ticks, of sync and of render to the start of the next (the last: to
+    /// the end of render), where the system has a clock for it.
+    on_cpu: Option<[f32; 4]>,
     /// Engine's own steps (ticks, sync and render stages) and their times.
     steps: Vec<(&'static str, f32)>,
 }
@@ -1084,6 +1113,13 @@ fn emit_hitch(
         text.push_str(&format!(
             "  between frames {:.1}ms (resizing the window {:.1}ms; the pacer then waited {:.1}ms)\n",
             phases.between_ms, phases.resize_ms, phases.pace_ms
+        ));
+    }
+    if let Some([update, anim, sync, render]) = phases.on_cpu {
+        // Far below the phase's time: the main thread waited there (for
+        // other threads, a lock, the GPU driver, or a core to run on).
+        text.push_str(&format!(
+            "  main thread on CPU: from update {update:.1}ms, from the ticks {anim:.1}ms, from sync {sync:.1}ms, from render {render:.1}ms\n"
         ));
     }
     let mut notes = notes.to_vec();

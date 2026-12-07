@@ -11,17 +11,14 @@ impl World {
     pub fn spawn_lod(&mut self, levels: Vec<LodLevel>) -> EngineResult<LodId> {
         LodSet::validate_levels(&levels)?;
         // Building GPU-ready vertices is the slow part: do the levels at once.
-        use rayon::prelude::*;
-        let built: Vec<_> = levels
-            .into_par_iter()
-            .map(|level| {
-                let albedo = (
-                    level.mesh.albedo().cloned(),
-                    level.mesh.material_maps().cloned(),
-                );
-                (level.mesh.build(), albedo, level.max_distance)
-            })
-            .collect();
+        // (On the frame's threads: games call this while they run.)
+        let built = crate::parallel::frame_map_vec(levels, |level| {
+            let albedo = (
+                level.mesh.albedo().cloned(),
+                level.mesh.material_maps().cloned(),
+            );
+            (level.mesh.build(), albedo, level.max_distance)
+        });
         let mut ids = Vec::with_capacity(built.len());
         for (mesh, albedo, max_distance) in built {
             let id = self.spawn_built_instanced(mesh, Vec::new());

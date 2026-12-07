@@ -79,3 +79,90 @@ impl Spans {
         std::mem::take(&mut self.list)
     }
 }
+
+/// CPU time the calling thread has used so far, in milliseconds. The
+/// difference over a stretch of code, set against its wall time, says
+/// whether a slow stretch worked or waited (for another thread, a lock,
+/// the GPU driver, or a core). `None` where the system gives no such clock.
+pub(crate) fn thread_cpu_ms() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        Some(thread_cycles()? as f64 / cycles_per_ms())
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: writes the calling thread's CPU clock into `ts`.
+        let ok = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } == 0;
+        ok.then(|| ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1.0e6)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn QueryThreadCycleTime(thread: *mut core::ffi::c_void, cycles: *mut u64) -> i32;
+}
+
+/// Processor cycles the calling thread has run for.
+#[cfg(windows)]
+fn thread_cycles() -> Option<u64> {
+    let mut cycles = 0_u64;
+    // SAFETY: reads the calling thread's cycle count into `cycles`.
+    let ok = unsafe {
+        QueryThreadCycleTime(
+            windows_sys::Win32::System::Threading::GetCurrentThread(),
+            &mut cycles,
+        )
+    } != 0;
+    ok.then_some(cycles)
+}
+
+/// How many cycles a thread gets through in a millisecond of running:
+/// measured once over three short busy stretches, the fastest taken (one
+/// that lost its core for a moment measures too few).
+#[cfg(windows)]
+fn cycles_per_ms() -> f64 {
+    static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *RATE.get_or_init(|| {
+        let mut best = 0.0_f64;
+        for _ in 0..3 {
+            let (c0, t0) = (thread_cycles().unwrap_or(0), std::time::Instant::now());
+            while t0.elapsed().as_micros() < 2000 {
+                std::hint::spin_loop();
+            }
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let cycles = thread_cycles().unwrap_or(0).saturating_sub(c0);
+            best = best.max(cycles as f64 / ms);
+        }
+        best.max(1.0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    /// A busy stretch shows as CPU time, a sleep does not.
+    #[test]
+    #[ignore = "full"]
+    fn thread_cpu_time_counts_work_not_waiting() {
+        let Some(start) = super::thread_cpu_ms() else {
+            return;
+        };
+        let t = std::time::Instant::now();
+        while t.elapsed().as_millis() < 30 {
+            std::hint::spin_loop();
+        }
+        let worked = super::thread_cpu_ms().unwrap() - start;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let slept = super::thread_cpu_ms().unwrap() - start - worked;
+        assert!(worked > 15.0, "worked {worked} ms");
+        assert!(slept < 5.0, "slept {slept} ms");
+    }
+}

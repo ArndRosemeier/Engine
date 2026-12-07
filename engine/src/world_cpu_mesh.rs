@@ -183,21 +183,17 @@ impl World {
             self.cpu_meshes.released += 1;
             taken.push((id, mesh, walkable && !water));
         }
-        // Ground meshes off the main thread; the copies are freed there too.
-        use rayon::prelude::*;
-        let ground: Vec<_> = taken
-            .into_par_iter()
-            .map(|(id, mesh, walkable)| {
-                let made = walkable.then(|| {
-                    (
-                        super::world_ground::sphere(&mesh),
-                        GroundMesh::build(&mesh).map(Arc::new),
-                    )
-                });
-                drop(mesh);
-                (id, made)
-            })
-            .collect();
+        // Ground meshes on the frame's threads; the copies are freed there too.
+        let ground = crate::parallel::frame_map_vec(taken, |(id, mesh, walkable)| {
+            let made = walkable.then(|| {
+                (
+                    super::world_ground::sphere(&mesh),
+                    GroundMesh::build(&mesh).map(Arc::new),
+                )
+            });
+            drop(mesh);
+            (id, made)
+        });
         for (id, made) in ground {
             if let Some((sphere, mesh)) = made {
                 self.ground.remember(id, sphere, mesh);
