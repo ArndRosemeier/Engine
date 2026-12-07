@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.146 (2026-12-07)
+## 0.147 (2026-12-07)
 
 - Spell effects: a roots layer, gnarled roots that burst from the ground and coil round the target (the druid's root spell)
+
+## 0.146 (2026-12-07)
+
+- Skinned UI: a label in a translucent colour fades whole (outline and shadow too), and SkinUi::label_faded fades any label, so a place name fades in and out without a dark ghost
 
 ## 0.145 (2026-12-07)
 
