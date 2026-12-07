@@ -454,12 +454,14 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed; walls; the fields, farms and paddocks round them (`TownSite::farmland`) | `examples/village` |
+| Inside a town's inns, shops and temples: furnished rooms you walk into, at game size (`settlement::interior`, `TownLook::interiors`) | `examples/village` (`VILLAGE_VIEW` inn, shop or temple) |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
 | A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
+| A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

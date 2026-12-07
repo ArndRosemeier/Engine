@@ -332,6 +332,7 @@ fn out_in(t: Frame) -> Out {
         t,
         m: BuildingMesh::default(),
         dress: false,
+        open: false,
     }
 }
 

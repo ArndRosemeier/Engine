@@ -225,7 +225,34 @@ impl Renderer {
         );
         self.cpu_spans.mark("render.submit_scene", &mut t);
 
-        let frame = self.surface.get_current_texture()?;
+        if !self.presenting {
+            // A loading screen shows the window: the world was drawn (so
+            // its pipelines are built and its data on the GPU by the time
+            // it shows), but post-processing, the UI and the window's image
+            // are the loading screen's thread's.
+            self.last_acquire = None;
+            self.acquire_interval = None;
+            self.occlusion.after_submit(&self.device);
+            if let Some(profiler) = self.gpu_profiler.as_ref() {
+                let mut encoder =
+                    self.device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("profile-encoder"),
+                        });
+                profiler.resolve(&mut encoder);
+                self.queue.submit(std::iter::once(encoder.finish()));
+            }
+            if let Some(profiler) = self.gpu_profiler.as_mut() {
+                profiler.read_and_report(&self.device);
+            }
+            self.settle_pipeline_cache();
+            return Ok(());
+        }
+        // Held until the image is shown: a loading screen's thread takes
+        // turns with this one.
+        let surface = std::sync::Arc::clone(&self.surface);
+        let surface = lock_surface(&surface);
+        let frame = surface.get_current_texture()?;
         self.cpu_spans.mark("render.acquire", &mut t);
         // Acquiring waits for the display, so the time between acquires is
         // the even rhythm frames reach the screen at.
@@ -273,6 +300,7 @@ impl Renderer {
             profiler.read_and_report(&self.device);
         }
         frame.present();
+        drop(surface);
         self.cpu_spans.mark("render.present", &mut t);
         self.settle_pipeline_cache();
         Ok(())
@@ -377,6 +405,17 @@ impl Renderer {
 
     pub fn surface_format(&self) -> wgpu::TextureFormat {
         self.config.format
+    }
+
+    /// The window's surface, for a loading screen's thread.
+    pub(crate) fn shared_surface(&self) -> SharedSurface {
+        std::sync::Arc::clone(&self.surface)
+    }
+
+    /// Whether frames reach the window (false while a loading screen's
+    /// thread shows it).
+    pub(crate) fn set_presenting(&mut self, on: bool) {
+        self.presenting = on;
     }
 
     /// Render the current world to a PNG (for demo QA / automation).

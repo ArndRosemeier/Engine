@@ -627,6 +627,7 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
                             },
                             m: BuildingMesh::default(),
                             dress: false,
+                            open: false,
                         };
                         f.cube(
                             -hs,
@@ -722,6 +723,7 @@ fn boat(o: &mut Out, c: [f64; 3], dir: (f64, f64), len: f64, seed: u32) {
         },
         m: BuildingMesh::default(),
         dress: false,
+        open: false,
     };
     let beam = len * 0.34;
     let draft = 0.32;
@@ -1273,6 +1275,7 @@ fn out_at(cx: f64, cz: f64, ux: f64, uz: f64, origin: [f64; 3]) -> Out {
         },
         m: BuildingMesh::default(),
         dress: false,
+        open: false,
     }
 }
 
@@ -1301,6 +1304,7 @@ pub fn harbour_mesh(
         },
         m: BuildingMesh::default(),
         dress: false,
+        open: false,
     };
     let n = h.edge.len() / 2;
     let y = h.quay_y;

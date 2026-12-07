@@ -1217,6 +1217,7 @@ pub fn camp_mesh(
         },
         m: BuildingMesh::default(),
         dress: true,
+        open: false,
     };
     palisade(&mut o, plan, height, detail);
     bones(&mut o, plan, height, detail);
