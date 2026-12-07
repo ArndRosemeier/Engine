@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.175 (2026-12-07)
+
+- No more single frames of 30 to 50 ms every few seconds on Windows while the world streams (a visible stutter in animation). The frame's parallel loops (clocks, feet, poses, LOD lists, shadow and draw recording) ran on a rayon pool, whose waiting threads yield their core; Windows hands a yielded core to any ready thread, a background worker too, and returns it one or two clock ticks later. The frame now has worker threads of its own that sleep instead, work beside the asking thread and are never waited for before they start; terrain and voxel ground jobs moved off the shared pool to low-priority threads.
+
 ## 0.174 (2026-12-07)
 
-- The ground no longer stalls the frame while it streams: terrain chunk and voxel ground jobs ran on the shared worker threads at the frame's own priority, and on Windows the frame then waited a whole time slice (about 33 ms) behind them every few seconds of walking. They now run on low-priority threads of their own.
+- Inns to be at home in: a wide fireplace with armchairs and a rug, round tables with stools, a kitchen behind the counter, straw, braids and bread, lanterns and herbs on the beams; places for a bard, a game, a loner and the server's routes. Towns are solid (town_solids, spawn_town_solids): houses, walls, furniture, and front steps one walks up into the inn. Towns on high ground show their near meshes, insides and ivy (pieces were placed at height 0 and picked their detail from there)
 
 ## 0.173 (2026-12-07)
 
