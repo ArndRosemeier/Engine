@@ -420,16 +420,15 @@ impl Renderer {
                 skinned,
                 voxel,
             } = work;
-            let (target, view_bind) = if slot < CASCADES {
-                (
+            let (target, view_bind) = match super::lamp_layer_of(slot) {
+                None => (
                     &this.shadow.layer_views[slot],
                     &this.shadow.cascade_binds[slot],
-                )
-            } else {
-                (
-                    &this.shadow.lamps.layer_views[slot - CASCADES],
-                    &this.shadow.lamps.layer_binds[slot - CASCADES],
-                )
+                ),
+                Some(layer) => (
+                    &this.shadow.lamps.layer_views[layer],
+                    &this.shadow.lamps.layer_binds[layer],
+                ),
             };
             let draw_voxel = |pass: &mut wgpu::RenderPass<'_>| {
                 if let Some(draws) = voxel.as_ref() {

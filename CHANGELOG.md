@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.119 (2026-12-07)
+
+- Fix: lamp shadows were drawn one layer off since 0.118 (rooms lit by a shadowed lamp went dark in places)
+
 ## 0.118 (2026-12-07)
 
 - Shadows near and far: a far sun cascade so towers, bridges and aqueducts cast to 1.5 km, sharper 2048 shadow maps, and contact shadows that set small things on the ground
