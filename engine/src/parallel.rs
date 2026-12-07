@@ -86,6 +86,25 @@ where
     (made.expect("the scope waited for its job"), here)
 }
 
+/// The threads for the engine's own work that runs over many frames
+/// (terrain chunks, voxel ground sampling). They run at a lower priority
+/// and are not rayon's global pool: a job there holds a core at the
+/// frame's own priority, and the frame's threads (and any `par_iter` the
+/// main thread starts on the global pool) then wait behind it for a whole
+/// time slice, about 30 ms on Windows, every time the ground streams.
+pub(crate) fn background_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(cores.saturating_sub(2).max(1))
+            .thread_name(|i| format!("engine-background-{i}"))
+            .start_handler(|_| lower_thread_priority())
+            .build()
+            .expect("build the background thread pool")
+    })
+}
+
 /// Mark the calling thread as a background worker: call it first thing in
 /// a thread that builds or loads things over many frames (meshes, plans,
 /// textures). It lowers the thread's priority, so the frame's own threads
@@ -139,6 +158,35 @@ mod tests {
         assert_ne!(other, main_thread, "the job runs on a frame thread");
         let failed = std::panic::catch_unwind(|| beside_frame(|| panic!("job failed"), || 1));
         assert!(failed.is_err());
+    }
+
+    /// Jobs over many frames run on low-priority threads of their own, so
+    /// the frame never waits a time slice behind one (a 30 ms stutter).
+    #[test]
+    fn background_jobs_run_on_low_priority_threads_of_their_own() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        background_pool().spawn(move || {
+            let name = std::thread::current().name().map(str::to_owned);
+            #[cfg(target_os = "linux")]
+            // SAFETY: reads the calling thread's nice value.
+            let nice = unsafe {
+                let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+                libc::getpriority(libc::PRIO_PROCESS, tid)
+            };
+            #[cfg(not(target_os = "linux"))]
+            let nice = 10;
+            tx.send((name, nice, rayon::current_thread_index()))
+                .expect("the test waits");
+        });
+        let (name, nice, index) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the job ran");
+        assert!(name.is_some_and(|n| n.starts_with("engine-background-")));
+        assert!(nice >= 10, "nice {nice}");
+        assert!(index.is_some());
+        // Not the frame's threads, and not rayon's global ones.
+        let frame = frame_pool().install(|| std::thread::current().name().map(str::to_owned));
+        assert!(frame.is_some_and(|n| n.starts_with("engine-frame-")));
     }
 
     #[test]
