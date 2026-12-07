@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.174 (2026-12-07)
+
+- The ground no longer stalls the frame while it streams: terrain chunk and voxel ground jobs ran on the shared worker threads at the frame's own priority, and on Windows the frame then waited a whole time slice (about 33 ms) behind them every few seconds of walking. They now run on low-priority threads of their own.
+
 ## 0.173 (2026-12-07)
 
 - House cats in towns: they wander, sit and groom, loaf, nap, stalk and pounce, jump onto barrels, wells, benches and fence posts, visit a player who stands still and dart off when rushed (engine::cats, settlement::perches)
