@@ -5082,6 +5082,26 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
 }
 
 #[test]
+#[ignore = "full"]
+fn ground_layer_joints_are_checked() {
+    use crate::ground_paint::GroundLayers;
+    let set = || crate::texgen::TextureLayer {
+        size: 4,
+        tile_metres: 2.0,
+        albedo: vec![255; 64],
+        normal: vec![128; 64],
+        orm: vec![200; 64],
+        normal_scale: 1.0,
+    };
+    let l = GroundLayers::new(vec![set(), set()]).unwrap();
+    assert!(l.clone().with_joints(2, 0.5).is_err());
+    assert!(l.clone().with_joints(0, 1.5).is_err());
+    let l = l.with_joints(1, 0.6).unwrap();
+    assert_eq!(l.joints()[1], 0.6);
+    assert_eq!(l.joints()[0], 0.0);
+}
+
+#[test]
 fn growth_ages_a_mesh_and_refuses_nonsense() {
     use crate::mesh::Growth;
     let mut mesh = Mesh::new();

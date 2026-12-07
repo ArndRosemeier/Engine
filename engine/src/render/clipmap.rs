@@ -651,34 +651,68 @@ pub struct ClipmapRenderer {
     /// The ground map texture (height, green) the grass of streamed ground
     /// grows on; 1 x 1 until one is set.
     ground_tex: wgpu::Texture,
-    ground_bind: wgpu::BindGroup,
+    /// Group 3 of the grass: the ground map and the painted ground; made
+    /// by [`Self::ensure_ground_bind`], rebuilt when either is replaced.
+    ground_bind: Option<wgpu::BindGroup>,
+    /// The paint generation `ground_bind` was made with (0: stale).
+    ground_bind_for: u64,
     ground_size: u32,
     /// Which map the texture holds (its address).
     ground_for: usize,
 }
 
 fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let array = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampler = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clipmap-ground-layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
             },
-            count: None,
-        }],
+            // The painted ground, for grass in its joints: relief, near
+            // paint map, their samplers, the paint parameters.
+            array(1),
+            array(2),
+            sampler(3),
+            sampler(4),
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
     })
 }
 
-fn ground_texture(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    size: u32,
-) -> (wgpu::Texture, wgpu::BindGroup) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+fn ground_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some("clipmap-ground-map"),
         size: wgpu::Extent3d {
             width: size,
@@ -691,17 +725,7 @@ fn ground_texture(
         format: wgpu::TextureFormat::Rgba32Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("clipmap-ground-bg"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(&view),
-        }],
-    });
-    (texture, bind)
+    })
 }
 
 #[repr(C)]
@@ -1187,7 +1211,7 @@ impl ClipmapRenderer {
         );
 
         let layer_bind = build_layer_bind(device, queue, &pipes.layer_layout, None);
-        let (ground_tex, ground_bind) = ground_texture(device, &pipes.ground_layout, 1);
+        let ground_tex = ground_texture(device, 1);
         Self {
             pipes,
             grass_buf,
@@ -1206,7 +1230,8 @@ impl ClipmapRenderer {
             layers_for: None,
             land: true,
             ground_tex,
-            ground_bind,
+            ground_bind: None,
+            ground_bind_for: 0,
             ground_size: 1,
             ground_for: 0,
         }
@@ -1235,9 +1260,8 @@ impl ClipmapRenderer {
             return;
         }
         if self.ground_size != map.n {
-            let (tex, bind) = ground_texture(device, &self.pipes.ground_layout, map.n);
-            self.ground_tex = tex;
-            self.ground_bind = bind;
+            self.ground_tex = ground_texture(device, map.n);
+            self.ground_bind_for = 0;
             self.ground_size = map.n;
         }
         queue.write_texture(
@@ -1260,6 +1284,48 @@ impl ClipmapRenderer {
             },
         );
         self.ground_for = key;
+    }
+
+    /// (Re)make the grass's group 3 when the ground map texture or the
+    /// painted ground's textures were replaced.
+    pub(crate) fn ensure_ground_bind(
+        &mut self,
+        device: &wgpu::Device,
+        paint: &super::ground_paint::GroundPaintGpu,
+    ) {
+        if self.ground_bind.is_some() && self.ground_bind_for == paint.generation() {
+            return;
+        }
+        let (relief, near, layer_sampler, map_sampler, params) = paint.grass_resources();
+        let map = self
+            .ground_tex
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = |binding, v| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(v),
+        };
+        self.ground_bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("clipmap-ground-bg"),
+            layout: &self.pipes.ground_layout,
+            entries: &[
+                view(0, &map),
+                view(1, relief),
+                view(2, near),
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(layer_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(map_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: params.as_entire_binding(),
+                },
+            ],
+        }));
+        self.ground_bind_for = paint.generation();
     }
 
     /// Upload the ground texture layers when they change.
@@ -1424,6 +1490,9 @@ impl ClipmapRenderer {
         let Some(ring) = self.rings.first() else {
             return;
         };
+        let Some(ground_bind) = &self.ground_bind else {
+            return;
+        };
         if self.grass_blades == 0 {
             return;
         }
@@ -1431,7 +1500,7 @@ impl ClipmapRenderer {
         pass.set_bind_group(0, &ring.bind_group, &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.set_bind_group(2, &self.layer_bind, &[]);
-        pass.set_bind_group(3, &self.ground_bind, &[]);
+        pass.set_bind_group(3, ground_bind, &[]);
         pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
     }
 
@@ -1583,12 +1652,13 @@ fn build_rings(
 /// The clipmap's whole shader: land, water and grass.
 fn clipmap_source() -> String {
     format!(
-        "{}{SHADER}{}{}{}{}{}{}",
+        "{}{SHADER}{}{}{}{}{}{}{}",
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::CLIPMAP_SHADOW_WGSL,
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
+        super::ground_paint::GROUND_PAINT_WGSL,
         super::grass::GRASS_WGSL,
         super::decals::decal_wgsl(1, 19, 16, true),
     )
