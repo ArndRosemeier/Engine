@@ -667,7 +667,7 @@ fn main() -> EngineResult<()> {
                                     (g.b1 - g.b0 - 0.2) as f32,
                                 ),
                             )
-                            .density(0.018)
+                            .density(0.009)
                             .yaw(b.vx.atan2(b.vz).to_degrees() as f32),
                         )?;
                         // Lanterns hung from the joists, one every five metres or so.
@@ -677,7 +677,7 @@ fn main() -> EngineResult<()> {
                             world.add_lamp(
                                 Lamp::point(
                                     at(0.0, g.y + g.height - 0.9, bb),
-                                    Color::rgb(255, 196, 140),
+                                    Color::rgb(255, 212, 170),
                                     3.5,
                                     9.0,
                                 )

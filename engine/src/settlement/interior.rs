@@ -177,13 +177,13 @@ const WALL: f64 = WALL_THICK;
 /// A storey's floor stands this far over its walls' foot, its ceiling this far under their top.
 const FLOOR: f64 = 0.05;
 const CEILING: f64 = 0.17;
-const STAIR_W: f64 = 0.9;
+const STAIR_W: f64 = 1.3;
 /// The walkway between a taproom's tables and what stands next to them (m).
-pub const AISLE: f64 = 1.0;
+pub const AISLE: f64 = 1.6;
 /// The narrowest taproom walkway (m).
-pub const AISLE_NARROW: f64 = 0.8;
-const TREAD: f64 = 0.22;
-const RISER: f64 = 0.21;
+pub const AISLE_NARROW: f64 = 1.2;
+const TREAD: f64 = 0.28;
+const RISER: f64 = 0.2;
 const FACE_A: f64 = 0.0;
 const FACE_B: f64 = PI / 2.0;
 const FACE_NA: f64 = PI;
@@ -559,7 +559,7 @@ impl Planner {
         let side = if r.chance(0.5) { -1.0 } else { 1.0 };
         for any in [false, true] {
             self.any_window = any;
-            for tread in [TREAD, 0.18] {
+            for tread in [TREAD, 0.22] {
                 if let Some(s) = self.flight(side, rise, tread, top_ok) {
                     self.any_window = false;
                     return Some(s);
@@ -862,22 +862,38 @@ fn shop(p: &mut Planner, r: &mut Rng) {
         p.add(K::Shelf, a, hb - 0.22, 1.1, 0.35, 2.1, 0.05);
         a += 1.2;
     }
+    // The side walls lined with shelves from the door to the counter.
     for s in [-1.0, 1.0] {
-        p.add(K::Shelf, s * (ha - 0.2), 0.0, 0.35, 1.6, 2.0, 0.1);
+        let mut b = -hb + 1.6;
+        while b < cb - 1.0 {
+            p.add(K::Shelf, s * (ha - 0.2), b, 0.35, 1.1, 2.0, 0.05);
+            b += 1.25;
+        }
     }
-    // Wares on the floor before the counter: barrels and a chest.
+    // Wares on the floor before the counter: a display table in the
+    // middle, barrels on one side, chests and a rack on the other.
+    let mid = (-hb + 1.2 + cb - 0.8) / 2.0;
+    if cb - (-hb) > 5.5 {
+        p.add(K::Table, 0.0, mid, 1.6, 0.9, 0.8, 0.1);
+    }
     let side = if r.chance(0.5) { -1.0 } else { 1.0 };
-    p.add(K::Barrel, side * (ha - 0.45), -hb + 2.2, 0.6, 0.6, 0.9, 0.1);
-    p.add(
-        K::Barrel,
-        side * (ha - 0.45),
-        -hb + 2.9,
-        0.6,
-        0.6,
-        0.9,
-        0.05,
-    );
-    p.add(K::Chest, -side * (ha - 0.5), -hb + 2.3, 0.9, 0.5, 0.5, 0.1);
+    for (i, (da, db)) in [(0.0, 0.0), (0.0, 0.7), (-0.65, 0.35)]
+        .into_iter()
+        .enumerate()
+    {
+        p.add(
+            K::Barrel,
+            side * (ha - 1.0 + da),
+            -hb + 2.2 + db,
+            0.6,
+            0.6,
+            0.9,
+            if i == 0 { 0.1 } else { 0.05 },
+        );
+    }
+    p.add(K::Chest, -side * (ha - 1.0), -hb + 2.3, 0.9, 0.5, 0.5, 0.1);
+    p.add(K::Chest, -side * (ha - 1.0), -hb + 3.0, 0.9, 0.5, 0.5, 0.1);
+    p.add(K::Rack, -side * (ha - 1.0), mid + 1.0, 0.4, 1.2, 1.6, 0.1);
 }
 
 /// An upper storey: beds against the walls (the inn's guest beds in a row).

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.160 (2026-12-07)
+
+- Game-size houses (taller storeys, wider footprints, doors and windows to match) and walk-in interiors for inns, shops, temples and halls
+
 ## 0.159 (2026-12-07)
 
 - Herds: farm animals that graze, wander and lie down in paddocks, yards and pastures, and which animals a town keeps where
