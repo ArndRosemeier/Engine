@@ -223,14 +223,34 @@ pub struct CatSpot {
     pub at: Vec3,
     /// The way a cat on it faces (degrees, 0 = +Z); None: any.
     pub yaw: Option<f32>,
+    /// How much cats like it against other spots (1 = a barrel lid, a
+    /// bench; less for a bare fence post). Liked spots are chosen more often.
+    pub liking: f32,
+    /// Only room to sit (the top of a post): no cat lies down or sleeps here.
+    pub narrow: bool,
 }
 
 impl CatSpot {
     pub fn new(at: Vec3) -> Self {
-        Self { at, yaw: None }
+        Self {
+            at,
+            yaw: None,
+            liking: 1.0,
+            narrow: false,
+        }
     }
     pub fn facing(mut self, yaw_deg: f32) -> Self {
         self.yaw = Some(yaw_deg);
+        self
+    }
+    /// How much cats like the spot (see [`CatSpot::liking`]).
+    pub fn liked(mut self, liking: f32) -> Self {
+        self.liking = liking;
+        self
+    }
+    /// A top with only room to sit (see [`CatSpot::narrow`]).
+    pub fn narrow(mut self) -> Self {
+        self.narrow = true;
         self
     }
 }
@@ -307,6 +327,7 @@ pub enum CatActivity {
 #[derive(Clone, Copy, Debug)]
 pub struct CatView {
     pub town: CatTownId,
+    pub kind: CatKind,
     /// Its place in the town's list (stays while the town does).
     pub index: usize,
     pub at: Vec3,
@@ -405,6 +426,7 @@ enum Mood {
 
 #[derive(Clone, Debug)]
 struct Puss {
+    kind: usize,
     agent: CrowdAgentId,
     at: Vec3,
     yaw: f32,
@@ -430,7 +452,6 @@ struct Kind {
 }
 
 struct Town {
-    kind: usize,
     home: CatHome,
     cats: Vec<Puss>,
     rng: u64,
@@ -480,8 +501,8 @@ impl Cats {
         Ok(CatKind(self.kinds.len() as u32 - 1))
     }
 
-    /// Puts `count` cats of `kind` into a town. They start spread over free
-    /// ground near its centre, some already asleep or sitting.
+    /// Puts `count` cats of `kind` into a town. They start by its spots,
+    /// some up on one, some already asleep or sitting.
     #[allow(clippy::too_many_arguments)]
     pub fn add_town(
         &mut self,
@@ -493,43 +514,108 @@ impl Cats {
         ground: &dyn Fn(f32, f32) -> f32,
         free: &dyn Fn(f32, f32) -> bool,
     ) -> EngineResult<CatTownId> {
-        let ki = kind.0 as usize;
-        if ki >= self.kinds.len() {
-            return Err(EngineError::InvalidValue(format!("no cat kind {}", kind.0)));
+        self.add_town_of(world, &[(kind, 1.0)], home, count, seed, ground, free)
+    }
+
+    /// Puts `count` cats into a town, each of a kind drawn by its share
+    /// (`kinds`: a kind and its share, any positive numbers): a town's
+    /// tabbies, gingers and black cats. They share the town's spots.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_town_of(
+        &mut self,
+        world: &mut World,
+        kinds: &[(CatKind, f32)],
+        home: CatHome,
+        count: usize,
+        seed: u32,
+        ground: &dyn Fn(f32, f32) -> f32,
+        free: &dyn Fn(f32, f32) -> bool,
+    ) -> EngineResult<CatTownId> {
+        let total: f32 = kinds.iter().map(|k| k.1).sum();
+        if kinds
+            .iter()
+            .any(|k| k.0 .0 as usize >= self.kinds.len() || !(k.1.is_finite() && k.1 >= 0.0))
+            || total <= 0.0
+        {
+            return Err(EngineError::InvalidValue(format!(
+                "a town's cat kinds must exist and have shares of 0 or more, one above 0: {kinds:?}"
+            )));
         }
         if !(home.centre.is_finite() && home.radius.is_finite() && home.radius > 1.0) {
             return Err(EngineError::InvalidValue(
                 "a cat home needs a finite centre and a radius over 1 m".into(),
             ));
         }
-        let crowd = self.crowd(world, ki)?;
         let mut rng = (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let k = &self.kinds[ki];
         let mut cats = Vec::new();
+        if let Some(s) = home
+            .spots
+            .iter()
+            .find(|s| !(s.at.is_finite() && s.liking.is_finite() && s.liking >= 0.0))
+        {
+            return Err(EngineError::InvalidValue(format!(
+                "a cat spot needs a finite place and a liking of 0 or more, got {s:?}"
+            )));
+        }
+        let mut on_spot: Vec<usize> = Vec::new();
         for _ in 0..count {
-            let p = (0..40)
-                .map(|_| {
-                    let a = unit(&mut rng) * std::f32::consts::TAU;
-                    let d = home.radius * 0.8 * unit(&mut rng).sqrt();
-                    home.centre + Vec2::new(a.sin(), a.cos()) * d
-                })
-                .find(|p| free(p.x, p.y))
-                .ok_or_else(|| {
-                    EngineError::InvalidValue(
-                        "no free ground for a cat near the home's centre".into(),
-                    )
-                })?;
-            let at = Vec3::new(p.x, ground(p.x, p.y), p.y);
+            // Cats keep to the houses: about two in five start up on a spot
+            // they like, the others on the ground close to one. A home
+            // without spots has them round its middle.
+            let spot = liked_spot(&home.spots, &on_spot, &mut rng);
+            let perch = spot.filter(|_| unit(&mut rng) < START_PERCHED);
+            let (at, perched) = if let Some(i) = perch {
+                on_spot.push(i);
+                (home.spots[i].at, Some(i))
+            } else {
+                let p = (0..60)
+                    .map(|_| {
+                        let a = unit(&mut rng) * std::f32::consts::TAU;
+                        let v = Vec2::new(a.sin(), a.cos());
+                        match spot {
+                            Some(i) => {
+                                let s = home.spots[i].at;
+                                Vec2::new(s.x, s.z) + v * range((1.0, 5.0), &mut rng)
+                            }
+                            None => home.centre + v * home.radius * 0.45 * unit(&mut rng).sqrt(),
+                        }
+                    })
+                    .find(|p| p.distance(home.centre) <= home.radius && free(p.x, p.y))
+                    .ok_or_else(|| {
+                        EngineError::InvalidValue(
+                            "no free ground for a cat near the home's spots or centre".into(),
+                        )
+                    })?;
+                (Vec3::new(p.x, ground(p.x, p.y), p.y), None)
+            };
+            // One kind of cat needs no draw: the same seed, the same cats.
+            let mut r = if kinds.len() > 1 {
+                unit(&mut rng) * total
+            } else {
+                0.0
+            };
+            let mut ki = kinds[kinds.len() - 1].0 .0 as usize;
+            for (kind, share) in kinds {
+                if r < *share {
+                    ki = kind.0 as usize;
+                    break;
+                }
+                r -= share;
+            }
+            let crowd = self.crowd(world, ki)?;
+            let k = &self.kinds[ki];
             let scale = range(k.cat.scale, &mut rng);
-            let yaw = unit(&mut rng) * 360.0;
+            let any = unit(&mut rng) * 360.0;
+            let yaw = perched.and_then(|i| home.spots[i].yaw).unwrap_or(any);
             let agent = world.add_crowd_agent(crowd, place(at, yaw, scale))?;
             let mut c = Puss {
+                kind: ki,
                 agent,
                 at,
                 yaw,
                 scale,
                 friendly: unit(&mut rng) < k.cat.friendly,
-                perched: None,
+                perched,
                 queue: VecDeque::new(),
                 now: None,
                 t: 0.0,
@@ -538,16 +624,18 @@ impl Cats {
                 greet_wait: range((5.0, 30.0), &mut rng),
                 pose: None,
             };
-            // Start in the middle of something, not all at once.
+            // Start in the middle of something, not all at once. A cat up
+            // on a spot is settled there; on a narrow one it can only sit.
             let r = unit(&mut rng);
-            let held = if r < 0.25 {
-                SLEEP
-            } else if r < 0.5 {
-                SIT
-            } else if r < 0.65 {
-                LOAF
-            } else {
-                IDLE
+            let held = match perched {
+                Some(i) if home.spots[i].narrow => SIT,
+                Some(_) if r < 0.3 => SLEEP,
+                Some(_) if r < 0.7 => SIT,
+                Some(_) => LOAF,
+                None if r < 0.2 => SLEEP,
+                None if r < 0.45 => SIT,
+                None if r < 0.6 => LOAF,
+                None => IDLE,
             };
             c.queue
                 .push_back(Step::new(held, range((3.0, 25.0), &mut rng)));
@@ -567,12 +655,7 @@ impl Cats {
             }
             cats.push(c);
         }
-        let town = Town {
-            kind: ki,
-            home,
-            cats,
-            rng,
-        };
+        let town = Town { home, cats, rng };
         if let Some(i) = self.towns.iter().position(|t| t.is_none()) {
             self.towns[i] = Some(town);
             return Ok(CatTownId(i as u32));
@@ -586,8 +669,8 @@ impl Cats {
         let Some(t) = self.towns.get_mut(id.0 as usize).and_then(|t| t.take()) else {
             return false;
         };
-        if let Some(c) = self.kinds[t.kind].crowd {
-            for p in &t.cats {
+        for p in &t.cats {
+            if let Some(c) = self.kinds[p.kind].crowd {
                 world.remove_crowd_agent(c, p.agent);
             }
         }
@@ -600,6 +683,7 @@ impl Cats {
             t.iter().flat_map(move |t| {
                 t.cats.iter().enumerate().map(move |(n, c)| CatView {
                     town: CatTownId(i as u32),
+                    kind: CatKind(c.kind as u32),
                     index: n,
                     at: c.at,
                     yaw: c.yaw,
@@ -625,10 +709,10 @@ impl Cats {
         }
         let dt = dt.min(0.25);
         for town in self.towns.iter_mut().flatten() {
-            let k = &self.kinds[town.kind];
-            let crowd = k.crowd.expect("a town's cat kind has a crowd");
             for i in 0..town.cats.len() {
                 let mut c = town.cats[i].clone();
+                let k = &self.kinds[c.kind];
+                let crowd = k.crowd.expect("a cat's kind has a crowd");
                 react(town, &mut c, k, scene, dt);
                 advance(town, &mut c, scene, dt);
                 if c.now.is_none() {
@@ -994,6 +1078,59 @@ fn flee(town: &mut Town, c: &mut Puss, k: &Kind, from: Vec2, scene: &CatScene) {
     }
 }
 
+/// The share of a town's cats that start up on a spot (where it has spots).
+const START_PERCHED: f32 = 0.4;
+/// A wandering cat further than this from every spot turns back to the nearest.
+const STRAY_M: f32 = 10.0;
+
+/// A spot drawn by how much cats like it, leaving out `taken` ones; None
+/// where no spot is left or none is liked.
+fn liked_spot(spots: &[CatSpot], taken: &[usize], rng: &mut u64) -> Option<usize> {
+    let w = |i: usize| {
+        if taken.contains(&i) {
+            0.0
+        } else {
+            spots[i].liking
+        }
+    };
+    let total: f32 = (0..spots.len()).map(w).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut r = unit(rng) * total;
+    let mut last = None;
+    for i in 0..spots.len() {
+        let wi = w(i);
+        if wi <= 0.0 {
+            continue;
+        }
+        last = Some(i);
+        if r < wi {
+            return last;
+        }
+        r -= wi;
+    }
+    last
+}
+
+/// Where a cat at `here` has strayed too far and should turn back to: the
+/// nearest spot once all are over [`STRAY_M`] away, or the home's centre
+/// (a home without spots) from half its radius out.
+fn way_back(home: &CatHome, here: Vec2) -> Option<Vec2> {
+    let near = home
+        .spots
+        .iter()
+        .map(|s| Vec2::new(s.at.x, s.at.z))
+        .min_by(|a, b| {
+            a.distance_squared(here)
+                .total_cmp(&b.distance_squared(here))
+        });
+    match near {
+        Some(p) => (p.distance(here) > STRAY_M).then(|| p - here),
+        None => (here.distance(home.centre) > home.radius * 0.5).then(|| home.centre - here),
+    }
+}
+
 /// A free spot within `dist` (preferring `dir`), not taken by another cat
 /// and not near `avoid`: its index and the ground point a cat jumps from.
 fn best_spot(
@@ -1022,6 +1159,7 @@ fn best_spot(
             continue;
         }
         let score = dir.map_or(0.0, |v| (top - here).normalize_or_zero().dot(v) * 4.0) - d * 0.2
+            + s.liking * 1.5
             + unit(&mut town.rng);
         if best.is_none_or(|b| score > b.0) {
             best = Some((score, i, foot));
@@ -1070,7 +1208,7 @@ fn plan(town: &mut Town, c: &mut Puss, k: &Kind, scene: &CatScene) {
         // Up on a spot: settle there a while, then hop down.
         let spot = town.home.spots[on];
         if r < 0.55 {
-            match pick(3, rng) {
+            match if spot.narrow { 0 } else { pick(3, rng) } {
                 0 => {
                     c.queue.push_back(Step::new(SIT_DOWN, s[SIT_DOWN]));
                     c.queue.push_back(Step::new(SIT, range((8.0, 25.0), rng)));
@@ -1147,8 +1285,7 @@ fn plan(town: &mut Town, c: &mut Puss, k: &Kind, scene: &CatScene) {
     }
     match what {
         "wander" => {
-            let home = town.home.centre;
-            let back = (here.distance(home) > town.home.radius * 0.7).then(|| home - here);
+            let back = way_back(&town.home, here);
             if let Some(to) = free_point(town, here, (2.0, 9.0), back, scene.free) {
                 let rng = &mut town.rng;
                 let (clip, mps) = if unit(rng) < 0.15 {
@@ -1265,6 +1402,7 @@ fn wrap360(a: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3Swizzles;
 
     fn model() -> Arc<AnimatedModel> {
         let path = concat!(
@@ -1313,6 +1451,112 @@ mod tests {
             *n = if i % 3 == 1 { "walk" } else { "idle" }.into();
         }
         c
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn cats_start_among_the_spots_some_up_on_them() {
+        let mut world = World::new();
+        let mut cats = Cats::new();
+        let kind = cats
+            .add_kind(Cat::new("tabby", model()).clips(clips()))
+            .unwrap();
+        let ground = |_x: f32, _z: f32| 0.0;
+        let free = |_x: f32, _z: f32| true;
+        // The houses (lids, a bench, posts) stand in one corner of a wide home.
+        let lids = [Vec3::new(20.0, 0.9, 20.0), Vec3::new(24.0, 0.45, 18.0)];
+        let mut spots: Vec<CatSpot> = lids.iter().map(|&p| CatSpot::new(p)).collect();
+        for i in 0..20 {
+            let post = Vec3::new(16.0 + i as f32, 1.05, 26.0);
+            spots.push(CatSpot::new(post).liked(0.2).narrow());
+        }
+        let (mut up, mut on_lid, mut all) = (0, 0, 0);
+        for seed in 0..40 {
+            let home = CatHome::new(Vec2::ZERO, 60.0).spots(spots.clone());
+            let town = cats
+                .add_town(&mut world, kind, home, 4, seed, &ground, &free)
+                .unwrap();
+            let scene = CatScene {
+                ground: &ground,
+                free: &free,
+                people: &[],
+                daylight: 1.0,
+            };
+            cats.tick(&mut world, 0.0, &scene).unwrap();
+            let mut taken = Vec::new();
+            for c in cats.cats() {
+                all += 1;
+                let near = spots
+                    .iter()
+                    .map(|s| s.at.xz().distance(c.at.xz()))
+                    .fold(f32::MAX, f32::min);
+                assert!(near <= 5.01, "a cat starts {near} m from every spot");
+                if let Some(i) = c.perched {
+                    up += 1;
+                    on_lid += usize::from(i < lids.len());
+                    assert_eq!(c.at, spots[i].at);
+                    assert!(!taken.contains(&i), "two cats start on one spot");
+                    taken.push(i);
+                    let settled = matches!(c.activity, CatActivity::Sitting)
+                        || !spots[i].narrow && c.activity != CatActivity::Standing;
+                    assert!(settled, "a cat on spot {i} starts {:?}", c.activity);
+                }
+            }
+            assert!(cats.remove_town(&mut world, town));
+        }
+        assert!(
+            up * 4 > all && up * 2 < all,
+            "{up} of {all} cats start up on a spot"
+        );
+        // Two lids against twenty posts of a fifth the liking: about a third.
+        assert!(
+            on_lid * 5 > up,
+            "{on_lid} of {up} perched cats chose a lid over a post"
+        );
+        // A cat that strayed turns back to the nearest spot, one near it does not.
+        let home = CatHome::new(Vec2::ZERO, 60.0).spots(spots.clone());
+        let back = way_back(&home, Vec2::new(20.0, 0.0)).unwrap();
+        assert!(back.normalize().dot(Vec2::Y) > 0.9, "{back}");
+        assert!(way_back(&home, Vec2::new(22.0, 14.0)).is_none());
+        // Without spots the middle of the home is the anchor.
+        let bare = CatHome::new(Vec2::ZERO, 60.0);
+        assert!(way_back(&bare, Vec2::new(10.0, 0.0)).is_none());
+        assert!(way_back(&bare, Vec2::new(40.0, 0.0)).unwrap().x < 0.0);
+        assert!(add_bad_spot(&mut cats, &mut world, kind).is_err());
+        // A town of two kinds (coats) has both, on the same spots.
+        let ginger = cats
+            .add_kind(Cat::new("ginger", model()).clips(clips()))
+            .unwrap();
+        let home = CatHome::new(Vec2::ZERO, 60.0).spots(spots.clone());
+        let mix = [(kind, 1.0), (ginger, 1.0)];
+        let town = cats
+            .add_town_of(&mut world, &mix, home.clone(), 16, 5, &ground, &free)
+            .unwrap();
+        let gingers = cats.cats().filter(|c| c.kind == ginger).count();
+        assert!((3..=13).contains(&gingers), "{gingers} of 16 are ginger");
+        let mut on: Vec<usize> = cats.cats().filter_map(|c| c.perched).collect();
+        let n = on.len();
+        on.sort_unstable();
+        on.dedup();
+        assert_eq!(on.len(), n, "cats of two kinds start on one spot");
+        assert!(cats.remove_town(&mut world, town));
+        assert_eq!(cats.cats().count(), 0);
+        for bad in [
+            &[][..],
+            &[(kind, 0.0)],
+            &[(kind, -1.0)],
+            &[(CatKind(9), 1.0)],
+        ] {
+            assert!(cats
+                .add_town_of(&mut world, bad, home.clone(), 2, 1, &ground, &free)
+                .is_err());
+        }
+    }
+
+    fn add_bad_spot(cats: &mut Cats, world: &mut World, kind: CatKind) -> EngineResult<CatTownId> {
+        let home = CatHome::new(Vec2::ZERO, 20.0)
+            .spots(vec![CatSpot::new(Vec3::new(0.0, 1.0, 2.0)).liked(-1.0)]);
+        cats.add_town(world, kind, home, 1, 1, &|_, _| 0.0, &|_, _| true)
     }
 
     #[test]

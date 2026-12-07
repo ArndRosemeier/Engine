@@ -14,9 +14,15 @@ const BARREL_TOP: f64 = 0.92;
 /// A well's rim, and how far from the middle a cat sits on it.
 const WELL_RIM: (f64, f64) = (0.76, 0.69);
 
+/// How much a cat likes a fence post against a barrel lid or a bench: a
+/// town has hundreds of posts and a dozen barrels, and a post only has room
+/// to sit.
+const POST_LIKING: f32 = 0.05;
+
 /// The raised places a cat can jump onto in a planned town, in plan
 /// coordinates (the same as the town's), on the ground `height` gives.
-/// Every second yard-fence post (none where the culture plants hedges).
+/// Every second yard-fence post (none where the culture plants hedges);
+/// posts are liked less than lids, rims and benches, and only sat on.
 pub fn cat_spots(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Vec<CatSpot> {
     let at = |x: f64, z: f64, up: f64| Vec3::new(x as f32, (height(x, z) + up) as f32, z as f32);
     let mut out = Vec::new();
@@ -28,7 +34,7 @@ pub fn cat_spots(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Vec<CatSp
                 // On the rim, the two sides across the winding frame.
                 for s in [-1.0, 1.0] {
                     let (x, z) = (f.x + c * WELL_RIM.1 * s, f.z + n * WELL_RIM.1 * s);
-                    out.push(CatSpot::new(at(x, z, WELL_RIM.0)));
+                    out.push(CatSpot::new(at(x, z, WELL_RIM.0)).liked(0.7));
                 }
             }
             FixtureKind::Bench => {
@@ -42,7 +48,11 @@ pub fn cat_spots(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Vec<CatSp
     if !plan.culture.hedges {
         for (i, [x0, z0, ..]) in yard_fence_spans(plan, &|_, _| true).into_iter().enumerate() {
             if i % 2 == 0 {
-                out.push(CatSpot::new(at(x0, z0, FENCE_POST_TOP + 0.02)));
+                out.push(
+                    CatSpot::new(at(x0, z0, FENCE_POST_TOP + 0.02))
+                        .liked(POST_LIKING)
+                        .narrow(),
+                );
             }
         }
     }
