@@ -43,6 +43,7 @@ pub struct PropPack {
 impl PropPack {
     /// Read a `.fmpk` file. The path is used as given (no sandbox root).
     pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
+        let _watch = crate::cpu_trace::load_watch("prop pack", path.as_ref());
         let bytes = std::fs::read(path)?;
         Self::decode_with(&bytes, &EngineLimits::default())
     }

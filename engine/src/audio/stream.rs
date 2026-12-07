@@ -84,6 +84,7 @@ impl SoundStream {
     pub fn open_at(path: impl AsRef<Path>, seconds: f32) -> EngineResult<Self> {
         use rodio::Source;
         let path = path.as_ref();
+        let _watch = crate::cpu_trace::load_watch("sound stream", path);
         if !seconds.is_finite() || seconds < 0.0 {
             return Err(EngineError::InvalidValue(format!(
                 "a stream starts at 0 seconds or later, got {seconds}"
