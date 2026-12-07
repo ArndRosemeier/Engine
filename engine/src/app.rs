@@ -48,6 +48,9 @@ struct App {
     /// Time spent resizing the swapchain since the last frame (ms).
     resize_ms: f32,
     frame_index: u32,
+    /// Frames the main thread showed (not under a loading screen): what a
+    /// verify run or a screenshot run counts.
+    shown_frames: u32,
     first_update_done: bool,
     screenshot_path: Option<PathBuf>,
     screenshot_frame: u32,
@@ -85,6 +88,11 @@ struct App {
     loading_fade: Option<(crate::loading_screen::LoadingScreen, f32, f32)>,
     /// When the world was last drawn (unseen) under a loading screen.
     loading_drawn_at: Option<Instant>,
+    /// Since when a loading screen has shown the window (real time).
+    loading_up_since: Option<Instant>,
+    /// How long a verify run waits for a loading screen to go away, in
+    /// real seconds (`ENGINE_VERIFY_LOADING_S`, default 600).
+    verify_loading_s: f32,
     /// The sound device; `None` when there is none (the game runs silent).
     _audio_out: Option<crate::audio::scene::AudioOutput>,
 }
@@ -135,6 +143,7 @@ impl App {
             frame_done_at: None,
             resize_ms: 0.0,
             frame_index: 0,
+            shown_frames: 0,
             first_update_done: false,
             screenshot_path,
             screenshot_frame,
@@ -164,6 +173,16 @@ impl App {
             loading: None,
             loading_fade: None,
             loading_drawn_at: None,
+            loading_up_since: None,
+            verify_loading_s: {
+                let s: f32 = optional_parsed_env("ENGINE_VERIFY_LOADING_S")?.unwrap_or(600.0);
+                if !(s.is_finite() && s > 0.0) {
+                    return Err(EngineError::InvalidValue(format!(
+                        "ENGINE_VERIFY_LOADING_S={s}: give seconds above 0"
+                    )));
+                }
+                s
+            },
             _audio_out: None,
         })
     }
@@ -375,11 +394,11 @@ impl App {
         // main thread shows that frame itself, the screen painted on it.
         let shot_due = (!self.screenshot_wait
             && self.screenshot_path.is_some()
-            && self.frame_index + 1 >= self.screenshot_frame)
+            && self.shown_frames + 1 >= self.screenshot_frame)
             || self
                 .verify
                 .as_ref()
-                .is_some_and(|v| v.shots.contains(&(self.frame_index + 1)));
+                .is_some_and(|v| v.shots.contains(&(self.shown_frames + 1)));
         let mut loading_shot = false;
         let update_t = Instant::now();
         let (modal_was_open, full_output) = {
@@ -543,13 +562,18 @@ impl App {
             renderer.sync_world(&mut self.world);
             let sync_ms = elapsed_ms(sync_t);
             let ui_backend = self.ui_backend.as_mut().expect("ui backend");
-            let fixed_shot_due = !self.screenshot_wait
+            // Frames under a loading screen don't count (verify runs,
+            // screenshot runs): a run is so many frames of the game itself,
+            // however long it took to load.
+            let shown = self.loading.is_none() || loading_shot;
+            let fixed_shot_due = shown
+                && !self.screenshot_wait
                 && self.screenshot_path.is_some()
-                && self.frame_index + 1 >= self.screenshot_frame;
+                && self.shown_frames + 1 >= self.screenshot_frame;
             if let Some(v) = self.verify.as_ref() {
-                if v.shots.contains(&(self.frame_index + 1)) {
+                if shown && v.shots.contains(&(self.shown_frames + 1)) {
                     self.world
-                        .queue_screenshot(v.shot_path(self.frame_index + 1));
+                        .queue_screenshot(v.shot_path(self.shown_frames + 1));
                 }
             }
             if fixed_shot_due || self.world.has_screenshot_queued() {
@@ -686,12 +710,45 @@ impl App {
                 }
             }
             self.frame_index += 1;
+            if shown {
+                self.shown_frames += 1;
+            }
             // Nothing waits for the display while a loading screen shows
-            // the window: a frame with little to load must not spin.
-            if self.loading.is_some() && !self.no_pacing {
-                let spent = now.elapsed();
-                if let Some(rest) = LOADING_MIN_FRAME.checked_sub(spent) {
+            // the window: a frame with little to load must not spin. On a
+            // fixed step (verify runs) each frame takes its step in real
+            // time too, so the game's clock keeps pace with work that other
+            // threads do (loading) and its timeouts mean what they say.
+            if self.loading.is_some() {
+                let least = match self.clock.fixed {
+                    Some(step) => Some(std::time::Duration::from_secs_f32(step)),
+                    None if !self.no_pacing => Some(LOADING_MIN_FRAME),
+                    None => None,
+                };
+                if let Some(rest) = least.and_then(|l| l.checked_sub(now.elapsed())) {
                     std::thread::sleep(rest);
+                }
+            }
+            // A verify run whose loading screen never goes away fails,
+            // instead of waiting for ever (or passing on an empty world).
+            let up_since = match self.loading.is_some() {
+                true => *self.loading_up_since.get_or_insert_with(Instant::now),
+                false => {
+                    self.loading_up_since = None;
+                    Instant::now()
+                }
+            };
+            if let Some(v) = self.verify.as_ref() {
+                let limit = self.verify_loading_s;
+                if up_since.elapsed().as_secs_f32() > limit {
+                    let error = format!(
+                        "the loading screen was still up after {limit:.0} s \
+                         (ENGINE_VERIFY_LOADING_S): the game never finished loading"
+                    );
+                    eprintln!("verify: {error}");
+                    self.verify_result =
+                        Some(v.finish(&self.world, self.shown_frames, Some(&error), None));
+                    event_loop.exit();
+                    return;
                 }
             }
             self.frame_done_at = Some(Instant::now());
@@ -717,20 +774,20 @@ impl App {
             if let (Some(v), Some(error)) = (self.verify.as_ref(), self.fatal_error.as_deref()) {
                 // The game failed: no need to run the remaining frames.
                 self.verify_result =
-                    Some(v.finish(&self.world, self.frame_index, Some(error), None));
+                    Some(v.finish(&self.world, self.shown_frames, Some(error), None));
                 event_loop.exit();
                 return;
             }
             if self.world.take_exit_requested() {
                 if let Some(v) = self.verify.as_ref() {
-                    self.verify_result = Some(v.finish(&self.world, self.frame_index, None, None));
+                    self.verify_result = Some(v.finish(&self.world, self.shown_frames, None, None));
                 }
                 event_loop.exit();
                 return;
             }
             if !self.screenshot_wait {
                 if let Some(path) = self.screenshot_path.clone() {
-                    if self.frame_index >= self.screenshot_frame {
+                    if shown && self.shown_frames >= self.screenshot_frame {
                         if let Err(error) = renderer.capture_png(&self.world, &path) {
                             self.exit_error = Some(error);
                             event_loop.exit();
@@ -739,7 +796,7 @@ impl App {
                         eprintln!("wrote screenshot {}", path.display());
                         if let Some(v) = self.verify.as_ref() {
                             self.verify_result =
-                                Some(v.finish(&self.world, self.frame_index, None, Some(&path)));
+                                Some(v.finish(&self.world, self.shown_frames, None, Some(&path)));
                         }
                         event_loop.exit();
                     }

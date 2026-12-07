@@ -41,6 +41,40 @@ pub struct SkinUi<'a> {
     pub(crate) fonts_ok: bool,
 }
 
+impl UiSkin {
+    /// Gives `ctx` the skin's fonts (from its next frame on).
+    pub(crate) fn set_fonts_on(&self, ctx: &Context) {
+        let mut defs = egui::FontDefinitions::default();
+        let fallback = defs
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        for (family, bytes) in &self.fonts {
+            let key = format!("skin:{}:{family}", self.name);
+            defs.font_data.insert(
+                key.clone(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes.as_ref().clone())),
+            );
+            let mut list = vec![key];
+            list.extend(fallback.iter().cloned());
+            defs.families
+                .insert(FontFamily::Name(family.as_str().into()), list);
+        }
+        ctx.set_fonts(defs);
+    }
+
+    /// Sets the skin's fonts on `ctx` now, before its first frame (a
+    /// context of its own, such as a loading screen's).
+    pub(crate) fn install_fonts(&self, ctx: &Context) {
+        let mut st = self.state();
+        if !st.fonts_set && !self.fonts.is_empty() {
+            self.set_fonts_on(ctx);
+            st.fonts_set = true;
+        }
+    }
+}
+
 impl crate::ui::UiFrame {
     /// Draw with a skin this frame. `time` is the game clock in seconds
     /// (`frame.time`): idle loops and event animations run on it, so a
@@ -56,24 +90,7 @@ impl crate::ui::UiFrame {
                 st.drop_done = false;
             }
             if !st.fonts_set && !skin.fonts.is_empty() {
-                let mut defs = egui::FontDefinitions::default();
-                let fallback = defs
-                    .families
-                    .get(&FontFamily::Proportional)
-                    .cloned()
-                    .unwrap_or_default();
-                for (family, bytes) in &skin.fonts {
-                    let key = format!("skin:{}:{family}", skin.name);
-                    defs.font_data.insert(
-                        key.clone(),
-                        std::sync::Arc::new(egui::FontData::from_owned(bytes.as_ref().clone())),
-                    );
-                    let mut list = vec![key];
-                    list.extend(fallback.iter().cloned());
-                    defs.families
-                        .insert(FontFamily::Name(family.as_str().into()), list);
-                }
-                ctx.set_fonts(defs);
+                skin.set_fonts_on(&ctx);
                 st.fonts_set = true;
             }
         }
