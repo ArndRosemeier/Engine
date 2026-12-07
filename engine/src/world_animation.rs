@@ -171,12 +171,14 @@ impl World {
     /// Advance all skinned clip clocks (call once per frame before render sync).
     pub fn tick_animations(&mut self, dt: f32) {
         use rayon::prelude::*;
+        let mut t = std::time::Instant::now();
         // State machines pick this frame's clip and speed first.
         for e in self.animated.values_mut() {
             if let Some(g) = e.graph.as_mut() {
                 g.step(&mut e.animator);
             }
         }
+        self.step_spans.mark("anim.graphs", &mut t);
         // Each clock is its own: on the frame's threads when there are many.
         let mut all: Vec<&mut AnimatedEntity> = self.animated.values_mut().collect();
         if all.len() >= ANIM_PARALLEL_CLOCKS {
@@ -187,6 +189,7 @@ impl World {
                 e.animator.tick(dt);
             }
         }
+        self.step_spans.mark("anim.clocks", &mut t);
         // Clip events, in spawn order so runs repeat exactly.
         const MAX_PENDING_EVENTS: usize = 4096;
         for id in &self.animated_order {
@@ -200,7 +203,9 @@ impl World {
             let extra = self.anim_events.len() - MAX_PENDING_EVENTS;
             self.anim_events.drain(..extra);
         }
+        self.step_spans.mark("anim.events", &mut t);
         self.tick_foot_ik(dt);
+        t = std::time::Instant::now();
         for e in self.animated.values_mut() {
             if let Some(upper) = e.animator.upper.as_mut() {
                 upper.tick(dt, e.transform.inverse());
@@ -218,6 +223,7 @@ impl World {
                 eyes.tick(dt, e.transform.inverse(), look);
             }
         }
+        self.step_spans.mark("anim.upper_eyes", &mut t);
     }
 
     /// Give `id`'s eyes life (see [`Eyes`]): blinks, small darts, a gaze
@@ -516,6 +522,7 @@ impl World {
         // Below this lift a foot counts as planted, and is eased onto the
         // ground (a clip's sole a centimetre into its floor stands on it).
         const PLANT: f32 = 0.03;
+        let mut t = std::time::Instant::now();
         // Sampling the clips is the slow part: every character at once on
         // the frame's threads (each reads only its own animator).
         let with_ik: Vec<(EntityId, &AnimatedEntity)> = self
@@ -546,11 +553,13 @@ impl World {
         } else {
             with_ik.iter().map(leg_of).collect()
         };
+        self.step_spans.mark("anim.feet_soles", &mut t);
         if legs.is_empty() {
             return;
         }
         let discs: Vec<(Vec3, f32)> = legs.iter().map(|l| (l.1, 1.5)).collect();
         let patches = self.ground_patches(&discs);
+        t = std::time::Instant::now();
         // Probing the ground under every foot reads the world only: on the
         // frame's threads, results in the characters' order.
         let probe = |((id, root, soles, settings, to_model), patch): (
@@ -583,6 +592,7 @@ impl World {
         } else {
             legs.into_iter().zip(patches).map(probe).collect()
         };
+        self.step_spans.mark("anim.feet_probe", &mut t);
         for (id, parts, settings, to_model) in updates {
             let Some(ik) = self
                 .animated
