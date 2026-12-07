@@ -390,6 +390,37 @@ pub struct TownSite<'a> {
     /// A town by the sea: the shore near it. It gets a quay, piers and the
     /// harbour's trades (tavern, harbour master, warehouses, fisherfolk).
     pub harbour: Option<HarbourSite>,
+    /// Quarters of other peoples (see [`District`]); the rest of the town
+    /// is `culture`'s.
+    pub districts: Vec<District>,
+}
+
+/// A quarter where another people lives, inside a town: the buildings in
+/// a wedge round the market, from `from` times the town's radius outward,
+/// build in `culture`'s way.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct District {
+    /// How its people build.
+    pub culture: Culture,
+    /// The wedge's middle (radians, atan2(z, x), from the market).
+    pub dir: f64,
+    /// Half its angle (radians).
+    pub spread: f64,
+    /// Where it starts, as a share of the town's radius.
+    pub from: f64,
+}
+
+impl District {
+    /// Whether (x, z) of a town round (cx, cz) with radius `r` lies in it.
+    pub fn holds(&self, cx: f64, cz: f64, r: f64, x: f64, z: f64) -> bool {
+        let (dx, dz) = (x - cx, z - cz);
+        if dx.hypot(dz) < self.from * r {
+            return false;
+        }
+        let d = dz.atan2(dx) - self.dir;
+        let d = (d + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+        d.abs() <= self.spread
+    }
 }
 
 impl<'a> TownSite<'a> {
@@ -409,6 +440,7 @@ impl<'a> TownSite<'a> {
             grow_height: Vec::new(),
             culture: Culture::human(),
             harbour: None,
+            districts: Vec::new(),
         }
     }
 }
@@ -494,6 +526,8 @@ pub enum RoofCover {
     Slate,
     /// Turf: grass on a bed of earth over boards.
     Turf,
+    /// Copper sheet gone green, with standing seams.
+    Copper,
 }
 
 /// How a building is built.
@@ -553,6 +587,18 @@ pub struct Culture {
     /// and arches, pots of plants at the wall's foot, rain and salt
     /// streaks under the sills.
     pub street_life: bool,
+    /// Its people's building stones to pick from (none: the common ones).
+    pub stones: Vec<Rgb>,
+    /// Stone walls of cut blocks, never rubble.
+    pub ashlar: bool,
+    /// Iron grilles over windows.
+    pub grilles: bool,
+    /// Heavy stone door frames and massive chimneys.
+    pub heavy: bool,
+    /// Pointed hood mouldings over doors and windows.
+    pub pointed: bool,
+    /// How many buildings carry spire finials on their roofs (0..1).
+    pub spires: f64,
 }
 
 /// How one building looks beyond its plan: rolled from its seed by its
@@ -580,6 +626,21 @@ pub struct Style {
     pub street_life: bool,
     /// A warehouse's front: loading doors one over another under a hoist beam.
     pub hoist: bool,
+    /// Its stone.
+    pub stone: Option<Rgb>,
+    /// Stone walls of cut blocks, never rubble.
+    pub ashlar: bool,
+    /// Iron grilles over its windows.
+    pub grilles: bool,
+    /// Heavy stone door frames and a massive chimney.
+    pub heavy: bool,
+    /// Pointed hood mouldings over its doors and windows.
+    pub pointed: bool,
+    /// Spire finials on its roof.
+    pub spires: bool,
+    /// Whose quarter it stands in: 0 the town's own people, `i` the site's
+    /// `districts[i - 1]`.
+    pub people: usize,
 }
 
 impl Default for Culture {
@@ -608,6 +669,63 @@ impl Culture {
             arcades: 0.0,
             balconies: 0.0,
             street_life: false,
+            stones: Vec::new(),
+            ashlar: false,
+            grilles: false,
+            heavy: false,
+            pointed: false,
+            spires: 0.0,
+        }
+    }
+
+    /// Dwarves: low, thick-walled houses of dark basalt under low slate
+    /// roofs, iron grilles on small windows, heavy carved door frames and
+    /// massive chimneys; two storeys at most.
+    pub fn dwarf() -> Self {
+        Culture {
+            name: "dwarf".into(),
+            covers: vec![(RoofCover::Slate, 1.0)],
+            max_floors: 2,
+            walls: vec![(WallKind::Stone, 1.0)],
+            pitch: Some((0.22, 0.32)),
+            paints: vec![[88, 70, 56], [72, 62, 54], [104, 84, 62]],
+            timbers: vec![[92, 74, 58], [80, 66, 54]],
+            shutters: Some(0.0),
+            jetties: false,
+            street_life: true,
+            stones: vec![[96, 96, 100], [88, 90, 96], [108, 104, 102], [82, 84, 88]],
+            grilles: true,
+            heavy: true,
+            ..Culture::human()
+        }
+    }
+
+    /// Elves: slender houses of pale cut limestone under steep green copper
+    /// roofs with spire finials, pointed hoods over doors and windows,
+    /// light balconies; up to three storeys.
+    pub fn elf() -> Self {
+        Culture {
+            name: "elf".into(),
+            covers: vec![(RoofCover::Copper, 1.0)],
+            max_floors: 3,
+            walls: vec![(WallKind::Stone, 1.0)],
+            pitch: Some((0.95, 1.3)),
+            paints: vec![[132, 150, 120], [120, 140, 150], [150, 160, 136]],
+            timbers: vec![[176, 150, 116], [160, 136, 104]],
+            shutters: Some(0.3),
+            jetties: false,
+            balconies: 0.5,
+            street_life: true,
+            stones: vec![
+                [240, 232, 212],
+                [234, 226, 206],
+                [244, 238, 222],
+                [230, 222, 204],
+            ],
+            ashlar: true,
+            pointed: true,
+            spires: 0.8,
+            ..Culture::human()
         }
     }
 
@@ -856,6 +974,8 @@ pub struct TownPlan {
     pub fixtures: Vec<Fixture>,
     /// How its people build (the site's).
     pub culture: Culture,
+    /// Quarters of other peoples (the site's).
+    pub districts: Vec<District>,
     /// Its harbour (a town by the sea): quay, piers and berths.
     pub harbour: Option<HarbourPlan>,
 }
@@ -1983,8 +2103,24 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
 
     // The people's way of building, once every building has its trade:
     // homes in their form, no storey over the most it builds.
-    let culture = &site.culture;
+    // A quarter of another people re-rolls its covers from its own seed.
     for b in &mut buildings {
+        let people = site
+            .districts
+            .iter()
+            .position(|d| d.holds(cx, cz, radius, b.cx, b.cz))
+            .filter(|_| b.kind != BuildingKind::Temple && b.trade != "ruler")
+            .map_or(0, |i| i + 1);
+        let culture = if people == 0 {
+            &site.culture
+        } else {
+            &site.districts[people - 1].culture
+        };
+        if people > 0 && !culture.covers.is_empty() {
+            let mut r = Rng::new(b.seed ^ 0xd157_71c7);
+            let w: Vec<f64> = culture.covers.iter().map(|c| c.1).collect();
+            b.cover = culture.covers[r.weighted_index(&w)].0;
+        }
         b.form = if matches!(b.kind, BuildingKind::House | BuildingKind::Cottage) {
             culture.homes
         } else {
@@ -1997,6 +2133,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             b.floors = b.floors.min(culture.max_floors);
         }
         b.style = style_of(b, culture);
+        b.style.people = people;
     }
 
     TownPlan {
@@ -2015,6 +2152,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         buildings,
         fixtures: fx.list,
         culture: site.culture.clone(),
+        districts: site.districts.clone(),
         harbour,
     }
 }
@@ -2638,6 +2776,19 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
         ) && r.chance(culture.arcades);
     st.balcony = tall && r.chance(culture.balconies);
     st.street_life = culture.street_life;
+    st.stone = if culture.stones.is_empty() {
+        None
+    } else {
+        Some(
+            culture.stones
+                [(r.float() * culture.stones.len() as f64) as usize % culture.stones.len()],
+        )
+    };
+    st.ashlar = culture.ashlar;
+    st.grilles = culture.grilles;
+    st.heavy = culture.heavy;
+    st.pointed = culture.pointed;
+    st.spires = r.chance(culture.spires);
     // A warehouse hauls its goods up its front, whoever built it.
     if b.trade == "warehouse" {
         // Its gable to the quay, steep enough for the hoist beam under its peak.

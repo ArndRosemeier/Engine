@@ -286,6 +286,7 @@ fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
     let timber = pick(r, &TIMBERS);
     let paint = pick(r, &PAINTS);
     let stone = pick(r, &STONES);
+    let stone = b.style.stone.unwrap_or(stone);
     let shutters = r.range(0.2, 0.8);
     let jetty = if b.kind != BuildingKind::Temple
         && b.floors > 1
@@ -390,7 +391,8 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
         };
     }
     let wall_mat = if b.wall == WallKind::Stone {
-        if r.chance(0.6) {
+        // (Rolled even for cut stone, so the rest of the shape rolls as before.)
+        if r.chance(0.6) && !b.style.ashlar {
             BuildingMat::Rubble
         } else {
             BuildingMat::Ashlar
@@ -828,7 +830,7 @@ pub fn chimney_stack(b: &TownBuilding, s: &HouseShape) -> Option<ChimneyStack> {
     }
     let c = s.chimney?;
     let mut r = Rng::new(b.seed ^ 0xc41e);
-    let half = 0.32;
+    let half = if b.style.heavy { 0.55 } else { 0.32 };
     let y1 = s.top + roof_rise(b, s.front, s.back) + r.range(0.7, 1.2);
     let mut y0 = f64::INFINITY;
     for da in [-half, half] {
@@ -1384,6 +1386,8 @@ pub(crate) const BLOOMS: [Rgb; 5] = [
     [240, 196, 60],
     [176, 70, 150],
 ];
+/// Copper roofs gone green.
+pub(crate) const COPPER_GREEN: Rgb = [124, 174, 154];
 /// Leaves of window boxes and climbing roses.
 pub(crate) const FOLIAGE: Rgb = [70, 108, 52];
 
@@ -2008,6 +2012,8 @@ fn cover_mat(c: RoofCover) -> BuildingMat {
         RoofCover::Slate => BuildingMat::Slate,
         RoofCover::Shingle => BuildingMat::Shingle,
         RoofCover::Turf => BuildingMat::Turf,
+        // Smooth sheet: the light layer takes the green.
+        RoofCover::Copper => BuildingMat::Plaster,
     }
 }
 
@@ -2047,6 +2053,7 @@ fn roof(
     let tint: Rgb = match b.cover {
         RoofCover::Thatch => [255, 246, 228],
         RoofCover::Tile => [255, 236, 226],
+        RoofCover::Copper => COPPER_GREEN,
         _ => WHITE,
     };
     let along_u = form.along_u;
@@ -2458,6 +2465,32 @@ fn roof(
                     roll(o, e, 0.09, 0.0, m, tint);
                 }
             }
+            RoofCover::Copper => {
+                // Standing seams down every slope, a rolled ridge.
+                let seam = shade_rgb(COPPER_GREEN, 0.86);
+                for f in &faces {
+                    let lerp = |a: V3, c: V3, t: f64| {
+                        [
+                            a[0] + (c[0] - a[0]) * t,
+                            a[1] + (c[1] - a[1]) * t,
+                            a[2] + (c[2] - a[2]) * t,
+                        ]
+                    };
+                    let along = sub(f[1], f[0]);
+                    let k = (dot(along, along).sqrt() / 0.55).round() as usize;
+                    for i in 1..k {
+                        let t = i as f64 / k as f64;
+                        let (a, bb) = (lerp(f[0], f[1], t), lerp(f[3], f[2], t));
+                        roll(o, (a, bb), 0.028, 0.0, m, seam);
+                    }
+                }
+                for e in ridges
+                    .into_iter()
+                    .chain(if hip { rakes } else { Vec::new() })
+                {
+                    roll(o, e, 0.08, 0.0, m, seam);
+                }
+            }
             RoofCover::Turf => {
                 // Sod laid over boards: the grass hangs over the edges in a
                 // lumpy roll, and a heap of it along the ridge.
@@ -2731,6 +2764,7 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
     if o.dress && detail && b.style.street_life {
         street_life(o, b, s);
     }
+    people_dressing(o, b, s, l, detail);
     let form = RoofForm {
         along_u: b.ridge_along_u,
         hip: b.roof == RoofKind::Hip,
@@ -2956,6 +2990,225 @@ const TERRACOTTA: [Rgb; 3] = [[184, 104, 70], [168, 92, 62], [196, 128, 92]];
 
 /// Lanterns on iron brackets by the front's doors and arches, pots of plants
 /// at its foot, and rain streaks under every plastered sill.
+/// What a people adds to a house: iron grilles over windows and heavy
+/// stone door frames (dwarves), pointed hoods over openings (elves), and
+/// spire finials at the roof's ends (seen from afar too).
+fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, detail: bool) {
+    let st = &b.style;
+    if st.spires {
+        let rise = roof_rise(b, s.front, s.back);
+        let top = s.top + rise + roof_thick(b) * 0.6;
+        let (hu, mid) = (b.hu, (s.front + s.back) / 2.0);
+        let tips: Vec<(f64, f64)> = if b.roof == RoofKind::Gable {
+            if b.ridge_along_u {
+                vec![(-hu, mid), (hu, mid)]
+            } else {
+                vec![(0.0, s.front), (0.0, s.back)]
+            }
+        } else {
+            let (pp, qq) = if b.ridge_along_u {
+                (hu, (s.back - s.front) / 2.0)
+            } else {
+                ((s.back - s.front) / 2.0, hu)
+            };
+            let ridge = (pp - qq).max(0.0);
+            if ridge < 0.3 {
+                vec![(0.0, mid)]
+            } else if b.ridge_along_u {
+                vec![(-ridge, mid), (ridge, mid)]
+            } else {
+                vec![(0.0, mid - ridge), (0.0, mid + ridge)]
+            }
+        };
+        let tall = 1.6 + 1.2 * (wobble(5, b.seed) * 0.5 + 0.5);
+        let sides = if detail { 8 } else { 4 };
+        for (k, (a, bb)) in tips.into_iter().enumerate() {
+            let h = if k == 0 { tall } else { tall * 0.8 };
+            o.tube(
+                [a, top - 0.3, bb],
+                [a, top + 0.25, bb],
+                0.12,
+                sides,
+                0.0,
+                b.seed,
+                BuildingMat::Plaster,
+                COPPER_GREEN,
+            );
+            // A tapering needle in three steps, a knop between each.
+            let mut y = top + 0.25;
+            for (j, r) in [0.08, 0.055, 0.03].into_iter().enumerate() {
+                let y1 = y + h * [0.4, 0.35, 0.25][j];
+                o.tube(
+                    [a, y, bb],
+                    [a, y1, bb],
+                    r,
+                    sides,
+                    0.0,
+                    b.seed,
+                    BuildingMat::Plaster,
+                    COPPER_GREEN,
+                );
+                if detail && j < 2 {
+                    o.ball(
+                        [a, y1, bb],
+                        [r * 1.9, r * 1.4, r * 1.9],
+                        4,
+                        BuildingMat::Plaster,
+                        COPPER_GREEN,
+                    );
+                }
+                y = y1;
+            }
+        }
+    }
+    if !detail || !(st.grilles || st.heavy || st.pointed) {
+        return;
+    }
+    let iron = [52, 50, 50];
+    for (fi, f) in s.storeys.iter().enumerate() {
+        for w in &f.walls {
+            let len = (w.a1 - w.a0).hypot(w.b1 - w.b0);
+            let (da, db) = ((w.a1 - w.a0) / len, (w.b1 - w.b0) / len);
+            let run = Run {
+                a0: w.a0,
+                b0: w.b0,
+                da,
+                db,
+                na: db,
+                nb: -da,
+            };
+            for q in &w.opens {
+                let (t0, t1) = (f.y0 + q.t0, f.y0 + q.t1);
+                let (s0, s1) = (q.s0, q.s1);
+                if st.grilles && !q.door {
+                    // Square iron bars a hand in front of the glass.
+                    let n = (((s1 - s0) / 0.14).round() as usize).max(2);
+                    for i in 1..n {
+                        let sv = s0 + (s1 - s0) * i as f64 / n as f64;
+                        o.tube(
+                            run.p(sv, t0, 0.02),
+                            run.p(sv, t1, 0.02),
+                            0.014,
+                            4,
+                            0.0,
+                            0,
+                            BuildingMat::Iron,
+                            iron,
+                        );
+                    }
+                    for tv in [t0 + (t1 - t0) * 0.33, t0 + (t1 - t0) * 0.66] {
+                        o.tube(
+                            run.p(s0, tv, 0.03),
+                            run.p(s1, tv, 0.03),
+                            0.016,
+                            4,
+                            0.0,
+                            0,
+                            BuildingMat::Iron,
+                            iron,
+                        );
+                    }
+                }
+                if st.heavy {
+                    // A massive lintel block over every opening; a door gets carved posts too.
+                    let k = if q.door { 0.32 } else { 0.2 };
+                    frame_box(
+                        o,
+                        &run,
+                        s0 - k,
+                        s1 + k,
+                        t1 + 0.09,
+                        t1 + 0.09 + k * 1.3,
+                        0.1,
+                        BuildingMat::Ashlar,
+                        shade_rgb(l.stone, 0.9),
+                    );
+                    if q.door && fi == 0 {
+                        for (a0, a1) in [(s0 - k, s0 - 0.09), (s1 + 0.09, s1 + k)] {
+                            frame_box(
+                                o,
+                                &run,
+                                a0,
+                                a1,
+                                t0,
+                                t1 + 0.09,
+                                0.08,
+                                BuildingMat::Ashlar,
+                                shade_rgb(l.stone, 0.9),
+                            );
+                        }
+                        // Iron studs and straps on the door.
+                        for tv in [t0 + 0.4, t0 + (t1 - t0) * 0.5, t1 - 0.35] {
+                            o.tube(
+                                run.p(s0 + 0.06, tv, -0.1),
+                                run.p(s1 - 0.06, tv, -0.1),
+                                0.025,
+                                4,
+                                0.0,
+                                0,
+                                BuildingMat::Iron,
+                                iron,
+                            );
+                        }
+                    }
+                }
+                if st.pointed {
+                    // A hood moulding: two arcs from the jambs meeting in a point above the head.
+                    let (mid, half) = ((s0 + s1) / 2.0, (s1 - s0) / 2.0 + 0.12);
+                    let rise = half * 1.25;
+                    let base = t1 + 0.1;
+                    let pts = |side: f64| -> Vec<V3> {
+                        (0..=6)
+                            .map(|i| {
+                                let t = i as f64 / 6.0;
+                                let th = t * std::f64::consts::FRAC_PI_2;
+                                let sv = mid + side * half * th.cos();
+                                let tv = base + rise * th.sin().powf(0.8);
+                                run.p(sv, tv, 0.05)
+                            })
+                            .collect()
+                    };
+                    for side in [-1.0, 1.0] {
+                        let p = pts(side);
+                        for pair in p.windows(2) {
+                            o.tube(
+                                pair[0],
+                                pair[1],
+                                0.055,
+                                5,
+                                0.0,
+                                0,
+                                BuildingMat::Ashlar,
+                                shade_rgb(l.stone, 0.94),
+                            );
+                        }
+                    }
+                    // The tympanum under it, a shade darker than the wall, and a carved leaf on the point.
+                    let tri_pts = [
+                        run.p(mid - half + 0.06, base, 0.02),
+                        run.p(mid + half - 0.06, base, 0.02),
+                        run.p(mid, base + rise - 0.08, 0.02),
+                    ];
+                    o.tri(
+                        tri_pts,
+                        run.n(),
+                        [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
+                        BuildingMat::Ashlar,
+                        shade_rgb(l.stone, 0.86),
+                    );
+                    o.ball(
+                        run.p(mid, base + rise + 0.06, 0.07),
+                        [0.07, 0.11, 0.05],
+                        3,
+                        BuildingMat::Ashlar,
+                        shade_rgb(l.stone, 0.94),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
     let seed = b.seed ^ 0x57ee;
     // Streaks: a darker wash fading down the wall under each sill.

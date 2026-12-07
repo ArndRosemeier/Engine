@@ -16,7 +16,9 @@
 //! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
 //! into turf mounds, turf and thatch roofs; `coastal` as Valenport does:
 //! lime-washed houses over limestone, low tile roofs, arcades and balconies;
-//! `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
+//! `valenport` is the coastal town with quarters of dwarves (dark basalt,
+//! grilles), elves (pale stone, copper roofs, spires) and halflings (views
+//! `dwarf`, `elf`); `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
@@ -26,7 +28,8 @@ use engine::prelude::*;
 use engine::settlement::camp::{plan_camp, CampSite, CampThing};
 use engine::settlement::harbour::HarbourSite;
 use engine::settlement::town::{
-    plan_town, BuildingKind, Culture, FixtureKind, StreetKind, TownPlan, TownSite,
+    plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind, StreetKind, TownPlan,
+    TownSite,
 };
 use engine::settlement::{
     draw::{chimney_tops, spawn_camp, spawn_town},
@@ -398,7 +401,7 @@ fn main() -> EngineResult<()> {
                 };
                 orc_camp(world, &mut scene, seed, v)?;
             } else {
-                let coast = culture == "coastal";
+                let coast = culture == "coastal" || culture == "valenport";
                 COAST.store(coast, std::sync::atomic::Ordering::Relaxed);
                 let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
                 if coast {
@@ -414,6 +417,31 @@ fn main() -> EngineResult<()> {
                     site.culture = Culture::halfling();
                 } else if culture == "coastal" {
                     site.culture = Culture::coastal();
+                } else if culture == "valenport" {
+                    // The coastal town with quarters of other peoples: dwarves
+                    // east along the shore, elves up the hill inland, halflings west.
+                    use std::f64::consts::{FRAC_PI_2, PI};
+                    site.culture = Culture::coastal();
+                    site.districts = vec![
+                        District {
+                            culture: Culture::dwarf(),
+                            dir: 0.0,
+                            spread: 0.55,
+                            from: 0.3,
+                        },
+                        District {
+                            culture: Culture::elf(),
+                            dir: -FRAC_PI_2,
+                            spread: 0.6,
+                            from: 0.3,
+                        },
+                        District {
+                            culture: Culture::halfling(),
+                            dir: PI,
+                            spread: 0.5,
+                            from: 0.45,
+                        },
+                    ];
                 }
                 let plan = plan_town(&site);
 
@@ -486,7 +514,7 @@ fn main() -> EngineResult<()> {
                 // Trees round the village: oaks, limes and birches in clumps,
                 // off the streets and out of the plots.
                 let trees = trees_round(&plan)?;
-                let kinds = if culture == "coastal" {
+                let kinds = if coast {
                     [
                         (TreeSpecies::Cypress, 0),
                         (TreeSpecies::Plane, 1),
@@ -578,6 +606,21 @@ fn main() -> EngineResult<()> {
                         let y = h.quay_y as f32;
                         scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
                         scene.at = Vec3::new(ax as f32, y + 4.0, az as f32);
+                    }
+                } else if view == "dwarf" || view == "elf" {
+                    // Before a house in that people's quarter of Valenport.
+                    let k = if view == "dwarf" { 1 } else { 2 };
+                    let pick = plan
+                        .buildings
+                        .iter()
+                        .filter(|b| b.style.people == k && b.form == BuildingForm::Framed)
+                        .max_by(|a, b| a.floors.cmp(&b.floors));
+                    if let Some(b) = pick {
+                        let [dx, dz, _] = b.door;
+                        let (ox, oz) = (-b.vx, -b.vz);
+                        let (ex, ez) = (dx + ox * 10.0 + oz * 3.5, dz + oz * 10.0 - ox * 3.5);
+                        scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                        scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 3.0, dz as f32);
                     }
                 } else if view == "warehouse" {
                     // Before a warehouse on the quay: its loading doors and hoist.
