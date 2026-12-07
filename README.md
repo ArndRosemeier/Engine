@@ -726,6 +726,37 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
 
+**Townsfolk (people going about their day):** a planned town's people
+live in its houses and work its trades: `settlement::life::TownLife::new(&plan,
+seed, share)` takes `share` of each household (every workplace keeps its
+worker) and gives each person a job from their building and the town's
+fixtures (the smith at forge, anvil and quench, the baker at the oven,
+crafters at the workbench, merchants at the market stalls, farmers in the
+fields and paddocks, fishers at the nets, a priest at the temple, two guards
+per gate or a few at the market of an open town; the rest keep house:
+garden, washing, wood, the well, the market). `life.day(&resident, day,
+&walk_h)` is their day as stints from midnight: asleep at home, up at dawn,
+work rotating round the workplace's fixtures, a meal at noon, an evening at
+the inn, on a bench or at the well, bed; guards keep the posts round the
+clock in watches with patrols between. Wells, stalls and benches are kept to
+about what they hold. `life.walk(a, b)` walks the streets (round a house to a
+back-yard fixture). Draw them with `Townsfolk`:
+```rust,ignore
+let mut folk = Townsfolk::new(180.0);            // real seconds per clock hour
+let look = folk.add_look(world, PersonLook::new(model, "idle", "walk")
+    .pose("forge", "hammering").pose("sit", "sitting").near(24.0, 6))?;
+let town = folk.add_town(world, TownLife::new(&plan, seed, 0.25), looks)?; // one look per resident
+folk.tick(world, clock_hours, &ground)?;           // every frame
+for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside */ }
+```
+Each look is one crowd (instanced far away, full characters near;
+`folk.stand_in(world, town, i)` gives a near one's entity for a face or a
+name). Where a person is follows from the clock alone, so the town is right
+after a jump in time and the same on every machine with the same clock;
+indoors they leave the crowd until they come out. The pose names are in
+`settlement::life::pose` (a pose a look does not name plays its idle). See
+`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`).
+
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
 ground and what grows where (`CritterGround`: `height` and a `Habitat`:
