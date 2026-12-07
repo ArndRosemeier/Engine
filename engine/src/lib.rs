@@ -98,6 +98,7 @@ pub mod rocks;
 pub mod rooms;
 pub mod scatter;
 pub mod settings;
+pub mod settlement;
 pub mod sim;
 pub mod sky;
 pub mod space;

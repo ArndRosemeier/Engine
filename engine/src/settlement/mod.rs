@@ -1,0 +1,17 @@
+//! Settlements: towns, villages and hamlets planned on the land, and the
+//! buildings, fixtures and props that fill them.
+//!
+//! A port of AssetGenerator's `@futuremagic/settlement` (TypeScript), kept
+//! pure: planning runs without a window, in workers and tests. The same seed
+//! plans the same town every time.
+
+pub mod building;
+pub mod clip;
+pub mod draw;
+pub mod fixtures;
+pub mod geom2;
+pub mod lots;
+pub mod rng;
+pub mod streets;
+pub mod town;
+pub mod wet;

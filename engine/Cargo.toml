@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
+clipper2-rust = { workspace = true }
 egui = { workspace = true }
 egui-wgpu = { workspace = true }
 egui-winit = { workspace = true }
