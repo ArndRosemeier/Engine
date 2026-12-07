@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.130 (2026-12-07)
+
+- Characters look at things, aim and reach: world.set_look_at turns head, neck and a share of the spine toward a point within limits, set_aim turns the chest so a bow or staff points at a target, set_hand_ik puts a hand on a point or on the other hand for a two-handed grip; all ease in and out on top of clips and layers
+
 ## 0.129 (2026-12-07)
 
 - Painted streamed ground blends up to 16 texture sets instead of 8 (room for town ground: cobbles, gravel, trodden earth). A pixel only samples the sets painted there, so the cost stays where it was.
