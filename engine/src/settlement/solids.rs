@@ -20,6 +20,8 @@ pub struct SolidBox {
     pub center: [f64; 3],
     pub half: [f64; 3],
     pub yaw_deg: f64,
+    /// Tilt about its own X axis (degrees; positive lifts its +Z end), for slopes.
+    pub pitch_deg: f64,
 }
 
 /// How high a fixture stands (m), for its box.
@@ -68,6 +70,7 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
             center: [f.x, y + h / 2.0 - 0.25, f.z],
             half: [ha, h / 2.0 + 0.25, hb],
             yaw_deg: (-f.yaw.sin()).atan2(f.yaw.cos()).to_degrees(),
+            pitch_deg: 0.0,
         });
     }
     if let Some(w) = &plan.wall {
@@ -101,6 +104,7 @@ fn closed_box(b: &TownBuilding, out: &mut Vec<SolidBox>) {
         center: [b.cx, (y0 + y1) / 2.0, b.cz],
         half: [b.hu, (y1 - y0) / 2.0, b.hv],
         yaw_deg: yaw_of(b),
+        pitch_deg: 0.0,
     });
 }
 
@@ -127,6 +131,7 @@ fn frame_box(
         ],
         half: [(a1 - a0) / 2.0, (y1 - y0) / 2.0, (b1 - b0) / 2.0],
         yaw_deg: yaw_of(b),
+        pitch_deg: 0.0,
     })
 }
 
@@ -136,6 +141,30 @@ fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     let e = building_entrance(b);
     for f in e.floors.iter().chain(&e.posts) {
         out.extend(frame_box(b, f.u0, f.u1, -down, f.top, f.v0, f.v1));
+    }
+    // The flight as a slab sloping through the steps' noses.
+    if let Some(r) = e.ramp {
+        let (dv, dy) = (r.high[0] - r.low[0], r.high[1] - r.low[1]);
+        let len = dv.hypot(dy);
+        let t = 0.3;
+        // The slab's middle: the slope's middle, half its thickness below.
+        let (nv, ny) = (-dy / len, dv / len);
+        let (mv, my) = (
+            (r.low[0] + r.high[0]) / 2.0 - nv * t / 2.0,
+            (r.low[1] + r.high[1]) / 2.0 - ny * t / 2.0,
+        );
+        let a = (r.u0 + r.u1) / 2.0;
+        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+        out.push(SolidBox {
+            center: [
+                b.cx + ux * a + b.vx * mv,
+                b.floor_y + my,
+                b.cz + uz * a + b.vz * mv,
+            ],
+            half: [(r.u1 - r.u0) / 2.0, t / 2.0, len / 2.0],
+            yaw_deg: yaw_of(b),
+            pitch_deg: dy.atan2(dv).to_degrees(),
+        });
     }
 }
 
@@ -156,6 +185,7 @@ fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
             ],
             half: [(a1 - a0) / 2.0, (y1 - y0) / 2.0, (b1 - b0) / 2.0],
             yaw_deg: yaw,
+            pitch_deg: 0.0,
         });
     };
     // The plinth under the floor, down into the ground (on a slope it stands tall).
@@ -236,6 +266,7 @@ fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
                         center: [x0 + (x1 - x0) * tm, (lo + hi) / 2.0, z0 + (z1 - z0) * tm],
                         half: [w.thick / 2.0, (hi - lo) / 2.0, len * (t1 - t0) / 2.0],
                         yaw_deg: (x1 - x0).atan2(z1 - z0).to_degrees(),
+                        pitch_deg: 0.0,
                     });
                     run = None;
                 }
@@ -250,6 +281,7 @@ fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
             half: [w.tower_half, (h + 0.5) / 2.0, w.tower_half],
             // in_tower measures along (cos angle, sin angle) and across it.
             yaw_deg: (-t.angle.sin()).atan2(t.angle.cos()).to_degrees(),
+            pitch_deg: 0.0,
         });
     }
 }

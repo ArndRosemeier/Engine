@@ -617,8 +617,10 @@ fn main() -> EngineResult<()> {
                 let mut herd_view: Option<(Vec3, Vec3)> = None;
                 // Live hens replace the dressing's when the animals are the real ones.
                 let live_hens = std::env::var("VILLAGE_ANIMALS").is_ok() && site.farmland;
-                let inside_view =
-                    matches!(view.as_str(), "inn" | "kitchen" | "shop" | "temple" | "walkin");
+                let inside_view = matches!(
+                    view.as_str(),
+                    "inn" | "kitchen" | "hearth" | "shop" | "temple" | "walkin"
+                );
                 let interiors =
                     inside_view || std::env::var("VILLAGE_INTERIORS").is_ok_and(|v| v != "0");
                 spawn_town_with(
@@ -693,23 +695,24 @@ fn main() -> EngineResult<()> {
                         }
                     }
                     if inside_view {
-                        let want =
-                            |b: &&&engine::settlement::town::TownBuilding| match view.as_str() {
-                                "inn" | "kitchen" | "walkin" => b.kind == BuildingKind::Inn,
-                                "temple" => b.kind == BuildingKind::Temple,
-                                _ => {
-                                    !b.trade.is_empty()
-                                        && !matches!(
-                                            b.kind,
-                                            BuildingKind::Inn
-                                                | BuildingKind::Temple
-                                                | BuildingKind::Smithy
-                                                | BuildingKind::Bakery
-                                                | BuildingKind::Workshop
-                                                | BuildingKind::Mill
-                                        )
-                                }
-                            };
+                        let want = |b: &&&engine::settlement::town::TownBuilding| match view
+                            .as_str()
+                        {
+                            "inn" | "kitchen" | "hearth" | "walkin" => b.kind == BuildingKind::Inn,
+                            "temple" => b.kind == BuildingKind::Temple,
+                            _ => {
+                                !b.trade.is_empty()
+                                    && !matches!(
+                                        b.kind,
+                                        BuildingKind::Inn
+                                            | BuildingKind::Temple
+                                            | BuildingKind::Smithy
+                                            | BuildingKind::Bakery
+                                            | BuildingKind::Workshop
+                                            | BuildingKind::Mill
+                                    )
+                            }
+                        };
                         let pick = open.iter().find(want);
                         world.check("the view's building is in the town", pick.is_some());
                         if let Some(b) = pick {
@@ -727,12 +730,41 @@ fn main() -> EngineResult<()> {
                             let side = if g.a1 > 2.5 { 0.45 * g.a1 } else { 0.0 };
                             scene.eye = at(side, g.y + 1.65, g.b0 + 0.45);
                             scene.at = at(-side * 0.6, g.y + 1.2, g.b1);
+                            if view == "hearth" {
+                                // Standing back from the fire, past the armchairs.
+                                let fire = inside
+                                    .fixtures
+                                    .iter()
+                                    .filter(|f| {
+                                        f.storey == 0 && f.kind == InteriorFixtureKind::Hearth
+                                    })
+                                    .max_by(|x, y| (x.w * x.d).total_cmp(&(y.w * y.d)));
+                                world.check("the inn has a hearth", fire.is_some());
+                                if let Some(f) = fire {
+                                    let (mut da, mut db) = (-f.a, -f.b + (g.b0 + g.b1) / 2.0);
+                                    if f.w >= f.d {
+                                        da = 0.0;
+                                    } else {
+                                        db = 0.0;
+                                    }
+                                    let l = da.hypot(db).max(1e-6);
+                                    let (da, db) = (da / l, db / l);
+                                    scene.eye = at(
+                                        f.a + da * 4.6 + db * 0.8,
+                                        g.y + 1.75,
+                                        f.b + db * 4.6 + da * 0.8,
+                                    );
+                                    scene.at = at(f.a, g.y + 0.7, f.b);
+                                }
+                            }
                             if view == "kitchen" {
                                 // Behind the counter, looking through the kitchen's doorway.
                                 let walls: Vec<_> = inside
                                     .fixtures
                                     .iter()
-                                    .filter(|f| f.kind == InteriorFixtureKind::Partition && f.w > f.d)
+                                    .filter(|f| {
+                                        f.kind == InteriorFixtureKind::Partition && f.w > f.d
+                                    })
                                     .collect();
                                 world.check("the inn has a kitchen", walls.len() == 2);
                                 if let [l, r] = walls[..] {

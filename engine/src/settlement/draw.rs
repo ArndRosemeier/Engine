@@ -595,7 +595,9 @@ pub fn spawn_town_solids(
         .map(|s| {
             world.add_collider_box(
                 Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
-                    .with_yaw_deg(s.yaw_deg as f32),
+                    .with_yaw_deg(s.yaw_deg as f32)
+                    // Place's pitch lowers +Z; a SolidBox's lifts it.
+                    .with_pitch_deg(-s.pitch_deg as f32),
                 Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
             )
         })
@@ -770,7 +772,20 @@ mod walk_in_tests {
     #[ignore = "full"]
     fn someone_walks_up_the_steps_and_into_the_inn() {
         let flat = |_: f64, _: f64| 0.0;
-        let plan = plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat));
+        walk_in(&plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat)));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn someone_walks_up_a_long_flight_into_an_inn_on_a_slope() {
+        // The village example's rolling ground: its inn stands on a tall plinth.
+        let rolling = |x: f64, z: f64| {
+            2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos() + 0.6 * ((x + z) / 17.0).sin()
+        };
+        walk_in(&plan_town(&TownSite::new(3, 0.0, 0.0, 3.0, &rolling)));
+    }
+
+    fn walk_in(plan: &crate::settlement::town::TownPlan) {
         let inn = plan
             .buildings
             .iter()
@@ -787,12 +802,17 @@ mod walk_in_tests {
         let mut world = World::default();
         world
             .set_physics_settings(PhysicsSettings {
-                ground: PhysicsGround::Plane(inn.ground_y as f32),
+                ground: PhysicsGround::Plane(inn.door_ground_y as f32),
                 ..Default::default()
             })
             .unwrap();
-        spawn_town_solids(&mut world, &plan, true).unwrap();
-        let start = at(0.0, -(inn.floor_y - inn.ground_y) + 0.05, g.b0 - 4.0);
+        spawn_town_solids(&mut world, plan, true).unwrap();
+        let start = at(0.0, inn.door_ground_y - inn.floor_y + 0.05, g.b0 - 4.0);
+        eprintln!(
+            "floor {:.2} over the door's ground, walls {:.2} from the front",
+            inn.floor_y - inn.door_ground_y,
+            g.b0 + inn.hv
+        );
         let id = world.spawn(
             Mesh::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), crate::color::rgb(1, 1, 1)).unwrap(),
         );
@@ -816,6 +836,26 @@ mod walk_in_tests {
             }
         }
         let past = (feet - door).dot(into);
+        if past < 2.0 {
+            for q in crate::settlement::solids::town_solids(plan, true) {
+                let c = Vec3::new(q.center[0] as f32, q.center[1] as f32, q.center[2] as f32);
+                let d = c - feet;
+                let r = (q.half[0].max(q.half[2])) as f32 + 0.6;
+                if d.x.abs() < r
+                    && d.z.abs() < r
+                    && (c.y - q.half[1] as f32) < feet.y + 1.8
+                    && (c.y + q.half[1] as f32) > feet.y
+                {
+                    let along = d.dot(into);
+                    eprintln!(
+                        "near: along {along:.2} top {:.2} half {:?} yaw {:.0}",
+                        c.y + q.half[1] as f32 - feet.y,
+                        q.half,
+                        q.yaw_deg
+                    );
+                }
+            }
+        }
         assert!(past > 2.0, "went in: {past} m past the door");
         assert!(
             (feet.y - door.y).abs() < 0.1,
