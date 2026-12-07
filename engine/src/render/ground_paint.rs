@@ -10,6 +10,9 @@ use wgpu::util::DeviceExt;
 
 use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
 
+/// The paint weights travel four to a texel: this many array layers per map.
+const QUADS: usize = MAX_GROUND_LAYERS / 4;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ParamsUniform {
@@ -18,8 +21,8 @@ struct ParamsUniform {
     far: [f32; 4],
     /// x: layer count (0: not painted).
     info: [f32; 4],
-    inv_tile: [[f32; 4]; 2],
-    normal_scale: [[f32; 4]; 2],
+    inv_tile: [[f32; 4]; QUADS],
+    normal_scale: [[f32; 4]; QUADS],
     /// Per layer: the crop's colour (linear) and the distance it takes over at (0: none).
     crop: [[f32; 4]; MAX_GROUND_LAYERS],
 }
@@ -80,7 +83,7 @@ impl MapTex {
             size: wgpu::Extent3d {
                 width: n,
                 height: n,
-                depth_or_array_layers: 2,
+                depth_or_array_layers: QUADS as u32,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -102,11 +105,11 @@ impl MapTex {
     }
 
     fn upload(&self, queue: &wgpu::Queue, map: &PaintMap) {
-        for half in 0..2 {
+        for quad in 0..QUADS {
             let bytes: Vec<u8> = map
                 .weights
                 .iter()
-                .flat_map(|w| w[half * 4..half * 4 + 4].iter().copied())
+                .flat_map(|w| w[quad * 4..quad * 4 + 4].iter().copied())
                 .collect();
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -115,7 +118,7 @@ impl MapTex {
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,
-                        z: half as u32,
+                        z: quad as u32,
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
