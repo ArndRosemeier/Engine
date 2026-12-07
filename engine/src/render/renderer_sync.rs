@@ -311,25 +311,15 @@ impl Renderer {
             self.poses.resize_with(animated.len(), Vec::new);
         }
         let poses = &mut self.poses[..animated.len()];
-        let pose = |scratch: &mut crate::anim::PoseScratch,
-                    (out, (_, anim)): (
-            &mut Vec<glam::Mat4>,
-            &(&EntityId, &crate::world::AnimatedEntity),
-        )| {
-            anim.animator.write_pose(scratch, out);
+        let pose = |scratch: &mut crate::anim::PoseScratch, i: usize, out: &mut Vec<glam::Mat4>| {
+            animated[i].1.animator.write_pose(scratch, out);
         };
         if animated.len() >= crate::world::ANIM_PARALLEL_POSES {
-            use rayon::prelude::*;
-            crate::parallel::frame_pool().install(|| {
-                poses
-                    .par_iter_mut()
-                    .zip(animated.par_iter())
-                    .for_each_init(crate::anim::PoseScratch::default, pose)
-            });
+            crate::parallel::frame_each_mut(poses, crate::anim::PoseScratch::default, pose);
         } else {
             let mut scratch = crate::anim::PoseScratch::default();
-            for pair in poses.iter_mut().zip(animated.iter()) {
-                pose(&mut scratch, pair);
+            for (i, out) in poses.iter_mut().enumerate() {
+                pose(&mut scratch, i, out);
             }
         }
         self.cpu_spans.mark("sync.poses", &mut t);

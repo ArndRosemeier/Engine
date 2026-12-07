@@ -389,7 +389,7 @@ impl TerrainStream {
             self.inflight.insert(key);
             let terrain = Arc::clone(&self.terrain);
             let tx = self.tx.clone();
-            rayon::spawn(move || {
+            crate::parallel::background_pool().spawn(move || {
                 let built = terrain.build_chunk_built(key.0, key.1);
                 // Receiver loss means TerrainStream teardown; the completed job has no owner.
                 if tx.send((key, built)).is_err() {}

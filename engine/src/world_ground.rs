@@ -176,15 +176,8 @@ impl World {
         // frame's threads; the finds come back in entity order. (A patch
         // keeps the highest surface, so order would not change it anyway.)
         let scanned: Vec<Scanned> = {
-            use rayon::prelude::*;
             let world = &*self;
-            crate::parallel::frame_pool().install(|| {
-                world
-                    .order
-                    .par_iter()
-                    .map(|id| world.ground_scan(*id, &near))
-                    .collect()
-            })
+            crate::parallel::frame_map(&world.order, |id| world.ground_scan(*id, &near))
         };
         let mut wanted: Vec<(usize, EntityId, Mat4)> = Vec::new();
         let mut unmeasured: Vec<(EntityId, EntityId)> = Vec::new();
@@ -206,14 +199,13 @@ impl World {
         to_measure.sort_unstable();
         to_measure.dedup();
         let measured: Vec<(EntityId, (Vec3, f32))> = {
-            use rayon::prelude::*;
             let entities = &self.entities;
-            crate::parallel::frame_pool().install(|| {
-                to_measure
-                    .par_iter()
-                    .filter_map(|o| entities.get(o).map(|e| (*o, sphere(&e.mesh))))
-                    .collect()
+            crate::parallel::frame_map(&to_measure, |o| {
+                entities.get(o).map(|e| (*o, sphere(&e.mesh)))
             })
+            .into_iter()
+            .flatten()
+            .collect()
         };
         self.ground.spheres.extend(measured);
         for (id, _) in unmeasured {
@@ -232,19 +224,13 @@ impl World {
         to_build.sort_unstable();
         to_build.dedup();
         let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
-            use rayon::prelude::*;
             let entities = &self.entities;
-            crate::parallel::frame_pool().install(|| {
-                to_build
-                    .par_iter()
-                    .map(|o| {
-                        let g = entities
-                            .get(o)
-                            .and_then(|e| GroundMesh::build(&e.mesh))
-                            .map(Arc::new);
-                        (*o, g)
-                    })
-                    .collect()
+            crate::parallel::frame_map(&to_build, |o| {
+                let g = entities
+                    .get(o)
+                    .and_then(|e| GroundMesh::build(&e.mesh))
+                    .map(Arc::new);
+                (*o, g)
             })
         };
         self.ground.meshes.extend(built);
