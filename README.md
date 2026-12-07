@@ -725,6 +725,31 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
 
+**Small life (butterflies, songbirds, fireflies, midges, moths):**
+`Critters` keeps a ring of the world round the player alive. Tell it the
+ground and what grows where (`CritterGround`: `height` and a `Habitat`:
+meadow, wood edge, wood, water, town, bare), and each frame where the player
+is, how light it is and who moves about:
+```rust,ignore
+let mut critters = Critters::new(CritterSettings::default(), seed)?;
+// every frame; daylight 1 by day, 0 at night; movers scare things off
+critters.update(world, &land, &CritterScene { focus: player, daylight, movers: &[player] }, frame.dt)?;
+critters.startle(hit_point, 12.0); // a blow or a spell: flocks lift, butterflies scatter
+```
+By day butterflies (five species) flutter over meadows and settle on
+flowers, flocks of songbirds (sparrows in towns, starlings and finches out
+of town) peck in the grass, and midges dance in the light at wood edges and
+over water; after dusk fireflies glow low over the grass and moths circle
+every lit lamp. A flock lifts off when someone comes within
+`startle_m` (11 m), the nearest birds first, flies away from the threat in a
+loose bounding flock and lands 40 to 100 m on; it also moves on by itself
+now and then. Butterflies, moths and birds are instanced meshes with a few
+wing-beat frames (about 50 instanced entities in all, no shadows), fireflies
+and midges are GPU particles; cells are dealt from the seed as the player
+nears them and let go behind. `stats()` counts what lives;
+`bird_positions()` and `butterfly_positions()` say where. See
+`examples/critters` (`ENGINE_CRITTERS_VIEW=day|birds|close|dusk|night`).
+
 **Colour grading and fog by zone:** `world.set_color_grade(ColorGrade::warm())?`
 sets the look of the image (exposure, contrast, saturation, white balance,
 shadow and highlight tints, vignette; presets `warm`, `smog`, `cool`,
@@ -1437,6 +1462,7 @@ cargo run --release -p <name>
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `portal_world` | A portal in a streamed world: look through to land kilometres away, walk through onto it |
+| `critters` | Small life: butterflies, moths at lamps, songbird flocks that lift off, fireflies and midges |
 | `loading_screen` | A loading screen that keeps moving on its own thread while the game loads in big blocking steps |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
