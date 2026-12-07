@@ -340,7 +340,6 @@ impl Renderer {
         if self.gi.prepare(&self.queue, &frame, epoch) {
             self.gi.encode_fill(encoder, &self.shadow.resource_bind);
             self.voxelize_scene(encoder, world, placement);
-            self.gi.encode_carve(encoder);
         }
         self.gi.encode_update(encoder, &self.shadow.resource_bind);
     }

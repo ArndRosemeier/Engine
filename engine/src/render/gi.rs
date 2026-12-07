@@ -5,13 +5,6 @@
 //! or the box position changes, so a blasted hole or a new wall changes the
 //! lighting within a few frames. No baking.
 //!
-//! Everything under the terrain height starts as ground. Voxel terrain then
-//! says where that is wrong: its floors and ceilings are marked as they are
-//! rasterised, and a carve pass empties every column between a ceiling and
-//! the floor under it, and above a floor up to the next ceiling (caves,
-//! tunnels, shafts, dug pits, a gorge cut below the height map). So a probe
-//! in a cave is a live one that sees rock all round it, not a buried one.
-//!
 //! A coarser grid of light probes sits in the same box. Every frame each
 //! probe traces a handful of rays through the voxels: a ray that escapes sees
 //! the sky, a ray that hits a voxel picks up the sun light falling on that
@@ -21,6 +14,10 @@
 //!
 //! Lit shaders read the probes through `gi_irradiance` (see `shadow.rs`) in
 //! place of the plain sky dome.
+//!
+//! Under the land (a cave, where the scene knows the land's top: `land_top`
+//! in `shadow.rs`) a ray that leaves the box, or runs out of steps, has not
+//! found the sky: the cave goes on past the box. It brings no light.
 
 use crate::mesh::{InstanceRaw, Vertex};
 use bytemuck::{Pod, Zeroable};
@@ -144,12 +141,10 @@ pub struct GiVolume {
     /// This frame's probes, copied over `history` after the update.
     next: [wgpu::Texture; 3],
     fill_pipeline: wgpu::ComputePipeline,
-    carve_pipeline: wgpu::ComputePipeline,
     update_pipeline: wgpu::ComputePipeline,
     voxel_pipeline: wgpu::RenderPipeline,
     terrain_voxel_pipeline: wgpu::RenderPipeline,
     fill_bind: wgpu::BindGroup,
-    carve_bind: wgpu::BindGroup,
     update_bind: wgpu::BindGroup,
     voxel_binds: [wgpu::BindGroup; 3],
     raster_view: wgpu::TextureView,
@@ -240,15 +235,6 @@ impl GiVolume {
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let albedo_view = albedo.create_view(&Default::default());
-        // The voxels the probes trace: `albedo` with its caves emptied.
-        let carved = texture_3d(
-            device,
-            "gi-voxels-carved",
-            VOXEL_DIMS,
-            ALBEDO_FORMAT,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let carved_view = carved.create_view(&Default::default());
         let history: [wgpu::Texture; 3] = std::array::from_fn(|i| {
             texture_3d(
                 device,
@@ -285,29 +271,20 @@ impl GiVolume {
             label: Some("gi-fill-layout"),
             entries: &[uniform_entry(0, cs), storage_entry(1, ALBEDO_FORMAT, cs)],
         });
-        let voxels_entry = wgpu::BindGroupLayoutEntry {
-            binding: 5,
-            visibility: cs,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let carve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gi-carve-layout"),
-            entries: &[
-                uniform_entry(0, cs),
-                voxels_entry,
-                storage_entry(1, ALBEDO_FORMAT, cs),
-            ],
-        });
         let update_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi-update-layout"),
             entries: &[
                 uniform_entry(0, cs),
-                voxels_entry,
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: cs,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 storage_entry(2, PROBE_FORMAT, cs),
                 storage_entry(3, PROBE_FORMAT, cs),
                 storage_entry(4, PROBE_FORMAT, cs),
@@ -339,7 +316,6 @@ impl GiVolume {
             })
         };
         let fill_pipeline = compute("gi-fill", &[&fill_layout, shadow_layout], "cs_fill");
-        let carve_pipeline = compute("gi-carve", &[&carve_layout], "cs_carve");
         let update_pipeline = compute("gi-update", &[&update_layout, shadow_layout], "cs_update");
 
         let voxel_pipeline_layout =
@@ -379,13 +355,13 @@ impl GiVolume {
                 layout: Some(&voxel_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &voxel_shader,
-                    entry_point: Some("vs_voxel_terrain"),
+                    entry_point: Some("vs_voxel"),
                     buffers: &super::voxel_terrain::VOXEL_BUFFERS,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &voxel_shader,
-                    entry_point: Some("fs_voxel_terrain"),
+                    entry_point: Some("fs_voxel"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::R8Unorm,
                         blend: None,
@@ -430,24 +406,6 @@ impl GiVolume {
                 },
             ],
         });
-        let carve_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gi-carve"),
-            layout: &carve_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&albedo_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&carved_view),
-                },
-            ],
-        });
         let update_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gi-update"),
             layout: &update_layout,
@@ -458,7 +416,7 @@ impl GiVolume {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&carved_view),
+                    resource: wgpu::BindingResource::TextureView(&albedo_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -506,12 +464,10 @@ impl GiVolume {
             history_views,
             next,
             fill_pipeline,
-            carve_pipeline,
             update_pipeline,
             voxel_pipeline,
             terrain_voxel_pipeline,
             fill_bind,
-            carve_bind,
             update_bind,
             voxel_binds,
             raster_view,
@@ -573,18 +529,6 @@ impl GiVolume {
         pass.set_pipeline(&self.fill_pipeline);
         pass.set_bind_group(0, &self.fill_bind, &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
-        pass.dispatch_workgroups(VOXEL_DIMS[0] / 8, VOXEL_DIMS[2] / 8, 1);
-    }
-
-    /// After the meshes are in: empty the caves (see the module's notes) and
-    /// hand the result to the probes. Run it after every rebuild.
-    pub fn encode_carve(&self, encoder: &mut wgpu::CommandEncoder) {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("gi-carve"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.carve_pipeline);
-        pass.set_bind_group(0, &self.carve_bind, &[]);
         pass.dispatch_workgroups(VOXEL_DIMS[0] / 8, VOXEL_DIMS[2] / 8, 1);
     }
 
@@ -695,14 +639,6 @@ const GI_WGSL: &str = r#"
 
 const GROUND_ALBEDO: vec3<f32> = vec3<f32>(0.32, 0.30, 0.22);
 
-// What a solid voxel is, in its alpha (all above 0.5, which is "solid"):
-// ground filled in from the height map, a voxel-terrain ceiling (faces
-// down), a voxel-terrain floor (faces up), anything else. The carve pass
-// reads them and writes plain 0 or 1.
-const A_FILL: f32 = 0.6;
-const A_CEILING: f32 = 0.7;
-const A_FLOOR: f32 = 0.8;
-
 // One thread per voxel column: empty above the terrain, ground below it.
 // Meshes are rasterised into the volume afterwards.
 @compute @workgroup_size(8, 8, 1)
@@ -716,59 +652,9 @@ fn cs_fill(@builtin(global_invocation_id) id: vec3<u32>) {
         let centre_y = gi.origin.y + (f32(y) + 0.5) * gi.voxel;
         var v = vec4<f32>(0.0);
         if centre_y < ground {
-            v = vec4<f32>(GROUND_ALBEDO, A_FILL);
+            v = vec4<f32>(GROUND_ALBEDO, 1.0);
         }
         textureStore(voxels_out, vec3<u32>(id.x, y, id.y), v);
-    }
-}
-
-// One thread per voxel column. Filled-in ground is air where voxel terrain
-// says so: under a ceiling down to the next floor, and over a floor up to
-// the next ceiling (straight below a face that looks down, and straight
-// above one that looks up, there is always air). Meshes and walls in
-// between stay solid and change nothing.
-@compute @workgroup_size(8, 8, 1)
-fn cs_carve(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= gi.vox_dims.x || id.y >= gi.vox_dims.z {
-        return;
-    }
-    let ny = i32(gi.vox_dims.y);
-    // Bit y: the cell is under a ceiling (first scan, top down).
-    var under: u32 = 0u;
-    var open = false;
-    for (var y = ny - 1; y >= 0; y--) {
-        let a = textureLoad(voxels, vec3<i32>(i32(id.x), y, i32(id.y)), 0).a;
-        if a > 0.65 && a < 0.75 {
-            open = true;
-        } else if a >= 0.75 && a < 0.9 {
-            open = false;
-        } else if open {
-            under |= 1u << u32(y);
-        }
-    }
-    // Second scan, bottom up: over a floor.
-    open = false;
-    for (var y = 0; y < ny; y++) {
-        let c = vec3<i32>(i32(id.x), y, i32(id.y));
-        var v = textureLoad(voxels, c, 0);
-        let a = v.a;
-        var over = false;
-        if a >= 0.75 && a < 0.9 {
-            open = true;
-        } else if a > 0.65 && a < 0.75 {
-            open = false;
-        } else {
-            over = open;
-        }
-        if a > 0.5 {
-            let fill = a < 0.65;
-            if fill && (over || (under & (1u << u32(y))) != 0u) {
-                v = vec4<f32>(0.0);
-            } else {
-                v.a = 1.0;
-            }
-        }
-        textureStore(voxels_out, c, v);
     }
 }
 
@@ -786,13 +672,6 @@ fn gi_sky(dir: vec3<f32>) -> vec3<f32> {
     light.sky_horizon = gi.sky_horizon;
     light.sky_down = gi.sky_down;
     return sky_radiance(dir, 0.0, light) * gi.ambient;
-}
-
-// How much of the sky a ray keeps that leaves the probes' box upward (or
-// runs out of steps) `depth` metres under the land's top: all of it near
-// the top, none deep down.
-fn sky_at_depth(depth: f32) -> f32 {
-    return 1.0 - smoothstep(12.0, 30.0, depth);
 }
 
 // Light leaving a voxel face toward the probe: the sun on that face plus last
@@ -896,8 +775,8 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         let frac = start - floor(start);
         var t_max = select(frac, vec3<f32>(1.0) - frac, dir > vec3<f32>(0.0)) * inv;
         var radiance = gi_sky(dir);
-        var escaped = true;
         var t_end = 0.0;
+        var hit_something = false;
         for (var s = 0u; s < MAX_STEPS; s++) {
             // The axis to step along, as a 0/1 mask: DirectX's FXC compiler
             // cannot write vector components picked by a runtime index.
@@ -910,22 +789,8 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
             let t = dot(t_max, mask);
             cell += step * vec3<i32>(mask);
             t_max += inv * mask;
+            t_end = t;
             if !inside(cell) {
-                // Out through a side or the bottom below the ground: the
-                // cave goes on past the box, and there is no sky there. Out
-                // through the top it may be a shaft open to the sky or the
-                // roof of a hall higher than the box, and the box cannot
-                // tell: the sky counts in full near the land's top and fades
-                // out with depth (a shaft that deep shows little sky anyway).
-                let out_top = cell.y >= i32(gi.vox_dims.y);
-                let exit = gi.origin + (start + dir * t) * gi.voxel;
-                let depth = shadow_ground(exit.xz) - exit.y;
-                if out_top {
-                    radiance *= sky_at_depth(depth);
-                } else if depth > gi.voxel {
-                    radiance = vec3<f32>(0.0);
-                }
-                escaped = false;
                 break;
             }
             let v = voxel_at(cell);
@@ -933,16 +798,14 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
                 let n = select(vec3<f32>(0.0), -vec3<f32>(step), mask > vec3<f32>(0.5));
                 let hit = gi.origin + (start + dir * t) * gi.voxel;
                 radiance = hit_radiance(v.rgb, hit + n * 0.05, n);
-                escaped = false;
+                hit_something = true;
                 break;
             }
-            t_end = t;
         }
-        if escaped {
-            // Out of steps in open air: sky over the land, and under it the
-            // far side of a hall too big for the ray.
+        if !hit_something {
+            // The ray saw the sky, unless it ended under the land.
             let end = gi.origin + (start + dir * t_end) * gi.voxel;
-            radiance *= sky_at_depth(shadow_ground(end.xz) - end.y);
+            radiance *= 1.0 - under_land_at(end);
         }
         mean += radiance;
         lin_r += radiance.r * dir;
@@ -1029,66 +892,6 @@ fn vs_voxel(v: VsIn) -> VsOut {
 fn gi_voxel_finite(v: vec3<f32>) -> bool {
     let e = bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u);
     return all(e != vec3<u32>(0x7f800000u));
-}
-
-// Voxel terrain also says which way its faces look, so the carve pass
-// (gi.rs, cs_carve) finds the air under ceilings and over floors.
-struct VsTerrainIn {
-    @location(0) position: vec3<f32>,
-    @location(1) normal: vec4<f32>,
-    @location(2) color: vec4<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
-    @location(10) tint: vec4<f32>,
-};
-
-struct VsTerrainOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
-    @location(1) color: vec3<f32>,
-    @location(2) up: f32,
-};
-
-@vertex
-fn vs_voxel_terrain(v: VsTerrainIn) -> VsTerrainOut {
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    let world = (model * vec4<f32>(v.position, 1.0)).xyz;
-    let local = (world - gi.origin) / (vec3<f32>(gi.vox_dims) * gi.voxel);
-    var flat = vec3<f32>(local.x, local.y, local.z);
-    if proj.axis == 0u {
-        flat = vec3<f32>(local.z, local.y, local.x);
-    } else if proj.axis == 1u {
-        flat = vec3<f32>(local.x, local.z, local.y);
-    }
-    let n = normalize(v.m0.xyz * v.normal.x + v.m1.xyz * v.normal.y + v.m2.xyz * v.normal.z);
-    var out: VsTerrainOut;
-    out.clip = vec4<f32>(flat.xy * 2.0 - vec2<f32>(1.0), flat.z, 1.0);
-    out.world_p = world;
-    out.color = (v.color * v.tint).rgb;
-    out.up = n.y;
-    return out;
-}
-
-@fragment
-fn fs_voxel_terrain(in: VsTerrainOut) -> @location(0) vec4<f32> {
-    let c = vec3<i32>(floor((in.world_p - gi.origin) / gi.voxel));
-    if all(c >= vec3<i32>(0)) && all(c < vec3<i32>(gi.vox_dims)) {
-        var colour = in.color;
-        if !gi_voxel_finite(colour) {
-            colour = vec3<f32>(0.0);
-        }
-        // 0.7 a ceiling, 0.8 a floor (A_CEILING, A_FLOOR in gi.rs), 1 a wall.
-        var kind = 1.0;
-        if in.up < -0.35 {
-            kind = 0.7;
-        } else if in.up > 0.35 {
-            kind = 0.8;
-        }
-        textureStore(voxels_out, c, vec4<f32>(colour, kind));
-    }
-    return vec4<f32>(0.0);
 }
 
 @fragment

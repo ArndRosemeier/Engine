@@ -268,11 +268,11 @@ fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 // light: none when both lie well under the land (the far wall of a cave
 // seen from inside it), all of it when either is in the open.
 fn lit_air(world_p: vec3<f32>) -> f32 {
-    let eye_under = smoothstep(2.0, 4.0, shadow_ground(u.eye.xz) - u.eye.y);
+    let eye_under = under_land_at(u.eye);
     if eye_under <= 0.0 {
         return 1.0;
     }
-    return 1.0 - eye_under * smoothstep(2.0, 4.0, shadow_ground(world_p.xz) - world_p.y);
+    return 1.0 - eye_under * under_land_at(world_p);
 }
 
 fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {

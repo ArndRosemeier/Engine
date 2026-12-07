@@ -42,6 +42,9 @@ const FLAG_HORIZON: u32 = 8;
 const FLAG_GI: u32 = 16;
 /// The far view's cascade is drawn (`light_vp4`, `view_cascade`).
 const FLAG_VIEW: u32 = 32;
+/// The height atlas holds the land's top (`World::land_top`), plain heights:
+/// `land_top` in the shaders. Never together with the atlas or the formula.
+const FLAG_LAND: u32 = 64;
 const MISSING_HEIGHT: f32 = -10_000.0;
 
 #[repr(C)]
@@ -131,6 +134,28 @@ pub fn cascade_view_proj(
         glam::camera::rh::view::look_at_mat4(snapped_focus + light * back, snapped_focus, up);
     let proj = glam::camera::rh::proj::directx::orthographic(-r, r, -r, r, 0.5, back + r * 2.0);
     proj * view
+}
+
+/// The land's top resampled onto the atlas, which then covers exactly the
+/// map (`top.origin`, `top.cell * (top.n - 1)` metres).
+pub fn fill_land_atlas(pixels: &mut [f32], size: u32, top: &crate::ground_map::LandTop) {
+    let size_n = size as usize;
+    if pixels.len() != size_n * size_n {
+        panic!("height atlas pixels len {} != {size}×{size}", pixels.len());
+    }
+    let extent = top.cell * (top.n - 1) as f32;
+    let step = extent / size as f32;
+    use rayon::prelude::*;
+    pixels
+        .par_chunks_mut(size_n)
+        .enumerate()
+        .for_each(|(z, row)| {
+            let wz = top.origin.y + (z as f32 + 0.5) * step;
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let wx = top.origin.x + (x as f32 + 0.5) * step;
+                *pixel = top.sample(wx, wz).unwrap_or(MISSING_HEIGHT);
+            }
+        });
 }
 
 /// Rasterise resident contact heights into a world-XZ atlas (render space).
@@ -337,13 +362,26 @@ pub const SHADOW_EVAL_WGSL: &str = concat!(
 // this false: the occlusion texture describes what lies behind them.
 override SCENE_AO: bool = true;
 
-// How far under the land a point at `p` facing `n` lies: 0 in the open, 1
-// from two probe spacings under the ground's top (the far wall of a cave
-// hall, a tunnel ahead). Taken a spacing off the surface, so a cliff face
-// reads the low ground in front of it and stays in the open.
+// The land's top at `xz` where the scene knows it (a streamed world with
+// caves: a coarse map that is never above the real ground), else far below
+// everything.
+fn land_top(xz: vec2<f32>) -> f32 {
+    if (shadow.flags & 64u) == 0u {
+        return -10000.0;
+    }
+    return atlas_ground(xz);
+}
+
+// How far under the land `p` lies: 0 in the open, 1 from 8 m under the
+// land's top (in a cave), where neither the sun nor the sky reaches.
+fn under_land_at(p: vec3<f32>) -> f32 {
+    return smoothstep(4.0, 8.0, land_top(p.xz) - p.y);
+}
+
+// The same for a surface at `p` facing `n`, taken a probe spacing off it,
+// so a cliff face reads the low ground in front of it and stays in the open.
 fn under_land(p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let q = p + n * shadow.gi_spacing;
-    return smoothstep(shadow.gi_spacing, 2.0 * shadow.gi_spacing, shadow_ground(q.xz) - q.y);
+    return under_land_at(p + n * shadow.gi_spacing);
 }
 
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light
@@ -1229,6 +1267,8 @@ pub struct ShadowGpu {
     atlas_origin_xz: [f32; 2],
     atlas_extent: f32,
     last_contact_epoch: u64,
+    /// Which land top (`World::land_top_epoch`) the atlas holds.
+    land_top_key: Option<u64>,
     last_origin: RenderOrigin,
     last_focus_xz: [f32; 2],
     atlas_wrote: bool,
@@ -1798,6 +1838,7 @@ impl ShadowGpu {
             cascade_frame: 0,
             cascade_drawn: [None; CASCADE_COUNT],
             last_contact_epoch: u64::MAX,
+            land_top_key: None,
             last_origin: RenderOrigin::default(),
             last_focus_xz: [f32::MAX, f32::MAX],
             atlas_wrote: false,
@@ -2216,6 +2257,45 @@ impl ShadowGpu {
             let (origin_xz, extent) = self.horizon.region();
             uniforms.atlas_origin_xz = origin_xz;
             uniforms.atlas_extent = extent;
+        }
+        // A streamed world with caves: the land's top goes into the atlas,
+        // for `land_top` only (no terrain shadow is read from it).
+        if uniforms.flags & (FLAG_ATLAS | FLAG_FORMULA) == 0 {
+            if let Some(top) = world.land_top() {
+                let key = world.land_top_epoch();
+                if self.land_top_key != Some(key) {
+                    self.land_top_key = Some(key);
+                    self.atlas_generation += 1;
+                    let extent = top.cell * (top.n - 1) as f32;
+                    fill_land_atlas(&mut self.atlas_pixels, self.atlas_size, top);
+                    upload_atlas(
+                        queue,
+                        &self.horizon.ground_texture,
+                        &self.atlas_pixels,
+                        self.atlas_size,
+                    );
+                    self.atlas_origin_xz = [top.origin.x, top.origin.y];
+                    self.atlas_extent = extent;
+                }
+                // A sun straight overhead: the map of horizon heights is the
+                // ground itself.
+                self.horizon.prepare(
+                    queue,
+                    focus,
+                    self.atlas_extent,
+                    Some(self.atlas_origin_xz),
+                    Vec3::Y,
+                    GroundSource::Atlas,
+                    self.atlas_generation,
+                    0.0,
+                );
+                let (origin_xz, extent) = self.horizon.region();
+                uniforms.atlas_origin_xz = origin_xz;
+                uniforms.atlas_extent = extent;
+                uniforms.flags |= FLAG_LAND;
+            } else {
+                self.land_top_key = None;
+            }
         }
 
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));

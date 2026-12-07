@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.177 (2026-12-07)
+
+- Caves stay dark by day: under the land there is no sunlight through the hill, no open-sky light and no daylight haze, so a cave is lit by its torches and by what really falls in through a mouth or a shaft
+
 ## 0.176 (2026-12-07)
 
 - No more single frames of 30 to 50 ms every few seconds on Windows while the world streams (a visible stutter in animation). The frame's parallel loops (clocks, feet, poses, LOD lists, shadow and draw recording) ran on a rayon pool, whose waiting threads yield their core; Windows hands a yielded core to any ready thread, a background worker too, and returns it one or two clock ticks later. The frame now has worker threads of its own that sleep instead, work beside the asking thread and are never waited for before they start; terrain and voxel ground jobs moved off the shared pool to low-priority threads.
