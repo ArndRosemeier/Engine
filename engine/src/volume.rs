@@ -90,6 +90,24 @@ pub trait VolumeSource: Send + Sync {
             }
         }
     }
+
+    /// Whether [`Self::fill`] puts a surface material in each value's two
+    /// lowest mantissa bits (see [`pack_material`]: 1 reads as bare rock and
+    /// earth, as dug ground does). The streamed world's source does: its
+    /// caves, deep under the ground height, are bare. Others leave it off,
+    /// and their low bits are cleared.
+    fn fills_materials(&self) -> bool {
+        false
+    }
+}
+
+/// The material a source's value carries (when it fills materials).
+pub(crate) fn source_material(source: &dyn VolumeSource, d: f32) -> u8 {
+    if source.fills_materials() {
+        (d.to_bits() & 3) as u8
+    } else {
+        0
+    }
 }
 
 #[derive(Clone)]
@@ -124,7 +142,8 @@ impl SourceGather {
                 for x in 0..n {
                     // `fill` runs x fastest, then z, then y.
                     let d = filled[(y * n + z) * n + x];
-                    out.push(pack_material(if d.is_finite() { d } else { -1.0 }, 0));
+                    let m = source_material(&*self.source.0, d);
+                    out.push(pack_material(if d.is_finite() { d } else { -1.0 }, m));
                 }
             }
         }
@@ -253,13 +272,25 @@ impl Volume {
         if samples.len() != n || self.chunks.contains_key(&key) {
             return false;
         }
+        // A source that fills materials (caves) carries them in the samples.
+        let materials = self
+            .source
+            .as_ref()
+            .filter(|s| s.0.fills_materials())
+            .map(|s| {
+                samples
+                    .iter()
+                    .map(|&d| source_material(&*s.0, d))
+                    .collect::<Vec<u8>>()
+            })
+            .filter(|m| m.iter().any(|&v| v != 0));
         self.layout_rev += 1;
         self.chunks.insert(
             key,
             Chunk {
                 edited: false,
                 samples,
-                materials: None,
+                materials,
                 dirty: true,
                 rev: 0,
             },
@@ -1084,7 +1115,11 @@ impl Volume {
                             // `fill` runs x fastest, then z, then y.
                             let (x, y, z) = (x as usize, y as usize, z as usize);
                             let d = filled[(y * n_u + z) * n_u + x];
-                            pack_material(if d.is_finite() { d } else { -1.0 }, 0)
+                            let m = self
+                                .source
+                                .as_ref()
+                                .map_or(0, |s| source_material(&*s.0, d));
+                            pack_material(if d.is_finite() { d } else { -1.0 }, m)
                         }
                         None => pack_material(self.missing(g), 0),
                     });

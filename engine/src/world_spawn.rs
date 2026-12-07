@@ -246,6 +246,7 @@ impl World {
     pub fn despawn(&mut self, id: EntityId) {
         self.components.forget(id);
         self.forget_ground(id);
+        self.lod_members.remove(&id);
         self.cpu_meshes.forget(id);
         self.sim_poses.remove(&id);
         self.entity_names.remove(&id);

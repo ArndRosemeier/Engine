@@ -519,8 +519,15 @@ impl Water {
                         .max_by(|a, b| a.0.total_cmp(&b.0));
                     if let Some((_, o)) = best {
                         // Keep the same surface height, not the same depth.
-                        let head = old.floor[o] + old.depth[o];
-                        let depth = self.depth_for_head(cell, head);
+                        // A dry cell stays dry: its floor is no water level
+                        // (the old window may have cut the ground off at its
+                        // own bottom, higher than this cell's floor).
+                        let depth = if old.depth[o] > DRY {
+                            let head = old.floor[o] + old.depth[o];
+                            self.depth_for_head(cell, head)
+                        } else {
+                            0.0
+                        };
                         self.depth[cell] = depth.max(0.0);
                         if let (Some(m), Some(om)) = (self.marks.get_mut(cell), old.marks.get(o)) {
                             *m = *om;
