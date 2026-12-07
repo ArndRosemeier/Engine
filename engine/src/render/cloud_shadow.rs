@@ -93,11 +93,14 @@ fn cloud_map_light(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f
 pub(crate) use cloud_map_wgsl;
 pub const CLOUD_MAP_WGSL: &str = cloud_map_wgsl!();
 
-/// How far the wind has carried the clouds by `time`, wrapped to the
-/// noise's period so the offset keeps its precision.
+/// How far the wind has carried the clouds by `time`, wrapped so the
+/// offset keeps its precision. The wrap is a whole number of periods of
+/// every noise the clouds read (the shapes at 1, the wide weather pattern
+/// at 0.21 and the detail at 4.7 of `size_m * 8`): wrapping at one shape
+/// period made the weather pattern jump every few minutes.
 pub fn cloud_drift(world: &World, clouds: &crate::clouds::VolumetricClouds, time: f32) -> [f32; 2] {
     let speed = world.physical_sky().map(|s| s.cloud_speed).unwrap_or(1.0);
-    let period = clouds.size_m * 8.0;
+    let period = clouds.size_m * 8.0 * DRIFT_WRAP_PERIODS;
     [
         (clouds.wind[0] * speed * time).rem_euclid(period),
         (clouds.wind[1] * speed * time).rem_euclid(period),
@@ -118,6 +121,9 @@ pub struct CloudPlacement {
     /// Towards the sun (or the moon, by night).
     pub light: Vec3,
 }
+
+/// Shape periods in one drift wrap: 0.21 and 4.7 times it are whole too.
+const DRIFT_WRAP_PERIODS: f32 = 100.0;
 
 /// How much of the cloud shadows is left by night (see `placement`).
 const NIGHT_SHADOWS: f32 = 0.3;
@@ -461,6 +467,13 @@ mod tests {
             (cx - want).abs() <= MAP_EXTENT_M / MAP_SIZE as f32,
             "{cx} vs {want}"
         );
+        // The drift wraps only where every noise the clouds read repeats.
+        let c = world.volumetric_clouds().unwrap();
+        let wrap = c.size_m * 8.0 * DRIFT_WRAP_PERIODS;
+        for scale in [1.0, 0.21, 4.7] {
+            let tiles = wrap / (c.size_m * 8.0) * scale;
+            assert!((tiles - tiles.round()).abs() < 1e-3, "{scale}: {tiles}");
+        }
         // By night the moons' light is dimmed by the clouds already: only a
         // faint drift of moon shadow is left.
         for hour in [21.0, 23.0, 1.0, 3.0] {
