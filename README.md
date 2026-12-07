@@ -753,14 +753,17 @@ they walk off. A rush makes it start and dart off at a run, up onto a spot
 away from them when one is near, and watch; up on a spot it feels safe.
 `free(x, z)` says where a cat may walk (it never walks into a house).
 Cats keep to their spots, which stand by the houses: about two in five
-start the day already up on one (sitting, loafing or asleep), the others
+start the day already up on one (sitting, loafing or asleep, and still
+there a quarter of a minute later, most after a minute), the others
 on the ground within 5 m of one, and a wandering cat over 10 m from every
-spot turns back (a home without spots keeps them round its middle). A
+spot turns back (a home without spots keeps them round its middle; spots
+outside the home start no cat). A
 spot says how much it is liked (`CatSpot::liked`, 1 by default: liked
 spots are chosen more often) and whether it only has room to sit
 (`CatSpot::narrow`, a post: nobody sleeps on it). A town of several coats:
 one kind per model and `add_town_of(world, &[(tabby, 3.0), (ginger, 1.0)],
-home, ..)` draws each cat's kind by its share (`CatView::kind`).
+home, ..)` deals each cat the kind furthest behind its share, so four cats
+of four coats wear one each (`CatView::kind`).
 `settlement::perches::cat_spots(&plan, &height)` gives a planned town's
 barrel lids, well rims, bench ends and fence posts (the posts narrow and
 liked a twentieth as much as a lid, as a town has hundreds), and `cat_ground(&plan,

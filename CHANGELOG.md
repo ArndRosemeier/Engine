@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.180 (2026-12-07)
+
+- Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly
+
 ## 0.179 (2026-12-07)
 
 - Rays and sphere sweeps hit collider boxes (World::add_collider_box: a camera stops at a town's house walls, a ray up finds the roof). Inn second pass: a fieldstone chimney to the ceiling, a pelt rug and fur throws with ragged edges, armchairs with turned legs and arm rails, barrels, sacks and a chest along the taproom's free walls
