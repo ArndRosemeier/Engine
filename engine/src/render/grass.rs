@@ -142,6 +142,47 @@ struct GrassParams {
 @group(0) @binding(3) var<uniform> grass: GrassParams;
 // Streamed ground: height (r), green (g) and grain (b) around the camera.
 @group(3) @binding(0) var ground_map: texture_2d<f32>;
+// The painted ground (struct GroundPaint), for grass in the joints of a set.
+@group(3) @binding(1) var gpg_relief: texture_2d_array<f32>;
+@group(3) @binding(2) var gpg_near: texture_2d_array<f32>;
+@group(3) @binding(3) var gpg_layer_sampler: sampler;
+@group(3) @binding(4) var gpg_map_sampler: sampler;
+@group(3) @binding(5) var<uniform> gpg: GroundPaint;
+
+// How thickly grass grows in the joints of the painted ground at xz: the
+// sets given joints, where they cover the ground and their relief is low
+// (between flags and cobbles). 0 off the near paint map.
+fn joint_grass(xz: vec2<f32>) -> f32 {
+    let m = gpg.near;
+    if gpg.info.x < 0.5 || gpg.info.y < 0.5 || m.w < 2.0 {
+        return 0.0;
+    }
+    let span = m.z * (m.w - 1.0);
+    let d = min(xz - m.xy, m.xy + vec2<f32>(span) - xz);
+    if min(d.x, d.y) <= 0.0 {
+        return 0.0;
+    }
+    let uv = ((xz - m.xy) / m.z + 0.5) / m.w;
+    let count = min(i32(gpg.info.x), 16);
+    var out = 0.0;
+    for (var q = 0; q < (count + 3) / 4; q++) {
+        let jq = gpg.joints[q];
+        if max(max(jq.x, jq.y), max(jq.z, jq.w)) <= 0.0 {
+            continue;
+        }
+        let wq = textureSampleLevel(gpg_near, gpg_map_sampler, uv, q, 0.0);
+        for (var c = 0; c < 4; c++) {
+            let i = q * 4 + c;
+            if i >= count || jq[c] <= 0.0 || wq[c] < 0.25 {
+                continue;
+            }
+            let ruv = vec2<f32>(xz.x, -xz.y) * gpg.inv_tile[q][c];
+            let relief = textureSampleLevel(gpg_relief, gpg_layer_sampler, ruv, i, 0.0).a;
+            out = max(out, jq[c] * (1.0 - smoothstep(0.1, 0.28, relief)) * smoothstep(0.25, 0.6, wq[c]));
+        }
+    }
+    return out;
+}
 
 // Height, green and grain on the ground map, bilinear; w is 0 outside it.
 fn ground_map_at(xz: vec2<f32>) -> vec4<f32> {
@@ -278,6 +319,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var patches = 0.0;
     var grain = 0.0;
     var wild = 0.0;
+    var joint = 0.0;
     var at = xz;
     // Clumps: blades gather round tuft centres (0.7 m apart), each tuft its
     // own height and shade, so the sward reads as tussocks, not a comb.
@@ -328,8 +370,37 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         heathy = m.w[1] / max(m.w[0] + m.w[1], 1e-4);
         patches = m.patches;
     }
+    // Where the ground grows no grass of its own, the joints of a painted
+    // road or yard may: short grass and clover, no long grass or grain.
+    // The blade tries three points of its cell and roots in the one deepest
+    // in a joint, so the joints fill as lines rather than a sprinkle.
+    var jointed = false;
     if r3 > cover * 1.15 {
-        return grass_none();
+        if !on_map || gpg.info.y < 0.5 {
+            return grass_none();
+        }
+        var best_at = xz;
+        joint = joint_grass(xz);
+        for (var c = 0u; c < 2u; c++) {
+            let p = (vec2<f32>(cell) + vec2<f32>(
+                hash21(cell.x, cell.y, k ^ (0x9A10u + c)),
+                hash21(cell.x, cell.y, k ^ (0x9B20u + c)),
+            )) * sp;
+            let j = joint_grass(p);
+            if j > joint {
+                joint = j;
+                best_at = p;
+            }
+        }
+        if r3 > joint * 1.15 {
+            return grass_none();
+        }
+        at = best_at;
+        ground_h = ground_map_at(at).x;
+        jointed = true;
+        cover = 0.75;
+        wild = 0.0;
+        grain = 0.0;
     }
 
     // What this blade is: grass, a flower on its stem, or a seed head.
@@ -355,7 +426,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     } else if on_map && grain < 0.5 {
         // Clover in the grazed turf: low trefoil leaves in patches, few
         // where the grass grows long.
-        let clover_patch = smoothstep(0.35, 0.75, value_noise(at * 0.35, terrain.seed ^ 0x7C10u) * 0.5 + 0.5);
+        var clover_patch = smoothstep(0.35, 0.75, value_noise(at * 0.35, terrain.seed ^ 0x7C10u) * 0.5 + 0.5);
+        // In joints, about half the weeds are clover and low rosettes.
+        clover_patch = select(clover_patch, 0.9, jointed);
         if r4 > 1.0 - 0.55 * clover_patch * (1.0 - wild) {
             kind = 3u;
         }
@@ -377,6 +450,10 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     } else if kind == 3u {
         // Clover leaves stand a hand high on their stalks, under the grass.
         h = (0.05 + 0.06 * r0) * fade;
+    }
+    if jointed {
+        // Joint weeds stay low: trodden and cropped between the stones.
+        h *= 0.35 + 0.3 * r0;
     }
     if h < 0.025 {
         return grass_none();

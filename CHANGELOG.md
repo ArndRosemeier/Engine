@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.133 (2026-12-07)
+
+- Grass, clover and moss in the joints of painted ground: GroundLayers::with_joints(layer, amount) lets short grass and clover root between a road's flags or a yard's cobbles (each blade picks the deepest point of its cell), and moss and dark earth fill the joints in patches. Streamed grass reads the painted ground's relief for it.
+
 ## 0.132 (2026-12-07)
 
 - Characters look at things, aim and reach: world.set_look_at turns head, neck and a share of the spine toward a point within limits, set_aim turns the chest so a bow or staff points at a target, set_hand_ik puts a hand on a point or on the other hand for a two-handed grip; all ease in and out on top of clips and layers
