@@ -23,6 +23,7 @@ use super::geom2::{
     chaikin, dist_sq_point_seg, ensure_ccw, min_area_rect, point_in_poly, poly_area, poly_bounds,
     poly_centroid, Poly,
 };
+use super::harbour::{plan_harbour, HarbourPlan, HarbourSite};
 use super::lots::{perimeter_lots, Lot, LotRules};
 use super::rng::{angle_diff, derive_seed, Noise, Part, Rng};
 use super::streets::organic_cuts;
@@ -386,6 +387,9 @@ pub struct TownSite<'a> {
     pub grow_height: Vec<(BuildingKind, f64)>,
     /// How its people build.
     pub culture: Culture,
+    /// A town by the sea: the shore near it. It gets a quay, piers and the
+    /// harbour's trades (tavern, harbour master, warehouses, fisherfolk).
+    pub harbour: Option<HarbourSite>,
 }
 
 impl<'a> TownSite<'a> {
@@ -404,6 +408,7 @@ impl<'a> TownSite<'a> {
             grow_most: Vec::new(),
             grow_height: Vec::new(),
             culture: Culture::human(),
+            harbour: None,
         }
     }
 }
@@ -849,6 +854,8 @@ pub struct TownPlan {
     pub fixtures: Vec<Fixture>,
     /// How its people build (the site's).
     pub culture: Culture,
+    /// Its harbour (a town by the sea): quay, piers and berths.
+    pub harbour: Option<HarbourPlan>,
 }
 
 /// A yard forge's half width along the wall and its flue's top (m).
@@ -900,11 +907,14 @@ fn first_min<T, K: PartialOrd>(
 struct Fixer<'w> {
     list: Vec<Fixture>,
     wet: &'w dyn Fn(f64, f64) -> bool,
+    /// The quay: the water under its paving is no matter.
+    quay: Option<Poly>,
 }
 
 impl Fixer<'_> {
     fn wet_at(&self, x: f64, z: f64) -> bool {
         wet_near(self.wet, x, z, FIXTURE_REACH)
+            && !self.quay.as_ref().is_some_and(|q| point_in_poly(q, x, z))
     }
     fn add(
         &mut self,
@@ -973,6 +983,101 @@ impl Fixer<'_> {
     }
 }
 
+/// A house this near the quay (its door, m) fronts it: the harbour's trades take such houses.
+const QUAY_FRONT: f64 = 6.0;
+/// A door this near the quay (m, its doorstep) opens onto its paving.
+const QUAY_DOOR: f64 = 0.5;
+/// Where none fronts it, the harbour's trades take the nearest houses within this of the quay (m).
+const QUAY_NEAR: f64 = 30.0;
+
+/// The way from the market down to the quay: from the market's middle to the quay's middle, a little bent.
+fn harbour_way(market: &[f64], h: &HarbourPlan) -> Poly {
+    let [mx, mz] = poly_centroid(market);
+    let i = (h.edge.len() / 2) / 2;
+    // To the quay's back edge, then a few metres onto it, so the way meets the paving.
+    let qx = h.back[i * 2] + h.out[i * 2] * 4.0;
+    let qz = h.back[i * 2 + 1] + h.out[i * 2 + 1] * 4.0;
+    let l = (qx - mx).hypot(qz - mz).max(1e-6);
+    let k = ((l / 14.0).round() as usize).max(2);
+    let mut pts = Vec::new();
+    for j in 0..=k {
+        let t = j as f64 / k as f64;
+        let bend = (t * PI).sin() * 6.0f64.min(l * 0.05);
+        pts.push(mx + (qx - mx) * t - ((qz - mz) / l) * bend);
+        pts.push(mz + (qz - mz) * t + ((qx - mx) / l) * bend);
+    }
+    pts
+}
+
+/// The harbour's fixtures on the quay: a crane by each pier's root, cargo
+/// stacked by it, nets drying along the quay and a few fish stalls in a row,
+/// all a little in from the water's edge.
+fn harbour_fixtures(h: &HarbourPlan, fx: &mut Fixer, r: &mut Rng, buildings: &[TownBuilding]) {
+    let n = h.edge.len() / 2;
+    // Cranes and cargo are the warehouses' work, nets the fisherfolk's; else the harbour master's people's.
+    let nearest_of = |trade: &str, x: f64, z: f64| {
+        first_min(buildings.iter().filter(|b| b.trade == trade), |b| {
+            (b.cx - x).hypot(b.cz - z)
+        })
+        .map(|b| b.id)
+    };
+    let owner = |trade: &str, x: f64, z: f64| {
+        nearest_of(trade, x, z).or_else(|| nearest_of("harbourmaster", x, z))
+    };
+    let at = |i: i64, inland: f64, along: f64| -> (f64, f64, f64) {
+        let k = i.clamp(0, n as i64 - 1) as usize;
+        let (ox, oz) = (h.out[k * 2], h.out[k * 2 + 1]);
+        (
+            h.edge[k * 2] - ox * inland - oz * along,
+            h.edge[k * 2 + 1] - oz * inland + ox * along,
+            oz.atan2(ox),
+        )
+    };
+    let nearest = |x: f64, z: f64| {
+        first_min(0..n, |&i| (h.edge[i * 2] - x).hypot(h.edge[i * 2 + 1] - z)).unwrap_or(0)
+    };
+    let mut used: Vec<usize> = Vec::new();
+    for p in &h.piers {
+        let i = nearest(p.x0, p.z0);
+        used.push(i);
+        let side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        // The crane faces the water; the cargo waits behind it.
+        let (x, z, yaw) = at(i as i64, 3.2, side * (p.half + 3.5));
+        let o = owner("warehouse", x, z);
+        fx.add(buildings, FixtureKind::Crane, x, z, yaw, o);
+        let (cx, cz, _) = at(i as i64, 7.5, side * (p.half + 4.5));
+        let t = r.range(-0.3, 0.3);
+        let o = owner("warehouse", cx, cz);
+        fx.add(buildings, FixtureKind::Cargo, cx, cz, yaw + t, o);
+        let (dx, dz, _) = at(i as i64, 7.5, -side * (p.half + 5.0));
+        let t = r.range(-0.3, 0.3);
+        let o = owner("warehouse", dx, dz);
+        fx.add(buildings, FixtureKind::Cargo, dx, dz, yaw + t, o);
+    }
+    // Along the rest of the quay: nets and fish stalls, clear of the piers' roots.
+    let free = |i: usize| {
+        used.iter()
+            .all(|&u| (u as f64 - i as f64).abs() * 4.0 > 14.0)
+    };
+    let mut stalls = 0;
+    let mut i = 2;
+    while i + 2 < n {
+        if free(i) {
+            let roll = r.float();
+            if roll < 0.3 && stalls < 4 {
+                let (x, z, yaw) = at(i as i64, 6.0, 0.0);
+                fx.add(buildings, FixtureKind::Fishstall, x, z, yaw, None);
+                stalls += 1;
+            } else if roll < 0.55 {
+                let (x, z, yaw) = at(i as i64, 4.5, 0.0);
+                let o = owner("fisher", x, z);
+                fx.add(buildings, FixtureKind::Nets, x, z, yaw, o);
+            }
+        }
+        i += 3;
+    }
+}
+
 /// Plans a town on `site`. The same site gives the same town.
 pub fn plan_town(site: &TownSite) -> TownPlan {
     let seed = derive_seed(site.seed, &[Part::S("town")]);
@@ -1024,6 +1129,23 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         height,
     );
     keep_dry(&mut outline, cx, cz, wet);
+    // A town by the sea: its quay along the waterline, piers out over the water, and a way down from the market to it.
+    let depth = |x: f64, z: f64| site.water.map_or(0.0, |w| w(x, z));
+    let harbour = site
+        .harbour
+        .as_ref()
+        .and_then(|h| plan_harbour(h, cx, cz, radius, height, &depth, 1.15, 30.0));
+    // The town comes down to its quay (the outline keeps short of the water, the quay runs along it).
+    if let Some(h) = &harbour {
+        let joined = union(&[outline.clone(), h.quay.clone()]);
+        if let Some(big) = joined
+            .iter()
+            .max_by(|a, b| shape_area(a).total_cmp(&shape_area(b)))
+        {
+            outline = ensure_ccw(big.outer.clone());
+        }
+    }
+    let harbour_way = harbour.as_ref().map(|h| harbour_way(&market, h));
 
     // 4. The ground between: the outline less roads, market and edge track, split by lanes.
     let mut streets: Vec<TownStreet> = roads
@@ -1048,6 +1170,21 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         Cap::Round,
     ));
     open_polys.push(market.clone());
+    if let (Some(h), Some(way)) = (&harbour, &harbour_way) {
+        streets.push(TownStreet {
+            kind: StreetKind::Lane,
+            pts: way.clone(),
+            width: ROAD_W,
+            closed: false,
+        });
+        open_polys.push(h.quay.clone());
+        open_polys.extend(shapes_to_polys(&stroke_polylines(
+            std::slice::from_ref(way),
+            ROAD_W / 2.0,
+            Join::Round,
+            Cap::Round,
+        )));
+    }
     let open = union(&open_polys);
     let sectors = difference(std::slice::from_ref(&outline), &shapes_to_polys(&open));
     let mut lanes: Vec<Poly> = Vec::new();
@@ -1110,6 +1247,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     let mut fx = Fixer {
         list: Vec::new(),
         wet,
+        quay: harbour.as_ref().map(|h| h.quay.clone()),
     };
     let dist = |x: f64, z: f64| s.inner.max((x - cx).hypot(z - cz) / radius * s.spread);
     let near = |b: &Shape| {
@@ -1238,7 +1376,54 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         bs[i].trade = trade.to_string();
         Some(i)
     }
-    if s.inn {
+    // By the sea the inn is the sailors' tavern on the quay, the harbour master keeps a hall there and cargo waits in warehouses.
+    let on_quay = |b: &TownBuilding| {
+        harbour.as_ref().map_or(f64::INFINITY, |h| {
+            dist_to_poly(&h.quay, b.door[0], b.door[1])
+        })
+    };
+    // The houses fronting the quay, biggest first; where too few front it, the nearest to it after them.
+    let quay_front = |bs: &[TownBuilding]| -> Option<usize> {
+        let h = homes(bs);
+        first_min(
+            h.iter().copied().filter(|&i| on_quay(&bs[i]) < QUAY_FRONT),
+            |&i| -area(&bs[i]),
+        )
+        .or_else(|| {
+            first_min(
+                h.iter().copied().filter(|&i| on_quay(&bs[i]) < QUAY_NEAR),
+                |&i| on_quay(&bs[i]),
+            )
+        })
+    };
+    let mut tavern = None;
+    if harbour.is_some() {
+        if s.inn {
+            let pick = quay_front(&buildings);
+            tavern = take(&mut buildings, pick, BuildingKind::Inn, "innkeeper");
+            if let Some(i) = tavern {
+                buildings[i].floors = buildings[i].floors.max(2);
+                buildings[i].household = 4;
+            }
+        }
+        let pick = quay_front(&buildings);
+        if let Some(i) = take(&mut buildings, pick, BuildingKind::Hall, "harbourmaster") {
+            buildings[i].floors = buildings[i].floors.max(2);
+            buildings[i].wall = WallKind::Stone;
+            buildings[i].household = 2;
+        }
+        let piers = harbour.as_ref().map_or(0, |h| h.piers.len());
+        for _ in 0..3.min(piers + 1) {
+            let pick = quay_front(&buildings);
+            take(&mut buildings, pick, BuildingKind::Workshop, "warehouse");
+        }
+        // Fisherfolk mend their nets on the quay; beside them the herbalist brews for the harbour.
+        for trade in ["fisher", "herbalist"] {
+            let pick = quay_front(&buildings);
+            take(&mut buildings, pick, BuildingKind::Workshop, trade);
+        }
+    }
+    if s.inn && tavern.is_none() {
         let h = homes(&buildings);
         let pick = first_min(
             h.iter()
@@ -1465,8 +1650,31 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         }
     }
 
+    // A door that opens onto the quay is walked up to from its paving: a landing at the paving's height reaches over
+    // to it from the wall, and its steps (if any) start there.
+    if let Some(h) = &harbour {
+        for b in &mut buildings {
+            let on = point_in_poly(&h.quay, b.door[0], b.door[1])
+                || dist_to_poly(&h.quay, b.door[0], b.door[1]) < QUAY_DOOR;
+            if !on || h.quay_y <= b.door_ground_y {
+                continue;
+            }
+            let mut d = 0.0;
+            while d < 3.0
+                && !point_in_poly(&h.quay, b.cx - b.vx * (b.hv + d), b.cz - b.vz * (b.hv + d))
+            {
+                d += 0.05;
+            }
+            b.door_ground_y = h.quay_y;
+            b.door_landing = Some(d + 0.1);
+        }
+    }
+
     // 8. The fixtures.
     let mut fr = rng.fork(&["fixtures".into()]);
+    if let Some(h) = &harbour {
+        harbour_fixtures(h, &mut fx, &mut fr, &buildings);
+    }
     let [mx, mz] = poly_centroid(&market);
     let (a, b, c) = (fr.range(-3.0, 3.0), fr.range(-3.0, 3.0), fr.range(-PI, PI));
     fx.add(&buildings, FixtureKind::Well, mx + a, mz + b, c, None);
@@ -1803,6 +2011,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         buildings,
         fixtures: fx.list,
         culture: site.culture.clone(),
+        harbour,
     }
 }
 

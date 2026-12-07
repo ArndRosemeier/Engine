@@ -38,10 +38,12 @@ pub enum BuildingMat {
     Iron = 12,
     /// Raw rock (standing stones, boulders).
     Rock = 13,
+    /// Laid flagstones: a quay's or a square's paving.
+    Flags = 14,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 14;
+pub const BUILDING_MAT_COUNT: usize = 15;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -60,6 +62,7 @@ impl BuildingMat {
         BuildingMat::Hide,
         BuildingMat::Iron,
         BuildingMat::Rock,
+        BuildingMat::Flags,
     ];
 }
 

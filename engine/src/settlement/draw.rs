@@ -37,6 +37,7 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Hide => MedievalLayer::Hide.into(),
         BuildingMat::Iron => MedievalLayer::Iron.into(),
         BuildingMat::Rock => NaturalLayer::RockFace.into(),
+        BuildingMat::Flags => MedievalLayer::Flagstone.into(),
     }
 }
 
@@ -77,6 +78,8 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Hide => (0.0, 0.0, 0.3),
         BuildingMat::Iron => (0.0, 0.0, 0.2),
         BuildingMat::Rock => (0.0, 0.08, 0.3),
+        // Walked on: no moss, a little lichen, salt and wet stains.
+        BuildingMat::Flags => (0.0, 0.05, 0.35),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -307,7 +310,25 @@ pub fn town_pieces(
                 .collect()
         })
         .collect();
-    per_cell.into_iter().flatten().collect()
+    let mut pieces: Vec<TownPiece> = per_cell.into_iter().flatten().collect();
+    // The harbour: quay and piers, one piece per material round the quay's middle.
+    if let Some(h) = &plan.harbour {
+        let [qx, qz] = super::geom2::poly_centroid(&h.quay);
+        let origin = [qx, 0.0, qz];
+        let near = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, true));
+        let far = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, false));
+        for (k, (near, far)) in near.into_iter().zip(far).enumerate() {
+            if !near.index.is_empty() || !far.index.is_empty() {
+                pieces.push(TownPiece {
+                    origin,
+                    mat: BuildingMat::ALL[k],
+                    near,
+                    far,
+                });
+            }
+        }
+    }
+    pieces
 }
 
 /// One mesh per material, in [`BuildingMat::ALL`] order.
