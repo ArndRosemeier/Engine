@@ -10,6 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.170 (2026-12-07)
 
 - Caves carved into generated ground (a dungeon under a hill) show bare rock and earth: no grass or painted ground from the surface above, and no red-crag beds.
+- A water window that moves on no longer floods dry ground it did not reach before: a cave floor far under the old window's land came back under a film of water, and a camera there rendered as underwater.
 
 ## 0.169 (2026-12-07)
 
