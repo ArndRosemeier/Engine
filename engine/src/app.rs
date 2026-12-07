@@ -405,6 +405,10 @@ impl App {
         } else {
             Default::default()
         };
+        if self.frame_index > 0 {
+            // Setup is over: a file this thread reads now stops a frame.
+            crate::cpu_trace::watch_main_thread_loads();
+        }
         let update_cpu = cpu_now!(self);
         let process_cpu = self
             .world
@@ -731,7 +735,13 @@ impl App {
                     tested: gpu.occlusion_tested,
                     hidden: gpu.occlusion_hidden,
                 });
-            let notes = self.world.take_hitch_spans();
+            let mut notes = self.world.take_hitch_spans();
+            let loads = crate::cpu_trace::take_main_thread_loads();
+            notes.extend(loads.into_iter().map(|(name, ms)| HitchSpan {
+                name,
+                ms,
+                detail: String::new(),
+            }));
             let phases = HitchPhases {
                 update_ms,
                 anim_ms,

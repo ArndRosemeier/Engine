@@ -776,8 +776,9 @@ pub struct WorldStream {
     // [round the focus, round the first far view].
     ground_centre: [Option<(Vec2, f32)>; 2],
     ground_pending: [Option<crate::ground_map::GroundMap>; 2],
-    /// Where the land's top was last made round (or is being made).
-    land_top_centre: Option<Vec2>,
+    /// Where the land's top was last made round (or is being made), and
+    /// for which atlas size.
+    land_top_centre: Option<(Vec2, u32)>,
     /// A finished one, waiting for `update_land_top` (`None` inside: no
     /// caves there, so no map).
     land_top_pending: Option<Option<crate::ground_map::LandTop>>,
@@ -1107,7 +1108,7 @@ impl WorldStream {
                     self.inflight.remove(&JobKey::LandTop);
                     // A map made for a place the focus has since left by a
                     // jump is dropped; the next one is on its way.
-                    if self.land_top_centre == Some(centre) {
+                    if self.land_top_centre.map(|(c, _)| c) == Some(centre) {
                         self.land_top_pending = Some(top);
                     }
                 }
@@ -1810,22 +1811,33 @@ impl WorldStream {
             world.set_land_top(top.map(Arc::new));
         }
         let c = Vec2::new(focus.x, focus.z);
+        // The lighting's height atlas, which the map is resampled to on the
+        // worker (the main thread only uploads it).
+        let atlas = world
+            .shadows()
+            .map_or(crate::ShadowSettings::default().atlas_size, |s| {
+                s.atlas_size
+            });
         let stale = self
             .land_top_centre
-            .is_none_or(|old| (old - c).length() > LAND_TOP_MOVE);
+            .is_none_or(|(old, size)| (old - c).length() > LAND_TOP_MOVE || size != atlas);
         if !stale || self.inflight.contains(&JobKey::LandTop) {
             return;
         }
         self.inflight.insert(JobKey::LandTop);
-        self.land_top_centre = Some(c);
+        self.land_top_centre = Some((c, atlas));
         let gen = self.gen.clone();
         let tx = self.tx.clone();
         self.pool.spawn(move || {
             let half = Vec2::splat(LAND_TOP_HALF);
             let top = gen.carved_below(c - half, c + half).map(|_| {
-                crate::ground_map::LandTop::build(c, LAND_TOP_HALF, LAND_TOP_CELL, &|x, z| {
-                    gen.height(x, z)
-                })
+                crate::ground_map::LandTop::build(
+                    c,
+                    LAND_TOP_HALF,
+                    LAND_TOP_CELL,
+                    atlas,
+                    &|x, z| gen.height(x, z),
+                )
             });
             let _ = tx.send(JobOut::LandTop { centre: c, top });
         });

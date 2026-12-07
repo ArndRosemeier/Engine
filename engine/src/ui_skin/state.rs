@@ -103,6 +103,7 @@ pub(crate) struct ImageRead {
 pub(crate) fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
     let base = std::env::current_dir().map_err(|e| e.to_string())?;
     let path = crate::model::resolve_allowed_path(path, &base).map_err(|e| e.to_string())?;
+    let _watch = crate::cpu_trace::load_watch("UI image", &path);
     let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut rgba = img.to_rgba8();
     let aspect = rgba.width() as f32 / rgba.height().max(1) as f32;

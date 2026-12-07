@@ -50,6 +50,7 @@ impl Sound {
     /// Decode a sound file (`.wav`, `.ogg`, `.mp3` or `.flac`).
     pub fn load(path: impl AsRef<Path>) -> EngineResult<Self> {
         let path = path.as_ref();
+        let _watch = crate::cpu_trace::load_watch("sound", path);
         let bytes = std::fs::read(path)?;
         Self::from_bytes(bytes).map_err(|e| {
             EngineError::Audio(format!("{} could not be decoded: {e}", path.display()))

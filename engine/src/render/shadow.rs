@@ -136,28 +136,6 @@ pub fn cascade_view_proj(
     proj * view
 }
 
-/// The land's top resampled onto the atlas, which then covers exactly the
-/// map (`top.origin`, `top.cell * (top.n - 1)` metres).
-pub fn fill_land_atlas(pixels: &mut [f32], size: u32, top: &crate::ground_map::LandTop) {
-    let size_n = size as usize;
-    if pixels.len() != size_n * size_n {
-        panic!("height atlas pixels len {} != {size}×{size}", pixels.len());
-    }
-    let extent = top.cell * (top.n - 1) as f32;
-    let step = extent / size as f32;
-    use rayon::prelude::*;
-    pixels
-        .par_chunks_mut(size_n)
-        .enumerate()
-        .for_each(|(z, row)| {
-            let wz = top.origin.y + (z as f32 + 0.5) * step;
-            for (x, pixel) in row.iter_mut().enumerate() {
-                let wx = top.origin.x + (x as f32 + 0.5) * step;
-                *pixel = top.sample(wx, wz).unwrap_or(MISSING_HEIGHT);
-            }
-        });
-}
-
 /// Rasterise resident contact heights into a world-XZ atlas (render space).
 ///
 /// Missing coverage is [`MISSING_HEIGHT`] so the shader march never hits empty sky.
@@ -2261,21 +2239,22 @@ impl ShadowGpu {
         // A streamed world with caves: the land's top goes into the atlas,
         // for `land_top` only (no terrain shadow is read from it).
         if uniforms.flags & (FLAG_ATLAS | FLAG_FORMULA) == 0 {
-            if let Some(top) = world.land_top() {
+            // (A map resampled for another atlas size is on its way out: the
+            // stream makes the next one for this size.)
+            if let Some(top) = world.land_top().filter(|t| t.atlas_size == self.atlas_size) {
                 let key = world.land_top_epoch();
                 if self.land_top_key != Some(key) {
                     self.land_top_key = Some(key);
                     self.atlas_generation += 1;
-                    let extent = top.cell * (top.n - 1) as f32;
-                    fill_land_atlas(&mut self.atlas_pixels, self.atlas_size, top);
+                    // Resampled on the stream's worker: only the upload here.
                     upload_atlas(
                         queue,
                         &self.horizon.ground_texture,
-                        &self.atlas_pixels,
+                        &top.atlas,
                         self.atlas_size,
                     );
                     self.atlas_origin_xz = [top.origin.x, top.origin.y];
-                    self.atlas_extent = extent;
+                    self.atlas_extent = top.extent();
                 }
                 // A sun straight overhead: the map of horizon heights is the
                 // ground itself.
