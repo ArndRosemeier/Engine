@@ -25,13 +25,17 @@ impl World {
         profile: CrowdProfile,
     ) -> EngineResult<CrowdId> {
         let clips = profile.validate(&model)?;
-        let (far, far_source) = match &profile.far_model {
-            Some(m) => (Some(m.clone()), Vec::new()),
-            None if profile.far_detail < 1.0 => {
+        // (Taken out: the crowd's profile is copied every frame.)
+        let mut profile = profile;
+        let simplified = profile.far_simplified.take();
+        let (far, far_source) = match (&profile.far_model, simplified) {
+            (Some(m), _) => (Some(m.clone()), Vec::new()),
+            (None, Some(f)) => (Some(f.model), f.source),
+            (None, None) if profile.far_detail < 1.0 => {
                 let (far, source) = far_model(&model, profile.far_detail);
                 (Some(Arc::new(far)), source)
             }
-            None => (None, Vec::new()),
+            (None, None) => (None, Vec::new()),
         };
         let crowd = Crowd {
             model,
