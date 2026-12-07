@@ -14,7 +14,9 @@
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
 //! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
-//! into turf mounds, turf and thatch roofs. `VILLAGE_GROUND=painted` lays
+//! into turf mounds, turf and thatch roofs; `coastal` as Valenport does:
+//! lime-washed houses over limestone, low tile roofs, arcades and balconies;
+//! `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
@@ -22,6 +24,7 @@
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
 use engine::settlement::camp::{plan_camp, CampSite, CampThing};
+use engine::settlement::harbour::HarbourSite;
 use engine::settlement::town::{
     plan_town, BuildingKind, Culture, FixtureKind, StreetKind, TownPlan, TownSite,
 };
@@ -33,10 +36,50 @@ use engine::settlement::{
 use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
 use std::sync::Arc;
 
-/// The rolling ground the village stands on (m).
-fn height(x: f64, z: f64) -> f64 {
-    2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos() + 0.6 * ((x + z) / 17.0).sin()
+/// A coastal town stands on a slope down to the sea (set once at startup).
+static COAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Where the shore runs for a coastal town (z, m) at `x`.
+fn shore(x: f64) -> f64 {
+    70.0 + 12.0 * (x / 60.0).sin()
 }
+
+/// The rolling ground the village stands on (m); for a coastal town it
+/// climbs inland from the shore and falls away under the sea (level 0).
+fn height(x: f64, z: f64) -> f64 {
+    let base = 2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos() + 0.6 * ((x + z) / 17.0).sin();
+    if !COAST.load(std::sync::atomic::Ordering::Relaxed) {
+        return base;
+    }
+    let d = shore(x) - z;
+    if d > 0.0 {
+        base * 0.4 + 0.6 + (d * 0.09).min(14.0)
+    } else {
+        base * 0.4 + 0.6 + (d * 0.18).max(-14.0)
+    }
+}
+
+/// Water depth over the ground (sea level 0).
+fn sea_depth(x: f64, z: f64) -> f64 {
+    (-height(x, z)).max(0.0)
+}
+
+/// The sea: a broad surface at level 0 that ripples and mirrors the sky.
+const SEA: &str = r#"
+fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
+    var o = base;
+    let p = m.world_pos.xz;
+    let t = m.time;
+    let w = sin(p.x * 0.9 + t * 1.3) * 0.5 + sin(p.y * 1.3 - t * 1.1) * 0.5 + sin((p.x + p.y) * 2.7 + t * 2.0) * 0.25;
+    let dx = cos(p.x * 0.9 + t * 1.3) * 0.45 + cos((p.x + p.y) * 2.7 + t * 2.0) * 0.6;
+    let dz = cos(p.y * 1.3 - t * 1.1) * 0.65 + cos((p.x + p.y) * 2.7 + t * 2.0) * 0.6;
+    o.normal = normalize(vec3<f32>(-dx * 0.06, 1.0, -dz * 0.06));
+    o.color = vec4<f32>(vec3<f32>(0.03, 0.16, 0.18) * (0.95 + 0.05 * w), 0.92);
+    o.roughness = 0.06;
+    o.metallic = 0.0;
+    return o;
+}
+"#;
 
 /// A grid of ground round the village: meadow, and cobbles on the market.
 fn ground(plan: &TownPlan, half: f64, step: f64) -> EngineResult<(Mesh, Mesh)> {
@@ -171,7 +214,7 @@ fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
                 .streets
                 .iter()
                 .any(|s| dist_to_line(&s.pts, x, z) < s.width / 2.0 + 5.0);
-            !inside && !road && (x - cx).hypot(z - cz) > plan.radius * 0.9
+            !inside && !road && (x - cx).hypot(z - cz) > plan.radius * 0.9 && height(x, z) > 0.8
         })
         .places();
     places
@@ -355,12 +398,41 @@ fn main() -> EngineResult<()> {
                 };
                 orc_camp(world, &mut scene, seed, v)?;
             } else {
+                let coast = culture == "coastal";
+                COAST.store(coast, std::sync::atomic::Ordering::Relaxed);
                 let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
+                if coast {
+                    site.water = Some(&sea_depth);
+                    site.harbour = Some(HarbourSite {
+                        x: 0.0,
+                        z: shore(0.0),
+                        dx: 0.0,
+                        dz: 1.0,
+                    });
+                }
                 if culture == "halfling" {
                     site.culture = Culture::halfling();
+                } else if culture == "coastal" {
+                    site.culture = Culture::coastal();
                 }
                 let plan = plan_town(&site);
 
+                if coast {
+                    let sea = world.add_material(CustomMaterial::new("sea", SEA).see_through())?;
+                    let r = plan.radius as f32 * 6.0;
+                    let mut m = Mesh::new();
+                    let (a, b, c, d) = (
+                        m.add_point(Vec3::new(-r, 0.0, -r))?,
+                        m.add_point(Vec3::new(-r, 0.0, r))?,
+                        m.add_point(Vec3::new(r, 0.0, r))?,
+                        m.add_point(Vec3::new(r, 0.0, -r))?,
+                    );
+                    m.add_quad(a, b, c, d)?;
+                    let water = world.spawn(m);
+                    world.set_custom_material(water, sea)?;
+                    world.report("harbour", plan.harbour.is_some());
+                    world.check("the coastal town has a harbour", plan.harbour.is_some());
+                }
                 let painted = std::env::var("VILLAGE_GROUND").is_ok_and(|g| g == "painted");
                 let town = if painted {
                     Some(painted_ground(world, &plan)?)
@@ -406,12 +478,21 @@ fn main() -> EngineResult<()> {
                 // Trees round the village: oaks, limes and birches in clumps,
                 // off the streets and out of the plots.
                 let trees = trees_round(&plan)?;
-                let kinds = [
-                    (TreeSpecies::Oak, 0),
-                    (TreeSpecies::Linden, 1),
-                    (TreeSpecies::Birch, 2),
-                    (TreeSpecies::Oak, 3),
-                ];
+                let kinds = if culture == "coastal" {
+                    [
+                        (TreeSpecies::Cypress, 0),
+                        (TreeSpecies::Plane, 1),
+                        (TreeSpecies::Cypress, 2),
+                        (TreeSpecies::Juniper, 3),
+                    ]
+                } else {
+                    [
+                        (TreeSpecies::Oak, 0),
+                        (TreeSpecies::Linden, 1),
+                        (TreeSpecies::Birch, 2),
+                        (TreeSpecies::Oak, 3),
+                    ]
+                };
                 let models = build_all(&kinds, |&(s, v)| tree_model(s, v))?;
                 for (tree, mine) in models.iter().zip(Scatter::split(&trees, kinds.len(), 5)) {
                     if !mine.is_empty() {
@@ -455,17 +536,58 @@ fn main() -> EngineResult<()> {
                     scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
                 } else if view == "home" {
                     // In front of a home's door: a hill home in a halfling village.
+                    // In a coastal town: the first house with an arcade.
                     let home = plan
                         .buildings
                         .iter()
-                        .find(|b| b.kind == BuildingKind::Cottage)
+                        .find(|b| b.style.arcade)
+                        .or(plan
+                            .buildings
+                            .iter()
+                            .find(|b| b.kind == BuildingKind::Cottage))
                         .or(plan.buildings.first());
                     if let Some(b) = home {
                         let [dx, dz, _] = b.door;
                         let (ox, oz) = (-b.vx, -b.vz);
-                        let (ex, ez) = (dx + ox * 7.5 + oz * 2.0, dz + oz * 7.5 - ox * 2.0);
+                        let back = if b.style.arcade { 9.0 } else { 7.5 };
+                        let (ex, ez) = (dx + ox * back + oz * 2.0, dz + oz * back - ox * 2.0);
                         scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
                         scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 1.4, dz as f32);
+                    }
+                } else if view == "quay" {
+                    // On the quay near one end, looking along it past the piers to the town.
+                    if let Some(h) = &plan.harbour {
+                        let n = h.edge.len() / 2;
+                        let (i, j) = (n / 8, n / 2);
+                        let at = |k: usize, inland: f64| {
+                            (
+                                h.edge[k * 2] - h.out[k * 2] * inland,
+                                h.edge[k * 2 + 1] - h.out[k * 2 + 1] * inland,
+                            )
+                        };
+                        let (ex, ez) = at(i, 3.0);
+                        let (ax, az) = at(j, 14.0);
+                        let y = h.quay_y as f32;
+                        scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
+                        scene.at = Vec3::new(ax as f32, y + 4.0, az as f32);
+                    }
+                } else if view == "pier" {
+                    // Out on a pier, looking back at the quay, its boats and the town above it.
+                    if let Some(p) = plan
+                        .harbour
+                        .as_ref()
+                        .and_then(|h| h.piers.get(h.piers.len() / 2))
+                    {
+                        let l = (p.x1 - p.x0).hypot(p.z1 - p.z0);
+                        let (ux, uz) = ((p.x1 - p.x0) / l, (p.z1 - p.z0) / l);
+                        let (ex, ez) = (
+                            p.x0 + ux * l * 0.6 + uz * 1.0,
+                            p.z0 + uz * l * 0.6 - ux * 1.0,
+                        );
+                        let (ax, az) = (p.x0 - uz * 14.0 - ux * 4.0, p.z0 + ux * 14.0 - uz * 4.0);
+                        let y = p.deck_y as f32;
+                        scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
+                        scene.at = Vec3::new(ax as f32, y + 2.0, az as f32);
                     }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;

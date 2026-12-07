@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.140 (2026-12-07)
+
+- Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields); harbours: a town by the sea gets a stone quay along the waterline with flagstone paving, timber piers on piles out to deep water, cranes and cargo by the piers, nets and fish stalls, a way down from the market, and its tavern, harbour master, warehouses and fisherfolk on the quay (TownSite::harbour, settlement::harbour; VILLAGE_CULTURE=coastal VILLAGE_VIEW=quay) Quays are dressed: coping stones along the edge, a dark wet tide line with weed, iron bollards, barrels, crates and rope coils, and fishing boats moored alongside (VILLAGE_VIEW=pier).
+
 ## 0.139 (2026-12-07)
 
 - Faces from glTF files: a model's named morph targets (blink, smile, pain) load as live ones, so World::set_morph_weight works on them
