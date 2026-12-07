@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.116 (2026-12-07)
+
+- Ivy on old stone: vines that climb faces and strands that hang from ledges and arches (IvyGrowth)
+
 ## 0.115 (2026-12-07)
 
 - Animation layers: a clip on the upper body while the legs keep running (a sword swing while running), additive layers (a flinch on any stance), state-machine overlays that play on a trigger, clip events from layers
