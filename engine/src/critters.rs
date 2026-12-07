@@ -69,6 +69,17 @@ pub trait CritterGround {
     fn height(&self, x: f32, z: f32) -> f32;
     /// What grows at `x`, `z`.
     fn habitat(&self, x: f32, z: f32) -> Habitat;
+    /// How tall the grass or crop stands over the ground at `x`, `z`
+    /// (metres; 0 for bare ground and paving). Birds on the ground stand in
+    /// its top, so their heads and backs show above it, and resting
+    /// butterflies sit on it.
+    fn cover(&self, _x: f32, _z: f32) -> f32 {
+        0.0
+    }
+    /// Where a bird stands at `x`, `z`: the ground, raised into the cover.
+    fn perch(&self, x: f32, z: f32) -> f32 {
+        self.height(x, z) + self.cover(x, z) * 0.75
+    }
 }
 
 /// This frame's view of the world for [`Critters::update`].
@@ -94,6 +105,9 @@ pub struct CritterSettings {
     pub cell_m: f32,
     /// Mean butterflies per meadow cell by day.
     pub butterflies: f32,
+    /// Butterflies live only within this distance of the focus (metres):
+    /// further off they are too small to see.
+    pub butterfly_m: f32,
     /// Chance that a meadow cell holds a flock of songbirds.
     pub flocks: f32,
     /// Birds in a flock (smallest, largest).
@@ -117,13 +131,14 @@ impl Default for CritterSettings {
         Self {
             radius_m: 70.0,
             cell_m: 22.0,
-            butterflies: 2.5,
+            butterflies: 3.0,
+            butterfly_m: 32.0,
             flocks: 0.14,
             flock_size: (7, 16),
             midges: 0.35,
             fireflies: 14.0,
             moths_per_lamp: 6,
-            startle_m: 11.0,
+            startle_m: 15.0,
             shy_m: 1.8,
             amount: 1.0,
         }
@@ -138,6 +153,7 @@ impl CritterSettings {
             && self.cell_m >= 4.0
             && [
                 self.butterflies,
+                self.butterfly_m,
                 self.flocks,
                 self.midges,
                 self.fireflies,
@@ -221,10 +237,11 @@ fn cell_seed(seed: u64, cx: i32, cz: i32, salt: u64) -> u64 {
 
 /// Wing-beat frames drawn per kind; agents pick the nearest one.
 const FRAMES: usize = 6;
-/// Small life is drawn a little larger than life so it reads at game
-/// distances (a sparrow is 15 cm, a cabbage white 5 cm across).
-const BUTTERFLY_SCALE: f32 = 0.8;
-const BIRD_SCALE: f32 = 1.25;
+/// Small life is drawn larger than life so it reads at game distances (a
+/// sparrow is 15 cm, a cabbage white 5 cm across). At true size a flying
+/// finch 15 m away is a 2 px dot in Full HD; at 2x it shows as a bird.
+const BUTTERFLY_SCALE: f32 = 1.0;
+const BIRD_SCALE: f32 = 2.0;
 /// Frame used for folded wings (resting butterfly, bird on the ground or
 /// between beats).
 const FOLDED: usize = FRAMES - 1;
@@ -825,12 +842,68 @@ struct Flock {
     rng: Rng,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Cell {
     flutters: Vec<usize>,
+    /// Butterflies are dealt (the cell is within `butterfly_m`).
+    near: bool,
+    habitat: Habitat,
+    flowers: f32,
     midges: Option<EmitterId>,
     fireflies: Option<EmitterId>,
     spot: Vec3,
+}
+
+/// A flock of `n` birds of `species` on the ground round `centre`.
+fn make_flock(
+    ground: &dyn CritterGround,
+    species: usize,
+    centre: Vec3,
+    n: u32,
+    home: (i32, i32),
+    seed: u64,
+) -> Flock {
+    let mut rng = Rng::new(seed);
+    let mut flock = Flock {
+        species,
+        birds: Vec::new(),
+        centre,
+        target: centre,
+        state: FlockState::Ground,
+        restless: rng.range(40.0, 160.0),
+        home,
+        rng: Rng::new(rng.next()),
+    };
+    for _ in 0..n {
+        let (bx, bz) = rng.disc();
+        let x = centre.x + bx * 2.2;
+        let z = centre.z + bz * 2.2;
+        let v = rng.range(0.85, 1.12);
+        flock.birds.push(Bird {
+            pos: Vec3::new(x, ground.perch(x, z), z),
+            vel: Vec3::ZERO,
+            yaw: rng.f() * 360.0,
+            pitch: 0.0,
+            state: BirdState::Ground,
+            phase: rng.f() * std::f32::consts::TAU,
+            bound: 0.0,
+            hop: rng.range(0.2, 2.0),
+            peck: 0.0,
+            tint: Color::rgb01_unchecked(v, v, v),
+        });
+    }
+    flock
+}
+
+/// Kinds of songbird a flock can be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Songbird {
+    /// Brown, grey-bellied: towns and farmyards.
+    Sparrow,
+    /// Glossy near-black, larger: open meadows.
+    Starling,
+    /// Buff with black wings, a yellow bar and a red face: field edges.
+    Finch,
 }
 
 /// Butterflies, moths, songbird flocks, fireflies and midges round a focus.
@@ -907,6 +980,35 @@ impl Critters {
         if at.is_finite() && radius.is_finite() && radius > 0.0 {
             self.startles.push((at, radius));
         }
+    }
+
+    /// Puts a flock of `count` birds down at `at` (a town square, a
+    /// threshing floor, a fresh furrow, a carcass). It behaves like the
+    /// dealt ones: lifts off when startled, lands further on, and goes
+    /// when the focus leaves it behind.
+    pub fn add_flock(
+        &mut self,
+        ground: &dyn CritterGround,
+        at: Vec3,
+        kind: Songbird,
+        count: u32,
+    ) -> EngineResult<()> {
+        if !at.is_finite() || count == 0 || count > 64 {
+            return Err(EngineError::InvalidValue(format!(
+                "a flock needs a finite place and 1..=64 birds (got {count})"
+            )));
+        }
+        let species = match kind {
+            Songbird::Sparrow => 0,
+            Songbird::Starling => 1,
+            Songbird::Finch => 2,
+        };
+        let cm = self.settings.cell_m;
+        let home = ((at.x / cm).floor() as i32, (at.z / cm).floor() as i32);
+        let seed = self.rng.next();
+        self.flocks
+            .push(make_flock(ground, species, at, count, home, seed));
+        Ok(())
     }
 
     /// What lives now.
@@ -1088,6 +1190,35 @@ impl Critters {
                 self.cells.insert((cx, cz), cell);
             }
         }
+        // Butterflies near the focus only: deal them as a cell comes within
+        // reach, let them go when it falls behind.
+        let near = s.butterfly_m;
+        let far = (near + cm).powi(2);
+        let mut deal = Vec::new();
+        let mut drop = Vec::new();
+        for (k, c) in &self.cells {
+            let d = (c.spot - focus).with_y(0.0).length_squared();
+            if day && !c.near && d < near * near {
+                deal.push(*k);
+            } else if c.near && (d > far || !day) {
+                drop.push(*k);
+            }
+        }
+        for k in drop {
+            if let Some(c) = self.cells.get_mut(&k) {
+                c.near = false;
+                for i in std::mem::take(&mut c.flutters) {
+                    if let Some(slot) = self.flutters.get_mut(i) {
+                        if slot.take().is_some() {
+                            self.free_flutters.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        for k in deal {
+            self.deal_butterflies(ground, k);
+        }
         Ok(())
     }
 
@@ -1112,6 +1243,73 @@ impl Critters {
             .retain(|f| !(f.state == FlockState::Ground && f.home == home));
     }
 
+    /// Butterflies round a flower patch of a cell that came near.
+    fn deal_butterflies(&mut self, ground: &dyn CritterGround, key: (i32, i32)) {
+        let s = self.settings;
+        let cm = s.cell_m;
+        let Some(cell) = self.cells.get(&key) else {
+            return;
+        };
+        let (spot, habitat, flowers) = (cell.spot, cell.habitat, cell.flowers);
+        let mut rng = Rng::new(cell_seed(self.seed, key.0, key.1, 2));
+        let amount = s.amount;
+        let mut dealt = Vec::new();
+        // Butterflies round a flower patch.
+        let mean = s.butterflies * flowers * amount;
+        let n = (mean + rng.f() - 0.5).round().max(0.0) as usize;
+        let (px, pz) = rng.disc();
+        let patch = Vec3::new(spot.x + px * cm * 0.3, 0.0, spot.z + pz * cm * 0.3);
+        for _ in 0..n.min(12) {
+            let species = if rng.f() < 0.5 {
+                // Habitat favourites first.
+                let want_meadow = habitat != Habitat::WoodEdge && habitat != Habitat::Wood;
+                let fits: Vec<usize> = (0..BUTTERFLIES.len())
+                    .filter(|&i| BUTTERFLIES[i].meadow == want_meadow)
+                    .collect();
+                fits[(rng.next() % fits.len() as u64) as usize]
+            } else {
+                (rng.next() % BUTTERFLIES.len() as u64) as usize
+            };
+            let (dx, dz) = rng.disc();
+            let x = patch.x + dx * 3.0;
+            let z = patch.z + dz * 3.0;
+            let y = ground.height(x, z) + rng.range(0.3, 1.2);
+            let f = Flutter {
+                pos: Vec3::new(x, y, z),
+                vel: Vec3::ZERO,
+                aim: Vec3::new(x, y, z),
+                home: Vec3::new(patch.x, 0.0, patch.z),
+                roam: rng.range(2.5, 5.0),
+                phase: rng.f() * std::f32::consts::TAU,
+                beat_hz: rng.range(7.0, 10.0),
+                species,
+                scale: BUTTERFLIES[species].size * rng.range(0.85, 1.2),
+                state: if rng.f() < 0.4 {
+                    FlutterState::Rest(rng.f())
+                } else {
+                    FlutterState::Fly
+                },
+                timer: rng.range(1.0, 6.0),
+                lamp: None,
+            };
+            let i = match self.free_flutters.pop() {
+                Some(i) => {
+                    self.flutters[i] = Some(f);
+                    i
+                }
+                None => {
+                    self.flutters.push(Some(f));
+                    self.flutters.len() - 1
+                }
+            };
+            dealt.push(i);
+        }
+        if let Some(cell) = self.cells.get_mut(&key) {
+            cell.flutters = dealt;
+            cell.near = true;
+        }
+    }
+
     fn deal_cell(
         &mut self,
         world: &mut World,
@@ -1130,8 +1328,13 @@ impl Critters {
         let habitat = ground.habitat(spot_x, spot_z);
         let spot = Vec3::new(spot_x, ground.height(spot_x, spot_z), spot_z);
         let mut cell = Cell {
+            flutters: Vec::new(),
+            near: false,
+            habitat,
+            flowers: 0.0,
+            midges: None,
+            fireflies: None,
             spot,
-            ..Default::default()
         };
         let amount = s.amount;
         if amount <= 0.0 || habitat == Habitat::Bare {
@@ -1146,57 +1349,9 @@ impl Critters {
             Habitat::Town => (0.3, 1.2, 0.0, 0.0),
             Habitat::Bare => (0.0, 0.0, 0.0, 0.0),
         };
+        cell.habitat = habitat;
+        cell.flowers = flowers;
         if day {
-            // Butterflies round a flower patch.
-            let mean = s.butterflies * flowers * amount;
-            let n = (mean + rng.f() - 0.5).round().max(0.0) as usize;
-            let (px, pz) = rng.disc();
-            let patch = Vec3::new(spot.x + px * cm * 0.3, 0.0, spot.z + pz * cm * 0.3);
-            for _ in 0..n.min(12) {
-                let species = if rng.f() < 0.5 {
-                    // Habitat favourites first.
-                    let want_meadow = habitat != Habitat::WoodEdge && habitat != Habitat::Wood;
-                    let fits: Vec<usize> = (0..BUTTERFLIES.len())
-                        .filter(|&i| BUTTERFLIES[i].meadow == want_meadow)
-                        .collect();
-                    fits[(rng.next() % fits.len() as u64) as usize]
-                } else {
-                    (rng.next() % BUTTERFLIES.len() as u64) as usize
-                };
-                let (dx, dz) = rng.disc();
-                let x = patch.x + dx * 3.0;
-                let z = patch.z + dz * 3.0;
-                let y = ground.height(x, z) + rng.range(0.3, 1.2);
-                let f = Flutter {
-                    pos: Vec3::new(x, y, z),
-                    vel: Vec3::ZERO,
-                    aim: Vec3::new(x, y, z),
-                    home: Vec3::new(patch.x, 0.0, patch.z),
-                    roam: rng.range(2.5, 5.0),
-                    phase: rng.f() * std::f32::consts::TAU,
-                    beat_hz: rng.range(7.0, 10.0),
-                    species,
-                    scale: BUTTERFLIES[species].size * rng.range(0.85, 1.2),
-                    state: if rng.f() < 0.4 {
-                        FlutterState::Rest(rng.f())
-                    } else {
-                        FlutterState::Fly
-                    },
-                    timer: rng.range(1.0, 6.0),
-                    lamp: None,
-                };
-                let i = match self.free_flutters.pop() {
-                    Some(i) => {
-                        self.flutters[i] = Some(f);
-                        i
-                    }
-                    None => {
-                        self.flutters.push(Some(f));
-                        self.flutters.len() - 1
-                    }
-                };
-                cell.flutters.push(i);
-            }
             // A flock pecking in the grass.
             let home = (cx, cz);
             let away = self.flocks.iter().any(|f| f.home == home);
@@ -1211,35 +1366,9 @@ impl Critters {
                 let n = lo + (rng.next() % (hi - lo + 1) as u64) as u32;
                 let (fx, fz) = rng.disc();
                 let centre = Vec3::new(spot.x + fx * cm * 0.25, 0.0, spot.z + fz * cm * 0.25);
-                let mut flock = Flock {
-                    species,
-                    birds: Vec::new(),
-                    centre,
-                    target: centre,
-                    state: FlockState::Ground,
-                    restless: rng.range(40.0, 160.0),
-                    home,
-                    rng: Rng::new(rng.next()),
-                };
-                for _ in 0..n {
-                    let (bx, bz) = rng.disc();
-                    let x = centre.x + bx * 2.2;
-                    let z = centre.z + bz * 2.2;
-                    let v = rng.range(0.85, 1.12);
-                    flock.birds.push(Bird {
-                        pos: Vec3::new(x, ground.height(x, z), z),
-                        vel: Vec3::ZERO,
-                        yaw: rng.f() * 360.0,
-                        pitch: 0.0,
-                        state: BirdState::Ground,
-                        phase: rng.f() * std::f32::consts::TAU,
-                        bound: 0.0,
-                        hop: rng.range(0.2, 2.0),
-                        peck: 0.0,
-                        tint: Color::rgb01_unchecked(v, v, v),
-                    });
-                }
-                self.flocks.push(flock);
+                let seed = rng.next();
+                self.flocks
+                    .push(make_flock(ground, species, centre, n, home, seed));
             }
             // Midges dancing in the light at an edge or over water.
             if midges > 0.0 && rng.f() < s.midges * midges * amount.min(1.0) {
@@ -1350,7 +1479,7 @@ impl Critters {
                     phase: rng.f() * std::f32::consts::TAU,
                     beat_hz: rng.range(14.0, 20.0),
                     species: 0,
-                    scale: MOTH.size * rng.range(0.7, 1.2),
+                    scale: MOTH.size * rng.range(1.0, 1.5),
                     state: FlutterState::Fly,
                     timer: rng.range(0.2, 1.0),
                     lamp: Some(*lamp),
@@ -1432,14 +1561,15 @@ impl Critters {
                     f.pos.y += (f.phase).sin() * 0.25 * dt;
                     if f.lamp.is_none() {
                         let g = ground.height(f.pos.x, f.pos.z);
-                        if f.pos.y < g + 0.15 {
-                            f.pos.y = g + 0.15;
+                        let top = g + ground.cover(f.pos.x, f.pos.z) + 0.1;
+                        if f.pos.y < top {
+                            f.pos.y = top;
                             f.vel.y = f.vel.y.abs();
                         }
                         // Settle on a flower now and then (not while scared).
                         if f.timer <= 0.0 && threat.is_none() && f.pos.y < g + 0.9 {
                             f.state = FlutterState::Rest(0.0);
-                            f.pos.y = g + rng.range(0.18, 0.45);
+                            f.pos.y = g + ground.cover(f.pos.x, f.pos.z) + rng.range(0.02, 0.2);
                             f.vel = Vec3::ZERO;
                             f.timer = rng.range(2.0, 8.0);
                         }
@@ -1502,8 +1632,8 @@ impl Critters {
                     let d = flock.rng.range(40.0, 100.0);
                     let p = flock.centre + dir * d;
                     let h = ground.habitat(p.x, p.z);
-                    if matches!(h, Habitat::Meadow | Habitat::WoodEdge | Habitat::Town) {
-                        target = Some(Vec3::new(p.x, ground.height(p.x, p.z), p.z));
+                    if matches!(h, Habitat::Meadow | Habitat::Town) {
+                        target = Some(Vec3::new(p.x, ground.perch(p.x, p.z), p.z));
                         break;
                     }
                 }
@@ -1541,7 +1671,7 @@ impl Critters {
                             let step = Vec3::new(dx, 0.0, dz) * 0.22
                                 + to.normalize_or_zero() * (to.length() * 0.06).min(0.15);
                             b.pos += step;
-                            b.pos.y = ground.height(b.pos.x, b.pos.z);
+                            b.pos.y = ground.perch(b.pos.x, b.pos.z);
                             if step.length_squared() > 1e-6 {
                                 b.yaw = step.x.atan2(step.z).to_degrees();
                             }
@@ -1567,15 +1697,20 @@ impl Critters {
                         let to = target - b.pos;
                         let flat = to.with_y(0.0);
                         let dist = flat.length();
-                        let g = ground.height(b.pos.x, b.pos.z);
+                        let g = ground.perch(b.pos.x, b.pos.z);
                         let landing = dist < 7.0 && target.y > -1.0e4;
                         b.state = if landing {
                             BirdState::Landing
                         } else {
                             BirdState::Flying
                         };
-                        // Cruise 4 to 9 m above ground, lower near the end.
-                        let cruise = g + (dist * 0.15).clamp(1.0, 8.0);
+                        // Up to 4 to 9 m over open ground, over the canopy
+                        // above trees, and down near the end.
+                        let over = match ground.habitat(b.pos.x, b.pos.z) {
+                            Habitat::Wood | Habitat::WoodEdge => 16.0,
+                            _ => 8.0,
+                        };
+                        let cruise = g + (dist * 0.2).clamp(1.0, over);
                         let speed = if landing {
                             (dist * 0.8).clamp(1.2, 4.0)
                         } else {

@@ -44,6 +44,14 @@ impl CritterGround for Land {
             _ => Habitat::Meadow,
         }
     }
+    fn cover(&self, x: f32, z: f32) -> f32 {
+        // The sward set on the terrain below (0.24 m), none in water.
+        if self.ground.sample(x, z).water_top.is_some() {
+            0.0
+        } else {
+            0.24
+        }
+    }
 }
 
 /// Daylight for the critters from the hour: 1 by day, 0 at night.
@@ -73,6 +81,8 @@ fn main() -> EngineResult<()> {
     let mut walker = None;
     let mut placed = false;
     let mut watch: Option<Vec3> = None;
+    let mut look_at: Option<Vec3> = None;
+    let mut eye_at: Option<Vec3> = None;
     let mut critters = Critters::new(
         CritterSettings {
             flocks: 0.3,
@@ -148,6 +158,21 @@ fn main() -> EngineResult<()> {
 
             // Once life is dealt: start 18 m short of the nearest flock (or
             // watch it side-on from 9 m in the `birds` view).
+            if !placed && view == "birds" {
+                // A flock of finches 9 m in front of a fixed camera, and
+                // the walker coming in from the side, 16 m off.
+                placed = true;
+                let eye = start;
+                let fwd = Vec3::new(0.6, 0.0, 0.8);
+                let flock = eye + fwd * 9.0;
+                let flock = flock.with_y(land.ground.height_at(flock.x, flock.z));
+                critters.add_flock(&land, flock, Songbird::Finch, 14)?;
+                let side = Vec3::new(-fwd.z, 0.0, fwd.x);
+                walker_at = flock + side * 16.0;
+                walker_yaw = (-side).x.atan2((-side).z).to_degrees();
+                watch = Some(eye);
+                look_at = Some(flock);
+            }
             if !placed && frame.time > 0.05 {
                 placed = true;
                 if let Some(flock) = critters.bird_positions().min_by(|a, b| {
@@ -157,14 +182,16 @@ fn main() -> EngineResult<()> {
                     let dir = (flock - walker_at).with_y(0.0).normalize_or(Vec3::Z);
                     walker_at = flock - dir * 18.0;
                     walker_yaw = dir.x.atan2(dir.z).to_degrees();
-                    // Watch from the side that is open meadow.
-                    let side = Vec3::new(-dir.z, 0.0, dir.x) * 9.0;
+                    // Watch from behind the walker, off to the open side.
+                    let side = Vec3::new(-dir.z, 0.0, dir.x) * 6.0;
+                    let back = flock - dir * 24.0;
                     let open = |p: Vec3| land.habitat(p.x, p.z) == Habitat::Meadow;
-                    watch = Some(if open(flock + side) {
-                        flock + side
+                    watch = Some(if open(back + side) {
+                        back + side
                     } else {
-                        flock - side
+                        back - side
                     });
+                    look_at = Some(flock);
                 }
             }
             // The walker heads for the nearest flock on the ground, 3 m/s.
@@ -200,25 +227,35 @@ fn main() -> EngineResult<()> {
             critters.update(world, &land, &scene, frame.dt)?;
 
             if view == "close" {
-                // Low by the nearest butterflies.
-                let near = critters
-                    .butterfly_positions()
-                    .min_by(|a, b| {
-                        a.distance_squared(walker_at)
-                            .total_cmp(&b.distance_squared(walker_at))
-                    })
-                    .unwrap_or(walker_at + Vec3::Z * 3.0);
-                let eye = near + Vec3::new(-1.6, 0.5, -1.6);
-                let eye = eye.with_y(eye.y.max(land.ground.height_at(eye.x, eye.z) + 0.4));
-                world.look_at_up(eye, near, Vec3::Y);
+                // Low beside one butterfly, following it.
+                let prev = look_at.unwrap_or(walker_at);
+                if let Some(b) = critters.butterfly_positions().min_by(|a, b| {
+                    a.distance_squared(prev)
+                        .total_cmp(&b.distance_squared(prev))
+                }) {
+                    let t = look_at.map_or(b, |l| l.lerp(b, 0.15));
+                    look_at = Some(t);
+                    let want = t + Vec3::new(-0.8, 0.25, -0.8);
+                    let e = eye_at.map_or(want, |e| e.lerp(want, 0.05));
+                    let e = e.with_y(e.y.max(land.ground.height_at(e.x, e.z) + 0.35));
+                    eye_at = Some(e);
+                    world.look_at_up(e, t, Vec3::Y);
+                }
             } else if let (Some(eye), true) = (watch, view == "birds") {
-                let eye = eye.with_y(land.ground.height_at(eye.x, eye.z) + 1.4);
-                // Look at the birds nearest the eye, wherever they go.
+                let eye = eye.with_y(land.ground.height_at(eye.x, eye.z) + 1.6);
+                // Follow the flock: the birds nearest where we looked last.
+                let prev = look_at.unwrap_or(walker_at);
                 let mut near: Vec<Vec3> = critters.bird_positions().collect();
-                near.sort_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)));
-                near.truncate(10);
-                let look = near.iter().copied().sum::<Vec3>() / near.len().max(1) as f32;
-                world.look_at_up(eye, look + Vec3::Y * 0.4, Vec3::Y);
+                near.sort_by(|a, b| {
+                    a.distance_squared(prev)
+                        .total_cmp(&b.distance_squared(prev))
+                });
+                near.truncate(8);
+                if !near.is_empty() {
+                    let mean = near.iter().copied().sum::<Vec3>() / near.len() as f32;
+                    look_at = Some(prev.lerp(mean, 0.1));
+                }
+                world.look_at_up(eye, look_at.unwrap_or(prev) + Vec3::Y * 0.3, Vec3::Y);
             } else {
                 world.look_follow(walker_at, walker_yaw, 5.0, 2.0);
             }
