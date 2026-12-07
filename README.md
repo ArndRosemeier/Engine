@@ -950,6 +950,22 @@ same pictures); `skin.set_reduced_motion(true)` stills the loops and makes
 event animations instant for players who want that. `examples/ui_skin`
 shows all of it, with a second skin file (`K` switches).
 
+Front-end screens (a main menu, character select and creation, a pause
+menu, options) use menu widgets on the same skin: `ui.button(id, rect,
+"Begin", ButtonKind::Primary, enabled)` (`Normal`, `Primary` for the one
+main action, `Danger` for delete and leave), `ui.slider(id, rect, "Height",
+"1.72 m", &mut value, lo..=hi)` (label and what the value means above a
+brass track; the knob glides when code sets the value), `ui.choice(id, rect,
+&["Woman", "Man"], &mut index)`, `ui.swatch(id, at, radius, colour,
+selected)`, `ui.text_field(id, rect, &mut name, "hint", max_chars)` (returns
+`changed`, `submitted` on Enter, `focused`), `ui.medallion(id, at, radius,
+glyph, label, picked, enabled)` (a crest or sigil to pick; the picked one
+glows and its ring turns), `ui.card(id, rect, selected)` (a glass card to
+click; draw its contents over it) and `ui.titled_panel(rect, "People")`.
+Their text styles (`button`, `caption`, `value`, `field`, `medal`,
+`heading`...) are in the skin file like the rest. `UI_SKIN_VIEW=menu` (or
+`N`) in `examples/ui_skin` shows them as a character creation panel.
+
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and

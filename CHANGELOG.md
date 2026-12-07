@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.144 (2026-12-07)
+
+- Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N)
+
 ## 0.143 (2026-12-07)
 
 - Ivy lies on the stone: climbing leaves stay within 2 cm of the face, tilt out only a little and never reach past the face's corners (near and far), so from an angle ivy no longer reads as a green strip floating beside a wall
