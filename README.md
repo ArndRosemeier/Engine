@@ -729,6 +729,25 @@ first transition that holds wins, one per frame. `world.anim_state(id)` says
 where it is. Misspelt states, clips or value names are errors that list the
 right ones. See `examples/anim_states`.
 
+**Blend spaces:** one state that mixes several clips by one or two values,
+so the gait changes smoothly with speed instead of switching, and a
+character can strafe or back away while it faces its target.
+```rust,ignore
+// Walk and jog by speed: at 2.3 m/s half of each.
+AnimState::blend("move", BlendSpace::new("speed").clip("walk", 1.4).clip("jog", 3.2))
+// Moving while facing ahead: x = sideways, z = forward speed in the character's frame.
+AnimState::blend("move", BlendSpace::new_2d("move_x", "move_z")
+    .clip_at("idle", 0.0, 0.0).clip_at("walk", 0.0, 1.4).clip_at("walk back", 0.0, -1.2)
+    .clip_at("strafe left", -1.3, 0.0).clip_at("strafe right", 1.3, 0.0))
+```
+The game sets the values with `set_anim_value` as for transitions. A clip
+shows fully at its own point and fades toward its neighbours (gradient-band
+weights, 2 to 9 clips); past the outer points the nearest side holds. Every
+clip plays at the same phase as the first one, and a cycle lasts the
+weighted mean of their lengths, so feet keep step across the mix; the first
+clip also gives the clip events. `ENGINE_ANIM_BLEND=1` in
+`examples/anim_states` shows walk and jog mixed by speed.
+
 **Animation layers:** play a clip over the base pose on some joints only, or
 add it on top, while the clips or state machine underneath go on: a sword
 swing on the upper body while the legs keep running, a flinch on any stance.

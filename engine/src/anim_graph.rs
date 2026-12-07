@@ -38,6 +38,93 @@ pub struct AnimState {
     /// For a clip played once: the state to go to when it ends. Without
     /// it, the last frame holds until a transition leaves.
     pub then: Option<String>,
+    /// Several clips mixed by one or two values (see [`BlendSpace`]);
+    /// `clip` is then its first sample's.
+    pub blend: Option<BlendSpace>,
+}
+
+/// Clips placed at points of one or two values (speed; or sideways and
+/// forward speed), mixed by where the values are now: walk to jog by
+/// speed with no hard switch, strafes and walking backwards while facing a
+/// target. Gaits keep step: every clip plays at the first sample's phase,
+/// so give them the same number of steps per cycle.
+///
+/// ```ignore
+/// // Speed alone: idle, walk, jog.
+/// BlendSpace::new("speed").clip("idle", 0.0).clip("walk", 1.4).clip("jog", 3.2)
+/// // Moving while facing ahead: x sideways, z forward speed (local m/s).
+/// BlendSpace::new_2d("move_x", "move_z")
+///     .clip_at("walk", 0.0, 1.4).clip_at("idle", 0.0, 0.0)
+///     .clip_at("walk back", 0.0, -1.2)
+///     .clip_at("strafe left", -1.3, 0.0).clip_at("strafe right", 1.3, 0.0)
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendSpace {
+    pub x: String,
+    pub y: Option<String>,
+    /// `(clip, at)`: the clip shows fully where the values equal `at`.
+    pub clips: Vec<(String, [f32; 2])>,
+}
+
+impl BlendSpace {
+    /// Clips along one value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self {
+            x: value.into(),
+            y: None,
+            clips: Vec::new(),
+        }
+    }
+
+    /// Clips over two values (x across, y along).
+    pub fn new_2d(x: impl Into<String>, y: impl Into<String>) -> Self {
+        Self {
+            y: Some(y.into()),
+            ..Self::new(x)
+        }
+    }
+
+    /// A clip at a point of the one value.
+    pub fn clip(self, clip: impl Into<String>, at: f32) -> Self {
+        self.clip_at(clip, at, 0.0)
+    }
+
+    /// A clip at a point of the two values.
+    pub fn clip_at(mut self, clip: impl Into<String>, x: f32, y: f32) -> Self {
+        self.clips.push((clip.into(), [x, y]));
+        self
+    }
+
+    /// Each clip's weight at `(x, y)`, summing to 1: gradient-band
+    /// interpolation, so a clip shows fully at its own point and fades
+    /// toward its neighbours; outside the samples the nearest side holds.
+    pub fn weights(&self, x: f32, y: f32) -> Vec<f32> {
+        let p = glam::Vec2::new(x, if self.y.is_some() { y } else { 0.0 });
+        let pts: Vec<glam::Vec2> = self.clips.iter().map(|c| glam::Vec2::from(c.1)).collect();
+        let mut w: Vec<f32> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, &pi)| {
+                let mut wi = 1.0f32;
+                for (j, &pj) in pts.iter().enumerate() {
+                    let d = pj - pi;
+                    let len2 = d.length_squared();
+                    if i == j || len2 < 1e-12 {
+                        continue;
+                    }
+                    wi = wi.min(1.0 - (p - pi).dot(d) / len2);
+                }
+                wi.max(0.0)
+            })
+            .collect();
+        let sum: f32 = w.iter().sum();
+        if sum > 1e-6 {
+            w.iter_mut().for_each(|v| *v /= sum);
+        } else if let Some(first) = w.first_mut() {
+            *first = 1.0;
+        }
+        w
+    }
 }
 
 impl AnimState {
@@ -50,6 +137,17 @@ impl AnimState {
             speed: 1.0,
             match_speed: None,
             then: None,
+            blend: None,
+        }
+    }
+
+    /// A looping state that mixes clips by one or two values (see
+    /// [`BlendSpace`]): its first clip leads (events, speed matching).
+    pub fn blend(name: impl Into<String>, space: BlendSpace) -> Self {
+        let first = space.clips.first().map(|c| c.0.clone()).unwrap_or_default();
+        Self {
+            blend: Some(space),
+            ..Self::looped(name, first)
         }
     }
 
@@ -339,6 +437,30 @@ impl AnimGraph {
                     s.name, s.clip
                 ));
             }
+            if let Some(b) = &s.blend {
+                if b.clips.len() < 2 || b.clips.len() > crate::anim::MAX_PARTNERS + 1 {
+                    return bad(format!(
+                        "state {:?}: a blend space needs 2 to {} clips, has {}",
+                        s.name,
+                        crate::anim::MAX_PARTNERS + 1,
+                        b.clips.len()
+                    ));
+                }
+                for (clip, at) in &b.clips {
+                    if !clips.contains(&clip.as_str()) {
+                        return bad(format!(
+                            "state {:?} blends clip {clip:?}, which the model does not have (clips: {clips:?})",
+                            s.name
+                        ));
+                    }
+                    if !(at[0].is_finite() && at[1].is_finite()) {
+                        return bad(format!(
+                            "state {:?}: blend point of {clip:?} must be finite",
+                            s.name
+                        ));
+                    }
+                }
+            }
             if !(s.speed.is_finite() && s.speed >= 0.0) {
                 return bad(format!("state {:?} speed must be finite and >= 0", s.name));
             }
@@ -418,6 +540,10 @@ impl AnimGraph {
             t.when.names(&mut values, &mut flags, &mut triggers);
         }
         for s in &self.states {
+            if let Some(b) = &s.blend {
+                values.insert(b.x.clone());
+                values.extend(b.y.clone());
+            }
             if let Some((v, _)) = &s.match_speed {
                 values.insert(v.clone());
             }
@@ -646,6 +772,22 @@ impl AnimGraphRun {
             (self.values.get(value).copied().unwrap_or(0.0) / authored).clamp(0.5, 2.0)
         });
         animator.set_speed(s.speed * matched);
+        if let Some(b) = &s.blend {
+            let value = |n: &str| self.values.get(n).copied().unwrap_or(0.0);
+            let y = b.y.as_deref().map_or(0.0, value);
+            let w = b.weights(value(&b.x), y);
+            let clips = &animator.model().clips;
+            let mut partners = [(0usize, 0.0f32); crate::anim::MAX_PARTNERS];
+            for (slot, ((clip, _), &wi)) in partners.iter_mut().zip(b.clips.iter().zip(&w).skip(1))
+            {
+                let index = clips
+                    .iter()
+                    .position(|c| c.name == *clip)
+                    .expect("validated clip");
+                *slot = (index, wi);
+            }
+            animator.set_partners(&partners);
+        }
     }
 
     /// After the clocks moved: the clip events playback passed.
