@@ -16,10 +16,12 @@
 mod atlas;
 mod grow;
 mod ivy;
+mod ledge;
 pub(crate) mod rng;
 mod species;
 
 pub use ivy::{Ivy, IvyGrowth, IvyModel};
+pub use ledge::{Ledge, LedgeGrowth, LedgeModel};
 pub use species::TreeSpecies;
 
 use crate::color::Color;
