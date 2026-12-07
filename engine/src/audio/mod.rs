@@ -29,7 +29,7 @@ mod sound;
 mod synth;
 
 pub use bank::Stock;
-pub use mixer::Bus;
+pub use mixer::{Bus, LiveSound};
 pub use player::{Audio, ClipId, Play, VoiceId};
 pub use reverb::Reverb;
 pub use scene::{Acoustics, AudioScene, MusicLayer, MusicTrack, PlaySound, SoundId};

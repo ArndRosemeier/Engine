@@ -2,7 +2,7 @@
 //! acoustics of the space around it, and music. Once per frame it turns all
 //! of that into gains, filters and pitch for the real-time [`Mixer`].
 
-use super::mixer::{Bus, Mixer, VoiceTarget};
+use super::mixer::{Bus, LiveSound, Mixer, VoiceTarget};
 use super::reverb::Reverb;
 use super::sound::Sound;
 use crate::world::EntityId;
@@ -310,6 +310,14 @@ struct VoiceState {
     loudness: f32,
 }
 
+/// What a voice that waits for the next mixer update will play.
+enum Start {
+    Clip(Sound),
+    /// In a mutex only so the world can be shared between threads (a
+    /// live sound may hold a channel end, which cannot); never contended.
+    Live(Mutex<Box<dyn LiveSound>>),
+}
+
 /// Where the ears are.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ListenerPose {
@@ -325,7 +333,7 @@ pub struct AudioScene {
     connected: Arc<AtomicBool>,
     voices: HashMap<u64, VoiceState>,
     /// Starts and stops waiting for the next mixer update.
-    pending_start: Vec<(u64, Sound)>,
+    pending_start: Vec<(u64, Start)>,
     pending_stop: Vec<(u64, f32)>,
     next_id: u64,
     listener: ListenerPose,
@@ -418,7 +426,42 @@ impl AudioScene {
                 play,
             },
         );
-        self.pending_start.push((id, sound.clone()));
+        self.pending_start.push((id, Start::Clip(sound.clone())));
+        SoundId(id)
+    }
+
+    /// Start a sound that is made while it plays (see [`LiveSound`]):
+    /// music composed on the fly, a synthesizer, a stream. `play` places
+    /// it like any sound (a placed one is mixed down to mono and comes
+    /// from its point; `PlaySound::ambient().bus(Bus::Music)` is plain
+    /// stereo music). It plays until [`AudioScene::stop`] or until the
+    /// source says it is over; `looped` means nothing here.
+    ///
+    /// Without an output device nothing asks the source for samples (it
+    /// stays silent and unasked until stopped), except through
+    /// [`AudioScene::render_offline`].
+    pub fn play_live(&mut self, source: impl LiveSound, play: PlaySound) -> SoundId {
+        let mut play = play.sanitized();
+        // Never ends by the clock and is never stolen for a one-shot.
+        play.looped = true;
+        let id = self.next_id;
+        self.next_id += 1;
+        let pos = play.at.unwrap_or(Vec3::ZERO);
+        self.voices.insert(
+            id,
+            VoiceState {
+                pos,
+                last_pos: None,
+                velocity: Vec3::ZERO,
+                occlusion: 0.0,
+                occlusion_target: 0.0,
+                ends_at: None,
+                loudness: play.volume,
+                play,
+            },
+        );
+        self.pending_start
+            .push((id, Start::Live(Mutex::new(Box::new(source)))));
         SoundId(id)
     }
 
@@ -702,22 +745,29 @@ impl AudioScene {
             .as_ref()
             .map(|(id, t)| (*id, t.gains(self.intensity)));
         let mut m = mixer_lock(&self.mixer);
-        for (id, sound) in self.pending_start.drain(..) {
+        for (id, start) in self.pending_start.drain(..) {
             if let Some(v) = self.voices.get(&id) {
                 let target = targets
                     .iter()
                     .find(|(t, _)| *t == id)
                     .map(|(_, t)| *t)
                     .unwrap_or(VoiceTarget::SILENT);
-                m.start(
-                    id,
-                    sound.0.clone(),
-                    v.play.looped,
-                    v.play.at.is_some(),
-                    v.play.bus,
-                    target,
-                    v.play.fade_in,
-                );
+                let spatial = v.play.at.is_some();
+                match start {
+                    Start::Clip(sound) => m.start(
+                        id,
+                        sound.0.clone(),
+                        v.play.looped,
+                        spatial,
+                        v.play.bus,
+                        target,
+                        v.play.fade_in,
+                    ),
+                    Start::Live(source) => {
+                        let source = source.into_inner().unwrap_or_else(|e| e.into_inner());
+                        m.start_live(id, source, spatial, v.play.bus, target, v.play.fade_in)
+                    }
+                }
             }
         }
         for (id, fade) in self.pending_stop.drain(..) {
@@ -950,6 +1000,40 @@ mod tests {
         assert_eq!(g[0], 1.0);
         assert_eq!(g[1], 0.0);
         assert_eq!(track.gains(1.0)[1], 1.0);
+    }
+
+    /// Noise made as it plays, without end.
+    struct LiveNoise(u32);
+
+    impl LiveSound for LiveNoise {
+        fn rate(&self) -> u32 {
+            44_100
+        }
+        fn fill(&mut self, out: &mut [f32]) -> bool {
+            for v in out.iter_mut() {
+                self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = (self.0 >> 8) as f32 / (1 << 23) as f32 - 1.0;
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn a_live_sound_is_placed_like_any_sound_and_plays_until_stopped() {
+        let mut scene = AudioScene::new();
+        let id = scene.play_live(LiveNoise(1), PlaySound::at([5.0, 0.0, 0.0]));
+        // It does not end by the clock, device or not.
+        for _ in 0..200 {
+            scene.update(0.016, pose_at(Vec3::ZERO), Acoustics::OUTDOORS);
+        }
+        assert!(scene.is_playing(id));
+        let out = scene.render_offline(4096);
+        let (l, r) = (energy(&out, 0), energy(&out, 1));
+        assert!(r > l * 4.0 && r > 1.0, "left {l} right {r}");
+        scene.stop(id, 0.0);
+        scene.update(0.016, pose_at(Vec3::ZERO), Acoustics::OUTDOORS);
+        assert!(!scene.is_playing(id));
+        assert!(energy(&scene.render_offline(4096)[2 * 2048..], 1) < 1e-3);
     }
 
     #[test]

@@ -7,8 +7,8 @@ pub use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 pub use crate::anim_layers::{LayerBlend, LayerPlay};
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
-    Acoustics, Audio, Bus, ClipId, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId, Stock,
-    VoiceId,
+    Acoustics, Audio, Bus, ClipId, LiveSound, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId,
+    Stock, VoiceId,
 };
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;

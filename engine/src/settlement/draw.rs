@@ -144,6 +144,12 @@ pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// Where a building's ivy is placed: its middle, on its ground (the ivy
+/// picks its detail by the camera's distance to this point).
+fn ivy_place(b: &super::town::TownBuilding) -> Place {
+    Place::new(b.cx as f32, b.ground_y as f32, b.cz as f32)
+}
+
 /// Ivy up the walls of some of the town's buildings (more the older it is,
 /// `age` 0..1): on the widest stretch of a wall between its windows and
 /// doors, from the ground to the eaves. One LOD set per building.
@@ -170,19 +176,18 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
             let out = Vec3::new(-b.vx as f32, 0.0, -b.vz as f32);
             let spots = super::burrow::burrow_ivy(b);
             for &(a, w, h) in &spots {
+                // (Round the building's own middle, where the set is placed.)
                 let at = |a: f64, bb: f64| {
                     Vec3::new(
-                        (b.cx + ux as f64 * a + b.vx * bb) as f32,
-                        b.ground_y as f32,
-                        (b.cz + uz as f64 * a + b.vz * bb) as f32,
+                        (ux as f64 * a + b.vx * bb) as f32,
+                        0.0,
+                        (uz as f64 * a + b.vz * bb) as f32,
                     )
                 };
                 ivy.climb(at(a, -b.hv - 0.03), along, out, w as f32, h as f32);
             }
             if !spots.is_empty() {
-                ids.push(
-                    world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?,
-                );
+                ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
             }
             continue;
         }
@@ -249,8 +254,8 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
                     (uz * a + b.vz * bb) as f32,
                 )
             };
-            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03)
-                + Vec3::new(b.cx as f32, b.ground_y as f32, b.cz as f32);
+            // (Round the building's own middle, where the set is placed.)
+            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03);
             let height = (b.floor_y - b.ground_y + s.top) as f32;
             ivy.climb(
                 foot,
@@ -262,7 +267,7 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
             any = true;
         }
         if any {
-            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?);
+            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
         }
     }
     Ok(ids)
@@ -342,7 +347,10 @@ pub fn town_pieces_with(
     let per_cell: Vec<Vec<TownPiece>> = cells
         .par_iter()
         .map(|&(i, j)| {
-            let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
+            // (At the ground's height: a piece picks its near or far mesh by
+            // the camera's distance to this point, on a hill as on a plain.)
+            let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+            let origin = [ox, height(ox, oz), oz];
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
             let mut inner = BuildingMesh::default();
@@ -441,7 +449,8 @@ pub fn town_pieces_with(
         let per_cell: Vec<Vec<TownPiece>> = wcells
             .par_iter()
             .map(|&(i, j)| {
-                let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
+                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                let origin = [ox, height(ox, oz), oz];
                 let take = |x: f64, z: f64| key(x, z) == (i, j);
                 let mut near = super::town_wall::wall_mesh(w, origin, true, &take);
                 let mut far = super::town_wall::wall_mesh(w, origin, false, &take);
@@ -473,7 +482,7 @@ pub fn town_pieces_with(
     // The harbour: quay and piers, one piece per material round the quay's middle.
     if let Some(h) = &plan.harbour {
         let [qx, qz] = super::geom2::poly_centroid(&h.quay);
-        let origin = [qx, 0.0, qz];
+        let origin = [qx, height(qx, qz), qz];
         let near = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, true));
         let far = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, false));
         for (k, (near, far)) in near.into_iter().zip(far).enumerate() {
@@ -579,6 +588,29 @@ pub fn spawn_town(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
 ) -> EngineResult<Vec<LodId>> {
     spawn_town_with(world, plan, height, TownLook::default())
+}
+
+/// Makes a town solid: a fixed collider box for each of
+/// [`town_solids`](super::solids::town_solids) (houses, open buildings'
+/// walls, floors, stairs and furniture, fixtures, the town wall). Pass the
+/// same `interiors` as the [`TownLook`] the town is drawn with.
+pub fn spawn_town_solids(
+    world: &mut World,
+    plan: &TownPlan,
+    interiors: bool,
+) -> EngineResult<Vec<crate::world::ColliderBox>> {
+    super::solids::town_solids(plan, interiors)
+        .into_iter()
+        .map(|s| {
+            world.add_collider_box(
+                Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
+                    .with_yaw_deg(s.yaw_deg as f32)
+                    // Place's pitch lowers +Z; a SolidBox's lifts it.
+                    .with_pitch_deg(-s.pitch_deg as f32),
+                Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
+            )
+        })
+        .collect()
 }
 
 /// [`spawn_town`] with a chosen look.
@@ -692,6 +724,36 @@ mod tests {
     use super::*;
     use crate::settlement::town::{plan_town, TownSite};
 
+    /// A town on high ground: each piece is placed at the ground's height,
+    /// so the camera's distance to it (which picks the near or the far
+    /// mesh, and shows the insides) is the distance along the ground. Placed
+    /// at height 0, a town 300 m up showed only its far meshes.
+    #[test]
+    #[ignore = "full"]
+    fn a_town_on_high_ground_is_placed_at_its_ground() {
+        let high = |x: f64, z: f64| 300.0 + 0.02 * x + 0.01 * z;
+        let plan = plan_town(&TownSite::new(2, 0.0, 0.0, 2.0, &high));
+        let pieces = town_pieces_with(&plan, &high, 48.0, true, true, true);
+        assert!(pieces.iter().any(|p| p.inside), "no insides");
+        for p in &pieces {
+            let ground = high(p.origin[0], p.origin[2]);
+            assert!(
+                (p.origin[1] - ground).abs() < 1e-6,
+                "a piece at height {} where the ground is at {ground}",
+                p.origin[1]
+            );
+            // Its meshes stay round it (not 300 m above).
+            for q in &p.near.position {
+                assert!(
+                    q[1].abs() < 40.0,
+                    "a {:?} point {} m over its piece",
+                    p.mat,
+                    q[1]
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "full"]
     fn dressing_adds_outward_faces() {
@@ -732,5 +794,112 @@ mod tests {
             }
             assert!(m.normal.iter().flatten().all(|x| x.is_finite()));
         }
+    }
+}
+
+#[cfg(test)]
+mod walk_in_tests {
+    use super::*;
+    use crate::physics::{PhysicsGround, PhysicsSettings};
+    use crate::settlement::interior::{enterable, plan_interior, InteriorUse};
+    use crate::settlement::town::{plan_town, BuildingForm, BuildingKind, TownSite};
+    use crate::world::World;
+    use crate::Character;
+    use glam::Vec3;
+
+    #[test]
+    #[ignore = "full"]
+    fn someone_walks_up_the_steps_and_into_the_inn() {
+        let flat = |_: f64, _: f64| 0.0;
+        walk_in(&plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat)));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn someone_walks_up_a_long_flight_into_an_inn_on_a_slope() {
+        // The village example's rolling ground: its inn stands on a tall plinth.
+        let rolling = |x: f64, z: f64| {
+            2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos() + 0.6 * ((x + z) / 17.0).sin()
+        };
+        walk_in(&plan_town(&TownSite::new(3, 0.0, 0.0, 3.0, &rolling)));
+    }
+
+    fn walk_in(plan: &crate::settlement::town::TownPlan) {
+        let inn = plan
+            .buildings
+            .iter()
+            .find(|b| b.form == BuildingForm::Framed && b.kind == BuildingKind::Inn && enterable(b))
+            .expect("an inn");
+        let g = plan_interior(inn, InteriorUse::Own).storeys[0];
+        let at = |a: f64, y: f64, bb: f64| {
+            Vec3::new(
+                (inn.cx + inn.angle.cos() * a + inn.vx * bb) as f32,
+                (inn.floor_y + y) as f32,
+                (inn.cz + inn.angle.sin() * a + inn.vz * bb) as f32,
+            )
+        };
+        let mut world = World::default();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::Plane(inn.door_ground_y as f32),
+                ..Default::default()
+            })
+            .unwrap();
+        spawn_town_solids(&mut world, plan, true).unwrap();
+        let start = at(0.0, inn.door_ground_y - inn.floor_y + 0.05, g.b0 - 4.0);
+        eprintln!(
+            "floor {:.2} over the door's ground, walls {:.2} from the front",
+            inn.floor_y - inn.door_ground_y,
+            g.b0 + inn.hv
+        );
+        let id = world.spawn(
+            Mesh::box_at((0.0, 0.9, 0.0), (0.6, 1.8, 0.6), crate::color::rgb(1, 1, 1)).unwrap(),
+        );
+        world
+            .set_place(id, Place::new(start.x, start.y, start.z))
+            .unwrap();
+        world.add_character(id, Character::default()).unwrap();
+        let into = Vec3::new(inn.vx as f32, 0.0, inn.vz as f32).normalize();
+        let door = at(0.0, g.y, g.b0);
+        let mut feet = start;
+        for i in 0..300 {
+            world.walk(id, into * 2.5).unwrap();
+            world.tick_physics(1.0 / 60.0);
+            feet = world.world_transform(id).unwrap().w_axis.truncate();
+            if i % 20 == 0 {
+                eprintln!(
+                    "{i}: past {:.2} up {:.2}",
+                    (feet - door).dot(into),
+                    feet.y - door.y
+                );
+            }
+        }
+        let past = (feet - door).dot(into);
+        if past < 2.0 {
+            for q in crate::settlement::solids::town_solids(plan, true) {
+                let c = Vec3::new(q.center[0] as f32, q.center[1] as f32, q.center[2] as f32);
+                let d = c - feet;
+                let r = (q.half[0].max(q.half[2])) as f32 + 0.6;
+                if d.x.abs() < r
+                    && d.z.abs() < r
+                    && (c.y - q.half[1] as f32) < feet.y + 1.8
+                    && (c.y + q.half[1] as f32) > feet.y
+                {
+                    let along = d.dot(into);
+                    eprintln!(
+                        "near: along {along:.2} top {:.2} half {:?} yaw {:.0}",
+                        c.y + q.half[1] as f32 - feet.y,
+                        q.half,
+                        q.yaw_deg
+                    );
+                }
+            }
+        }
+        assert!(past > 2.0, "went in: {past} m past the door");
+        assert!(
+            (feet.y - door.y).abs() < 0.1,
+            "on the floor: {}",
+            feet.y - door.y
+        );
     }
 }

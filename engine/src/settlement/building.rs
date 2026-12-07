@@ -2566,10 +2566,41 @@ pub struct EntranceBox {
 /// What stands in front of a building's door: platforms and steps, and posts in the way.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entrance {
-    /// Walked on.
+    /// Walked on (landings, porch floors).
     pub floors: Vec<EntranceBox>,
+    /// The flight up to the door, lowest first.
+    pub steps: Vec<EntranceBox>,
+    /// The same flight as one slope for a walker's feet: a character walks
+    /// a ramp smoothly where it can stall on the nose of a step.
+    pub ramp: Option<EntranceRamp>,
     /// Solid from the ground up.
     pub posts: Vec<EntranceBox>,
+}
+
+/// A flight of steps as a slope through their noses, in the building's
+/// frame: across `u0..u1`, rising from `low` (v, top over the floor) to `high`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntranceRamp {
+    pub u0: f64,
+    pub u1: f64,
+    pub low: [f64; 2],
+    pub high: [f64; 2],
+}
+
+/// The ramp over [`steps_up`]'s flight: from the ground one tread before the
+/// lowest step up to the top at `front`.
+fn ramp_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Option<EntranceRamp> {
+    let rise = top + b.floor_y - b.door_ground_y;
+    if rise <= STEP_LEAST {
+        return None;
+    }
+    let risers = ((rise / STEP_RISE).ceil() as usize).max(2);
+    Some(EntranceRamp {
+        u0: -half,
+        u1: half,
+        low: [front - STEP_TREAD * risers as f64, top - rise],
+        high: [front, top],
+    })
 }
 
 fn steps_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Vec<EntranceBox> {
@@ -2647,9 +2678,13 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
                 mat: BuildingMat::Ashlar,
             })
             .collect();
-        let mut floors = vec![floor];
-        floors.extend(steps_up(b, p.f0 - 0.5, 0.25, p.w.min(1.6)));
-        return Entrance { floors, posts };
+        let (front, half) = (p.f0 - 0.5, p.w.min(1.6));
+        return Entrance {
+            floors: vec![floor],
+            steps: steps_up(b, front, 0.25, half),
+            ramp: ramp_up(b, front, 0.25, half),
+            posts,
+        };
     }
     if b.trade == "ruler" {
         let landing = EntranceBox {
@@ -2660,8 +2695,9 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
             top: 0.0,
             mat: BuildingMat::Ashlar,
         };
-        let mut floors = vec![landing];
-        floors.extend(steps_up(b, -b.hv - 2.4, 0.0, 3.2));
+        let floors = vec![landing];
+        let steps = steps_up(b, -b.hv - 2.4, 0.0, 3.2);
+        let ramp = ramp_up(b, -b.hv - 2.4, 0.0, 3.2);
         let posts = ruler_towers(b)
             .iter()
             .map(|&(a, bb, top)| EntranceBox {
@@ -2673,7 +2709,12 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
                 mat: BuildingMat::Ashlar,
             })
             .collect();
-        return Entrance { floors, posts };
+        return Entrance {
+            floors,
+            steps,
+            ramp,
+            posts,
+        };
     }
     let mut floors = Vec::new();
     if let Some(d) = b.door_landing {
@@ -2686,16 +2727,18 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
             mat: BuildingMat::Ashlar,
         });
     }
-    floors.extend(steps_up(b, -b.hv - 0.06, 0.0, 0.7));
     Entrance {
         floors,
+        steps: steps_up(b, -b.hv - 0.06, 0.0, 0.7),
+        ramp: ramp_up(b, -b.hv - 0.06, 0.0, 0.7),
         posts: Vec::new(),
     }
 }
 
 fn draw_entrance(o: &mut Out, b: &TownBuilding, l: &Look) {
     let down = b.floor_y - b.ground_y + 0.3;
-    for f in building_entrance(b).floors {
+    let e = building_entrance(b);
+    for f in e.floors.into_iter().chain(e.steps) {
         o.cube(f.u0, f.u1, -down, f.top, f.v0, f.v1, f.mat, l.stone, false);
     }
 }
