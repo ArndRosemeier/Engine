@@ -283,7 +283,10 @@ the ground shows the sets height-blended: a road's flags give out unevenly
 into the turf instead of meeting it along a line, and steep banks take the
 sets from the side. A layer that carries a crop (a field's
 soil under its barley) can read as the crop from afar, where the blades
-end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. Coordinates stay
+end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. A layer of
+flags or cobbles can grow weeds in its joints: `.with_joints(4, 0.7)?` (0..1; 0.3 a kept street,
+0.7 an old road) roots short grass and clover where the set's relief is low and lays moss
+and dark earth there in patches (needs the terrain's grass). Coordinates stay
 plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 
@@ -750,6 +753,26 @@ attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 standing still the whole body swings (footwork and all), running only the
 upper body. Clip events fire for layer clips too (`e.state` is the layer).
 
+**Look-at, aim and hand IK:** turn the head toward what a character watches,
+point the chest (and a bow or staff) at a target, and put a hand on a point or
+on the other hand, on top of whatever the clips and layers play.
+```rust,ignore
+// Head and neck follow the lantern; a quarter of the turn goes to the spine.
+world.set_look_at(hero, Some(LookAt::at(lantern).limits(75.0, 45.0).spine(0.25)))?;
+// The spine turns so the hand's joint axis points at the orc (bows, wands).
+world.set_aim(hero, Some(Aim::at(orc_chest).with("hand_r", Vec3::Y)))?;
+// The right hand on a door knob; the left hand on a spear held in the right.
+world.set_hand_ik(hero, Hand::Right, Some(HandIk::to_point(knob)))?;
+world.set_hand_ik(hero, Hand::Left, Some(HandIk::to_joint("hand_r", Vec3::new(0.0, 0.08, 0.0))))?;
+world.set_look_at(hero, None)?; // eases back to the clip
+```
+Targets are world points, set every frame or once; weights and targets ease
+in and out (`.response(per_s)`, `.weight(w)`). The torso and arms are found
+from the joint names (UE, Mixamo, Blender rigs). Look-at keeps within its yaw
+and pitch limits and lets go of targets behind the character; the arm reaches
+exactly with a two-bone solve and the hand keeps the clip's rotation. They
+apply after foot IK, aim first, then look, then the hands.
+
 **Outfits: garments and armour on a character:** a garment made for the
 character's skeleton (a .glb with the same joint names and rest pose, one
 skinned mesh) is added with `attach_meshes`, which binds it to the body's
@@ -978,12 +1001,14 @@ works. Depth, AO, reflections and occlusion shrink with it; bloom, tone
 mapping and the UI stay at full size. A still view gathers nearly full detail
 over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
 
-**Motion vectors** (automatic with TAA): animated characters write how far
-each of their pixels moved on screen since the last frame, so TAA (and the
-render-scale upscale) fetches their history from where they really were.
-A running character under a follow camera, a swung sword, a turning head
-stay sharp instead of smearing or shimmering. Everything else reprojects by
-the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
+**Motion vectors** (automatic with TAA): things that move on their own write
+how far each of their pixels moved on screen since the last frame, so TAA
+(and the render-scale upscale) fetches their history from where they really
+were: animated characters, the far agents of crowds, and every single mesh
+whose place changed since the last frame (a sword in a hand, a thrown crate,
+a turning windmill, a door, a cart). They stay sharp instead of smearing or
+shimmering. Everything else, and instance batches and wind sway, reprojects
+by the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
 
 **Sun shadows near and far:** three near cascades (12, 40 and 120 m at
 2048 x 2048) and a far one for what stands taller than the land (towers,
@@ -1225,7 +1250,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
-| `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for animated characters), to compare |
+| `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for characters, crowds and moving meshes), to compare |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |

@@ -7,9 +7,21 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.132 (2026-12-07)
+## 0.135 (2026-12-07)
 
 - Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields)
+
+## 0.134 (2026-12-07)
+
+- Motion vectors for moving things beyond characters: a sword in a hand, a thrown crate, turning windmill sails, doors and carts (any single mesh whose place changed since the last frame) and the far agents of crowds now tell TAA where they were, so they stay sharp instead of smearing or going jagged at a lower render scale
+
+## 0.133 (2026-12-07)
+
+- Grass, clover and moss in the joints of painted ground: GroundLayers::with_joints(layer, amount) lets short grass and clover root between a road's flags or a yard's cobbles (each blade picks the deepest point of its cell), and moss and dark earth fill the joints in patches. Streamed grass reads the painted ground's relief for it.
+
+## 0.132 (2026-12-07)
+
+- Characters look at things, aim and reach: world.set_look_at turns head, neck and a share of the spine toward a point within limits, set_aim turns the chest so a bow or staff points at a target, set_hand_ik puts a hand on a point or on the other hand for a two-handed grip; all ease in and out on top of clips and layers
 
 ## 0.131 (2026-12-07)
 

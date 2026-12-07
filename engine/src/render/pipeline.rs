@@ -820,8 +820,9 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
         ),
     };
     format!(
-        "{}{MATERIAL_HOOK_WGSL}{hook}{SHADER}{}",
+        "{}{MATERIAL_HOOK_WGSL}{hook}{}{SHADER}{}",
         scene_shader_prefix(),
+        super::ground_paint::GROUND_PAINT_WGSL,
         super::material::material_wgsl(1)
     )
 }
@@ -2085,19 +2086,8 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(flower_color(i), amount);
 }
 
-// Painted streamed ground (crate::ground_paint): texture sets laid where the
-// generator's paint maps say, height-blended. Group 2 of the voxel pipelines.
-struct GroundPaint {
-    // origin x, origin z, cell metres, samples per side (0: no map).
-    near: vec4<f32>,
-    far: vec4<f32>,
-    // x: layer count (0: not painted).
-    info: vec4<f32>,
-    inv_tile: array<vec4<f32>, 4>,
-    normal_scale: array<vec4<f32>, 4>,
-    // Per layer: crop colour (linear) and the distance it takes over at (0: none).
-    crop: array<vec4<f32>, 16>,
-};
+// Painted streamed ground: struct GroundPaint comes from
+// render::ground_paint::GROUND_PAINT_WGSL. Group 2 of the voxel pipelines.
 @group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
 @group(2) @binding(10) var gp_orm: texture_2d_array<f32>;
@@ -2457,6 +2447,18 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             if crop.w > 0.001 {
                 let tone = 0.85 + 0.3 * broad;
                 painted = mix(painted, crop.rgb / crop.w * tone, min(crop.w / max(total, 1e-3), 1.0));
+            }
+            // Moss and dark earth fill the joints of sets that grow weeds
+            // there, in patches, under the blades the grass roots in them.
+            if gp.info.y > 0.5 {
+                var jw = 0.0;
+                for (var i = 0; i < min(i32(gp.info.x), 16); i++) {
+                    jw += gp_w(wt, i) * gp.joints[i / 4][i % 4];
+                }
+                let low = 1.0 - smoothstep(0.08, 0.3, s.orh.z);
+                let patchy = smoothstep(0.4, 0.75, broad + 0.35 * fine);
+                let moss = vec3<f32>(0.075, 0.095, 0.03) * (0.75 + 0.5 * fine);
+                painted = mix(painted, moss, min(jw / max(total, 1e-3), 1.0) * low * patchy * 0.75);
             }
             base = mix(base, painted, k);
             n = normalize(mix(n, s.n, k));

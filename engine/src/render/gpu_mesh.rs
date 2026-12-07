@@ -61,6 +61,10 @@ pub struct GpuMesh {
     pub xform_rev: u64,
     /// Some vertices sway in the wind: its shadow changes every frame.
     pub sways: bool,
+    /// The transform of its one instance at the last upload (not for
+    /// instance batches): where a moving thing was a frame ago, for motion
+    /// vectors (see `super::motion`).
+    pub last_model: Option<Mat4>,
     /// The material-table slot its instances carry (texture arrays), if
     /// they were written with one.
     pub material: Option<u32>,
@@ -163,6 +167,7 @@ impl GpuMesh {
             world_box: box_over(local_box, instances),
             xform_rev: 0,
             sways,
+            last_model: None,
             material: None,
         }
     }

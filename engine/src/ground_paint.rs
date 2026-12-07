@@ -30,6 +30,7 @@ pub const MAX_GROUND_LAYERS: usize = 16;
 pub struct GroundLayers {
     layers: Vec<Arc<TextureLayer>>,
     crops: [Option<Crop>; MAX_GROUND_LAYERS],
+    joints: [f32; MAX_GROUND_LAYERS],
 }
 
 /// What stands on a layer and hides it from afar: grain on a field's soil,
@@ -60,6 +61,7 @@ impl GroundLayers {
         Ok(Self {
             layers: layers.into_iter().map(Arc::new).collect(),
             crops: [None; MAX_GROUND_LAYERS],
+            joints: [0.0; MAX_GROUND_LAYERS],
         })
     }
 
@@ -82,6 +84,27 @@ impl GroundLayers {
         }
         self.crops[layer] = Some(Crop { color, distance });
         Ok(self)
+    }
+
+    /// Grass and weeds grow in the joints of layer `layer`: between the
+    /// flags of a road, the cobbles of a yard, the setts of a market. The
+    /// joints are where the set's relief is low; `amount` (0..1) is how
+    /// thickly they fill there (0.3 a kept street, 0.7 an old road nobody
+    /// mends). The blades are short, mostly grass and clover, and need the
+    /// terrain's grass ([`crate::voxel_terrain::VoxelTerrain::with_grass`]).
+    pub fn with_joints(mut self, layer: usize, amount: f32) -> EngineResult<Self> {
+        if layer >= self.layers.len() || !(0.0..=1.0).contains(&amount) {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: joints {amount} on layer {layer} of {} (give 0..1)",
+                self.layers.len()
+            )));
+        }
+        self.joints[layer] = amount;
+        Ok(self)
+    }
+
+    pub fn joints(&self) -> &[f32; MAX_GROUND_LAYERS] {
+        &self.joints
     }
 
     pub fn crops(&self) -> &[Option<Crop>; MAX_GROUND_LAYERS] {

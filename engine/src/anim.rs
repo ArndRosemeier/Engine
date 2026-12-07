@@ -434,6 +434,8 @@ pub struct Animator {
     /// Clips played over the base on some joints (see [`crate::anim_layers`]).
     pub(crate) layers: Vec<crate::anim_layers::ActiveLayer>,
     pub(crate) layer_serial: u64,
+    /// Look-at, aim and hand IK (see [`crate::anim_ik`]).
+    pub(crate) upper: Option<Box<crate::anim_ik::UpperIk>>,
 }
 
 /// Joint locals that replace the clips' by `weight` (0 = clips only,
@@ -705,6 +707,7 @@ impl Animator {
             pose_override: None,
             layers: Vec::new(),
             layer_serial: 0,
+            upper: None,
         })
     }
 
@@ -1110,6 +1113,9 @@ impl Animator {
         if let Some(ik) = self.ik.as_ref().filter(|_| self.pose_override.is_none()) {
             apply_foot_ik(skeleton, ik, &mut scratch.locals, &mut scratch.global);
         }
+        if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
+            upper.apply(skeleton, &mut scratch.locals, &mut scratch.global);
+        }
         out.clear();
         out.extend(
             scratch
@@ -1200,7 +1206,7 @@ pub(crate) fn globals_from_locals(
 }
 
 /// Recompute the globals of `joint` and everything below it.
-fn refresh_below(
+pub(crate) fn refresh_below(
     skeleton: &Skeleton,
     locals: &[(Vec3, Quat, Vec3)],
     global: &mut [Mat4],
@@ -1236,7 +1242,7 @@ fn rotation_of(m: Mat4) -> Quat {
 
 /// Two-bone IK (hip, knee, ankle) reaching for `target`, bending in the
 /// plane the leg already bends in. All positions in model space.
-fn two_bone_ik(
+pub(crate) fn two_bone_ik(
     skeleton: &Skeleton,
     leg: Leg,
     target: Vec3,

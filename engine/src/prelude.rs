@@ -2,6 +2,7 @@
 
 pub use crate::anim::{AnimatedModel, AnimationProfile, FootIk, Locomotion};
 pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, Overlay, When};
+pub use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 pub use crate::anim_layers::{LayerBlend, LayerPlay};
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
