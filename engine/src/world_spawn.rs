@@ -491,6 +491,19 @@ impl World {
         self.camera().ray_through(at.x, at.y, w, h)
     }
 
+    /// Whether Escape closes the window when nothing else takes it (no modal
+    /// open, the pointer not locked). True by default. A game with its own
+    /// pause or game menu turns it off and reads Escape itself
+    /// (`frame.ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))`); Escape
+    /// still closes modals and releases the pointer first.
+    pub fn set_escape_quits(&mut self, quits: bool) {
+        self.escape_quits = quits;
+    }
+
+    pub fn escape_quits(&self) -> bool {
+        self.escape_quits
+    }
+
     /// While true, Escape cancels bind-listen only: no modal close, unlock, or quit.
     pub fn set_bind_listen(&mut self, listening: bool) {
         self.bind_listen = listening;

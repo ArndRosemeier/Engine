@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.148 (2026-12-07)
 
-- Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N)
+- Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N). World::set_escape_quits(false): Escape no longer closes the window, so a game can open its own pause menu with it
 
 ## 0.147 (2026-12-07)
 

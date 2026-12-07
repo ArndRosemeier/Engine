@@ -978,7 +978,10 @@ glows and its ring turns), `ui.card(id, rect, selected)` (a glass card to
 click; draw its contents over it) and `ui.titled_panel(rect, "People")`.
 Their text styles (`button`, `caption`, `value`, `field`, `medal`,
 `heading`...) are in the skin file like the rest. `UI_SKIN_VIEW=menu` (or
-`N`) in `examples/ui_skin` shows them as a character creation panel.
+`N`) in `examples/ui_skin` shows them as a character creation panel. Escape closes the
+window by default; a game with its own pause menu calls
+`world.set_escape_quits(false)` and reads Escape itself (it still closes
+modals and releases a locked pointer first).
 
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
