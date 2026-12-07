@@ -79,6 +79,7 @@ pub mod lamps;
 pub mod landscape;
 pub mod lens;
 pub mod limits;
+pub mod local_fog;
 pub mod lod;
 pub mod masonry;
 pub mod mesh;
@@ -181,6 +182,7 @@ pub use lamps::{Lamp, LampId, LampShape};
 pub use landscape::Landscape;
 pub use lens::{DepthOfField, MotionBlur};
 pub use limits::EngineLimits;
+pub use local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
 pub use mesh::{
     AlbedoMap, BuiltMesh, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape, SurfaceLook,
     SurfaceMaterial,

@@ -562,6 +562,37 @@ off, the default; 1 the same as lamps; 3 to 10 for clear beams, up to 50).
 Needs sun shadows. `world.shaft_scatter()` reads what it comes to. See
 `examples/light_shafts` (`ENGINE_SHAFTS=0` to compare).
 
+**Fog that sits in places (local fog):** the haze and the atmosphere fill
+all the air; a `LocalFog` is a box or an ellipsoid of fog of its own that
+you see from outside as well as from within, like Unreal's local fog
+volumes: mist lying in a hollow, dust in a ruined hall, smoke under a
+ceiling, a fog bank over a lake.
+```rust,ignore
+// Morning mist 2 m deep in a 60 x 40 m hollow (the box's bottom on the ground).
+world.local_fog_mut().spawn(LocalFog::ground_mist((0.0, 3.0, 0.0), (60.0, 6.0, 40.0)))?;
+// Dust in a hall, turned with it: sunbeams through the windows, glow round torches.
+world.local_fog_mut().spawn(LocalFog::haze((30.0, 4.0, 0.0), (18.0, 9.0, 11.0)).yaw(15.0))?;
+// A fog bank you can see 40 m into, and a green marsh glow.
+world.local_fog_mut().spawn(LocalFog::bank((0.0, 6.0, 200.0), (90.0, 20.0, 50.0)).visibility(40.0))?;
+world.local_fog_mut().spawn(LocalFog::ground_mist((80.0, 2.0, 0.0), (30.0, 4.0, 30.0)).glow(rgb(40, 90, 30)))?;
+```
+Each fog marches the view ray through its shape (up to 32 steps, jittered
+and smoothed by TAA, stopping at the scene): the sun lights it through its
+shadow cascades and the hills' shadow, so trees and windows cast beams and
+shadows into it; the sky, or the light probes where there are any, light it
+from all round; lamps light the fog around them, their shadows included.
+`density` is light lost per metre (`visibility(m)` sets it by how far you
+see), `falloff_m` thins it going up from the box's bottom (ground mist;
+`rising(m)` thickens it toward the top instead), `edge_m` fades it in from
+the sides and top (the bottom stays hard: it lies on the ground),
+`patchiness`, `patch_m` and `wind` break it into drifting patches, `forward`
+makes it glow toward the light, `glow` lets it give off light, `opacity`
+fades it. Up to 64; change one with `world.local_fog_mut().get_mut(id)`.
+It is drawn before the spell effects, after water. This is not `FogVolume`,
+which changes the grade and haze while the camera is inside its box. See
+`examples/local_fog` (`LOCAL_FOG_VIEW=mist|hall|night`, `ENGINE_LOCAL_FOG=0`
+to compare).
+
 **Several moons:** `world.set_moons(vec![MoonSpec::new(2.2, 29.5, 0.38),
 MoonSpec::new(0.8, 3.1, 0.27).tilt(-10.0).color(rgb(255, 150, 120))])?` gives
 the physical sky up to four moons, each with its size, phase cycle (days),
@@ -1257,6 +1288,7 @@ cargo run --release -p <name>
 | `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
 | `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
 | `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
+| `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1292,6 +1324,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
 | `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for characters, crowds and moving meshes), to compare |
+| `ENGINE_LOCAL_FOG=0` | Hides every local fog (`LocalFog`), to compare |
 | `ENGINE_DOF=0\|1` | Depth of field off whatever the game asked, or on with the defaults (auto focus) |
 | `ENGINE_MOTION_BLUR=0\|1` | Motion blur off whatever the game asked, or on with the defaults |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
