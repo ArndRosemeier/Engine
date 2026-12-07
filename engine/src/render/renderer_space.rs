@@ -67,6 +67,10 @@ impl Renderer {
             if let Some(clip) = self.clipmap.as_ref() {
                 if !portal_mask {
                     clip.draw_grass(pass, &self.shadow.resource_bind);
+                } else if self.portal_grass_live {
+                    if let Some(pg) = self.portal_grass.as_ref() {
+                        pg.draw_grass(pass, &self.shadow.resource_bind);
+                    }
                 }
                 // The clipmap owns group 0 while it draws; give it back.
                 pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);

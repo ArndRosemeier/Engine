@@ -19,10 +19,19 @@ use super::terrain_shadow::{GroundSource, HorizonMap};
 const _: () = assert!(MAX_JOINTS == 128);
 
 /// Sun cascades: three near ones and a far one for big casters (towers,
-/// bridges, cliffs of mesh) out to [`ShadowSettings::far_end_m`].
-pub const CASCADE_COUNT: usize = 4;
+/// bridges, cliffs of mesh) out to [`ShadowSettings::far_end_m`], and one
+/// round the first far view (a portal's far end), so the land seen through
+/// a doorway has its shadows.
+pub const CASCADE_COUNT: usize = 5;
 /// The far cascade's index.
 pub const FAR_CASCADE: usize = 3;
+/// The far view's cascade's index.
+pub const VIEW_CASCADE: usize = 4;
+/// How far the far view's cascade reaches round it (m): like the third
+/// near cascade, enough for what shows through a doorway.
+const VIEW_CASCADE_M: f32 = 120.0;
+/// How often the far view's cascade is drawn (frames), when it stays put.
+const VIEW_REFRESH: u32 = 2;
 
 const FLAG_CSM: u32 = 1;
 const FLAG_ATLAS: u32 = 2;
@@ -31,6 +40,8 @@ const FLAG_FORMULA: u32 = 4;
 const FLAG_HORIZON: u32 = 8;
 /// Light probes from `gi.rs` cover `gi_origin` .. `gi_origin + gi_dims * gi_spacing`.
 const FLAG_GI: u32 = 16;
+/// The far view's cascade is drawn (`light_vp4`, `view_cascade`).
+const FLAG_VIEW: u32 = 32;
 const MISSING_HEIGHT: f32 = -10_000.0;
 
 #[repr(C)]
@@ -74,6 +85,10 @@ pub struct ShadowUniforms {
     /// x how strongly the clouds shade (0 none), y how much wider shadows
     /// blur under thin cloud.
     pub cloud2: [f32; 4],
+    /// The far view's cascade (see [`VIEW_CASCADE`]).
+    pub light_vp4: [[f32; 4]; 4],
+    /// Its centre x and z, radius and one texel (m).
+    pub view_cascade: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -177,6 +192,8 @@ struct ShadowUniforms {
     cascade_texel: vec4<f32>,
     cloud: vec4<f32>,
     cloud2: vec4<f32>,
+    light_vp4: mat4x4<f32>,
+    view_cascade: vec4<f32>,
 };
 "#
     };
@@ -437,6 +454,9 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
     if layer == 2 {
         return shadow.light_vp2;
     }
+    if layer == 4 {
+        return shadow.light_vp4;
+    }
     return shadow.light_vp3;
 }
 
@@ -446,8 +466,9 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
 fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -> f32 {
     // About one texel along the normal (at least 4 cm per cascade), so
     // surfaces do not shadow themselves however coarse the cascade.
-    let texel = shadow.cascade_texel[layer];
-    let bias_p = world_p + n * max(0.04 * f32(layer + 1), texel * 1.2);
+    // The far view's cascade (4) is sized like the third near one.
+    let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
+    let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
     let clip = cascade_vp(layer) * vec4(bias_p, 1.0);
     let ndc = clip.xyz / max(clip.w, 1e-6);
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
@@ -506,6 +527,17 @@ fn cloud_light(world_p: vec3<f32>) -> f32 {
         normalize(shadow.light_dir), shadow.cloud2.x);
 }
 
+// The far view's cascade (a portal's far end): 1 outside it, fading out
+// over the last tenth of its reach so its edge never shows.
+fn view_visibility(world_p: vec3<f32>, n: vec3<f32>, soft: f32) -> f32 {
+    let r = shadow.view_cascade.z;
+    let d = max(abs(world_p.x - shadow.view_cascade.x), abs(world_p.z - shadow.view_cascade.y));
+    if r <= 0.0 || d >= r {
+        return 1.0;
+    }
+    return mix(cascade_visibility(4, world_p, n, soft), 1.0, smoothstep(r * 0.9, r, d));
+}
+
 fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     let cloud = cloud_light(world_p);
     // Deep in a cloud's shadow no cast shadow can show.
@@ -517,6 +549,9 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     var vis = 1.0;
     if (shadow.flags & 1u) != 0u {
         vis = min(vis, csm_visibility(world_p, n, eye, soft));
+    }
+    if (shadow.flags & 32u) != 0u {
+        vis = min(vis, view_visibility(world_p, n, soft));
     }
     if (shadow.flags & 8u) != 0u {
         vis = min(vis, height_visibility(world_p));
@@ -1926,6 +1961,11 @@ impl ShadowGpu {
         ));
     }
 
+    /// Where the far view's cascade was last drawn round, if it is on.
+    pub fn view_cascade_focus(&self) -> Option<Vec3> {
+        self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)
+    }
+
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
@@ -1986,24 +2026,52 @@ impl ShadowGpu {
         } else {
             0.0
         };
-        let ends = [near[0], near[1], near[2], far];
-        uniforms.cascade_end = ends;
+        uniforms.cascade_end = [near[0], near[1], near[2], far];
+        // The far view's cascade, round the first far view in this space.
+        let live = world.living_in();
+        let view_at = world
+            .far_views()
+            .into_iter()
+            .find(|(_, space)| *space == live)
+            .map(|(p, _)| p);
+        let ends = [
+            near[0],
+            near[1],
+            near[2],
+            far,
+            if view_at.is_some() {
+                VIEW_CASCADE_M
+            } else {
+                0.0
+            },
+        ];
         // Each cascade is drawn anew when due; otherwise it keeps its map
         // and is shaded with the matrix that map was drawn with. The far
         // one holds big, mostly still casters: every fourth frame.
         let [a, b, c] = world.shadow_cascade_refresh();
-        let every = [a, b, c, FAR_REFRESH].map(|n| refresh_override().unwrap_or(n));
+        let every = [a, b, c, FAR_REFRESH, VIEW_REFRESH].map(|n| refresh_override().unwrap_or(n));
         let frame = self.cascade_frame;
         self.cascade_frame += 1;
         let mut draw = [false; CASCADE_COUNT];
         let mut mats = [Mat4::IDENTITY; CASCADE_COUNT];
         for i in 0..CASCADE_COUNT {
             let radius = ends[i];
-            uniforms.cascade_texel[i] = 2.0 * cascade_reach(radius) / self.map_size as f32;
+            let texel = 2.0 * cascade_reach(radius) / self.map_size as f32;
+            if i < VIEW_CASCADE {
+                uniforms.cascade_texel[i] = texel;
+            }
             if radius <= 0.0 {
                 self.cascade_drawn[i] = None;
                 continue;
             }
+            let focus = match (i, view_at) {
+                (VIEW_CASCADE, Some(at)) => {
+                    uniforms.flags |= FLAG_VIEW;
+                    uniforms.view_cascade = [at.x, at.z, radius, texel];
+                    at
+                }
+                _ => focus,
+            };
             let last = self.cascade_drawn[i].as_ref();
             if cascade_due(frame, i, every[i], last, light, focus, radius) {
                 // A cascade that still covers the view keeps its matrix, so
@@ -2029,6 +2097,7 @@ impl ShadowGpu {
         uniforms.light_vp1 = mats[1].to_cols_array_2d();
         uniforms.light_vp2 = mats[2].to_cols_array_2d();
         uniforms.light_vp3 = mats[3].to_cols_array_2d();
+        uniforms.light_vp4 = mats[4].to_cols_array_2d();
 
         if settings.raymarch_height {
             if let Some(rules) = world

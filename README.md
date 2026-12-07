@@ -277,8 +277,11 @@ through with `world.travel(&mut eye_or_chest, &mut yaw)`. See
 `examples/portal_world` (`PORTAL_WORLD_VIEW=look`, or `there` to stand at
 the far end for comparison). Painted ground (`with_ground_layers`) has a third
 paint map, 1 m fine over 160 m round the first far view, so roads and fields
-show through a doorway to land past the far map. Not yet on the far side:
-grass, sun shadows and GI.
+show through a doorway to land past the far map, and grass grows there too
+(a second ground map round the first far view; the first view through a
+portal each frame has grass). Sun shadows fall there too: a fifth
+cascade, 120 m round the first far view, drawn every other frame while there
+is one. Not yet on the far side: GI.
 
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
@@ -725,6 +728,37 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
 
+**Townsfolk (people going about their day):** a planned town's people
+live in its houses and work its trades: `settlement::life::TownLife::new(&plan,
+seed, share)` takes `share` of each household (every workplace keeps its
+worker) and gives each person a job from their building and the town's
+fixtures (the smith at forge, anvil and quench, the baker at the oven,
+crafters at the workbench, merchants at the market stalls, farmers in the
+fields and paddocks, fishers at the nets, a priest at the temple, two guards
+per gate or a few at the market of an open town; the rest keep house:
+garden, washing, wood, the well, the market). `life.day(&resident, day,
+&walk_h)` is their day as stints from midnight: asleep at home, up at dawn,
+work rotating round the workplace's fixtures, a meal at noon, an evening at
+the inn, on a bench or at the well, bed; guards keep the posts round the
+clock in watches with patrols between. Wells, stalls and benches are kept to
+about what they hold. `life.walk(a, b)` walks the streets (round a house to a
+back-yard fixture). Draw them with `Townsfolk`:
+```rust,ignore
+let mut folk = Townsfolk::new(180.0);            // real seconds per clock hour
+let look = folk.add_look(world, PersonLook::new(model, "idle", "walk")
+    .pose("forge", "hammering").pose("sit", "sitting").near(24.0, 6))?;
+let town = folk.add_town(world, TownLife::new(&plan, seed, 0.25), looks)?; // one look per resident
+folk.tick(world, clock_hours, &ground)?;           // every frame
+for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside */ }
+```
+Each look is one crowd (instanced far away, full characters near;
+`folk.stand_in(world, town, i)` gives a near one's entity for a face or a
+name). Where a person is follows from the clock alone, so the town is right
+after a jump in time and the same on every machine with the same clock;
+indoors they leave the crowd until they come out. The pose names are in
+`settlement::life::pose` (a pose a look does not name plays its idle). See
+`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`).
+
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
 ground and what grows where (`CritterGround`: `height` and a `Habitat`:
@@ -1070,7 +1104,9 @@ returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.hex_slot` and `ui.item_cell` (drag and drop: `dropped_from` names the
 slot an item came from), `ui.book` with `ui.ink_text`, `ink_label`,
 `ink_image`, `ink_stroke` and `ink_rule`, which write themselves in when the
-book opens. The skin file is JSON merged onto the built-in moon-glass skin
+book opens; `ui.ink_words` writes text whose `[keywords]` stand out in a
+palette colour and can be clicked (`InkWords::clicked`), for a person's words
+in a dialogue. The skin file is JSON merged onto the built-in moon-glass skin
 (`engine/src/ui_skin/moon_glass.json` lists every key): a `palette` of named
 colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
 `radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
@@ -1257,6 +1293,9 @@ bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
 `Quality::High` and up, 600 m at Medium, off at Low. The far cascade is drawn
 every fourth frame and its still casters come from the cache below; voxel
 ground and characters stay out of it (land far off is height-marched).
+While there is a far view (an open portal near the camera, or
+`set_far_views`), a fifth cascade of 120 m is drawn round the first one,
+every other frame, so the land seen through a doorway is shadowed too.
 **Contact shadows** come with ambient occlusion: from every pixel a short
 march toward the sun through the depth buffer finds what the maps are too
 coarse for (a stone on the ground, a foot, a fold of cloth, the gap under a
@@ -1507,7 +1546,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |
 | `ENGINE_FIXED_DT=0.016` | Every frame steps exactly this long, so two runs show the same frame (for picture comparisons) |
-| `ENGINE_VERIFY=<folder>` | Verify run: fixed 1/60 s steps, run `ENGINE_VERIFY_FRAMES` frames (default 120), write `screenshot.png` and `report.json` into the folder, exit 1 if a `world.check` failed. `ENGINE_VERIFY_SHOTS=30,60` adds frames, `ENGINE_VERIFY_REFERENCE=<png>` compares the last frame (`ENGINE_VERIFY_TOLERANCE`, default 0.002 of the pixels). Easiest through `tools/verify.py` |
+| `ENGINE_VERIFY=<folder>` | Verify run: fixed 1/60 s steps, run `ENGINE_VERIFY_FRAMES` frames (default 120), write `screenshot.png` and `report.json` into the folder, exit 1 if a `world.check` failed. `ENGINE_VERIFY_SHOTS=30,60` adds frames (frames under a loading screen don't count; `ENGINE_VERIFY_LOADING_S`, default 600, fails a run whose loading screen stays up longer), `ENGINE_VERIFY_REFERENCE=<png>` compares the last frame (`ENGINE_VERIFY_TOLERANCE`, default 0.002 of the pixels). Easiest through `tools/verify.py` |
 | `ENGINE_AUTOFLY=1` | `FlyCamera` flies ahead in a slow curve by itself (for smoothness and speed checks) |
 | `ENGINE_GPU_PROFILE_EVERY=N` | Print GPU timings every N frames: shadow, AO, scene, water, TAA, post; plus a split of the scene pass (sky, land, grass, voxel, meshes, ...) where the GPU supports it |
 | `ENGINE_HITCH_MS` | Log frames whose work is slower than this (default 33) to the file set with `World::set_hitch_log`: phases, game spans, Engine's slow steps, GPU uploads |
@@ -1594,6 +1633,15 @@ The exit code is 0 when the run passed. `target/verify/<package>/` then holds
 seconds, the picture comparison, the game's checks and values, and a summary
 of the world (entities, bodies, lamps, camera). A panic or a fatal error also
 ends up in the report. On Linux without a display it runs under `xvfb-run`.
+The window is `--width`/`--height`, else `ENGINE_WIDTH`/`ENGINE_HEIGHT`, else
+1280x720 (`verify.py` prints which).
+
+Frames under a loading screen (`World::show_loading`) don't count: the run is
+so many frames of the game after it loaded, however long loading took on that
+machine, and shots are numbered the same way. While the screen is up each frame
+also takes its fixed step in real time, so the game's clock keeps pace with
+loading done on other threads. A run whose loading screen is still up after
+`ENGINE_VERIFY_LOADING_S` seconds (default 600) fails.
 
 The game states what must hold, every frame or whenever it matters:
 

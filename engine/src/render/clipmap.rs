@@ -621,6 +621,7 @@ pub struct ClipmapPipelines {
     water_pipeline: wgpu::RenderPipeline,
     water_pipeline_portal: wgpu::RenderPipeline,
     grass_pipeline: wgpu::RenderPipeline,
+    grass_pipeline_portal: wgpu::RenderPipeline,
     bind_layout: wgpu::BindGroupLayout,
     layer_layout: wgpu::BindGroupLayout,
     /// The grass's ground map (group 3, grass only).
@@ -648,6 +649,9 @@ pub struct ClipmapRenderer {
     /// Draws the land and its water. Off when this renderer only grows
     /// grass on streamed ground (see `grass_only`).
     land: bool,
+    /// Grows the grass seen through a portal (see `for_portal`): drawn
+    /// only inside the opening, from the view through it.
+    portal: bool,
     /// The ground map texture (height, green) the grass of streamed ground
     /// grows on; 1 x 1 until one is set.
     ground_tex: wgpu::Texture,
@@ -1126,35 +1130,46 @@ impl ClipmapPipelines {
             super::stencil::scene_depth_stencil_masked_write(false),
         );
 
-        let grass_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("clipmap-grass"),
-            layout: Some(&grass_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_grass"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_grass"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked()),
-            multisample: super::stencil::scene_multisample(false),
-            multiview: None,
-            cache: crate::render::pipeline_cache::get(device).as_ref(),
-        });
+        let make_grass = |label: &str, depth_stencil: wgpu::DepthStencilState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&grass_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_grass"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_grass"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth_stencil),
+                multisample: super::stencil::scene_multisample(false),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        };
+        let grass_pipeline = make_grass(
+            "clipmap-grass",
+            super::stencil::scene_depth_stencil_unmasked(),
+        );
+        // Grass seen through a portal: only inside its opening (stencil).
+        let grass_pipeline_portal = make_grass(
+            "clipmap-grass-portal",
+            super::stencil::scene_depth_stencil_masked(),
+        );
         Self {
             land_pipeline,
             land_pipeline_portal,
@@ -1162,6 +1177,7 @@ impl ClipmapPipelines {
             water_pipeline,
             water_pipeline_portal,
             grass_pipeline,
+            grass_pipeline_portal,
             bind_layout,
             layer_layout,
             ground_layout,
@@ -1229,6 +1245,7 @@ impl ClipmapRenderer {
             layer_bind,
             layers_for: None,
             land: true,
+            portal: false,
             ground_tex,
             ground_bind: None,
             ground_bind_for: 0,
@@ -1246,6 +1263,95 @@ impl ClipmapRenderer {
 
     pub fn is_grass_only(&self) -> bool {
         !self.land
+    }
+
+    /// A grass-only renderer for the view through a portal: it grows the
+    /// blades on the ground map round the far view and draws them only
+    /// inside the opening. Aim it with [`Self::retarget_grass`] each time
+    /// a view through a portal is drawn.
+    pub fn for_portal(mut self) -> Self {
+        self.land = false;
+        self.portal = true;
+        self
+    }
+
+    /// Take `other`'s light and terrain for this frame (a portal grass
+    /// renderer lit like the main view's); its own view comes from
+    /// [`Self::retarget_grass`].
+    pub fn copy_frame_from(&mut self, queue: &wgpu::Queue, other: &ClipmapRenderer) {
+        if let Some(p) = other.last_params {
+            if self.last_params.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&p)) {
+                queue.write_buffer(&self.terrain_buf, 0, bytemuck::bytes_of(&p));
+                self.last_params = Some(p);
+            }
+        }
+        if let Some(mut f) = other.last_frame {
+            // Keep the view this renderer was last aimed with until it is
+            // aimed again (it is, before it draws).
+            if let Some(mine) = self.last_frame {
+                f.view_proj = mine.view_proj;
+                f.eye = mine.eye;
+            }
+            if self.last_frame.as_ref().map(bytemuck::bytes_of) != Some(bytemuck::bytes_of(&f)) {
+                queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&f));
+                self.last_frame = Some(f);
+            }
+        }
+    }
+
+    /// The shared pipelines (to make a second renderer with).
+    pub fn pipelines(&self) -> std::sync::Arc<ClipmapPipelines> {
+        self.pipes.clone()
+    }
+
+    /// Point the grass at another view (a portal's virtual camera): this
+    /// frame's light from [`Self::prepare`], the view's projection and eye,
+    /// and the blades round that eye on `frame`'s map. False (nothing to
+    /// draw) when `prepare` has not run yet or there is no grass.
+    pub fn retarget_grass(
+        &mut self,
+        queue: &wgpu::Queue,
+        view_proj: glam::Mat4,
+        eye: Vec3,
+        grass: &crate::proc_terrain::Grass,
+        frame: GrassFrame,
+    ) -> bool {
+        let Some(mut f) = self.last_frame else {
+            return false;
+        };
+        f.view_proj = view_proj.to_cols_array_2d();
+        f.eye = [eye.x, eye.y, eye.z];
+        // The screen's AO belongs to the main view, not the one through
+        // the portal.
+        f.sky_up[3] = 0.0;
+        if bytemuck::bytes_of(&f) != bytemuck::bytes_of(&self.last_frame.unwrap()) {
+            queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&f));
+            self.last_frame = Some(f);
+        }
+        self.write_grass(queue, eye, Some(grass), frame);
+        self.grass_blades > 0
+    }
+
+    fn write_grass(
+        &mut self,
+        queue: &wgpu::Queue,
+        eye: Vec3,
+        grass: Option<&crate::proc_terrain::Grass>,
+        frame: GrassFrame,
+    ) {
+        let (grass_u, blades) = match (grass, frame.scale > 0.0) {
+            (Some(g), true) => GrassUniform::around(eye, g, frame.scale, frame.time, frame.wind),
+            _ => (GrassUniform::default(), 0),
+        };
+        let grass_u = match frame.map {
+            Some(m) => grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers),
+            None => grass_u,
+        };
+        self.grass_blades = blades;
+        if blades > 0 && self.last_grass != Some(grass_u) {
+            queue.write_buffer(&self.grass_buf, 0, bytemuck::bytes_of(&grass_u));
+            self.last_grass = Some(grass_u);
+        }
     }
 
     /// Upload the ground map when it changed (grass on streamed ground).
@@ -1381,19 +1487,7 @@ impl ClipmapRenderer {
         proc: &ProcTerrain,
         grass: GrassFrame,
     ) {
-        let (grass_u, blades) = match (&proc.grass, grass.scale > 0.0) {
-            (Some(g), true) => GrassUniform::around(eye, g, grass.scale, grass.time, grass.wind),
-            _ => (GrassUniform::default(), 0),
-        };
-        let grass_u = match grass.map {
-            Some(m) => grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers),
-            None => grass_u,
-        };
-        self.grass_blades = blades;
-        if blades > 0 && self.last_grass != Some(grass_u) {
-            queue.write_buffer(&self.grass_buf, 0, bytemuck::bytes_of(&grass_u));
-            self.last_grass = Some(grass_u);
-        }
+        self.write_grass(queue, eye, proc.grass.as_ref(), grass);
         let pad = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
         let frame = FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -1485,7 +1579,8 @@ impl ClipmapRenderer {
         }
     }
 
-    /// Grass blades on the land (main pass only, after the land).
+    /// Grass blades on the land, after the land (the main view; a
+    /// [`Self::for_portal`] renderer draws in the view through a portal).
     pub fn draw_grass(&self, pass: &mut wgpu::RenderPass<'_>, shadow_bind: &wgpu::BindGroup) {
         let Some(ring) = self.rings.first() else {
             return;
@@ -1496,7 +1591,11 @@ impl ClipmapRenderer {
         if self.grass_blades == 0 {
             return;
         }
-        pass.set_pipeline(&self.pipes.grass_pipeline);
+        pass.set_pipeline(if self.portal {
+            &self.pipes.grass_pipeline_portal
+        } else {
+            &self.pipes.grass_pipeline
+        });
         pass.set_bind_group(0, &ring.bind_group, &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.set_bind_group(2, &self.layer_bind, &[]);

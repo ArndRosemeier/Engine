@@ -41,6 +41,40 @@ pub struct SkinUi<'a> {
     pub(crate) fonts_ok: bool,
 }
 
+impl UiSkin {
+    /// Gives `ctx` the skin's fonts (from its next frame on).
+    pub(crate) fn set_fonts_on(&self, ctx: &Context) {
+        let mut defs = egui::FontDefinitions::default();
+        let fallback = defs
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        for (family, bytes) in &self.fonts {
+            let key = format!("skin:{}:{family}", self.name);
+            defs.font_data.insert(
+                key.clone(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes.as_ref().clone())),
+            );
+            let mut list = vec![key];
+            list.extend(fallback.iter().cloned());
+            defs.families
+                .insert(FontFamily::Name(family.as_str().into()), list);
+        }
+        ctx.set_fonts(defs);
+    }
+
+    /// Sets the skin's fonts on `ctx` now, before its first frame (a
+    /// context of its own, such as a loading screen's).
+    pub(crate) fn install_fonts(&self, ctx: &Context) {
+        let mut st = self.state();
+        if !st.fonts_set && !self.fonts.is_empty() {
+            self.set_fonts_on(ctx);
+            st.fonts_set = true;
+        }
+    }
+}
+
 impl crate::ui::UiFrame {
     /// Draw with a skin this frame. `time` is the game clock in seconds
     /// (`frame.time`): idle loops and event animations run on it, so a
@@ -56,24 +90,7 @@ impl crate::ui::UiFrame {
                 st.drop_done = false;
             }
             if !st.fonts_set && !skin.fonts.is_empty() {
-                let mut defs = egui::FontDefinitions::default();
-                let fallback = defs
-                    .families
-                    .get(&FontFamily::Proportional)
-                    .cloned()
-                    .unwrap_or_default();
-                for (family, bytes) in &skin.fonts {
-                    let key = format!("skin:{}:{family}", skin.name);
-                    defs.font_data.insert(
-                        key.clone(),
-                        std::sync::Arc::new(egui::FontData::from_owned(bytes.as_ref().clone())),
-                    );
-                    let mut list = vec![key];
-                    list.extend(fallback.iter().cloned());
-                    defs.families
-                        .insert(FontFamily::Name(family.as_str().into()), list);
-                }
-                ctx.set_fonts(defs);
+                skin.set_fonts_on(&ctx);
                 st.fonts_set = true;
             }
         }
@@ -751,6 +768,76 @@ impl<'a> SkinUi<'a> {
         t.angle = sx.angle();
         self.painter.add(Shape::Text(t));
         h
+    }
+
+    /// Wrapped text in sections of their own colour (`(text, color)`, joined
+    /// as given); returns the height used and, per section, the boxes its
+    /// glyphs cover in design units (one per row it spans).
+    pub(crate) fn wrapped_sections(
+        &self,
+        top_left: Pos2,
+        width: f32,
+        sections: &[(String, Rgbaf, f32)],
+        st: &TextStyle,
+        line_height: f32,
+    ) -> (f32, Vec<Vec<Rect>>) {
+        let sx = self.to_screen(Xf::IDENTITY);
+        let font = self.font(st, Xf::IDENTITY);
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = width * sx.s;
+        let mut owner: Vec<usize> = vec![];
+        let mut chars: Vec<char> = vec![];
+        for (i, (text, color, alpha)) in sections.iter().enumerate() {
+            let fmt = TextFormat {
+                font_id: font.clone(),
+                color: paint::to_color32(*color, alpha.clamp(0.0, 1.0)),
+                line_height: Some(line_height * st.size * sx.s),
+                ..Default::default()
+            };
+            job.append(text, 0.0, fmt);
+            for c in text.chars() {
+                owner.push(i);
+                chars.push(c);
+            }
+        }
+        let galley = self.painter.layout_job(job);
+        let h = galley.size().y / sx.s.max(1e-4);
+        let pos = sx.apply(top_left);
+        let mut boxes: Vec<Vec<Rect>> = vec![vec![]; sections.len()];
+        // Glyphs come in text order (a wrap may drop the space it breaks at).
+        let mut at = 0;
+        for row in &galley.rows {
+            let mut row_box: Option<(usize, Rect)> = None;
+            for g in &row.row.glyphs {
+                while at < chars.len() && chars[at] != g.chr {
+                    at += 1;
+                }
+                if at >= chars.len() {
+                    break;
+                }
+                let sec = owner[at];
+                at += 1;
+                let r = g
+                    .logical_rect()
+                    .translate(row.pos.to_vec2() + pos.to_vec2());
+                let r = Rect::from_min_max(sx.invert(r.min), sx.invert(r.max));
+                row_box = match row_box {
+                    Some((s, b)) if s == sec => Some((s, b.union(r))),
+                    Some((s, b)) => {
+                        boxes[s].push(b);
+                        Some((sec, r))
+                    }
+                    None => Some((sec, r)),
+                };
+            }
+            if let Some((s, b)) = row_box {
+                boxes[s].push(b);
+            }
+        }
+        let mut t = TextShape::new(pos, galley, Color32::WHITE);
+        t.angle = sx.angle();
+        self.painter.add(Shape::Text(t));
+        (h, boxes)
     }
 
     /// Width of a line of text in a text style, in design units.

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 /// Frames the screen's thread shows before [`LoadingStats::longest_gap_s`]
 /// counts (egui builds its pipelines and fonts in them).
-const WARM_FRAMES: u32 = 2;
+const WARM_FRAMES: u32 = 3;
 
 /// What a loading screen paints from.
 #[derive(Debug)]
@@ -111,7 +111,7 @@ pub struct LoadingStats {
     /// Frames the loading screen's thread presented since it was shown.
     pub frames: u32,
     /// The longest time between two of them, in seconds, after its first
-    /// two (where egui builds its pipelines and fonts).
+    /// three (where egui builds its pipelines and fonts).
     pub longest_gap_s: f32,
 }
 
@@ -246,6 +246,9 @@ fn run(
         format,
     } = gpu;
     let ctx = egui::Context::default();
+    // The skin's fonts from the first frame on (setting them later builds
+    // the font atlas twice).
+    skin.install_fonts(&ctx);
     let textures = Rc::new(RefCell::new(HashMap::new()));
     let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
     let mut free_next: Vec<egui::TextureId> = Vec::new();
