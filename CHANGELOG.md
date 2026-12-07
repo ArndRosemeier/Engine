@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.188 (2026-12-07)
+
+- The hitch log stays quiet under a loading screen: there the main thread is meant to load (the screen has its own thread), so its long frames are not hitches. After loading the log should be empty
+
 ## 0.187 (2026-12-07)
 
 - The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
