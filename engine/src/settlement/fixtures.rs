@@ -223,6 +223,7 @@ pub fn fixture_mesh_with(
             t: frame,
             m: BuildingMesh::default(),
             dress,
+            open: false,
         };
         draw(
             &mut o,

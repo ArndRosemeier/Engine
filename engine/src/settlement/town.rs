@@ -133,8 +133,9 @@ pub struct SizeRules {
 }
 
 /// How big the houses are against real ones (and with them plots, lanes and
-/// radius): a game's rooms want more floor than real ones.
-pub const HOUSE_SCALE: f64 = 1.2;
+/// radius): a game's rooms want more floor than real ones, room for the
+/// player to turn and for the camera behind them.
+pub const HOUSE_SCALE: f64 = 1.5;
 const K: f64 = HOUSE_SCALE;
 
 const BASE: SizeRules = SizeRules {
@@ -1564,6 +1565,10 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         let i = i?;
         bs[i].kind = kind;
         bs[i].trade = trade.to_string();
+        // A taproom is a hall: higher than a home's rooms.
+        if kind == BuildingKind::Inn {
+            bs[i].floor_h += 0.6;
+        }
         Some(i)
     }
     // By the sea the inn is the sailors' tavern on the quay, the harbour master keeps a hall there and cargo waits in warehouses.
@@ -2798,7 +2803,9 @@ pub fn make_building(
     } else {
         floors
     };
-    let floor_h = r.range(2.6, 2.9);
+    // Storeys a game can play in: a 2.1 m hero and a camera above and
+    // behind them fit under the beams (real ones are 2.6 to 2.9 m).
+    let floor_h = r.range(3.5, 3.8);
     let roof = if edge && r.chance(0.5) {
         RoofKind::Hip
     } else {
@@ -3005,7 +3012,7 @@ fn seat_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<TownB
     }
     b.trade = "ruler".into();
     b.floors = 3;
-    b.floor_h = r.range(3.4, 3.8);
+    b.floor_h = r.range(4.3, 4.7);
     b.wall = WallKind::Stone;
     b.cover = RoofCover::Slate;
     b.roof = RoofKind::Hip;
@@ -3103,7 +3110,7 @@ fn temple_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<Tow
     }
     b.trade = "keeper".into();
     b.floors = 1;
-    b.floor_h = r.range(5.5, 6.5);
+    b.floor_h = r.range(7.0, 8.0);
     b.wall = WallKind::Stone;
     b.cover = if r.chance(0.6) {
         RoofCover::Slate
