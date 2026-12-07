@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.118 (2026-12-07)
+## 0.119 (2026-12-07)
 
 - Towns look lived in: rolled thatch edges and ridges, ridge tiles, moss on roofs, lichen on stone and rain stains on plaster, produce, sacks and crates at the market stalls; the village example adds chimney smoke, trees round the village and rutted streets
+
+## 0.118 (2026-12-07)
+
+- Shadows near and far: a far sun cascade so towers, bridges and aqueducts cast to 1.5 km, sharper 2048 shadow maps, and contact shadows that set small things on the ground
 
 ## 0.117 (2026-12-07)
 

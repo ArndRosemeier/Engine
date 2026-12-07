@@ -18,7 +18,11 @@ use super::terrain_shadow::{GroundSource, HorizonMap};
 
 const _: () = assert!(MAX_JOINTS == 128);
 
-pub const CASCADE_COUNT: usize = 3;
+/// Sun cascades: three near ones and a far one for big casters (towers,
+/// bridges, cliffs of mesh) out to [`ShadowSettings::far_end_m`].
+pub const CASCADE_COUNT: usize = 4;
+/// The far cascade's index.
+pub const FAR_CASCADE: usize = 3;
 
 const FLAG_CSM: u32 = 1;
 const FLAG_ATLAS: u32 = 2;
@@ -35,6 +39,9 @@ pub struct ShadowUniforms {
     pub light_vp0: [[f32; 4]; 4],
     pub light_vp1: [[f32; 4]; 4],
     pub light_vp2: [[f32; 4]; 4],
+    pub light_vp3: [[f32; 4]; 4],
+    /// Where each cascade ends (metres from the eye); `w` 0 when the far
+    /// cascade is off.
     pub cascade_end: [f32; 4],
     pub atlas_origin_xz: [f32; 2],
     pub atlas_extent: f32,
@@ -59,6 +66,8 @@ pub struct ShadowUniforms {
     /// Lamp grid origins (see `lights.rs`); `lamp_origin0.w` is the lamp count.
     pub lamp_origin0: [f32; 4],
     pub lamp_origin1: [f32; 4],
+    /// One shadow-map texel of each cascade, in metres.
+    pub cascade_texel: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -138,6 +147,7 @@ struct ShadowUniforms {
     light_vp0: mat4x4<f32>,
     light_vp1: mat4x4<f32>,
     light_vp2: mat4x4<f32>,
+    light_vp3: mat4x4<f32>,
     cascade_end: vec4<f32>,
     atlas_origin_xz: vec2<f32>,
     atlas_extent: f32,
@@ -158,6 +168,7 @@ struct ShadowUniforms {
     rain_layer: u32,
     lamp_origin0: vec4<f32>,
     lamp_origin1: vec4<f32>,
+    cascade_texel: vec4<f32>,
 };
 "#
     };
@@ -352,6 +363,17 @@ fn screen_ao(clip: vec4<f32>, strength: f32) -> f32 {
     return mix(1.0, ao, strength);
 }
 
+// Sun visibility from contact shadows (small casters close by, found in
+// the depth buffer) where `clip` lands on screen; 1 for other views.
+fn screen_contact(clip: vec4<f32>, strength: f32) -> f32 {
+    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
+        return 1.0;
+    }
+    let ndc = clip.xy / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    return textureSampleLevel(ao_tex, ao_samp, uv, 0.0).a;
+}
+
 // Occlusion (x) and outside-edge measure (y, 0..1) where `clip` lands on
 // screen, for weathering; (1, 0) for views they were not computed from.
 fn screen_weathering(clip: vec4<f32>, strength: f32) -> vec2<f32> {
@@ -402,14 +424,20 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
     if layer == 1 {
         return shadow.light_vp1;
     }
-    return shadow.light_vp2;
+    if layer == 2 {
+        return shadow.light_vp2;
+    }
+    return shadow.light_vp3;
 }
 
 // Sun visibility from one cascade: a 3x3 grid of bilinear depth compares
 // spread over about six texels, so penumbrae are soft and free of the
 // stair-steps and noise that fewer taps or random rotations give.
 fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
-    let bias_p = world_p + n * max(shadow.map_texel * 4.0, 0.04) * f32(layer + 1);
+    // About one texel along the normal (at least 4 cm per cascade), so
+    // surfaces do not shadow themselves however coarse the cascade.
+    let texel = shadow.cascade_texel[layer];
+    let bias_p = world_p + n * max(0.04 * f32(layer + 1), texel * 1.2);
     let clip = cascade_vp(layer) * vec4(bias_p, 1.0);
     let ndc = clip.xyz / max(clip.w, 1e-6);
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
@@ -431,15 +459,19 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
 // next, and the last cascade fades out, so no boundary shows as a line.
 fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     let d = distance(world_p, eye);
-    let ends = shadow.cascade_end.xyz;
-    if ends.z > 0.0 && d >= ends.z {
+    let ends = shadow.cascade_end;
+    // The far cascade (3) only when it reaches past the third.
+    let last = select(2, 3, ends.w > ends.z);
+    if d >= ends[last] {
         return 1.0;
     }
-    var layer = 2;
+    var layer = last;
     if d < ends.x {
         layer = 0;
     } else if d < ends.y {
         layer = 1;
+    } else if d < ends.z {
+        layer = 2;
     }
     let end = ends[layer];
     let start = select(ends[max(layer - 1, 0)], 0.0, layer == 0);
@@ -448,7 +480,7 @@ fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     if d > blend_from {
         let t = smoothstep(blend_from, end, d);
         var next = 1.0;
-        if layer < 2 {
+        if layer < last {
             next = cascade_visibility(layer + 1, world_p, n);
         }
         vis = mix(vis, next, t);
@@ -1237,6 +1269,24 @@ pub(crate) fn cascade_due(
     (frame + offset).is_multiple_of(u64::from(every))
 }
 
+/// How often the far cascade is drawn (frames), when it stays put.
+const FAR_REFRESH: u32 = 4;
+
+/// `ENGINE_FAR_SHADOWS=0` turns the far cascade off, to compare.
+fn far_env_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ENGINE_FAR_SHADOWS").map_or(true, |v| v.trim() != "0"))
+}
+
+/// `ENGINE_SHADOW_MAP=1024` draws the sun's cascades at that size (256 ..
+/// 8192) instead of the default, to compare.
+pub(crate) fn map_size_env() -> Option<u32> {
+    std::env::var("ENGINE_SHADOW_MAP")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(256, 8192))
+}
+
 /// `ENGINE_SHADOW_REFRESH=1` draws every cascade every frame.
 fn refresh_override() -> Option<u32> {
     static ON: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
@@ -1870,19 +1920,30 @@ impl ShadowGpu {
 
         uniforms.flags |= FLAG_CSM;
         let focus = world.camera().target();
-        let ends = settings.cascade_end_m;
-        uniforms.cascade_end = [ends[0], ends[1], ends[2], 0.0];
+        let near = settings.cascade_end_m;
+        let far = if far_env_enabled() {
+            settings.far_reach()
+        } else {
+            0.0
+        };
+        let ends = [near[0], near[1], near[2], far];
+        uniforms.cascade_end = ends;
         // Each cascade is drawn anew when due; otherwise it keeps its map
-        // and is shaded with the matrix that map was drawn with.
-        let every = world
-            .shadow_cascade_refresh()
-            .map(|n| refresh_override().unwrap_or(n));
+        // and is shaded with the matrix that map was drawn with. The far
+        // one holds big, mostly still casters: every fourth frame.
+        let [a, b, c] = world.shadow_cascade_refresh();
+        let every = [a, b, c, FAR_REFRESH].map(|n| refresh_override().unwrap_or(n));
         let frame = self.cascade_frame;
         self.cascade_frame += 1;
         let mut draw = [false; CASCADE_COUNT];
         let mut mats = [Mat4::IDENTITY; CASCADE_COUNT];
         for i in 0..CASCADE_COUNT {
             let radius = ends[i];
+            uniforms.cascade_texel[i] = 2.0 * cascade_reach(radius) / self.map_size as f32;
+            if radius <= 0.0 {
+                self.cascade_drawn[i] = None;
+                continue;
+            }
             let last = self.cascade_drawn[i].as_ref();
             if cascade_due(frame, i, every[i], last, light, focus, radius) {
                 // A cascade that still covers the view keeps its matrix, so
@@ -1907,6 +1968,7 @@ impl ShadowGpu {
         uniforms.light_vp0 = mats[0].to_cols_array_2d();
         uniforms.light_vp1 = mats[1].to_cols_array_2d();
         uniforms.light_vp2 = mats[2].to_cols_array_2d();
+        uniforms.light_vp3 = mats[3].to_cols_array_2d();
 
         if settings.raymarch_height {
             if let Some(rules) = world
@@ -1993,6 +2055,24 @@ impl ShadowGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_far_cascade_reaches_past_the_third_or_is_off() {
+        let high = crate::quality::Quality::High.settings().shadows.unwrap();
+        assert_eq!(high.far_reach(), 1500.0);
+        let low = crate::quality::Quality::Low.settings().shadows.unwrap();
+        assert_eq!(low.far_reach(), 0.0);
+        let short = ShadowSettings {
+            far_end_m: 100.0,
+            ..ShadowSettings::default()
+        };
+        assert_eq!(short.far_reach(), 0.0, "not past the third cascade: off");
+        let bad = ShadowSettings {
+            far_end_m: f32::NAN,
+            ..ShadowSettings::default()
+        };
+        assert_eq!(bad.far_reach(), 0.0);
+    }
     use crate::contact::ContactGrid;
     use crate::space::{ChunkCoord, ChunkSpan, GlobalXZ};
     use crate::texture::{MaterialId, WaterMaterialId};

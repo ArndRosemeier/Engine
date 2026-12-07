@@ -233,7 +233,8 @@ fn shade_surface_occluded(
     if dbg(256u) {
         lamps = vec3<f32>(0.0);
     }
-    return pbr_shade(base, n, v, light, roughness, metallic, vis, sun_diffuse)
+    let sun_vis = vis * screen_contact(clip, u.ao_strength);
+    return pbr_shade(base, n, v, light, roughness, metallic, sun_vis, sun_diffuse)
         + lamps + ds.emit;
 }
 
