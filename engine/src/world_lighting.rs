@@ -23,9 +23,9 @@ impl World {
     /// far for the old map.
     ///
     /// The default `[1, 2, 2]` draws the near cascade every frame and the
-    /// other two on alternate frames: two cascades a frame instead of
-    /// three. `[1, 1, 1]` draws all of them every frame (the old way);
-    /// `ENGINE_SHADOW_REFRESH=1` forces that for comparisons. Values are
+    /// other two on alternate frames. `[1, 1, 1]` draws all of them every
+    /// frame (the old way); the far cascade beyond them is drawn every
+    /// fourth frame. `ENGINE_SHADOW_REFRESH=1` forces that for comparisons. Values are
     /// clamped to 1..=8.
     pub fn set_shadow_cascade_refresh(&mut self, every: [u32; 3]) {
         self.shadow_cascade_refresh = every.map(|n| n.clamp(1, 8));

@@ -55,6 +55,7 @@ members = [
     "examples/spell_fx",
     "examples/drystone_walls",
     "examples/village",
+    "examples/shadows",
 ]
 default-members = ["engine"]
 

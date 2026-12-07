@@ -464,6 +464,7 @@ impl BloomSettings {
 pub struct AmbientOcclusion {
     radius_m: f32,
     intensity: f32,
+    contact_m: f32,
 }
 
 impl Default for AmbientOcclusion {
@@ -471,6 +472,7 @@ impl Default for AmbientOcclusion {
         Self {
             radius_m: 1.0,
             intensity: 1.0,
+            contact_m: 0.35,
         }
     }
 }
@@ -488,7 +490,23 @@ impl AmbientOcclusion {
         Ok(Self {
             radius_m,
             intensity,
+            ..Self::default()
         })
+    }
+
+    /// Contact shadows: the sun's shadow of the small things the shadow
+    /// maps are too coarse for (a foot on the ground, a fold of cloth, a
+    /// stone on a wall), found in the depth buffer by a short march toward
+    /// the sun, `length_m` long (0.35 m by default; 0 turns them off).
+    pub fn with_contact_shadows(mut self, length_m: f32) -> EngineResult<Self> {
+        require_finite_non_negative("contact shadow length", length_m)?;
+        self.contact_m = length_m;
+        Ok(self)
+    }
+
+    /// How far contact shadows reach, in metres (0: off).
+    pub fn contact_shadows_m(self) -> f32 {
+        self.contact_m
     }
 
     pub fn radius_m(self) -> f32 {
@@ -759,9 +777,15 @@ impl fmt::Display for InstanceSubmit {
 /// to turn them off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowSettings {
-    /// Camera-distance splits for the three cascaded maps, in metres.
+    /// Camera-distance splits for the three near cascaded maps, in metres.
     pub cascade_end_m: [f32; 3],
-    /// Edge length of each cascade depth map.
+    /// Where the far cascade ends, in metres (0: no far cascade). It holds
+    /// what stands taller than the land (towers, bridges, aqueducts, big
+    /// trees) out to this distance; past the third cascade nothing else
+    /// casts, except the terrain itself (height-marched).
+    pub far_end_m: f32,
+    /// Edge length of each cascade depth map (the renderer's maps are
+    /// made once at 2048; `ENGINE_SHADOW_MAP` changes that for tests).
     pub map_size: u32,
     /// Raymarch a height source (clipmap formula or resident contact atlas).
     pub raymarch_height: bool,
@@ -771,11 +795,23 @@ pub struct ShadowSettings {
     pub atlas_size: u32,
 }
 
+impl ShadowSettings {
+    /// The far cascade's end, or 0 when it is off (not past the third).
+    pub fn far_reach(&self) -> f32 {
+        if self.far_end_m.is_finite() && self.far_end_m > self.cascade_end_m[2] {
+            self.far_end_m
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Default for ShadowSettings {
     fn default() -> Self {
         Self {
             cascade_end_m: [12.0, 40.0, 120.0],
-            map_size: 1024,
+            far_end_m: 1500.0,
+            map_size: 2048,
             raymarch_height: true,
             atlas_extent_m: 1024.0,
             atlas_size: 1024,
