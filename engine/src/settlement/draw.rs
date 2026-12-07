@@ -58,7 +58,7 @@ impl Default for TownLook {
 /// The moss, lichen and stains a material gathers at `age` (0..1).
 pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
     let (moss, lichen, stains) = match mat {
-        BuildingMat::Plaster => (0.08, 0.05, 0.55),
+        BuildingMat::Plaster => (0.08, 0.0, 0.55),
         BuildingMat::Rubble => (0.5, 0.35, 0.35),
         BuildingMat::Ashlar => (0.3, 0.55, 0.45),
         BuildingMat::Oak => (0.1, 0.0, 0.35),
