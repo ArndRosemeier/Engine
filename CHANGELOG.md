@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.148 (2026-12-07)
+
+- Spell effects: a roots layer, gnarled roots that burst from the ground and coil round the target (the druid's root spell)
+
 ## 0.147 (2026-12-07)
 
 - Clouds that cover the sun: volumetric clouds cast drifting shadows on the land (a cloud shadow map from the same shapes the sky draws), the sun and its shadows go soft and faint under thin cloud, hazy air and local fog darken in a cloud's shadow so rays fan from the gaps, and the sun's disc hides behind far clouds instead of shining through the horizon haze. VolumetricClouds::shadows, ENGINE_CLOUD_SHADOWS=0, examples/cloud_shadows

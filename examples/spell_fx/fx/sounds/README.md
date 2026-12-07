@@ -16,3 +16,4 @@ OpenRouter, 2026-12-06. Leading silence trimmed, loudness normalised to
 | shadow_impact.mp3 | The sound of a shadow curse striking a creature, a deep muffled thump and a dark hissing swirl that fades, no voices |
 | lightning.mp3 | The sound of a lightning bolt striking close by, a violent electric crack and sizzling snap with a short thunder boom, no voices |
 | mez.mp3 | The sound of a hypnotic enchantment spell, delicate glassy ringing tones and a soft resonant shimmering hum, no voices, no melody |
+| root.mp3 | The sound of roots and vines bursting out of the earth and wrapping tight, creaking wood, cracking soil and rustling leaves, no voices |

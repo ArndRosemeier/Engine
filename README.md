@@ -912,13 +912,18 @@ denser, so a strong spell looks the part. A layer is one of:
 - `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
   in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
   crystal `lattice`, forked `lightning` from hand to target.
+- `roots`: gnarled roots that burst out of the ground round the anchor,
+  overshoot, wind up the body (`count`, `reach`, `rise` as a share of the
+  body's height, `thickness`, `wrap` in turns, `grow` seconds, `color`) and
+  sink back when the layer ends. Low `rise` with a big `thickness` gives
+  broken stumps round the target. One root alone: `root_mesh(&RootSpec)`.
 - `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
   for the layer's life).
 
 Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
 `projectile` and `between`; `offset` is in the layer's frame (z toward the
 target). `examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
-mesmerize and lightning with their sounds, a gallery to try them
+mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
 
