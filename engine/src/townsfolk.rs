@@ -34,7 +34,7 @@ use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
-use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife};
+use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife, Way};
 use crate::settlement::rng::{hash32, hash_to_float};
 use crate::world::{EntityId, World};
 use glam::Vec3;
@@ -118,7 +118,7 @@ struct Person {
     agent: Option<CrowdAgentId>,
     day: Option<(u32, Vec<Stint>)>,
     /// The walk to stint `.1` of day `.0`.
-    path: Option<(u32, usize, Vec<[f64; 2]>, f64)>,
+    path: Option<(u32, usize, Way, f64)>,
     pose: Option<String>,
     /// Sideways offset while walking (m), so not everyone walks the middle.
     lane: f64,
@@ -128,6 +128,7 @@ struct Person {
     doing: Doing,
     walking: bool,
     inside: bool,
+    building: Option<usize>,
 }
 
 struct Town {
@@ -145,8 +146,10 @@ pub struct PersonView<'a> {
     pub yaw_deg: f32,
     pub doing: Doing,
     pub walking: bool,
-    /// Indoors (not drawn).
+    /// Indoors out of sight (not drawn).
     pub inside: bool,
+    /// The building they are in, seen (a room that stands open) or not.
+    pub building: Option<usize>,
     /// Its crowd agent while drawn.
     pub agent: Option<(CrowdId, CrowdAgentId)>,
 }
@@ -234,6 +237,7 @@ impl Townsfolk {
                 doing: Doing::Sleep,
                 walking: false,
                 inside: true,
+                building: None,
             })
             .collect();
         let town = Town { life, people };
@@ -280,6 +284,7 @@ impl Townsfolk {
                     doing: p.doing,
                     walking: p.walking,
                     inside: p.inside,
+                    building: p.building,
                     agent: p.agent.map(|a| (self.kinds[p.look.0 as usize].crowd, a)),
                 })
         })
@@ -292,7 +297,7 @@ impl Townsfolk {
         world.crowd_agent_character(self.kinds[p.look.0 as usize].crowd, p.agent?)
     }
 
-    /// Counts: (people, drawn outdoors, walking).
+    /// Counts: (people, drawn (outdoors or in a room that stands open), walking).
     pub fn counts(&self) -> (usize, usize, usize) {
         let all = self.towns.iter().flatten().flat_map(|t| t.people.iter());
         let (mut n, mut out, mut walk) = (0, 0, 0);
@@ -334,20 +339,21 @@ impl Townsfolk {
                 let from = stints[prev].spot;
                 // The walk from the last stint's spot (none into the day's first stint).
                 if i > 0 && p.path.as_ref().is_none_or(|w| w.0 != day || w.1 != i) {
-                    let w = life.walk([from.x, from.z], [cur.spot.x, cur.spot.z]);
-                    let len = path_len(&w);
+                    let w = life.walk_spots(&from, &cur.spot);
+                    let len = path_len(&w.points);
                     p.path = Some((day, i, w, len));
                 }
                 let elapsed_s = (hour - cur.from_h) * hour_s;
                 let walk = p.path.as_ref().filter(|w| w.0 == day && w.1 == i && i > 0);
-                let (x, z, yaw_deg, walking, inside, pose) = match walk {
+                let (x, z, yaw_deg, walking, inside, pose, floor) = match walk {
                     Some((_, _, w, len)) if elapsed_s * speed < *len => {
                         let d = elapsed_s * speed;
-                        let (pt, _) = along(w, d);
-                        let (ahead, _) = along(w, (d + 1.5).min(*len));
+                        let (pt, _) = along(&w.points, d);
+                        let (ahead, _) = along(&w.points, (d + 1.5).min(*len));
                         let head = (ahead[1] - pt[1]).atan2(ahead[0] - pt[0]);
-                        // Keep to one side of the street, easing in and out at the ends.
-                        let ease = (d.min(len - d) / 3.0).clamp(0.0, 1.0);
+                        // Keep to one side of the street, easing in and out
+                        // at the ends; a room and its doorway are walked exactly.
+                        let ease = ((d - w.head_m).min(len - w.tail_m - d) / 3.0).clamp(0.0, 1.0);
                         let (ox, oz) = (-head.sin() * p.lane * ease, head.cos() * p.lane * ease);
                         (
                             pt[0] + ox,
@@ -355,6 +361,7 @@ impl Townsfolk {
                             plan_yaw_deg(head),
                             true,
                             false,
+                            None,
                             None,
                         )
                     }
@@ -364,6 +371,7 @@ impl Townsfolk {
                         // Turn from the way they came to the spot's way.
                         if let Some((_, _, w, len)) = walk {
                             let since = elapsed_s - len / speed;
+                            let w = &w.points;
                             if since < TURN_S && w.len() >= 2 {
                                 let n = w.len();
                                 let came =
@@ -375,11 +383,17 @@ impl Townsfolk {
                             }
                         }
                         let pose = kind.poses.get(s.pose).cloned();
-                        (s.x, s.z, yaw, false, s.inside.is_some(), pose)
+                        (s.x, s.z, yaw, false, s.hidden(), pose, s.floor)
                     }
                 };
-                let y = ground(x as f32, z as f32);
+                // On the town's own floors (a room that stands open, its
+                // landing and steps) where they lie, else on the land.
+                let y = match floor.or_else(|| life.floor_at(x, z)) {
+                    Some(y) => y as f32,
+                    None => ground(x as f32, z as f32),
+                };
                 p.at = Vec3::new(x as f32, y, z as f32);
+                p.building = if walking { None } else { cur.spot.inside };
                 p.yaw_deg = yaw_deg;
                 p.doing = cur.doing;
                 p.walking = walking;

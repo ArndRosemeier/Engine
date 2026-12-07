@@ -20,9 +20,21 @@
 //!   their own seed and day; guards keep watches round the clock in turns.
 //! - [`Ways`]: the streets as a graph; [`Ways::route`] walks from door to
 //!   stall along them, round the house to a back-yard fixture.
+//! - [`TownLife::open_rooms`]: the buildings whose insides are drawn. People
+//!   who go into one are no longer out of sight: an inn's guests take its
+//!   seats (the game table in twos, the tables nearest the fire first, the
+//!   corner stool, the counter, the armchairs), its keeper serves behind
+//!   the counter and carries to the tables, the household cooks; a temple's
+//!   visitors kneel at its pews; a shop's keeper stands at the counter.
+//!   [`TownLife::walk_spots`] is the way in through the door to the seat.
 
+use super::building::{building_entrance, Entrance};
+use super::interior::{
+    enterable, plan_interior, InteriorFixtureKind, InteriorFloor, InteriorPlan, InteriorRouteKind,
+    InteriorSpotKind, InteriorUse,
+};
 use super::rng::{derive_seed, hash32, hash_combine, hash_to_float, Part};
-use super::town::{BuildingKind, FixtureKind, StreetKind, TownBuilding, TownPlan};
+use super::town::{BuildingForm, BuildingKind, FixtureKind, StreetKind, TownBuilding, TownPlan};
 use std::collections::{BinaryHeap, HashMap};
 use std::f64::consts::PI;
 
@@ -161,9 +173,20 @@ pub struct Spot {
     pub z: f64,
     /// The way they face (radians, atan2 of the plan's x and z, like the planner's yaws).
     pub yaw: f64,
-    /// Inside this building (hidden until doors open): index into the plan's buildings.
+    /// Inside this building: index into the plan's buildings. Out of sight
+    /// there unless `floor` says where they stand.
     pub inside: Option<usize>,
     pub pose: &'static str,
+    /// In an open room ([`TownLife::open_rooms`]): the height of the floor
+    /// they stand or sit on. They are seen.
+    pub floor: Option<f64>,
+}
+
+impl Spot {
+    /// Indoors where nobody sees them (the room is not open).
+    pub fn hidden(&self) -> bool {
+        self.inside.is_some() && self.floor.is_none()
+    }
 }
 
 /// A stretch of a person's day: from `from_h` (hours after midnight) they
@@ -636,6 +659,8 @@ pub struct TownLife {
     market: [f64; 2],
     fixtures: Vec<(FixtureKind, f64, f64, f64, Option<usize>)>,
     building_polys: Vec<Vec<f64>>,
+    /// The buildings whose insides are drawn ([`TownLife::open_rooms`]).
+    rooms: Vec<Room>,
     /// Chances a home-keeper's errand goes to a well, a stall, a bench
     /// (by day) and, of an evening, to a well or a bench: what keeps each
     /// to about the people it holds (four at a well, two at a stall, two on
@@ -655,6 +680,297 @@ struct Load {
 
 /// How far in front of a door people stand (m).
 const DOOR_OUT: f64 = 1.4;
+
+/// The way between two spots ([`TownLife::walk_spots`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Way {
+    pub points: Vec<[f64; 2]>,
+    /// How much of its start lies in a room and its doorway (m): walked
+    /// exactly, where the street is walked a little to one side.
+    pub head_m: f64,
+    /// The same at its end.
+    pub tail_m: f64,
+}
+
+/// Where a person spends the evening.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Evening {
+    /// At inn `inn`: on its bench outside, or indoors.
+    Inn {
+        inn: usize,
+        bench: bool,
+    },
+    Bench,
+    Well,
+    Home,
+}
+
+/// A place in an open room: where (in the world), facing where, doing what.
+#[derive(Clone, Copy, Debug)]
+struct RoomSpot {
+    x: f64,
+    z: f64,
+    yaw: f64,
+    pose: &'static str,
+}
+
+/// A building that stands open: its ground floor and the places on it.
+#[derive(Clone, Debug)]
+struct Room {
+    building: usize,
+    kind: BuildingKind,
+    /// The building's frame: its middle, the way along its front, the way in.
+    c: [f64; 2],
+    u: [f64; 2],
+    v: [f64; 2],
+    /// The ground floor's height in the world.
+    y: f64,
+    /// The building's own zero height (what its entrance is measured from).
+    floor_y: f64,
+    /// The house's outline in its frame (the inner walls and their thickness).
+    a: [f64; 2],
+    b: [f64; 2],
+    door_w: f64,
+    entrance: Entrance,
+    floor: InteriorFloor,
+    spots: Vec<RoomSpot>,
+    /// Guests' places, in the order they fill.
+    guests: Vec<usize>,
+    /// Where the house's own work is done (counter, altar, bench, oven).
+    work: Vec<usize>,
+    /// Behind the counter.
+    serve: Option<usize>,
+    /// At the altar.
+    tend: Option<usize>,
+    /// At the range and the worktable.
+    cook: Vec<usize>,
+    /// The pews.
+    pray: Vec<usize>,
+    /// Beside each table, where the keeper stops with what was asked for.
+    carry: Vec<usize>,
+}
+
+impl Room {
+    fn new(b: &TownBuilding) -> Room {
+        use InteriorFixtureKind as F;
+        use InteriorSpotKind as K;
+        let plan: InteriorPlan = plan_interior(b, InteriorUse::Own);
+        let g = plan.storeys[0];
+        let (c, u, v) = ([b.cx, b.cz], [b.angle.cos(), b.angle.sin()], [b.vx, b.vz]);
+        let at = |a: f64, bb: f64| [c[0] + u[0] * a + v[0] * bb, c[1] + u[1] * a + v[1] * bb];
+        let yaw = |t: f64| {
+            let (ct, st) = (t.cos(), t.sin());
+            (u[1] * ct + v[1] * st).atan2(u[0] * ct + v[0] * st)
+        };
+        let ground: Vec<_> = plan.fixtures.iter().filter(|f| f.storey == 0).collect();
+        let on = |a: f64, bb: f64, kinds: &[F]| {
+            ground.iter().any(|f| {
+                kinds.contains(&f.kind)
+                    && (a - f.a).abs() <= f.w / 2.0 + 0.05
+                    && (bb - f.b).abs() <= f.d / 2.0 + 0.05
+            })
+        };
+        let seats = [F::Stool, F::Bench, F::Chair];
+        let mut spots: Vec<RoomSpot> = vec![];
+        // The plan's spots on the ground floor, by kind: (kind, index into `spots`, a, b).
+        let mut by: Vec<(K, usize, f64, f64)> = vec![];
+        for sp in plan.spots.iter().filter(|s| s.storey == 0) {
+            let seated = on(sp.a, sp.b, &seats);
+            let pose = match sp.kind {
+                K::Drink if seated => pose::DRINK,
+                K::Drink => pose::TALK,
+                K::Lurk => pose::DRINK,
+                K::Game | K::Sit => pose::SIT,
+                K::Pray if seated => pose::SIT,
+                K::Pray => pose::PRAY,
+                K::Serve => pose::SELL,
+                K::Cook | K::Bake => pose::OVEN,
+                K::Craft => pose::BENCH_WORK,
+                K::Smith => pose::ANVIL,
+                K::Stoke => pose::FORGE,
+                K::Quench => pose::QUENCH,
+                _ => pose::IDLE,
+            };
+            let [x, z] = at(sp.a, sp.b);
+            by.push((sp.kind, spots.len(), sp.a, sp.b));
+            spots.push(RoomSpot {
+                x,
+                z,
+                yaw: yaw(sp.yaw),
+                pose,
+            });
+        }
+        let of = |k: K| -> Vec<usize> {
+            (by.iter())
+                .filter(|s| s.0 == k)
+                .map(|s| s.1)
+                .collect::<Vec<_>>()
+        };
+        // Guests: the game in twos, then the tables from the fire outwards,
+        // two to a table before the next thing fills, with the corner stool,
+        // the counter, the armchairs and the fire between.
+        let fire = (by.iter().find(|s| s.0 == K::Warm)).map_or(g.entry, |s| [s.2, s.3]);
+        let mut tables: Vec<(f64, f64)> = (ground.iter())
+            .filter(|f| matches!(f.kind, F::Table | F::RoundTable))
+            .map(|f| (f.a, f.b))
+            .collect();
+        tables.sort_by(|p, q| {
+            (p.0 - fire[0])
+                .hypot(p.1 - fire[1])
+                .total_cmp(&(q.0 - fire[0]).hypot(q.1 - fire[1]))
+        });
+        let table_of = |a: f64, bb: f64| {
+            (0..tables.len()).min_by(|&i, &j| {
+                (tables[i].0 - a)
+                    .hypot(tables[i].1 - bb)
+                    .total_cmp(&(tables[j].0 - a).hypot(tables[j].1 - bb))
+            })
+        };
+        let mut at_table: Vec<Vec<usize>> = vec![vec![]; tables.len()];
+        let mut standing: Vec<usize> = vec![];
+        for s in by.iter().filter(|s| s.0 == K::Drink) {
+            match table_of(s.2, s.3) {
+                Some(t) if on(s.2, s.3, &seats) => at_table[t].push(s.1),
+                _ => standing.push(s.1),
+            }
+        }
+        let mut singles: Vec<usize> = of(K::Lurk);
+        let (chairs, warm) = (of(K::Sit), of(K::Warm));
+        for k in 0..2 {
+            singles.extend(standing.get(k));
+            singles.extend(chairs.get(k));
+            if k == 0 {
+                singles.extend(warm.first());
+            }
+        }
+        singles.extend(standing.iter().skip(2));
+        singles.extend(chairs.iter().skip(2));
+        let mut guests: Vec<usize> = of(K::Game);
+        let mut singles = singles.into_iter();
+        for round in 0..3 {
+            for t in at_table.iter() {
+                // Two to a table first, then the rest of it.
+                let take: &[usize] = match round {
+                    0 => &t[..t.len().min(2)],
+                    1 => &t[t.len().min(2)..t.len().min(3)],
+                    _ => &t[t.len().min(3)..],
+                };
+                guests.extend(take);
+                guests.extend(singles.next());
+            }
+        }
+        guests.extend(singles);
+        // Where the keeper stops at each table: the end of the way there,
+        // facing the table.
+        let mut carry = vec![];
+        for r in
+            (plan.routes.iter()).filter(|r| r.storey == 0 && r.kind == InteriorRouteKind::Carry)
+        {
+            let Some(&[a, bb]) = r.points.last() else {
+                continue;
+            };
+            let Some(t) = table_of(a, bb) else { continue };
+            let [x, z] = at(a, bb);
+            carry.push(spots.len());
+            spots.push(RoomSpot {
+                x,
+                z,
+                yaw: yaw((tables[t].1 - bb).atan2(tables[t].0 - a)),
+                pose: pose::TALK,
+            });
+        }
+        let mut work = vec![];
+        for k in [
+            K::Serve,
+            K::Craft,
+            K::Smith,
+            K::Bake,
+            K::Stoke,
+            K::Quench,
+            K::Tend,
+        ] {
+            work.extend(of(k));
+        }
+        Room {
+            building: b.id,
+            kind: b.kind,
+            c,
+            u,
+            v,
+            y: b.floor_y + g.y,
+            floor_y: b.floor_y,
+            a: [g.a0 - WALL_OUT, g.a1 + WALL_OUT],
+            b: [g.b0 - WALL_OUT, g.b1 + WALL_OUT],
+            door_w: plan.door_w,
+            entrance: building_entrance(b),
+            floor: InteriorFloor::new(&plan, 0),
+            guests,
+            work,
+            serve: of(K::Serve).first().copied(),
+            tend: of(K::Tend).first().copied(),
+            cook: of(K::Cook),
+            pray: of(K::Pray),
+            carry,
+            spots,
+        }
+    }
+
+    /// A world point in the building's frame.
+    fn frame(&self, x: f64, z: f64) -> [f64; 2] {
+        let (dx, dz) = (x - self.c[0], z - self.c[1]);
+        [
+            dx * self.u[0] + dz * self.u[1],
+            dx * self.v[0] + dz * self.v[1],
+        ]
+    }
+
+    fn world(&self, p: [f64; 2]) -> [f64; 2] {
+        [
+            self.c[0] + self.u[0] * p[0] + self.v[0] * p[1],
+            self.c[1] + self.u[1] * p[0] + self.v[1] * p[1],
+        ]
+    }
+
+    /// On the doorstep, in the middle of the doorway.
+    fn threshold(&self) -> [f64; 2] {
+        self.world([0.0, self.b[0] + WALL_OUT - 0.3])
+    }
+
+    /// The way across the floor between two world points of this room.
+    fn route(&self, from: [f64; 2], to: [f64; 2]) -> Vec<[f64; 2]> {
+        let (f, t) = (self.frame(from[0], from[1]), self.frame(to[0], to[1]));
+        match self.floor.route(f, t) {
+            Some(p) => p.into_iter().map(|q| self.world(q)).collect(),
+            None => vec![from, to],
+        }
+    }
+
+    /// The floor's height at a world point in the house, on its landing or its steps.
+    fn height(&self, x: f64, z: f64) -> Option<f64> {
+        let [a, b] = self.frame(x, z);
+        if a >= self.a[0] && a <= self.a[1] && b >= self.b[0] && b <= self.b[1] {
+            return Some(self.y);
+        }
+        let e = &self.entrance;
+        if let Some(f) = (e.floors.iter())
+            .filter(|f| a >= f.u0 && a <= f.u1 && b >= f.v0 && b <= f.v1)
+            .max_by(|p, q| p.top.total_cmp(&q.top))
+        {
+            return Some(self.floor_y + f.top);
+        }
+        // Up the steps (and on the doorstep where no landing lies).
+        if let Some(r) = e.ramp {
+            if a >= r.u0 && a <= r.u1 && b >= r.low[0] && b <= r.high[0] {
+                let t = (b - r.low[0]) / (r.high[0] - r.low[0]).max(1e-6);
+                return Some(self.floor_y + r.low[1] + (r.high[1] - r.low[1]) * t);
+            }
+        }
+        (a.abs() <= self.door_w && b >= self.b[0] - 0.5 && b <= self.b[0]).then_some(self.y)
+    }
+}
+
+/// From a room's inner wall face to the house's outside.
+const WALL_OUT: f64 = super::building::WALL_THICK;
 
 impl TownLife {
     /// The life of a planned town: [`plan_residents`] with `share`, and its streets.
@@ -755,7 +1071,244 @@ impl TownLife {
                 .map(|f| (f.kind, f.x, f.z, f.yaw, f.building))
                 .collect(),
             building_polys: plan.buildings.iter().map(|b| b.poly.clone()).collect(),
+            rooms: vec![],
             residents,
+        }
+    }
+
+    /// Opens every building whose inside the town is drawn with (framed and
+    /// [`enterable`], as [`super::draw::TownLook::interiors`] draws them):
+    /// from now on the people who go into one are planned to a place in it
+    /// and seen there. Call it before the first [`TownLife::day`].
+    pub fn open_rooms(&mut self, plan: &TownPlan) {
+        self.rooms = (plan.buildings.iter())
+            .filter(|b| b.form == BuildingForm::Framed && enterable(b))
+            .map(Room::new)
+            .collect();
+    }
+
+    /// The buildings that stand open (indices into the plan's buildings).
+    pub fn open(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rooms.iter().map(|r| r.building)
+    }
+
+    fn room(&self, b: usize) -> Option<&Room> {
+        self.rooms.iter().find(|r| r.building == b)
+    }
+
+    /// The height of the floor at (x, z) where the town's own floors are
+    /// walked instead of the land: inside an open room, on its landing and
+    /// up its steps.
+    pub fn floor_at(&self, x: f64, z: f64) -> Option<f64> {
+        self.rooms.iter().find_map(|r| r.height(x, z))
+    }
+
+    /// The way from one spot to the next: [`TownLife::walk`] between the
+    /// two, with the way out of an open room before it and the way in
+    /// through the door to the place after it.
+    pub fn walk_spots(&self, a: &Spot, b: &Spot) -> Way {
+        let room_of = |s: &Spot| s.floor.and(s.inside).and_then(|i| self.room(i));
+        let (ra, rb) = (room_of(a), room_of(b));
+        let join = |out: &mut Vec<[f64; 2]>, more: Vec<[f64; 2]>| {
+            for p in more {
+                if out
+                    .last()
+                    .is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-6)
+                {
+                    out.push(p);
+                }
+            }
+        };
+        let mut points: Vec<[f64; 2]> = vec![];
+        let (mut head_m, mut tail_m) = (0.0, 0.0);
+        match (ra, rb) {
+            (Some(x), Some(y)) if x.building == y.building => {
+                join(&mut points, x.route([a.x, a.z], [b.x, b.z]));
+                head_m = path_len(&points);
+            }
+            _ => {
+                let mut start = [a.x, a.z];
+                if let Some(r) = ra {
+                    let d = self.doors[r.building];
+                    start = [d[0], d[1]];
+                    join(&mut points, r.route([a.x, a.z], r.threshold()));
+                    join(&mut points, vec![start]);
+                    head_m = path_len(&points);
+                }
+                let end = match rb {
+                    Some(r) => [self.doors[r.building][0], self.doors[r.building][1]],
+                    None => [b.x, b.z],
+                };
+                join(&mut points, self.walk(start, end));
+                if let Some(r) = rb {
+                    let before = path_len(&points);
+                    join(&mut points, r.route(r.threshold(), [b.x, b.z]));
+                    tail_m = path_len(&points) - before;
+                }
+            }
+        }
+        if points.len() < 2 {
+            points = vec![[a.x, a.z], [b.x, b.z]];
+        }
+        Way {
+            points,
+            head_m,
+            tail_m,
+        }
+    }
+
+    /// A place in open room `b` as a spot.
+    fn in_room(&self, room: &Room, i: usize, pose: Option<&'static str>) -> Spot {
+        let p = &room.spots[i];
+        Spot {
+            x: p.x,
+            z: p.z,
+            yaw: p.yaw,
+            inside: Some(room.building),
+            pose: pose.unwrap_or(p.pose),
+            floor: Some(room.y),
+        }
+    }
+
+    /// What `r` does of an evening on `day`, and from when.
+    fn evening(&self, r: &Resident, day: u32) -> (f64, Evening) {
+        let d = |parts: &[Part]| -> f64 {
+            let mut p = vec![Part::N(day as i64)];
+            p.extend_from_slice(parts);
+            unit(r.seed, &p)
+        };
+        let evening = 17.5 + d(&[Part::S("evening")]) * 1.5;
+        let e = evening + 0.8 + d(&[Part::S("supper")]) * 0.4;
+        if r.job == Job::Guard || self.inn_hand(r).is_some() {
+            return (e, Evening::Home);
+        }
+        let u = d(&[Part::S("evening out")]);
+        let l = self.load;
+        let inn_share = if self.inns.is_empty() { 0.0 } else { 0.4 };
+        let out = if u < inn_share {
+            let inn = self.inns
+                [(d(&[Part::S("which inn")]) * self.inns.len() as f64) as usize % self.inns.len()];
+            let has_bench = (self.benches.iter()).any(|b| self.fixtures[b.0].4 == Some(inn));
+            Evening::Inn {
+                inn,
+                bench: has_bench && d(&[Part::S("bench")]) < l.eve_inn_bench,
+            }
+        } else if u < inn_share + l.eve_bench && !self.benches.is_empty() {
+            Evening::Bench
+        } else if u < inn_share + l.eve_bench + l.eve_well && !self.wells.is_empty() {
+            Evening::Well
+        } else {
+            Evening::Home
+        };
+        (e, out)
+    }
+
+    /// The open inn `r` lives in and works at of an evening (its keeper,
+    /// the others of its house who keep it).
+    fn inn_hand(&self, r: &Resident) -> Option<&Room> {
+        matches!(r.job, Job::Innkeeper | Job::Homemaker)
+            .then(|| self.room(r.home))
+            .flatten()
+            .filter(|room| room.kind == BuildingKind::Inn)
+    }
+
+    /// The place `r` takes in open inn `inn` on the evening of `day`: the
+    /// guests fill its places in the order they come, each their own.
+    fn guest_place(&self, room: &Room, r: &Resident, day: u32) -> Option<usize> {
+        let mut came: Vec<(f64, usize)> = (self.residents.iter())
+            .filter_map(|o| match self.evening(o, day) {
+                (e, Evening::Inn { inn, bench: false }) if inn == room.building => Some((e, o.id)),
+                _ => None,
+            })
+            .collect();
+        came.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let k = came.iter().position(|c| c.1 == r.id)?;
+        room.guests.get(k).copied()
+    }
+
+    /// Whether `r` goes to the temple at dawn on `day`.
+    fn dawn_prayer(&self, r: &Resident, day: u32) -> bool {
+        self.temple.is_some()
+            && r.job != Job::Guard
+            && unit(r.seed, &[Part::N(day as i64), Part::S("dawn prayer")])
+                < if r.job == Job::Elder { 0.4 } else { 0.12 }
+    }
+
+    /// The pew `r` kneels at in the open temple at dawn on `day`.
+    fn pew(&self, room: &Room, r: &Resident, day: u32) -> Option<usize> {
+        let k = (self.residents.iter())
+            .filter(|o| o.id < r.id && self.dawn_prayer(o, day))
+            .count();
+        room.pray.get(k).copied()
+    }
+
+    /// The place `r` works at in their open workplace on work turn `turn`:
+    /// each worker of a house has their own share of its places.
+    fn work_place(&self, room: &Room, r: &Resident, turn: i64) -> Option<usize> {
+        let b = room.building;
+        let at = |o: &Resident| o.workplace.unwrap_or(o.home) == b && o.work.is_empty();
+        let (rank, all) = (
+            self.residents
+                .iter()
+                .filter(|o| o.id < r.id && at(o))
+                .count(),
+            self.residents.iter().filter(|o| at(o)).count().max(1),
+        );
+        let own: Vec<usize> = (room.work.iter().enumerate())
+            .filter(|(i, _)| i % all == rank)
+            .map(|(_, &w)| w)
+            .collect();
+        (!own.is_empty()).then(|| own[turn.unsigned_abs() as usize % own.len()])
+    }
+
+    /// An evening's work in the open inn `r` lives in, from `from` to `to`:
+    /// the keeper behind the counter and out to the tables with what was
+    /// asked for, the others of the house at the range and the worktable.
+    fn inn_evening(
+        &self,
+        room: &Room,
+        r: &Resident,
+        day: u32,
+        plan: &mut Vec<(f64, Doing, Spot)>,
+        from: f64,
+        to: f64,
+    ) {
+        let d = |k: i64, what: &'static str| {
+            unit(r.seed, &[Part::N(day as i64), Part::S(what), Part::N(k)])
+        };
+        let mut h = from;
+        let mut k = 0i64;
+        if r.job == Job::Innkeeper {
+            let Some(serve) = room.serve else { return };
+            while h < to {
+                plan.push((h, Doing::Work, self.in_room(room, serve, None)));
+                h += 0.2 + d(k, "at the counter") * 0.3;
+                if !room.carry.is_empty() && h < to {
+                    let t =
+                        (d(k, "which table") * room.carry.len() as f64) as usize % room.carry.len();
+                    plan.push((h, Doing::Work, self.in_room(room, room.carry[t], None)));
+                    h += 0.08 + d(k, "at the table") * 0.06;
+                }
+                k += 1;
+            }
+        } else {
+            // Each of the house their own place in the kitchen.
+            let rank = (self.residents.iter())
+                .filter(|o| o.id < r.id && o.home == r.home && o.job == Job::Homemaker)
+                .count();
+            let own: Vec<usize> = (room.cook.iter().enumerate())
+                .filter(|(i, _)| i % 2 == rank % 2)
+                .map(|(_, &c)| c)
+                .collect();
+            if own.is_empty() || rank >= 2 {
+                return;
+            }
+            while h < to {
+                let c = own[k as usize % own.len()];
+                plan.push((h, Doing::Work, self.in_room(room, c, None)));
+                h += 0.5 + d(k, "cooking") * 0.5;
+                k += 1;
+            }
         }
     }
 
@@ -774,6 +1327,7 @@ impl TownLife {
                 yaw: d[2] + PI,
                 inside: Some(b),
                 pose,
+                floor: None,
             },
         )
     }
@@ -854,6 +1408,7 @@ impl TownLife {
             yaw: face,
             inside: None,
             pose,
+            floor: None,
         }
     }
 
@@ -898,19 +1453,15 @@ impl TownLife {
         let mut h = wake + 0.6 + d(&[Part::S("breakfast")]) * 0.5;
         // Some go to the temple at dawn.
         if let Some(t) = self.temple {
-            if d(&[Part::S("dawn prayer")]) < if r.job == Job::Elder { 0.4 } else { 0.12 } {
-                let door = self.doors[t];
-                plan.push((
-                    h,
-                    Doing::Temple,
-                    Spot {
-                        x: door[0],
-                        z: door[1],
-                        yaw: door[2] + PI,
-                        inside: Some(t),
-                        pose: pose::PRAY,
-                    },
-                ));
+            if self.dawn_prayer(r, day) {
+                let pew = self
+                    .room(t)
+                    .and_then(|room| Some((room, self.pew(room, r, day)?)));
+                let spot = match pew {
+                    Some((room, i)) => self.in_room(room, i, None),
+                    None => self.inside(t, Doing::Temple, pose::PRAY).1,
+                };
+                plan.push((h, Doing::Temple, spot));
                 h += 1.0;
             }
         }
@@ -921,42 +1472,60 @@ impl TownLife {
         self.work_block(r, day, &mut plan, noon + 1.0, evening, Part::S("pm"));
         push_home(&mut plan, evening, Doing::Home);
         // The evening: the inn, a bench, the well, or home.
-        let e = evening + 0.8 + d(&[Part::S("supper")]) * 0.4;
-        let u = d(&[Part::S("evening out")]);
-        let l = self.load;
-        let inn_share = if self.inns.is_empty() { 0.0 } else { 0.4 };
+        let (e, out) = self.evening(r, day);
         let slot = r.id as u32 + day;
-        if u < inn_share {
-            let inn = self.inns
-                [(d(&[Part::S("which inn")]) * self.inns.len() as f64) as usize % self.inns.len()];
-            // Outside on the inn's bench, else indoors.
-            let benches: Vec<_> = (self.benches.iter())
-                .filter(|b| self.fixtures[b.0].4 == Some(inn))
-                .collect();
-            if !benches.is_empty() && d(&[Part::S("bench")]) < l.eve_inn_bench {
+        // An inn's own people stay up until the last guest has gone.
+        let to_bed = if self.inn_hand(r).is_some() {
+            23.85
+        } else {
+            bed.max(e + 1.0).min(23.8)
+        };
+        match out {
+            Evening::Inn { inn, bench: true } => {
+                // Outside on the inn's bench.
+                let benches: Vec<_> = (self.benches.iter())
+                    .filter(|b| self.fixtures[b.0].4 == Some(inn))
+                    .collect();
                 let b = *benches[slot as usize % benches.len()];
                 let mut s = self.bench_seat(b, slot);
                 s.pose = pose::DRINK;
                 plan.push((e, Doing::Inn, s));
-            } else {
-                let (dg, s) = self.inside(inn, Doing::Inn, pose::DRINK);
-                plan.push((e, dg, s));
             }
-        } else if u < inn_share + l.eve_bench && !self.benches.is_empty() {
-            let b = self.benches[(d(&[Part::S("which bench")]) * self.benches.len() as f64)
-                as usize
-                % self.benches.len()];
-            plan.push((e, Doing::Sit, self.bench_seat(b, slot)));
-        } else if u < inn_share + l.eve_bench + l.eve_well && !self.wells.is_empty() {
-            let w = self.wells[(d(&[Part::S("which well")]) * self.wells.len() as f64) as usize
-                % self.wells.len()];
-            plan.push((
-                e,
-                Doing::Well,
-                self.at_fixture(w, 1 + slot % 3, Doing::Well),
-            ));
+            Evening::Inn { inn, bench: false } => {
+                // Indoors: at their place when the inn stands open.
+                let place =
+                    (self.room(inn)).and_then(|room| Some((room, self.guest_place(room, r, day)?)));
+                let s = match place {
+                    Some((room, i)) => self.in_room(room, i, None),
+                    None => self.inside(inn, Doing::Inn, pose::DRINK).1,
+                };
+                plan.push((e, Doing::Inn, s));
+            }
+            Evening::Bench => {
+                let b = self.benches[(d(&[Part::S("which bench")]) * self.benches.len() as f64)
+                    as usize
+                    % self.benches.len()];
+                plan.push((e, Doing::Sit, self.bench_seat(b, slot)));
+            }
+            Evening::Well => {
+                let w = self.wells[(d(&[Part::S("which well")]) * self.wells.len() as f64)
+                    as usize
+                    % self.wells.len()];
+                plan.push((
+                    e,
+                    Doing::Well,
+                    self.at_fixture(w, 1 + slot % 3, Doing::Well),
+                ));
+            }
+            Evening::Home => {
+                // The inn's own people work through the evening, from
+                // when the first guests come.
+                if let Some(room) = self.inn_hand(r) {
+                    self.inn_evening(room, r, day, &mut plan, evening + 0.05, to_bed);
+                }
+            }
         }
-        push_home(&mut plan, bed.max(e + 1.0).min(23.8), Doing::Sleep);
+        push_home(&mut plan, to_bed, Doing::Sleep);
         self.finish(plan, walk_h)
     }
 
@@ -1020,12 +1589,26 @@ impl TownLife {
                         s.inside = None;
                         s.yaw = self.doors[b][2];
                         s.pose = pose::IDLE;
+                    } else if let Some(room) = self.room(b) {
+                        // In an open house: behind the counter, at the altar.
+                        let at = match r.job {
+                            Job::Innkeeper => room.serve,
+                            _ => room.tend,
+                        };
+                        if let Some(i) = at {
+                            s = self.in_room(room, i, None);
+                        }
                     }
                     (Doing::Work, s)
                 }
                 _ if r.work.is_empty() => {
                     let b = r.workplace.unwrap_or(r.home);
-                    let (_, s) = self.inside(b, Doing::Work, pose::IDLE);
+                    let (_, mut s) = self.inside(b, Doing::Work, pose::IDLE);
+                    if let Some(room) = self.room(b) {
+                        if let Some(i) = self.work_place(room, r, turn) {
+                            s = self.in_room(room, i, None);
+                        }
+                    }
                     (Doing::Work, s)
                 }
                 _ => {
@@ -1070,6 +1653,7 @@ impl TownLife {
             yaw: post.2,
             inside: None,
             pose: pose::GUARD,
+            floor: None,
         };
         let (_, bed) = self.inside(r.home, Doing::Sleep, pose::IDLE);
         let mut plan: Vec<(f64, Doing, Spot)> = vec![];
@@ -1097,6 +1681,7 @@ impl TownLife {
                     yaw: u * 2.0 * PI,
                     inside: None,
                     pose: pose::GUARD,
+                    floor: None,
                 },
             ));
         };
@@ -1147,8 +1732,13 @@ impl TownLife {
             let next = plan.get(i + 1).map_or(24.0, |n| n.0);
             if let Some(prev) = out.last() {
                 let walk = walk_h([prev.spot.x, prev.spot.z], [spot.x, spot.z]);
-                // Time there worth the walk: at least a quarter hour once arrived.
-                if next - h < walk + 0.25 && i + 1 < plan.len() {
+                // Time there worth the walk: at least a quarter hour once
+                // arrived (a few minutes from place to place in one room).
+                let same_room = spot.floor.is_some()
+                    && prev.spot.floor.is_some()
+                    && spot.inside == prev.spot.inside;
+                let least = if same_room { 0.04 } else { 0.25 };
+                if next - h < walk + least && i + 1 < plan.len() {
                     continue;
                 }
             }
@@ -1263,6 +1853,77 @@ mod tests {
         let mut site = TownSite::new(7, 0.0, 0.0, 3.0, &flat);
         site.culture = Culture::human();
         plan_town(&site)
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn people_in_an_open_inn_have_their_own_places_and_walk_in_to_them() {
+        let plan = town();
+        let mut life = TownLife::new(&plan, 1, 1.0);
+        life.open_rooms(&plan);
+        let inn = (plan.buildings.iter())
+            .find(|b| b.kind == BuildingKind::Inn)
+            .expect("the town has an inn")
+            .id;
+        assert!(life.open().any(|b| b == inn), "the inn stands open");
+        let walk_h = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) / 1.3 / 60.0;
+        let mut most = 0;
+        for day in 0..4 {
+            let days: Vec<Vec<Stint>> = (life.residents.iter())
+                .map(|r| life.day(r, day, &walk_h))
+                .collect();
+            for hour in [9.0, 12.5, 19.5, 20.5, 21.25] {
+                // Everyone seen indoors, anywhere in the town, at this hour.
+                let seen: Vec<(usize, Spot)> = (days.iter().enumerate())
+                    .map(|(i, d)| (i, d[stint_at(d, hour).0].spot))
+                    .filter(|(_, s)| s.floor.is_some())
+                    .collect();
+                for (i, a) in &seen {
+                    assert!(a.inside.is_some_and(|b| life.open().any(|o| o == b)));
+                    for (j, b) in &seen {
+                        assert!(
+                            i == j || (a.x - b.x).hypot(a.z - b.z) > 0.3,
+                            "day {day} {hour}: {i} and {j} share a place"
+                        );
+                    }
+                }
+                let here = seen.iter().filter(|(_, s)| s.inside == Some(inn)).count();
+                if hour >= 19.0 {
+                    let keeper = (seen.iter()).any(|(i, s)| {
+                        life.residents[*i].job == Job::Innkeeper && s.inside == Some(inn)
+                    });
+                    assert!(keeper, "day {day} {hour}: the keeper keeps the inn");
+                    most = most.max(here);
+                }
+            }
+            // The ways in and out: through the door, over the room's floor.
+            for d in &days {
+                for w in d.windows(2) {
+                    let (from, to) = (w[0].spot, w[1].spot);
+                    if from.floor.is_none() && to.floor.is_none() {
+                        continue;
+                    }
+                    let way = life.walk_spots(&from, &to);
+                    let len = path_len(&way.points);
+                    assert!(len.is_finite() && way.points.len() >= 2);
+                    assert!((way.head_m > 0.0) == from.floor.is_some() || len < 1e-6);
+                    if to.floor.is_some() && from.inside != to.inside {
+                        assert!(way.tail_m > 1.0, "a way in from the door");
+                        // (The tail's first leg is from before the door to the doorstep.)
+                        let mut walked = 0.0;
+                        while walked <= way.tail_m - DOOR_OUT - 0.4 {
+                            let (p, _) = along(&way.points, len - walked);
+                            assert!(
+                                life.floor_at(p[0], p[1]).is_some(),
+                                "the way in keeps to the house's floors"
+                            );
+                            walked += 0.25;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(most >= 4, "an evening in the inn: {most} people");
     }
 
     #[test]
