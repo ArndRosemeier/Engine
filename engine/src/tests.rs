@@ -5122,3 +5122,40 @@ fn growth_ages_a_mesh_and_refuses_nonsense() {
     };
     assert!(mesh.set_growth(nan).is_err());
 }
+
+#[test]
+fn an_open_portal_near_the_camera_lends_its_far_side_as_a_far_view() {
+    let mut world = crate::World::default();
+    // Near opening faces +Z; the far one, 2 km away, faces -Z.
+    let near = world
+        .place(Mesh::opening(2.0, 3.0).unwrap(), Place::new(0.0, 1.5, 0.0))
+        .unwrap();
+    let far = world
+        .place(
+            Mesh::opening(2.0, 3.0).unwrap(),
+            Place::new(2000.0, 1.5, 0.0).with_yaw_deg(180.0),
+        )
+        .unwrap();
+    world
+        .create_portal(near, far, crate::PortalSettings::TELEPORTING)
+        .unwrap();
+    // 10 m in front of the near opening: the eye it lends stands 10 m
+    // behind the far one (the link turns half round).
+    world.look_first_person((0.0, 1.6, 10.0), 180.0, 0.0);
+    let views = world.far_views();
+    assert_eq!(views.len(), 1, "{views:?}");
+    assert!(
+        views[0].0.distance(Vec3::new(2000.0, 1.6, 10.0)) < 0.01,
+        "{views:?}"
+    );
+    // Behind the opening, or far from it, the camera lends nothing.
+    world.look_first_person((0.0, 1.6, -10.0), 0.0, 0.0);
+    assert!(world.far_views().is_empty());
+    world.look_first_person((0.0, 1.6, 400.0), 180.0, 0.0);
+    assert!(world.far_views().is_empty());
+    // Far views the game sets come first and are checked.
+    world.look_first_person((0.0, 1.6, 10.0), 180.0, 0.0);
+    world.set_far_views(&[Vec3::new(5.0, 0.0, 5.0)]).unwrap();
+    assert_eq!(world.far_views().len(), 2);
+    assert!(world.set_far_views(&[Vec3::NAN]).is_err());
+}

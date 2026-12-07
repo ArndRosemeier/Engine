@@ -458,6 +458,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
+| A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

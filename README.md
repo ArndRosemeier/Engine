@@ -260,6 +260,23 @@ never stalls:
   `water_sources(min, max)` so it never runs dry), further off they are drawn
   as still sheets on the far ground.
 
+**Portals in a streamed world** (a doorway to land kilometres away, a spell
+that opens one): link two openings with `world.create_portal(a, b,
+PortalSettings::TELEPORTING)` as usual. An open portal within
+`FAR_VIEW_PULL_M` (300 m) of the camera, which the camera stands in front of,
+lends the world a second eye: the place the view through it looks from
+(`world.far_views()`). The stream loads the voxel ground (solid, so a walker
+coming through lands on it), fine far ground out to `far_view_distance`
+(1.5 km) and populated tiles out to `far_view_content` (400 m) around it;
+LOD sets keep their detail for it and the voxel ground is meshed finely
+there; views through portals draw the streamed land. To have the far side
+ready before a portal opens (during a spell's cast), set it yourself:
+`world.set_far_views(&[destination])?` (up to `MAX_FAR_VIEWS`), and
+`stream.ground_ready_at(destination)` says when its ground is in. Walk
+through with `world.travel(&mut eye_or_chest, &mut yaw)`. See
+`examples/portal_world` (`PORTAL_WORLD_VIEW=look`, or `there` to stand at
+the far end for comparison). Not yet on the far side: sun shadows and GI.
+
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
 the camera is there; `stream.set_focus(Some(player))` loads around a player
@@ -1371,6 +1388,7 @@ cargo run --release -p <name>
 | `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
+| `portal_world` | A portal in a streamed world: look through to land kilometres away, walk through onto it |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

@@ -151,6 +151,9 @@ jobs:
       - name: "eyes (Eyes up close: a wet cornea over an iris with depth, blinks,)"
         run: python3 tools/verify.py eyes --frames 300 --width 640 --height 360
 
+      - name: "portal_world (A portal in a streamed world: look through to land kilometre)"
+        run: python3 tools/verify.py portal_world --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -2542,6 +2542,8 @@ pub struct Pipelines {
     /// After a depth prepass: same shading, depth test only.
     pub opaque_nowrite: wgpu::RenderPipeline,
     pub voxel_nowrite: wgpu::RenderPipeline,
+    /// Voxel ground seen through a portal (stencil-masked, like `opaque_portal`).
+    pub voxel_portal: wgpu::RenderPipeline,
     pub voxel_depth_prepass: wgpu::RenderPipeline,
     pub transparent: wgpu::RenderPipeline,
     pub opaque_portal: wgpu::RenderPipeline,
@@ -2774,6 +2776,7 @@ pub fn create_pipelines(
         voxel_opaque,
         opaque_nowrite,
         voxel_nowrite,
+        voxel_portal,
         depth_prepass,
         voxel_depth_prepass,
     ) = std::thread::scope(|s| {
@@ -2855,6 +2858,17 @@ pub fn create_pipelines(
                 "fs_voxel",
             )
         });
+        let voxel_portal = s.spawn(|| {
+            make(
+                "voxel-portal-pipeline",
+                wgpu::BlendState::REPLACE,
+                true,
+                Some(wgpu::Face::Back),
+                super::stencil::scene_depth_stencil_masked_write(true),
+                &super::voxel_terrain::VOXEL_BUFFERS,
+                "fs_voxel",
+            )
+        });
         let depth_prepass = s.spawn(|| depth_prepass_for("opaque-depth-prepass", &MESH_BUFFERS));
         let voxel_depth_prepass = s.spawn(|| {
             depth_prepass_for("voxel-depth-prepass", &super::voxel_terrain::VOXEL_BUFFERS)
@@ -2867,6 +2881,7 @@ pub fn create_pipelines(
             super::join_worker(voxel_opaque),
             super::join_worker(opaque_nowrite),
             super::join_worker(voxel_nowrite),
+            super::join_worker(voxel_portal),
             super::join_worker(depth_prepass),
             super::join_worker(voxel_depth_prepass),
         )
@@ -2878,6 +2893,7 @@ pub fn create_pipelines(
         voxel_opaque,
         opaque_nowrite,
         voxel_nowrite,
+        voxel_portal,
         voxel_depth_prepass,
         transparent,
         opaque_portal,
