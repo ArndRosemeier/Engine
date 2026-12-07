@@ -6,6 +6,7 @@
 //! plans the same town every time.
 
 pub mod building;
+mod burrow;
 pub mod clip;
 pub mod draw;
 pub mod dress;
