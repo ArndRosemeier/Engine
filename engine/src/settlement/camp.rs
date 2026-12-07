@@ -8,6 +8,16 @@
 //! [`plan_camp`] lays it out from a seed (pure, no window); [`camp_mesh`]
 //! draws it as a [`BuildingMesh`] in the same materials as the towns, and
 //! [`draw::spawn_camp`](super::draw::spawn_camp) spawns it.
+//!
+//! A bivouac ([`plan_bivouac`]) is the small open camp of a scouting party,
+//! bandits or hunters: a cook fire on trodden ground, hide lean-tos with
+//! bedrolls, logs to sit on, a bone totem, a drying rack, spears in the
+//! ground. Both kinds of camp say where their people are ([`CampPlan::spots`]:
+//! seats by the fire, beds, guard posts), so a game can put its creatures
+//! where the camp was built for them.
+
+mod bivouac;
+pub use bivouac::{plan_bivouac, BivouacSite};
 
 use std::f64::consts::{PI, TAU};
 
@@ -52,6 +62,9 @@ pub enum TentKind {
     Ridge,
     /// Hides over bent ribs that cross over the top.
     Dome,
+    /// Hides over a few rafters leaning on a ridge pole: open at the front
+    /// (the way it faces), down to the ground at the back.
+    LeanTo,
 }
 
 /// A tent: its middle, the way its door faces (yaw, 0 = +z), its size.
@@ -108,6 +121,48 @@ pub enum CampThing {
     Megalith,
     /// An iron-cage brazier.
     Brazier,
+    /// A tall post lashed with bones, skulls and red rags.
+    Totem,
+    /// A log to sit on (`size`: its length).
+    Seat,
+    /// A hide spread on the ground to sleep on.
+    Bedroll,
+    /// Spears stuck in the ground.
+    Spears,
+    /// A heap of gnawed bones.
+    BonePile,
+}
+
+/// What someone does at a [`CampSpot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CampSpotKind {
+    /// Sits by a fire, facing it.
+    Sit,
+    /// Sleeps (on a bedroll, in a tent's mouth).
+    Sleep,
+    /// Stands watch at the edge, facing out.
+    Guard,
+    /// Tends the cook fire.
+    Cook,
+    /// Stands before the totem, facing it.
+    Chant,
+    /// Free ground to stand or pass time on.
+    Stand,
+}
+
+/// A place in a camp where someone is: where, the way they face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CampSpot {
+    /// What one does here.
+    pub kind: CampSpotKind,
+    /// Where (m).
+    pub x: f64,
+    /// Where (m).
+    pub z: f64,
+    /// Ground there.
+    pub y: f64,
+    /// The way one faces (radians; 0 faces +z, PI/2 faces +x).
+    pub yaw: f64,
 }
 
 /// A thing in the camp: where, the way it faces, a size (m) where it has one.
@@ -127,6 +182,18 @@ pub struct CampPiece {
     pub size: f64,
 }
 
+/// Something in a camp one cannot walk through, as an upright post: a
+/// tent pole, the totem, a log, the fire. Posts in a row stand for a wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CampSolid {
+    /// Its foot (x, y, z).
+    pub foot: [f64; 3],
+    /// Its radius (m).
+    pub radius: f64,
+    /// Its height (m).
+    pub height: f64,
+}
+
 /// A planned camp.
 #[derive(Clone, Debug)]
 pub struct CampPlan {
@@ -144,14 +211,22 @@ pub struct CampPlan {
     pub tents: Vec<CampTent>,
     /// Everything else.
     pub pieces: Vec<CampPiece>,
+    /// Where its people are: seats by the fires, beds, guard posts.
+    pub spots: Vec<CampSpot>,
+    /// Ground worn bare by feet: circles (x, z, radius) for the ground's paint.
+    pub trodden: Vec<[f64; 3]>,
 }
 
 /// Half a gate's opening (m).
 pub const GATE_HALF: f64 = 1.9;
 
 impl CampPlan {
-    /// Where the palisade stands at angle `th` (x, z).
+    /// Where the palisade stands at angle `th` (x, z); the middle for a
+    /// camp without one (a bivouac).
     pub fn ring_at(&self, th: f64) -> [f64; 2] {
+        if self.ring.len() < 2 {
+            return self.centre;
+        }
         let n = self.ring.len() - 1;
         let t = (th.rem_euclid(TAU) / TAU) * n as f64;
         let i = (t.floor() as usize).min(n - 1);
@@ -172,6 +247,108 @@ impl CampPlan {
                 _ => None,
             })
             .collect()
+    }
+}
+
+impl CampPlan {
+    /// What one cannot walk through, as posts: the palisade (open at its
+    /// gates), tents (a lean-to's corner poles and its low back, so its beds
+    /// stay free), the fires, totems, logs, racks, pens and stones. Every
+    /// [`CampPlan::spots`] entry lies clear of them.
+    pub fn solids(&self) -> Vec<CampSolid> {
+        let mut out = Vec::new();
+        let mut post = |x: f64, y: f64, z: f64, radius: f64, height: f64| {
+            out.push(CampSolid {
+                foot: [x, y, z],
+                radius,
+                height,
+            });
+        };
+        // The palisade: a post every 0.7 m, none in a gate.
+        if self.ring.len() >= 2 {
+            let gates: Vec<[f64; 2]> = self.gates.iter().map(|&g| self.ring_at(g)).collect();
+            let mut carry = 0.0;
+            for w in self.ring.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let mut d = carry;
+                while d < len {
+                    let (x, z) = (
+                        a[0] + (b[0] - a[0]) * d / len,
+                        a[1] + (b[1] - a[1]) * d / len,
+                    );
+                    if gates
+                        .iter()
+                        .all(|g| (x - g[0]).hypot(z - g[1]) > GATE_HALF + 0.2)
+                    {
+                        post(x, 0.0, z, 0.4, 3.5);
+                    }
+                    d += 0.7;
+                }
+                carry = d - len;
+            }
+        }
+        for t in &self.tents {
+            match t.kind {
+                TentKind::LeanTo => {
+                    for s in [-1.0, 1.0] {
+                        let p = at(t.x, t.y, t.z, t.yaw, s * t.half_w, t.half_l);
+                        post(p[0], p[1], p[2], 0.15, t.height);
+                    }
+                    let n = (2.0 * t.half_w / 0.5).ceil() as usize;
+                    for k in 0..=n {
+                        let s = -t.half_w + 2.0 * t.half_w * k as f64 / n as f64;
+                        let p = at(t.x, t.y, t.z, t.yaw, s, -t.half_l * 0.8);
+                        post(p[0], p[1], p[2], 0.3, 0.6);
+                    }
+                }
+                TentKind::Ridge | TentKind::Dome => {
+                    // The whole tent, as overlapping posts along its length.
+                    let r = t.half_w.min(t.half_l);
+                    let n = ((t.half_l - r) / (r * 0.6)).ceil().max(0.0) as i32;
+                    for k in -n..=n {
+                        let f = if n == 0 {
+                            0.0
+                        } else {
+                            (t.half_l - r) * k as f64 / n as f64
+                        };
+                        let p = at(t.x, t.y, t.z, t.yaw, 0.0, f);
+                        post(p[0], p[1], p[2], r, t.height);
+                    }
+                }
+            }
+        }
+        for p in &self.pieces {
+            let (x, y, z) = (p.x, p.y, p.z);
+            // Posts along a thing `half` long lying across the way it faces.
+            let mut row = |half: f64, radius: f64, height: f64| {
+                let n = (half / radius).ceil().max(1.0) as i32;
+                for k in -n..=n {
+                    let q = at(x, y, z, p.yaw, half * k as f64 / n as f64, 0.0);
+                    post(q[0], q[1], q[2], radius, height);
+                }
+            };
+            match p.kind {
+                CampThing::Bonfire => post(x, y, z, p.size + 0.2, 1.3),
+                CampThing::Spit => post(x, y, z, 0.75, 1.0),
+                CampThing::Pit => post(x, y, z, p.size + 0.6, 1.2),
+                CampThing::Tower => post(x, y, z, 1.7, 7.5),
+                CampThing::Pen => row(p.size, 1.2, 1.2),
+                CampThing::Banner => post(x, y, z, 0.12, 6.0),
+                CampThing::Rack | CampThing::Drying => row(1.1, 0.2, 1.9),
+                CampThing::Drum => post(x, y, z, 0.55, 1.3),
+                CampThing::Barrels => row(0.55, 0.35, 0.85),
+                CampThing::Logs => row(1.1, 0.45, 0.7),
+                CampThing::Skull => post(x, y, z, 0.1, 1.8),
+                CampThing::Megalith => post(x, y, z, 0.7, 3.6),
+                CampThing::Brazier => post(x, y, z, 0.35, 1.4),
+                CampThing::Totem => post(x, y, z, 0.3, 2.9),
+                CampThing::Seat => row(p.size.max(0.4) / 2.0, 0.2, 0.4),
+                CampThing::Spears => post(x, y, z, 0.3, 2.0),
+                CampThing::Bedroll | CampThing::BonePile => {}
+            }
+        }
+        out
     }
 }
 
@@ -214,6 +391,8 @@ pub fn plan_camp(site: &CampSite) -> CampPlan {
         gates,
         tents: Vec::new(),
         pieces: Vec::new(),
+        spots: Vec::new(),
+        trodden: vec![[cx, cz, rad * 0.45]],
     };
     let put = |plan: &mut CampPlan, kind: CampThing, x: f64, z: f64, yaw: f64, size: f64| {
         plan.pieces.push(CampPiece {
@@ -317,7 +496,9 @@ pub fn plan_camp(site: &CampSite) -> CampPlan {
                 TentKind::Ridge
             };
             let (hw, hl, ht) = match kind {
-                TentKind::Ridge => (r.range(1.5, 2.1), r.range(2.2, 3.1), r.range(2.4, 3.0)),
+                TentKind::Ridge | TentKind::LeanTo => {
+                    (r.range(1.5, 2.1), r.range(2.2, 3.1), r.range(2.4, 3.0))
+                }
                 TentKind::Dome => {
                     let d = r.range(2.1, 2.9);
                     (d, d, r.range(2.3, 2.8))
@@ -395,6 +576,55 @@ pub fn plan_camp(site: &CampSite) -> CampPlan {
                 break;
             }
         }
+    }
+    // Where its people are: guards inside each gate, seats by the cook
+    // fires and the bonfire, beds in the tents' mouths.
+    for &g in &plan.gates.clone() {
+        let [gx, gz] = plan.ring_at(g);
+        for s in [-1.0, 1.0] {
+            let (x, z) = (
+                gx - g.cos() * 1.8 - g.sin() * s * 1.3,
+                gz - g.sin() * 1.8 + g.cos() * s * 1.3,
+            );
+            plan.spots.push(CampSpot {
+                kind: CampSpotKind::Guard,
+                x,
+                z,
+                y: h(x, z),
+                yaw: g.cos().atan2(g.sin()),
+            });
+        }
+    }
+    for p in plan.pieces.clone() {
+        let (n, d) = match p.kind {
+            CampThing::Bonfire => (6, p.size + 1.6),
+            CampThing::Spit => (3, 1.9),
+            _ => continue,
+        };
+        for k in 0..n {
+            let a = p.yaw + PI / 2.0 + TAU * (k as f64 + 0.5) / n as f64;
+            let (x, z) = (p.x + d * a.cos(), p.z + d * a.sin());
+            plan.spots.push(CampSpot {
+                kind: CampSpotKind::Sit,
+                x,
+                z,
+                y: h(x, z),
+                yaw: (p.x - x).atan2(p.z - z),
+            });
+        }
+    }
+    for t in plan.tents.clone() {
+        let (x, z) = (
+            t.x + t.yaw.sin() * t.half_l * 0.3,
+            t.z + t.yaw.cos() * t.half_l * 0.3,
+        );
+        plan.spots.push(CampSpot {
+            kind: CampSpotKind::Sleep,
+            x,
+            z,
+            y: h(x, z),
+            yaw: t.yaw + PI / 2.0,
+        });
     }
     plan
 }
@@ -947,6 +1177,9 @@ fn dome_tent(o: &mut Out, t: &CampTent, detail: bool) {
 /// The palisade: sharpened stakes along the ring, rails and braces behind,
 /// gates of two posts and a crossbar.
 fn palisade(o: &mut Out, plan: &CampPlan, height: GroundFn, detail: bool) {
+    if plan.ring.len() < 2 {
+        return;
+    }
     let [cx, cz] = plan.centre;
     let n = plan.ring.len() - 1;
     let mut len = 0.0;
@@ -1164,6 +1397,8 @@ fn bones(o: &mut Out, plan: &CampPlan, height: GroundFn, detail: bool) {
             CampThing::Spit => (6, 2.0),
             CampThing::Pit => (10, p.size + 2.0),
             CampThing::Megalith => (5, 2.5),
+            CampThing::BonePile => (16, 0.75),
+            CampThing::Totem => (7, 1.6),
             _ => continue,
         };
         for _ in 0..n {
@@ -1225,6 +1460,7 @@ pub fn camp_mesh(
         match t.kind {
             TentKind::Ridge => ridge_tent(&mut o, t, detail),
             TentKind::Dome => dome_tent(&mut o, t, detail),
+            TentKind::LeanTo => bivouac::lean_to(&mut o, t, detail),
         }
     }
     for (i, p) in plan.pieces.iter().enumerate() {
@@ -1232,6 +1468,11 @@ pub fn camp_mesh(
         let (x, y, z, yaw) = (p.x, p.y, p.z, p.yaw);
         let o = &mut o;
         match p.kind {
+            CampThing::Totem => bivouac::totem(o, x, y, z, yaw, seed, detail),
+            CampThing::Seat => bivouac::seat(o, x, y, z, yaw, p.size, seed),
+            CampThing::Bedroll => bivouac::bedroll(o, x, z, yaw, height, seed, detail),
+            CampThing::Spears => bivouac::spears(o, x, y, z, seed),
+            CampThing::BonePile => {}
             CampThing::Megalith => megalith(o, x, y, z, 3.6 + 0.6 * wobble(1, seed), 0.75, seed),
             CampThing::Brazier => brazier(o, x, y, z, seed),
             CampThing::Skull => {

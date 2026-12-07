@@ -22,7 +22,10 @@
 //! shingle roofs and a palisade with timber towers and beacons (views `gate`,
 //! `walk` on the wall walk, `wallair`); a capital (`VILLAGE_SIZE=4`) gets
 //! its stone wall (same views), and `VILLAGE_WALL=stone|palisade` walls any
-//! town; `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
+//! town; `orc` lays out a war-camp; `bivouac` a scouting party's open
+//! camp (a cook fire, hide lean-tos, a bone totem; `VILLAGE_SIZE` lean-tos;
+//! posts stand where its people sit, sleep and keep watch; views `camp`,
+//! `fire` and `aerial`). `VILLAGE_GROUND=painted` lays
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
@@ -43,7 +46,9 @@ mod people;
 
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
-use engine::settlement::camp::{plan_camp, CampSite, CampThing};
+use engine::settlement::camp::{
+    plan_bivouac, plan_camp, BivouacSite, CampSite, CampSpotKind, CampThing,
+};
 use engine::settlement::harbour::HarbourSite;
 use engine::settlement::livestock::HerdPlace;
 use engine::settlement::town::{
@@ -442,6 +447,128 @@ fn orc_camp(world: &mut World, scene: &mut Scene, seed: u32, view: &str) -> Engi
     Ok(())
 }
 
+/// A scouting party's open camp on a meadow (`VILLAGE_CULTURE=bivouac`):
+/// views `camp` (walking up to it, the default), `fire` (sitting by the
+/// fire) and `aerial`. A coloured post stands on every life spot: yellow
+/// where one sits, blue where one sleeps, red where one keeps watch, green
+/// for the cook, purple before the totem, white for free ground.
+fn bivouac(
+    world: &mut World,
+    scene: &mut Scene,
+    seed: u32,
+    shelters: usize,
+    view: &str,
+) -> EngineResult<()> {
+    let plan = plan_bivouac(&BivouacSite::new(seed, 0.0, 0.0, shelters, &height));
+    // The meadow, worn to bare earth where the camp is trodden.
+    let n = 120;
+    let half = 60.0;
+    let step = 2.0 * half / n as f64;
+    let mut meadow = Mesh::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (x0, z0) = (-half + i as f64 * step, -half + j as f64 * step);
+            let (x1, z1) = (x0 + step, z0 + step);
+            let mut p = |x: f64, z: f64| -> EngineResult<PointId> {
+                let id = meadow.add_point(Vec3::new(x as f32, height(x, z) as f32, z as f32))?;
+                let worn =
+                    plan.trodden
+                        .iter()
+                        .map(|t| 1.0 - ((x - t[0]).hypot(z - t[1]) - t[2] + 1.5) / 1.5)
+                        .fold(0.0f64, |a, b| a.max(b.clamp(0.0, 1.0))) as f32;
+                let mix = |a: f32, b: f32| (a + (b - a) * worn) as u8;
+                meadow.set_point_color(
+                    id,
+                    rgb(mix(205.0, 250.0), mix(235.0, 200.0), mix(170.0, 150.0)),
+                )?;
+                Ok(id)
+            };
+            let (a, b, c, d) = (p(x0, z0)?, p(x0, z1)?, p(x1, z1)?, p(x1, z0)?);
+            meadow.add_quad(a, b, c, d)?;
+        }
+    }
+    texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
+    let g = world.spawn(meadow);
+    world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
+    spawn_camp(world, &plan, &height, 0.4)?;
+    for f in plan.fires() {
+        let at = Vec3::new(f[0] as f32, f[1] as f32, f[2] as f32);
+        world
+            .particles_mut()
+            .start(ParticleEmitter::flames(at, 0.45))?;
+        world
+            .particles_mut()
+            .start(ParticleEmitter::smoke(at + Vec3::Y * 0.7, 0.45))?;
+        world.add_lamp(Lamp::fire(at + Vec3::Y * 0.8))?;
+    }
+    for s in &plan.spots {
+        let c = match s.kind {
+            CampSpotKind::Sit => rgb(230, 200, 60),
+            CampSpotKind::Sleep => rgb(70, 110, 220),
+            CampSpotKind::Guard => rgb(210, 60, 50),
+            CampSpotKind::Cook => rgb(70, 180, 80),
+            CampSpotKind::Chant => rgb(160, 80, 200),
+            CampSpotKind::Stand => rgb(235, 235, 235),
+        };
+        let tall = if s.kind == CampSpotKind::Sleep {
+            0.35
+        } else {
+            1.0
+        };
+        // A post, and a nose on it the way one faces.
+        let mut post = Shape::box_at((0.0, tall * 0.5, 0.0), (0.12, tall, 0.12), c)?;
+        post.append_translated(
+            &Shape::box_at((0.0, tall - 0.06, 0.2), (0.06, 0.06, 0.3), c)?,
+            Vec3::ZERO,
+        )?;
+        let e = world.spawn(post);
+        world.set_place(
+            e,
+            Place::new(s.x as f32, s.y as f32, s.z as f32).with_yaw_deg(s.yaw.to_degrees() as f32),
+        )?;
+    }
+    // The open side: opposite the middle of the lean-tos.
+    let (mut ox, mut oz) = (0.0, 0.0);
+    for t in &plan.tents {
+        ox -= t.x;
+        oz -= t.z;
+    }
+    let l = ox.hypot(oz).max(1e-6);
+    let (ox, oz) = (ox / l, oz / l);
+    let y = |x: f64, z: f64| height(x, z) as f32;
+    let r = plan.radius;
+    match view {
+        "aerial" => {
+            let (ex, ez) = (ox * (r + 6.0), oz * (r + 6.0));
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 14.0, ez as f32);
+            scene.at = Vec3::new(0.0, y(0.0, 0.0), 0.0);
+        }
+        "fire" => {
+            let (ex, ez) = (ox * 3.6 - oz * 1.6, oz * 3.6 + ox * 1.6);
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 1.3, ez as f32);
+            scene.at = Vec3::new(-ox as f32 * 2.0, y(0.0, 0.0) + 0.9, -oz as f32 * 2.0);
+        }
+        _ => {
+            let (ex, ez) = (ox * (r + 5.0) - oz * 3.0, oz * (r + 5.0) + ox * 3.0);
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 2.4, ez as f32);
+            scene.at = Vec3::new(0.0, y(0.0, 0.0) + 0.8, 0.0);
+        }
+    }
+    world.report("lean-tos", plan.tents.len());
+    world.report("camp pieces", plan.pieces.len());
+    world.report("life spots", plan.spots.len());
+    world.check("the bivouac has a fire", plan.fires().len() == 1);
+    world.check(
+        "everyone has a bed",
+        plan.spots
+            .iter()
+            .filter(|s| s.kind == CampSpotKind::Sleep)
+            .count()
+            == 2 * plan.tents.len(),
+    );
+    Ok(())
+}
+
 fn main() -> EngineResult<()> {
     let view = std::env::var("VILLAGE_VIEW").unwrap_or_else(|_| "street".into());
     let seed: u32 = std::env::var("VILLAGE_SEED")
@@ -472,6 +599,8 @@ fn main() -> EngineResult<()> {
                     view.as_str()
                 };
                 orc_camp(world, &mut scene, seed, v)?;
+            } else if culture == "bivouac" {
+                bivouac(world, &mut scene, seed, size.round() as usize, &view)?;
             } else {
                 let coast = culture == "coastal" || culture == "valenport";
                 COAST.store(coast, std::sync::atomic::Ordering::Relaxed);
