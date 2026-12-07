@@ -35,6 +35,9 @@ pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
 pub use crate::ground_paint::{Crop, GroundLayers};
+pub use crate::herd::{
+    Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Herd, HerdId, Herds, Rest,
+};
 pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;
@@ -122,4 +125,4 @@ pub use crate::world::{
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
 pub use crate::Engine;
-pub use glam::{Mat4, Quat, Vec3};
+pub use glam::{Mat4, Quat, Vec2, Vec3};

@@ -437,6 +437,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Skin, hair and cloth on characters | README "Materials in depth" (`SurfaceLook`, `AnimatedModel::set_look`) |
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
+| Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |

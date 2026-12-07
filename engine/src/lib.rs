@@ -74,6 +74,7 @@ pub mod grading;
 pub mod ground_map;
 pub mod ground_paint;
 pub(crate) mod ground_probe;
+pub mod herd;
 pub mod hierarchy;
 pub mod hud;
 pub mod input;
