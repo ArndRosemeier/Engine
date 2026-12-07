@@ -2,8 +2,8 @@
 //! AssetGenerator's house-cat clips (`creature_house_cat.glb`) and lets one
 //! cat per eight houses loose in the town; they climb barrels, well rims,
 //! benches and fence posts (`settlement::perches`). View `cats` follows one
-//! of them (`VILLAGE_CAT=<n>`, the first by default) from a couple of metres
-//! off.
+//! of them (`VILLAGE_CAT=<n>`, the first by default; `perched`: the first that
+//! starts up on a spot) from a couple of metres off.
 
 use engine::prelude::*;
 use engine::settlement::perches::{cat_ground, cat_spots};
@@ -52,12 +52,22 @@ pub fn plant(
     cats.add_town(world, kind, home, count, plan.seed, ground, &*free)?;
     world.report("cats", count);
     world.report("cat spots", spots.len());
-    let follow = follow.then(|| {
-        std::env::var("VILLAGE_CAT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0usize)
-            % count
+    let up: Vec<usize> = cats
+        .cats()
+        .filter(|c| c.perched.is_some())
+        .map(|c| c.index)
+        .collect();
+    world.report("cats start perched", up.len());
+    let lids = spots.iter().filter(|s| !s.narrow).count();
+    world.check(
+        "cats start up on lids, rims and benches where a town has some",
+        lids < 2 || count < 5 || !up.is_empty(),
+    );
+    let follow = follow.then(|| match std::env::var("VILLAGE_CAT").as_deref() {
+        // The first cat that starts up on a spot (the first cat, if none does).
+        Ok("perched") => up.first().copied().unwrap_or(0),
+        Ok(n) => n.parse().unwrap_or(0usize) % count,
+        Err(_) => 0,
     });
     Ok(TownCats { cats, free, follow })
 }

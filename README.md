@@ -752,10 +752,21 @@ tail high, rubs round their legs and sits beside them, and gives up when
 they walk off. A rush makes it start and dart off at a run, up onto a spot
 away from them when one is near, and watch; up on a spot it feels safe.
 `free(x, z)` says where a cat may walk (it never walks into a house).
+Cats keep to their spots, which stand by the houses: about two in five
+start the day already up on one (sitting, loafing or asleep), the others
+on the ground within 5 m of one, and a wandering cat over 10 m from every
+spot turns back (a home without spots keeps them round its middle). A
+spot says how much it is liked (`CatSpot::liked`, 1 by default: liked
+spots are chosen more often) and whether it only has room to sit
+(`CatSpot::narrow`, a post: nobody sleeps on it). A town of several coats:
+one kind per model and `add_town_of(world, &[(tabby, 3.0), (ginger, 1.0)],
+home, ..)` draws each cat's kind by its share (`CatView::kind`).
 `settlement::perches::cat_spots(&plan, &height)` gives a planned town's
-barrel lids, well rims, bench ends and fence posts, and `cat_ground(&plan,
+barrel lids, well rims, bench ends and fence posts (the posts narrow and
+liked a twentieth as much as a lid, as a town has hundreds), and `cat_ground(&plan,
 x, z)` its open ground. See `examples/village` (`VILLAGE_CATS=<glb>`,
-`VILLAGE_VIEW=cats`, `VILLAGE_CAT=<n>` follows the n-th cat).
+`VILLAGE_VIEW=cats`, `VILLAGE_CAT=<n>` follows the n-th cat,
+`VILLAGE_CAT=perched` the first that starts up on a spot).
 
 **Townsfolk (people going about their day):** a planned town's people
 live in its houses and work its trades: `settlement::life::TownLife::new(&plan,
