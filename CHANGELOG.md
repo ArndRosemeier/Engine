@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.144 (2026-12-07)
+
+- Quarters of other peoples: a town site takes districts (District: a people's Culture in a wedge round the market), and the buildings there build that people's way. New cultures: Culture::dwarf (low houses of dark basalt, a new BuildingMat::Basalt that takes little lichen, low slate roofs, iron grilles, heavy lintels and door frames, massive chimneys, no flower boxes) and Culture::elf (pale cut limestone, steep green copper roofs with standing seams, RoofCover::Copper, spire finials, pointed hood mouldings over doors and windows, balconies). Village example: VILLAGE_CULTURE=valenport (the coastal town with dwarf, elf and halfling quarters), views dwarf and elf
+
 ## 0.143 (2026-12-07)
 
 - Ivy lies on the stone: climbing leaves stay within 2 cm of the face, tilt out only a little and never reach past the face's corners (near and far), so from an angle ivy no longer reads as a green strip floating beside a wall
