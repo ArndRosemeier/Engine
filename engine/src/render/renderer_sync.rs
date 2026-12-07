@@ -169,6 +169,53 @@ impl Renderer {
         } else {
             self.clipmap = None;
         }
+        // The grass seen through a portal grows on the ground map round the
+        // first far view, lit like the main view's.
+        let view_grass = match (&streamed_grass, world.ground_map_view()) {
+            (Some(((g, (dry, flowers)), _)), Some(map)) => Some((*g, *dry, *flowers, map.clone())),
+            _ => None,
+        };
+        match (view_grass, self.clipmap.as_ref()) {
+            (Some((g, dry, flowers, map)), Some(clip)) => {
+                let pg = self.portal_grass.get_or_insert_with(|| {
+                    ClipmapRenderer::new(
+                        &self.device,
+                        &self.queue,
+                        clip.pipelines(),
+                        crate::proc_terrain::ClipmapConfig {
+                            rings: 1,
+                            resolution: 8,
+                            cell_size: 1.0,
+                        },
+                    )
+                    .for_portal()
+                });
+                pg.ensure_layers(&self.device, &self.queue, None);
+                pg.ensure_ground_map(&self.device, &self.queue, &map);
+                pg.ensure_ground_bind(&self.device, &self.ground_paint);
+                pg.copy_frame_from(&self.queue, clip);
+                let d = dry.to_vec4();
+                self.portal_grass_input = Some((
+                    g,
+                    clipmap::GrassFrame {
+                        scale: world.grass_scale(),
+                        time: world.time(),
+                        wind: world.wind(),
+                        map: Some(clipmap::GrassMap {
+                            origin: [map.origin.x, map.origin.y],
+                            cell: map.cell,
+                            n: map.n,
+                            dry: [d.x, d.y, d.z],
+                            flowers,
+                        }),
+                    },
+                ));
+            }
+            _ => {
+                self.portal_grass = None;
+                self.portal_grass_input = None;
+            }
+        }
 
         self.cpu_spans.mark("sync.terrain", &mut t);
         let mut touched = world.take_touched();

@@ -612,6 +612,7 @@ impl Renderer {
         let vp = taa::jittered(vp, self.taa_jitter);
         self.frustum = Frustum::from_view_projection(vp);
         self.view_eye = camera.eye();
+        self.scene_view_proj = vp;
         if target == SceneUniformTarget::Main {
             self.occlusion_view_proj = vp;
         }
@@ -748,6 +749,7 @@ impl Renderer {
     ) {
         let mut t = std::time::Instant::now();
         self.next_scene_uniform_slot = 0;
+        self.portal_grass_used = false;
         let scene_camera = Self::main_scene_camera(world);
         let ao = world.ambient_occlusion();
         self.ao_active = ao.is_some();

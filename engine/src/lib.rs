@@ -116,6 +116,7 @@ pub mod surface_terrain;
 pub mod terrain;
 pub mod texgen;
 pub mod texture;
+pub mod townsfolk;
 pub mod walls;
 
 pub mod stream;

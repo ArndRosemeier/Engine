@@ -17,6 +17,7 @@ pub mod geom2;
 pub mod ground;
 pub mod harbour;
 pub mod interior;
+pub mod life;
 pub mod livestock;
 pub mod lots;
 pub mod rng;

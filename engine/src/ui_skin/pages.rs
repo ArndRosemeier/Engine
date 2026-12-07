@@ -56,6 +56,17 @@ impl Orrery {
     }
 }
 
+/// What [`SkinUi::ink_words`] drew: its height, when its ink is done
+/// (the `start` for text after it), and the keyword under the pointer and
+/// the one clicked this frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InkWords {
+    pub height: f32,
+    pub end: f32,
+    pub hovered: Option<String>,
+    pub clicked: Option<String>,
+}
+
 /// An open book: where its pages are and how long it has been open.
 #[derive(Clone, Copy, Debug)]
 pub struct Book {
@@ -554,6 +565,114 @@ impl SkinUi<'_> {
         );
         let words = text.split(' ').count() as f32;
         (h, start + words * w)
+    }
+
+    /// Ink text in which `[keywords]` stand out in the palette colour `key`
+    /// and can be clicked: a person's words in a dialogue, where asking
+    /// about a keyword is how the talk goes on. The brackets are not drawn.
+    /// Writes itself in like [`Self::ink_text`]; `id` keeps the keywords'
+    /// hit areas apart from other text.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ink_words(
+        &self,
+        id: impl Hash,
+        book: &Book,
+        top_left: Pos2,
+        width: f32,
+        text: &str,
+        style: &str,
+        key: &str,
+        start: f32,
+    ) -> InkWords {
+        let st = self.skin.text_style(style);
+        let w = self.skin.motion.ink_word;
+        let key_col = self.skin.rgba(key);
+        // Split into plain runs and keywords, then into words for the ink.
+        let mut parts: Vec<(String, bool)> = vec![];
+        let mut rest = text;
+        while let Some(open) = rest.find('[') {
+            let Some(close) = rest[open..].find(']') else {
+                break;
+            };
+            if open > 0 {
+                parts.push((rest[..open].to_string(), false));
+            }
+            parts.push((rest[open + 1..open + close].to_string(), true));
+            rest = &rest[open + close + 1..];
+        }
+        if !rest.is_empty() {
+            parts.push((rest.to_string(), false));
+        }
+        let mut sections: Vec<(String, paint::Rgbaf, f32)> = vec![];
+        let mut keys: Vec<(usize, String)> = vec![];
+        let mut word = 0usize;
+        for (part, is_key) in &parts {
+            if *is_key {
+                let a = self.ink_alpha(book.age, start + word as f32 * w);
+                keys.push((sections.len(), part.clone()));
+                sections.push((part.clone(), key_col, a));
+                word += part.split(' ').count();
+                continue;
+            }
+            // Each word its own section, so it inks in on its own.
+            let mut first = true;
+            for piece in part.split(' ') {
+                let t = if first {
+                    piece.to_string()
+                } else {
+                    format!(" {piece}")
+                };
+                first = false;
+                if t.is_empty() {
+                    continue;
+                }
+                let a = self.ink_alpha(book.age, start + word as f32 * w);
+                sections.push((t, st.color, a));
+                if !piece.is_empty() {
+                    word += 1;
+                }
+            }
+        }
+        let (height, boxes) = self.wrapped_sections(top_left, width, &sections, &st, 1.45);
+        let base = Id::new(("skin-ink-words", Id::new(id)));
+        let mut out = InkWords {
+            height,
+            end: start + word as f32 * w,
+            hovered: None,
+            clicked: None,
+        };
+        for (n, (sec, keyword)) in keys.iter().enumerate() {
+            if sections[*sec].2 < 0.5 {
+                continue; // not written yet
+            }
+            let mut hov = false;
+            for (k, b) in boxes[*sec].iter().enumerate() {
+                let hit = self
+                    .hit(base.with((n, k)), Xf::IDENTITY, b.expand(2.0), |_| true)
+                    .0;
+                hov |= hit.hovered;
+                if hit.clicked {
+                    out.clicked = Some(keyword.clone());
+                }
+            }
+            let glow = self.spring(base.with(("hover", n)), hov, self.skin.motion.hover);
+            if glow > 0.01 {
+                for b in &boxes[*sec] {
+                    let y = b.bottom() - 1.0;
+                    self.line(
+                        Xf::IDENTITY,
+                        &[pos2(b.left(), y), pos2(b.right(), y)],
+                        1.6,
+                        key_col,
+                        0.9 * glow,
+                    );
+                }
+            }
+            if hov {
+                out.hovered = Some(keyword.clone());
+            }
+        }
+        out
     }
 
     /// A line of ink text (a heading, a place on a map), rotated by `deg`.

@@ -36,6 +36,7 @@
 //! stand inside the first of each, by the door, looking in, the hearth lit.
 
 mod herds;
+mod people;
 
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
@@ -357,6 +358,8 @@ struct Scene {
     /// walker, the way in, where the room starts: the door's middle and
     /// how far inside counts as in).
     walker: Option<(EntityId, Vec3, Vec3)>,
+    /// The townsfolk (`VILLAGE_PEOPLE=1`), their town, and the hour they started at.
+    people: Option<(Townsfolk, LifeTownId, f64)>,
 }
 
 /// An orc war-camp on red steppe ground instead of a village
@@ -764,6 +767,15 @@ fn main() -> EngineResult<()> {
                         }
                     }
                 }
+                if std::env::var("VILLAGE_PEOPLE").is_ok_and(|v| v != "0") {
+                    let (folk, town) = people::plant(world, &plan, 0.25)?;
+                    world.report(
+                        "townsfolk",
+                        folk.life(town).map_or(0, |l| l.residents.len()),
+                    );
+                    scene.people = Some((folk, town, hour as f64 + 24.0));
+                    scene.ground = Some(walk_on.clone());
+                }
                 if site.farmland {
                     if let Some((h, placed)) = herds::plant(world, &plan, &*walk_on)? {
                         // Views `herd` (the biggest herd out in the fields) and
@@ -1167,6 +1179,19 @@ fn main() -> EngineResult<()> {
                     (feet.y - door.y).abs() < 0.3,
                 );
             }
+        }
+        if let (Some((folk, town, start)), Some(g)) = (scene.people.as_mut(), scene.ground.as_ref())
+        {
+            let hours = *start + frame.time as f64 / people::HOUR_S;
+            folk.tick(world, hours, &**g)?;
+            let (all, out, walking) = folk.counts();
+            world.report("townsfolk outdoors", out);
+            world.report("townsfolk walking", walking);
+            world.check(
+                "townsfolk stand on the ground",
+                folk.people(*town).all(|p| p.at.y.is_finite()),
+            );
+            let _ = all;
         }
         let d = (scene.at - scene.eye).normalize();
         world.look_first_person(
