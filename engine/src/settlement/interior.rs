@@ -1257,6 +1257,11 @@ fn kitchen(p: &mut Planner, side: f64) -> bool {
         );
         p.batch = false;
         if ok && p.all_reachable() {
+            // Sacks slumped against the counter's end, where nobody walks through them.
+            let end = ca - side * (cw / 2.0 + 0.3);
+            p.add(K::Sack, end, cb + 0.02, 0.55, 0.5, 0.75, 0.0);
+            p.add(K::Sack, end - side * 0.1, cb - 0.5, 0.5, 0.5, 0.65, 0.0);
+            p.add(K::Sack, end - side * 0.55, cb - 0.2, 0.5, 0.45, 0.6, 0.0);
             return true;
         }
         p.fixtures.truncate(f0);
@@ -1999,8 +2004,9 @@ fn inner_wall(
         .collect();
     let scuts: Vec<f64> = holes.iter().flat_map(|q| [q.s0, q.s1]).collect();
     let tcuts: Vec<f64> = holes.iter().flat_map(|q| [q.t0, q.t1]).collect();
-    let ss = splits(s0, s1, 1.2, &scuts);
-    let ts = splits(0.0, h, 1.3, &tcuts);
+    // Fine enough for the grime to show (see `grime`: it shades by vertex).
+    let ss = splits(s0, s1, 0.6, &scuts);
+    let ts = splits(0.0, h, 0.6, &tcuts);
     for i in 0..ss.len() - 1 {
         for j in 0..ts.len() - 1 {
             let (sm, tm) = ((ss[i] + ss[i + 1]) / 2.0, (ts[j] + ts[j + 1]) / 2.0);
@@ -2098,7 +2104,182 @@ fn inner_wall(
                 BuildingMat::Glass,
                 PANE,
             );
+            // The joinery: a frame round the pane, a mullion and a transom
+            // before it, and a sill board with a nosing into the room.
+            let mut bar = |sa: f64, sb: f64, ta: f64, tb: f64, ea: f64, eb: f64, c: Rgb| {
+                let m = BuildingMat::Oak;
+                let uv =
+                    |u0: f64, u1: f64, v0: f64, v1: f64| [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+                o.quad(
+                    [
+                        qq(sa, ta, ea),
+                        qq(sb, ta, ea),
+                        qq(sb, tb, ea),
+                        qq(sa, tb, ea),
+                    ],
+                    n,
+                    uv(sa, sb, ta, tb),
+                    m,
+                    c,
+                );
+                o.quad(
+                    [
+                        qq(sa, ta, ea),
+                        qq(sa, tb, ea),
+                        qq(sa, tb, eb),
+                        qq(sa, ta, eb),
+                    ],
+                    [-da, 0.0, -db],
+                    uv(ea, eb, ta, tb),
+                    m,
+                    c,
+                );
+                o.quad(
+                    [
+                        qq(sb, ta, ea),
+                        qq(sb, tb, ea),
+                        qq(sb, tb, eb),
+                        qq(sb, ta, eb),
+                    ],
+                    [da, 0.0, db],
+                    uv(ea, eb, ta, tb),
+                    m,
+                    c,
+                );
+                o.quad(
+                    [
+                        qq(sa, tb, ea),
+                        qq(sb, tb, ea),
+                        qq(sb, tb, eb),
+                        qq(sa, tb, eb),
+                    ],
+                    [0.0, 1.0, 0.0],
+                    uv(sa, sb, ea, eb),
+                    m,
+                    c,
+                );
+                o.quad(
+                    [
+                        qq(sa, ta, ea),
+                        qq(sb, ta, ea),
+                        qq(sb, ta, eb),
+                        qq(sa, ta, eb),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    uv(sa, sb, ea, eb),
+                    m,
+                    c,
+                );
+            };
+            let (fw, fd) = (0.07, 0.05);
+            bar(q.s0, q.s0 + fw, q.t0, q.t1, d - fd, d, TIMBER);
+            bar(q.s1 - fw, q.s1, q.t0, q.t1, d - fd, d, TIMBER);
+            bar(q.s0 + fw, q.s1 - fw, q.t1 - fw, q.t1, d - fd, d, TIMBER);
+            bar(q.s0 + fw, q.s1 - fw, q.t0, q.t0 + fw, d - fd, d, TIMBER);
+            let (sm, tt) = ((q.s0 + q.s1) / 2.0, q.t0 + (q.t1 - q.t0) * 0.62);
+            if q.s1 - q.s0 > 0.7 {
+                bar(
+                    sm - 0.03,
+                    sm + 0.03,
+                    q.t0 + fw,
+                    q.t1 - fw,
+                    d - 0.04,
+                    d,
+                    TIMBER,
+                );
+            }
+            if q.t1 - q.t0 > 1.0 {
+                bar(
+                    q.s0 + fw,
+                    q.s1 - fw,
+                    tt - 0.025,
+                    tt + 0.025,
+                    d - 0.04,
+                    d,
+                    TIMBER,
+                );
+            }
+            if q.t0 > 0.3 {
+                bar(
+                    q.s0 - 0.08,
+                    q.s1 + 0.08,
+                    q.t0 - 0.05,
+                    q.t0 + 0.005,
+                    -0.07,
+                    0.01,
+                    DARK,
+                );
+            }
         }
+    }
+}
+
+/// A number in 0..1 that changes smoothly through space (blotches).
+fn blotch(p: [f64; 3], seed: u32) -> f64 {
+    let cell = |i: i64, j: i64, k: i64| {
+        let h = (i as u32).wrapping_mul(73_856_093)
+            ^ (j as u32).wrapping_mul(19_349_663)
+            ^ (k as u32).wrapping_mul(83_492_791);
+        super::building::wobble(h, seed) * 0.5 + 0.5
+    };
+    let f = p.map(f64::floor);
+    let [i, j, k] = f.map(|v| v as i64);
+    let t = [p[0] - f[0], p[1] - f[1], p[2] - f[2]].map(|v| v * v * (3.0 - 2.0 * v));
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let mut ys = [0.0; 2];
+    for (dk, y) in ys.iter_mut().enumerate() {
+        let dk = dk as i64;
+        let x0 = lerp(cell(i, j, k + dk), cell(i + 1, j, k + dk), t[0]);
+        let x1 = lerp(cell(i, j + 1, k + dk), cell(i + 1, j + 1, k + dk), t[0]);
+        *y = lerp(x0, x1, t[1]);
+    }
+    lerp(ys[0], ys[1], t[2])
+}
+
+/// Years of use on a storey's lime wash and ceiling: blotches, a dirty
+/// foot where boots and brooms reach, and soot above and around every fire
+/// (`fires`: where each burns, in the storey's frame). `amount` 1 is an inn.
+fn grime(
+    m: &mut BuildingMesh,
+    b: &TownBuilding,
+    origin: [f64; 3],
+    st: &InteriorStorey,
+    fires: &[[f64; 3]],
+    amount: f64,
+) {
+    let (ux, uz) = (b.angle.cos(), b.angle.sin());
+    for i in 0..m.position.len() {
+        let plaster = m.mat[i] == BuildingMat::Plaster;
+        let ceiling = m.mat[i] == BuildingMat::Oak && m.normal[i][1] < -0.5;
+        if !plaster && !ceiling {
+            continue;
+        }
+        let p = m.position[i];
+        let dx = p[0] as f64 + origin[0] - b.cx;
+        let dz = p[2] as f64 + origin[2] - b.cz;
+        let a = dx * ux + dz * uz;
+        let bb = dx * b.vx + dz * b.vz;
+        let y = p[1] as f64 + origin[1] - b.floor_y - st.y;
+        // Soot: densest straight above the fire, spreading under the ceiling.
+        let mut soot: f64 = 0.0;
+        for f in fires {
+            let d = (a - f[0]).hypot(bb - f[1]);
+            let up = ((y - f[2]) / (st.height - f[2]).max(0.5)).clamp(0.0, 1.0);
+            let reach = 1.2 + 2.6 * up;
+            soot = soot.max((-(d / reach).powi(2)).exp() * (0.25 + 0.75 * up));
+        }
+        let mut k = 1.0 - 0.5 * amount * soot;
+        if plaster {
+            let big = blotch([a * 0.55, y * 0.7, bb * 0.55], b.seed ^ 0x9a1e);
+            let small = blotch([a * 1.9, y * 2.3, bb * 1.9], b.seed ^ 0x51c3);
+            k *= 1.0 - amount * (0.2 * big + 0.1 * small);
+            k *= 1.0 - 0.22 * amount * (1.0 - y / 0.6).clamp(0.0, 1.0);
+        }
+        let c = super::building::shade_rgb(m.tint[i], k);
+        // Soot is grey, not only dark: it takes the wash's warmth away.
+        let g = (c[0] as f64 + c[1] as f64 + c[2] as f64) / 3.0;
+        let w = (0.6 * amount * soot).min(0.8);
+        m.tint[i] = c.map(|v| (v as f64 + (g - v as f64) * w).round() as u8);
     }
 }
 
@@ -4511,7 +4692,15 @@ pub fn interior_mesh(
         }
         let up = well_rects(plan, k + 1);
         for q in rect_minus(room, &up) {
-            grid_quad(&mut o, q, h, false, BuildingMat::Oak, TIMBER);
+            // Smoke-dark boards overhead.
+            grid_quad(
+                &mut o,
+                q,
+                h,
+                false,
+                BuildingMat::Oak,
+                super::building::shade_rgb(TIMBER, 0.72),
+            );
         }
         // Joists across the ceiling (dark, close: what the concepts show most), and a heavy beam.
         let stacks: Vec<f64> = plan
@@ -4753,6 +4942,22 @@ pub fn interior_mesh(
                 herbs(&mut o, plan, k, st, &lamps, b.seed ^ (k as u32 * 911));
             }
         }
+        let fires: Vec<[f64; 3]> = plan
+            .fixtures
+            .iter()
+            .filter(|f| f.storey == k)
+            .filter_map(|f| match f.kind {
+                InteriorFixtureKind::Hearth => Some([f.a, f.b, 1.3]),
+                InteriorFixtureKind::Forge | InteriorFixtureKind::Oven => Some([f.a, f.b, f.h]),
+                _ => None,
+            })
+            .collect();
+        let used = match b.kind {
+            BuildingKind::Inn | BuildingKind::Smithy => 1.0,
+            BuildingKind::Temple => 0.3,
+            _ => 0.6,
+        };
+        grime(&mut o.m, b, origin, st, &fires, used);
         daylight(&mut o.m, b, origin, st, sh, k == 0);
         all.append(&o.m);
     }
