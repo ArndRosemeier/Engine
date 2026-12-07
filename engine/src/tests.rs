@@ -5095,9 +5095,9 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
     let set = |size: u32| crate::texgen::TextureLayer {
         size,
         tile_metres: 2.0,
-        albedo: vec![255; (size * size * 4) as usize],
-        normal: vec![128; (size * size * 4) as usize],
-        orm: vec![200; (size * size * 4) as usize],
+        albedo: vec![255; (size * size * 4) as usize].into(),
+        normal: vec![128; (size * size * 4) as usize].into(),
+        orm: vec![200; (size * size * 4) as usize].into(),
         normal_scale: 1.0,
     };
     assert!(GroundLayers::new(vec![]).is_err());
@@ -5119,9 +5119,9 @@ fn ground_layer_joints_are_checked() {
     let set = || crate::texgen::TextureLayer {
         size: 4,
         tile_metres: 2.0,
-        albedo: vec![255; 64],
-        normal: vec![128; 64],
-        orm: vec![200; 64],
+        albedo: vec![255; 64].into(),
+        normal: vec![128; 64].into(),
+        orm: vec![200; 64].into(),
         normal_scale: 1.0,
     };
     let l = GroundLayers::new(vec![set(), set()]).unwrap();

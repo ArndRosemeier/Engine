@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.188 (2026-12-07)
+
+- Towns that come into view cost no frame: prepare_town builds a town off the main thread, PreparedTown::spawn_some hands it over a little each frame. And a town takes gigabytes less memory: every mesh a texture layer or the vegetation atlas textures now shares its maps' bytes (a town's thousand pieces and each ivy had their own copies, about 3 MB and 16 MB a mesh); TextureLayer's albedo, normal and orm are MapBytes (make them from a Vec<u8> with .into()), Mesh::set_albedo_map sets a shared map
+
 ## 0.187 (2026-12-07)
 
 - The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
