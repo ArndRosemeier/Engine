@@ -1233,7 +1233,7 @@ pub struct World {
     /// Height and cover around the camera for grass on streamed ground.
     ground_map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     /// Paint weights of the streamed ground: fine near the camera, coarse far.
-    ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 2],
+    ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 3],
     /// The world stream, if one is set (taken out while it updates).
     stream: Option<Box<crate::stream::WorldStream>>,
     /// Volume revision when the voxel terrain was set: chunks changed after
@@ -1449,7 +1449,7 @@ impl Default for World {
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
             ground_map: None,
-            ground_paint: [None, None],
+            ground_paint: [None, None, None],
             voxel_baseline_rev: 0,
             water: None,
             water_terrain_rev: 0,

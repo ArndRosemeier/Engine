@@ -505,10 +505,12 @@ enum JobOut {
     },
 }
 
-/// The two paint maps (see crate::ground_paint): metres between samples,
-/// how far each reaches from the focus, and how far the focus moves before
-/// it is rebuilt.
-const PAINT_LEVELS: [(f32, f32, f32); 2] = [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0)];
+/// The paint maps (see crate::ground_paint): metres between samples, how
+/// far each reaches from its centre, and how far the centre moves before it
+/// is rebuilt. Near and far follow the focus; the third follows the first
+/// far view (a portal's far end), so the land seen through it is painted.
+const PAINT_LEVELS: [(f32, f32, f32); 3] =
+    [(0.5, 128.0, 32.0), (6.0, 1536.0, 384.0), (1.0, 160.0, 40.0)];
 
 /// Samples of the grass ground map, metres apart.
 const GROUND_MAP_CELL: f32 = 0.5;
@@ -737,8 +739,8 @@ pub struct WorldStream {
     ground_centre: Option<(Vec2, f32)>,
     ground_pending: Option<crate::ground_map::GroundMap>,
     // The paint maps, near and far (see crate::ground_paint).
-    paint_centre: [Option<Vec2>; 2],
-    paint_pending: [Option<crate::ground_paint::PaintMap>; 2],
+    paint_centre: [Option<Vec2>; 3],
+    paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
     errors: Vec<EngineError>,
     stats: StreamStats,
 }
@@ -800,8 +802,8 @@ impl WorldStream {
             water_pending: None,
             ground_centre: None,
             ground_pending: None,
-            paint_centre: [None, None],
-            paint_pending: [None, None],
+            paint_centre: [None, None, None],
+            paint_pending: [None, None, None],
             errors: Vec::new(),
             stats: StreamStats::default(),
         }
@@ -923,10 +925,10 @@ impl WorldStream {
         world.set_voxel_terrain(None);
         world.set_ground_map(None);
         self.ground_centre = None;
-        for level in 0..2 {
+        for level in 0..3 {
             world.set_ground_paint(level, None);
         }
-        self.paint_centre = [None, None];
+        self.paint_centre = [None, None, None];
         if self.water_centre.is_some() {
             world.set_water(None);
         }
@@ -1716,26 +1718,40 @@ impl WorldStream {
             .and_then(|t| t.ground_layers())
             .is_none()
         {
-            for level in 0..2 {
+            for level in 0..3 {
                 if world.ground_paint()[level].is_some() {
                     world.set_ground_paint(level, None);
                 }
             }
-            self.paint_centre = [None, None];
+            self.paint_centre = [None, None, None];
             return;
         }
-        let c = Vec2::new(focus.x, focus.z);
+        let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
         for (level, &(cell, half, step)) in PAINT_LEVELS.iter().enumerate() {
             if let Some(map) = self.paint_pending[level].take() {
                 world.set_ground_paint(level, Some(Arc::new(map)));
             }
+            let c = match (level, view) {
+                (2, None) => {
+                    // No far view: no map round one (a late build is dropped).
+                    if world.ground_paint()[2].is_some() {
+                        world.set_ground_paint(2, None);
+                    }
+                    self.paint_centre[2] = None;
+                    continue;
+                }
+                (2, Some(v)) => v,
+                _ => Vec2::new(focus.x, focus.z),
+            };
             let stale = self.paint_centre[level].is_none_or(|old| (old - c).length() > step);
             if !stale || self.inflight.contains(&JobKey::Paint(level)) {
                 continue;
             }
             self.paint_centre[level] = Some(c);
             let gen = self.gen.clone();
-            if world.ground_paint()[level].is_none() {
+            // The first near and far maps are built at once (the first frame
+            // is painted); the far view's never holds a frame up.
+            if level < 2 && world.ground_paint()[level].is_none() {
                 let map =
                     crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
                 world.set_ground_paint(level, Some(Arc::new(map)));
@@ -2315,6 +2331,58 @@ mod tests {
         let s = world.stream().unwrap();
         assert!(!s.ground_ready_at(far));
         assert!(!s.tiles.contains_key(&tile));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_far_view_gets_its_own_ground_paint() {
+        use crate::ground_paint::GroundLayers;
+        let set = || crate::texgen::TextureLayer {
+            size: 4,
+            tile_metres: 2.0,
+            albedo: vec![255; 64],
+            normal: vec![128; 64],
+            orm: vec![200; 64],
+            normal_scale: 1.0,
+        };
+        let layers = GroundLayers::new(vec![set()]).unwrap();
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let stream = WorldStream::new(
+            TestWorld {
+                model: None,
+                water: false,
+            },
+            small(),
+        )
+        .with_terrain(move |t| t.with_ground_layers(Some(layers.clone())));
+        world.set_stream(Some(stream)).unwrap();
+        pump(&mut world);
+        assert!(world.ground_paint()[0].is_some(), "near paint at once");
+        assert!(
+            world.ground_paint()[2].is_none(),
+            "no far view, no third map"
+        );
+        // A far view past the far map's reach (1536 m) gets its own map.
+        let far = Vec3::new(2600.0, 10.0, 300.0);
+        world.set_far_views(&[far]).unwrap();
+        for _ in 0..200 {
+            world.tick_stream();
+            if world.ground_paint()[2].is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let map = world.ground_paint()[2]
+            .clone()
+            .expect("a paint map round the far view");
+        let reach = map.cell * map.n as f32;
+        let centre = map.origin + Vec2::splat(reach * 0.5);
+        assert!((centre - Vec2::new(far.x, far.z)).length() < map.cell * 2.0);
+        // Without the view it goes again.
+        world.set_far_views(&[]).unwrap();
+        world.tick_stream();
+        assert!(world.ground_paint()[2].is_none());
     }
 
     #[test]

@@ -27,6 +27,8 @@ struct ParamsUniform {
     crop: [[f32; 4]; MAX_GROUND_LAYERS],
     /// Per layer: how thickly grass grows in its joints (0: none).
     joints: [[f32; 4]; QUADS],
+    /// The map round the first far view (a portal's far end), like `near`.
+    view: [f32; 4],
 }
 
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
@@ -45,6 +47,8 @@ struct GroundPaint {
     crop: array<vec4<f32>, 16>,
     // Per layer: grass in the joints (0..1).
     joints: array<vec4<f32>, 4>,
+    // The map round the first far view (a portal's far end), like near.
+    view: vec4<f32>,
 };
 "#;
 
@@ -75,6 +79,7 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             tex(12),
             tex(13),
             sampler(14),
+            tex(16),
             wgpu::BindGroupLayoutEntry {
                 binding: 15,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -164,7 +169,7 @@ pub(crate) struct GroundPaintGpu {
     arrays: [wgpu::TextureView; 3],
     layer_sampler: wgpu::Sampler,
     map_sampler: wgpu::Sampler,
-    maps: [MapTex; 2],
+    maps: [MapTex; 3],
     params: wgpu::Buffer,
     /// The texture sets uploaded (Arc address), 0 for none.
     layers_for: usize,
@@ -183,7 +188,11 @@ impl GroundPaintGpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let maps = [MapTex::new(device, 1), MapTex::new(device, 1)];
+        let maps = [
+            MapTex::new(device, 1),
+            MapTex::new(device, 1),
+            MapTex::new(device, 1),
+        ];
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground-paint-params"),
             contents: bytemuck::bytes_of(&ParamsUniform::zeroed()),
@@ -240,7 +249,7 @@ impl GroundPaintGpu {
         layout: &wgpu::BindGroupLayout,
         arrays: &[wgpu::TextureView; 3],
         layer_sampler: &wgpu::Sampler,
-        maps: &[MapTex; 2],
+        maps: &[MapTex; 3],
         map_sampler: &wgpu::Sampler,
         params: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
@@ -263,6 +272,7 @@ impl GroundPaintGpu {
                 },
                 view(12, &maps[0].view),
                 view(13, &maps[1].view),
+                view(16, &maps[2].view),
                 wgpu::BindGroupEntry {
                     binding: 14,
                     resource: wgpu::BindingResource::Sampler(map_sampler),
@@ -279,14 +289,14 @@ impl GroundPaintGpu {
         &self.bind
     }
 
-    /// Upload what changed: the texture sets, either paint map.
+    /// Upload what changed: the texture sets, any paint map.
     pub fn sync(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         layers: Option<&Arc<GroundLayers>>,
-        paint: &[Option<Arc<PaintMap>>; 2],
+        paint: &[Option<Arc<PaintMap>>; 3],
     ) {
         let mut rebind = false;
         let layers_key = layers.map_or(0, |l| Arc::as_ptr(l) as usize);
@@ -335,6 +345,7 @@ impl GroundPaintGpu {
             };
             p.near = at(&paint[0]);
             p.far = at(&paint[1]);
+            p.view = at(&paint[2]);
         }
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
         if rebind {

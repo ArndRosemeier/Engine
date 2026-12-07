@@ -275,7 +275,10 @@ ready before a portal opens (during a spell's cast), set it yourself:
 `stream.ground_ready_at(destination)` says when its ground is in. Walk
 through with `world.travel(&mut eye_or_chest, &mut yaw)`. See
 `examples/portal_world` (`PORTAL_WORLD_VIEW=look`, or `there` to stand at
-the far end for comparison). Not yet on the far side: sun shadows and GI.
+the far end for comparison). Painted ground (`with_ground_layers`) has a third
+paint map, 1 m fine over 160 m round the first far view, so roads and fields
+show through a doorway to land past the far map. Not yet on the far side:
+grass, sun shadows and GI.
 
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
