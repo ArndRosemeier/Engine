@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.120 (2026-12-07)
+
+- Village yards: thatch laid in courses, round-pole fences along the back yards, split-log stacks, hens round their house, greens in the garden beds and ivy up the walls; the village example gets a back-yard view and a free camera (VILLAGE_EYE, VILLAGE_AT)
+
 ## 0.119 (2026-12-07)
 
 - Towns look lived in: rolled thatch edges and ridges, ridge tiles, moss on roofs, lichen on stone and rain stains on plaster, produce, sacks and crates at the market stalls; the village example adds chimney smoke, trees round the village and rutted streets
