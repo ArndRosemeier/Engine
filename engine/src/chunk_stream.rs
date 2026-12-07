@@ -571,7 +571,7 @@ impl ChunkStream {
             let builder = Arc::clone(&self.builder);
             let tx = self.tx.clone();
             let epoch = self.epoch;
-            rayon::spawn(move || {
+            crate::parallel::background_pool().spawn(move || {
                 let payload = builder.build(coord);
                 // Receiver loss means ChunkStream teardown; the completed job has no owner.
                 if tx
