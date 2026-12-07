@@ -7,9 +7,16 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.183 (2026-12-07)
+## 0.185 (2026-12-07)
 
 - The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
+## 0.184 (2026-12-07)
+
+- A new person or animal no longer stops a frame to read through its maps: each map's hash (the renderer shares textures by it) is worked out once and kept with the bytes, where before every new townsperson had all its maps read again, megabytes each, on the main thread. Loading a model works the hashes out on the loading thread; AnimatedModel::prepare does it for models built in code. The hitch log names the parts of a model's first drawing (skinned.morph_table, meshes, map_hashes, map_uploads, reach)
+
+## 0.183 (2026-12-07)
+
+- The frame comes first: the main thread and the frame's threads run one step above normal priority (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy (ENGINE_FRAME_PRIORITY=normal turns it off). UI skin images are read and shrunk on a background thread at first use instead of stopping a frame (they show a frame or two later; preload still reads at once). The hitch log now also says how many cores the game and the whole machine kept busy, and how long the main thread waited for the frame's threads
 
 ## 0.182 (2026-12-07)
 

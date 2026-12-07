@@ -86,10 +86,76 @@ impl Drop for FrameJobEnd<'_> {
         IN_FRAME_JOB.with(|f| f.set(false));
         let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         state.job = None;
+        if state.active == 0 {
+            return;
+        }
+        let since = POOL_TRACE_ON
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then(std::time::Instant::now);
         while state.active > 0 {
             state = self.0.done.wait(state).unwrap_or_else(|e| e.into_inner());
         }
+        drop(state);
+        if let Some(since) = since {
+            POOL_TRACE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .waited_ms += since.elapsed().as_secs_f32() * 1000.0;
+        }
     }
+}
+
+/// What the frame's threads cost the thread that asked, for the hitch log.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct PoolTrace {
+    /// How long callers waited, their own part done, for parts other
+    /// threads had in progress.
+    pub(crate) waited_ms: f32,
+    /// The longest stay of one thread in one shared job, and how much of it
+    /// that thread was on a CPU (where the system tells).
+    pub(crate) slowest_ms: f32,
+    pub(crate) slowest_on_cpu_ms: Option<f32>,
+}
+
+static POOL_TRACE_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static POOL_TRACE: std::sync::Mutex<PoolTrace> = std::sync::Mutex::new(PoolTrace {
+    waited_ms: 0.0,
+    slowest_ms: 0.0,
+    slowest_on_cpu_ms: None,
+});
+
+/// Collect a [`PoolTrace`] from now on (or stop).
+pub(crate) fn set_pool_trace(on: bool) {
+    POOL_TRACE_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The trace since the last call.
+pub(crate) fn take_pool_trace() -> PoolTrace {
+    std::mem::take(&mut *POOL_TRACE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Give the calling thread the frame's priority: the main thread and the
+/// frame's own threads run one step above normal (Windows), so no thread
+/// that loads or builds, in the game or in another program, takes their
+/// core for a time slice (15 to 30 ms, a visible hitch) while all cores
+/// are busy. `ENGINE_FRAME_PRIORITY=normal` leaves the priority alone.
+pub(crate) fn frame_thread_priority() {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        std::env::var("ENGINE_FRAME_PRIORITY").map_or(true, |v| v.trim() != "normal")
+    });
+    #[cfg(windows)]
+    if on {
+        // SAFETY: changes only the current thread's scheduling priority.
+        unsafe {
+            use windows_sys::Win32::System::Threading::{
+                GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+            };
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = on;
 }
 
 impl FramePool {
@@ -175,6 +241,7 @@ impl FramePool {
 
 fn frame_worker(shared: &FrameShared) {
     IN_FRAME_JOB.with(|f| f.set(true));
+    frame_thread_priority();
     let mut seen = 0;
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
@@ -188,9 +255,23 @@ fn frame_worker(shared: &FrameShared) {
         seen = state.generation;
         state.active += 1;
         drop(state);
+        let traced = POOL_TRACE_ON
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .then(|| (std::time::Instant::now(), crate::cpu_trace::thread_cpu_ms()));
         // SAFETY: `active` was raised under the lock while the job was
         // published, so its closure lives until it is lowered again below.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { (*job.0)() }));
+        if let Some((since, cpu)) = traced {
+            let ms = since.elapsed().as_secs_f32() * 1000.0;
+            let on_cpu = cpu
+                .zip(crate::cpu_trace::thread_cpu_ms())
+                .map(|(a, b)| (b - a) as f32);
+            let mut trace = POOL_TRACE.lock().unwrap_or_else(|e| e.into_inner());
+            if ms > trace.slowest_ms {
+                trace.slowest_ms = ms;
+                trace.slowest_on_cpu_ms = on_cpu;
+            }
+        }
         state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(panic) = ran {
             state.panic.get_or_insert(panic);

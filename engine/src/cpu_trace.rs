@@ -75,6 +75,13 @@ impl Spans {
         }
     }
 
+    /// A span measured elsewhere.
+    pub(crate) fn note(&mut self, name: &'static str, ms: f32) {
+        if self.on {
+            self.list.push((name, ms));
+        }
+    }
+
     pub(crate) fn take(&mut self) -> Vec<(&'static str, f32)> {
         std::mem::take(&mut self.list)
     }
@@ -105,10 +112,63 @@ pub(crate) fn thread_cpu_ms() -> Option<f64> {
     }
 }
 
+/// CPU time all threads of this process have used so far, in
+/// milliseconds: over a frame, how many cores the game kept busy.
+pub(crate) fn process_cpu_ms() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        let mut cycles = 0_u64;
+        // SAFETY: reads this process's cycle count into `cycles`.
+        let ok = unsafe {
+            QueryProcessCycleTime(
+                windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                &mut cycles,
+            )
+        } != 0;
+        ok.then(|| cycles as f64 / cycles_per_ms())
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: writes this process's CPU clock into `ts`.
+        let ok = unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut ts) } == 0;
+        ok.then(|| ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1.0e6)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// The machine's CPU time so far, all processes: (busy, total) summed over
+/// its processors, in any unit. Two readings a second apart give how busy
+/// the machine was (other programs included). `None` where not known.
+pub(crate) fn machine_cpu() -> Option<(f64, f64)> {
+    #[cfg(windows)]
+    {
+        let (mut idle, mut kernel, mut user) = ([0_u32; 2], [0_u32; 2], [0_u32; 2]);
+        // SAFETY: three FILETIMEs (two u32s each, low part first) are written.
+        let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0;
+        let t = |f: [u32; 2]| ((u64::from(f[1]) << 32) | u64::from(f[0])) as f64;
+        // (Kernel time includes idle time.)
+        let total = t(kernel) + t(user);
+        ok.then(|| (total - t(idle), total))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn QueryThreadCycleTime(thread: *mut core::ffi::c_void, cycles: *mut u64) -> i32;
+    fn QueryProcessCycleTime(process: *mut core::ffi::c_void, cycles: *mut u64) -> i32;
+    fn GetSystemTimes(idle: *mut [u32; 2], kernel: *mut [u32; 2], user: *mut [u32; 2]) -> i32;
 }
 
 /// Processor cycles the calling thread has run for.
