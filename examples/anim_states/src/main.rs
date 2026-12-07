@@ -7,6 +7,10 @@
 //!
 //! `ENGINE_ANIM_DEMO=1` (on in verify runs) plays a fixed script instead:
 //! stand, walk, jog, stop, attack, talk.
+//!
+//! `ENGINE_ANIM_BLEND=1` moves with one blend-space state instead of
+//! separate walk and jog states: walk and jog mix by speed, so speeding up
+//! changes the gait smoothly (the script then speeds up gradually).
 use engine::prelude::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -18,6 +22,33 @@ const CHARACTER: &str = concat!(
 /// How fast the walk and jog clips move the character (m/s).
 const WALK: f32 = 1.4;
 const JOG: f32 = 3.2;
+
+/// Walk and jog in one state, mixed by speed (`ENGINE_ANIM_BLEND=1`).
+/// Footsteps come from the walk, which leads the shared step.
+fn blend_graph(model: &AnimatedModel) -> AnimGraph {
+    let half = |clip: &str| model.find_clip(clip).map_or(0.5, |c| c.duration * 0.5);
+    AnimGraph::new("idle")
+        .state(AnimState::looped("idle", "idle"))
+        .state(AnimState::blend(
+            "move",
+            BlendSpace::new("speed").clip("walk", WALK).clip("jog", JOG),
+        ))
+        .state(AnimState::once("attack", "sword attack").then("idle"))
+        .state(AnimState::looped("talk", "talk"))
+        .transition_any("attack", When::trigger("attack"))
+        .blend(0.1)
+        .transition("idle", "move", When::above("speed", 0.2))
+        .transition("move", "idle", When::below("speed", 0.15))
+        .transition(
+            "idle",
+            "talk",
+            When::all([When::flag("talking", true), When::below("speed", 0.15)]),
+        )
+        .transition("talk", "idle", When::flag("talking", false))
+        .transition("talk", "move", When::above("speed", 0.2))
+        .event("walk", 0.0, "footstep")
+        .event("walk", half("walk"), "footstep")
+}
 
 /// The state machine, with a footstep at each foot-down of walk and jog.
 fn graph(model: &AnimatedModel) -> AnimGraph {
@@ -49,10 +80,12 @@ fn graph(model: &AnimatedModel) -> AnimGraph {
 }
 
 /// The demo script: (from second, speed, talking), attack at 7.6 s.
-fn script(t: f32) -> (f32, bool) {
+/// `ramp`: from walk to jog speed gradually.
+fn script(t: f32, ramp: bool) -> (f32, bool) {
     match t {
         t if t < 1.5 => (0.0, false),
         t if t < 4.0 => (WALK, false),
+        t if t < 6.5 && ramp => (WALK + (JOG - WALK) * ((t - 4.0) / 2.0).min(1.0), false),
         t if t < 6.5 => (JOG, false),
         t if t < 9.5 => (0.0, false),
         t if t < 11.5 => (0.0, true),
@@ -77,6 +110,7 @@ fn main() -> EngineResult<()> {
     let demo = std::env::var("ENGINE_ANIM_DEMO")
         .map(|v| v != "0")
         .unwrap_or_else(|_| std::env::var_os("ENGINE_VERIFY").is_some());
+    let blend = std::env::var("ENGINE_ANIM_BLEND").is_ok_and(|v| v != "0");
     // The model lives in another example's folder: allow loads from `examples/`.
     let model = Arc::new(AnimatedModel::load_with(
         CHARACTER,
@@ -96,7 +130,12 @@ fn main() -> EngineResult<()> {
                 rgb(98, 120, 72),
             )?);
             let hero = world.spawn_animated_shared(model.clone(), Place::default())?;
-            world.set_anim_graph(hero, graph(&model))?;
+            let states = if blend {
+                blend_graph(&model)
+            } else {
+                graph(&model)
+            };
+            world.set_anim_graph(hero, states)?;
             // Feet on the ground, also through the jog's flight phase.
             world.set_foot_ik(hero, Some(FootIk::default()))?;
             game.hero = Some(hero);
@@ -109,7 +148,7 @@ fn main() -> EngineResult<()> {
         // What the player (or the script) wants: a speed, talking, an attack.
         let input = &frame.input;
         if demo {
-            (game.speed, game.talking) = script(game.time);
+            (game.speed, game.talking) = script(game.time, blend);
             if game.time >= 7.6 && !game.attacked {
                 world.anim_trigger(hero, "attack")?;
                 game.attacked = true;
@@ -174,17 +213,22 @@ fn main() -> EngineResult<()> {
 
         // Self-checks for verify runs (`python tools/verify.py anim_states --frames 780`).
         game.visited.insert(state.clone());
+        let (walk_state, jog_state) = if blend {
+            ("move", "move")
+        } else {
+            ("walk", "jog")
+        };
         if demo && game.time > 3.0 && game.time < 3.1 {
-            world.check("walking plays the walk state", state == "walk");
+            world.check("walking plays the walk state", state == walk_state);
         }
         if demo && game.time > 6.0 && game.time < 6.1 {
-            world.check("jogging plays the jog state", state == "jog");
+            world.check("jogging plays the jog state", state == jog_state);
         }
         if demo && game.time > 10.5 && game.time < 10.6 {
             world.check("talking plays the talk state", state == "talk");
         }
         if demo && game.time > 12.9 && game.time < 13.0 {
-            let all = ["idle", "walk", "jog", "attack", "talk"];
+            let all = ["idle", walk_state, jog_state, "attack", "talk"];
             world.check(
                 "every state was visited",
                 all.iter().all(|s| game.visited.contains(*s)),

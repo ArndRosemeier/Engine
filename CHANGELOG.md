@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.135 (2026-12-07)
+## 0.137 (2026-12-07)
 
 - Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields)
+
+## 0.136 (2026-12-07)
+
+- Blend spaces: one animation state mixes several clips by one or two values (AnimState::blend with BlendSpace::new or new_2d), so the gait changes smoothly with speed and characters can strafe or walk backwards while facing a target; gaits keep step across the mix
+
+## 0.135 (2026-12-07)
+
+- Town ground for streamed painted ground: settlement::ground::TownGround lays cobbles, gravel lanes with grass down the middle, earth roads with muddy ruts, trodden earth by doors, wells and stalls, and level pads under houses, all from a town plan. The village example shows it with VILLAGE_GROUND=painted. Joint weeds are a deeper green.
 
 ## 0.134 (2026-12-07)
 

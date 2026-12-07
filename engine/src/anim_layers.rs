@@ -690,4 +690,87 @@ mod tests {
         assert!((yaw(&a, 6) - -0.25).abs() < 1e-3, "{}", yaw(&a, 6));
         assert_eq!(events.len(), 1, "an event fires once");
     }
+
+    #[test]
+    fn a_blend_space_mixes_clips_by_a_value_and_keeps_step() {
+        use crate::anim_graph::{AnimGraph, AnimGraphRun, AnimState, BlendSpace};
+        let mut model = body();
+        // "slow": like "run" but a 2 s cycle.
+        let mut slow = model.clips[0].clone();
+        slow.name = "slow".into();
+        slow.duration = 2.0;
+        for c in &mut slow.channels {
+            if let Some(r) = c.rotation.as_mut() {
+                r.times = vec![0.0, 2.0];
+            }
+        }
+        model.clips.push(slow);
+        let mut a = Animator::new(Arc::new(model)).unwrap();
+        let space = BlendSpace::new("speed").clip("run", 0.0).clip("swing", 2.0);
+        let graph = AnimGraph::new("move").state(AnimState::blend("move", space));
+        let mut run = AnimGraphRun::start(graph, &mut a).unwrap();
+        let frame = |run: &mut AnimGraphRun, a: &mut Animator, speed: f32| {
+            run.set_value("speed", speed).unwrap();
+            run.step(a);
+            a.tick(0.25);
+        };
+        frame(&mut run, &mut a, 0.0);
+        assert!(
+            (yaw(&a, 3) - 0.25).abs() < 1e-3,
+            "only the first clip: {}",
+            yaw(&a, 3)
+        );
+        frame(&mut run, &mut a, 1.0);
+        assert!(yaw(&a, 3).abs() < 1e-3, "half each cancels: {}", yaw(&a, 3));
+        frame(&mut run, &mut a, 2.0);
+        assert!(
+            (yaw(&a, 3) + 0.75).abs() < 1e-3,
+            "the second clip at the shared phase: {}",
+            yaw(&a, 3)
+        );
+
+        // A 1 s and a 2 s cycle half and half: one cycle lasts 1.5 s.
+        let space = BlendSpace::new("speed").clip("run", 0.0).clip("slow", 1.0);
+        let graph = AnimGraph::new("move").state(AnimState::blend("move", space));
+        let mut b = Animator::new(Arc::clone(a.model())).unwrap();
+        let mut run = AnimGraphRun::start(graph, &mut b).unwrap();
+        run.set_value("speed", 0.5).unwrap();
+        run.step(&mut b);
+        b.tick(0.3);
+        assert!(
+            (b.time() - 0.2).abs() < 1e-4,
+            "cadence between the two: {}",
+            b.time()
+        );
+    }
+
+    #[test]
+    fn blend_space_weights_peak_at_their_points() {
+        use crate::anim_graph::BlendSpace;
+        let line = BlendSpace::new("speed")
+            .clip("idle", 0.0)
+            .clip("walk", 1.4)
+            .clip("jog", 3.2);
+        let near =
+            |w: Vec<f32>, want: [f32; 3]| w.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4);
+        assert!(near(line.weights(0.0, 0.0), [1.0, 0.0, 0.0]));
+        assert!(near(line.weights(1.4, 0.0), [0.0, 1.0, 0.0]));
+        assert!(near(line.weights(2.3, 0.0), [0.0, 0.5, 0.5]));
+        assert!(near(line.weights(-1.0, 0.0), [1.0, 0.0, 0.0]));
+        assert!(near(line.weights(7.0, 0.0), [0.0, 0.0, 1.0]));
+        let plane = BlendSpace::new_2d("x", "z")
+            .clip_at("idle", 0.0, 0.0)
+            .clip_at("fwd", 0.0, 1.4)
+            .clip_at("back", 0.0, -1.2)
+            .clip_at("left", -1.3, 0.0)
+            .clip_at("right", 1.3, 0.0);
+        let w = plane.weights(1.3, 0.0);
+        assert!((w[4] - 1.0).abs() < 1e-4, "{w:?}");
+        let w = plane.weights(0.65, 0.7);
+        assert!(
+            w[1] > 0.2 && w[4] > 0.2 && w[2] == 0.0 && w[3] == 0.0,
+            "{w:?}"
+        );
+        assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+    }
 }

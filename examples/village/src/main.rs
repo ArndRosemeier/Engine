@@ -16,8 +16,12 @@
 //! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
 //! into turf mounds, turf and thatch roofs; `coastal` as Valenport does:
 //! lime-washed houses over limestone, low tile roofs, arcades and balconies;
-//! `orc` lays out a war-camp.
+//! `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
+//! it on streamed, painted ground (`settlement::ground::TownGround`): grass
+//! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
+//! ruts, trodden earth by doors and wells, and level pads under the houses.
 
+use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
 use engine::settlement::camp::{plan_camp, CampSite, CampThing};
 use engine::settlement::town::{
@@ -26,7 +30,10 @@ use engine::settlement::town::{
 use engine::settlement::{
     draw::{chimney_tops, spawn_camp, spawn_town},
     geom2::point_in_poly,
+    ground::{TownGround, TownGroundStyle},
 };
+use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
+use std::sync::Arc;
 
 /// The rolling ground the village stands on (m).
 fn height(x: f64, z: f64) -> f64 {
@@ -172,6 +179,74 @@ fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
     places
 }
 
+/// The village on streamed, painted ground (`VILLAGE_GROUND=painted`): the
+/// rolling meadow with grass blades, the town's surfaces laid as texture
+/// sets (cobbles with weeds in their joints, gravel, trodden earth, muddy
+/// ruts) and the buildings on level pads.
+struct TownLand {
+    town: Arc<TownGround>,
+}
+
+impl WorldGenerator for TownLand {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let (x, z) = (x as f64, z as f64);
+        self.town.height(x, z, height(x, z)) as f32
+    }
+
+    fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
+        Some(GroundCover {
+            green: self.town.paint(x as f64, z as f64).green,
+            snow_line: 1.0e6,
+        })
+    }
+
+    fn paint(&self, x: f32, z: f32) -> [f32; MAX_GROUND_LAYERS] {
+        let mut w = [0.0; MAX_GROUND_LAYERS];
+        let t = self.town.paint(x as f64, z as f64).weights();
+        w[..4].copy_from_slice(&t);
+        // The meadow everywhere else (the green of ground_cover is only
+        // sampled at a tile's corners, too coarse for streets).
+        w[4] = (1.0 - t.iter().sum::<f32>()).max(0.0);
+        w
+    }
+
+    fn has_water(&self) -> bool {
+        false
+    }
+
+    fn populate(&self, _tile: &mut Tile) -> EngineResult<()> {
+        Ok(())
+    }
+}
+
+/// Streams the painted ground under the village; returns the town's
+/// ground, whose height (the land with the buildings' pads) it stands on.
+fn painted_ground(world: &mut World, plan: &TownPlan) -> EngineResult<Arc<TownGround>> {
+    let town = Arc::new(TownGround::new(plan, TownGroundStyle::for_plan(plan)));
+    // In the order of TownPaint::weights (paved, gravel, earth, ruts), then the meadow.
+    let layers = GroundLayers::new(vec![
+        (*texture_layer(MedievalLayer::Cobbles)).clone(),
+        (*texture_layer(GroundLayer::GravelPath)).clone(),
+        (*texture_layer(GroundLayer::Dirt)).clone(),
+        (*texture_layer(NaturalLayer::Mud)).clone(),
+        (*texture_layer(NaturalLayer::WildGrass)).clone(),
+    ])?
+    .with_joints(0, 0.3)?
+    .with_joints(1, 0.25)?;
+    let stream = WorldStream::new(TownLand { town: town.clone() }, StreamSettings::default())
+        .with_terrain(move |t| {
+            t.with_grass(Some(Grass {
+                height: 0.22,
+                density: 2.4,
+                distance: 55.0,
+            }))
+            .with_flowers(0.6)
+            .with_ground_layers(Some(layers.clone()))
+        });
+    world.set_stream(Some(stream))?;
+    Ok(town)
+}
+
 #[derive(Default)]
 struct Scene {
     eye: Vec3,
@@ -290,21 +365,35 @@ fn main() -> EngineResult<()> {
                 }
                 let plan = plan_town(&site);
 
-                let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
-                meadow.paint_all(rgb(255, 255, 255));
-                texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
-                texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
-                let g = world.spawn(meadow);
-                world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
-                world.spawn(market);
-                let mut streets = Mesh::new();
-                for st in &plan.streets {
-                    if st.kind != StreetKind::Path {
-                        ribbon(&st.pts, st.width * 0.8, st.closed, &mut streets)?;
+                let painted = std::env::var("VILLAGE_GROUND").is_ok_and(|g| g == "painted");
+                let town = if painted {
+                    Some(painted_ground(world, &plan)?)
+                } else {
+                    None
+                };
+                // The ground the town stands on: the land, with the
+                // buildings' level pads on painted ground.
+                let height = move |x: f64, z: f64| {
+                    town.as_ref()
+                        .map_or(height(x, z), |t| t.height(x, z, height(x, z)))
+                };
+                if !painted {
+                    let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
+                    meadow.paint_all(rgb(255, 255, 255));
+                    texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
+                    texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
+                    let g = world.spawn(meadow);
+                    world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
+                    world.spawn(market);
+                    let mut streets = Mesh::new();
+                    for st in &plan.streets {
+                        if st.kind != StreetKind::Path {
+                            ribbon(&st.pts, st.width * 0.8, st.closed, &mut streets)?;
+                        }
                     }
+                    texture_layer(GroundLayer::Dirt).apply_uv(&mut streets)?;
+                    world.spawn(streets);
                 }
-                texture_layer(GroundLayer::Dirt).apply_uv(&mut streets)?;
-                world.spawn(streets);
 
                 spawn_town(world, &plan, &height)?;
 
@@ -421,6 +510,10 @@ fn main() -> EngineResult<()> {
                 };
                 if let (Some(e), Some(a)) = (v3("VILLAGE_EYE"), v3("VILLAGE_AT")) {
                     (scene.eye, scene.at) = (e, a);
+                }
+                if painted {
+                    world.look_first_person(scene.eye, 0.0, 0.0);
+                    world.prepare_stream(30.0);
                 }
                 world.report("buildings", plan.buildings.len());
                 world.report("fixtures", plan.fixtures.len());
