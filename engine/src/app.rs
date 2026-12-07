@@ -766,7 +766,11 @@ impl App {
                     phases.render_ms
                 );
             }
-            if phases.work_ms() + phases.between_ms >= self.hitch_ms.unwrap_or(self.world.hitch_ms)
+            // Under a loading screen the main thread is there to load (the
+            // screen has its own thread): its long frames are not hitches.
+            if self.loading.is_none()
+                && phases.work_ms() + phases.between_ms
+                    >= self.hitch_ms.unwrap_or(self.world.hitch_ms)
             {
                 if let Some(path) = self.world.hitch_log() {
                     emit_hitch(
