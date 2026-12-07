@@ -168,6 +168,9 @@ pub fn plan_yaw_deg(a: f64) -> f32 {
 
 /// Walks are planned with the straight distance times this (streets wind).
 const DETOUR: f64 = 1.4;
+/// The most new work one tick takes on (a day planned, a way found along
+/// the streets, a person put out into the crowd, each counts one).
+pub const WORK_PER_TICK: usize = 8;
 /// Seconds an arriving person takes to turn to the spot's way.
 const TURN_S: f64 = 0.8;
 
@@ -321,12 +324,25 @@ impl Townsfolk {
         let day = (hours / 24.0).floor() as u32;
         let hour = hours - day as f64 * 24.0;
         let hour_s = self.hour_s;
+        // New work a tick takes on: a day planned, a way found, a person put
+        // out. Whoever is left over waits a frame as they are, so a town
+        // whose people all come at once (it was just drawn; midnight)
+        // never stalls one.
+        let mut work = WORK_PER_TICK;
+        let mut take = move || {
+            let ok = work > 0;
+            work = work.saturating_sub(1);
+            ok
+        };
         for town in self.towns.iter_mut().flatten() {
             let Town { life, people } = town;
             for (r, p) in life.residents.iter().zip(people.iter_mut()) {
                 let kind = &self.kinds[p.look.0 as usize];
                 let speed = kind.walk_mps as f64;
                 if p.day.as_ref().is_none_or(|d| d.0 != day) {
+                    if !take() {
+                        continue;
+                    }
                     let walk_h = |a: [f64; 2], b: [f64; 2]| {
                         (a[0] - b[0]).hypot(a[1] - b[1]) * DETOUR / speed / hour_s
                     };
@@ -339,6 +355,9 @@ impl Townsfolk {
                 let from = stints[prev].spot;
                 // The walk from the last stint's spot (none into the day's first stint).
                 if i > 0 && p.path.as_ref().is_none_or(|w| w.0 != day || w.1 != i) {
+                    if !take() {
+                        continue;
+                    }
                     let w = life.walk_spots(&from, &cur.spot);
                     let len = path_len(&w.points);
                     p.path = Some((day, i, w, len));
@@ -409,6 +428,9 @@ impl Townsfolk {
                 let agent = match p.agent {
                     Some(a) => a,
                     None => {
+                        if !take() {
+                            continue;
+                        }
                         let a = world.add_crowd_agent(kind.crowd, place)?;
                         p.agent = Some(a);
                         p.pose = None;

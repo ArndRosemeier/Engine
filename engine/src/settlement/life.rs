@@ -37,6 +37,7 @@ use super::rng::{derive_seed, hash32, hash_combine, hash_to_float, Part};
 use super::town::{BuildingForm, BuildingKind, FixtureKind, StreetKind, TownBuilding, TownPlan};
 use std::collections::{BinaryHeap, HashMap};
 use std::f64::consts::PI;
+use std::sync::{Arc, Mutex};
 
 /// What a person does for a living.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -661,6 +662,7 @@ pub struct TownLife {
     building_polys: Vec<Vec<f64>>,
     /// The buildings whose insides are drawn ([`TownLife::open_rooms`]).
     rooms: Vec<Room>,
+    comers: Memo,
     /// Chances a home-keeper's errand goes to a well, a stall, a bench
     /// (by day) and, of an evening, to a well or a bench: what keeps each
     /// to about the people it holds (four at a well, two at a stall, two on
@@ -690,6 +692,24 @@ pub struct Way {
     pub head_m: f64,
     /// The same at its end.
     pub tail_m: f64,
+}
+
+/// Who comes to the open rooms on one day: each inn's indoor guests in the
+/// order they come, and those at the temple at dawn (residents' ids).
+#[derive(Debug, Default)]
+struct Comers {
+    inns: HashMap<usize, Vec<usize>>,
+    prayers: Vec<usize>,
+}
+
+/// The last day's [`Comers`], kept between the residents' day plans.
+#[derive(Debug, Default)]
+struct Memo(Mutex<Option<(u32, Arc<Comers>)>>);
+
+impl Clone for Memo {
+    fn clone(&self) -> Self {
+        Memo::default()
+    }
 }
 
 /// Where a person spends the evening.
@@ -1072,6 +1092,7 @@ impl TownLife {
                 .collect(),
             building_polys: plan.buildings.iter().map(|b| b.poly.clone()).collect(),
             rooms: vec![],
+            comers: Memo::default(),
             residents,
         }
     }
@@ -1081,6 +1102,7 @@ impl TownLife {
     /// from now on the people who go into one are planned to a place in it
     /// and seen there. Call it before the first [`TownLife::day`].
     pub fn open_rooms(&mut self, plan: &TownPlan) {
+        self.comers = Memo::default();
         self.rooms = (plan.buildings.iter())
             .filter(|b| b.form == BuildingForm::Framed && enterable(b))
             .map(Room::new)
@@ -1212,17 +1234,40 @@ impl TownLife {
             .filter(|room| room.kind == BuildingKind::Inn)
     }
 
+    /// Who goes where in the open rooms on `day` (worked out once per day).
+    fn comers(&self, day: u32) -> Arc<Comers> {
+        let mut memo = self.comers.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((d, c)) = memo.as_ref() {
+            if *d == day {
+                return c.clone();
+            }
+        }
+        let mut inns: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+        let mut prayers = vec![];
+        for o in &self.residents {
+            if let (e, Evening::Inn { inn, bench: false }) = self.evening(o, day) {
+                inns.entry(inn).or_default().push((e, o.id));
+            }
+            if self.dawn_prayer(o, day) {
+                prayers.push(o.id);
+            }
+        }
+        let inns = (inns.into_iter())
+            .map(|(inn, mut came)| {
+                came.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                (inn, came.into_iter().map(|c| c.1).collect())
+            })
+            .collect();
+        let c = Arc::new(Comers { inns, prayers });
+        *memo = Some((day, c.clone()));
+        c
+    }
+
     /// The place `r` takes in open inn `inn` on the evening of `day`: the
     /// guests fill its places in the order they come, each their own.
     fn guest_place(&self, room: &Room, r: &Resident, day: u32) -> Option<usize> {
-        let mut came: Vec<(f64, usize)> = (self.residents.iter())
-            .filter_map(|o| match self.evening(o, day) {
-                (e, Evening::Inn { inn, bench: false }) if inn == room.building => Some((e, o.id)),
-                _ => None,
-            })
-            .collect();
-        came.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let k = came.iter().position(|c| c.1 == r.id)?;
+        let c = self.comers(day);
+        let k = (c.inns.get(&room.building)?.iter()).position(|&id| id == r.id)?;
         room.guests.get(k).copied()
     }
 
@@ -1234,11 +1279,9 @@ impl TownLife {
                 < if r.job == Job::Elder { 0.4 } else { 0.12 }
     }
 
-    /// The pew `r` kneels at in the open temple at dawn on `day`.
+    /// The pew `r` sits in in the open temple at dawn on `day`.
     fn pew(&self, room: &Room, r: &Resident, day: u32) -> Option<usize> {
-        let k = (self.residents.iter())
-            .filter(|o| o.id < r.id && self.dawn_prayer(o, day))
-            .count();
+        let k = (self.comers(day).prayers.iter()).position(|&id| id == r.id)?;
         room.pray.get(k).copied()
     }
 

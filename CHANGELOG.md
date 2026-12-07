@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.190 (2026-12-07)
+
+- People who go into an open building are seen there: an inn's guests at its seats, the keeper serving and carrying, cooks at the range, a temple's visitors in the pews (TownLife::open_rooms, InteriorFloor); a town's people come out a few a frame and become full characters two a frame, so a town appearing never stalls one
+
 ## 0.189 (2026-12-07)
 
 - The hitch log stays quiet under a loading screen: there the main thread is meant to load (the screen has its own thread), so its long frames are not hitches. After loading the log should be empty. ENGINE_GPU_PROFILE_EVERY no longer hangs a game that starts under a loading screen (seen on Windows: the game froze and the device was lost). Frames drawn under the loading screen skip post-processing and the UI, and their timestamps were resolved anyway; a stamp that was never written makes some drivers wait for good. Only frames that wrote every stamp are timed now, and the wait for the result polls until it is there (another thread polling the device could make a single wait miss it)
