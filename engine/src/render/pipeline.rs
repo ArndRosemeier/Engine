@@ -2093,10 +2093,10 @@ struct GroundPaint {
     far: vec4<f32>,
     // x: layer count (0: not painted).
     info: vec4<f32>,
-    inv_tile: array<vec4<f32>, 2>,
-    normal_scale: array<vec4<f32>, 2>,
+    inv_tile: array<vec4<f32>, 4>,
+    normal_scale: array<vec4<f32>, 4>,
     // Per layer: crop colour (linear) and the distance it takes over at (0: none).
-    crop: array<vec4<f32>, 8>,
+    crop: array<vec4<f32>, 16>,
 };
 @group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
@@ -2107,9 +2107,9 @@ struct GroundPaint {
 @group(2) @binding(14) var gp_map_sampler: sampler;
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
 
+// Up to 16 layers' weights, four to a vec4.
 struct GpWeights {
-    a: vec4<f32>,
-    b: vec4<f32>,
+    q: array<vec4<f32>, 4>,
 };
 
 struct GpSample {
@@ -2120,10 +2120,12 @@ struct GpSample {
 };
 
 fn gp_w(w: GpWeights, i: i32) -> f32 {
-    if i < 4 {
-        return w.a[i];
-    }
-    return w.b[i - 4];
+    return w.q[i / 4][i % 4];
+}
+
+// How many vec4s of weights the layers in use fill.
+fn gp_quads() -> i32 {
+    return (min(i32(gp.info.x), 16) + 3) / 4;
 }
 
 fn gp_tile(i: i32) -> f32 {
@@ -2146,20 +2148,21 @@ fn gp_inside(m: vec4<f32>, xz: vec2<f32>, fade: f32) -> f32 {
 
 fn gp_weights(xz: vec2<f32>) -> GpWeights {
     var o: GpWeights;
-    o.a = vec4<f32>(0.0);
-    o.b = vec4<f32>(0.0);
+    let quads = gp_quads();
     let near = gp_inside(gp.near, xz, 12.0);
     if near > 0.0 {
         let uv = ((xz - gp.near.xy) / gp.near.z + 0.5) / gp.near.w;
-        o.a = textureSampleLevel(gp_near, gp_map_sampler, uv, 0, 0.0) * near;
-        o.b = textureSampleLevel(gp_near, gp_map_sampler, uv, 1, 0.0) * near;
+        for (var q = 0; q < quads; q++) {
+            o.q[q] = textureSampleLevel(gp_near, gp_map_sampler, uv, q, 0.0) * near;
+        }
     }
     if near < 1.0 {
         let far = gp_inside(gp.far, xz, 200.0) * (1.0 - near);
         if far > 0.0 {
             let uv = ((xz - gp.far.xy) / gp.far.z + 0.5) / gp.far.w;
-            o.a += textureSampleLevel(gp_far, gp_map_sampler, uv, 0, 0.0) * far;
-            o.b += textureSampleLevel(gp_far, gp_map_sampler, uv, 1, 0.0) * far;
+            for (var q = 0; q < quads; q++) {
+                o.q[q] += textureSampleLevel(gp_far, gp_map_sampler, uv, q, 0.0) * far;
+            }
         }
     }
     return o;
@@ -2269,12 +2272,16 @@ fn gp_relief(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>) -> f32 {
 // The painted surface: the relief of every present layer picks the one on
 // top, then only the layers that show through are sampled in full.
 fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
-    let count = min(i32(gp.info.x), 8);
-    var w = array<f32, 8>(wt.a.x, wt.a.y, wt.a.z, wt.a.w, wt.b.x, wt.b.y, wt.b.z, wt.b.w);
+    let count = min(i32(gp.info.x), 16);
+    var w: array<f32, 16>;
+    for (var i = 0; i < count; i++) {
+        w[i] = gp_w(wt, i);
+    }
     let far = smoothstep(25.0, 90.0, distance(u.eye, wp));
-    var key = array<f32, 8>(-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0);
+    var key: array<f32, 16>;
     var best = 0.0;
     for (var i = 0; i < count; i++) {
+        key[i] = -1.0;
         if w[i] > 0.004 {
             key[i] = w[i] + gp_relief(i, wp.xz, dx, dy) * 0.5;
             best = max(best, key[i]);
@@ -2427,7 +2434,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
         ) - 0.5;
         let wt = gp_weights(p.xz + warp * 1.4);
-        let total = dot(wt.a, vec4<f32>(1.0)) + dot(wt.b, vec4<f32>(1.0));
+        var total = 0.0;
+        for (var q = 0; q < gp_quads(); q++) {
+            total += dot(wt.q[q], vec4<f32>(1.0));
+        }
         if total > 0.004 {
             let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
@@ -2437,7 +2447,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             // field), taking over where the grass blades end.
             let eye_d = distance(p.xz, u.eye.xz);
             var crop = vec4<f32>(0.0);
-            for (var i = 0; i < 8; i++) {
+            for (var i = 0; i < min(i32(gp.info.x), 16); i++) {
                 let c = gp.crop[i];
                 if c.w > 0.0 {
                     let w = gp_w(wt, i) * smoothstep(c.w * 0.6, c.w, eye_d);

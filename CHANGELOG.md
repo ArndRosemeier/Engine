@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.128 (2026-12-07)
+## 0.130 (2026-12-07)
 
 - Market stalls: striped cloth awnings that sag between their posts with a scalloped flap; sacks that slump, fold over at the top or lie on their side; no moss on plaster and little on wood
+
+## 0.129 (2026-12-07)
+
+- Painted streamed ground blends up to 16 texture sets instead of 8 (room for town ground: cobbles, gravel, trodden earth). A pixel only samples the sets painted there, so the cost stays where it was.
+
+## 0.128 (2026-12-07)
+
+- Lamplight bounces: lamps and fires light the walls around them and the light probes pass that on, so the far side of a pillar and the ceiling over a torch are not black; probes under a ceiling no longer show the night sky (GlobalIllumination::with_lamp_bounce, ENGINE_GI_LAMPS=0 to compare)
 
 ## 0.127 (2026-12-07)
 
@@ -481,7 +489,6 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 - The scene goes to the GPU before Engine waits for the window's next image, so the GPU starts on it while the display is still busy.
 - Foot IK no longer copies every placement of the town each frame, and turns far placements away with one box test (its ground search went from about 3 ms to 1.4 ms for nine characters in HeroWorld's town).
 - ENGINE_CPU_TRACE shows the new steps: sync.poses, shadows.select, shadows.bundles, world.record_opaque.
-
 
 ## 0.012 (2026-11-09)
 
