@@ -617,6 +617,10 @@ impl Herds {
             herd.pen.clone()
         };
         let mut beasts: Vec<Beast> = Vec::new();
+        // A herd starts together round one spot (the more it flocks, the
+        // closer), not scattered over its whole pen.
+        let centre = random_in(&inner, &mut rng);
+        let total: usize = herd.animals.iter().map(|a| a.1).sum();
         for &(kind, count) in &herd.animals {
             let ki = kind.0 as usize;
             let crowd = self.crowd(world, ki)?;
@@ -624,8 +628,16 @@ impl Herds {
             for _ in 0..count {
                 // A free spot: far from the others when it can be.
                 let mut best = (f32::MIN, Vec2::ZERO);
+                let reach = a.space_m * (total as f32).sqrt() * (2.0 - a.flocking);
                 for _ in 0..16 {
-                    let p = random_in(&inner, &mut rng);
+                    let ang = unit(&mut rng) * std::f32::consts::TAU;
+                    let d = reach * unit(&mut rng).sqrt();
+                    let near = centre + Vec2::new(ang.sin(), ang.cos()) * d;
+                    let p = if point_in(&inner, near) {
+                        near
+                    } else {
+                        random_in(&inner, &mut rng)
+                    };
                     let gap = beasts
                         .iter()
                         .map(|b| b.at.distance(p))

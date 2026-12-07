@@ -195,13 +195,25 @@ pub fn plan_livestock(plan: &TownPlan) -> Vec<HerdPlan> {
             n += r.int(1, 3) as usize;
         }
         let [gx, gz, into] = p.gate;
-        // The trough and the gate draw them (a step inside the gate).
-        let inside = [gx + into.cos() * 2.0, gz + into.sin() * 2.0];
+        // The trough and the gate draw them: they stand along the trough's
+        // far side (inside the paddock), or a step inside the gate.
+        let (ix, iz) = (into.cos(), into.sin());
+        let inside = [gx + ix * 2.0, gz + iz * 2.0];
+        let trough = (plan.fixtures.iter())
+            .filter(|x| x.kind == FixtureKind::Trough && point_in_poly(&p.poly, x.x, x.z))
+            .min_by(|a, b| {
+                let d = |x: &&super::town::Fixture| (x.x - gx).powi(2) + (x.z - gz).powi(2);
+                d(a).total_cmp(&d(b))
+            });
+        let mut draws = vec![inside];
+        if let Some(t) = trough {
+            draws.insert(0, [t.x + ix * 1.1, t.z + iz * 1.1]);
+        }
         out.push(HerdPlan {
             place: HerdPlace::Paddock(p.id),
             pen: p.poly.clone(),
             stock: split(n, mix, &mut r),
-            draws: vec![inside],
+            draws,
             seed: r.next_u32(),
         });
     }
