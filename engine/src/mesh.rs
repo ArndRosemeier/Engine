@@ -37,6 +37,12 @@ pub struct AlbedoMap {
 pub struct MapBytes(std::sync::Arc<Vec<u8>>);
 
 impl MapBytes {
+    /// True when both hold the very same bytes in memory (one is a clone of
+    /// the other and neither was written since).
+    pub fn shares_with(&self, other: &MapBytes) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// The bytes as a `Vec`, copied only if another map shares them.
     pub fn into_vec(self) -> Vec<u8> {
         std::sync::Arc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone())
@@ -1130,6 +1136,21 @@ impl Mesh {
 
     /// Attach a baked albedo. The renderer samples it with the point UVs.
     pub fn set_albedo_rgba(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> EngineResult<()> {
+        self.set_albedo_map(AlbedoMap {
+            width,
+            height,
+            rgba: rgba.into(),
+        })
+    }
+
+    /// [`Self::set_albedo_rgba`] from a map, sharing its bytes: one texture
+    /// on many meshes costs its memory once.
+    pub fn set_albedo_map(&mut self, map: AlbedoMap) -> EngineResult<()> {
+        let AlbedoMap {
+            width,
+            height,
+            rgba,
+        } = map;
         if width == 0 || height == 0 {
             return Err(EngineError::InvalidMesh(
                 "albedo size must be non-zero".into(),
@@ -1148,7 +1169,7 @@ impl Mesh {
         self.albedo = Some(AlbedoMap {
             width,
             height,
-            rgba: rgba.into(),
+            rgba,
         });
         Ok(())
     }

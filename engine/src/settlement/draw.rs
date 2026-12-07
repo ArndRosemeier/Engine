@@ -622,45 +622,23 @@ pub fn spawn_town_with(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
-    let ivy = if look.dress {
-        spawn_town_ivy(world, plan, look.age)?
-    } else {
-        Vec::new()
-    };
-    let meshes = town_meshes(plan, height, look)?;
-    let mut ids = ivy;
-    for (near, far, o) in meshes {
-        if far.is_none() && near.surface_material().glow_channel == DAYLIGHT_GLOW_CHANNEL {
-            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
-            let e = world.spawn(near);
-            world.set_place(e, Place::new(o[0] as f32, o[1] as f32, o[2] as f32))?;
-            world.set_casts_shadow(e, false)?;
-            continue;
-        }
-        let id = match far {
-            Some(far) => world.spawn_lod(vec![
-                LodLevel::new(near, TOWN_NEAR),
-                LodLevel::new(far, TOWN_FAR),
-            ])?,
-            // Insides: only near (seen through the door and the windows).
-            None => world.spawn_lod(vec![LodLevel::new(near, INSIDE_NEAR)])?,
-        };
-        world.set_lod_places(id, &[Place::new(o[0] as f32, o[1] as f32, o[2] as f32)])?;
-        ids.push(id);
+    let mut spawned = SpawnedTown::default();
+    for set in prepared_sets(plan, height, look)? {
+        set.spawn(world, &mut spawned)?;
     }
-    Ok(ids)
+    Ok(spawned.sets)
 }
 
-/// A town piece as Engine meshes: near, far (none for insides) and where
-/// the piece is placed.
-type PieceMeshes = (Mesh, Option<Mesh>, [f64; 3]);
-
-/// A town's pieces as Engine meshes.
-fn town_meshes(
+/// A town's pieces, insides and ivy, each made ready to spawn. A piece is
+/// turned into its meshes and dropped one at a time per worker: a town is
+/// some nine million vertices, and holding every stage of all of it at
+/// once took gigabytes.
+fn prepared_sets(
     plan: &TownPlan,
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
-) -> EngineResult<Vec<PieceMeshes>> {
+) -> EngineResult<Vec<PreparedSet>> {
+    let place = |o: [f64; 3]| Place::new(o[0] as f32, o[1] as f32, o[2] as f32);
     let pieces = town_pieces_with(
         plan,
         height,
@@ -669,22 +647,18 @@ fn town_meshes(
         look.dress && look.hens,
         look.interiors,
     );
-    pieces
-        .par_iter()
+    let mut sets: Vec<PreparedSet> = pieces
+        .into_par_iter()
         .map(|p| {
             let g = if p.inside {
                 Growth::default()
             } else {
                 wall_growth(p.mat, look.age, p.weather)
             };
-            let far = if p.inside {
-                None
-            } else {
-                Some(engine_mesh_grown(&p.far, p.mat, g)?)
-            };
             let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
-            if p.inside && p.mat == BuildingMat::Glass {
-                // Panes seen from inside glow with the day outside.
+            // Panes seen from inside glow with the day outside.
+            let pane = p.inside && p.mat == BuildingMat::Glass;
+            if pane {
                 near.set_surface_material(
                     SurfaceMaterial {
                         emission: INSIDE_PANE_GLOW,
@@ -693,9 +667,29 @@ fn town_meshes(
                     .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
                 );
             }
-            Ok((near, far, p.origin))
+            let levels = if p.inside {
+                // Insides: only near (seen through the door and the windows).
+                vec![(near.prepare(), INSIDE_NEAR)]
+            } else {
+                let near = near.prepare();
+                let far = engine_mesh_grown(&p.far, p.mat, g)?.prepare();
+                vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
+            };
+            Ok(PreparedSet::new(levels, place(p.origin), pane))
         })
-        .collect()
+        .collect::<EngineResult<_>>()?;
+    if look.dress {
+        let ivy = town_ivy(plan, look.age)?;
+        sets.par_extend(ivy.into_par_iter().map(|(ivy, at)| {
+            let levels = ivy
+                .lod_levels()
+                .into_iter()
+                .map(|l| (l.mesh.prepare(), l.max_distance))
+                .collect();
+            PreparedSet::new(levels, at, false)
+        }));
+    }
+    Ok(sets)
 }
 
 /// One hand-over of a [`PreparedTown`]: a LOD set, or a pane seen from inside.
@@ -795,32 +789,8 @@ pub fn prepare_town(
     look: TownLook,
     solids: bool,
 ) -> EngineResult<PreparedTown> {
-    crate::parallel::background_pool().install(|| {
-        let place = |o: [f64; 3]| Place::new(o[0] as f32, o[1] as f32, o[2] as f32);
-        let meshes = town_meshes(plan, height, look)?;
-        let mut sets: Vec<PreparedSet> = meshes
-            .into_par_iter()
-            .map(|(near, far, o)| {
-                let pane =
-                    far.is_none() && near.surface_material().glow_channel == DAYLIGHT_GLOW_CHANNEL;
-                let levels = match far {
-                    Some(far) => vec![(near.prepare(), TOWN_NEAR), (far.prepare(), TOWN_FAR)],
-                    None => vec![(near.prepare(), INSIDE_NEAR)],
-                };
-                PreparedSet::new(levels, place(o), pane)
-            })
-            .collect();
-        if look.dress {
-            let ivy = town_ivy(plan, look.age)?;
-            sets.par_extend(ivy.into_par_iter().map(|(ivy, at)| {
-                let levels = ivy
-                    .lod_levels()
-                    .into_iter()
-                    .map(|l| (l.mesh.prepare(), l.max_distance))
-                    .collect();
-                PreparedSet::new(levels, at, false)
-            }));
-        }
+    let town = crate::parallel::background_pool().install(|| {
+        let sets = prepared_sets(plan, height, look)?;
         let solids = if solids {
             super::solids::town_solids(plan, look.interiors)
         } else {
@@ -830,7 +800,15 @@ pub fn prepare_town(
             sets: sets.into(),
             solids: solids.into(),
         })
-    })
+    });
+    // What the build used and freed goes back to the system now (glibc
+    // would keep the gigabytes for later).
+    #[cfg(target_os = "linux")]
+    // SAFETY: malloc_trim only releases free heap pages; no pointers change.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    town
 }
 
 impl PreparedSet {
@@ -842,6 +820,23 @@ impl PreparedSet {
             pane,
             vertices,
         }
+    }
+
+    /// Into the world; what it made is added to `into`.
+    fn spawn(self, world: &mut World, into: &mut SpawnedTown) -> EngineResult<()> {
+        if self.pane {
+            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
+            for (mesh, _) in self.levels {
+                let e = world.place_prepared(mesh, self.place)?;
+                world.set_casts_shadow(e, false)?;
+                into.panes.push(e);
+            }
+        } else {
+            let id = world.spawn_lod_prepared(self.levels)?;
+            into.sets.push(id);
+            world.set_lod_places(id, &[self.place])?;
+        }
+        Ok(())
     }
 }
 
@@ -895,17 +890,7 @@ impl PreparedTown {
         let mut vertices = 0;
         while let Some(set) = self.sets.pop_front() {
             vertices += set.vertices;
-            if set.pane {
-                for (mesh, _) in set.levels {
-                    let e = world.place_prepared(mesh, set.place)?;
-                    world.set_casts_shadow(e, false)?;
-                    into.panes.push(e);
-                }
-            } else {
-                let id = world.spawn_lod_prepared(set.levels)?;
-                into.sets.push(id);
-                world.set_lod_places(id, &[set.place])?;
-            }
+            set.spawn(world, into)?;
             if vertices >= budget.vertices || spent(start) {
                 break;
             }
@@ -1037,17 +1022,9 @@ mod tests {
             assert!(calls < 100_000, "the hand-over never ends");
         }
         assert!(calls > 20, "handed over in {calls} calls: no slices");
-        assert_eq!(spawned.sets.len() + spawned.panes.len(), {
-            // (spawn_town_with does not return its panes.)
-            let panes = town_meshes(&plan, &flat, look)
-                .unwrap()
-                .iter()
-                .filter(|m| {
-                    m.1.is_none() && m.0.surface_material().glow_channel == DAYLIGHT_GLOW_CHANNEL
-                })
-                .count();
-            sets.len() + panes
-        });
+        // (spawn_town_with does not return its panes: the entity count covers them.)
+        assert_eq!(spawned.sets.len(), sets.len());
+        assert!(!spawned.panes.is_empty(), "no panes seen from inside");
         assert_eq!(spawned.solids.len(), boxes.len());
         assert_eq!(world.entity_count() - start, entities);
         spawned.despawn(&mut world);

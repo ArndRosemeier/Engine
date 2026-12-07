@@ -861,9 +861,13 @@ pub(crate) fn layer_arrays(
                 ..Default::default()
             })
         };
-    let albedo = make(MapKind::Color, &|t| t.albedo.clone(), [255, 255, 255, 255]);
-    let normal = make(MapKind::Normal, &|t| t.normal.clone(), [128, 128, 255, 255]);
-    let orm = make(MapKind::Data, &|t| t.orm.clone(), [255, 235, 0, 255]);
+    let albedo = make(MapKind::Color, &|t| t.albedo.to_vec(), [255, 255, 255, 255]);
+    let normal = make(
+        MapKind::Normal,
+        &|t| t.normal.to_vec(),
+        [128, 128, 255, 255],
+    );
+    let orm = make(MapKind::Data, &|t| t.orm.to_vec(), [255, 235, 0, 255]);
     [albedo, normal, orm]
 }
 
