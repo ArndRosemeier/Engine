@@ -13,6 +13,8 @@
 //! `voxel` is voxel-terrain meshing, `gi` the voxel rebuild and probe update, `ao` the depth prepass plus
 //! the SSAO passes.
 
+use std::sync::atomic::Ordering::Relaxed;
+
 /// Timestamp slots, written in this order during a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -71,6 +73,8 @@ struct SceneQueries {
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
     sums_ms: [f64; 10],
+    /// Bit per [`SceneMark`] stamped this frame.
+    written: std::sync::atomic::AtomicU32,
 }
 
 pub struct GpuProfiler {
@@ -82,6 +86,10 @@ pub struct GpuProfiler {
     sums_ms: [f64; 9],
     frames: u32,
     scene: Option<SceneQueries>,
+    /// Bit per [`Mark`] stamped this frame.
+    written: std::sync::atomic::AtomicU32,
+    /// This frame's stamps were all written and resolved: they can be read.
+    resolved: std::sync::atomic::AtomicBool,
 }
 
 impl GpuProfiler {
@@ -127,6 +135,7 @@ impl GpuProfiler {
                 mapped_at_creation: false,
             }),
             sums_ms: [0.0; 10],
+            written: std::sync::atomic::AtomicU32::new(0),
         });
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("frame-gpu-profile"),
@@ -154,21 +163,39 @@ impl GpuProfiler {
             sums_ms: [0.0; 9],
             frames: 0,
             scene,
+            written: std::sync::atomic::AtomicU32::new(0),
+            resolved: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     pub fn timestamp(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
         encoder.write_timestamp(&self.query_set, mark as u32);
+        self.written.fetch_or(1 << mark as u32, Relaxed);
     }
 
     /// Stamp inside the main scene pass (no-op without in-pass support).
     pub fn scene_mark(&self, pass: &mut wgpu::RenderPass<'_>, mark: SceneMark) {
         if let Some(scene) = &self.scene {
             pass.write_timestamp(&scene.set, mark as u32);
+            scene.written.fetch_or(1 << mark as u32, Relaxed);
         }
     }
 
+    /// Resolve this frame's stamps for reading, if the frame wrote them
+    /// all. A frame that skipped a part (under a loading screen nothing is
+    /// post-processed or shown) is not timed: resolving a stamp that was
+    /// never written makes some drivers wait for it for good (the game
+    /// hung at start on Windows, and the device was lost).
     pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
+        let all = self.written.swap(0, Relaxed) == (1 << QUERY_COUNT) - 1;
+        let scene_all = self
+            .scene
+            .as_ref()
+            .is_none_or(|s| s.written.swap(0, Relaxed) == (1 << SCENE_COUNT) - 1);
+        self.resolved.store(all && scene_all, Relaxed);
+        if !(all && scene_all) {
+            return;
+        }
         encoder.resolve_query_set(&self.query_set, 0..QUERY_COUNT, &self.resolve_buffer, 0);
         encoder.copy_buffer_to_buffer(&self.resolve_buffer, 0, &self.read_buffer, 0, QUERY_BYTES);
         if let Some(scene) = &self.scene {
@@ -180,18 +207,15 @@ impl GpuProfiler {
     /// Read this frame's timestamps and print the running average every
     /// `every_frames` frames. Waits for the GPU.
     pub fn read_and_report(&mut self, device: &wgpu::Device) {
+        if !self.resolved.swap(false, Relaxed) {
+            return;
+        }
         let slice = self.read_buffer.slice(..);
         let (send, receive) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
             send.send(result).expect("GPU profile map receiver exists");
         });
-        device
-            .poll(wgpu::PollType::Wait)
-            .expect("GPU profile device poll failed");
-        receive
-            .recv()
-            .expect("GPU profile map callback disappeared")
-            .expect("GPU profile buffer map failed");
+        wait_mapped(device, &receive);
 
         let mapped = slice.get_mapped_range();
         let timestamps: &[u64] = bytemuck::cast_slice(&mapped);
@@ -242,19 +266,42 @@ impl GpuProfiler {
     }
 }
 
+/// Wait until the map asked for just now is done. One wait is not always
+/// enough: another thread that polls the device (a loading screen drawing
+/// the window) can be in the middle of its poll when the map is asked for,
+/// and then this thread's wait returns before the map's callback has run.
+/// Waiting on the channel alone after that hung a game at start, for good,
+/// since nothing polled again. So: poll until the callback has run.
+fn wait_mapped(
+    device: &wgpu::Device,
+    receive: &std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+) {
+    let since = std::time::Instant::now();
+    loop {
+        device
+            .poll(wgpu::PollType::Wait)
+            .expect("GPU profile device poll failed");
+        match receive.try_recv() {
+            Ok(mapped) => return mapped.expect("GPU profile buffer map failed"),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                panic!("GPU profile map callback disappeared")
+            }
+        }
+        if since.elapsed().as_secs() >= 20 {
+            panic!("GPU profile: the timestamps were not readable after 20 s");
+        }
+        std::thread::sleep(std::time::Duration::from_micros(200));
+    }
+}
+
 fn read_stamps(device: &wgpu::Device, buffer: &wgpu::Buffer, count: u32) -> Vec<u64> {
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |result| {
         send.send(result).expect("GPU profile map receiver exists");
     });
-    device
-        .poll(wgpu::PollType::Wait)
-        .expect("GPU profile device poll failed");
-    receive
-        .recv()
-        .expect("GPU profile map callback disappeared")
-        .expect("GPU profile buffer map failed");
+    wait_mapped(device, &receive);
     let stamps: Vec<u64> = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
     buffer.unmap();
     assert_eq!(stamps.len(), count as usize, "GPU profile stamp count");
