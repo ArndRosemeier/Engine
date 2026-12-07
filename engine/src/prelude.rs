@@ -12,6 +12,10 @@ pub use crate::audio::{
 };
 pub use crate::body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook};
 pub use crate::camera::Camera;
+pub use crate::cats::{
+    Cat, CatActivity, CatClips, CatHome, CatKind, CatPerson, CatScene, CatSpot, CatTownId, CatView,
+    Cats,
+};
 pub use crate::chunk_stream::{ChunkBuilder, ChunkPayload, ChunkStream};
 pub use crate::clouds::VolumetricClouds;
 pub use crate::collision::{

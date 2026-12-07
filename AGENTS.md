@@ -439,6 +439,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
 | Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
+| House cats in a town that sit, groom, nap, hunt, climb barrels and fences, visit a still player and dart off when rushed (`Cats`, `settlement::perches`) | README "Cats", `examples/village` (`VILLAGE_CATS=<glb>`, `VILLAGE_VIEW=cats`) |
 | Townsfolk going about their day: homes, trades, work at forges, stalls and wells, the inn of an evening, guards on watch (`TownLife`, `Townsfolk`) | README "Townsfolk", `examples/village` (`VILLAGE_PEOPLE=1`) |
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |

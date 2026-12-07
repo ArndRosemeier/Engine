@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.173 (2026-12-07)
+
+- House cats in towns: they wander, sit and groom, loaf, nap, stalk and pounce, jump onto barrels, wells, benches and fence posts, visit a player who stands still and dart off when rushed (engine::cats, settlement::perches)
+
 ## 0.172 (2026-12-07)
 
 - Caves carved into generated ground (a dungeon under a hill) show bare rock and earth: no grass or painted ground from the surface above, and no red-crag beds.

@@ -728,6 +728,35 @@ cattle or a flock of sheep on the outfield pastures): `settlement::livestock::pl
 ones walk. See `examples/village` (`VILLAGE_VIEW=paddock|poultry|herd`,
 `VILLAGE_ANIMALS=<folder>`; without it, deer stand in for the stock).
 
+**Cats (house cats round a town):** cats that behave like cats, drawn as
+crowds. Give a kind its model (clip names default to AssetGenerator's
+`creature_house_cat`), let a town's cats loose round its centre with the
+raised spots they like, tick them with the people they watch:
+```rust,ignore
+let mut cats = Cats::new();
+let tabby = cats.add_kind(Cat::new("tabby", model).speeds(0.354, 0.68, 2.0))?;
+let home = CatHome::new(centre, radius).spots(cat_spots(&plan, &height));
+cats.add_town(world, tabby, home, 4, seed, &ground, &free)?;
+let me = CatPerson { at: feet, velocity, still_s };     // the player
+cats.tick(world, frame.dt, &CatScene { ground: &ground, free: &free, people: &[me], daylight })?;
+for c in cats.cats() { /* c.at, c.activity, c.perched */ }
+```
+Each cat plans a few clips at a time, each with a way to move: it wanders
+(a walk, now and then a trot), sits with its tail round its paws and
+grooms, loafs, curls up for a nap (more by day; then wakes and stretches),
+stalks, wiggles and pounces (more by day), and walks to a raised spot,
+jumps up (Jump, then Air while it is carried along an arc, then Land), sits,
+loafs or sleeps up there and hops down again. A person standing still near
+a friendly cat (`Cat::friendly` share) gets a visit: it gets up, walks over
+tail high, rubs round their legs and sits beside them, and gives up when
+they walk off. A rush makes it start and dart off at a run, up onto a spot
+away from them when one is near, and watch; up on a spot it feels safe.
+`free(x, z)` says where a cat may walk (it never walks into a house).
+`settlement::perches::cat_spots(&plan, &height)` gives a planned town's
+barrel lids, well rims, bench ends and fence posts, and `cat_ground(&plan,
+x, z)` its open ground. See `examples/village` (`VILLAGE_CATS=<glb>`,
+`VILLAGE_VIEW=cats`, `VILLAGE_CAT=<n>` follows the n-th cat).
+
 **Townsfolk (people going about their day):** a planned town's people
 live in its houses and work its trades: `settlement::life::TownLife::new(&plan,
 seed, share)` takes `share` of each household (every workplace keeps its

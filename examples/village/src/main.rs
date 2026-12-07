@@ -34,7 +34,10 @@
 //! `VILLAGE_INTERIORS=1` draws the inns, shops, temples and halls open and
 //! furnished (`settlement::interior`); views `inn`, `shop` and `temple`
 //! stand inside the first of each, by the door, looking in, the hearth lit.
+//! `VILLAGE_CATS=<creature_house_cat.glb>` lets the town's cats loose (view
+//! `cats`: beside the spot nearest the market).
 
+mod cats;
 mod herds;
 mod people;
 
@@ -354,6 +357,10 @@ struct Scene {
     /// The farm animals (farm views, `VILLAGE_ANIMALS`) and the ground they walk on.
     herds: Option<Herds>,
     ground: Option<Arc<dyn Fn(f32, f32) -> f32>>,
+    /// The town's cats (`VILLAGE_CATS=<glb>`).
+    cats: Option<cats::TownCats>,
+    /// The hour of day (for the cats' naps).
+    hour: f32,
     /// The townsfolk (`VILLAGE_PEOPLE=1`), their town, and the hour they started at.
     people: Option<(Townsfolk, LifeTownId, f64)>,
 }
@@ -741,6 +748,12 @@ fn main() -> EngineResult<()> {
                     scene.people = Some((folk, town, hour as f64 + 24.0));
                     scene.ground = Some(walk_on.clone());
                 }
+                if let Ok(file) = std::env::var("VILLAGE_CATS") {
+                    let c = cats::plant(world, &plan, &file, &*walk_on, &height, view == "cats")?;
+                    scene.cats = Some(c);
+                    scene.hour = hour;
+                    scene.ground = Some(walk_on.clone());
+                }
                 if site.farmland {
                     if let Some((h, placed)) = herds::plant(world, &plan, &*walk_on)? {
                         // Views `herd` (the biggest herd out in the fields) and
@@ -1120,6 +1133,11 @@ fn main() -> EngineResult<()> {
             world.report("animals grazing", grazing);
             world.report("animals walking", walking);
             world.report("animals standing", standing);
+        }
+        if let (Some(c), Some(g)) = (scene.cats.as_mut(), scene.ground.as_ref()) {
+            if let Some((e, a)) = cats::tick(world, c, frame.dt, &**g, scene.hour)? {
+                (scene.eye, scene.at) = (e, a);
+            }
         }
         if let (Some((folk, town, start)), Some(g)) = (scene.people.as_mut(), scene.ground.as_ref())
         {
