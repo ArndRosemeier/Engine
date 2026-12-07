@@ -222,6 +222,7 @@ impl Renderer {
         let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
         const CASCADES: usize = shadow::CASCADE_COUNT;
         let focus = world.camera().target();
+        let view_focus = self.shadow.view_cascade_focus();
         let submit = world.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.
         let mut frustums: Vec<Frustum> = Vec::new();
@@ -387,7 +388,9 @@ impl Renderer {
                     // A caster outside a cascade's box cannot shade
                     // anything inside it: the box runs along the light.
                     slot >= CASCADES
-                        || (slot != shadow::FAR_CASCADE && t.distance(focus) <= far + 16.0)
+                        || (slot == shadow::VIEW_CASCADE
+                            && view_focus.is_some_and(|v| t.distance(v) <= far + 16.0))
+                        || (slot < shadow::FAR_CASCADE && t.distance(focus) <= far + 16.0)
                 })
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>();

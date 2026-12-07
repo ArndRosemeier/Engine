@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.167 (2026-12-07)
+## 0.169 (2026-12-07)
 
 - Verify runs count only the frames after a loading screen is gone: on a fast GPU a run no longer ends inside the loading screen and passes on an empty world. Loading frames take their fixed step in real time, and a run whose loading screen stays up past ENGINE_VERIFY_LOADING_S (600 s) fails. The loading screen sets its skin's fonts before its first frame. verify.py: --width/--height beat ENGINE_WIDTH/ENGINE_HEIGHT and the size used is printed.
+
+## 0.168 (2026-12-07)
+
+- Sun shadows on the land seen through a portal: a shadow cascade round the first far view
+
+## 0.167 (2026-12-07)
+
+- Ink text with clickable keywords: SkinUi::ink_words writes a person's words in a book with [keywords] in a palette colour that underline on hover and report a click (InkWords), for dialogues where asking about a keyword moves the talk on. The ui_skin example's journal shows it
 
 ## 0.166 (2026-12-07)
 

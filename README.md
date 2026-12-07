@@ -279,7 +279,9 @@ the far end for comparison). Painted ground (`with_ground_layers`) has a third
 paint map, 1 m fine over 160 m round the first far view, so roads and fields
 show through a doorway to land past the far map, and grass grows there too
 (a second ground map round the first far view; the first view through a
-portal each frame has grass). Not yet on the far side: sun shadows and GI.
+portal each frame has grass). Sun shadows fall there too: a fifth
+cascade, 120 m round the first far view, drawn every other frame while there
+is one. Not yet on the far side: GI.
 
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
@@ -1102,7 +1104,9 @@ returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.hex_slot` and `ui.item_cell` (drag and drop: `dropped_from` names the
 slot an item came from), `ui.book` with `ui.ink_text`, `ink_label`,
 `ink_image`, `ink_stroke` and `ink_rule`, which write themselves in when the
-book opens. The skin file is JSON merged onto the built-in moon-glass skin
+book opens; `ui.ink_words` writes text whose `[keywords]` stand out in a
+palette colour and can be clicked (`InkWords::clicked`), for a person's words
+in a dialogue. The skin file is JSON merged onto the built-in moon-glass skin
 (`engine/src/ui_skin/moon_glass.json` lists every key): a `palette` of named
 colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
 `radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
@@ -1289,6 +1293,9 @@ bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
 `Quality::High` and up, 600 m at Medium, off at Low. The far cascade is drawn
 every fourth frame and its still casters come from the cache below; voxel
 ground and characters stay out of it (land far off is height-marched).
+While there is a far view (an open portal near the camera, or
+`set_far_views`), a fifth cascade of 120 m is drawn round the first one,
+every other frame, so the land seen through a doorway is shadowed too.
 **Contact shadows** come with ambient occlusion: from every pixel a short
 march toward the sun through the depth buffer finds what the maps are too
 coarse for (a stone on the ground, a foot, a fold of cloth, the gap under a
