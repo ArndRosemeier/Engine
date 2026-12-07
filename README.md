@@ -1080,6 +1080,20 @@ window by default; a game with its own pause menu calls
 `world.set_escape_quits(false)` and reads Escape itself (it still closes
 modals and releases a locked pointer first).
 
+**A loading screen that never stutters:** `world.show_loading(LoadingScreen::new(paint).skin(&skin))`
+hands the window to a thread of its own, which paints `paint(&UiFrame, &LoadingFrame)`
+(egui, `ui.skin(f.skin, f.time)` included) and presents it at the display's
+rate, however long the game's closure takes: load in big steps, or block.
+`world.set_loading_progress(0.4)` feeds `f.progress`. Meanwhile the world is
+still drawn, unseen, a few times a second, so its pipelines are built and its
+data is on the GPU when it shows. `world.hide_loading(0.8)` gives the window
+back and fades the screen out over the world (`f.alpha`, painted on the main
+thread for those frames). `paint` runs on two threads, so it captures only
+copies; the skin gets its own memory there (`UiSkin::detached`).
+`world.loading_stats()` says how many frames the screen showed and its longest
+wait. A screenshot (a verify shot) taken while it is up shows the screen: the
+main thread presents that one frame itself. `examples/loading_screen` blocks for 0.4 s per step under one.
+
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and
@@ -1423,6 +1437,7 @@ cargo run --release -p <name>
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `portal_world` | A portal in a streamed world: look through to land kilometres away, walk through onto it |
+| `loading_screen` | A loading screen that keeps moving on its own thread while the game loads in big blocking steps |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

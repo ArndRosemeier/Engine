@@ -5159,3 +5159,32 @@ fn an_open_portal_near_the_camera_lends_its_far_side_as_a_far_view() {
     assert_eq!(world.far_views().len(), 2);
     assert!(world.set_far_views(&[Vec3::NAN]).is_err());
 }
+
+#[test]
+fn a_loading_screen_is_up_from_show_until_hide() {
+    // A game that never sees its world because the screen stayed up (or a
+    // hide that the engine never hears of) is stuck behind it.
+    let mut world = crate::world::World::new();
+    assert!(!world.loading_shown());
+    world.hide_loading(0.5);
+    assert!(
+        world.take_loading_request().is_none(),
+        "hiding nothing asks for nothing"
+    );
+    world.show_loading(crate::loading_screen::LoadingScreen::new(|_, _| {}));
+    assert!(world.loading_shown());
+    assert!(matches!(
+        world.take_loading_request(),
+        Some(crate::loading_screen::LoadingRequest::Show(_))
+    ));
+    world.set_loading_progress(f32::NAN);
+    assert_eq!(world.loading.progress, 0.0);
+    world.set_loading_progress(2.0);
+    assert_eq!(world.loading.progress, 1.0);
+    world.hide_loading(f32::INFINITY);
+    assert!(!world.loading_shown());
+    assert!(matches!(
+        world.take_loading_request(),
+        Some(crate::loading_screen::LoadingRequest::Hide { fade_s }) if fade_s == 0.0
+    ));
+}

@@ -12,7 +12,6 @@ use egui::{
     pos2, vec2, Align2, Color32, Context, FontFamily, FontId, Id, LayerId, Order, Painter, Pos2,
     Rect, Sense, Shape, TextureOptions, Vec2,
 };
-use std::cell::RefMut;
 use std::f32::consts::TAU;
 use std::hash::Hash;
 
@@ -50,7 +49,7 @@ impl crate::ui::UiFrame {
     pub fn skin<'a>(&self, skin: &'a UiSkin, time: f32) -> SkinUi<'a> {
         let ctx = self.ctx().clone();
         {
-            let mut st = skin.cache.borrow_mut();
+            let mut st = skin.state();
             if time != st.now {
                 st.prev = st.now;
                 st.now = time;
@@ -224,8 +223,8 @@ impl<'a> SkinUi<'a> {
         }
     }
 
-    pub(crate) fn state(&self) -> RefMut<'_, SkinState> {
-        self.skin.cache.borrow_mut()
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, SkinState> {
+        self.skin.state()
     }
 
     pub(crate) fn anim(&self, id: Id) -> Anim {
