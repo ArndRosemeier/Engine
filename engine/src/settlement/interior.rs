@@ -1086,7 +1086,9 @@ fn tavern_tables(p: &mut Planner) {
 fn tavern_stores(p: &mut Planner) {
     use InteriorFixtureKind as K;
     let (ha, hb) = (p.ha, p.hb);
-    let rows: [(f64, &[(K, f64, f64, f64)]); 2] = [
+    // (What it is, across, deep, high.)
+    type Thing = (InteriorFixtureKind, f64, f64, f64);
+    let rows: [(f64, &[Thing]); 2] = [
         (
             -1.0,
             &[

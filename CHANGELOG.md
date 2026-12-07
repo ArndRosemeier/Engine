@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.178 (2026-12-07)
+
+- Rays and sphere sweeps hit collider boxes (World::add_collider_box: a camera stops at a town's house walls, a ray up finds the roof). Inn second pass: a fieldstone chimney to the ceiling, a pelt rug and fur throws with ragged edges, armchairs with turned legs and arm rails, barrels, sacks and a chest along the taproom's free walls
+
 ## 0.177 (2026-12-07)
 
 - Cats keep to the houses: some start the day up on a barrel, bench or post, the others close by, and wanderers turn back. A town can keep cats of several kinds (coats) by share: Cats::add_town_of

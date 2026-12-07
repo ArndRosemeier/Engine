@@ -167,7 +167,7 @@ The everyday calls, so you don't have to search the source. All are in
   pitch)`.
 - **Rays**: `cast_ray(origin, dir, max)` and `cast_sphere(origin, dir,
   radius, max)` return `Option<RayHit>` with `entity: Option<EntityId>`
-  (None for ground), `point`, `normal` and `distance`. A ray that starts
+  (None for ground and for `add_collider_box` boxes), `point`, `normal` and `distance`. A ray that starts
   inside the player hits the player: use `cast_ray_ignoring(.., player)` /
   `cast_sphere_ignoring(.., player)`.
 - **Bodies**: `Body::fixed()` (walls, floors), `Body::dynamic()` (physics
