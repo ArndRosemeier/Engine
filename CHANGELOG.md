@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.145 (2026-12-07)
+
+- Growth on ledges (LedgeGrowth): moss cushions that creep over the lip of a ledge, parapet or ruined deck and hang down its face, and grass tufts along its top that make a ragged fringe against the sky; rooted on the piece's own stone, so nothing stands over a missing block
+
 ## 0.144 (2026-12-07)
 
 - Quarters of other peoples: a town site takes districts (District: a people's Culture in a wedge round the market), and the buildings there build that people's way. New cultures: Culture::dwarf (low houses of dark basalt, a new BuildingMat::Basalt that takes little lichen, low slate roofs, iron grilles, heavy lintels and door frames, massive chimneys, no flower boxes) and Culture::elf (pale cut limestone, steep green copper roofs with standing seams, RoofCover::Copper, spire finials, pointed hood mouldings over doors and windows, balconies). Village example: VILLAGE_CULTURE=valenport (the coastal town with dwarf, elf and halfling quarters), views dwarf and elf
