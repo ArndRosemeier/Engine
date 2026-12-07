@@ -295,9 +295,9 @@ const STONE: Rgb = [178, 170, 156];
 /// Fieldstone under a palisade.
 const FIELD: Rgb = [150, 142, 128];
 /// Pine logs, stained dark with resin (on the oak layer, which the draw lifts).
-const PINE: Rgb = [62, 60, 58];
+const PINE: Rgb = [52, 60, 72];
 /// Sawn planks of the walk and the towers, a little lighter.
-const PLANKS: Rgb = [84, 80, 76];
+const PLANKS: Rgb = [72, 78, 88];
 /// Cedar shingles on the towers' roofs.
 const SHINGLES: Rgb = [150, 132, 116];
 /// Iron bands and baskets.
