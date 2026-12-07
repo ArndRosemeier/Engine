@@ -798,6 +798,20 @@ fn plane_uv(q: V3, n: V3) -> V2 {
 pub(crate) struct Out {
     pub(crate) t: Frame,
     pub(crate) m: BuildingMesh,
+    /// Draw the dressing as well: thatch rolls, ridge tiles, wares (see
+    /// [`building_mesh_with`]).
+    pub(crate) dress: bool,
+}
+
+/// A repeatable number in -1..1 from two integers (lumps on thatch rolls, heaps of wares).
+pub(crate) fn wobble(i: u32, seed: u32) -> f64 {
+    let mut h = i.wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^= h >> 15;
+    (h as f64 / u32::MAX as f64) * 2.0 - 1.0
 }
 
 impl Out {
@@ -826,6 +840,164 @@ impl Out {
             self.m
                 .index
                 .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    }
+
+    /// A smooth-shaded quad: four local corners, each with its own local normal.
+    fn quad_smooth(&mut self, p: [V3; 4], n: [V3; 4], uv: [V2; 4], m: BuildingMat, c: Rgb) {
+        let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
+        let wn = n.map(|q| self.t.dir(q[0], q[1], q[2]));
+        let base = self.m.position.len() as u32;
+        for i in 0..4 {
+            self.vertex(w[i], f32s(wn[i]), uv[i], m, c);
+        }
+        let avg = [
+            wn[0][0] + wn[1][0] + wn[2][0] + wn[3][0],
+            wn[0][1] + wn[1][1] + wn[2][1] + wn[3][1],
+            wn[0][2] + wn[1][2] + wn[2][2] + wn[3][2],
+        ];
+        let cr = cross(sub(w[2], w[0]), sub(w[3], w[1]));
+        if dot(cr, avg) >= 0.0 {
+            self.m
+                .index
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        } else {
+            self.m
+                .index
+                .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    }
+
+    /// A round tube from `a` to `b` (local), `sides` facets round, smooth
+    /// shaded, with flat ends. `lumps` (0..0.3) lets its radius wander along
+    /// it, as a hand-laid roll of thatch does.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tube(
+        &mut self,
+        a: V3,
+        b: V3,
+        r: f64,
+        sides: usize,
+        lumps: f64,
+        seed: u32,
+        m: BuildingMat,
+        c: Rgb,
+    ) {
+        let d = sub(b, a);
+        let len = dot(d, d).sqrt();
+        if len < 1e-6 || r <= 0.0 {
+            return;
+        }
+        let d = [d[0] / len, d[1] / len, d[2] / len];
+        let up = if d[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let e1 = normalise(cross(d, up));
+        let e2 = cross(e1, d);
+        let steps = ((len / 0.45).ceil() as usize).max(1);
+        let sides = sides.max(3);
+        let ring = |j: usize| -> (V3, f64) {
+            let t = j as f64 / steps as f64;
+            let w = if j == 0 || j == steps {
+                0.0
+            } else {
+                lumps * wobble(j as u32, seed)
+            };
+            (
+                [
+                    a[0] + d[0] * len * t,
+                    a[1] + d[1] * len * t,
+                    a[2] + d[2] * len * t,
+                ],
+                r * (1.0 + w),
+            )
+        };
+        let off = |k: usize| -> V3 {
+            let th = k as f64 / sides as f64 * std::f64::consts::TAU;
+            let (cs, sn) = (th.cos(), th.sin());
+            [
+                e1[0] * cs + e2[0] * sn,
+                e1[1] * cs + e2[1] * sn,
+                e1[2] * cs + e2[2] * sn,
+            ]
+        };
+        let at = |c: V3, rr: f64, o: V3| [c[0] + o[0] * rr, c[1] + o[1] * rr, c[2] + o[2] * rr];
+        let round = r * std::f64::consts::TAU;
+        for j in 0..steps {
+            let ((c0, r0), (c1, r1)) = (ring(j), ring(j + 1));
+            let (v0, v1) = (
+                len * j as f64 / steps as f64,
+                len * (j + 1) as f64 / steps as f64,
+            );
+            for k in 0..sides {
+                let (o0, o1) = (off(k), off(k + 1));
+                let (u0, u1) = (
+                    round * k as f64 / sides as f64,
+                    round * (k + 1) as f64 / sides as f64,
+                );
+                self.quad_smooth(
+                    [
+                        at(c0, r0, o0),
+                        at(c1, r1, o0),
+                        at(c1, r1, o1),
+                        at(c0, r0, o1),
+                    ],
+                    [o0, o0, o1, o1],
+                    [[v0, u0], [v1, u0], [v1, u1], [v0, u1]],
+                    m,
+                    c,
+                );
+            }
+        }
+        for (cn, n) in [(a, neg(d)), (b, d)] {
+            for k in 0..sides {
+                let (o0, o1) = (off(k), off(k + 1));
+                self.tri(
+                    [cn, at(cn, r, o0), at(cn, r, o1)],
+                    n,
+                    [[0.0, 0.0], [o0[0] * r, o0[2] * r], [o1[0] * r, o1[2] * r]],
+                    m,
+                    c,
+                );
+            }
+        }
+    }
+
+    /// A smooth ball (an ellipsoid with radii `r`) round `c` (local): fruit,
+    /// cabbages, sacks.
+    pub(crate) fn ball(&mut self, at: V3, r: V3, rings: usize, m: BuildingMat, c: Rgb) {
+        let rings = rings.max(3);
+        let segs = rings * 2;
+        let p = |i: usize, k: usize| -> (V3, V3) {
+            let la = std::f64::consts::PI * (i as f64 / rings as f64) - std::f64::consts::FRAC_PI_2;
+            let lo = std::f64::consts::TAU * k as f64 / segs as f64;
+            let u = [la.cos() * lo.cos(), la.sin(), la.cos() * lo.sin()];
+            (
+                [
+                    at[0] + u[0] * r[0],
+                    at[1] + u[1] * r[1],
+                    at[2] + u[2] * r[2],
+                ],
+                normalise([u[0] / r[0], u[1] / r[1], u[2] / r[2]]),
+            )
+        };
+        for i in 0..rings {
+            for k in 0..segs {
+                let (a, na) = p(i, k);
+                let (b, nb) = p(i + 1, k);
+                let (cc, nc) = p(i + 1, k + 1);
+                let (d, nd) = p(i, k + 1);
+                let uv = |i: usize, k: usize| [k as f64 * 0.1, i as f64 * 0.1];
+                self.quad_smooth(
+                    [a, b, cc, d],
+                    [na, nb, nc, nd],
+                    [uv(i, k), uv(i + 1, k), uv(i + 1, k + 1), uv(i, k + 1)],
+                    m,
+                    c,
+                );
+            }
         }
     }
 
@@ -1715,6 +1887,95 @@ fn roof(
             );
         }
     }
+    if o.dress && detail {
+        // The roof's edges as lines (local): eaves, verges or hips, ridge.
+        let mut eaves: Vec<(V3, V3)> = Vec::new();
+        let mut rakes: Vec<(V3, V3)> = Vec::new();
+        let mut ridges: Vec<(V3, V3)> = Vec::new();
+        let mid = eave_y - thick * 0.5;
+        if !hip {
+            for side in [-1.0, 1.0] {
+                let qe = side * (qq + eave);
+                eaves.push((
+                    to_local(-pp - verge, mid, qe),
+                    to_local(pp + verge, mid, qe),
+                ));
+                if !(form.attached && along_u) {
+                    for e in [-1.0, 1.0] {
+                        let p = e * (pp + verge);
+                        rakes.push((
+                            to_local(p, mid, qe),
+                            to_local(p, y + rise - thick * 0.5, 0.0),
+                        ));
+                    }
+                }
+            }
+            ridges.push((
+                to_local(-pp - verge, y + rise, 0.0),
+                to_local(pp + verge, y + rise, 0.0),
+            ));
+        } else {
+            let ex = qq + eave;
+            let px = pp + eave;
+            let ridge = (pp - qq).max(0.0);
+            let c = |s: f64, t: f64| to_local(s * px, mid, t * ex);
+            eaves.push((c(-1.0, -1.0), c(1.0, -1.0)));
+            eaves.push((c(-1.0, 1.0), c(1.0, 1.0)));
+            eaves.push((c(-1.0, -1.0), c(-1.0, 1.0)));
+            eaves.push((c(1.0, -1.0), c(1.0, 1.0)));
+            for s in [-1.0, 1.0] {
+                for t in [-1.0, 1.0] {
+                    rakes.push((c(s, t), to_local(s * ridge, y + rise, 0.0)));
+                }
+            }
+            if ridge > 0.05 {
+                ridges.push((
+                    to_local(-ridge, y + rise, 0.0),
+                    to_local(ridge, y + rise, 0.0),
+                ));
+            }
+        }
+        let seed = b.seed;
+        let mut n = 0u32;
+        let mut roll = |o: &mut Out, (a, bb): (V3, V3), r: f64, lumps: f64, mat, c| {
+            n += 1;
+            o.tube(a, bb, r, 10, lumps, seed ^ n.wrapping_mul(0x51ed), mat, c);
+        };
+        match b.cover {
+            RoofCover::Thatch => {
+                // Hand-laid thatch: a thick rounded edge all round, a raised ridge.
+                let ridge_tint = [228, 214, 190];
+                for e in eaves {
+                    roll(o, e, thick * 0.62, 0.12, m, tint);
+                }
+                for e in rakes {
+                    roll(o, e, thick * 0.55, 0.1, m, tint);
+                }
+                for e in ridges {
+                    roll(o, e, 0.3, 0.06, m, ridge_tint);
+                }
+            }
+            RoofCover::Tile | RoofCover::Slate => {
+                // Half-round ridge and hip tiles.
+                let (rm, rc) = if b.cover == RoofCover::Tile {
+                    (BuildingMat::Tile, [236, 206, 196])
+                } else {
+                    (BuildingMat::Slate, [200, 200, 204])
+                };
+                for e in ridges
+                    .into_iter()
+                    .chain(if hip { rakes } else { Vec::new() })
+                {
+                    roll(o, e, 0.13, 0.0, rm, rc);
+                }
+            }
+            RoofCover::Shingle => {
+                for e in ridges {
+                    roll(o, e, 0.09, 0.0, m, tint);
+                }
+            }
+        }
+    }
 }
 
 /// A flight's steps: each rises at most this much (m), and is this deep (m).
@@ -2441,6 +2702,17 @@ pub(crate) fn beam(o: &mut Out, p0: V3, p1: V3, t: f64, c: Rgb, mat: BuildingMat
 /// A building as a mesh, positions relative to `origin`. `detail` false gives
 /// the far version: the same shape without frames, beams, shutters and reveals.
 pub fn building_mesh(b: &TownBuilding, origin: [f64; 3], detail: bool) -> BuildingMesh {
+    building_mesh_with(b, origin, detail, false)
+}
+
+/// [`building_mesh`], with its dressing when `dress` is true: rolled thatch
+/// at eaves, verges and ridge, half-round ridge tiles (near meshes only).
+pub fn building_mesh_with(
+    b: &TownBuilding,
+    origin: [f64; 3],
+    detail: bool,
+    dress: bool,
+) -> BuildingMesh {
     let s = house_shape(b);
     // The small things from a stream of their own: near and far draw different ones, the shape must not move.
     let mut r = Rng::new(b.seed ^ 0x5eed);
@@ -2457,6 +2729,7 @@ pub fn building_mesh(b: &TownBuilding, origin: [f64; 3], detail: bool) -> Buildi
     let mut o = Out {
         t: frame,
         m: BuildingMesh::default(),
+        dress,
     };
     if b.kind == BuildingKind::Temple {
         temple(&mut o, b, &s, &mut r, detail);
