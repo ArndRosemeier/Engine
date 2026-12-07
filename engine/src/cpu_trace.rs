@@ -87,6 +87,81 @@ impl Spans {
     }
 }
 
+thread_local! {
+    /// On the main thread from its second frame on: the files it has read
+    /// since they were last taken, with the time each took.
+    static MAIN_THREAD_LOADS: std::cell::RefCell<Option<Vec<(String, f32)>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Loads inside loads count once (an effect file reads its sounds).
+    static LOAD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// From now on, a file this thread loads goes into the hitch log by name:
+/// called on the main thread once setup (the first frame) is over, when
+/// reading and decoding a file stops a frame.
+pub(crate) fn watch_main_thread_loads() {
+    MAIN_THREAD_LOADS.with(|l| {
+        l.borrow_mut().get_or_insert_with(Vec::new);
+    });
+}
+
+/// The loads since the last call: what was read, and how long it took.
+pub(crate) fn take_main_thread_loads() -> Vec<(String, f32)> {
+    MAIN_THREAD_LOADS.with(|l| {
+        l.borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    })
+}
+
+/// Times one file load (see [`load_watch`]) until it is dropped.
+pub(crate) struct LoadWatch(Option<(&'static str, std::path::PathBuf, std::time::Instant)>);
+
+/// Hold the result while loading `path`: on a thread that is watched
+/// ([`watch_main_thread_loads`]) a load of a millisecond or more is noted
+/// as "`what` `file` read on the main thread", and the hitch log shows it
+/// when that frame was slow. Costs nothing on other threads.
+pub(crate) fn load_watch(what: &'static str, path: &std::path::Path) -> LoadWatch {
+    let watched = MAIN_THREAD_LOADS.with(|l| l.borrow().is_some());
+    if !watched {
+        return LoadWatch(None);
+    }
+    let depth = LOAD_DEPTH.with(|d| d.replace(d.get() + 1));
+    // (An inner load is part of the outer one's time; it still counts down.)
+    let path = if depth == 0 {
+        path.to_path_buf()
+    } else {
+        Default::default()
+    };
+    LoadWatch(Some((what, path, std::time::Instant::now())))
+}
+
+impl Drop for LoadWatch {
+    fn drop(&mut self) {
+        let Some((what, path, since)) = self.0.take() else {
+            return;
+        };
+        let depth = LOAD_DEPTH.with(|d| {
+            d.set(d.get().saturating_sub(1));
+            d.get()
+        });
+        let ms = since.elapsed().as_secs_f32() * 1000.0;
+        if depth == 0 && ms >= 1.0 {
+            let file = path
+                .file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy();
+            let note = format!("{what} {file} read on the main thread");
+            MAIN_THREAD_LOADS.with(|l| {
+                if let Some(list) = l.borrow_mut().as_mut() {
+                    list.push((note, ms));
+                }
+            });
+        }
+    }
+}
+
 /// CPU time the calling thread has used so far, in milliseconds. The
 /// difference over a stretch of code, set against its wall time, says
 /// whether a slow stretch worked or waited (for another thread, a lock,
@@ -208,6 +283,49 @@ fn cycles_per_ms() -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// Only a watched thread notes its loads, slow ones only, and a load
+    /// inside a load is part of the outer one.
+    #[test]
+    #[ignore = "full"]
+    fn a_watched_thread_names_the_files_it_loads() {
+        use super::{load_watch, take_main_thread_loads, watch_main_thread_loads};
+        let slow = || std::thread::sleep(std::time::Duration::from_millis(3));
+        std::thread::spawn(move || {
+            let path = std::path::Path::new("models/orc.glb");
+            {
+                let _watch = load_watch("model", path);
+                slow();
+            }
+            assert!(take_main_thread_loads().is_empty(), "not watched yet");
+            watch_main_thread_loads();
+            {
+                let _quick = load_watch("sound", std::path::Path::new("click.wav"));
+            }
+            {
+                let _outer = load_watch("effect", std::path::Path::new("fx/bolt.json"));
+                let _inner = load_watch("sound", std::path::Path::new("fx/bolt.wav"));
+                slow();
+            }
+            {
+                let _watch = load_watch("model", path);
+                slow();
+            }
+            let loads = take_main_thread_loads();
+            let names: Vec<&str> = loads.iter().map(|l| l.0.as_str()).collect();
+            assert_eq!(
+                names,
+                [
+                    "effect bolt.json read on the main thread",
+                    "model orc.glb read on the main thread"
+                ]
+            );
+            assert!(loads.iter().all(|l| l.1 >= 3.0));
+            assert!(take_main_thread_loads().is_empty(), "taken once");
+        })
+        .join()
+        .unwrap();
+    }
+
     /// A busy stretch shows as CPU time, a sleep does not.
     #[test]
     #[ignore = "full"]
