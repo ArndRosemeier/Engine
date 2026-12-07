@@ -502,7 +502,9 @@ impl Cats {
     }
 
     /// Puts `count` cats of `kind` into a town. They start by its spots,
-    /// some up on one, some already asleep or sitting.
+    /// some up on one, some already asleep or sitting. A home with too
+    /// little free ground gets fewer cats (count them with [`Cats::cats`]
+    /// or [`Cats::count`]); that is not an error.
     #[allow(clippy::too_many_arguments)]
     pub fn add_town(
         &mut self,
@@ -548,6 +550,8 @@ impl Cats {
         }
         let mut rng = (seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut cats = Vec::new();
+        let mut dealt = vec![0usize; kinds.len()];
+        let mut pick_j = 0;
         if let Some(s) = home
             .spots
             .iter()
@@ -557,7 +561,13 @@ impl Cats {
                 "a cat spot needs a finite place and a liking of 0 or more, got {s:?}"
             )));
         }
-        let mut on_spot: Vec<usize> = Vec::new();
+        // Spots taken at the start; those outside the home are never started on.
+        let mut on_spot: Vec<usize> = (0..home.spots.len())
+            .filter(|&i| {
+                let s = home.spots[i].at;
+                Vec2::new(s.x, s.z).distance(home.centre) > home.radius - 1.0
+            })
+            .collect();
         for _ in 0..count {
             // Cats keep to the houses: about two in five start up on a spot
             // they like, the others on the ground close to one. A home
@@ -568,40 +578,49 @@ impl Cats {
                 on_spot.push(i);
                 (home.spots[i].at, Some(i))
             } else {
-                let p = (0..60)
-                    .map(|_| {
-                        let a = unit(&mut rng) * std::f32::consts::TAU;
-                        let v = Vec2::new(a.sin(), a.cos());
-                        match spot {
-                            Some(i) => {
-                                let s = home.spots[i].at;
-                                Vec2::new(s.x, s.z) + v * range((1.0, 5.0), &mut rng)
-                            }
-                            None => home.centre + v * home.radius * 0.45 * unit(&mut rng).sqrt(),
+                // By the spot; where it is walled in, round the home's
+                // middle, then anywhere in the home.
+                let mut near = |k: usize| {
+                    let a = unit(&mut rng) * std::f32::consts::TAU;
+                    let v = Vec2::new(a.sin(), a.cos());
+                    match spot {
+                        Some(i) if k < 40 => {
+                            let s = home.spots[i].at;
+                            Vec2::new(s.x, s.z) + v * range((1.0, 5.0), &mut rng)
                         }
-                    })
-                    .find(|p| p.distance(home.centre) <= home.radius && free(p.x, p.y))
-                    .ok_or_else(|| {
-                        EngineError::InvalidValue(
-                            "no free ground for a cat near the home's spots or centre".into(),
-                        )
-                    })?;
+                        _ => {
+                            let reach = if k < 100 { 0.45 } else { 0.95 };
+                            home.centre + v * home.radius * reach * unit(&mut rng).sqrt()
+                        }
+                    }
+                };
+                let p = (0..220)
+                    .map(&mut near)
+                    .find(|p| p.distance(home.centre) <= home.radius && free(p.x, p.y));
+                // A home with no room on the ground (an islet, a town under
+                // water) keeps only the cats its spots hold.
+                let Some(p) = p else { continue };
                 (Vec3::new(p.x, ground(p.x, p.y), p.y), None)
             };
-            // One kind of cat needs no draw: the same seed, the same cats.
-            let mut r = if kinds.len() > 1 {
-                unit(&mut rng) * total
-            } else {
-                0.0
-            };
-            let mut ki = kinds[kinds.len() - 1].0 .0 as usize;
-            for (kind, share) in kinds {
-                if r < *share {
+            // The kind furthest behind its share, with a little chance: a
+            // town of four cats and four coats has one of each, a town of
+            // two has any two.
+            let mut ki = kinds[0].0 .0 as usize;
+            let mut most = f32::MIN;
+            for (j, (kind, share)) in kinds.iter().enumerate() {
+                let behind = share / total * (cats.len() + 1) as f32 - dealt[j] as f32;
+                let behind = if kinds.len() > 1 && *share > 0.0 {
+                    behind + unit(&mut rng) * 0.3
+                } else {
+                    behind
+                };
+                if *share > 0.0 && behind > most {
+                    most = behind;
                     ki = kind.0 as usize;
-                    break;
+                    pick_j = j;
                 }
-                r -= share;
             }
+            dealt[pick_j] += 1;
             let crowd = self.crowd(world, ki)?;
             let k = &self.kinds[ki];
             let scale = range(k.cat.scale, &mut rng);
@@ -637,8 +656,15 @@ impl Cats {
                 None if r < 0.6 => LOAF,
                 None => IDLE,
             };
-            c.queue
-                .push_back(Step::new(held, range((3.0, 25.0), &mut rng)));
+            // Up on a spot a cat has settled for a good while: whoever
+            // walks into town finds it there.
+            let secs = match (perched, held) {
+                (Some(_), SLEEP) => (40.0, 120.0),
+                (Some(_), LOAF) => (30.0, 90.0),
+                (Some(_), _) => (20.0, 60.0),
+                (None, _) => (3.0, 25.0),
+            };
+            c.queue.push_back(Step::new(held, range(secs, &mut rng)));
             if held != IDLE {
                 c.queue.push_back(Step::new(
                     match held {
@@ -662,6 +688,25 @@ impl Cats {
         }
         self.towns.push(Some(town));
         Ok(CatTownId(self.towns.len() as u32 - 1))
+    }
+
+    /// How many cats a town has (fewer than asked for where its home had
+    /// no room for more).
+    pub fn count(&self, id: CatTownId) -> usize {
+        (self.towns.get(id.0 as usize))
+            .and_then(|t| t.as_ref())
+            .map_or(0, |t| t.cats.len())
+    }
+
+    /// Makes every kind's crowd now (its far model is simplified from the
+    /// near one, which takes a moment): call it while loading, so the first
+    /// town does not pay for it in a frame of play. Kinds added later are
+    /// made when their first town is.
+    pub fn prepare(&mut self, world: &mut World) -> EngineResult<()> {
+        for ki in 0..self.kinds.len() {
+            self.crowd(world, ki)?;
+        }
+        Ok(())
     }
 
     /// Takes a town's cats away.
@@ -1207,11 +1252,11 @@ fn plan(town: &mut Town, c: &mut Puss, k: &Kind, scene: &CatScene) {
     if let Some(on) = c.perched {
         // Up on a spot: settle there a while, then hop down.
         let spot = town.home.spots[on];
-        if r < 0.55 {
+        if r < 0.7 {
             match if spot.narrow { 0 } else { pick(3, rng) } {
                 0 => {
                     c.queue.push_back(Step::new(SIT_DOWN, s[SIT_DOWN]));
-                    c.queue.push_back(Step::new(SIT, range((8.0, 25.0), rng)));
+                    c.queue.push_back(Step::new(SIT, range((15.0, 45.0), rng)));
                     if unit(rng) < 0.4 {
                         c.queue.push_back(Step::new(GROOM, s[GROOM] * 2.0));
                     }
@@ -1219,13 +1264,13 @@ fn plan(town: &mut Town, c: &mut Puss, k: &Kind, scene: &CatScene) {
                 }
                 1 => {
                     c.queue.push_back(Step::new(LOAF_DOWN, s[LOAF_DOWN]));
-                    c.queue.push_back(Step::new(LOAF, range((15.0, 40.0), rng)));
+                    c.queue.push_back(Step::new(LOAF, range((25.0, 70.0), rng)));
                     c.queue.push_back(Step::new(LOAF_UP, s[LOAF_UP]));
                 }
                 _ => {
                     c.queue.push_back(Step::new(CURL_UP, s[CURL_UP]));
                     c.queue
-                        .push_back(Step::new(SLEEP, range((20.0, 60.0), rng)));
+                        .push_back(Step::new(SLEEP, range((40.0, 120.0), rng)));
                     c.queue.push_back(Step::new(WAKE_UP, s[WAKE_UP]));
                 }
             }
@@ -1533,7 +1578,7 @@ mod tests {
             .add_town_of(&mut world, &mix, home.clone(), 16, 5, &ground, &free)
             .unwrap();
         let gingers = cats.cats().filter(|c| c.kind == ginger).count();
-        assert!((3..=13).contains(&gingers), "{gingers} of 16 are ginger");
+        assert!((7..=9).contains(&gingers), "{gingers} of 16 are ginger");
         let mut on: Vec<usize> = cats.cats().filter_map(|c| c.perched).collect();
         let n = on.len();
         on.sort_unstable();
@@ -1541,6 +1586,89 @@ mod tests {
         assert_eq!(on.len(), n, "cats of two kinds start on one spot");
         assert!(cats.remove_town(&mut world, town));
         assert_eq!(cats.cats().count(), 0);
+        // Four cats of four coats: one of each, whatever the seed.
+        let grey = cats
+            .add_kind(Cat::new("grey", model()).clips(clips()))
+            .unwrap();
+        let black = cats
+            .add_kind(Cat::new("black", model()).clips(clips()))
+            .unwrap();
+        let four = [(kind, 3.0), (grey, 3.0), (ginger, 2.0), (black, 2.0)];
+        for seed in 0..20 {
+            let town = cats
+                .add_town_of(&mut world, &four, home.clone(), 4, seed, &ground, &free)
+                .unwrap();
+            let mut seen: Vec<CatKind> = cats.cats().map(|c| c.kind).collect();
+            seen.sort_unstable_by_key(|k| k.0);
+            seen.dedup();
+            assert_eq!(seen.len(), 4, "seed {seed}: four cats wear {seen:?}");
+            assert!(cats.remove_town(&mut world, town));
+        }
+        // Up on a spot at the start, a cat is still there a quarter of a
+        // minute later, and most are after a minute.
+        let (mut up0, mut up60) = (0, 0);
+        for seed in 100..130 {
+            let town = cats
+                .add_town(&mut world, kind, home.clone(), 4, seed, &ground, &free)
+                .unwrap();
+            let scene = CatScene {
+                ground: &ground,
+                free: &free,
+                people: &[],
+                daylight: 1.0,
+            };
+            let start: Vec<bool> = cats.cats().map(|c| c.perched.is_some()).collect();
+            for f in 0..60 * 60 {
+                cats.tick(&mut world, 1.0 / 60.0, &scene).unwrap();
+                if f == 60 * 15 {
+                    let stayed = (cats.cats().zip(&start)).all(|(c, s)| !s || c.perched.is_some());
+                    assert!(stayed, "seed {seed}: a cat left its spot within 15 s");
+                }
+            }
+            up0 += start.iter().filter(|s| **s).count();
+            up60 += (cats.cats().zip(&start))
+                .filter(|(c, s)| **s && c.perched.is_some())
+                .count();
+            assert!(cats.remove_town(&mut world, town));
+        }
+        assert!(
+            up60 * 3 > up0 * 2,
+            "{up60} of {up0} cats are still up after a minute"
+        );
+        // Spots outside the home (a far paddock's posts) and a spot walled in
+        // on every side start no cat and stop none from starting.
+        let walled = Vec2::new(-20.0, -20.0);
+        let open = |x: f32, z: f32| Vec2::new(x, z).distance(walled) > 6.0;
+        let odd = CatHome::new(Vec2::ZERO, 40.0).spots(vec![
+            CatSpot::new(Vec3::new(walled.x, 0.9, walled.y)),
+            CatSpot::new(Vec3::new(80.0, 1.0, 0.0)),
+            CatSpot::new(Vec3::new(0.0, 1.0, -90.0)),
+        ]);
+        for seed in 0..20 {
+            let town = cats
+                .add_town(&mut world, kind, odd.clone(), 5, seed, &ground, &open)
+                .unwrap();
+            for c in cats.cats() {
+                assert!(
+                    c.at.xz().length() <= 40.0,
+                    "seed {seed}: a cat starts outside"
+                );
+                assert!(c.perched.is_none_or(|i| i == 0));
+                assert!(c.perched.is_some() || open(c.at.x, c.at.z));
+            }
+            assert!(cats.remove_town(&mut world, town));
+        }
+        // No free ground at all: the cats its spots hold, and no error.
+        let none = |_x: f32, _z: f32| false;
+        for seed in 0..10 {
+            let town = cats
+                .add_town(&mut world, kind, odd.clone(), 5, seed, &ground, &none)
+                .unwrap();
+            assert!(cats.count(town) <= 1, "seed {seed}");
+            assert!(cats.cats().all(|c| c.perched == Some(0)));
+            assert!(cats.remove_town(&mut world, town));
+        }
+        cats.prepare(&mut world).unwrap();
         for bad in [
             &[][..],
             &[(kind, 0.0)],
