@@ -1288,6 +1288,24 @@ set_pitch.send(220.0).ok();
 world.stop_sound(hum, 1.0);
 ```
 
+**Streamed sounds** are files played while they are read: recorded music
+and other long pieces. `Sound::load` holds every sample (60 MB for three
+minutes); a `SoundStream` decodes a second or two ahead on a thread of its
+own. It is a live sound, so it is started, placed, faded and stopped the
+same way, and it ends by itself at the end of the file. Its clock tells
+where it is, and `open_at` goes on from there later.
+
+```rust
+let piece = SoundStream::open("music/downs.ogg")?;         // wav, ogg, mp3, flac
+let clock = piece.clock();
+let music = world.play_live(piece, PlaySound::ambient().bus(Bus::Music).volume(0.3).fade_in(4.0));
+// A fight: fade it out, and go on from the same bar afterwards.
+world.stop_sound(music, 1.5);
+let again = SoundStream::open_at("music/downs.ogg", clock.seconds())?;
+world.play_live(again, PlaySound::ambient().bus(Bus::Music).volume(0.3).fade_in(3.0));
+if !world.audio().is_playing(music) { /* the piece is over: pick the next */ }
+```
+
 No audio files needed to start: recorded explosions, crumbling, digging,
 knocks, splashes and loops for fire, streams, rivers, surf and wind are built
 in (`Sound::stock(Stock::Explosion, variant)`), and `Sound::explosion(seed)`,

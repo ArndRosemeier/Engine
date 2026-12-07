@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.180 (2026-12-07)
+
+- Streamed sounds: `SoundStream` plays a sound file (wav, ogg, mp3, flac) while it is read, for recorded music and other long pieces: a three minute piece costs a few hundred kilobytes where `Sound::load` holds 60 MB. It is a live sound (`world.play_live`), ends by itself at the end of the file, and its `StreamClock` tells where it is, so `SoundStream::open_at` can go on from there after a fight.
+
 ## 0.179 (2026-12-07)
 
 - Rays and sphere sweeps hit collider boxes (World::add_collider_box: a camera stops at a town's house walls, a ray up finds the roof). Inn second pass: a fieldstone chimney to the ceiling, a pelt rug and fur throws with ragged edges, armchairs with turned legs and arm rails, barrels, sacks and a chest along the taproom's free walls
