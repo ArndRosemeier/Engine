@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.165 (2026-12-07)
+
+- Townsfolk: the people of a planned town going about their day. settlement::life plans who lives where and their trade (smith, baker, innkeeper, crafters, merchants, farmers, fishers, a priest, guards at the gates, home-keepers), each person's day on the clock (work at forges, stalls and wells, a meal at noon, the inn of an evening, guards on watch round the clock) and the walk along the streets; Townsfolk draws them as crowds (full characters near) where the clock says, so a jump in time or a co-op guest sees the same town. Village example: VILLAGE_PEOPLE=1.
+
 ## 0.164 (2026-12-07)
 
 - Small life: butterflies, songbird flocks that lift off when you come near, midges, fireflies after dusk and moths round lamps (engine::critters, examples/critters). Herds learn wild-animal manners: a run clip, alert and flee from a threat (Herds::alarm, alert), and take an animal out for a fight and put it back (take, put_back)
