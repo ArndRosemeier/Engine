@@ -119,7 +119,7 @@ pub fn fixture_clear(
 
 // ---------------------------------------------------------------- meshes
 
-use super::building::{beam, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
+use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
 use super::rng::Rng;
 
 const TIMBER: Rgb = [128, 100, 78];
@@ -190,6 +190,19 @@ pub fn fixture_mesh(
     detail: bool,
     take: &dyn Fn(f64, f64) -> bool,
 ) -> BuildingMesh {
+    fixture_mesh_with(list, height, origin, detail, false, take)
+}
+
+/// [`fixture_mesh`], with dressing when `dress` is true: produce heaped in
+/// baskets on the stalls, sacks and firewood beside them (near meshes only).
+pub fn fixture_mesh_with(
+    list: &[Fixture],
+    height: &dyn Fn(f64, f64) -> f64,
+    origin: [f64; 3],
+    detail: bool,
+    dress: bool,
+    take: &dyn Fn(f64, f64) -> bool,
+) -> BuildingMesh {
     let mut all = BuildingMesh::default();
     for f in list {
         if !take(f.x, f.z) {
@@ -209,6 +222,7 @@ pub fn fixture_mesh(
         let mut o = Out {
             t: frame,
             m: BuildingMesh::default(),
+            dress,
         };
         draw(
             &mut o,
@@ -417,6 +431,134 @@ fn dim(c: Rgb, k: f64) -> Rgb {
     c.map(|v| (v as f64 * k).round() as u8)
 }
 
+/// Produce a stall sells: colour, size (m) and how many fit a basket.
+const PRODUCE: [(Rgb, f64, usize); 7] = [
+    ([178, 38, 30], 0.038, 22),  // apples
+    ([206, 150, 70], 0.042, 18), // onions
+    ([104, 150, 70], 0.085, 4),  // cabbages
+    ([226, 214, 200], 0.05, 12), // turnips
+    ([220, 112, 34], 0.03, 26),  // carrots, heaped
+    ([120, 60, 96], 0.034, 24),  // plums
+    ([214, 190, 96], 0.045, 16), // pears
+];
+/// Wicker, sacking and crate wood.
+const WICKER: Rgb = [214, 178, 118];
+const SACKING: Rgb = [156, 130, 96];
+
+/// Baskets of produce on a stall's counter, sacks and a crate in front.
+fn stall_wares(o: &mut Out, id: u32) {
+    let top = 0.92;
+    for i in 0..4u32 {
+        let b = -0.9 + i as f64 * 0.6 + 0.06 * wobble(i, id);
+        let a = 0.04 * wobble(i + 9, id);
+        let rb = 0.19 + 0.02 * wobble(i + 17, id);
+        o.tube(
+            [a, top, b],
+            [a, top + 0.12, b],
+            rb,
+            12,
+            0.0,
+            id ^ i,
+            BuildingMat::Thatch,
+            WICKER,
+        );
+        let k = ((wobble(i + 31, id) * 0.5 + 0.5) * PRODUCE.len() as f64) as usize;
+        let (c, size, n) = PRODUCE[k.min(PRODUCE.len() - 1)];
+        heap(
+            o,
+            [a, top + 0.11, b],
+            rb - size * 0.6,
+            size,
+            n,
+            c,
+            id * 7 + i,
+        );
+    }
+    // Sacks leaning by the counter, a crate of cabbages in front.
+    for (j, (a, b)) in [(0.62, -1.15), (0.66, -0.78), (0.6, 1.1)]
+        .into_iter()
+        .enumerate()
+    {
+        let j = j as u32;
+        if wobble(j + 40, id) < -0.5 {
+            continue;
+        }
+        // A full sack slumps: wide at the foot, its neck tied and folded over.
+        let h = 0.3 + 0.04 * wobble(j + 44, id);
+        o.ball(
+            [a, h * 0.55, b],
+            [0.24, h * 0.62, 0.2],
+            7,
+            BuildingMat::Plaster,
+            SACKING,
+        );
+        o.ball(
+            [a - 0.04, h * 1.02, b],
+            [0.13, 0.08, 0.12],
+            5,
+            BuildingMat::Plaster,
+            shade(SACKING, -0.4),
+        );
+    }
+    if wobble(50, id) > -0.3 {
+        let (a0, a1, b0, b1) = (0.5, 0.95, 0.05, 0.6);
+        o.cube(
+            a0,
+            a1,
+            0.0,
+            0.28,
+            b0,
+            b1,
+            BuildingMat::Oak,
+            [176, 132, 88],
+            false,
+        );
+        let (c, size, _) = PRODUCE[(id as usize) % PRODUCE.len()];
+        let mut i = 0;
+        let step = size * 2.1;
+        let mut x = a0 + size;
+        while x < a1 - size * 0.8 {
+            let mut z = b0 + size;
+            while z < b1 - size * 0.8 {
+                let y = 0.28 + size * 0.6 * (1.0 + 0.3 * wobble(i, id + 3));
+                o.ball(
+                    [x, y, z],
+                    [size; 3],
+                    4,
+                    BuildingMat::Plaster,
+                    shade(c, wobble(i, id)),
+                );
+                z += step;
+                i += 1;
+            }
+            x += step;
+        }
+    }
+}
+
+/// A colour a little lighter or darker (`w` in -1..1).
+fn shade(c: Rgb, w: f64) -> Rgb {
+    c.map(|v| (v as f64 * (1.0 + 0.14 * w)).clamp(0.0, 255.0) as u8)
+}
+
+/// `n` round things of radius `size` heaped in a disc of radius `rad` round `at`.
+fn heap(o: &mut Out, at: [f64; 3], rad: f64, size: f64, n: usize, c: Rgb, seed: u32) {
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    for i in 0..n {
+        let f = (i as f64 + 0.5) / n as f64;
+        let rr = rad * f.sqrt() * 0.9;
+        let th = i as f64 * golden;
+        let y = at[1] + size * 0.7 + (1.0 - f) * rad * 0.45;
+        o.ball(
+            [at[0] + rr * th.cos(), y, at[2] + rr * th.sin()],
+            [size * (1.0 + 0.1 * wobble(i as u32, seed)); 3],
+            4,
+            BuildingMat::Plaster,
+            shade(c, wobble(i as u32 + 100, seed)),
+        );
+    }
+}
+
 fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
     use BuildingMat as M;
     let sides = if detail { 10 } else { 6 };
@@ -517,7 +659,10 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     M::Plaster,
                     cloth,
                 );
-                for i in 0..4 {
+                if o.dress {
+                    stall_wares(o, f.id as u32);
+                }
+                for i in 0..(if o.dress { 0 } else { 4 }) {
                     let b = -0.9 + i as f64 * 0.6 + r.range(-0.1, 0.1);
                     let w = r.range(0.14, 0.24);
                     let h = r.range(0.1, 0.22);
