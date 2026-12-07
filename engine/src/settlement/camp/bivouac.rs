@@ -665,7 +665,7 @@ mod tests {
         for seed in 1..=12u32 {
             for shelters in 1..=5usize {
                 // Every other one is a place of rites, with standing stones.
-                let stones = if (seed + shelters as u32) % 2 == 0 {
+                let stones = if (seed + shelters as u32).is_multiple_of(2) {
                     5
                 } else {
                     0
