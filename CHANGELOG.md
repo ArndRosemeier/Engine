@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.174 (2026-12-07)
 
-- Inns to be at home in: a wide fireplace with armchairs and a rug, round tables with stools, a kitchen behind the counter, straw, braids and bread, lanterns and herbs on the beams; places for a bard, a game, a loner and the server's routes. Towns are solid (town_solids, spawn_town_solids): houses, walls, furniture, and front steps one walks up into the inn
+- Inns to be at home in: a wide fireplace with armchairs and a rug, round tables with stools, a kitchen behind the counter, straw, braids and bread, lanterns and herbs on the beams; places for a bard, a game, a loner and the server's routes. Towns are solid (town_solids, spawn_town_solids): houses, walls, furniture, and front steps one walks up into the inn. Towns on high ground show their near meshes, insides and ivy (pieces were placed at height 0 and picked their detail from there)
 
 ## 0.173 (2026-12-07)
 

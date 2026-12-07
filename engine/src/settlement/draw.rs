@@ -144,6 +144,12 @@ pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
         .collect()
 }
 
+/// Where a building's ivy is placed: its middle, on its ground (the ivy
+/// picks its detail by the camera's distance to this point).
+fn ivy_place(b: &super::town::TownBuilding) -> Place {
+    Place::new(b.cx as f32, b.ground_y as f32, b.cz as f32)
+}
+
 /// Ivy up the walls of some of the town's buildings (more the older it is,
 /// `age` 0..1): on the widest stretch of a wall between its windows and
 /// doors, from the ground to the eaves. One LOD set per building.
@@ -170,19 +176,18 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
             let out = Vec3::new(-b.vx as f32, 0.0, -b.vz as f32);
             let spots = super::burrow::burrow_ivy(b);
             for &(a, w, h) in &spots {
+                // (Round the building's own middle, where the set is placed.)
                 let at = |a: f64, bb: f64| {
                     Vec3::new(
-                        (b.cx + ux as f64 * a + b.vx * bb) as f32,
-                        b.ground_y as f32,
-                        (b.cz + uz as f64 * a + b.vz * bb) as f32,
+                        (ux as f64 * a + b.vx * bb) as f32,
+                        0.0,
+                        (uz as f64 * a + b.vz * bb) as f32,
                     )
                 };
                 ivy.climb(at(a, -b.hv - 0.03), along, out, w as f32, h as f32);
             }
             if !spots.is_empty() {
-                ids.push(
-                    world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?,
-                );
+                ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
             }
             continue;
         }
@@ -249,8 +254,8 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
                     (uz * a + b.vz * bb) as f32,
                 )
             };
-            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03)
-                + Vec3::new(b.cx as f32, b.ground_y as f32, b.cz as f32);
+            // (Round the building's own middle, where the set is placed.)
+            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03);
             let height = (b.floor_y - b.ground_y + s.top) as f32;
             ivy.climb(
                 foot,
@@ -262,7 +267,7 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
             any = true;
         }
         if any {
-            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?);
+            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
         }
     }
     Ok(ids)
@@ -342,7 +347,10 @@ pub fn town_pieces_with(
     let per_cell: Vec<Vec<TownPiece>> = cells
         .par_iter()
         .map(|&(i, j)| {
-            let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
+            // (At the ground's height: a piece picks its near or far mesh by
+            // the camera's distance to this point, on a hill as on a plain.)
+            let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+            let origin = [ox, height(ox, oz), oz];
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
             let mut inner = BuildingMesh::default();
@@ -441,7 +449,8 @@ pub fn town_pieces_with(
         let per_cell: Vec<Vec<TownPiece>> = wcells
             .par_iter()
             .map(|&(i, j)| {
-                let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
+                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                let origin = [ox, height(ox, oz), oz];
                 let take = |x: f64, z: f64| key(x, z) == (i, j);
                 let mut near = super::town_wall::wall_mesh(w, origin, true, &take);
                 let mut far = super::town_wall::wall_mesh(w, origin, false, &take);
@@ -473,7 +482,7 @@ pub fn town_pieces_with(
     // The harbour: quay and piers, one piece per material round the quay's middle.
     if let Some(h) = &plan.harbour {
         let [qx, qz] = super::geom2::poly_centroid(&h.quay);
-        let origin = [qx, 0.0, qz];
+        let origin = [qx, height(qx, qz), qz];
         let near = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, true));
         let far = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, false));
         for (k, (near, far)) in near.into_iter().zip(far).enumerate() {
@@ -714,6 +723,36 @@ pub fn spawn_camp(
 mod tests {
     use super::*;
     use crate::settlement::town::{plan_town, TownSite};
+
+    /// A town on high ground: each piece is placed at the ground's height,
+    /// so the camera's distance to it (which picks the near or the far
+    /// mesh, and shows the insides) is the distance along the ground. Placed
+    /// at height 0, a town 300 m up showed only its far meshes.
+    #[test]
+    #[ignore = "full"]
+    fn a_town_on_high_ground_is_placed_at_its_ground() {
+        let high = |x: f64, z: f64| 300.0 + 0.02 * x + 0.01 * z;
+        let plan = plan_town(&TownSite::new(2, 0.0, 0.0, 2.0, &high));
+        let pieces = town_pieces_with(&plan, &high, 48.0, true, true, true);
+        assert!(pieces.iter().any(|p| p.inside), "no insides");
+        for p in &pieces {
+            let ground = high(p.origin[0], p.origin[2]);
+            assert!(
+                (p.origin[1] - ground).abs() < 1e-6,
+                "a piece at height {} where the ground is at {ground}",
+                p.origin[1]
+            );
+            // Its meshes stay round it (not 300 m above).
+            for q in &p.near.position {
+                assert!(
+                    q[1].abs() < 40.0,
+                    "a {:?} point {} m over its piece",
+                    p.mat,
+                    q[1]
+                );
+            }
+        }
+    }
 
     #[test]
     #[ignore = "full"]
