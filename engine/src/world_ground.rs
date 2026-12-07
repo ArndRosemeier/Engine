@@ -120,13 +120,7 @@ impl World {
         if discs.is_empty() {
             return out;
         }
-        // LOD sets: the detailed level at every place (as zfight does).
-        let mut lod_level: HashMap<EntityId, (crate::lod::LodId, usize)> = HashMap::new();
-        for (id, set) in &self.lods {
-            for (k, (e, _)) in set.levels.iter().enumerate() {
-                lod_level.insert(*e, (*id, k));
-            }
-        }
+        let mut t = std::time::Instant::now();
         // The discs by grid square, so each placement asks only the squares
         // it covers (a town holds tens of thousands of props).
         const SQUARE: f32 = 16.0;
@@ -188,7 +182,7 @@ impl World {
                 world
                     .order
                     .par_iter()
-                    .map(|id| world.ground_scan(*id, &lod_level, &near))
+                    .map(|id| world.ground_scan(*id, &near))
                     .collect()
             })
         };
@@ -201,39 +195,70 @@ impl World {
                 Scanned::Nothing => {}
             }
         }
-        // Meshes never measured: measure and keep them here, then look.
-        for (id, owner) in unmeasured {
-            if !self.ground.spheres.contains_key(&owner) {
-                let Some(o) = self.entities.get(&owner) else {
-                    continue;
-                };
-                let s = sphere(&o.mesh);
-                self.ground.spheres.insert(owner, s);
-            }
-            if let Scanned::Found(list) = self.ground_scan(id, &lod_level, &near) {
+        self.step_spans.mark("ground.scan", &mut t);
+        // Meshes never measured: measure them (on the frame's threads: a
+        // newly streamed tile brings many at once) and keep them, then look.
+        let mut to_measure: Vec<EntityId> = unmeasured
+            .iter()
+            .map(|(_, owner)| *owner)
+            .filter(|o| !self.ground.spheres.contains_key(o))
+            .collect();
+        to_measure.sort_unstable();
+        to_measure.dedup();
+        let measured: Vec<(EntityId, (Vec3, f32))> = {
+            use rayon::prelude::*;
+            let entities = &self.entities;
+            crate::parallel::frame_pool().install(|| {
+                to_measure
+                    .par_iter()
+                    .filter_map(|o| entities.get(o).map(|e| (*o, sphere(&e.mesh))))
+                    .collect()
+            })
+        };
+        self.ground.spheres.extend(measured);
+        for (id, _) in unmeasured {
+            if let Scanned::Found(list) = self.ground_scan(id, &near) {
                 wanted.extend(list);
             }
         }
+        self.step_spans.mark("ground.measure", &mut t);
+        // Ground meshes not made yet: all at once on the frame's threads
+        // (the first steps into a town reach several big meshes).
+        let mut to_build: Vec<EntityId> = wanted
+            .iter()
+            .map(|(_, owner, _)| *owner)
+            .filter(|o| !self.ground.meshes.contains_key(o))
+            .collect();
+        to_build.sort_unstable();
+        to_build.dedup();
+        let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
+            use rayon::prelude::*;
+            let entities = &self.entities;
+            crate::parallel::frame_pool().install(|| {
+                to_build
+                    .par_iter()
+                    .map(|o| {
+                        let g = entities
+                            .get(o)
+                            .and_then(|e| GroundMesh::build(&e.mesh))
+                            .map(Arc::new);
+                        (*o, g)
+                    })
+                    .collect()
+            })
+        };
+        self.ground.meshes.extend(built);
         for (k, owner, m) in wanted {
-            let mesh = match self.ground.meshes.get(&owner) {
-                Some(g) => g.clone(),
-                None => {
-                    let g = self
-                        .entities
-                        .get(&owner)
-                        .and_then(|o| GroundMesh::build(&o.mesh))
-                        .map(Arc::new);
-                    self.ground.meshes.insert(owner, g.clone());
-                    g
-                }
+            let Some(Some(mesh)) = self.ground.meshes.get(&owner).cloned() else {
+                continue;
             };
-            let Some(mesh) = mesh else { continue };
             out[k].placed.push(Placed {
                 mesh,
                 to_local: m.inverse(),
                 to_world: m,
             });
         }
+        self.step_spans.mark("ground.build", &mut t);
         out
     }
 }
@@ -256,9 +281,15 @@ impl World {
     fn ground_scan(
         &self,
         id: EntityId,
-        lod_level: &HashMap<EntityId, (crate::lod::LodId, usize)>,
         near: &(impl Fn(Vec3, f32, &mut Vec<usize>) + Sync),
     ) -> Scanned {
+        // LOD sets: the detailed level at every place (as zfight does).
+        // Asked first: most of a streamed land's entities are other levels.
+        let set = match self.lod_members.get(&id) {
+            Some((_, level)) if *level > 0 => return Scanned::Nothing,
+            Some((lod, _)) => self.lods.get(lod),
+            None => None,
+        };
         if self.ground.ignored.contains(&id) {
             return Scanned::Nothing;
         }
@@ -269,9 +300,8 @@ impl World {
             return Scanned::Nothing;
         }
         let owner = e.instance_of.unwrap_or(id);
-        let places: Box<dyn Iterator<Item = &Mat4>> = match lod_level.get(&id) {
-            Some((_, level)) if *level > 0 => return Scanned::Nothing,
-            Some((lod, _)) => Box::new(self.lods[lod].places.iter().map(|i| &i.transform)),
+        let places: Box<dyn Iterator<Item = &Mat4>> = match set {
+            Some(set) => Box::new(set.places.iter().map(|i| &i.transform)),
             None if e.instanced => Box::new(e.instances.iter().map(|i| &i.transform)),
             None => Box::new(std::iter::once(&e.transform)),
         };
@@ -286,6 +316,19 @@ impl World {
             return Scanned::Nothing;
         }
         let mut hits = Vec::new();
+        // A whole set far from every disc is turned away at once: a
+        // streamed land holds thousands of sets and a hundred thousand
+        // places, and feet are near a handful of them.
+        if let Some((centre, radius)) = set.and_then(|s| {
+            s.bounds
+                .map(|(c, r)| (c, r, s.max_scale))
+                .map(|(c, r, k)| (c, r + (sphere.0.length() + sphere.1) * k))
+        }) {
+            near(centre, radius, &mut hits);
+            if hits.is_empty() {
+                return Scanned::Nothing;
+            }
+        }
         let mut found = Vec::new();
         for m in places {
             near(
@@ -300,5 +343,62 @@ impl World {
         } else {
             Scanned::Found(found)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::lod::LodLevel;
+    use crate::prelude::*;
+
+    fn slab(top: f32) -> Mesh {
+        Mesh::box_at(
+            Vec3::new(0.0, top * 0.5, 0.0),
+            Vec3::new(2.0, top, 2.0),
+            rgb(90, 90, 90),
+        )
+        .unwrap()
+    }
+
+    /// Feet only look at the LOD sets near them, yet a set spread over a
+    /// whole land still offers every place it has, near or far.
+    #[test]
+    fn feet_skip_far_lod_sets_and_still_stand_on_wide_ones() {
+        let mut world = World::default();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        let wide = world
+            .spawn_lod_at(
+                vec![LodLevel::new(slab(0.3), 50.0)],
+                &[Place::new(0.0, 0.0, 0.0), Place::new(500.0, 0.0, 0.0)],
+            )
+            .unwrap();
+        let far = world
+            .spawn_lod_at(
+                vec![LodLevel::new(slab(0.5), 50.0)],
+                &[Place::new(-300.0, 0.0, 40.0).with_scale(2.0)],
+            )
+            .unwrap();
+        let far_mesh = world.lods[&far].levels[0].0;
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
+        assert_eq!(
+            world.ground_below(Vec3::new(500.5, 1.0, 0.5), 2.0),
+            Some(0.3)
+        );
+        assert!(
+            !world.ground.meshes.contains_key(&far_mesh),
+            "the far set's ground was made though no foot came near it"
+        );
+        // Scaled 2x: its top at 1 m, its edge 2 m out.
+        let y = world.ground_below(Vec3::new(-301.8, 2.0, 40.0), 2.0);
+        assert!(y.is_some_and(|y| (y - 1.0).abs() < 1e-4), "{y:?}");
+        let members: Vec<_> = world.lods[&wide].levels.iter().map(|l| l.0).collect();
+        world.despawn_lod(wide);
+        assert!(members.iter().all(|e| !world.lod_members.contains_key(e)));
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
     }
 }

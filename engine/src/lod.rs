@@ -90,6 +90,9 @@ pub(crate) struct LodSet {
     pub assigned_views: Vec<Vec3>,
     /// Sphere around every instance position (centre, radius).
     pub bounds: Option<(Vec3, f32)>,
+    /// The largest scale of any instance (with [`Self::bounds`], how far
+    /// the meshes can reach), set with the bounds.
+    pub max_scale: f32,
     /// At the last assignment, every instance lay between the same two
     /// level thresholds: their index. While that still holds the levels
     /// cannot have changed, so far sets skip the work entirely.
@@ -139,6 +142,18 @@ impl LodSet {
             .map(|p| p.transform.w_axis.truncate().distance(centre))
             .fold(0.0, f32::max);
         self.bounds = Some((centre, radius));
+        self.max_scale = self
+            .places
+            .iter()
+            .map(|p| {
+                let m = &p.transform;
+                m.x_axis
+                    .truncate()
+                    .length()
+                    .max(m.y_axis.truncate().length())
+                    .max(m.z_axis.truncate().length())
+            })
+            .fold(0.0, f32::max);
         self.assigned_zone = None;
     }
 

@@ -1300,6 +1300,11 @@ pub struct World {
     /// when [`Self::set_hitch_log`] has a path.
     hitch_spans: Vec<HitchSpan>,
     hitch_log: Option<PathBuf>,
+    /// The parts of a world tick (`anim.*`), for `ENGINE_CPU_TRACE` and the
+    /// hitch log; collected only while one of them is on.
+    pub(crate) step_spans: crate::cpu_trace::Spans,
+    /// Each LOD set's level entities: (set, level).
+    pub(crate) lod_members: HashMap<EntityId, (LodId, usize)>,
     /// PNG paths the game asked to capture after the next drawn frame.
     screenshot_queue: Vec<PathBuf>,
     /// Close the window after this frame (and any queued shots) finish.
@@ -1491,6 +1496,8 @@ impl Default for World {
             shadow_contact_epoch: 0,
             hitch_spans: Vec::new(),
             hitch_log: None,
+            step_spans: crate::cpu_trace::Spans::default(),
+            lod_members: HashMap::new(),
             screenshot_queue: Vec::new(),
             exit_requested: false,
             ready: false,
