@@ -305,7 +305,7 @@ impl Renderer {
                         &self.queue,
                         anim.transform,
                         &joints,
-                        anim.animator.morph_weights(),
+                        &anim.animator.shown_morph_weights(),
                     );
                     self.gpu_stats.skinned_pose_writes += 1;
                 }
@@ -346,7 +346,7 @@ impl Renderer {
                         &morphs,
                         anim.transform,
                         &joints,
-                        anim.animator.morph_weights(),
+                        &anim.animator.shown_morph_weights(),
                     );
                     gpu.bounds = bounds;
                     gpu.model_key = key;

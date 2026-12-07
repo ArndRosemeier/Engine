@@ -148,6 +148,9 @@ jobs:
       - name: "cloud_shadows (Clouds that cover the sun: drifting cloud shadows over hills)"
         run: python3 tools/verify.py cloud_shadows --frames 600 --width 640 --height 360
 
+      - name: "eyes (Eyes up close: a wet cornea over an iris with depth, blinks,)"
+        run: python3 tools/verify.py eyes --frames 300 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

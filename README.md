@@ -624,11 +624,16 @@ usual moon. See `examples/moons`.
 8.0)` splits a moon's face with fissures (dark cuts on the lit side, a faint
 cold glow from its core on the dark side) and breaks chunks off its rim, and
 lays a ribbon of its debris along its path across the sky, horizon to
-horizon: a bright thread of dust with glinting specks and tumbling shards,
-densest and widest round the moon, thinning and narrowing away from it.
+horizon: a luminous band of dust full of glinting specks and broken stones,
+with boulders crowding round the moon, densest and widest there and
+thinning and narrowing away from it (a band, not a thin bright line that
+would read as a beam).
 The shards have a sunlit and a dark side; by day the ribbon is a faint
 ghost; clouds and overcast hide it like the moon. `cracked` and `debris`
-run 0 to 1, the width 1 to 30 degrees. `ENGINE_MOONS_BROKEN=1` on
+run 0 to 1, the width 1 to 30 degrees. `shine(3.0)` draws a moon's disc
+and debris three times as bright without changing the light it throws on
+the land (`brightness`), so a night sky can catch the eye and the night
+stay dark. `ENGINE_MOONS_BROKEN=1` on
 `examples/moons` breaks its big moon.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the
@@ -842,6 +847,35 @@ and pitch limits and lets go of targets behind the character; the arm reaches
 exactly with a two-bone solve and the hand keeps the clip's rotation. They
 apply after foot IK, aim first, then look, then the hands.
 
+**Eyes up close: blinks, darts, a gaze that leads, wet eyes with depth:**
+`set_eyes` gives a character's eyes life, and `SurfaceLook::eye` their look.
+```rust,ignore
+let mut hero = AnimatedModel::load("hero.glb")?;
+hero.set_look("eyeL", SurfaceLook::eye(EyeLook::default())); // a MetaHuman eye
+hero.set_look("eyeR", SurfaceLook::eye(EyeLook::default()));
+// villager.rig_eyes("eyes")?;  // eyes that are plain meshes: give them joints
+// player.repair_eyes("eyeL", [0.5, 0.5])?; // a decimated export's damaged eyes
+let hero = world.spawn_animated(hero, Place::default())?;
+world.set_eyes(hero, Some(Eyes::new()))?;                 // follow the look-at
+world.set_eyes(hero, Some(Eyes::new().look_at(face)))?;  // or rest on a point
+world.blink(hero)?;                                        // a flinch, dust
+```
+The eyes blink about 17 times a minute (now and then twice; a big jump of the
+gaze comes with one), make small darts while they rest on something, get to a
+new target well before the head (look-at) does, and the upper lids follow
+them down. They turn the eye joints (`FACIAL_L_Eye`, `eye_l`, `LeftEye`,
+`eye.L`, ...) within limits and blink with the blink morph (`blink`,
+`eyeBlink`, `eyeBlinkLeft`/`Right`, or `.blink_morphs(..)`), laid over the
+weights the game sets (`set_morph_weight`). `world.eyes(hero)` reports lids,
+blinks and darts. The eye look draws the iris as if it lay under the cornea
+(it shifts as the view moves, bent the way the cornea bends light), a dark
+limbal ring, the lids' shade on the white, a wet cornea with a catchlight
+(the sky above the viewer), and draws MetaHuman's iris the size Unreal shows
+it (its texture paints it about 1.4 times larger). `EyeLook::makehuman()` fits
+MakeHuman's two-eye texture; `.iris_size`, `.depth`, `.limbus`, `.lid_shade`,
+`.wet` tune it. See `examples/eyes` (`EYES_VIEW=face|close|side`,
+`EYES_OFF=1` to compare, `EYES_MODEL=<glb>` for another character).
+
 **Outfits: garments and armour on a character:** a garment made for the
 character's skeleton (a .glb with the same joint names and rest pose, one
 skinned mesh) is added with `attach_meshes`, which binds it to the body's
@@ -966,7 +1000,11 @@ colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
 `radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
 file, each optionally pulsing), `text` styles, `motion` (seconds per turn of
 the rings, orbit of the moons, sway, breath, mote rate...) and `shape`
-numbers. Colours are `#rrggbb`, `#rrggbbaa` or a palette name, with `@0.5`
+numbers (`shape.filigree` 0..1 engraves the brass: rivets, scrolls and
+leaves round portraits, buttons and the ability arc, armillary bands turning
+round big portraits; `shape.star_chart` puts that many twinkling stars, with
+tropics and an ecliptic, under the target astrolabe's glass; 0 turns either
+off). Colours are `#rrggbb`, `#rrggbbaa` or a palette name, with `@0.5`
 for alpha. Everything idles gently on the game clock (verify runs give the
 same pictures); `skin.set_reduced_motion(true)` stills the loops and makes
 event animations instant for players who want that. `examples/ui_skin`
@@ -1332,6 +1370,7 @@ cargo run --release -p <name>
 | `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
 | `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
+| `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

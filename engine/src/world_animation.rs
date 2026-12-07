@@ -3,6 +3,7 @@
 //! Part of `impl World`, split from `world.rs` by topic.
 
 use super::*;
+use crate::anim_eyes::{EyeReport, Eyes};
 use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 
 impl World {
@@ -207,7 +208,69 @@ impl World {
                     e.animator.upper = None;
                 }
             }
+            if let Some(eyes) = e.animator.eyes.as_mut() {
+                let look = e
+                    .animator
+                    .upper
+                    .as_ref()
+                    .and_then(|u| u.look.as_ref())
+                    .map(|l| (l.ease.point, l.ease.weight, l.settings.max_pitch_deg));
+                eyes.tick(dt, e.transform.inverse(), look);
+            }
         }
+    }
+
+    /// Give `id`'s eyes life (see [`Eyes`]): blinks, small darts, a gaze
+    /// that rests on [`Eyes::look`] or on whatever the head's look-at looks
+    /// at (the eyes get there first), and upper lids that follow the eyes
+    /// down. Call again with new settings (a new point to look at) any
+    /// frame; the blink and dart timing runs on. `None` stops them. Errors
+    /// if the model has neither eye joints nor a blink morph
+    /// ([`AnimatedModel::rig_eyes`] makes eye joints from eye meshes).
+    pub fn set_eyes(&mut self, id: EntityId, eyes: Option<Eyes>) -> EngineResult<()> {
+        let e = self.animated.get_mut(&id).ok_or_else(|| {
+            EngineError::InvalidValue(format!(
+                "set_eyes: entity {id} is not animated (spawn_animated)"
+            ))
+        })?;
+        let Some(eyes) = eyes else {
+            e.animator.eyes = None;
+            return Ok(());
+        };
+        let model = e.animator.model().clone();
+        match e.animator.eyes.as_mut() {
+            Some(state) => state.update(&model, eyes)?,
+            None => {
+                let seed = id.raw();
+                e.animator.eyes = Some(Box::new(crate::anim_eyes::EyeState::new(
+                    &model, eyes, seed,
+                )?));
+            }
+        }
+        Ok(())
+    }
+
+    /// Make `id` blink now (a flinch, dust in the air); needs
+    /// [`World::set_eyes`] first.
+    pub fn blink(&mut self, id: EntityId) -> EngineResult<()> {
+        let eyes = self
+            .animated
+            .get_mut(&id)
+            .and_then(|e| e.animator.eyes.as_mut())
+            .ok_or_else(|| {
+                EngineError::InvalidValue(format!("blink: entity {id} has no eyes (set_eyes)"))
+            })?;
+        eyes.blink();
+        Ok(())
+    }
+
+    /// What `id`'s eyes are doing (lids, blinks and darts so far), if
+    /// [`World::set_eyes`] gave it eyes.
+    pub fn eyes(&self, id: EntityId) -> Option<EyeReport> {
+        self.animated
+            .get(&id)
+            .and_then(|e| e.animator.eyes.as_ref())
+            .map(|e| e.report())
     }
 
     /// Run `f` on `id`'s look-at, aim and hand IK (made on first use).

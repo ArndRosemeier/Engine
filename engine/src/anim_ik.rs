@@ -762,7 +762,7 @@ fn parent_rotation(skeleton: &Skeleton, global: &[Mat4], j: usize) -> Quat {
 }
 
 /// Turn joint `j` by `turn` (model space) about itself.
-fn turn_joint(
+pub(crate) fn turn_joint(
     skeleton: &Skeleton,
     locals: &mut [(Vec3, Quat, Vec3)],
     global: &mut [Mat4],

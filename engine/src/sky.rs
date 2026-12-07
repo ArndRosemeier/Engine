@@ -92,6 +92,11 @@ pub struct MoonSpec {
     pub debris: f32,
     /// How wide that ribbon is, in degrees across the sky.
     pub debris_width_deg: f32,
+    /// How bright its disc and its debris are drawn in the sky, times
+    /// their usual brightness, apart from the light it throws on the land
+    /// (`brightness`): a moon that should catch the eye without lighting
+    /// the night like day.
+    pub shine: f32,
 }
 
 impl Default for MoonSpec {
@@ -106,6 +111,7 @@ impl Default for MoonSpec {
             cracks: 0.0,
             debris: 0.0,
             debris_width_deg: 6.0,
+            shine: 1.0,
         }
     }
 }
@@ -153,6 +159,13 @@ impl MoonSpec {
         self
     }
 
+    /// How bright the disc and the debris are drawn, times their usual
+    /// brightness (0..20), apart from the light on the land.
+    pub fn shine(mut self, shine: f32) -> Self {
+        self.shine = shine;
+        self
+    }
+
     pub fn validate(&self) -> crate::error::EngineResult<()> {
         let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
         if !ok(self.size, 0.1, 8.0)
@@ -165,10 +178,12 @@ impl MoonSpec {
             || !ok(self.cracks, 0.0, 1.0)
             || !ok(self.debris, 0.0, 1.0)
             || !ok(self.debris_width_deg, 1.0, 30.0)
+            || !ok(self.shine, 0.0, 20.0)
         {
             return Err(crate::error::EngineError::InvalidValue(
                 "moon out of range (size 0.1..8, period 0.1..10000 days, tilt -80..80, \
-                 brightness 0..10, cracks and debris 0..1, debris width 1..30 degrees)"
+                 brightness 0..10, cracks and debris 0..1, debris width 1..30 degrees, \
+                 shine 0..20)"
                     .into(),
             ));
         }
@@ -204,6 +219,7 @@ impl MoonSpec {
             cracks: self.cracks,
             debris: self.debris,
             debris_width: self.debris_width_deg.to_radians(),
+            shine: self.shine,
         }
     }
 }
@@ -230,6 +246,8 @@ pub struct MoonView {
     pub debris: f32,
     /// Width of the debris ribbon, radians.
     pub debris_width: f32,
+    /// See [`MoonSpec::shine`].
+    pub shine: f32,
 }
 
 /// Weather as the sky sees it.
@@ -451,6 +469,7 @@ pub fn sky_lighting(sun: Vec3, moon: Moon, wx: SkyWeather) -> SkyLighting {
         cracks: 0.0,
         debris: 0.0,
         debris_width: 0.1,
+        shine: 1.0,
     };
     sky_lighting_moons(sun, &[view], wx)
 }

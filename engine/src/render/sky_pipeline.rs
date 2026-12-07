@@ -204,7 +204,7 @@ impl SkyUniforms {
                 ss.x,
                 ss.y,
                 ss.z,
-                v.light / (v.radius / crate::sky::MOON_RADIUS).powi(2),
+                v.light / (v.radius / crate::sky::MOON_RADIUS).powi(2) * v.shine,
             ];
             self.moons[i * 3 + 2] = [v.color.x, v.color.y, v.color.z, *seed];
             self.moon_glow[i] = [v.radius / crate::sky::MOON_RADIUS, v.light, v.moon.lit, 0.0];
@@ -929,25 +929,29 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         let w = width * (0.45 + 0.55 * near) * (0.85 + 0.3 * pnoise(vec2<f32>(along * 2.3, seed)));
         let off = across - w * 0.3 * pnoise(vec2<f32>(along * 1.7 + 4.0, seed + 5.0));
         let x = off / w;
-        // A bright thread down the middle in a softer veil.
-        let core = exp(-x * x / 0.01);
-        let veil = exp(-x * x / 0.45);
+        // A luminous lane of dust down the middle in a wider veil: a band,
+        // not a line (a thin bright thread reads as a beam).
+        let core = exp(-x * x / 0.06);
+        let veil = exp(-x * x / 0.5);
         let thin = density * (0.25 + 0.75 * near);
         // Dust: fine streaks drawn out along the orbit, in clumps.
         let streak = 0.45 + 0.55 * pnoise(vec2<f32>(along * 60.0, x * 9.0 + seed));
-        let clumps = 0.55 + 0.45 * pnoise(vec2<f32>(along * 7.0, x * 1.5 + seed * 2.0));
-        let dust = (core * (1.2 + 2.0 * near) * streak + veil * 0.25 * clumps) * thin;
-        // Shards: many small ones all along, a few big ones round the moon.
+        let clumps = 0.4 + 0.6 * pnoise(vec2<f32>(along * 7.0, x * 1.5 + seed * 2.0));
+        let dust = (core * (0.55 + 0.9 * near) * streak + veil * 0.55 * clumps) * thin;
+        // Shards: countless specks, broken stones all along the band and
+        // boulders crowding round the moon.
         let grit = m.w * 0.12;
         let fine = m.w * 0.32;
-        let coarse = m.w * 1.1;
-        // Countless glinting specks, thickest down the bright thread.
+        let coarse = m.w * 0.9;
+        let boulder = m.w * 2.2;
         var shard = debris_shard(vec2<f32>(along, off) / grit, seed * 1.7 + 3.0,
-            (core * 0.8 + veil * 0.2) * thin, 0.7, direction, nrm) * 1.5;
+            (core * 0.6 + veil * 0.3) * thin, 0.7, direction, nrm) * 1.3;
         shard = max(shard, debris_shard(vec2<f32>(along, off) / fine, seed * 3.1,
-            veil * thin * 0.3, 0.8, direction, nrm));
+            veil * thin * 0.45, 0.8, direction, nrm));
         shard = max(shard, debris_shard(vec2<f32>(along, off) / coarse, seed * 5.3 + 11.0,
-            veil * thin * near * 0.7, 1.0, direction, nrm));
+            veil * thin * (0.3 + 0.6 * near), 1.0, direction, nrm));
+        shard = max(shard, debris_shard(vec2<f32>(along, off) / boulder, seed * 7.9 + 23.0,
+            veil * thin * near * 0.8, 1.0, direction, nrm));
         // Dust scatters most opposite the sun, like the moon's own phase.
         let phase = 0.35 + 0.65 * (1.0 - dot(direction, s.sun_dir)) * 0.5;
         let bright = s.moons[i * 3 + 1].w;
@@ -1474,6 +1478,11 @@ mod tests {
         // A whole moon sends none.
         let whole = uniforms_for(crate::sky::MoonSpec::new(1.0, 29.5, 0.5));
         assert_eq!(whole.moon_broken[0], [0.0; 4]);
+        // Shine draws the disc and the debris brighter, not the light.
+        assert!(spec.shine(25.0).validate().is_err());
+        let shining = uniforms_for(spec.shine(3.0));
+        assert!((shining.moons[1][3] - u.moons[1][3] * 3.0).abs() < 1e-4);
+        assert_eq!(shining.moon_glow[0][1], u.moon_glow[0][1]);
     }
 
     fn uniforms_for(moon: crate::sky::MoonSpec) -> super::SkyUniforms {
