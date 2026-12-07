@@ -1548,7 +1548,8 @@ fn fog_sun_visibility(p: vec3<f32>, d: f32) -> f32 {
     // some sun for surfaces, which have the sky's bounce on top).
     vis = min(vis, (height_visibility(p) - 0.42) / 0.58);
   }
-  return vis;
+  // Mist and dust go dark under passing clouds.
+  return vis * cloud_light(p);
 }
 // Lamplight reaching a point in the fog, toward the eye along `rd`:
 // each lamp through its phase and its shadow (one tap).

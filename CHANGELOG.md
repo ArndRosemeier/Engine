@@ -7,9 +7,25 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.144 (2026-12-07)
+## 0.148 (2026-12-07)
 
 - Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N)
+
+## 0.147 (2026-12-07)
+
+- Clouds that cover the sun: volumetric clouds cast drifting shadows on the land (a cloud shadow map from the same shapes the sky draws), the sun and its shadows go soft and faint under thin cloud, hazy air and local fog darken in a cloud's shadow so rays fan from the gaps, and the sun's disc hides behind far clouds instead of shining through the horizon haze. VolumetricClouds::shadows, ENGINE_CLOUD_SHADOWS=0, examples/cloud_shadows
+
+## 0.146 (2026-12-07)
+
+- Skinned UI: a label in a translucent colour fades whole (outline and shadow too), and SkinUi::label_faded fades any label, so a place name fades in and out without a dark ghost
+
+## 0.145 (2026-12-07)
+
+- Growth on ledges (LedgeGrowth): moss cushions that creep over the lip of a ledge, parapet or ruined deck and hang down its face, and grass tufts along its top that make a ragged fringe against the sky; rooted on the piece's own stone, so nothing stands over a missing block
+
+## 0.144 (2026-12-07)
+
+- Quarters of other peoples: a town site takes districts (District: a people's Culture in a wedge round the market), and the buildings there build that people's way. New cultures: Culture::dwarf (low houses of dark basalt, a new BuildingMat::Basalt that takes little lichen, low slate roofs, iron grilles, heavy lintels and door frames, massive chimneys, no flower boxes) and Culture::elf (pale cut limestone, steep green copper roofs with standing seams, RoofCover::Copper, spire finials, pointed hood mouldings over doors and windows, balconies). Village example: VILLAGE_CULTURE=valenport (the coastal town with dwarf, elf and halfling quarters), views dwarf and elf
 
 ## 0.143 (2026-12-07)
 
