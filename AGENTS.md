@@ -131,8 +131,9 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
   `report.json` (start here), `screenshot.png` (the last frame, look at it)
   and `shot-<N>.png` for `--shots`.
 - `report.json` has `passed`, `problems` (why it failed), the game's `checks`
-  and `values`, entity, body and lamp counts, the camera, and panics or
-  engine errors with their message.
+  and `values`, entity, body and lamp counts, the camera, the real
+  `window` size, `loading_seconds` (time until a loading screen went
+  away), and panics or engine errors with their message.
 - The run uses a fixed 1/60 s step, so the same program gives the same
   frames every time. Input is empty: drive the game for a check with a demo
   mode (see `ENGINE_PHYSICS_DEMO` in `examples/physics`) or by time.

@@ -1634,7 +1634,11 @@ seconds, the picture comparison, the game's checks and values, and a summary
 of the world (entities, bodies, lamps, camera). A panic or a fatal error also
 ends up in the report. On Linux without a display it runs under `xvfb-run`.
 The window is `--width`/`--height`, else `ENGINE_WIDTH`/`ENGINE_HEIGHT`, else
-1280x720 (`verify.py` prints which).
+1280x720 (`verify.py` prints which); the report's `window` is the size the
+run really drew (its `settings` are the game's own, before `ENGINE_*`).
+`wall_seconds` counts from program start; with a loading screen,
+`loading_seconds` is the time until it went away and
+`wall_seconds_after_loading` the time the counted frames took.
 
 Frames under a loading screen (`World::show_loading`) don't count: the run is
 so many frames of the game after it loaded, however long loading took on that

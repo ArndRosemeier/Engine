@@ -557,6 +557,9 @@ impl App {
             renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
             let sync_t = Instant::now();
             let size = renderer.size();
+            if let Some(v) = self.verify.as_mut() {
+                v.set_window(size.width, size.height);
+            }
             self.world
                 .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
             renderer.sync_world(&mut self.world);
@@ -733,7 +736,11 @@ impl App {
             let up_since = match self.loading.is_some() {
                 true => *self.loading_up_since.get_or_insert_with(Instant::now),
                 false => {
-                    self.loading_up_since = None;
+                    if self.loading_up_since.take().is_some() {
+                        if let Some(v) = self.verify.as_mut() {
+                            v.loading_ended();
+                        }
+                    }
                     Instant::now()
                 }
             };
