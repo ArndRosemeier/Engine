@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.138 (2026-12-07)
+
+- Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields); harbours: a town by the sea gets a stone quay along the waterline with flagstone paving, timber piers on piles out to deep water, cranes and cargo by the piers, nets and fish stalls, a way down from the market, and its tavern, harbour master, warehouses and fisherfolk on the quay (TownSite::harbour, settlement::harbour; VILLAGE_CULTURE=coastal VILLAGE_VIEW=quay)
+
 ## 0.137 (2026-12-07)
 
-- Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields)
+- spell_fx second pass against the references: the heal updraft is narrow and bright instead of a muddy column, the shadow curse shows strong violet veins and ash, the mez crystal cage is big enough to read round the head.
 
 ## 0.136 (2026-12-07)
 
