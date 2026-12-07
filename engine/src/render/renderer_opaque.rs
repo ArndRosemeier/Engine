@@ -232,8 +232,7 @@ impl Renderer {
         let jobs: Vec<usize> = (0..chunks.len()).filter(|&i| !keep[i]).collect();
         let recorded: Vec<wgpu::RenderBundle> = {
             use rayon::prelude::*;
-            crate::parallel::frame_pool()
-                .install(|| jobs.par_iter().map(|&i| record(chunks[i])).collect())
+            crate::parallel::frame_install(|| jobs.par_iter().map(|&i| record(chunks[i])).collect())
         };
         let indirect_draws = draws
             .iter()

@@ -320,7 +320,7 @@ impl Renderer {
         };
         if animated.len() >= crate::world::ANIM_PARALLEL_POSES {
             use rayon::prelude::*;
-            crate::parallel::frame_pool().install(|| {
+            crate::parallel::frame_install(|| {
                 poses
                     .par_iter_mut()
                     .zip(animated.par_iter())

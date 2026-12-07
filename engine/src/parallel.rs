@@ -46,6 +46,51 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     })
 }
 
+/// Time the caller spent waiting for a frame thread to pick its work up,
+/// since the last [`take_frame_wake_ms`] (nanoseconds).
+static FRAME_WAKE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `ENGINE_FRAME_KICK=0` leaves the frame threads to rayon's own waking.
+fn frame_kick() -> bool {
+    static KICK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *KICK.get_or_init(|| std::env::var("ENGINE_FRAME_KICK").map_or(true, |v| v.trim() != "0"))
+}
+
+/// Wake every sleeping frame thread, before work is handed to them.
+///
+/// Rayon wakes no sleeper for work that comes from outside the pool while
+/// one of its threads is "awake but idle", and trusts that thread to find
+/// the work. An idle thread yields its core between looks, and on Windows
+/// a yield hands the core to any other thread ready there (a background
+/// worker of lower priority too), which then keeps it until the next clock
+/// tick or two. The frame waited 15 or 33 ms for that one thread, every
+/// few seconds while the ground streamed. Woken, the others take the work.
+fn wake_frame_threads() {
+    if frame_kick() {
+        frame_pool().spawn_broadcast(|_| {});
+    }
+}
+
+/// Run `work` on the frame's threads and wait for it (what
+/// `frame_pool().install` does, with the threads woken first). The time
+/// until a thread starts on it is counted for `ENGINE_CPU_TRACE`
+/// (`pool.wake`).
+pub(crate) fn frame_install<R: Send>(work: impl FnOnce() -> R + Send) -> R {
+    wake_frame_threads();
+    let asked = std::time::Instant::now();
+    frame_pool().install(|| {
+        let waited = asked.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        FRAME_WAKE_NS.fetch_add(waited, std::sync::atomic::Ordering::Relaxed);
+        work()
+    })
+}
+
+/// Milliseconds the frame waited for its threads to start on work handed
+/// to them since the last call.
+pub(crate) fn take_frame_wake_ms() -> f32 {
+    FRAME_WAKE_NS.swap(0, std::sync::atomic::Ordering::Relaxed) as f32 / 1.0e6
+}
+
 /// Run `job` on a frame thread while `main` runs here, and return both
 /// results once both are done.
 ///
@@ -77,6 +122,7 @@ where
     A: Send,
 {
     let mut made = None;
+    wake_frame_threads();
     let here = frame_pool().in_place_scope(|scope| {
         scope.spawn(|_| made = Some(job()));
         main()

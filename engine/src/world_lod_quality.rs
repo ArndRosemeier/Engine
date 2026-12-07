@@ -594,8 +594,9 @@ impl World {
             stale_sets.iter().flat_map(assign_set).collect()
         } else {
             use rayon::prelude::*;
-            crate::parallel::frame_pool()
-                .install(|| stale_sets.par_iter().flat_map_iter(assign_set).collect())
+            crate::parallel::frame_install(|| {
+                stale_sets.par_iter().flat_map_iter(assign_set).collect()
+            })
         };
         for (entity, list) in updates {
             self.replace_instances(entity, list);

@@ -182,8 +182,7 @@ impl World {
         // Each clock is its own: on the frame's threads when there are many.
         let mut all: Vec<&mut AnimatedEntity> = self.animated.values_mut().collect();
         if all.len() >= ANIM_PARALLEL_CLOCKS {
-            crate::parallel::frame_pool()
-                .install(|| all.par_iter_mut().for_each(|e| e.animator.tick(dt)));
+            crate::parallel::frame_install(|| all.par_iter_mut().for_each(|e| e.animator.tick(dt)));
         } else {
             for e in all {
                 e.animator.tick(dt);
@@ -549,7 +548,7 @@ impl World {
         };
         let legs: Vec<_> = if with_ik.len() >= ANIM_PARALLEL_POSES {
             use rayon::prelude::*;
-            crate::parallel::frame_pool().install(|| with_ik.par_iter().map(leg_of).collect())
+            crate::parallel::frame_install(|| with_ik.par_iter().map(leg_of).collect())
         } else {
             with_ik.iter().map(leg_of).collect()
         };
@@ -587,8 +586,9 @@ impl World {
         };
         let updates: Vec<_> = if legs.len() >= ANIM_PARALLEL_POSES {
             use rayon::prelude::*;
-            crate::parallel::frame_pool()
-                .install(|| legs.into_par_iter().zip(patches).map(probe).collect())
+            crate::parallel::frame_install(|| {
+                legs.into_par_iter().zip(patches).map(probe).collect()
+            })
         } else {
             legs.into_iter().zip(patches).map(probe).collect()
         };

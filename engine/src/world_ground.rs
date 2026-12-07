@@ -178,7 +178,7 @@ impl World {
         let scanned: Vec<Scanned> = {
             use rayon::prelude::*;
             let world = &*self;
-            crate::parallel::frame_pool().install(|| {
+            crate::parallel::frame_install(|| {
                 world
                     .order
                     .par_iter()
@@ -208,7 +208,7 @@ impl World {
         let measured: Vec<(EntityId, (Vec3, f32))> = {
             use rayon::prelude::*;
             let entities = &self.entities;
-            crate::parallel::frame_pool().install(|| {
+            crate::parallel::frame_install(|| {
                 to_measure
                     .par_iter()
                     .filter_map(|o| entities.get(o).map(|e| (*o, sphere(&e.mesh))))
@@ -234,7 +234,7 @@ impl World {
         let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
             use rayon::prelude::*;
             let entities = &self.entities;
-            crate::parallel::frame_pool().install(|| {
+            crate::parallel::frame_install(|| {
                 to_build
                     .par_iter()
                     .map(|o| {
