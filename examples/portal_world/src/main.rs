@@ -143,10 +143,16 @@ fn main() -> EngineResult<()> {
                     .collect::<EngineResult<_>>()?,
             });
             ground = Some(land.clone());
-            world.set_stream(Some(WorldStream::from_arc(
-                land.clone(),
-                StreamSettings::default(),
-            )))?;
+            world.set_stream(Some(
+                WorldStream::from_arc(land.clone(), StreamSettings::default()).with_terrain(|t| {
+                    // Grass here and, through the portal, at the far end.
+                    t.with_grass(Some(Grass {
+                        height: 0.4,
+                        density: 1.5,
+                        distance: 50.0,
+                    }))
+                }),
+            ))?;
 
             // The openings face +Z; walking through the near one (towards
             // -Z) comes out of the far one walking along its +Z.
@@ -196,6 +202,14 @@ fn main() -> EngineResult<()> {
 
         let views = world.far_views().len();
         world.report("far_views", views);
+        // The grass seen through the portal grows on a map round its far end.
+        world.report("far_grass_map", world.ground_map_view().is_some());
+        if look_only && frame.time > 2.0 {
+            world.check(
+                "the far end has a grass map",
+                world.ground_map_view().is_some(),
+            );
+        }
         world.report("walker_x", pos.x);
         if let Some(stats) = world.stream().map(|s| s.stats()) {
             world.report("stream_tiles", stats.tiles);

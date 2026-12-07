@@ -916,6 +916,17 @@ pub struct Renderer {
     /// (building elements, rebuilt bundles).
     static_shadow_epoch: u64,
     clipmap: Option<ClipmapRenderer>,
+    /// Grass seen through a portal (`ClipmapRenderer::for_portal`) and what
+    /// it grows from this frame; aimed when the first view through a portal
+    /// into the main space is drawn.
+    portal_grass: Option<ClipmapRenderer>,
+    portal_grass_input: Option<(crate::proc_terrain::Grass, clipmap::GrassFrame)>,
+    /// The portal grass is aimed at the view being drawn now.
+    portal_grass_live: bool,
+    /// The portal grass was aimed this frame (one view a frame has grass).
+    portal_grass_used: bool,
+    /// The scene view-projection written last (`write_scene_uniforms`).
+    scene_view_proj: glam::Mat4,
     /// Texture sets and paint maps of a painted streamed ground.
     ground_paint: ground_paint::GroundPaintGpu,
     /// Ground pipelines, built on a worker thread at startup.

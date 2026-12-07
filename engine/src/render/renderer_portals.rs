@@ -130,12 +130,33 @@ impl Renderer {
                 } else {
                     camera.clone()
                 };
-                self.write_scene_uniforms(
+                let slot = self.write_scene_uniforms(
                     world,
                     &scene_camera,
                     clip_plane,
                     SceneUniformTarget::Portal,
-                )
+                );
+                // Grass in the first view through a portal into the main
+                // space this frame, aimed from this view's eye.
+                if level == 1
+                    && space == SpaceId::DEFAULT
+                    && draw_environment
+                    && !self.portal_grass_used
+                {
+                    if let (Some(pg), Some((g, f))) =
+                        (self.portal_grass.as_mut(), self.portal_grass_input)
+                    {
+                        self.portal_grass_live = pg.retarget_grass(
+                            &self.queue,
+                            self.scene_view_proj,
+                            self.view_eye,
+                            &g,
+                            f,
+                        );
+                        self.portal_grass_used = self.portal_grass_live;
+                    }
+                }
+                slot
             }
         };
         pass.set_stencil_reference(u32::from(level));
@@ -150,6 +171,7 @@ impl Renderer {
             uniform_slot,
         };
         self.draw_space_scene(pass, world, space, main_cull, view, scene);
+        self.portal_grass_live = false;
 
         // Looking through portals needs the stencil to keep the far space
         // inside the doorway. Without one (a GPU without Depth32FloatStencil8,
