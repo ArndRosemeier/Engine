@@ -1389,6 +1389,7 @@ cargo run --release -p <name>
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `portal_world` | A portal in a streamed world: look through to land kilometres away, walk through onto it |
+| `critters` | Small life: butterflies, moths at lamps, songbird flocks that lift off, fireflies and midges |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

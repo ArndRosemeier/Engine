@@ -60,6 +60,7 @@ members = [
     "examples/cloud_shadows",
     "examples/eyes",
     "examples/portal_world",
+    "examples/critters",
 ]
 default-members = ["engine"]
 
