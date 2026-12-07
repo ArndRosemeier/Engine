@@ -9,7 +9,9 @@
 //! - N and M: an hour earlier or later.
 //!
 //! `ENGINE_SKY_HOUR=21.5` sets the time (dusk is around 19.5),
-//! `ENGINE_LAMPS_VIEW=street|fire|above` picks a starting view,
+//! `ENGINE_LAMPS_VIEW=street|fire|above|cellar|cellar_east` picks a starting view (the
+//! cellar is a closed stone room with one torch: what you see behind the
+//! pillar is lamplight bounced off the walls, `ENGINE_GI_LAMPS=0` without),
 //! `ENGINE_LAMPS_WEATHER=fog|rain` brings mist or rain: the lamps light the
 //! air around them, shadows included.
 use engine::prelude::*;
@@ -89,6 +91,65 @@ fn street_lamp(world: &mut World, foot: Vec3) -> EngineResult<Vec3> {
     Ok(bulb_at - Vec3::Y * 0.2)
 }
 
+/// A closed stone room east of the hamlet with a pillar in the middle and a
+/// torch on the west wall: the pillar's far side, the ceiling and the east
+/// end only see the torch through what its light bounces off.
+fn cellar(world: &mut World, at: Vec3) -> EngineResult<()> {
+    // Walls and vault as thick as a cellar dug into the hill: light probes
+    // sit 2 m apart, and thinner walls would let them see the night outside.
+    let (w, h, d, t) = (10.0, 3.6, 8.0, 1.6);
+    let stone = rgb(150, 138, 120);
+    let mut room = Mesh::new();
+    // Floor (deep, so slopes don't open a gap), ceiling, four walls: thick
+    // slabs, so each face looks into the room.
+    room.add_box(
+        Vec3::new(0.0, -1.0, 0.0),
+        Vec3::new(w + 2.0 * t, 2.0, d + 2.0 * t),
+        rgb(118, 108, 96),
+    )?;
+    room.add_box(
+        Vec3::new(0.0, h + t * 0.5, 0.0),
+        Vec3::new(w + 2.0 * t, t, d + 2.0 * t),
+        stone,
+    )?;
+    for side in [-1.0, 1.0] {
+        room.add_box(
+            Vec3::new(side * (w + t) * 0.5, h * 0.5, 0.0),
+            Vec3::new(t, h, d),
+            stone,
+        )?;
+        room.add_box(
+            Vec3::new(0.0, h * 0.5, side * (d + t) * 0.5),
+            Vec3::new(w + 2.0 * t, h, t),
+            stone,
+        )?;
+    }
+    room.add_box(
+        Vec3::new(0.0, h * 0.5, 0.0),
+        Vec3::new(1.0, h, 1.0),
+        rgb(170, 160, 142),
+    )?;
+    // Crates by the east wall, in the pillar's shadow.
+    room.add_box(Vec3::new(4.0, 0.4, 1.6), Vec3::splat(0.8), rgb(130, 96, 62))?;
+    room.add_box(Vec3::new(3.9, 1.1, 1.5), Vec3::splat(0.6), rgb(130, 96, 62))?;
+    room.add_box(
+        Vec3::new(3.2, 0.35, 2.8),
+        Vec3::splat(0.7),
+        rgb(120, 88, 58),
+    )?;
+    let id = world.spawn(room);
+    world.set_place(id, Place::new(at.x, at.y, at.z))?;
+    // The torch: a bracket and a flame on the west wall.
+    let torch = at + Vec3::new(-w * 0.5 + 0.35, 1.9, 0.0);
+    let mut flame = Mesh::ball(Vec3::ZERO, 0.09, rgb(255, 190, 110))?;
+    flame.set_surface_material(glow(6.0));
+    let f = world.spawn(flame);
+    world.set_place(f, Place::new(torch.x, torch.y, torch.z))?;
+    world.set_casts_shadow(f, false)?;
+    world.add_lamp(Lamp::fire(torch + Vec3::X * 0.1).flicker(0.15))?;
+    Ok(())
+}
+
 fn main() -> EngineResult<()> {
     let rules = demo_terrain_rules();
     let ground = HeightField::new(rules.clone());
@@ -97,7 +158,18 @@ fn main() -> EngineResult<()> {
     let mut hour = setting("ENGINE_SKY_HOUR")
         .and_then(|h| h.parse::<f32>().ok())
         .unwrap_or(21.5);
+    let cellar_at = {
+        // On the highest ground under it, so the land never pokes through.
+        let (x, z) = (HOME.0 + 46.0, HOME.1 - 4.0);
+        let top = (-6..=6)
+            .flat_map(|i| (-5..=5).map(move |j| (i as f32, j as f32)))
+            .map(|(i, j)| gy(x + i, z + j))
+            .fold(f32::MIN, f32::max);
+        Vec3::new(x, top + 0.05, z)
+    };
     let (eye, yaw, pitch) = match setting("ENGINE_LAMPS_VIEW").as_deref() {
+        Some("cellar") => (cellar_at + Vec3::new(4.3, 1.6, -3.4), -50.0, 8.0),
+        Some("cellar_east") => (cellar_at + Vec3::new(4.6, 3.0, 0.0), -90.0, -20.0),
         Some("fire") => (home + Vec3::new(5.0, 1.8, -4.0), -34.0, -12.0),
         Some("above") => (home + Vec3::new(-22.0, 18.0, -22.0), 45.0, -32.0),
         _ => (home + Vec3::new(-14.0, 3.0, -16.0), 38.0, -8.0),
@@ -160,6 +232,8 @@ fn main() -> EngineResult<()> {
                     .fold(f32::MAX, f32::min);
                 cottage(world, Vec3::new(x, low - 0.1, z), yaw, size)?;
             }
+
+            cellar(world, cellar_at)?;
 
             // A row of street lamps along the path into the square.
             for i in 0..4 {

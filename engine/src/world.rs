@@ -729,12 +729,14 @@ impl EyeAdaptation {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlobalIllumination {
     probe_spacing_m: f32,
+    lamp_bounce: f32,
 }
 
 impl Default for GlobalIllumination {
     fn default() -> Self {
         Self {
             probe_spacing_m: 2.0,
+            lamp_bounce: 1.0,
         }
     }
 }
@@ -749,11 +751,28 @@ impl GlobalIllumination {
                 "GI probe spacing must be finite and > 0".into(),
             ));
         }
-        Ok(Self { probe_spacing_m })
+        Ok(Self {
+            probe_spacing_m,
+            ..Self::default()
+        })
     }
 
     pub fn probe_spacing_m(self) -> f32 {
         self.probe_spacing_m
+    }
+
+    /// How much lamplight bounces (1 by default, 0 for sun and sky only).
+    /// Lamps light the walls, floor and ceiling around them, and that light
+    /// reaches what the lamp itself does not see: the far side of a pillar,
+    /// the ceiling above a torch, a room lit through its doorway.
+    pub fn with_lamp_bounce(mut self, strength: f32) -> EngineResult<Self> {
+        require_finite_non_negative("GI lamp bounce", strength)?;
+        self.lamp_bounce = strength;
+        Ok(self)
+    }
+
+    pub fn lamp_bounce(self) -> f32 {
+        self.lamp_bounce
     }
 }
 
