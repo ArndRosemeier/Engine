@@ -35,10 +35,13 @@
 //! furnished (`settlement::interior`); views `inn`, `shop` and `temple`
 //! stand inside the first of each, by the door, looking in, the hearth lit.
 
+mod herds;
+
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
 use engine::settlement::camp::{plan_camp, CampSite, CampThing};
 use engine::settlement::harbour::HarbourSite;
+use engine::settlement::livestock::HerdPlace;
 use engine::settlement::town::{
     plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind, StreetKind, TownPlan,
     TownSite, WallRules,
@@ -347,6 +350,9 @@ fn painted_ground(world: &mut World, plan: &TownPlan) -> EngineResult<Arc<TownGr
 struct Scene {
     eye: Vec3,
     at: Vec3,
+    /// The farm animals (farm views, `VILLAGE_ANIMALS`) and the ground they walk on.
+    herds: Option<Herds>,
+    ground: Option<Arc<dyn Fn(f32, f32) -> f32>>,
 }
 
 /// An orc war-camp on red steppe ground instead of a village
@@ -520,7 +526,10 @@ fn main() -> EngineResult<()> {
                 // farmsteads and paddocks round it.
                 site.farmland = std::env::var("VILLAGE_FARMLAND").is_ok_and(|v| v != "0")
                     || view == "farm"
-                    || view == "fields";
+                    || view == "fields"
+                    || view == "paddock"
+                    || view == "herd"
+                    || view == "poultry";
                 let plan = plan_town(&site);
                 let land = &plan.farmland;
                 if site.farmland {
@@ -575,6 +584,10 @@ fn main() -> EngineResult<()> {
                     town.as_ref()
                         .map_or(height(x, z), |t| t.height(x, z, height(x, z)))
                 };
+                let walk_on: Arc<dyn Fn(f32, f32) -> f32> = {
+                    let h = height.clone();
+                    Arc::new(move |x: f32, z: f32| h(x as f64, z as f64) as f32)
+                };
                 if !painted {
                     let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
                     meadow.paint_all(rgb(255, 255, 255));
@@ -593,6 +606,9 @@ fn main() -> EngineResult<()> {
                     world.spawn(streets);
                 }
 
+                let mut herd_view: Option<(Vec3, Vec3)> = None;
+                // Live hens replace the dressing's when the animals are the real ones.
+                let live_hens = std::env::var("VILLAGE_ANIMALS").is_ok() && site.farmland;
                 let inside_view = matches!(view.as_str(), "inn" | "shop" | "temple");
                 let interiors =
                     inside_view || std::env::var("VILLAGE_INTERIORS").is_ok_and(|v| v != "0");
@@ -602,6 +618,7 @@ fn main() -> EngineResult<()> {
                     &height,
                     TownLook {
                         interiors,
+                        hens: !live_hens,
                         ..TownLook::default()
                     },
                 )?;
@@ -711,6 +728,34 @@ fn main() -> EngineResult<()> {
                             world.report("inside storeys", inside.storeys.len());
                         }
                     }
+                }
+                if site.farmland {
+                    if let Some((h, placed)) = herds::plant(world, &plan, &*walk_on)? {
+                        // Views `herd` (the biggest herd out in the fields) and
+                        // `poultry` (the first farm yard): 9 m off, looking at them.
+                        let pick = match view.as_str() {
+                            "herd" => (placed.iter())
+                                .filter(|(p, _)| matches!(p, HerdPlace::Field(_)))
+                                .max_by_key(|(_, id)| h.animals(*id).count()),
+                            "poultry" => {
+                                placed.iter().find(|(p, _)| matches!(p, HerdPlace::Yard(_)))
+                            }
+                            _ => None,
+                        };
+                        if let Some((_, id)) = pick {
+                            let pts: Vec<Vec2> = h.animals(*id).map(|a| a.at).collect();
+                            let mid = pts.iter().copied().sum::<Vec2>() / pts.len().max(1) as f32;
+                            let back = if view == "herd" { 14.0 } else { 6.0 };
+                            let e = mid + Vec2::new(0.6, 0.8) * back;
+                            let y = |p: Vec2| walk_on(p.x, p.y);
+                            herd_view = Some((
+                                Vec3::new(e.x, y(e) + if view == "herd" { 3.0 } else { 1.6 }, e.y),
+                                Vec3::new(mid.x, y(mid) + 0.4, mid.y),
+                            ));
+                        }
+                        scene.herds = Some(h);
+                    }
+                    scene.ground = Some(walk_on.clone());
                 }
 
                 // Beacons burning on the wall's towers.
@@ -970,6 +1015,19 @@ fn main() -> EngineResult<()> {
                             g.z as f32 - oz as f32 * 25.0,
                         );
                     }
+                } else if let (true, Some(p)) = (view == "paddock", plan.farmland.paddocks.first())
+                {
+                    // Over the paddock's fence by the gate, looking in.
+                    let [cx, cz] = engine::settlement::geom2::poly_centroid(&p.poly);
+                    let [gx, gz, _] = p.gate;
+                    let (ox, oz) = (gx - cx, gz - cz);
+                    let l = ox.hypot(oz).max(1.0);
+                    let (ex, ez) = (
+                        gx + ox / l * 5.0 - oz / l * 3.0,
+                        gz + oz / l * 5.0 + ox / l * 3.0,
+                    );
+                    scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                    scene.at = Vec3::new(cx as f32, height(cx, cz) as f32 + 0.6, cz as f32);
                 } else if let (true, Some(f)) = (
                     view == "farm" || view == "fields",
                     plan.farmland.farms.first(),
@@ -1018,6 +1076,9 @@ fn main() -> EngineResult<()> {
                     let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));
                     scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 3.0, az as f32);
                 }
+                if let Some((e, a)) = herd_view {
+                    (scene.eye, scene.at) = (e, a);
+                }
                 // VILLAGE_EYE / VILLAGE_AT = "x,y,z": any camera.
                 let v3 = |k: &str| -> Option<Vec3> {
                     let v: Vec<f32> = std::env::var(k)
@@ -1039,6 +1100,14 @@ fn main() -> EngineResult<()> {
                 world.report("lots", plan.lots.len());
                 world.check("the village has houses", plan.buildings.len() > 10);
             }
+        }
+        if let (Some(h), Some(g)) = (scene.herds.as_mut(), scene.ground.as_ref()) {
+            h.tick(world, frame.dt, &**g)?;
+            let (lying, grazing, walking, standing) = h.activity();
+            world.report("animals lying", lying);
+            world.report("animals grazing", grazing);
+            world.report("animals walking", walking);
+            world.report("animals standing", standing);
         }
         let d = (scene.at - scene.eye).normalize();
         world.look_first_person(

@@ -73,6 +73,7 @@ pub mod grading;
 pub mod ground_map;
 pub mod ground_paint;
 pub(crate) mod ground_probe;
+pub mod herd;
 pub mod hierarchy;
 pub mod hud;
 pub mod input;
@@ -204,7 +205,7 @@ pub use physics::{
     TriggerEvent, TriggerShape,
 };
 pub use place::{GlobalPlace, MeshInstance, Place};
-pub use portal::{Portal, PortalId, PortalSettings, SpaceId};
+pub use portal::{Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_PULL_M, MAX_FAR_VIEWS};
 pub use proc_terrain::{
     demo_terrain_rules, ClipmapConfig, Grass, HeightField, ProcTerrain, TerrainLayers,
 };

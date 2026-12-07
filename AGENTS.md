@@ -437,6 +437,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Skin, hair and cloth on characters | README "Materials in depth" (`SurfaceLook`, `AnimatedModel::set_look`) |
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
+| Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |
@@ -458,6 +459,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
+| A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

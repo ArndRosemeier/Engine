@@ -19,6 +19,14 @@ pub const PORTAL_TELEPORT_SETBACK: f32 = 0.42;
 /// Eye still grazes the plane within this band; keep drawing the portal.
 pub const PORTAL_VISIBILITY_PLANE_EPS: f32 = 0.04;
 const PORTAL_THRESHOLD_SETBACK: f32 = 0.12;
+/// An open portal this near the camera (metres) has its far side loaded and
+/// drawn in detail (see [`crate::world::World::far_views`]).
+pub const FAR_VIEW_PULL_M: f32 = 300.0;
+/// A far view nearer the camera than this adds nothing the camera's own
+/// view does not.
+pub const FAR_VIEW_MIN_M: f32 = 48.0;
+/// The most far views a game may set (see [`crate::world::World::set_far_views`]).
+pub const MAX_FAR_VIEWS: usize = 8;
 
 /// A named pocket of the world. Entities in different spaces never draw
 /// together, so a house interior can sit on top of the yard in coordinates.

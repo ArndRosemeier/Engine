@@ -1,0 +1,1275 @@
+//! Herds: animals that graze, wander and rest inside a pen.
+//!
+//! A herd is a few animals of one or more kinds (cows and a calf, hens and a
+//! rooster) kept inside a polygon: a paddock's fence line, a farm yard, a
+//! common pasture. Each animal picks what to do next on its own: graze on the
+//! spot, stand and look round, wander a few metres to a fresh patch (towards
+//! the others, keeping its distance from them), go to a trough or a hen
+//! house now and then, lie down for a while and get up again. They turn
+//! before they walk, tilt with the slope and never leave the pen.
+//!
+//! Every kind is one [`crate::crowd`] crowd for all herds, so a hundred cows
+//! are one instanced draw far away and full animated characters close by.
+//!
+//! ```no_run
+//! # use engine::prelude::*;
+//! # use std::sync::Arc;
+//! # fn demo(world: &mut World, cow: Arc<AnimatedModel>) -> EngineResult<()> {
+//! let mut herds = Herds::new();
+//! let cows = herds.add_animal(
+//!     Animal::new("cow", cow, "Idle", "Walk_100")
+//!         .graze(["Idle_2", "Idle_3"])
+//!         .rest(Rest::lying("Lying").down("IdleToLying").up("LyingToStand")),
+//! )?;
+//! let pen = vec![Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 15.0), Vec2::new(0.0, 15.0)];
+//! let ground = |_x: f32, _z: f32| 0.0;
+//! herds.add_herd(world, Herd::new(pen).animals(cows, 3).seed(7), &ground)?;
+//! // Every frame:
+//! herds.tick(world, 1.0 / 60.0, &ground)?;
+//! # Ok(()) }
+//! ```
+
+use crate::anim::{globals_from_locals, sample_locals, AnimatedModel};
+use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
+use crate::error::{EngineError, EngineResult};
+use crate::place::Place;
+use crate::world::World;
+use glam::{Vec2, Vec3};
+use std::sync::Arc;
+
+/// How an animal lies down and gets up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rest {
+    /// The clip it lies in (looping).
+    pub lying: String,
+    /// Played once from standing to lying.
+    pub down: Option<String>,
+    /// Played once from lying to standing.
+    pub up: Option<String>,
+    /// Seconds it stays down (min, max).
+    pub seconds: (f32, f32),
+}
+
+impl Rest {
+    /// Lying in `clip`; without `down` and `up` it fades in and out.
+    pub fn lying(clip: impl Into<String>) -> Self {
+        Self {
+            lying: clip.into(),
+            down: None,
+            up: None,
+            seconds: (25.0, 90.0),
+        }
+    }
+
+    /// The clip from standing to lying.
+    pub fn down(mut self, clip: impl Into<String>) -> Self {
+        self.down = Some(clip.into());
+        self
+    }
+
+    /// The clip from lying to standing.
+    pub fn up(mut self, clip: impl Into<String>) -> Self {
+        self.up = Some(clip.into());
+        self
+    }
+
+    /// How long it stays down, in seconds.
+    pub fn seconds(mut self, min: f32, max: f32) -> Self {
+        self.seconds = (min, max);
+        self
+    }
+}
+
+/// One kind of animal: its model, which clip does what, and its manners.
+#[derive(Clone, Debug)]
+pub struct Animal {
+    /// For messages and reports.
+    pub name: String,
+    pub model: Arc<AnimatedModel>,
+    /// Standing still.
+    pub idle: String,
+    /// Walking (played faster or slower to match the speed).
+    pub walk: String,
+    /// The ground speed the walk clip was made for (m/s); measured from the
+    /// clip when not given ([`AnimatedModel::stance_speed`]).
+    pub walk_mps: Option<f32>,
+    /// Other standing loops: looking round, flicking the tail.
+    pub idles: Vec<String>,
+    /// Head-down loops on the spot.
+    pub graze: Vec<String>,
+    /// A slow head-down walk (and its ground speed, m/s; measured when 0).
+    pub graze_walk: Option<(String, f32)>,
+    /// Lying down, for those that do.
+    pub rest: Option<Rest>,
+    /// How fast it goes from spot to spot (m/s); its walk clip's speed when
+    /// not given, so its feet keep to the ground.
+    pub wander_mps: Option<f32>,
+    /// How far it keeps from the others (m, centre to centre).
+    pub space_m: f32,
+    /// Turning speed (degrees per second).
+    pub turn_dps: f32,
+    /// Size spread: each animal is scaled by a value in this range.
+    pub scale: (f32, f32),
+    /// Share of its time spent grazing (0..1); the rest is standing,
+    /// wandering and resting.
+    pub grazing: f32,
+    /// How much it likes the others' company (0 loner .. 1 sticks close).
+    pub flocking: f32,
+    /// Full animated characters within this distance (m).
+    pub near_m: f32,
+    /// At most this many full characters of this kind at once.
+    pub max_near: usize,
+    /// Not drawn beyond this distance (m).
+    pub far_m: f32,
+}
+
+impl Animal {
+    /// A kind from its model and its idle and walk clips.
+    pub fn new(
+        name: impl Into<String>,
+        model: Arc<AnimatedModel>,
+        idle: impl Into<String>,
+        walk: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            model,
+            idle: idle.into(),
+            walk: walk.into(),
+            walk_mps: None,
+            idles: Vec::new(),
+            graze: Vec::new(),
+            graze_walk: None,
+            rest: None,
+            wander_mps: None,
+            space_m: 2.5,
+            turn_dps: 70.0,
+            scale: (0.93, 1.07),
+            grazing: 0.55,
+            flocking: 0.6,
+            near_m: 30.0,
+            max_near: 10,
+            far_m: 420.0,
+        }
+    }
+
+    /// The walk clip's own ground speed (m/s), instead of measuring it.
+    pub fn walk_speed(mut self, mps: f32) -> Self {
+        self.walk_mps = Some(mps);
+        self
+    }
+
+    /// More standing loops.
+    pub fn idles<S: Into<String>>(mut self, clips: impl IntoIterator<Item = S>) -> Self {
+        self.idles = clips.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Head-down loops on the spot.
+    pub fn graze<S: Into<String>>(mut self, clips: impl IntoIterator<Item = S>) -> Self {
+        self.graze = clips.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// A slow walk with the head down; `mps` its ground speed (0: measure).
+    pub fn graze_walk(mut self, clip: impl Into<String>, mps: f32) -> Self {
+        self.graze_walk = Some((clip.into(), mps));
+        self
+    }
+
+    /// It lies down now and then.
+    pub fn rest(mut self, rest: Rest) -> Self {
+        self.rest = Some(rest);
+        self
+    }
+
+    /// Wandering speed (m/s).
+    pub fn wander_speed(mut self, mps: f32) -> Self {
+        self.wander_mps = Some(mps);
+        self
+    }
+
+    /// Distance kept from the others (m).
+    pub fn space(mut self, metres: f32) -> Self {
+        self.space_m = metres;
+        self
+    }
+
+    /// Turning speed (degrees per second).
+    pub fn turn_speed(mut self, dps: f32) -> Self {
+        self.turn_dps = dps;
+        self
+    }
+
+    /// Size spread (each animal gets a scale in `min..max`).
+    pub fn scale(mut self, min: f32, max: f32) -> Self {
+        self.scale = (min, max);
+        self
+    }
+
+    /// Share of its time spent grazing (0..1).
+    pub fn grazing(mut self, share: f32) -> Self {
+        self.grazing = share;
+        self
+    }
+
+    /// How close it keeps to the others (0..1).
+    pub fn flocking(mut self, amount: f32) -> Self {
+        self.flocking = amount;
+        self
+    }
+
+    /// Full characters within `metres`, at most `max` of them.
+    pub fn near(mut self, metres: f32, max: usize) -> Self {
+        self.near_m = metres;
+        self.max_near = max;
+        self
+    }
+
+    /// Not drawn beyond `metres`.
+    pub fn far(mut self, metres: f32) -> Self {
+        self.far_m = metres;
+        self
+    }
+
+    /// Every clip it uses besides idle and walk (the crowd's poses).
+    fn poses(&self) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        let mut add = |s: &String| {
+            if !v.contains(s) {
+                v.push(s.clone());
+            }
+        };
+        self.idles.iter().for_each(&mut add);
+        self.graze.iter().for_each(&mut add);
+        if let Some((c, _)) = &self.graze_walk {
+            add(c);
+        }
+        if let Some(r) = &self.rest {
+            add(&r.lying);
+            r.down.iter().for_each(&mut add);
+            r.up.iter().for_each(&mut add);
+        }
+        v
+    }
+
+    fn validate(&self) -> EngineResult<()> {
+        let bad = |m: String| {
+            Err(EngineError::InvalidValue(format!(
+                "animal {:?}: {m}",
+                self.name
+            )))
+        };
+        let pos = |v: f32| v.is_finite() && v > 0.0;
+        if !self.wander_mps.is_none_or(pos) || !pos(self.space_m) || !pos(self.turn_dps) {
+            return bad("wander speed, space and turn speed must be > 0".into());
+        }
+        if !pos(self.scale.0) || self.scale.1 < self.scale.0 || !self.scale.1.is_finite() {
+            return bad("scale must be > 0 and min <= max".into());
+        }
+        if !(0.0..=1.0).contains(&self.grazing) || !(0.0..=1.0).contains(&self.flocking) {
+            return bad("grazing and flocking must be within 0..=1".into());
+        }
+        if let Some(r) = &self.rest {
+            if !pos(r.seconds.0) || r.seconds.1 < r.seconds.0 {
+                return bad("rest seconds must be > 0 and min <= max".into());
+            }
+        }
+        if let Some(v) = self.walk_mps {
+            if !pos(v) {
+                return bad("walk speed must be > 0".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An animal's set-up as data (a JSON file per game): which clip does
+/// what and its manners; [`AnimalSpec::animal`] makes the [`Animal`] once
+/// its model is loaded from `file`.
+///
+/// ```json
+/// { "file": "cow.glb", "idle": "Idle_2", "walk": "Walk_100", "walk_mps": 1.0,
+///   "graze": ["Idle", "Idle_3"],
+///   "rest": { "lying": "Sitting02", "down": "IdleToLying", "up": "LyingToStand" },
+///   "space_m": 2.8, "grazing": 0.6 }
+/// ```
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimalSpec {
+    /// The model file (relative to the folder the game keeps them in).
+    pub file: String,
+    pub idle: String,
+    pub walk: String,
+    /// The walk clip's ground speed; measured when left out.
+    #[serde(default)]
+    pub walk_mps: Option<f32>,
+    #[serde(default)]
+    pub idles: Vec<String>,
+    #[serde(default)]
+    pub graze: Vec<String>,
+    /// A head-down walk (its speed is measured).
+    #[serde(default)]
+    pub graze_walk: Option<String>,
+    #[serde(default)]
+    pub rest: Option<RestSpec>,
+    #[serde(default)]
+    pub wander_mps: Option<f32>,
+    #[serde(default)]
+    pub space_m: Option<f32>,
+    #[serde(default)]
+    pub turn_dps: Option<f32>,
+    /// Size spread [min, max].
+    #[serde(default)]
+    pub scale: Option<[f32; 2]>,
+    #[serde(default)]
+    pub grazing: Option<f32>,
+    #[serde(default)]
+    pub flocking: Option<f32>,
+}
+
+/// [`Rest`] as data.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestSpec {
+    pub lying: String,
+    #[serde(default)]
+    pub down: Option<String>,
+    #[serde(default)]
+    pub up: Option<String>,
+}
+
+impl AnimalSpec {
+    /// The animal, named `name`, with its loaded `model`.
+    pub fn animal(&self, name: &str, model: Arc<AnimatedModel>) -> Animal {
+        let mut a = Animal::new(name, model, &self.idle, &self.walk)
+            .idles(self.idles.iter().cloned())
+            .graze(self.graze.iter().cloned());
+        a.walk_mps = self.walk_mps;
+        a.wander_mps = self.wander_mps;
+        a.graze_walk = self.graze_walk.clone().map(|g| (g, 0.0));
+        a.rest = self.rest.as_ref().map(|r| Rest {
+            down: r.down.clone(),
+            up: r.up.clone(),
+            ..Rest::lying(&r.lying)
+        });
+        if let Some(v) = self.space_m {
+            a.space_m = v;
+        }
+        if let Some(v) = self.turn_dps {
+            a.turn_dps = v;
+        }
+        if let Some([lo, hi]) = self.scale {
+            a.scale = (lo, hi);
+        }
+        if let Some(v) = self.grazing {
+            a.grazing = v;
+        }
+        if let Some(v) = self.flocking {
+            a.flocking = v;
+        }
+        a
+    }
+}
+
+/// A kind added with [`Herds::add_animal`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AnimalKind(pub u32);
+
+/// A herd added with [`Herds::add_herd`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HerdId(pub u32);
+
+/// A herd to put down: its pen, who is in it, and what draws them.
+#[derive(Clone, Debug)]
+pub struct Herd {
+    /// The pen's outline on the ground (x, z), either winding.
+    pub pen: Vec<Vec2>,
+    /// Kinds and how many of each.
+    pub animals: Vec<(AnimalKind, usize)>,
+    /// Spots they go to now and then (a trough, a gate, a hen house).
+    pub draws: Vec<Vec2>,
+    /// Picks the starting spots and every choice after.
+    pub seed: u32,
+}
+
+impl Herd {
+    /// An empty herd in `pen` (x, z points).
+    pub fn new(pen: Vec<Vec2>) -> Self {
+        Self {
+            pen,
+            animals: Vec::new(),
+            draws: Vec::new(),
+            seed: 1,
+        }
+    }
+
+    /// `count` animals of `kind`.
+    pub fn animals(mut self, kind: AnimalKind, count: usize) -> Self {
+        self.animals.push((kind, count));
+        self
+    }
+
+    /// A spot that draws them now and then.
+    pub fn draw_to(mut self, at: Vec2) -> Self {
+        self.draws.push(at);
+        self
+    }
+
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
+        self
+    }
+}
+
+/// What an animal is doing, as [`Herds::animals`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AnimalState {
+    Standing,
+    Grazing,
+    Walking,
+    /// Lying down, lying or getting up.
+    Resting,
+}
+
+/// One animal of a herd, as [`Herds::animals`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnimalView {
+    /// Its place in the herd (stable while the herd lives).
+    pub index: usize,
+    pub kind: AnimalKind,
+    /// Where it stands (x, z) and which way it faces (degrees).
+    pub at: Vec2,
+    pub yaw: f32,
+    pub scale: f32,
+    pub state: AnimalState,
+}
+
+/// What an animal is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Act {
+    /// Standing in a standing loop (index into idles, or the plain idle).
+    Stand(Option<usize>),
+    /// Grazing on the spot (index into graze).
+    Graze(usize),
+    /// Going to a spot; head down when `grazing`.
+    Walk {
+        to: Vec2,
+        grazing: bool,
+    },
+    /// Lying down (the down clip).
+    LieDown,
+    Lying,
+    /// Getting up (the up clip).
+    GetUp,
+}
+
+impl Act {
+    fn state(self) -> AnimalState {
+        match self {
+            Act::Lying | Act::LieDown | Act::GetUp => AnimalState::Resting,
+            Act::Graze(_) => AnimalState::Grazing,
+            Act::Walk { .. } => AnimalState::Walking,
+            Act::Stand(_) => AnimalState::Standing,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Beast {
+    kind: usize,
+    agent: CrowdAgentId,
+    at: Vec2,
+    yaw: f32,
+    scale: f32,
+    act: Act,
+    /// Seconds left in the act (a walk ends when it arrives).
+    left: f32,
+    speed: f32,
+    /// The pose now set on the crowd agent.
+    pose: Option<String>,
+}
+
+#[derive(Debug)]
+struct HerdState {
+    pen: Vec<Vec2>,
+    /// The pen shrunk by a margin, where the animals' middles stay.
+    inner: Vec<Vec2>,
+    draws: Vec<Vec2>,
+    beasts: Vec<Beast>,
+    rng: u64,
+}
+
+#[derive(Debug)]
+struct Kind {
+    animal: Animal,
+    walk_mps: f32,
+    graze_walk_mps: f32,
+    /// Seconds of the down and up clips.
+    down_s: f32,
+    up_s: f32,
+    /// Half the body length (m, at scale 1): the pen margin and the slope
+    /// probe.
+    half_len: f32,
+    crowd: Option<CrowdId>,
+}
+
+/// Every herd of a world, and the crowds that draw them.
+#[derive(Debug, Default)]
+pub struct Herds {
+    kinds: Vec<Kind>,
+    herds: Vec<Option<HerdState>>,
+}
+
+impl Herds {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a kind of animal. Checks its clips now: a misspelt clip is an
+    /// error that lists the model's clips.
+    pub fn add_animal(&mut self, animal: Animal) -> EngineResult<AnimalKind> {
+        animal.validate()?;
+        let model = &animal.model;
+        let names: Vec<&str> = model.clip_names().collect();
+        let has = |c: &str| model.clips.iter().any(|k| k.name == c);
+        for c in [&animal.idle, &animal.walk]
+            .into_iter()
+            .chain(&animal.poses())
+        {
+            if !has(c) {
+                return Err(EngineError::InvalidValue(format!(
+                    "animal {:?} needs clip {c:?} (its model has {names:?})",
+                    animal.name
+                )));
+            }
+        }
+        let measured = |clip: &str, what: &str| {
+            model.stance_speed(clip).filter(|v| *v > 0.02).ok_or_else(|| {
+                EngineError::InvalidValue(format!(
+                    "animal {:?}: cannot measure the ground speed of its {what} clip {clip:?}; give it",
+                    animal.name
+                ))
+            })
+        };
+        let walk_mps = match animal.walk_mps {
+            Some(v) => v,
+            None => measured(&animal.walk, "walk")?,
+        };
+        let graze_walk_mps = match &animal.graze_walk {
+            Some((_, v)) if *v > 0.0 => *v,
+            Some((c, _)) => measured(c, "graze walk")?,
+            None => 0.0,
+        };
+        let secs = |c: &Option<String>| {
+            c.as_ref()
+                .and_then(|c| model.clips.iter().find(|k| &k.name == c))
+                .map_or(0.0, |k| k.duration)
+        };
+        let (down_s, up_s) = animal
+            .rest
+            .as_ref()
+            .map_or((0.0, 0.0), |r| (secs(&r.down), secs(&r.up)));
+        let (lo, hi) = model_bounds(model);
+        let half_len = ((hi.z - lo.z) * 0.5).max(0.05);
+        self.kinds.push(Kind {
+            animal,
+            walk_mps,
+            graze_walk_mps,
+            down_s,
+            up_s,
+            half_len,
+            crowd: None,
+        });
+        Ok(AnimalKind(self.kinds.len() as u32 - 1))
+    }
+
+    /// The ground speed used for a kind's walk clip (m/s).
+    pub fn walk_speed(&self, kind: AnimalKind) -> Option<f32> {
+        self.kinds.get(kind.0 as usize).map(|k| k.walk_mps)
+    }
+
+    /// Puts a herd down in its pen; `ground` gives the height at (x, z).
+    pub fn add_herd(
+        &mut self,
+        world: &mut World,
+        herd: Herd,
+        ground: &dyn Fn(f32, f32) -> f32,
+    ) -> EngineResult<HerdId> {
+        if herd.pen.len() < 3 || herd.pen.iter().any(|p| !p.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "a herd's pen needs at least 3 finite points".into(),
+            ));
+        }
+        for (k, _) in &herd.animals {
+            if k.0 as usize >= self.kinds.len() {
+                return Err(EngineError::InvalidValue(format!("no animal kind {}", k.0)));
+            }
+        }
+        let mut rng = (herd.seed as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let widest = (herd.animals.iter())
+            .map(|(k, _)| self.kinds[k.0 as usize].half_len)
+            .fold(0.0f32, f32::max);
+        let inner = inset(&herd.pen, widest * 0.8);
+        let inner = if area(&inner).abs() > 1.0 {
+            inner
+        } else {
+            herd.pen.clone()
+        };
+        let mut beasts: Vec<Beast> = Vec::new();
+        for &(kind, count) in &herd.animals {
+            let ki = kind.0 as usize;
+            let crowd = self.crowd(world, ki)?;
+            let a = &self.kinds[ki].animal;
+            for _ in 0..count {
+                // A free spot: far from the others when it can be.
+                let mut best = (f32::MIN, Vec2::ZERO);
+                for _ in 0..16 {
+                    let p = random_in(&inner, &mut rng);
+                    let gap = beasts
+                        .iter()
+                        .map(|b| b.at.distance(p))
+                        .fold(f32::MAX, f32::min);
+                    let score = gap.min(a.space_m * 2.0);
+                    if score > best.0 {
+                        best = (score, p);
+                    }
+                }
+                let at = best.1;
+                let scale = a.scale.0 + (a.scale.1 - a.scale.0) * unit(&mut rng);
+                let yaw = unit(&mut rng) * 360.0;
+                let place = place_on(at, yaw, scale, self.kinds[ki].half_len, ground);
+                let agent = world.add_crowd_agent(crowd, place)?;
+                let mut b = Beast {
+                    kind: ki,
+                    agent,
+                    at,
+                    yaw,
+                    scale,
+                    act: Act::Stand(None),
+                    left: 0.0,
+                    speed: 0.0,
+                    pose: None,
+                };
+                // Start in the middle of something, not all at once.
+                let k = &self.kinds[ki];
+                b.act = if a.rest.is_some() && unit(&mut rng) < 0.2 {
+                    Act::Lying
+                } else if !a.graze.is_empty() && unit(&mut rng) < a.grazing {
+                    Act::Graze(pick(a.graze.len(), &mut rng))
+                } else {
+                    Act::Stand(None)
+                };
+                b.left = 2.0 + unit(&mut rng) * 15.0;
+                apply_pose(world, crowd, k, &mut b)?;
+                beasts.push(b);
+            }
+        }
+        let state = HerdState {
+            pen: herd.pen,
+            inner,
+            draws: herd.draws,
+            beasts,
+            rng,
+        };
+        if let Some(i) = self.herds.iter().position(|h| h.is_none()) {
+            self.herds[i] = Some(state);
+            return Ok(HerdId(i as u32));
+        }
+        self.herds.push(Some(state));
+        Ok(HerdId(self.herds.len() as u32 - 1))
+    }
+
+    /// Takes a herd away (its animals leave the crowds).
+    pub fn remove_herd(&mut self, world: &mut World, id: HerdId) -> bool {
+        let Some(h) = self.herds.get_mut(id.0 as usize).and_then(|h| h.take()) else {
+            return false;
+        };
+        for b in &h.beasts {
+            if let Some(c) = self.kinds[b.kind].crowd {
+                world.remove_crowd_agent(c, b.agent);
+            }
+        }
+        true
+    }
+
+    /// How many herds and animals there are.
+    pub fn counts(&self) -> (usize, usize) {
+        let herds = self.herds.iter().flatten();
+        let n = herds.clone().count();
+        (n, herds.map(|h| h.beasts.len()).sum())
+    }
+
+    /// Where each animal of a herd is now (x, z) and what kind it is.
+    pub fn positions(&self, id: HerdId) -> Vec<(AnimalKind, Vec2)> {
+        self.herds
+            .get(id.0 as usize)
+            .and_then(|h| h.as_ref())
+            .map(|h| {
+                h.beasts
+                    .iter()
+                    .map(|b| (AnimalKind(b.kind as u32), b.at))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Every animal of a herd: where it is, which way it faces, what it does.
+    pub fn animals(&self, id: HerdId) -> impl Iterator<Item = AnimalView> + '_ {
+        let beasts = self.herds.get(id.0 as usize).and_then(|h| h.as_ref());
+        beasts
+            .into_iter()
+            .flat_map(|h| h.beasts.iter().enumerate())
+            .map(|(i, b)| AnimalView {
+                index: i,
+                kind: AnimalKind(b.kind as u32),
+                at: b.at,
+                yaw: b.yaw,
+                scale: b.scale,
+                state: b.act.state(),
+            })
+    }
+
+    /// The herds there are now.
+    pub fn herd_ids(&self) -> impl Iterator<Item = HerdId> + '_ {
+        (self.herds.iter().enumerate()).filter_map(|(i, h)| h.as_ref().map(|_| HerdId(i as u32)))
+    }
+
+    /// A herd's pen as given.
+    pub fn pen(&self, id: HerdId) -> Option<&[Vec2]> {
+        self.herds
+            .get(id.0 as usize)?
+            .as_ref()
+            .map(|h| h.pen.as_slice())
+    }
+
+    /// How many animals of each kind are lying, grazing, walking right now
+    /// (for checks and reports): (lying, grazing, walking, standing).
+    pub fn activity(&self) -> (usize, usize, usize, usize) {
+        let mut n = (0, 0, 0, 0);
+        for b in self.herds.iter().flatten().flat_map(|h| &h.beasts) {
+            match b.act.state() {
+                AnimalState::Resting => n.0 += 1,
+                AnimalState::Grazing => n.1 += 1,
+                AnimalState::Walking => n.2 += 1,
+                AnimalState::Standing => n.3 += 1,
+            }
+        }
+        n
+    }
+
+    /// Moves every animal on by `dt` seconds; `ground` gives the height.
+    pub fn tick(
+        &mut self,
+        world: &mut World,
+        dt: f32,
+        ground: &dyn Fn(f32, f32) -> f32,
+    ) -> EngineResult<()> {
+        if !(dt.is_finite() && dt >= 0.0) {
+            return Err(EngineError::InvalidValue(
+                "herd tick dt must be >= 0".into(),
+            ));
+        }
+        let dt = dt.min(0.25);
+        for h in self.herds.iter_mut().flatten() {
+            let n = h.beasts.len();
+            for i in 0..n {
+                let mut b = h.beasts[i].clone();
+                let k = &self.kinds[b.kind];
+                let crowd = k.crowd.expect("a herd's kinds have crowds");
+                b.left -= dt;
+                if let Act::Walk { to, grazing } = b.act {
+                    step_walk(h, i, &mut b, k, to, grazing, dt);
+                } else {
+                    b.speed = 0.0;
+                }
+                if b.left <= 0.0 && !matches!(b.act, Act::Walk { .. }) {
+                    decide(h, i, &mut b, k);
+                }
+                apply_pose(world, crowd, k, &mut b)?;
+                let place = place_on(b.at, b.yaw, b.scale, k.half_len * b.scale, ground);
+                world.set_crowd_agent(crowd, b.agent, place, b.speed)?;
+                h.beasts[i] = b;
+            }
+        }
+        Ok(())
+    }
+
+    /// The crowd of kind `ki`, made on first use.
+    fn crowd(&mut self, world: &mut World, ki: usize) -> EngineResult<CrowdId> {
+        let k = &mut self.kinds[ki];
+        if let Some(c) = k.crowd {
+            return Ok(c);
+        }
+        let a = &k.animal;
+        let tris: usize = a.model.meshes.iter().map(|m| m.indices.len() / 3).sum();
+        // About 700 triangles far away, whatever the model.
+        let far = (700.0 / tris.max(1) as f32).clamp(0.02, 1.0);
+        let profile = CrowdProfile::new(a.idle.clone(), a.walk.clone())
+            .walk_speed(k.walk_mps)
+            .poses(a.poses())
+            .near(a.near_m, a.max_near)
+            .far(a.far_m)
+            .shadows_within(a.near_m.max(60.0))
+            .far_detail(far);
+        let mut profile = profile;
+        profile.blend_s = 0.35;
+        let c = world.add_crowd(a.model.clone(), profile)?;
+        k.crowd = Some(c);
+        Ok(c)
+    }
+}
+
+/// Chooses the next act when the last one ends.
+fn decide(h: &mut HerdState, i: usize, b: &mut Beast, k: &Kind) {
+    let a = &k.animal;
+    let rng = &mut h.rng;
+    // Lying ends by getting up; getting down ends lying.
+    match b.act {
+        Act::LieDown => {
+            b.act = Act::Lying;
+            b.left = range(a.rest.as_ref().map_or((30.0, 60.0), |r| r.seconds), rng);
+            return;
+        }
+        Act::Lying => {
+            b.act = Act::GetUp;
+            b.left = k.up_s.max(0.6);
+            return;
+        }
+        _ => {}
+    }
+    let r = unit(rng);
+    let rest_share = if a.rest.is_some() { 0.07 } else { 0.0 };
+    let graze_share = if a.graze.is_empty() && a.graze_walk.is_none() {
+        0.0
+    } else {
+        a.grazing
+    };
+    if r < rest_share && b.act != Act::GetUp {
+        b.act = Act::LieDown;
+        b.left = k.down_s.max(0.6);
+        return;
+    }
+    let r = (r - rest_share) / (1.0 - rest_share);
+    if r < graze_share * 0.6 && !a.graze.is_empty() {
+        b.act = Act::Graze(pick(a.graze.len(), rng));
+        b.left = range((6.0, 22.0), rng);
+        return;
+    }
+    if r < graze_share {
+        // A few steps on to fresh grass, head down where it can.
+        let to = spot(h, i, b, k, (0.8, 3.5));
+        let grazing = a.graze_walk.is_some();
+        b.act = Act::Walk { to, grazing };
+        b.left = 20.0;
+        return;
+    }
+    if r < graze_share + (1.0 - graze_share) * 0.45 {
+        let n = a.idles.len();
+        let which = (n > 0 && unit(&mut h.rng) < 0.6).then(|| pick(n, &mut h.rng));
+        b.act = Act::Stand(which);
+        b.left = range((3.0, 9.0), &mut h.rng);
+        return;
+    }
+    // Off somewhere: towards the others, or to a trough now and then.
+    let to = if !h.draws.is_empty() && unit(&mut h.rng) < 0.2 {
+        let d = h.draws[pick(h.draws.len(), &mut h.rng)];
+        let jitter = Vec2::new(unit(&mut h.rng) - 0.5, unit(&mut h.rng) - 0.5) * a.space_m;
+        clamp_into(&h.inner, d + jitter)
+    } else {
+        spot(h, i, b, k, (3.0, 12.0))
+    };
+    b.act = Act::Walk { to, grazing: false };
+    b.left = 40.0;
+}
+
+/// A spot `dist` metres away (min, max) inside the pen, nearer the herd's
+/// middle the more it flocks, not on top of another animal.
+fn spot(h: &mut HerdState, i: usize, b: &Beast, k: &Kind, dist: (f32, f32)) -> Vec2 {
+    let a = &k.animal;
+    let others: Vec<Vec2> = (h.beasts.iter().enumerate())
+        .filter(|(j, _)| *j != i)
+        .map(|(_, o)| o.at)
+        .collect();
+    let middle = if others.is_empty() {
+        b.at
+    } else {
+        others.iter().copied().sum::<Vec2>() / others.len() as f32
+    };
+    let mut best = (f32::MIN, b.at);
+    for _ in 0..10 {
+        let ang = unit(&mut h.rng) * std::f32::consts::TAU;
+        let d = range(dist, &mut h.rng);
+        let p = b.at + Vec2::new(ang.sin(), ang.cos()) * d;
+        if !point_in(&h.inner, p) {
+            continue;
+        }
+        let crowding = others
+            .iter()
+            .map(|o| (a.space_m - o.distance(p)).max(0.0))
+            .sum::<f32>();
+        // Comfortable within a few body spaces of the middle.
+        let away = (p.distance(middle) - a.space_m * 2.5).max(0.0);
+        // Ahead is cheaper than behind (less turning on the spot).
+        let fwd = Vec2::new(b.yaw.to_radians().sin(), b.yaw.to_radians().cos());
+        let turn = 1.0 - (p - b.at).normalize_or_zero().dot(fwd);
+        let score = -crowding * 3.0 - away * a.flocking - turn * 0.6 + unit(&mut h.rng) * 0.5;
+        if score > best.0 {
+            best = (score, p);
+        }
+    }
+    if best.0 == f32::MIN {
+        // Nothing inside within reach: back towards the pen's middle.
+        let c = h.inner.iter().copied().sum::<Vec2>() / h.inner.len() as f32;
+        return clamp_into(&h.inner, b.at + (c - b.at).clamp_length_max(dist.1));
+    }
+    best.1
+}
+
+/// Turns towards `to` and walks; stops at it, at the fence or at a
+/// neighbour in the way.
+#[allow(clippy::too_many_arguments)]
+fn step_walk(
+    h: &mut HerdState,
+    i: usize,
+    b: &mut Beast,
+    k: &Kind,
+    to: Vec2,
+    grazing: bool,
+    dt: f32,
+) {
+    let a = &k.animal;
+    let d = to - b.at;
+    let dist = d.length();
+    let full = if grazing {
+        k.graze_walk_mps
+    } else {
+        a.wander_mps.unwrap_or(k.walk_mps)
+    } * b.scale;
+    if dist < 0.25 || b.left <= 0.0 {
+        b.speed = 0.0;
+        stop(h, b, k);
+        return;
+    }
+    let want = d.x.atan2(d.y).to_degrees();
+    let diff = wrap180(want - b.yaw);
+    let turn = a.turn_dps * dt;
+    b.yaw = wrap360(b.yaw + diff.clamp(-turn, turn));
+    // Slow while turning a lot; nearly stand when facing away.
+    let facing = (1.0 - diff.abs() / 120.0).clamp(0.0, 1.0);
+    let mut speed = full * (0.25 + 0.75 * facing);
+    // Ease in to the stop.
+    speed = speed.min(dist * 1.5 + full * 0.3);
+    let fwd = Vec2::new(b.yaw.to_radians().sin(), b.yaw.to_radians().cos());
+    // A neighbour just ahead: wait (or give up if it lasts).
+    let blocked = h.beasts.iter().enumerate().any(|(j, o)| {
+        j != i && {
+            let rel = o.at - b.at;
+            rel.length() < a.space_m * 0.7 * b.scale && rel.dot(fwd) > 0.0
+        }
+    });
+    if blocked {
+        speed *= 0.15;
+        b.left -= dt * 3.0;
+    }
+    let next = b.at + fwd * speed * dt;
+    if !point_in(&h.inner, next) {
+        b.speed = 0.0;
+        stop(h, b, k);
+        return;
+    }
+    b.at = next;
+    b.speed = speed;
+}
+
+/// Arrived (or stuck): graze or stand a while.
+fn stop(h: &mut HerdState, b: &mut Beast, k: &Kind) {
+    let a = &k.animal;
+    if !a.graze.is_empty() && unit(&mut h.rng) < a.grazing {
+        b.act = Act::Graze(pick(a.graze.len(), &mut h.rng));
+        b.left = range((5.0, 18.0), &mut h.rng);
+    } else {
+        b.act = Act::Stand(None);
+        b.left = range((2.0, 6.0), &mut h.rng);
+    }
+}
+
+/// Sets the crowd pose the act wants (when it changed).
+fn apply_pose(world: &mut World, crowd: CrowdId, k: &Kind, b: &mut Beast) -> EngineResult<()> {
+    let a = &k.animal;
+    let rest = a.rest.as_ref();
+    let want: Option<&String> = match b.act {
+        Act::Stand(None) => None,
+        Act::Stand(Some(i)) => a.idles.get(i),
+        Act::Graze(i) => a.graze.get(i),
+        Act::Walk { grazing: true, .. } => a.graze_walk.as_ref().map(|g| &g.0),
+        Act::Walk { .. } => None,
+        Act::LieDown => rest.and_then(|r| r.down.as_ref().or(Some(&r.lying))),
+        Act::Lying => rest.map(|r| &r.lying),
+        Act::GetUp => rest.and_then(|r| r.up.as_ref()),
+    };
+    if want != b.pose.as_ref() {
+        world.set_crowd_agent_pose(crowd, b.agent, want.map(|s| s.as_str()))?;
+        b.pose = want.cloned();
+    }
+    Ok(())
+}
+
+/// Where an animal stands: on the ground, pitched with the slope under it.
+fn place_on(
+    at: Vec2,
+    yaw: f32,
+    scale: f32,
+    half_len: f32,
+    ground: &dyn Fn(f32, f32) -> f32,
+) -> Place {
+    let fwd = Vec2::new(yaw.to_radians().sin(), yaw.to_radians().cos()) * half_len;
+    let (f, r) = (at + fwd, at - fwd);
+    let (hf, hr) = (ground(f.x, f.y), ground(r.x, r.y));
+    let y = ground(at.x, at.y).min((hf + hr) * 0.5);
+    let pitch = -((hf - hr) / (2.0 * half_len).max(0.05)).atan().to_degrees();
+    Place::new(at.x, y, at.y)
+        .with_yaw_deg(yaw)
+        .with_pitch_deg(pitch.clamp(-25.0, 25.0))
+        .with_scale(scale)
+}
+
+fn model_bounds(model: &AnimatedModel) -> (Vec3, Vec3) {
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for m in &model.meshes {
+        for p in &m.positions {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+    }
+    if lo.x > hi.x {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
+    (lo, hi)
+}
+
+impl AnimatedModel {
+    /// How fast `clip` carries a body of any number of legs over the ground
+    /// (m/s, model units): while a foot is planted it moves back under the
+    /// body at the ground speed. The feet are the joints that come lowest
+    /// in the clip; each is planted while it is near its lowest. `None` for
+    /// an unknown clip or one where nothing moves back. Use it to play a
+    /// four-legged walk at the rate that keeps its hooves still;
+    /// [`AnimatedModel::ground_speed`] does the same for two named legs.
+    pub fn stance_speed(&self, clip: &str) -> Option<f32> {
+        let ci = self.clips.iter().position(|c| c.name == clip)?;
+        let duration = self.clips[ci].duration;
+        if duration.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return None;
+        }
+        const N: usize = 120;
+        let dt = duration / N as f32;
+        let (mut locals, mut global) = (Vec::new(), Vec::new());
+        let joints = self.skeleton.joint_names.len();
+        let mut track = vec![Vec::with_capacity(N); joints];
+        for i in 0..N {
+            sample_locals(self, ci, i as f32 * dt, &mut locals);
+            globals_from_locals(&self.skeleton, &locals, &mut global);
+            for (j, t) in track.iter_mut().enumerate() {
+                t.push(global[j].w_axis.truncate());
+            }
+        }
+        let low = |t: &Vec<Vec3>| t.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+        let high = track.iter().flatten().map(|p| p.y).fold(f32::MIN, f32::max);
+        let swing = |t: &Vec<Vec3>| {
+            let hi = t.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            hi - low(t)
+        };
+        let all_low = track.iter().map(low).fold(f32::MAX, f32::min);
+        let height = (high - all_low).max(1e-3);
+        // The floor is where the swinging joints come down to (a still root
+        // bone at the origin is not a foot).
+        let floor = (track.iter())
+            .filter(|t| swing(t) > height * 0.01)
+            .map(low)
+            .fold(f32::MAX, f32::min);
+        let height = (high - floor).max(1e-3);
+        // A foot: a joint that reaches within 6 % of the height of the floor
+        // and lifts (swings) at least 1 % of it.
+        let mut speeds = Vec::new();
+        for t in &track {
+            let lo = low(t);
+            let hi = t.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+            if lo - floor > height * 0.06 || hi - lo < height * 0.01 {
+                continue;
+            }
+            for i in 0..N {
+                if t[i].y > lo + height * 0.015 {
+                    continue;
+                }
+                let v = -(t[(i + 1) % N].z - t[(i + N - 1) % N].z) / (2.0 * dt);
+                if v > 0.0 {
+                    speeds.push(v);
+                }
+            }
+        }
+        if speeds.len() < 4 {
+            return None;
+        }
+        speeds.sort_by(f32::total_cmp);
+        Some(speeds[speeds.len() / 2])
+    }
+}
+
+// --- small geometry and dice ---
+
+fn unit(rng: &mut u64) -> f32 {
+    *rng ^= *rng << 13;
+    *rng ^= *rng >> 7;
+    *rng ^= *rng << 17;
+    (*rng >> 40) as f32 / (1u64 << 24) as f32
+}
+
+fn range((lo, hi): (f32, f32), rng: &mut u64) -> f32 {
+    lo + (hi - lo) * unit(rng)
+}
+
+fn pick(n: usize, rng: &mut u64) -> usize {
+    ((unit(rng) * n as f32) as usize).min(n.saturating_sub(1))
+}
+
+fn wrap180(a: f32) -> f32 {
+    (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+fn wrap360(a: f32) -> f32 {
+    a.rem_euclid(360.0)
+}
+
+fn area(p: &[Vec2]) -> f32 {
+    let n = p.len();
+    (0..n).map(|i| p[i].perp_dot(p[(i + 1) % n])).sum::<f32>() * 0.5
+}
+
+pub(crate) fn point_in(poly: &[Vec2], p: Vec2) -> bool {
+    let mut inside = false;
+    let n = poly.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// The polygon moved in by `d` (each edge pushed in, corners met again);
+/// good for the convex-ish pens farms have.
+fn inset(poly: &[Vec2], d: f32) -> Vec<Vec2> {
+    let ccw = area(poly) > 0.0;
+    let n = poly.len();
+    let normal = |i: usize| {
+        let e = (poly[(i + 1) % n] - poly[i]).normalize_or_zero();
+        // Inward: left of the edge for a counter-clockwise polygon.
+        if ccw {
+            Vec2::new(-e.y, e.x)
+        } else {
+            Vec2::new(e.y, -e.x)
+        }
+    };
+    (0..n)
+        .map(|i| {
+            let (n0, n1) = (normal((i + n - 1) % n), normal(i));
+            let bis = (n0 + n1).normalize_or_zero();
+            let c = bis.dot(n1).max(0.35);
+            poly[i] + bis * (d / c)
+        })
+        .collect()
+}
+
+fn random_in(poly: &[Vec2], rng: &mut u64) -> Vec2 {
+    let lo = poly.iter().copied().fold(Vec2::splat(f32::MAX), Vec2::min);
+    let hi = poly.iter().copied().fold(Vec2::splat(f32::MIN), Vec2::max);
+    for _ in 0..64 {
+        let p = lo + (hi - lo) * Vec2::new(unit(rng), unit(rng));
+        if point_in(poly, p) {
+            return p;
+        }
+    }
+    poly.iter().copied().sum::<Vec2>() / poly.len() as f32
+}
+
+/// `p` if inside, else the nearest point a little inside the edge.
+fn clamp_into(poly: &[Vec2], p: Vec2) -> Vec2 {
+    if point_in(poly, p) {
+        return p;
+    }
+    let c = poly.iter().copied().sum::<Vec2>() / poly.len() as f32;
+    let mut q = p;
+    for _ in 0..24 {
+        q = q.lerp(c, 0.2);
+        if point_in(poly, q) {
+            return q;
+        }
+    }
+    c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn inset_square_stays_inside() {
+        let sq = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let i = inset(&sq, 1.0);
+        assert!((i[0] - Vec2::new(1.0, 1.0)).length() < 1e-4);
+        let cw: Vec<Vec2> = sq.iter().rev().copied().collect();
+        let j = inset(&cw, 1.0);
+        assert!(j.iter().all(|p| point_in(&sq, *p)));
+        assert!(point_in(&i, Vec2::new(5.0, 5.0)));
+        assert!(!point_in(&i, Vec2::new(0.5, 5.0)));
+    }
+}
+
+#[cfg(test)]
+mod probe {
+    /// `HERD_PROBE=<folder of .glb> cargo test -p engine --release herd_probe -- --ignored --nocapture`:
+    /// prints the measured ground speed of every walk-like clip.
+    #[test]
+    #[ignore = "full"]
+    fn herd_probe() {
+        let Ok(dir) = std::env::var("HERD_PROBE") else {
+            return;
+        };
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        files.sort();
+        for p in files {
+            let m = crate::anim::AnimatedModel::load_with(
+                &p,
+                std::path::Path::new(&dir),
+                &Default::default(),
+            )
+            .unwrap();
+            for c in &m.clips {
+                let n = c.name.to_lowercase();
+                if n.contains("walk") || n.contains("trot") {
+                    println!(
+                        "{:?} {} {:?}",
+                        p.file_name().unwrap(),
+                        c.name,
+                        m.stance_speed(&c.name)
+                    );
+                }
+            }
+        }
+    }
+}

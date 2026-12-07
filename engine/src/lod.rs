@@ -86,6 +86,8 @@ pub(crate) struct LodSet {
     pub places: Vec<MeshInstance>,
     /// Camera position and bias the levels were last assigned for.
     pub assigned_for: Option<(Vec3, f32)>,
+    /// The far views (portal eyes) the levels were last assigned for.
+    pub assigned_views: Vec<Vec3>,
     /// Sphere around every instance position (centre, radius).
     pub bounds: Option<(Vec3, f32)>,
     /// At the last assignment, every instance lay between the same two
@@ -188,17 +190,23 @@ impl LodSet {
 ///
 /// `fade` is the width of the cross-fade band as a fraction of each level's
 /// range end; `bias` scales every distance (above 1 keeps detail further out).
+/// With several eyes (the camera and the far side of portals) each instance
+/// takes its level from the nearest.
 pub(crate) fn assign(
     places: &[MeshInstance],
     ends: &[f32],
-    eye: Vec3,
+    eyes: &[Vec3],
     bias: f32,
     fade: f32,
 ) -> Vec<Vec<MeshInstance>> {
     let mut out: Vec<Vec<MeshInstance>> = vec![Vec::new(); ends.len()];
     let last = ends.len() - 1;
     for inst in places {
-        let d = inst.transform.w_axis.truncate().distance(eye);
+        let at = inst.transform.w_axis.truncate();
+        let d = eyes
+            .iter()
+            .map(|e| at.distance(*e))
+            .fold(f32::INFINITY, f32::min);
         let Some(i) = ends.iter().position(|e| d < e * bias) else {
             continue;
         };
@@ -240,7 +248,7 @@ mod tests {
     #[test]
     fn levels_split_by_distance() {
         let places = [at(5.0), at(30.0), at(80.0), at(500.0)];
-        let lists = assign(&places, &[20.0, 100.0], Vec3::ZERO, 1.0, 0.1);
+        let lists = assign(&places, &[20.0, 100.0], &[Vec3::ZERO], 1.0, 0.1);
         assert_eq!(lists[0].len(), 1);
         assert_eq!(lists[1].len(), 2);
         assert!(lists.iter().flatten().all(|i| i.tint.a == 1.0));
@@ -249,7 +257,7 @@ mod tests {
     #[test]
     fn fade_band_draws_both_levels_with_complementary_pixels() {
         // Level 0 ends at 20 m with a 2 m band: 19 m is half way.
-        let lists = assign(&[at(19.0)], &[20.0, 100.0], Vec3::ZERO, 1.0, 0.1);
+        let lists = assign(&[at(19.0)], &[20.0, 100.0], &[Vec3::ZERO], 1.0, 0.1);
         let (a, b) = (lists[0][0].tint.a, lists[1][0].tint.a);
         assert!(a < 0.0 && b < 0.0);
         for k in 0..100 {
@@ -266,12 +274,28 @@ mod tests {
     }
 
     #[test]
+    fn the_nearest_eye_picks_the_level() {
+        // A portal's far side lends a second eye: an instance next to it
+        // keeps its detail however far the camera is.
+        let places = [at(1000.0), at(50.0)];
+        let lists = assign(
+            &places,
+            &[20.0, 100.0],
+            &[Vec3::ZERO, Vec3::new(995.0, 0.0, 0.0)],
+            1.0,
+            0.1,
+        );
+        assert_eq!(lists[0].len(), 1, "the far instance at full detail");
+        assert_eq!(lists[1].len(), 1, "the near one by the camera");
+    }
+
+    #[test]
     fn last_level_fades_out_and_bias_scales() {
-        let lists = assign(&[at(97.0)], &[20.0, 100.0], Vec3::ZERO, 1.0, 0.1);
+        let lists = assign(&[at(97.0)], &[20.0, 100.0], &[Vec3::ZERO], 1.0, 0.1);
         assert!(lists[1][0].tint.a < 0.0, "fading out");
-        let biased = assign(&[at(97.0)], &[20.0, 100.0], Vec3::ZERO, 2.0, 0.1);
+        let biased = assign(&[at(97.0)], &[20.0, 100.0], &[Vec3::ZERO], 2.0, 0.1);
         assert_eq!(biased[1][0].tint.a, 1.0, "bias 2 keeps it fully in");
-        let biased = assign(&[at(30.0)], &[20.0, 100.0], Vec3::ZERO, 2.0, 0.1);
+        let biased = assign(&[at(30.0)], &[20.0, 100.0], &[Vec3::ZERO], 2.0, 0.1);
         assert_eq!((biased[0].len(), biased[1].len()), (1, 0));
     }
 

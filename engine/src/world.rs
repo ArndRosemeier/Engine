@@ -13,7 +13,7 @@ use crate::particles::ParticleWorld;
 use crate::place::{GlobalPlace, MeshInstance, Place};
 use crate::portal::{
     opening_extents, segment_crosses_opening, teleport_yaw, Portal, PortalId, PortalPlane,
-    PortalSettings, SpaceId, VisiblePortal,
+    PortalSettings, SpaceId, VisiblePortal, FAR_VIEW_MIN_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,
 };
 use crate::proc_terrain::{HeightField, ProcTerrain};
 use crate::ribbons::RibbonWorld;
@@ -1317,6 +1317,8 @@ pub struct World {
     travel_prev: Option<(SpaceId, Vec3)>,
     /// Destination opening ignored for one frame after crossing (prevents ping-pong).
     travel_gate: Option<EntityId>,
+    /// Places the game asked to be ready to be seen from (see `set_far_views`).
+    far_views: Vec<Vec3>,
     particles: ParticleWorld,
     /// Text rising from points (`float_text`).
     float_texts: Vec<crate::labels::FloatText>,
@@ -1498,6 +1500,7 @@ impl Default for World {
             portal_recursion: 3,
             travel_prev: None,
             travel_gate: None,
+            far_views: Vec::new(),
             particles: ParticleWorld::default(),
             float_texts: Vec::new(),
             custom_materials: Default::default(),
