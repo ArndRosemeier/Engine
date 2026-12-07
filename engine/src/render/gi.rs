@@ -70,7 +70,7 @@ struct GiParams {
     eye: [f32; 3],
     ambient: f32,
     light_color: [f32; 3],
-    _p0: f32,
+    lamp_bounce: f32,
     sky_up: [f32; 3],
     _p1: f32,
     sky_horizon: [f32; 3],
@@ -115,6 +115,18 @@ pub struct GiFrame {
     pub light_color: Vec3,
     pub ambient: f32,
     pub sky: super::SkyLight,
+    /// Strength of the lamplight bounce (`GlobalIllumination::lamp_bounce`).
+    pub lamp_bounce: f32,
+}
+
+/// `ENGINE_GI_LAMPS=0` leaves lamps out of the bounce (for comparisons);
+/// another number scales it.
+pub fn lamps_env_scale() -> f32 {
+    std::env::var("ENGINE_GI_LAMPS")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|s| s.is_finite() && *s >= 0.0)
+        .unwrap_or(1.0)
 }
 
 pub struct GiVolume {
@@ -490,7 +502,7 @@ impl GiVolume {
             eye: frame.eye.into(),
             ambient: frame.ambient,
             light_color: frame.light_color.into(),
-            _p0: 0.0,
+            lamp_bounce: frame.lamp_bounce,
             sky_up: frame.sky.up,
             _p1: 0.0,
             sky_horizon: frame.sky.horizon,
@@ -601,7 +613,7 @@ struct GiParams {
     eye: vec3<f32>,
     ambient: f32,
     light_color: vec3<f32>,
-    _p0: f32,
+    lamp_bounce: f32,
     sky_up: vec3<f32>,
     _p1: f32,
     sky_horizon: vec3<f32>,
@@ -668,7 +680,39 @@ fn hit_radiance(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
         sun = gi.light_color * (1.0 - gi.ambient) * ndl * sun_visibility(p, n, gi.eye);
     }
     let bounce = gi_irradiance(p, n);
-    return albedo * (sun + bounce.rgb * bounce.a);
+    return albedo * (sun + gi_lamps(p, n) * gi.lamp_bounce + bounce.rgb * bounce.a);
+}
+
+// Lamplight on a voxel face: diffuse only (a highlight does not bounce far),
+// with one shadow tap for lamps that cast. The tap is taken a quarter voxel
+// off the face, because the real surface lies somewhere inside the voxel.
+fn gi_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if gi.lamp_bounce <= 0.0 || shadow.lamp_origin0.w < 0.5 {
+        return vec3<f32>(0.0);
+    }
+    let cell = lamp_cell(p);
+    if cell == 0xffffffffu {
+        return vec3<f32>(0.0);
+    }
+    let head = lamp_cells[cell];
+    let count = head & 255u;
+    let offset = head >> 8u;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i++) {
+        let lamp = lamps[lamp_cells[offset + i]];
+        let falloff = lamp_falloff(lamp, p, 0.0);
+        let nl = dot(n, falloff.xyz);
+        var a = falloff.w * nl;
+        if a <= 1e-4 {
+            continue;
+        }
+        if lamp.color.w >= 0.0 {
+            let q = p + n * gi.voxel * 0.25;
+            a *= lamp_visibility_tap(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, q);
+        }
+        sum += lamp.color.rgb * a;
+    }
+    return sum;
 }
 
 // Points spread evenly over the sphere, turned a little every frame so the
@@ -692,18 +736,27 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id >= gi.probe_dims) {
         return;
     }
-    let probe_p = gi.origin + (vec3<f32>(id) + vec3<f32>(0.5)) * gi.voxel * 2.0;
-    let start = (probe_p - gi.origin) / gi.voxel;
-    let start_cell = vec3<i32>(floor(start));
-    // A probe buried in geometry sees nothing useful; mark it so shading
-    // skips it rather than leaking darkness.
-    if voxel_at(start_cell).a > 0.5 {
+    // A probe sits where eight voxels meet. It traces from the middle of the
+    // first of them that is empty: a probe under a ceiling or beside a wall
+    // still sees the room. Only one with all eight solid is buried; mark it
+    // so shading skips it rather than leaking darkness.
+    let corner = vec3<i32>(id) * 2 + vec3<i32>(1);
+    var start_cell = vec3<i32>(-1);
+    for (var k = 0; k < 8; k++) {
+        let c = corner - vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        if inside(c) && voxel_at(c).a <= 0.5 {
+            start_cell = c;
+            break;
+        }
+    }
+    if start_cell.x < 0 {
         let dead = vec4<f32>(-1.0, 0.0, 0.0, 0.0);
         textureStore(probe_r_out, id, dead);
         textureStore(probe_g_out, id, dead);
         textureStore(probe_b_out, id, dead);
         return;
     }
+    let start = vec3<f32>(start_cell) + vec3<f32>(0.5);
 
     var mean = vec3<f32>(0.0);
     var lin_r = vec3<f32>(0.0);

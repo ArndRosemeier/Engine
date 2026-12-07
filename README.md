@@ -636,6 +636,16 @@ shadows go to the lamps that matter most this frame, 4 by default
 (`set_lamp_shadow_budget`, up to 8). Give bulbs and windows an emissive
 `SurfaceMaterial` so they glow. See `examples/lamps`.
 
+**Lamplight bounces** (global illumination, on from `Quality::High`): the
+light probes around the camera see the walls, floor and ceiling a lamp lights
+and pass that light on, so the far side of a pillar, the ceiling above a torch
+and a room seen through a lit doorway are not black. Lamps with shadows only
+bounce from what they reach. `GlobalIllumination::default().with_lamp_bounce(0.5)?`
+weakens it (0 for sun and sky only). Rooms want walls and vaults about 1.5 m
+thick or dug into the ground: the probes sit 2 m apart, so thinner walls let
+them see the night outside. `ENGINE_LAMPS_VIEW=cellar` in `examples/lamps` is a
+torch-lit cellar to compare (`ENGINE_GI_LAMPS=0`).
+
 **Parents and prefabs:** `world.attach(wheel, cart, Place::new(0.8, 0.3, 1.0))?`
 hangs one entity on another: it follows wherever the parent goes, and
 `set_place` on a child is relative to its parent. `spawn_pivot(place)` is an
@@ -1206,6 +1216,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_DRAW_COUNT=0` | GPU scene: draw every row (hidden ones with no instances) instead of letting the GPU count the visible ones, to compare |
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
+| `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
 | `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
 | `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |

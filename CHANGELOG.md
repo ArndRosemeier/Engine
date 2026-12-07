@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.128 (2026-12-07)
+
+- Lamplight bounces: lamps and fires light the walls around them and the light probes pass that on, so the far side of a pillar and the ceiling over a torch are not black; probes under a ceiling no longer show the night sky (GlobalIllumination::with_lamp_bounce, ENGINE_GI_LAMPS=0 to compare)
+
 ## 0.127 (2026-12-07)
 
 - Building cultures: halfling villages dig their homes into turf mounds (round doors and windows, cob fronts, brick chimneys, hanging grass, wildflowers, ivy, pots) and bound their yards with hedges; turf roofs; Culture as data (human, halfling) on TownSite
