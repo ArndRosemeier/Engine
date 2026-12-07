@@ -427,6 +427,86 @@ fn flat(o: &mut Out, a0: f64, a1: f64, y: f64, b0: f64, b1: f64, m: BuildingMat,
     );
 }
 
+/// A cloth awning over a stall: `p` its corners (back eave, front eave, front
+/// eave, back eave, as the flat roof had them). It sags between the posts,
+/// creases, is striped (`a` and `b` across it) and hangs a scalloped flap at
+/// the front. Two-sided.
+fn awning(o: &mut Out, p: [V3; 4], a: Rgb, b: Rgb, seed: u32) {
+    let (na, nb) = (7usize, 16usize);
+    let pt = |s: f64, t: f64| -> V3 {
+        let back = [
+            p[0][0] + (p[3][0] - p[0][0]) * t,
+            p[0][1] + (p[3][1] - p[0][1]) * t,
+            p[0][2] + (p[3][2] - p[0][2]) * t,
+        ];
+        let front = [
+            p[1][0] + (p[2][0] - p[1][0]) * t,
+            p[1][1] + (p[2][1] - p[1][1]) * t,
+            p[1][2] + (p[2][2] - p[1][2]) * t,
+        ];
+        let pi = std::f64::consts::PI;
+        let sag = 0.11 * (pi * t).sin() * (0.35 + 0.65 * (pi * s).sin())
+            + 0.012 * (t * 37.0 + s * 5.0 + seed as f64).sin() * (pi * s).sin();
+        [
+            back[0] + (front[0] - back[0]) * s,
+            back[1] + (front[1] - back[1]) * s - sag,
+            back[2] + (front[2] - back[2]) * s,
+        ]
+    };
+    let normal = |s: f64, t: f64| -> V3 {
+        let e = 0.01;
+        let ds = sub3(pt(s + e, t), pt(s - e, t));
+        let dt = sub3(pt(s, t + e), pt(s, t - e));
+        let n = cross3(dt, ds);
+        let n = if n[1] < 0.0 { [-n[0], -n[1], -n[2]] } else { n };
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+        [n[0] / l, n[1] / l, n[2] / l]
+    };
+    let stripe = |j: usize| if (j / 2).is_multiple_of(2) { a } else { b };
+    let neg = |n: V3| [-n[0], -n[1], -n[2]];
+    for j in 0..nb {
+        let (t0, t1) = (j as f64 / nb as f64, (j + 1) as f64 / nb as f64);
+        let c = stripe(j);
+        for i in 0..na {
+            let (s0, s1) = (i as f64 / na as f64, (i + 1) as f64 / na as f64);
+            let q = [pt(s0, t0), pt(s1, t0), pt(s1, t1), pt(s0, t1)];
+            let n = [
+                normal(s0, t0),
+                normal(s1, t0),
+                normal(s1, t1),
+                normal(s0, t1),
+            ];
+            let uv = q.map(|v| [v[0], v[2]]);
+            o.quad_smooth(q, n, uv, BuildingMat::Plaster, c);
+            o.quad_smooth(q, n.map(neg), uv, BuildingMat::Plaster, dim(c, 0.75));
+        }
+        // The flap: hangs from the front edge, cut in scallops.
+        let (f0, f1) = (pt(1.0, t0), pt(1.0, t1));
+        let drop = |t: f64| 0.2 + 0.07 * (std::f64::consts::PI * t * nb as f64 / 2.0).sin().abs();
+        let q = [
+            f0,
+            f1,
+            [f1[0] + 0.01, f1[1] - drop(t1), f1[2]],
+            [f0[0] + 0.01, f0[1] - drop(t0), f0[2]],
+        ];
+        let uv = q.map(|v| [v[2], v[1]]);
+        o.quad(q, [1.0, 0.0, 0.0], uv, BuildingMat::Plaster, c);
+        o.quad(q, [-1.0, 0.0, 0.0], uv, BuildingMat::Plaster, dim(c, 0.75));
+    }
+}
+
+fn sub3(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross3(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 fn dim(c: Rgb, k: f64) -> Rgb {
     c.map(|v| (v as f64 * k).round() as u8)
 }
@@ -483,22 +563,54 @@ fn stall_wares(o: &mut Out, id: u32) {
         if wobble(j + 40, id) < -0.5 {
             continue;
         }
-        // A full sack slumps: wide at the foot, its neck tied and folded over.
-        let h = 0.3 + 0.04 * wobble(j + 44, id);
-        o.ball(
-            [a, h * 0.55, b],
-            [0.24, h * 0.62, 0.2],
-            7,
-            BuildingMat::Plaster,
-            SACKING,
+        // A full sack slumps: a lumpy bag, its top folded flat with two
+        // corners sticking up, or laid on its side.
+        let c = shade(SACKING, 0.25 * wobble(j + 46, id));
+        let m = BuildingMat::Plaster;
+        if j == 2 {
+            o.tube(
+                [a - 0.05, 0.19, b - 0.28],
+                [a + 0.05, 0.17, b + 0.22],
+                0.19,
+                9,
+                0.18,
+                id * 31 + j,
+                m,
+                c,
+            );
+            o.ball(
+                [a + 0.06, 0.15, b + 0.3],
+                [0.13, 0.12, 0.1],
+                4,
+                m,
+                shade(c, -0.15),
+            );
+            continue;
+        }
+        let h = 0.42 + 0.06 * wobble(j + 44, id);
+        let lean = -0.05 - 0.04 * wobble(j + 45, id);
+        o.ball([a, 0.07, b], [0.25, 0.08, 0.21], 5, m, c);
+        o.tube(
+            [a, 0.05, b],
+            [a + lean, h, b],
+            0.22,
+            9,
+            0.2,
+            id * 31 + j,
+            m,
+            c,
         );
-        o.ball(
-            [a - 0.04, h * 1.02, b],
-            [0.13, 0.08, 0.12],
-            5,
-            BuildingMat::Plaster,
-            shade(SACKING, -0.4),
-        );
+        let top = [a + lean, h, b];
+        o.ball(top, [0.23, 0.06, 0.2], 5, m, shade(c, 0.1));
+        for e in [-1.0, 1.0] {
+            o.ball(
+                [top[0] + 0.02, top[1] + 0.05, top[2] + e * 0.17],
+                [0.07, 0.07, 0.05],
+                4,
+                m,
+                shade(c, -0.1),
+            );
+        }
     }
     if wobble(50, id) > -0.3 {
         let (a0, a1, b0, b1) = (0.5, 0.95, 0.05, 0.6);
@@ -827,9 +939,13 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             ];
             let n = [0.16, 0.99, 0.0];
             let uv = p.map(|q: V3| [q[0], q[2]]);
-            o.quad(p, n, uv, M::Plaster, cloth);
-            o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, dim(cloth, 0.75));
-            if detail {
+            if o.dress && detail {
+                awning(o, p, cloth, LINEN, f.id as u32);
+            } else {
+                o.quad(p, n, uv, M::Plaster, cloth);
+                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, dim(cloth, 0.75));
+            }
+            if detail && !o.dress {
                 o.quad(
                     [
                         [0.75, 1.9, -1.4],
@@ -842,6 +958,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     M::Plaster,
                     cloth,
                 );
+            }
+            if detail {
                 if o.dress {
                     stall_wares(o, f.id as u32);
                 }
@@ -1300,8 +1418,12 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             ];
             let n = [0.19, 0.98, 0.0];
             let uv = p.map(|q: V3| [q[0], q[2]]);
-            o.quad(p, n, uv, M::Plaster, LINEN);
-            o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, [200, 194, 178]);
+            if o.dress && detail {
+                awning(o, p, LINEN, LINEN, f.id as u32 ^ 0xf15);
+            } else {
+                o.quad(p, n, uv, M::Plaster, LINEN);
+                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, [200, 194, 178]);
+            }
             if detail {
                 for i in 0..4 {
                     let b = -0.9 + i as f64 * 0.6;
