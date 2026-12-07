@@ -13,6 +13,7 @@ pub mod draw;
 pub mod dress;
 pub mod fixtures;
 pub mod geom2;
+pub mod ground;
 pub mod lots;
 pub mod rng;
 pub mod streets;
