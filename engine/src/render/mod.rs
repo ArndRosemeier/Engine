@@ -887,6 +887,9 @@ pub struct Renderer {
     /// When each mesh entity or batch prototype last changed on the GPU
     /// (`frame_no`); casters changed lately are not cached as static.
     moved_at: HashMap<EntityId, u64>,
+    /// Single meshes that moved in this frame's sync: (last frame's
+    /// transform, this frame's), drawn into the motion vectors.
+    rigid_moves: HashMap<EntityId, (glam::Mat4, glam::Mat4)>,
     /// `moved_at` entries in the order they were made, while the GPU
     /// shadow scene is on: when one settles, its caster may count as
     /// static again (only those rows are rechecked, not every caster).

@@ -998,12 +998,14 @@ works. Depth, AO, reflections and occlusion shrink with it; bloom, tone
 mapping and the UI stay at full size. A still view gathers nearly full detail
 over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
 
-**Motion vectors** (automatic with TAA): animated characters write how far
-each of their pixels moved on screen since the last frame, so TAA (and the
-render-scale upscale) fetches their history from where they really were.
-A running character under a follow camera, a swung sword, a turning head
-stay sharp instead of smearing or shimmering. Everything else reprojects by
-the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
+**Motion vectors** (automatic with TAA): things that move on their own write
+how far each of their pixels moved on screen since the last frame, so TAA
+(and the render-scale upscale) fetches their history from where they really
+were: animated characters, the far agents of crowds, and every single mesh
+whose place changed since the last frame (a sword in a hand, a thrown crate,
+a turning windmill, a door, a cart). They stay sharp instead of smearing or
+shimmering. Everything else, and instance batches and wind sway, reprojects
+by the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
 
 **Sun shadows near and far:** three near cascades (12, 40 and 120 m at
 2048 x 2048) and a far one for what stands taller than the land (towers,
@@ -1245,7 +1247,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
-| `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for animated characters), to compare |
+| `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for characters, crowds and moving meshes), to compare |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |

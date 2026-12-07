@@ -329,6 +329,8 @@ impl Renderer {
         );
         shadow.set_gi_views(&device, gi.probe_views().clone());
         let pipelines = create_pipelines(&device, &queue, HDR_FORMAT, &shadow);
+        let mut motion = motion;
+        motion.build_rigid(&device, &pipelines.bind_layout);
         let bindless = texture_arrays.then(|| {
             let mut table = material_table::MaterialTable::new(&device, partial_table);
             let white = material::GpuMaterial::new(
@@ -380,6 +382,7 @@ impl Renderer {
                             albedo_layout,
                             cascade_layout,
                             depth_state,
+                            motion_layout,
                         )
                     })
                 };
@@ -465,6 +468,7 @@ impl Renderer {
             shadow_draw: [true; shadow::CASCADE_COUNT],
             frame_no: 0,
             moved_at: HashMap::new(),
+            rigid_moves: HashMap::new(),
             settling: std::collections::VecDeque::new(),
             static_shadow_epoch: 0,
             clipmap: None,

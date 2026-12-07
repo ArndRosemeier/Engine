@@ -11,6 +11,7 @@ impl Renderer {
         self.rebuild_if_asked(world);
         self.apply_present_mode(world.vsync());
         self.frame_no += 1;
+        self.rigid_moves.clear();
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
             let frame = self.frame_no;
@@ -707,6 +708,9 @@ impl Renderer {
             }
         }
 
+        // A single mesh's last transform, for its motion vectors.
+        let single = !entity.instanced && self.instance_scratch.len() == 1;
+        let last_model = self.gpu_meshes.get(&id).and_then(|g| g.last_model);
         let shadow_buffers_changed = match self.gpu_meshes.get_mut(&id) {
             Some(gpu) => {
                 let buffers_changed = if entity.instance_of.is_none()
@@ -764,6 +768,17 @@ impl Renderer {
                 false
             }
         };
+        if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
+            gpu.last_model = single.then_some(entity.transform);
+        }
+        if let (true, Some(prev)) = (single, last_model) {
+            if prev != entity.transform {
+                self.rigid_moves
+                    .entry(id)
+                    .and_modify(|m| m.1 = entity.transform)
+                    .or_insert((prev, entity.transform));
+            }
+        }
         self.mark_moved(id);
         if shadow_buffers_changed {
             // New buffers, the same shadow or one that `mark_moved` above
