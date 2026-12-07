@@ -1,0 +1,398 @@
+//! What a town walls a walker in by, as boxes for physics: every building
+//! (closed ones as their whole footprint up to the eaves; with insides,
+//! [`enterable`] ones as their walls, floors, stairs, hearths and
+//! furniture, open at the door), the yard and street fixtures, and the town
+//! wall with its towers, open at the gates. Pure: the same plan gives the
+//! same boxes; [`super::draw::spawn_town_solids`] adds them to a world.
+
+use super::building::building_entrance;
+use super::fixtures::fixture_solid;
+use super::interior::{
+    enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorUse,
+};
+use super::town::{BuildingForm, FixtureKind, TownBuilding, TownPlan};
+use super::town_wall::TownWall;
+
+/// A box in the world: its middle, half its size along its own axes, and
+/// its yaw (degrees, Engine's: 0 faces +Z, 90 faces +X).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolidBox {
+    pub center: [f64; 3],
+    pub half: [f64; 3],
+    pub yaw_deg: f64,
+    /// Tilt about its own X axis (degrees; positive lifts its +Z end), for slopes.
+    pub pitch_deg: f64,
+}
+
+/// How high a fixture stands (m), for its box.
+fn fixture_height(kind: FixtureKind) -> f64 {
+    use FixtureKind::*;
+    match kind {
+        Washline => 1.9,
+        Crane => 4.0,
+        Stall | Hayrack => 2.2,
+        Cargo => 1.6,
+        _ => 1.1,
+    }
+}
+
+/// The boxes of `plan`. `interiors`: the [`enterable`] framed buildings are
+/// open (drawn by `TownLook { interiors: true, .. }`), so a walker goes in
+/// through the door and walks round the furniture and up the stairs.
+pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
+    let mut out = vec![];
+    for b in &plan.buildings {
+        if interiors && b.form == BuildingForm::Framed && enterable(b) {
+            inside_boxes(b, &mut out);
+        } else {
+            closed_box(b, &mut out);
+        }
+        if b.form == BuildingForm::Framed {
+            entrance_boxes(b, &mut out);
+        }
+    }
+    for f in &plan.fixtures {
+        let Some((ha, hb)) = fixture_solid(f.kind) else {
+            continue;
+        };
+        if f.kind == FixtureKind::Washline {
+            continue; // a line between two thin posts: nothing to bump into
+        }
+        let h = fixture_height(f.kind);
+        let y = f.building.map_or(f64::NAN, |i| plan.buildings[i].ground_y);
+        let y = if y.is_finite() {
+            y
+        } else {
+            ground_near(plan, f.x, f.z)
+        };
+        // fixture_solid's first half runs along (cos yaw, sin yaw), the second across it.
+        out.push(SolidBox {
+            center: [f.x, y + h / 2.0 - 0.25, f.z],
+            half: [ha, h / 2.0 + 0.25, hb],
+            yaw_deg: (-f.yaw.sin()).atan2(f.yaw.cos()).to_degrees(),
+            pitch_deg: 0.0,
+        });
+    }
+    if let Some(w) = &plan.wall {
+        wall_boxes(w, &mut out);
+    }
+    out
+}
+
+/// The ground near (x, z) when nothing else says: the lowest floor round about.
+fn ground_near(plan: &TownPlan, x: f64, z: f64) -> f64 {
+    plan.buildings
+        .iter()
+        .min_by(|a, b| {
+            (a.cx - x)
+                .hypot(a.cz - z)
+                .total_cmp(&(b.cx - x).hypot(b.cz - z))
+        })
+        .map_or(0.0, |b| b.ground_y)
+}
+
+/// The yaw that turns a box's local +Z onto the building's v axis (its
+/// local X then lies along u: a box is the same either way round).
+fn yaw_of(b: &TownBuilding) -> f64 {
+    b.vx.atan2(b.vz).to_degrees()
+}
+
+fn closed_box(b: &TownBuilding, out: &mut Vec<SolidBox>) {
+    let y0 = b.ground_y - 0.5;
+    let y1 = b.floor_y + b.floors.max(1) as f64 * b.floor_h;
+    out.push(SolidBox {
+        center: [b.cx, (y0 + y1) / 2.0, b.cz],
+        half: [b.hu, (y1 - y0) / 2.0, b.hv],
+        yaw_deg: yaw_of(b),
+        pitch_deg: 0.0,
+    });
+}
+
+/// A box in a building's frame (`a` across, `b` from the front, `y` over its floor).
+fn frame_box(
+    b: &TownBuilding,
+    a0: f64,
+    a1: f64,
+    y0: f64,
+    y1: f64,
+    b0: f64,
+    b1: f64,
+) -> Option<SolidBox> {
+    if a1 - a0 < 1e-3 || y1 - y0 < 1e-3 || b1 - b0 < 1e-3 {
+        return None;
+    }
+    let (ux, uz) = (b.angle.cos(), b.angle.sin());
+    let (a, bb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
+    Some(SolidBox {
+        center: [
+            b.cx + ux * a + b.vx * bb,
+            b.floor_y + (y0 + y1) / 2.0,
+            b.cz + uz * a + b.vz * bb,
+        ],
+        half: [(a1 - a0) / 2.0, (y1 - y0) / 2.0, (b1 - b0) / 2.0],
+        yaw_deg: yaw_of(b),
+        pitch_deg: 0.0,
+    })
+}
+
+/// The landing, steps and porch posts before the door, as the mesh draws them.
+fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
+    let down = b.floor_y - b.ground_y + 0.3;
+    let e = building_entrance(b);
+    for f in e.floors.iter().chain(&e.posts) {
+        out.extend(frame_box(b, f.u0, f.u1, -down, f.top, f.v0, f.v1));
+    }
+    // The flight as a slab sloping through the steps' noses.
+    if let Some(r) = e.ramp {
+        let (dv, dy) = (r.high[0] - r.low[0], r.high[1] - r.low[1]);
+        let len = dv.hypot(dy);
+        let t = 0.3;
+        // The slab's middle: the slope's middle, half its thickness below.
+        let (nv, ny) = (-dy / len, dv / len);
+        let (mv, my) = (
+            (r.low[0] + r.high[0]) / 2.0 - nv * t / 2.0,
+            (r.low[1] + r.high[1]) / 2.0 - ny * t / 2.0,
+        );
+        let a = (r.u0 + r.u1) / 2.0;
+        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+        out.push(SolidBox {
+            center: [
+                b.cx + ux * a + b.vx * mv,
+                b.floor_y + my,
+                b.cz + uz * a + b.vz * mv,
+            ],
+            half: [(r.u1 - r.u0) / 2.0, t / 2.0, len / 2.0],
+            yaw_deg: yaw_of(b),
+            pitch_deg: dy.atan2(dv).to_degrees(),
+        });
+    }
+}
+
+fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
+    let plan = plan_interior(b, InteriorUse::Own);
+    let (ux, uz) = (b.angle.cos(), b.angle.sin());
+    let yaw = yaw_of(b);
+    let mut push = |a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64| {
+        if a1 - a0 < 1e-3 || y1 - y0 < 1e-3 || b1 - b0 < 1e-3 {
+            return;
+        }
+        let (a, bb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
+        out.push(SolidBox {
+            center: [
+                b.cx + ux * a + b.vx * bb,
+                b.floor_y + (y0 + y1) / 2.0,
+                b.cz + uz * a + b.vz * bb,
+            ],
+            half: [(a1 - a0) / 2.0, (y1 - y0) / 2.0, (b1 - b0) / 2.0],
+            yaw_deg: yaw,
+            pitch_deg: 0.0,
+        });
+    };
+    // The plinth under the floor, down into the ground (on a slope it stands tall).
+    let below = plan.storeys[0].y - 1.0;
+    let ground = b.ground_y - b.floor_y - 0.5;
+    if below > ground {
+        push(-b.hu, b.hu, ground, below, -b.hv, b.hv);
+    }
+    for q in interior_solids(&plan) {
+        push(q.a0, q.a1, q.y0, q.y1, q.b0, q.b1);
+    }
+    // The furniture one walks round (interior_solids has the walls, floors,
+    // stairs, rails and hearths).
+    use InteriorFixtureKind as K;
+    for f in &plan.fixtures {
+        if matches!(
+            f.kind,
+            K::Stair
+                | K::Well
+                | K::Door
+                | K::Rail
+                | K::Hearth
+                | K::Flue
+                | K::Forge
+                | K::Oven
+                | K::Partition
+        ) {
+            continue;
+        }
+        let y = plan.storeys[f.storey].y;
+        push(
+            f.a - f.w / 2.0,
+            f.a + f.w / 2.0,
+            y,
+            y + f.h.max(0.3),
+            f.b - f.d / 2.0,
+            f.b + f.d / 2.0,
+        );
+    }
+}
+
+fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
+    let n = w.ring.len() / 2;
+    let open = |x: f64, z: f64| {
+        w.gates
+            .iter()
+            .any(|g| (x - g.x).hypot(z - g.z) < g.half + w.tower_half)
+    };
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (x0, z0, x1, z1) = (
+            w.ring[i * 2],
+            w.ring[i * 2 + 1],
+            w.ring[j * 2],
+            w.ring[j * 2 + 1],
+        );
+        let (y0, y1) = (w.ring_y[i], w.ring_y[j % w.ring_y.len()]);
+        let len = (x1 - x0).hypot(z1 - z0);
+        if len < 1e-6 {
+            continue;
+        }
+        // Runs of the segment clear of the gates, in steps of about a metre.
+        let steps = (len / 1.0).ceil().max(1.0) as usize;
+        let mut run: Option<usize> = None;
+        for k in 0..=steps {
+            let shut = k < steps && {
+                let t = (k as f64 + 0.5) / steps as f64;
+                !open(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
+            };
+            match (shut, run) {
+                (true, None) => run = Some(k),
+                (false, Some(s)) => {
+                    let (t0, t1) = (s as f64 / steps as f64, k as f64 / steps as f64);
+                    let tm = (t0 + t1) / 2.0;
+                    let lo = y0.min(y1) - 0.5;
+                    let hi = y0.max(y1) + w.height;
+                    out.push(SolidBox {
+                        center: [x0 + (x1 - x0) * tm, (lo + hi) / 2.0, z0 + (z1 - z0) * tm],
+                        half: [w.thick / 2.0, (hi - lo) / 2.0, len * (t1 - t0) / 2.0],
+                        yaw_deg: (x1 - x0).atan2(z1 - z0).to_degrees(),
+                        pitch_deg: 0.0,
+                    });
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    for t in &w.towers {
+        let h = w.tower_h.max(w.height);
+        out.push(SolidBox {
+            center: [t.x, t.y - 0.5 + (h + 0.5) / 2.0, t.z],
+            half: [w.tower_half, (h + 0.5) / 2.0, w.tower_half],
+            // in_tower measures along (cos angle, sin angle) and across it.
+            yaw_deg: (-t.angle.sin()).atan2(t.angle.cos()).to_degrees(),
+            pitch_deg: 0.0,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settlement::interior::interior_blocked;
+    use crate::settlement::town::{plan_town, TownSite};
+
+    fn inside(bx: &SolidBox, p: [f64; 3]) -> bool {
+        let (s, c) = bx.yaw_deg.to_radians().sin_cos();
+        let (dx, dy, dz) = (
+            p[0] - bx.center[0],
+            p[1] - bx.center[1],
+            p[2] - bx.center[2],
+        );
+        // Local X = (cos, -sin), local Z = (sin, cos) in (x, z).
+        let lx = dx * c - dz * s;
+        let lz = dx * s + dz * c;
+        lx.abs() <= bx.half[0] && dy.abs() <= bx.half[1] && lz.abs() <= bx.half[2]
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_town_walls_you_out_of_houses_and_lets_you_into_its_inn() {
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat));
+        let solids = town_solids(&plan, true);
+        let at = |b: &TownBuilding, a: f64, y: f64, bb: f64| {
+            [
+                b.cx + b.angle.cos() * a + b.vx * bb,
+                b.floor_y + y,
+                b.cz + b.angle.sin() * a + b.vz * bb,
+            ]
+        };
+        let hit = |p: [f64; 3]| solids.iter().any(|s| inside(s, p));
+        // A closed house: its middle is solid.
+        let house = plan
+            .buildings
+            .iter()
+            .find(|b| b.form == BuildingForm::Framed && !enterable(b))
+            .expect("a house");
+        assert!(
+            hit(at(house, 0.0, 1.0, 0.0)),
+            "inside a closed house is solid"
+        );
+        // The inn: open floor inside and in the doorway, walls beside the door.
+        let inn = plan
+            .buildings
+            .iter()
+            .find(|b| b.form == BuildingForm::Framed && enterable(b))
+            .expect("an open building");
+        let inside_plan = plan_interior(inn, InteriorUse::Own);
+        let g = inside_plan.storeys[0];
+        let door = at(inn, 0.0, g.y + 1.0, g.b0 - 0.1);
+        assert!(!hit(door), "the doorway is open");
+        let side = at(inn, g.a0 - 0.1, g.y + 1.0, (g.b0 + g.b1) / 2.0);
+        assert!(hit(side), "the side wall is solid");
+        let under = at(inn, 0.0, g.y - 0.3, (g.b0 + g.b1) / 2.0);
+        assert!(hit(under), "the floor holds you up");
+        // Somewhere free to stand inside is free of boxes too.
+        let mut free = None;
+        'find: for i in 1..20 {
+            for j in 1..20 {
+                let a = g.a0 + (g.a1 - g.a0) * i as f64 / 20.0;
+                let bb = g.b0 + (g.b1 - g.b0) * j as f64 / 20.0;
+                if !interior_blocked(&inside_plan, a, bb, 0.4, 0, true) {
+                    free = Some((a, bb));
+                    break 'find;
+                }
+            }
+        }
+        let (a, bb) = free.expect("room to stand in the inn");
+        assert!(
+            !hit(at(inn, a, g.y + 1.0, bb)),
+            "where one can stand is open"
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_walled_town_is_shut_but_at_its_gates() {
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(3, 0.0, 0.0, 4.0, &flat));
+        let w = plan.wall.as_ref().expect("a capital is walled");
+        let solids = town_solids(&plan, false);
+        let hit = |p: [f64; 3]| solids.iter().any(|s| inside(s, p));
+        let g = &w.gates[0];
+        assert!(!hit([g.x, g.y + 1.0, g.z]), "the gate is open");
+        // Halfway along a ring side away from the gates, the wall is solid.
+        let n = w.ring.len() / 2;
+        let mut found = false;
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (x, z) = (
+                (w.ring[i * 2] + w.ring[j * 2]) / 2.0,
+                (w.ring[i * 2 + 1] + w.ring[j * 2 + 1]) / 2.0,
+            );
+            if w.gates
+                .iter()
+                .all(|g| (x - g.x).hypot(z - g.z) > g.half + w.tower_half + 2.0)
+            {
+                assert!(
+                    hit([x, w.ring_y[i] + 1.0, z]),
+                    "the wall is solid at {x}, {z}"
+                );
+                found = true;
+                break;
+            }
+        }
+        assert!(found);
+    }
+}
