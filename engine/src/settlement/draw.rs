@@ -613,6 +613,27 @@ pub fn spawn_town_solids(
         .collect()
 }
 
+/// A camp one cannot walk through: every post of [`CampPlan::solids`]
+/// (palisade, tent poles, fires, totems, logs, standing stones) as a
+/// collider box. The camp's life spots lie clear of them.
+///
+/// [`CampPlan::solids`]: super::camp::CampPlan::solids
+pub fn spawn_camp_solids(
+    world: &mut World,
+    plan: &super::camp::CampPlan,
+) -> EngineResult<Vec<crate::world::ColliderBox>> {
+    plan.solids()
+        .into_iter()
+        .map(|s| {
+            let (r, half) = (s.radius as f32, s.height as f32 * 0.5);
+            world.add_collider_box(
+                Place::new(s.foot[0] as f32, s.foot[1] as f32 + half, s.foot[2] as f32),
+                Vec3::new(r, half, r),
+            )
+        })
+        .collect()
+}
+
 /// [`spawn_town`] with a chosen look.
 pub fn spawn_town_with(
     world: &mut World,
