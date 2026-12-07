@@ -749,10 +749,7 @@ fn main() -> EngineResult<()> {
                     scene.ground = Some(walk_on.clone());
                 }
                 if let Ok(file) = std::env::var("VILLAGE_CATS") {
-                    let (c, at) = cats::plant(world, &plan, &file, &*walk_on, &height)?;
-                    if view == "cats" {
-                        herd_view = at;
-                    }
+                    let c = cats::plant(world, &plan, &file, &*walk_on, &height, view == "cats")?;
                     scene.cats = Some(c);
                     scene.hour = hour;
                     scene.ground = Some(walk_on.clone());
@@ -1138,7 +1135,9 @@ fn main() -> EngineResult<()> {
             world.report("animals standing", standing);
         }
         if let (Some(c), Some(g)) = (scene.cats.as_mut(), scene.ground.as_ref()) {
-            cats::tick(world, c, frame.dt, &**g, scene.hour)?;
+            if let Some((e, a)) = cats::tick(world, c, frame.dt, &**g, scene.hour)? {
+                (scene.eye, scene.at) = (e, a);
+            }
         }
         if let (Some((folk, town, start)), Some(g)) = (scene.people.as_mut(), scene.ground.as_ref())
         {

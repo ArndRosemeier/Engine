@@ -5,7 +5,7 @@
 use super::dress::{yard_fence_spans, FENCE_POST_TOP};
 use super::fixtures::{fixture_blocks, BENCH_SEAT};
 use super::geom2::point_in_poly;
-use super::town::{dist_to_poly, FixtureKind, TownPlan};
+use super::town::{dist_to_poly, Fixture, FixtureKind, TownPlan};
 use crate::cats::CatSpot;
 use glam::Vec3;
 
@@ -57,5 +57,15 @@ pub fn cat_ground(plan: &TownPlan, x: f64, z: f64) -> bool {
         .buildings
         .iter()
         .any(|b| point_in_poly(&b.poly, x, z) || dist_to_poly(&b.poly, x, z) < 0.25)
-        && !plan.fixtures.iter().any(|f| fixture_blocks(f, x, z, 0.12))
+        && !plan.fixtures.iter().any(|f| {
+            fixture_blocks(f, x, z, 0.12) || (f.kind == FixtureKind::Garden && in_bed(f, x, z))
+        })
+}
+
+/// Inside a garden's raised beds (walked over by people, not by cats: the
+/// beds' plants would hide them).
+fn in_bed(f: &Fixture, x: f64, z: f64) -> bool {
+    let (dx, dz) = (x - f.x, z - f.z);
+    let (c, n) = (f.yaw.cos(), f.yaw.sin());
+    (dx * c + dz * n).abs() < 1.1 && (-dx * n + dz * c).abs() < 1.15
 }
