@@ -342,28 +342,32 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
             (-hu, hv, -hu, -hv, WallSide::Left),
             (-hu, -hv, hu, -hv, WallSide::Front),
         ];
+        // A game's hall is higher than a real one (over 6.5 m): its door
+        // and windows grow with it, the windows taller than wide.
+        let g = (h / 6.5).max(1.0);
+        let tall = (g - 1.0) * 6.0;
         let mut walls = Vec::new();
         for (a0, b0, a1, b1, id) in sides {
             let len = (a1 - a0).hypot(b1 - b0);
             let mut opens = Vec::new();
             if id != WallSide::Front {
-                let mut s = 1.8;
-                while s < len - 1.2 {
+                let mut s = 1.8 * g;
+                while s < len - 1.2 * g {
                     opens.push(WallOpening {
-                        s0: s - 0.35,
-                        s1: s + 0.35,
-                        t0: h - 2.1,
-                        t1: h - 1.3,
+                        s0: s - 0.35 * g,
+                        s1: s + 0.35 * g,
+                        t0: h - 2.1 * g - tall,
+                        t1: h - 1.3 * g,
                         door: false,
                     });
-                    s += 2.6;
+                    s += 2.6 * g;
                 }
             } else {
                 opens.push(WallOpening {
-                    s0: len / 2.0 - 1.1,
-                    s1: len / 2.0 + 1.1,
+                    s0: len / 2.0 - 1.1 * g,
+                    s1: len / 2.0 + 1.1 * g,
                     t0: 0.0,
-                    t1: 3.2,
+                    t1: 3.2 * g,
                     door: true,
                 });
             }
@@ -576,7 +580,7 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
 }
 
 /// How tall an arcade's ground floor is (m).
-const ARCADE_STOREY: f64 = 3.5;
+const ARCADE_STOREY: f64 = 4.2;
 
 /// A ground-floor front in round arches, one centred on the door: each
 /// opening's top is the arch's crown, its spring half its width lower.
@@ -685,6 +689,9 @@ fn openings(
     r: &mut Rng,
 ) -> Vec<WallOpening> {
     let mut out: Vec<WallOpening> = Vec::new();
+    // Openings grow with the storey: game storeys are taller than real ones
+    // (real ones, up to 2.9 m, keep the real sizes).
+    let g = (h / 2.9).max(1.0);
     let shop = ground
         && matches!(
             kind,
@@ -700,12 +707,12 @@ fn openings(
             BuildingKind::Stable | BuildingKind::Smithy | BuildingKind::Mill => 1.9,
             BuildingKind::Inn => 1.3,
             _ => 1.05,
-        };
+        } * g;
         let top = match kind {
             BuildingKind::Barn => 3.4,
             BuildingKind::Stable => 2.5,
             _ => DOOR_TOP,
-        };
+        } * g;
         out.push(WallOpening {
             s0: door - w / 2.0,
             s1: door + w / 2.0,
@@ -753,6 +760,7 @@ fn openings(
         } else {
             0.85
         };
+        let (w, hh, t0) = (w * g.sqrt(), hh * g, t0 * g.sqrt());
         if c - w / 2.0 < 0.45 || c + w / 2.0 > len - 0.45 {
             continue;
         }
@@ -977,6 +985,10 @@ pub(crate) struct Out {
     /// Draw the dressing as well: thatch rolls, ridge tiles, wares (see
     /// [`building_mesh_with`]).
     pub(crate) dress: bool,
+    /// Drawn to be walked into ([`open_building_mesh`]): no door leaf in
+    /// the doorway, the plinth's top at the floor (the inside is drawn by
+    /// [`super::interior::interior_mesh`]).
+    pub(crate) open: bool,
 }
 
 /// A repeatable number in -1..1 from two integers (lumps on thatch rolls, heaps of wares).
@@ -1773,8 +1785,13 @@ fn wall(
             // (The roll is kept so the rest of the walls roll as before.)
             r.chance(0.5);
             let (fm, ft) = door_face(l);
-            o.quad(pane, n, puv, fm, ft);
-        } else {
+            // Open: the doorway stays empty (the leaves stand inside).
+            if !o.open {
+                o.quad(pane, n, puv, fm, ft);
+            }
+        } else if !o.open {
+            // (Open: the window is a hole from outside; its pane is drawn
+            // from inside, lit by the day, and lets the sun in.)
             o.quad(pane, n, puv, BuildingMat::Glass, WHITE);
         }
         if !detail {
@@ -2690,7 +2707,7 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
         -hu - 0.06,
         hu + 0.06,
         -plinth_down,
-        plinth_top(b),
+        if o.open { 0.0 } else { plinth_top(b) },
         -hv - 0.06,
         hv + 0.06,
         BuildingMat::Rubble,
@@ -3786,7 +3803,7 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
         -hu - 0.15,
         hu + 0.15,
         -plinth_down,
-        0.25,
+        if o.open { 0.0 } else { 0.25 },
         -hv - 0.15,
         hv + 0.15,
         BuildingMat::Rubble,
@@ -4229,6 +4246,19 @@ pub fn building_mesh(b: &TownBuilding, origin: [f64; 3], detail: bool) -> Buildi
     building_mesh_with(b, origin, detail, false)
 }
 
+/// The building drawn to be walked into: as [`building_mesh_with`], but
+/// the front door's doorway stands empty and the plinth's top is the
+/// floor. Merge it with [`super::interior::interior_mesh`] (the inside's
+/// floors, walls, stairs and furniture) for a hollow building.
+pub fn open_building_mesh(
+    b: &TownBuilding,
+    origin: [f64; 3],
+    detail: bool,
+    dress: bool,
+) -> BuildingMesh {
+    mesh_of(b, origin, detail, dress, true)
+}
+
 /// [`building_mesh`], with its dressing when `dress` is true: rolled thatch
 /// at eaves, verges and ridge, half-round ridge tiles (near meshes only).
 pub fn building_mesh_with(
@@ -4236,6 +4266,16 @@ pub fn building_mesh_with(
     origin: [f64; 3],
     detail: bool,
     dress: bool,
+) -> BuildingMesh {
+    mesh_of(b, origin, detail, dress, false)
+}
+
+fn mesh_of(
+    b: &TownBuilding,
+    origin: [f64; 3],
+    detail: bool,
+    dress: bool,
+    open: bool,
 ) -> BuildingMesh {
     let s = house_shape(b);
     // The small things from a stream of their own: near and far draw different ones, the shape must not move.
@@ -4254,6 +4294,7 @@ pub fn building_mesh_with(
         t: frame,
         m: BuildingMesh::default(),
         dress,
+        open,
     };
     if b.form == BuildingForm::Burrow {
         super::burrow::burrow(&mut o, b, detail);
@@ -4500,6 +4541,11 @@ mod tests {
             }
             for uv in &m.uv {
                 sum[3] += (uv[0] + uv[1]) as f64;
+            }
+            // Storeys taller than real ones (a hall's) get game-sized doors
+            // and windows ([`openings`]): only the counts are the TypeScript's.
+            if b.floor_h > 2.9 && b.kind != BuildingKind::Temple {
+                continue;
             }
             for i in 0..4 {
                 let want = case["sum"][i].as_f64().unwrap();

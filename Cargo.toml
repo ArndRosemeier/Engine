@@ -61,6 +61,7 @@ members = [
     "examples/eyes",
     "examples/portal_world",
     "examples/critters",
+    "examples/loading_screen",
 ]
 default-members = ["engine"]
 

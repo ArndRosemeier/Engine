@@ -14,7 +14,7 @@ use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::EngineResult;
 use crate::lod::{LodId, LodLevel};
-use crate::mesh::{Growth, Mesh};
+use crate::mesh::{Growth, Mesh, SurfaceMaterial};
 use crate::place::Place;
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
 use crate::vegetation::{Ivy, IvyGrowth};
@@ -50,6 +50,11 @@ pub struct TownLook {
     pub age: f32,
     /// Rolled thatch edges, ridge tiles, produce on the stalls (near meshes).
     pub dress: bool,
+    /// Inns, shops, temples and halls ([`enterable`](super::interior::enterable))
+    /// are drawn open, their insides furnished
+    /// ([`interior_mesh`](super::interior::interior_mesh)): one walks in
+    /// through the open door.
+    pub interiors: bool,
     /// The hens pecking round each hen house, drawn as part of the dressing;
     /// off when a game keeps live hens there instead
     /// ([`super::livestock`], [`crate::herd`]).
@@ -62,6 +67,7 @@ impl Default for TownLook {
         Self {
             age: 0.7,
             dress: true,
+            interiors: false,
             hens: true,
         }
     }
@@ -278,6 +284,8 @@ pub struct TownPiece {
     /// centuries while houses are rebuilt, and gathers more moss, lichen
     /// and grime ([`wall_growth`]).
     pub weather: f32,
+    /// A building's inside: no moss or rain stains, drawn only near.
+    pub inside: bool,
 }
 
 /// The town's buildings and fixtures cut into square cells `cell` metres
@@ -288,7 +296,7 @@ pub fn town_pieces(
     cell: f64,
     dress: bool,
 ) -> Vec<TownPiece> {
-    town_pieces_hens(plan, height, cell, dress, dress)
+    town_pieces_with(plan, height, cell, dress, dress, false)
 }
 
 /// [`town_pieces`], with the dressing's hens drawn only when `hens`.
@@ -298,6 +306,20 @@ pub fn town_pieces_hens(
     cell: f64,
     dress: bool,
     hens: bool,
+) -> Vec<TownPiece> {
+    town_pieces_with(plan, height, cell, dress, hens, false)
+}
+
+/// [`town_pieces`]; `hens`: the dressing's hens; `interiors`: the
+/// [`enterable`](super::interior::enterable) buildings drawn open with their
+/// insides (pieces marked `inside`).
+pub fn town_pieces_with(
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    cell: f64,
+    dress: bool,
+    hens: bool,
+    interiors: bool,
 ) -> Vec<TownPiece> {
     let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
     let mut cells: Vec<(i64, i64)> = plan
@@ -323,8 +345,16 @@ pub fn town_pieces_hens(
             let origin = [(i as f64 + 0.5) * cell, 0.0, (j as f64 + 0.5) * cell];
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
+            let mut inner = BuildingMesh::default();
             for b in plan.buildings.iter().filter(|b| key(b.cx, b.cz) == (i, j)) {
-                near.append(&building_mesh_with(b, origin, true, dress));
+                if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b) {
+                    near.append(&super::building::open_building_mesh(b, origin, true, dress));
+                    let inside =
+                        super::interior::plan_interior(b, super::interior::InteriorUse::Own);
+                    inner.append(&super::interior::interior_mesh(&inside, b, origin, dress));
+                } else {
+                    near.append(&building_mesh_with(b, origin, true, dress));
+                }
                 far.append(&building_mesh_with(b, origin, false, false));
             }
             let take = |x: f64, z: f64| key(x, z) == (i, j);
@@ -371,7 +401,22 @@ pub fn town_pieces_hens(
                     near,
                     far,
                     weather: 0.0,
+                    inside: false,
                 })
+                .chain(
+                    split_by_mat(&inner)
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, n)| !n.index.is_empty())
+                        .map(|(k, near)| TownPiece {
+                            origin,
+                            mat: BuildingMat::ALL[k],
+                            near,
+                            far: BuildingMesh::default(),
+                            weather: 0.0,
+                            inside: true,
+                        }),
+                )
                 .collect()
         })
         .collect();
@@ -418,6 +463,7 @@ pub fn town_pieces_hens(
                         near,
                         far,
                         weather: 1.0,
+                        inside: false,
                     })
                     .collect()
             })
@@ -438,6 +484,7 @@ pub fn town_pieces_hens(
                     near,
                     far,
                     weather: 0.0,
+                    inside: false,
                 });
             }
         }
@@ -516,6 +563,13 @@ pub fn engine_mesh_grown(m: &BuildingMesh, mat: BuildingMat, growth: Growth) -> 
 pub const TOWN_NEAR: f32 = 140.0;
 /// How far the far meshes reach (m).
 pub const TOWN_FAR: f32 = 3000.0;
+/// How far a building's inside is drawn (m).
+pub const INSIDE_NEAR: f32 = 70.0;
+/// How bright a window's pane glows seen from inside, by day.
+pub const INSIDE_PANE_GLOW: f32 = 2.5;
+/// The glow channel of the panes seen from inside: dim it with the day
+/// ([`World::set_glow_channel`]) so the windows go dark at night.
+pub const DAYLIGHT_GLOW_CHANNEL: u8 = 14;
 
 /// Spawns a planned town's buildings and fixtures: one LOD set per cell and
 /// material, with the [`TownLook::default`] look. Returns the sets.
@@ -534,29 +588,63 @@ pub fn spawn_town_with(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
-    let pieces = town_pieces_hens(plan, height, 48.0, look.dress, look.dress && look.hens);
+    let pieces = town_pieces_with(
+        plan,
+        height,
+        48.0,
+        look.dress,
+        look.dress && look.hens,
+        look.interiors,
+    );
     let ivy = if look.dress {
         spawn_town_ivy(world, plan, look.age)?
     } else {
         Vec::new()
     };
-    let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces
+    let meshes: Vec<(Mesh, Option<Mesh>, [f64; 3])> = pieces
         .par_iter()
         .map(|p| {
-            let g = wall_growth(p.mat, look.age, p.weather);
-            Ok((
-                engine_mesh_grown(&p.near, p.mat, g)?,
-                engine_mesh_grown(&p.far, p.mat, g)?,
-                p.origin,
-            ))
+            let g = if p.inside {
+                Growth::default()
+            } else {
+                wall_growth(p.mat, look.age, p.weather)
+            };
+            let far = if p.inside {
+                None
+            } else {
+                Some(engine_mesh_grown(&p.far, p.mat, g)?)
+            };
+            let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
+            if p.inside && p.mat == BuildingMat::Glass {
+                // Panes seen from inside glow with the day outside.
+                near.set_surface_material(
+                    SurfaceMaterial {
+                        emission: INSIDE_PANE_GLOW,
+                        ..SurfaceMaterial::DEFAULT
+                    }
+                    .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
+                );
+            }
+            Ok((near, far, p.origin))
         })
         .collect::<EngineResult<_>>()?;
     let mut ids = ivy;
     for (near, far, o) in meshes {
-        let id = world.spawn_lod(vec![
-            LodLevel::new(near, TOWN_NEAR),
-            LodLevel::new(far, TOWN_FAR),
-        ])?;
+        if far.is_none() && near.surface_material().glow_channel == DAYLIGHT_GLOW_CHANNEL {
+            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
+            let e = world.spawn(near);
+            world.set_place(e, Place::new(o[0] as f32, o[1] as f32, o[2] as f32))?;
+            world.set_casts_shadow(e, false)?;
+            continue;
+        }
+        let id = match far {
+            Some(far) => world.spawn_lod(vec![
+                LodLevel::new(near, TOWN_NEAR),
+                LodLevel::new(far, TOWN_FAR),
+            ])?,
+            // Insides: only near (seen through the door and the windows).
+            None => world.spawn_lod(vec![LodLevel::new(near, INSIDE_NEAR)])?,
+        };
         world.set_lod_places(id, &[Place::new(o[0] as f32, o[1] as f32, o[2] as f32)])?;
         ids.push(id);
     }

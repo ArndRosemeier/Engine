@@ -181,7 +181,7 @@ pub struct UiSkin {
     pub(crate) reduced_motion: bool,
     /// Folder of the skin file: texture and font paths are relative to it.
     pub(crate) dir: PathBuf,
-    pub(crate) cache: std::rc::Rc<std::cell::RefCell<super::state::SkinState>>,
+    pub(crate) cache: Arc<std::sync::Mutex<super::state::SkinState>>,
 }
 
 impl std::fmt::Debug for UiSkin {
@@ -217,6 +217,24 @@ fn merge(base: &mut Value, over: Value) {
 }
 
 impl UiSkin {
+    /// What the skin remembers between frames (its textures, widget
+    /// animations). One frame at a time holds it.
+    pub(crate) fn state(&self) -> std::sync::MutexGuard<'_, super::state::SkinState> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The same skin with its own memory: its textures and widget states
+    /// start empty. A copy that draws into another egui context (the
+    /// loading screen's, on its own thread) needs one, because textures
+    /// belong to the context that made them. A plain `clone` shares the
+    /// memory.
+    pub fn detached(&self) -> UiSkin {
+        UiSkin {
+            cache: Default::default(),
+            ..self.clone()
+        }
+    }
+
     /// The built-in moon-glass skin (egui's own fonts; a skin file can name
     /// font files).
     pub fn moon_glass() -> UiSkin {

@@ -79,6 +79,8 @@ mod world_labels;
 mod world_lamps;
 #[path = "world_lighting.rs"]
 mod world_lighting;
+#[path = "world_loading.rs"]
+mod world_loading;
 #[path = "world_lod_quality.rs"]
 mod world_lod_quality;
 #[path = "world_physics.rs"]
@@ -1148,6 +1150,8 @@ pub struct World {
     /// Settings bind-listen: Esc cancels listen only (no close / unlock / quit).
     bind_listen: bool,
     escape_quits: bool,
+    /// The loading screen: what the game asked for, and how it went.
+    pub(crate) loading: crate::loading_screen::LoadingControl,
     /// Seconds since start, for animated materials.
     time: f32,
     /// How far the camera helpers put their far plane.
@@ -1233,7 +1237,7 @@ pub struct World {
     /// Height and cover around the camera for grass on streamed ground.
     ground_map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     /// Paint weights of the streamed ground: fine near the camera, coarse far.
-    ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 2],
+    ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 3],
     /// The world stream, if one is set (taken out while it updates).
     stream: Option<Box<crate::stream::WorldStream>>,
     /// Volume revision when the voxel terrain was set: chunks changed after
@@ -1402,6 +1406,7 @@ impl Default for World {
             fullscreen: false,
             bind_listen: false,
             escape_quits: true,
+            loading: Default::default(),
             time: 0.0,
             view_distance: Camera::default().far(),
             haze: None,
@@ -1449,7 +1454,7 @@ impl Default for World {
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
             ground_map: None,
-            ground_paint: [None, None],
+            ground_paint: [None, None, None],
             voxel_baseline_rev: 0,
             water: None,
             water_terrain_rev: 0,

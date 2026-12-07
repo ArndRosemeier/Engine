@@ -156,6 +156,8 @@ jobs:
 
       - name: "critters (Small life: butterflies, moths at lamps, songbird flocks tha)"
         run: python3 tools/verify.py critters --frames 600 --width 640 --height 360
+      - name: "loading_screen (A loading screen that keeps moving on its own thread while t)"
+        run: python3 tools/verify.py loading_screen --frames 240 --width 640 --height 360
 
       - name: Keep the reports and screenshots
         if: always()
