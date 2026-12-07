@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.182 (2026-12-07)
+## 0.183 (2026-12-07)
 
 - Towns that come into view cost no frame: prepare_town builds a town off the main thread, PreparedTown::spawn_some hands it over a little each frame
+
+## 0.182 (2026-12-07)
+
+- Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly; a home without room gets fewer cats; Cats::prepare makes the crowds while loading
 
 ## 0.181 (2026-12-07)
 
