@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.176 (2026-12-07)
+
+- Cats keep to the houses: some start the day up on a barrel, bench or post, the others close by, and wanderers turn back
+
 ## 0.175 (2026-12-07)
 
 - Live sounds: a sound made while it plays (music composed on the fly, a synthesizer, a stream). Implement LiveSound (its rate, and fill for the next stereo frames) and start it with world.play_live; it is placed, faded and stopped like any sound, and the mixer resamples it to the device's rate.
