@@ -38,6 +38,7 @@
 
 pub mod advanced;
 pub mod anim;
+pub mod anim_eyes;
 pub mod anim_graph;
 pub mod anim_ik;
 pub mod anim_layers;
@@ -147,6 +148,7 @@ pub use anim::{
     AnimatedModel, AnimationAction, AnimationClip, AnimationProfile, Animator, FootIk, Locomotion,
     PoseScratch,
 };
+pub use anim_eyes::{EyeReport, Eyes};
 pub use anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When};
 pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
@@ -186,8 +188,8 @@ pub use lens::{DepthOfField, MotionBlur};
 pub use limits::EngineLimits;
 pub use local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
 pub use mesh::{
-    AlbedoMap, BuiltMesh, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape, SurfaceLook,
-    SurfaceMaterial,
+    AlbedoMap, BuiltMesh, EyeLook, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape,
+    SurfaceLook, SurfaceMaterial,
 };
 pub use model::{scatter_places, Model, ModelScene};
 pub use particles::{

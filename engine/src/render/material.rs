@@ -28,10 +28,17 @@ pub struct MaterialParams {
     pub scatter: [f32; 4],
     /// Cloth sheen colour (rgb) and roughness (a).
     pub sheen: [f32; 4],
-    /// Hair: strand highlight strength (x) and the strands' angle from +U (y).
+    /// Hair: strand highlight strength (x) and the strands' angle from +U
+    /// (y); eye: the cornea's reflection gain (z) and the iris's radius on
+    /// the mesh in UV (w).
     pub strand: [f32; 4],
     /// Age: moss (x), lichen (y), rain stains (z); see `Growth`.
     pub growth: [f32; 4],
+    /// Eye: the two iris centres in UV (see `EyeLook`).
+    pub eye: [f32; 4],
+    /// Eye: iris radius in UV (x, 0: not an eye), depth in metres (y),
+    /// limbal ring (z), lid shade (w).
+    pub eye_shape: [f32; 4],
 }
 
 impl MaterialParams {
@@ -70,13 +77,35 @@ impl MaterialParams {
                 maps.look.sheen[2],
                 maps.look.sheen_roughness,
             ],
-            strand: [maps.look.strands, maps.look.strand_rotation, 0.0, 0.0],
+            strand: [
+                maps.look.strands,
+                maps.look.strand_rotation,
+                maps.look.eye.map_or(0.0, |e| e.wet.max(0.0)),
+                maps.look.eye.map_or(0.0, |e| {
+                    if e.iris_size > 0.0 {
+                        e.iris_size
+                    } else {
+                        e.iris_radius
+                    }
+                }),
+            ],
             growth: [
                 maps.growth.moss,
                 maps.growth.lichen,
                 maps.growth.stains,
                 0.0,
             ],
+            eye: maps.look.eye.map_or([0.0; 4], |e| {
+                [
+                    e.iris_centers[0][0],
+                    e.iris_centers[0][1],
+                    e.iris_centers[1][0],
+                    e.iris_centers[1][1],
+                ]
+            }),
+            eye_shape: maps.look.eye.map_or([0.0; 4], |e| {
+                [e.iris_radius.max(0.0), e.depth_m, e.limbus, e.lid_shade]
+            }),
         }
     }
 }
@@ -99,6 +128,8 @@ struct MaterialParams {{
     sheen: vec4<f32>,
     strand: vec4<f32>,
     growth: vec4<f32>,
+    eye: vec4<f32>,
+    eye_shape: vec4<f32>,
 }};
 @group({group}) @binding(2) var normal_tex: texture_2d<f32>;
 @group({group}) @binding(3) var orm_tex: texture_2d<f32>;
@@ -712,7 +743,7 @@ mod look_tests {
     #[test]
     fn material_params_match_their_wgsl_layout() {
         // 4 scalars, emissive + has_normal, then six vec4s.
-        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 6 * 16);
+        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 8 * 16);
         assert!(material_wgsl(2).contains(
             "scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,\n    growth: vec4<f32>,"
         ));

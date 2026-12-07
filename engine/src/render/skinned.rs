@@ -293,11 +293,100 @@ fn vs_main(v: VsIn) -> VsOut {
     return out;
 }
 
+struct EyeSurface {
+    uv: vec2<f32>,
+    occlusion: f32,
+};
+
+// Where the texture's iris (radius `eye_shape.x`) lands on the mesh's UV
+// (radius `strand.w`): the iris scaled about its middle, the white around
+// it stretched to the texture's edge, so the two meet without a seam.
+fn eye_texture_uv(uv: vec2<f32>, center: vec2<f32>) -> vec2<f32> {
+    let tex_r = mat.eye_shape.x;
+    let mesh_r = mat.strand.w;
+    let d = uv - center;
+    let rho = length(d);
+    let outer = 0.5;
+    var t = rho * tex_r / mesh_r;
+    if rho > mesh_r {
+        t = tex_r + (rho - mesh_r) * (outer - tex_r) / max(outer - mesh_r, 1e-3);
+    }
+    return center + d * (t / max(rho, 1e-6));
+}
+
+// The eye's texture coordinate and shade at one point of its surface (the
+// cornea and white). The UV's gradient on the surface comes from screen
+// derivatives (the cotangent frame), so world offsets turn into UV ones.
+fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> EyeSurface {
+    var out: EyeSurface;
+    out.occlusion = 1.0;
+    // The iris's radius on the mesh, in UV.
+    let radius = mat.strand.w;
+    let d0 = uv - mat.eye.xy;
+    let d1 = uv - mat.eye.zw;
+    let center = select(mat.eye.zw, mat.eye.xy, dot(d0, d0) <= dot(d1, d1));
+    out.uv = eye_texture_uv(uv, center);
+    let d = uv - center;
+    let r = length(d) / radius;
+    let dp_x = dpdx(p);
+    let dp_y = dpdy(p);
+    let c_y = cross(dp_y, n);
+    let c_x = cross(n, dp_x);
+    let det = dot(dp_x, c_y);
+    if abs(det) < 1e-14 {
+        return out;
+    }
+    // World gradients of u and v along the surface.
+    let gu = (c_y * duv_x.x + c_x * duv_y.x) / det;
+    let gv = (c_y * duv_x.y + c_x * duv_y.y) / det;
+    // The view ray bends into the cornea (index 1.376) and meets the iris
+    // under the dome: deepest in the middle, at the surface at the rim.
+    let v = normalize(u.eye - p);
+    let bent = refract(-v, n, 1.0 / 1.376);
+    let depth = mat.eye_shape.y * max(1.0 - r * r, 0.0);
+    let travel = bent * (depth / max(dot(-bent, n), 0.25));
+    // Held within a third of the iris: where the screen derivatives cross a
+    // triangle's edge they can be far off, and the white would show
+    // through the iris in splinters.
+    var shift = vec2<f32>(dot(gu, travel), dot(gv, travel));
+    let most = radius * 0.35;
+    if dot(shift, shift) > most * most {
+        shift = shift * (most / length(shift));
+    }
+    let seen = uv + shift;
+    out.uv = eye_texture_uv(seen, center);
+    let rs = length(seen - center) / radius;
+    // The limbal ring: the iris darkens into the white.
+    let ring = exp(-pow((rs - 0.98) / 0.09, 2.0));
+    var occ = 1.0 - mat.eye_shape.z * ring;
+    // The lids and lashes shade the white: most under the upper lid and
+    // toward the corners. Distances in metres from the iris's middle.
+    let gu2 = max(dot(gu, gu), 1e-6);
+    let gv2 = max(dot(gv, gv), 1e-6);
+    let offset = gu * (d.x / gu2) + gv * (d.y / gv2);
+    let iris_m = radius / sqrt(0.5 * (gu2 + gv2));
+    let up = offset.y / max(iris_m, 1e-4);
+    let far = length(offset) / max(iris_m, 1e-4);
+    let shade = mat.eye_shape.w * max(smoothstep(0.25, 1.4, up) * 0.85, smoothstep(1.2, 2.6, far) * 0.6);
+    occ *= 1.0 - shade;
+    out.occlusion = clamp(occ, 0.0, 1.0);
+    return out;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var geo_n = safe_normal(in.world_n);
     if (!front) {
         geo_n = -geo_n;
+    }
+    // Eyes: the normal faces the viewer whichever way the triangle winds
+    // (exports often wind some of an eye's triangles the other way round,
+    // and a normal turned inward lights them as white splinters).
+    if mat.eye_shape.x > 0.0 {
+        geo_n = safe_normal(in.world_n);
+        if dot(geo_n, u.eye - in.world_p) < 0.0 {
+            geo_n = -geo_n;
+        }
     }
     let n = mapped_normal(geo_n, in.world_p, in.uv);
     let orm = material_orm(in.uv);
@@ -317,8 +406,35 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         look.strand = vec4<f32>(uv_direction(n, in.world_p, in.uv, mat.strand.y), mat.strand.x);
     }
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
-    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
-    let base = in.color * texel;
+    // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
+    // where the bent view ray meets it; a dark limbal ring; the lids shade
+    // the white; the cornea is a wet mirror.
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
+    var tex_uv = in.uv;
+    var eye_occ = 1.0;
+    var roughness = mat.roughness * orm.y;
+    var catchlight = vec3<f32>(0.0);
+    if mat.eye_shape.x > 0.0 {
+        let eye_n = geo_n;
+        let e = eye_surface(in.uv, in.world_p, eye_n, duv_x, duv_y);
+        tex_uv = e.uv;
+        eye_occ = e.occlusion;
+        roughness = 0.04;
+        look.coat = mat.strand.z;
+        // The catchlight: the bright sky above and behind the viewer seen in
+        // the cornea's mirror, a soft disc where the surface faces halfway
+        // between the eye and that sky. It is what makes eyes read as wet.
+        let v = normalize(u.eye - in.world_p);
+        let sky_dir = normalize(v + vec3<f32>(0.0, 0.4, 0.0));
+        let h = normalize(v + sky_dir);
+        let nh = dot(eye_n, h);
+        let disc = smoothstep(0.975, 0.988, nh);
+        catchlight = u.sky_up * (0.5 * mat.strand.z * disc * e.occlusion);
+    }
+    let texel = textureSampleGrad(albedo_tex, albedo_sampler, tex_uv, duv_x, duv_y);
+    var base = in.color * texel;
+    base = vec4<f32>(base.rgb * eye_occ, base.a);
     // Under MSAA alpha becomes coverage (soft lashes, hair cards). Without it
     // the cut moves per pixel and frame (hashed alpha), so TAA blends a
     // strand's soft edge and thin tip instead of cutting it at half: hair
@@ -333,10 +449,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     }
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
-    let lit = shade_surface_occluded(base.rgb, n, in.world_p, mat.roughness * orm.y,
-            mat.metallic * orm.z, vis, sun_diffuse, orm.x)
+    let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,
+            mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ)
         + base.rgb * torch_light(in.world_p, n)
-        + material_emission(in.uv);
+        + material_emission(in.uv)
+        + catchlight;
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
 }
 

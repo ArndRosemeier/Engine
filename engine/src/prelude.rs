@@ -1,6 +1,7 @@
 //! Everyday imports for the friendly API.
 
 pub use crate::anim::{AnimatedModel, AnimationProfile, FootIk, Locomotion};
+pub use crate::anim_eyes::{EyeReport, Eyes};
 pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When};
 pub use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
 pub use crate::anim_layers::{LayerBlend, LayerPlay};
@@ -41,7 +42,9 @@ pub use crate::limits::EngineLimits;
 pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
 pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
-pub use crate::mesh::{Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial};
+pub use crate::mesh::{
+    EyeLook, Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
+};
 pub use crate::model::{scatter_places, Model, ModelScene};
 pub use crate::parallel::build_all;
 pub use crate::particles::{

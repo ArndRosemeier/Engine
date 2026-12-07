@@ -842,6 +842,35 @@ and pitch limits and lets go of targets behind the character; the arm reaches
 exactly with a two-bone solve and the hand keeps the clip's rotation. They
 apply after foot IK, aim first, then look, then the hands.
 
+**Eyes up close: blinks, darts, a gaze that leads, wet eyes with depth:**
+`set_eyes` gives a character's eyes life, and `SurfaceLook::eye` their look.
+```rust,ignore
+let mut hero = AnimatedModel::load("hero.glb")?;
+hero.set_look("eyeL", SurfaceLook::eye(EyeLook::default())); // a MetaHuman eye
+hero.set_look("eyeR", SurfaceLook::eye(EyeLook::default()));
+// villager.rig_eyes("eyes")?;  // eyes that are plain meshes: give them joints
+// player.repair_eyes("eyeL", [0.5, 0.5])?; // a decimated export's damaged eyes
+let hero = world.spawn_animated(hero, Place::default())?;
+world.set_eyes(hero, Some(Eyes::new()))?;                 // follow the look-at
+world.set_eyes(hero, Some(Eyes::new().look_at(face)))?;  // or rest on a point
+world.blink(hero)?;                                        // a flinch, dust
+```
+The eyes blink about 17 times a minute (now and then twice; a big jump of the
+gaze comes with one), make small darts while they rest on something, get to a
+new target well before the head (look-at) does, and the upper lids follow
+them down. They turn the eye joints (`FACIAL_L_Eye`, `eye_l`, `LeftEye`,
+`eye.L`, ...) within limits and blink with the blink morph (`blink`,
+`eyeBlink`, `eyeBlinkLeft`/`Right`, or `.blink_morphs(..)`), laid over the
+weights the game sets (`set_morph_weight`). `world.eyes(hero)` reports lids,
+blinks and darts. The eye look draws the iris as if it lay under the cornea
+(it shifts as the view moves, bent the way the cornea bends light), a dark
+limbal ring, the lids' shade on the white, a wet cornea with a catchlight
+(the sky above the viewer), and draws MetaHuman's iris the size Unreal shows
+it (its texture paints it about 1.4 times larger). `EyeLook::makehuman()` fits
+MakeHuman's two-eye texture; `.iris_size`, `.depth`, `.limbus`, `.lid_shade`,
+`.wet` tune it. See `examples/eyes` (`EYES_VIEW=face|close|side`,
+`EYES_OFF=1` to compare, `EYES_MODEL=<glb>` for another character).
+
 **Outfits: garments and armour on a character:** a garment made for the
 character's skeleton (a .glb with the same joint names and rest pose, one
 skinned mesh) is added with `attach_meshes`, which binds it to the body's
@@ -1332,6 +1361,7 @@ cargo run --release -p <name>
 | `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
 | `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
 | `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
+| `eyes` | Eyes up close: a wet cornea over an iris with depth, blinks, small darts, a gaze that leads the head |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.153 (2026-12-07)
+
+- Eyes up close: characters blink, make small darts, look at things with their eyes first and the head after, and the upper lids follow the eyes down (World::set_eyes, blink). Eyes get a wet cornea over an iris with depth, a limbal ring, the lids' shade and a catchlight (SurfaceLook::eye); MetaHuman irises are drawn at their real size; rig_eyes gives eye meshes joints, repair_eyes rebuilds low-detail exported eyes. New examples/eyes.
+
 ## 0.152 (2026-12-07)
 
 - Despawning a mesh with a custom material no longer crashes the next frame ("draw source is live")
