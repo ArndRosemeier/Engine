@@ -96,6 +96,7 @@ pub use crate::texture::{
     generate_cave_albedo, generate_terrain_albedo, load_rgba8_png, MaterialId, TerrainAlbedo,
     TerrainMaterialDesc, TextureId,
 };
+pub use crate::townsfolk::{LifeTownId, LookId, PersonLook, PersonView, Townsfolk};
 pub use crate::ui::{UiFrame, UiPanel};
 pub use crate::ui_skin::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, LabelSide, Portrait,

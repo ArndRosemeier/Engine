@@ -438,6 +438,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |
 | Farm animals in paddocks, yards and pastures: herds that graze, wander and lie down (`Herds`, `plan_livestock`) | README "Herds", `examples/village` (`VILLAGE_VIEW=paddock`) |
+| Townsfolk going about their day: homes, trades, work at forges, stalls and wells, the inn of an evening, guards on watch (`TownLife`, `Townsfolk`) | README "Townsfolk", `examples/village` (`VILLAGE_PEOPLE=1`) |
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |
