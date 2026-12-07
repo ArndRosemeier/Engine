@@ -412,3 +412,85 @@ pub(crate) fn limewash(t: &mut Tex) {
         },
     );
 }
+
+/// Hides: stitched panels of tanned and raw hide, grey-brown, creased, with
+/// hair in patches and a stitched seam round each panel.
+pub(crate) fn hide(t: &mut Tex) {
+    let w = t.w;
+    let n = ((w / 1.4).round() as i32).max(1);
+    let m = w / n as f32;
+    let (n1, n2, n3) = (
+        TNoise::new(7701, w),
+        TNoise::new(7702, w),
+        TNoise::new(7703, w),
+    );
+    t.each(|t, u, v, x, y, idx| {
+        // Panels with ragged, wandering edges: hides are cut to their shape.
+        let wu = u + n1.fbm(u, v, 0.18, 3) * 0.05;
+        let wv = v + n1.fbm(u + 0.4, v, 0.18, 3) * 0.05;
+        let cell = worley(
+            7704,
+            wu * n as f32 + 0.5,
+            wv * n as f32 + 0.5,
+            n,
+            n,
+            0.9,
+            true,
+        );
+        let (ra, rb) = (rnd1(7705, cell.id), rnd1(7706, cell.id));
+        let e = cell.edge * m;
+        // The seam: a fold where one hide laps the next, a row of stitches beside it.
+        let seam = 1.0 - smooth(0.0, 0.025, e);
+        let along = (x * 0.7 + y * 0.7) / 0.04;
+        let stitch = smooth(0.018, 0.026, e)
+            * (1.0 - smooth(0.026, 0.034, e))
+            * smooth(0.55, 0.8, along.fract());
+        // Stretch creases, the grain of the skin, worn and stained patches.
+        let crease = n2.ridged_g(u, v, 0.2, 3, 0.5, 0.06);
+        let pore = n3.fbm(u, v, 0.005, 2);
+        let mottle = n3.fbm(u + 0.7, v, 0.35, 4);
+        let stain = smooth(0.0, 0.7, n2.fbm(u, v, 0.6, 3)) * 0.35;
+        let tone = 0.92 + ra * 0.16;
+        let warm = (rb - 0.5) * 0.08;
+        let k = tone
+            * (1.0 + mottle * 0.18 - crease * 0.18 + pore * 0.1)
+            * (1.0 - seam * 0.3)
+            * (1.0 - stain * 0.35);
+        t.set(
+            idx,
+            mix((0.47 + warm) * k, 0.22, stitch),
+            mix(0.39 * k, 0.18, stitch),
+            mix((0.31 - warm) * k, 0.14, stitch),
+            0.78 - crease * 0.08 + stain * 0.08,
+            -seam * 0.003 + stitch * 0.001 - crease * 0.003 + pore * 0.0004 + mottle * 0.001,
+        );
+    });
+}
+
+/// Wrought iron: dark, hammered, rusting in blooms and streaks.
+pub(crate) fn iron(t: &mut Tex) {
+    let w = t.w;
+    let (n1, n2, n3) = (
+        TNoise::new(7801, w),
+        TNoise::new(7802, w),
+        TNoise::new(7803, w),
+    );
+    t.each(|t, u, v, _, _, idx| {
+        let hammer = n1.fbm(u, v, 0.03, 3);
+        let rust = smooth(
+            0.0,
+            0.5,
+            n2.fbm(u, v, 0.25, 4) + n3.fbm_g(u, v, 0.04, 3, 0.5, 0.3) * 0.4,
+        );
+        let pit = smooth(0.55, 0.8, n3.fbm(u, v, 0.01, 2)) * rust;
+        let k = 1.0 + hammer * 0.15;
+        t.set(
+            idx,
+            mix(0.075, 0.26, rust) * k,
+            mix(0.075, 0.13, rust) * k,
+            mix(0.08, 0.07, rust) * k,
+            mix(0.55, 0.92, rust),
+            hammer * 0.0015 - pit * 0.002 + rust * 0.0008,
+        );
+    });
+}

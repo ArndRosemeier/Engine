@@ -34,6 +34,9 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Glass => MedievalLayer::Leaded.into(),
         BuildingMat::Turf => NaturalLayer::WildGrass.into(),
         BuildingMat::Brick => MedievalLayer::Brick.into(),
+        BuildingMat::Hide => MedievalLayer::Hide.into(),
+        BuildingMat::Iron => MedievalLayer::Iron.into(),
+        BuildingMat::Rock => NaturalLayer::RockFace.into(),
     }
 }
 
@@ -71,6 +74,9 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Glass => (0.0, 0.0, 0.0),
         BuildingMat::Turf => (0.3, 0.0, 0.0),
         BuildingMat::Brick => (0.3, 0.3, 0.4),
+        BuildingMat::Hide => (0.0, 0.0, 0.3),
+        BuildingMat::Iron => (0.0, 0.0, 0.2),
+        BuildingMat::Rock => (0.0, 0.08, 0.3),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -412,6 +418,42 @@ pub fn spawn_town_with(
             LodLevel::new(far, TOWN_FAR),
         ])?;
         world.set_lod_places(id, &[Place::new(o[0] as f32, o[1] as f32, o[2] as f32)])?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Spawns a planned war-camp: one LOD set per material (near and far
+/// meshes), placed at the camp's middle. Its fires are
+/// [`CampPlan::fires`](super::camp::CampPlan::fires): add flames and lamps there.
+pub fn spawn_camp(
+    world: &mut World,
+    plan: &super::camp::CampPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    age: f32,
+) -> EngineResult<Vec<LodId>> {
+    let [cx, cz] = plan.centre;
+    let origin = [cx, height(cx, cz), cz];
+    let near = split_by_mat(&super::camp::camp_mesh(plan, height, origin, true));
+    let far = split_by_mat(&super::camp::camp_mesh(plan, height, origin, false));
+    let mut ids = Vec::new();
+    for (k, (n, f)) in near.iter().zip(&far).enumerate() {
+        if n.index.is_empty() && f.index.is_empty() {
+            continue;
+        }
+        let mat = BuildingMat::ALL[k];
+        let id = world.spawn_lod(vec![
+            LodLevel::new(engine_mesh(n, mat, age)?, TOWN_NEAR),
+            LodLevel::new(engine_mesh(f, mat, age)?, TOWN_FAR),
+        ])?;
+        world.set_lod_places(
+            id,
+            &[Place::new(
+                origin[0] as f32,
+                origin[1] as f32,
+                origin[2] as f32,
+            )],
+        )?;
         ids.push(id);
     }
     Ok(ids)
