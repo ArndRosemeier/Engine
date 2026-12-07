@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.171 (2026-12-07)
+
+- Feet no longer walk every prop in the world each frame: far groups of trees and props are skipped and new ground shapes are made on all cores, so the animation step costs less than half (3.3 to 1.3 ms in a cloud run of Solvane at Oakhaven). ENGINE_CPU_TRACE now splits the animation step (anim.*, ground.*).
+
 ## 0.170 (2026-12-07)
 
 - Verify reports say the window's real size (window) and how long loading took (loading_seconds, wall_seconds_after_loading), so a run's seconds per frame read right again
