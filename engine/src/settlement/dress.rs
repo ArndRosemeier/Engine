@@ -6,9 +6,14 @@
 
 use std::collections::HashSet;
 
-use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
+use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::point_in_poly;
 use super::town::{dist_to_line, dist_to_poly, TownPlan};
+
+/// A colour a little lighter or darker (`w` in -1..1).
+fn shade(c: Rgb, w: f64) -> Rgb {
+    c.map(|v| (v as f64 * (1.0 + 0.14 * w)).clamp(0.0, 255.0) as u8)
+}
 
 /// Grey, weathered fence wood.
 const FENCE: Rgb = [150, 138, 118];
@@ -86,25 +91,33 @@ pub fn yard_fences(
                 let (g0, g1) = (height(x0, z0), height(x1, z1));
                 // A post at the start of each run (and one at its end), two rails.
                 let lean = 0.03 * wobble(n, 77);
-                for (x, z, g) in [(x0, z0, g0), (x1, z1, g1)] {
-                    beam(
-                        &mut o,
+                // Round, barked poles: posts a hand across, rails thinner.
+                for (k, (x, z, g)) in [(x0, z0, g0), (x1, z1, g1)].into_iter().enumerate() {
+                    let c = shade(FENCE, wobble(n * 2 + k as u32, 5));
+                    o.tube(
                         [x, g - 0.2, z],
                         [x + lean, g + 1.05, z],
-                        0.055,
-                        FENCE,
+                        0.06,
+                        7,
+                        0.08,
+                        n,
                         BuildingMat::Oak,
+                        c,
                     );
                 }
                 for (h, sag) in [(0.45, 0.02), (0.9, 0.03)] {
                     let w = sag * wobble(n, 91 + (h * 10.0) as u32);
-                    beam(
-                        &mut o,
-                        [x0, g0 + h, z0],
-                        [x1, g1 + h + w, z1],
-                        0.035,
-                        FENCE,
+                    // Rails run a little past their posts.
+                    let (ex, ez) = ((x1 - x0) * 0.04, (z1 - z0) * 0.04);
+                    o.tube(
+                        [x0 - ex, g0 + h, z0 - ez],
+                        [x1 + ex, g1 + h + w, z1 + ez],
+                        0.04,
+                        6,
+                        0.1,
+                        n + 1000,
                         BuildingMat::Oak,
+                        shade(FENCE, wobble(n, 17)),
                     );
                 }
             }

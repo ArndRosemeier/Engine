@@ -2,6 +2,7 @@
 //! cells, one mesh per material per cell, each textured with the material's
 //! texgen layer and tinted per vertex, a near and a far version as a LOD set.
 
+use glam::Vec3;
 use rayon::prelude::*;
 
 use super::building::{
@@ -16,6 +17,7 @@ use crate::lod::{LodId, LodLevel};
 use crate::mesh::{Growth, Mesh};
 use crate::place::Place;
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, RoofLayer};
+use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
 
 /// The texgen layer a building material is drawn with.
@@ -89,6 +91,98 @@ pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
             ])
         })
         .collect()
+}
+
+/// Ivy up the walls of some of the town's buildings (more the older it is,
+/// `age` 0..1): on the widest stretch of a wall between its windows and
+/// doors, from the ground to the eaves. One LOD set per building.
+pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineResult<Vec<LodId>> {
+    let mut ids = Vec::new();
+    for b in &plan.buildings {
+        let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
+        if super::building::wobble(1, b.seed) * 0.5 + 0.5 > chance {
+            continue;
+        }
+        let s = house_shape(b);
+        let Some(ground) = s.storeys.first() else {
+            continue;
+        };
+        // Old village ivy: thick, up to the eaves.
+        let look = Ivy {
+            vines_per_m: 4.5,
+            reach: 0.95,
+            density: 22.0,
+            ..Ivy::default()
+        };
+        let mut ivy = IvyGrowth::new(look, b.seed);
+        let mut any = false;
+        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+        // One wall, sometimes two, that has no door.
+        let mut walls: Vec<_> = ground
+            .walls
+            .iter()
+            .filter(|w| !w.opens.iter().any(|o| o.door))
+            .collect();
+        walls.sort_by_key(|w| (super::building::wobble(w.id as u32 + 3, b.seed) * 1000.0) as i64);
+        let n = if super::building::wobble(9, b.seed) > 0.3 {
+            2
+        } else {
+            1
+        };
+        for w in walls.into_iter().take(n) {
+            let (da, db) = (w.a1 - w.a0, w.b1 - w.b0);
+            let len = da.hypot(db);
+            if len < 1.0 {
+                continue;
+            }
+            // The openings on this side over every storey, then the widest gap.
+            let mut cuts: Vec<(f64, f64)> = s
+                .storeys
+                .iter()
+                .flat_map(|st| st.walls.iter().filter(|x| x.id == w.id))
+                .flat_map(|x| x.opens.iter().map(|o| (o.s0 - 0.15, o.s1 + 0.15)))
+                .collect();
+            cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let (mut best, mut at, mut from) = (0.0, 0.0, 0.0);
+            for (c0, c1) in cuts.iter().copied().chain([(len, len)]) {
+                if c0 - from > best {
+                    best = c0 - from;
+                    at = (from + c0) / 2.0;
+                }
+                from = from.max(c1);
+            }
+            if best < 0.8 {
+                continue;
+            }
+            let (fa, fb) = (w.a0 + da / len * at, w.b0 + db / len * at);
+            let (mut na, mut nb) = (db / len, -da / len);
+            if na * fa + nb * fb < 0.0 {
+                (na, nb) = (-na, -nb);
+            }
+            let world_dir = |a: f64, bb: f64| {
+                Vec3::new(
+                    (ux * a + b.vx * bb) as f32,
+                    0.0,
+                    (uz * a + b.vz * bb) as f32,
+                )
+            };
+            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03)
+                + Vec3::new(b.cx as f32, b.ground_y as f32, b.cz as f32);
+            let height = (b.floor_y - b.ground_y + s.top) as f32;
+            ivy.climb(
+                foot,
+                world_dir(da / len, db / len),
+                world_dir(na, nb),
+                (best * 0.9) as f32,
+                height,
+            );
+            any = true;
+        }
+        if any {
+            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?);
+        }
+    }
+    Ok(ids)
 }
 
 /// One cell of a town in one material: near and far meshes, positions
@@ -260,6 +354,11 @@ pub fn spawn_town_with(
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
     let pieces = town_pieces(plan, height, 48.0, look.dress);
+    let ivy = if look.dress {
+        spawn_town_ivy(world, plan, look.age)?
+    } else {
+        Vec::new()
+    };
     let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces
         .par_iter()
         .map(|p| {
@@ -270,7 +369,7 @@ pub fn spawn_town_with(
             ))
         })
         .collect::<EngineResult<_>>()?;
-    let mut ids = Vec::with_capacity(meshes.len());
+    let mut ids = ivy;
     for (near, far, o) in meshes {
         let id = world.spawn_lod(vec![
             LodLevel::new(near, TOWN_NEAR),

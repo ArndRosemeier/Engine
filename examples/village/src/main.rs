@@ -9,9 +9,10 @@
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
 //! market; `yard` looks into a back yard (hens, woodpile, fences); `aerial`
-//! looks over the whole village. `VILLAGE_SEED` and `VILLAGE_SIZE`
-//! (0 waystation .. 4 capital) plan another; `VILLAGE_HOUR` sets the time of
-//! day (15.5 by default).
+//! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
+//! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
+//! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
+//! default).
 
 use engine::prelude::*;
 use engine::settlement::town::{
@@ -287,6 +288,18 @@ fn main() -> EngineResult<()> {
                 scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
                 let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));
                 scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 3.0, az as f32);
+            }
+            // VILLAGE_EYE / VILLAGE_AT = "x,y,z": any camera.
+            let v3 = |k: &str| -> Option<Vec3> {
+                let v: Vec<f32> = std::env::var(k)
+                    .ok()?
+                    .split(',')
+                    .filter_map(|t| t.trim().parse().ok())
+                    .collect();
+                (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+            };
+            if let (Some(e), Some(a)) = (v3("VILLAGE_EYE"), v3("VILLAGE_AT")) {
+                (scene.eye, scene.at) = (e, a);
             }
             world.report("buildings", plan.buildings.len());
             world.report("fixtures", plan.fixtures.len());
