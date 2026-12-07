@@ -1592,6 +1592,65 @@ fn node_local_trs(node: &gltf::Node<'_>) -> (Vec3, Quat, Vec3) {
     }
 }
 
+/// The named morph targets of a primitive as live ones (weight 0, set per entity
+/// with `World::set_morph_weight`): names from the mesh's `extras.targetNames`, the
+/// convention of Blender, three.js and Actors. A model keeps at most
+/// [`MAX_MORPH_TARGETS`] names; further targets stay unused. A mesh's own default
+/// weights (`mesh.weights`) are still baked into the shape, so a live weight adds on
+/// top of them. Targets without names are not loaded live.
+fn live_morphs<'a, 's, F>(
+    mesh: &gltf::Mesh<'_>,
+    reader: &gltf::mesh::Reader<'a, 's, F>,
+    vertex_count: usize,
+    names: &mut Vec<String>,
+) -> Vec<MeshMorph>
+where
+    F: Clone + Fn(gltf::Buffer<'a>) -> Option<&'s [u8]>,
+{
+    let Some(extras) = mesh.extras() else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(extras.get()) else {
+        return Vec::new();
+    };
+    let Some(target_names) = value.get("targetNames").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (name, (pos, nrm, _)) in target_names.iter().zip(reader.read_morph_targets()) {
+        let Some(name) = name.as_str() else { continue };
+        let target = match names.iter().position(|n| n == name) {
+            Some(i) => i,
+            None if names.len() < MAX_MORPH_TARGETS => {
+                names.push(name.to_string());
+                names.len() - 1
+            }
+            None => continue,
+        };
+        let dp: Vec<Vec3> = pos.map_or_else(Vec::new, |p| p.map(Vec3::from).collect());
+        let dn: Vec<Vec3> = nrm.map_or_else(Vec::new, |n| n.map(Vec3::from).collect());
+        let mut m = MeshMorph {
+            target,
+            ..Default::default()
+        };
+        for v in 0..vertex_count {
+            let p = dp.get(v).copied().unwrap_or(Vec3::ZERO);
+            let n = dn.get(v).copied().unwrap_or(Vec3::ZERO);
+            if p.length_squared() > 1e-14 || n.length_squared() > 1e-14 {
+                m.vertices.push(v as u32);
+                m.positions.push(p);
+                if !dn.is_empty() {
+                    m.normals.push(n);
+                }
+            }
+        }
+        if !m.vertices.is_empty() {
+            out.push(m);
+        }
+    }
+    out
+}
+
 fn load_animated_document(
     document: &gltf::Document,
     buffers: &[gltf::buffer::Data],
@@ -1688,6 +1747,7 @@ fn load_animated_document(
 
     let mut meshes = Vec::new();
     let mut total_tris = 0u64;
+    let mut morph_targets: Vec<String> = Vec::new();
 
     for node in document.nodes() {
         let Some(mesh) = node.mesh() else {
@@ -1707,6 +1767,7 @@ fn load_animated_document(
                 continue;
             }
             let morph = morph_deltas(&mesh, &reader, positions.len());
+            let mut morphs = live_morphs(&mesh, &reader, positions.len(), &mut morph_targets);
             if let Some((dp, _)) = &morph {
                 for (p, d) in positions.iter_mut().zip(dp) {
                     *p = (Vec3::from(*p) + *d).to_array();
@@ -1803,6 +1864,11 @@ fn load_animated_document(
             }
             if bake_to_joint {
                 let xform = node_global_matrix(document, node.index(), &node_parent);
+                for m in &mut morphs {
+                    for d in m.positions.iter_mut().chain(m.normals.iter_mut()) {
+                        *d = xform.transform_vector3(*d);
+                    }
+                }
                 for n in &mut normals {
                     *n = xform
                         .transform_vector3(Vec3::from(*n))
@@ -1951,12 +2017,31 @@ fn load_animated_document(
                 fn pick<T: Copy>(v: &[T], kept: &[u32]) -> Vec<T> {
                     kept.iter().map(|&i| v[i as usize]).collect()
                 }
+                // Where each kept vertex goes, for the morphs.
+                let mut new_index = vec![u32::MAX; out_pos.len()];
+                for (new, &old) in kept.iter().enumerate() {
+                    new_index[old as usize] = new as u32;
+                }
                 out_pos = pick(&out_pos, &kept);
                 out_nrm = pick(&out_nrm, &kept);
                 out_col = pick(&out_col, &kept);
                 uvs = pick(&uvs, &kept);
                 joints = pick(&joints, &kept);
                 weights = pick(&weights, &kept);
+                for m in &mut morphs {
+                    let keep: Vec<usize> = (0..m.vertices.len())
+                        .filter(|&i| new_index[m.vertices[i] as usize] != u32::MAX)
+                        .collect();
+                    m.vertices = keep
+                        .iter()
+                        .map(|&i| new_index[m.vertices[i] as usize])
+                        .collect();
+                    m.positions = keep.iter().map(|&i| m.positions[i]).collect();
+                    if !m.normals.is_empty() {
+                        m.normals = keep.iter().map(|&i| m.normals[i]).collect();
+                    }
+                }
+                morphs.retain(|m| !m.vertices.is_empty());
             }
 
             meshes.push(SkinMesh {
@@ -1970,7 +2055,7 @@ fn load_animated_document(
                 double_sided: primitive.material().double_sided(),
                 albedo,
                 maps: material_maps(&primitive.material(), images)?,
-                morphs: Vec::new(),
+                morphs,
                 material: primitive.material().name().unwrap_or_default().to_string(),
             });
         }
@@ -2137,7 +2222,7 @@ fn load_animated_document(
         meshes,
         clips,
         bind_local,
-        morph_targets: Vec::new(),
+        morph_targets,
     })
 }
 
@@ -2543,5 +2628,92 @@ pub(crate) mod tests {
         assert_eq!(body, vec![0, 2, 1]);
         let mut all = vec![0, 1, 2];
         assert_eq!(used_vertices(&mut all, 3), None);
+    }
+
+    /// A GLB with one joint, two primitives sharing six vertices and a named
+    /// morph target moving vertices 1 and 4.
+    fn morph_glb() -> Vec<u8> {
+        let mut bin: Vec<u8> = Vec::new();
+        let f = |b: &mut Vec<u8>, v: f32| b.extend_from_slice(&v.to_le_bytes());
+        for i in 0..6 {
+            for v in [i as f32, 0.0, 0.0] {
+                f(&mut bin, v);
+            }
+        }
+        bin.extend_from_slice(&[0u8; 24]); // joints: all on joint 0
+        for _ in 0..6 {
+            for v in [1.0, 0.0, 0.0, 0.0] {
+                f(&mut bin, v);
+            }
+        }
+        for i in 0..6 {
+            let up = if i == 1 || i == 4 { 0.5 } else { 0.0 };
+            for v in [0.0, up, 0.0] {
+                f(&mut bin, v);
+            }
+        }
+        for i in [0u16, 1, 2, 3, 4, 5] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+        for v in Mat4::IDENTITY.to_cols_array() {
+            f(&mut bin, v);
+        }
+        assert_eq!(bin.len(), 340);
+        let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],
+"nodes":[{"name":"root"},{"mesh":0,"skin":0}],
+"skins":[{"joints":[0],"inverseBindMatrices":6}],
+"meshes":[{"extras":{"targetNames":["blink"]},"primitives":[
+ {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":4,"targets":[{"POSITION":3}]},
+ {"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"indices":5,"targets":[{"POSITION":3}]}]}],
+"buffers":[{"byteLength":340}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":72},{"buffer":0,"byteOffset":72,"byteLength":24},
+ {"buffer":0,"byteOffset":96,"byteLength":96},{"buffer":0,"byteOffset":192,"byteLength":72},
+ {"buffer":0,"byteOffset":264,"byteLength":6},{"buffer":0,"byteOffset":270,"byteLength":6},
+ {"buffer":0,"byteOffset":276,"byteLength":64}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":6,"type":"VEC3","min":[0,0,0],"max":[5,0,0]},
+ {"bufferView":1,"componentType":5121,"count":6,"type":"VEC4"},
+ {"bufferView":2,"componentType":5126,"count":6,"type":"VEC4"},
+ {"bufferView":3,"componentType":5126,"count":6,"type":"VEC3","min":[0,0,0],"max":[0,0.5,0]},
+ {"bufferView":4,"componentType":5123,"count":3,"type":"SCALAR"},
+ {"bufferView":5,"componentType":5123,"count":3,"type":"SCALAR"},
+ {"bufferView":6,"componentType":5126,"count":1,"type":"MAT4"}]}"#;
+        let mut json = json.as_bytes().to_vec();
+        while !json.len().is_multiple_of(4) {
+            json.push(b' ');
+        }
+        let total = 12 + 8 + json.len() + 8 + bin.len();
+        let mut glb = Vec::new();
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2u32.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(&json);
+        glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(&bin);
+        glb
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn named_morph_targets_load_live_and_follow_compaction() {
+        let (doc, buffers, images) = gltf::import_slice(morph_glb()).unwrap();
+        let model =
+            load_animated_document(&doc, &buffers, &images, &EngineLimits::default()).unwrap();
+        assert_eq!(model.morph_targets, vec!["blink".to_string()]);
+        assert_eq!(model.meshes.len(), 2);
+        // First primitive: vertices 0..3, the target moves vertex 1.
+        let a = &model.meshes[0].morphs;
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].target, a[0].vertices.clone()), (0, vec![1]));
+        assert_eq!(a[0].positions, vec![Vec3::new(0.0, 0.5, 0.0)]);
+        // Second primitive keeps vertices 3..6 as 0..3: old vertex 4 is now 1.
+        let b = &model.meshes[1].morphs;
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].vertices, vec![1]);
+        // The shape itself is not moved (live weights start at 0).
+        assert_eq!(model.meshes[1].positions[1], Vec3::new(4.0, 0.0, 0.0));
+        validate_morphs(&model).unwrap();
     }
 }
