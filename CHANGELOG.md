@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.150 (2026-12-07)
+
+- A running day costs no frame time: when the sun moves, the atmosphere's new sky (20 to 40 ms of work) is worked out on a background thread instead of stalling a frame every second.
+
 ## 0.149 (2026-12-07)
 
 - Town walls: a walled town (a capital, or TownSite::wall) gets its wall planned and drawn: a ring outside its edge, a gate on each road, towers between. Two kinds (Culture::rampart): dressed stone (plinth, corbelled towers with merlons, arrow slits and banners, a round-arched gateway with voussoirs and oak leaves) and a frontier palisade (sharpened pine logs bound with iron on a fieldstone footing, a wall walk, braced timber towers with shingle roofs and beacon baskets, a timber gatehouse with a walkway). New Culture::frontier (Oakhaven: dark pine frames, steep shingle roofs, palisade). Village example: VILLAGE_CULTURE=frontier, VILLAGE_WALL=stone|palisade, views gate, walk and wallair
