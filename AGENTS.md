@@ -428,6 +428,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Names over things, damage numbers | README "Text in the world", `examples/gameplay` |
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
 | A swing while running, a flinch on any stance (upper-body and additive layers) | README "Animation layers", `examples/characters` |
+| A head that looks at things, a chest that aims, a hand on a door or on the other hand (look-at, aim, hand IK) | README "Look-at, aim and hand IK", `examples/characters` |
 | Glass and other see-through things | README "See-through things", `examples/glass` |
 | Lava, holograms, force fields: your own shader code | README "Custom materials", `examples/materials`, and below |
 | Characters, animation, foot IK | README "Character animation", `examples/characters` |

@@ -39,6 +39,7 @@
 pub mod advanced;
 pub mod anim;
 pub mod anim_graph;
+pub mod anim_ik;
 pub mod anim_layers;
 pub mod atmosphere;
 pub mod audio;
@@ -144,6 +145,7 @@ pub use anim::{
     PoseScratch,
 };
 pub use anim_graph::{AnimEvent, AnimGraph, AnimState, Overlay, When};
+pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
 pub use audio::{
     Acoustics, Audio, AudioScene, Bus, ClipId, MusicLayer, MusicTrack, Play, PlaySound, Reverb,

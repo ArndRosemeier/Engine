@@ -1,6 +1,8 @@
 //! Character animation: smooth blends between idle, walk and run, playback
 //! matched to the real speed, and feet that find the ground (foot IK) on
-//! stone steps; sword swings on an animation layer while running.
+//! stone steps; sword swings on an animation layer while running; the head
+//! follows a lantern beside the path (look-at), and at rest a hand goes to
+//! a post (hand IK).
 //!
 //! The character walks over the steps, runs back swinging a sword, rests,
 //! and starts again.
@@ -8,12 +10,15 @@
 //! - B: blending on or off (without it, clips jump).
 //! - L: swings on the upper-body layer (the legs keep running) or as a
 //!   whole-body clip (the old way: the run stops for the swing).
+//! - K: look-at and hand reach on or off, to compare.
 //! - Right mouse + move: turn the camera.
 //!
-//! `ENGINE_CHARACTERS_VIEW=steps|side` picks a camera; `ENGINE_CHARACTERS_IK=0`
+//! `ENGINE_CHARACTERS_VIEW=steps|side|close` picks a camera
+//! (`ENGINE_CHARACTERS_YAW` turns it); `ENGINE_CHARACTERS_IK=0`
 //! starts with foot IK off; `ENGINE_CHARACTERS_AT=4.5` starts that many
 //! seconds into the round; `ENGINE_CHARACTERS_SWING=clip|off` swings with a
-//! whole-body clip, or not at all (default: on the layer).
+//! whole-body clip, or not at all (default: on the layer);
+//! `ENGINE_CHARACTERS_LOOK=off` starts without look-at and hand reach.
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -88,6 +93,37 @@ fn build_steps(world: &mut World) -> EngineResult<()> {
     Ok(())
 }
 
+/// The lantern the character looks at as it passes.
+const LANTERN: Vec3 = Vec3::new(4.0, 1.9, 1.7);
+/// The knob on the post the character rests a hand on.
+const KNOB: Vec3 = Vec3::new(-4.62, 1.02, 0.36);
+
+/// A lantern on a pole beside the path, and a post with a knob at the
+/// resting place.
+fn build_props(world: &mut World) -> EngineResult<()> {
+    let wood = rgb(92, 70, 52);
+    let pole = world.spawn(Mesh::box_at(
+        Vec3::new(LANTERN.x, (LANTERN.y - 0.15) * 0.5, LANTERN.z + 0.05),
+        Vec3::new(0.08, LANTERN.y - 0.15, 0.08),
+        wood,
+    )?);
+    world.add_body(pole, Body::fixed())?;
+    let mut glass = Mesh::ball(LANTERN, 0.12, rgb(255, 214, 150))?;
+    glass.set_surface_material(SurfaceMaterial {
+        emission: 4.0,
+        ..SurfaceMaterial::DEFAULT
+    });
+    world.spawn(glass);
+    let post = world.spawn(Mesh::box_at(
+        Vec3::new(KNOB.x, (KNOB.y - 0.04) * 0.5, KNOB.z + 0.1),
+        Vec3::new(0.12, KNOB.y - 0.04, 0.12),
+        wood,
+    )?);
+    world.add_body(post, Body::fixed())?;
+    world.spawn(Mesh::ball(KNOB + Vec3::Z * 0.06, 0.07, rgb(120, 96, 70))?);
+    Ok(())
+}
+
 /// Seconds into the run back at which the character swings.
 const SWINGS: [f32; 3] = [0.4, 2.0, 3.6];
 
@@ -114,17 +150,22 @@ fn route(t: f32) -> (f32, f32, f32) {
 
 fn main() -> EngineResult<()> {
     let model = Arc::new(AnimatedModel::load(CHARACTER)?);
-    let side = setting("ENGINE_CHARACTERS_VIEW").as_deref() == Some("side");
+    let view = setting("ENGINE_CHARACTERS_VIEW");
+    let side = view.as_deref() == Some("side");
+    let close = view.as_deref() == Some("close");
     let mut ik_on = setting("ENGINE_CHARACTERS_IK").as_deref() != Some("0");
     let mut blend_on = true;
     let mut hero = None;
     let mut time = setting("ENGINE_CHARACTERS_AT")
         .and_then(|t| t.parse::<f32>().ok())
         .unwrap_or(0.0);
-    let mut cam_yaw = if side { 90.0 } else { 55.0 };
+    let mut cam_yaw = setting("ENGINE_CHARACTERS_YAW")
+        .and_then(|y| y.parse::<f32>().ok())
+        .unwrap_or(if side { 90.0 } else { 55.0 });
     let swing = setting("ENGINE_CHARACTERS_SWING");
     let mut swing_on = swing.as_deref() != Some("off");
     let mut swing_layer = swing.as_deref() != Some("clip");
+    let mut look_on = setting("ENGINE_CHARACTERS_LOOK").as_deref() != Some("off");
 
     Engine::run("characters", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -151,6 +192,7 @@ fn main() -> EngineResult<()> {
             )?;
             world.spawn(ground);
             build_steps(world)?;
+            build_props(world)?;
 
             let id = world.spawn_animated_shared(model.clone(), Place::default())?;
             world.configure_animation(
@@ -180,6 +222,8 @@ fn main() -> EngineResult<()> {
             .cast_ray(Vec3::new(x, 3.0, 0.0), Vec3::NEG_Y, 6.0)
             .map_or(0.0, |h| h.point.y);
         world.set_place(id, Place::new(x, ground_y, 0.0).with_yaw_deg(yaw))?;
+        world.report("hero x", x);
+        world.report("ground y", ground_y);
         let state = if speed > 0.0 {
             Locomotion::Moving { speed_mps: speed }
         } else {
@@ -204,6 +248,15 @@ fn main() -> EngineResult<()> {
             }
         }
         world.report("swing layer weight", world.layer_weight(id, "upper")?);
+
+        // The head follows the lantern while it is in front (the limits
+        // let it go once it is behind); at rest the right hand goes to the
+        // post's knob.
+        if look_on {
+            world.set_look_at(id, Some(LookAt::at(LANTERN)))?;
+            let reach = (speed == 0.0).then(|| HandIk::to_point(KNOB));
+            world.set_hand_ik(id, Hand::Right, reach)?;
+        }
 
         let input = &frame.input;
         if input.pressed(Key::I) {
@@ -231,11 +284,24 @@ fn main() -> EngineResult<()> {
                 }
             );
         }
+        if input.pressed(Key::K) {
+            look_on = !look_on;
+            if !look_on {
+                world.set_look_at(id, None)?;
+                world.set_hand_ik(id, Hand::Right, None)?;
+            }
+            eprintln!(
+                "characters: look-at and hand reach {}",
+                if look_on { "on" } else { "off" }
+            );
+        }
         if input.mouse_down(MouseButton::Right) {
             cam_yaw += input.look_delta(0.15).0;
         }
         let at = Vec3::new(x, ground_y + 0.9, 0.0);
-        if side {
+        if close {
+            world.look_orbit(at + Vec3::Y * 0.35, 2.6, cam_yaw, -4.0);
+        } else if side {
             world.look_orbit(at, 4.5, cam_yaw, -4.0);
         } else {
             world.look_orbit(at, 5.5, cam_yaw, -14.0);
