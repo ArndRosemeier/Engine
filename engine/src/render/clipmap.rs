@@ -532,7 +532,8 @@ fn fs_land(in: VsOut) -> @location(0) vec4<f32> {
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let vis = sun_visibility(in.world_p, n, frame.eye)
+        * screen_contact(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w);
     let v = normalize(frame.eye - in.world_p);
     // Full-strength sun as before; the sky dome now tints the shade.
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);

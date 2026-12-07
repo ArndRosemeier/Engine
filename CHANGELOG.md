@@ -7,9 +7,21 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.118 (2026-12-07)
+## 0.121 (2026-12-07)
 
 - Outfits: AnimatedModel::attach_meshes binds a garment's skinned mesh to a character's joints by name, and World::set_animated_model changes a character's model (an outfit) while its animation goes on.
+
+## 0.120 (2026-12-07)
+
+- Village yards: thatch laid in courses, round-pole fences along the back yards, split-log stacks, hens round their house, greens in the garden beds and ivy up the walls; the village example gets a back-yard view and a free camera (VILLAGE_EYE, VILLAGE_AT)
+
+## 0.119 (2026-12-07)
+
+- Towns look lived in: rolled thatch edges and ridges, ridge tiles, moss on roofs, lichen on stone and rain stains on plaster, produce, sacks and crates at the market stalls; the village example adds chimney smoke, trees round the village and rutted streets
+
+## 0.118 (2026-12-07)
+
+- Shadows near and far: a far sun cascade so towers, bridges and aqueducts cast to 1.5 km, sharper 2048 shadow maps, and contact shadows that set small things on the ground
 
 ## 0.117 (2026-12-07)
 

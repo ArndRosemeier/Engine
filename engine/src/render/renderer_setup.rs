@@ -260,7 +260,11 @@ impl Renderer {
         let mipgen = mipgen::register(&device);
         let joint_layout = joint_bind_layout(&device);
         let motion = motion::MotionGpu::new(&device);
-        let mut shadow = ShadowGpu::new(&device, &queue, ShadowSettings::default(), &joint_layout);
+        let mut shadow_settings = ShadowSettings::default();
+        if let Some(size) = shadow::map_size_env() {
+            shadow_settings.map_size = size;
+        }
+        let mut shadow = ShadowGpu::new(&device, &queue, shadow_settings, &joint_layout);
         let shadow_scene = (draw_count && !shadow_scene::disabled_by_env())
             .then(|| shadow_scene::ShadowScene::new(&device));
         // Parts only some apps use are built on worker threads meanwhile.
@@ -457,8 +461,8 @@ impl Renderer {
             crowd,
             sky,
             shadow,
-            shadow_vp: [glam::Mat4::IDENTITY; 3],
-            shadow_draw: [true; 3],
+            shadow_vp: [glam::Mat4::IDENTITY; shadow::CASCADE_COUNT],
+            shadow_draw: [true; shadow::CASCADE_COUNT],
             frame_no: 0,
             moved_at: HashMap::new(),
             settling: std::collections::VecDeque::new(),
@@ -480,7 +484,7 @@ impl Renderer {
             multi_draw,
             gpu_scene: gpu_scene_on.then(gpu_scene::GpuScene::default),
             shadow_scene,
-            static_caster_gen: [0; 3],
+            static_caster_gen: [0; shadow::CASCADE_COUNT],
             materials_synced: 0,
             bindless,
             gpu_instance_batches: HashMap::new(),
@@ -533,7 +537,7 @@ impl Renderer {
             shadow_source_epoch: 0,
             shadow_mesh_sources: Vec::new(),
             shadow_batch_sources: Vec::new(),
-            shadow_bundles: (0..STATIC_SHADOW_SLOT + 3)
+            shadow_bundles: (0..STATIC_SHADOW_SLOT + shadow::CASCADE_COUNT)
                 .map(|_| ShadowViewBundles::default())
                 .collect(),
             opaque_prepass: OpaqueBundles::default(),

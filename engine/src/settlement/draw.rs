@@ -2,17 +2,22 @@
 //! cells, one mesh per material per cell, each textured with the material's
 //! texgen layer and tinted per vertex, a near and a far version as a LOD set.
 
+use glam::Vec3;
 use rayon::prelude::*;
 
-use super::building::{building_mesh, BuildingMat, BuildingMesh, BUILDING_MAT_COUNT};
-use super::fixtures::fixture_mesh;
+use super::building::{
+    building_mesh_with, chimney_stack, house_shape, BuildingMat, BuildingMesh, BUILDING_MAT_COUNT,
+};
+use super::dress::yard_fences;
+use super::fixtures::fixture_mesh_with;
 use super::town::TownPlan;
 use crate::color::Color;
 use crate::error::EngineResult;
 use crate::lod::{LodId, LodLevel};
-use crate::mesh::Mesh;
+use crate::mesh::{Growth, Mesh};
 use crate::place::Place;
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, RoofLayer};
+use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
 
 /// The texgen layer a building material is drawn with.
@@ -28,6 +33,156 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Shingle => MedievalLayer::Shingle.into(),
         BuildingMat::Glass => MedievalLayer::Leaded.into(),
     }
+}
+
+/// How a town is drawn: how old it looks and whether it is dressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TownLook {
+    /// 0 new-built .. 1 old: moss on the thatch and tiles, lichen on stone,
+    /// rain stains down the plaster ([`material_growth`]).
+    pub age: f32,
+    /// Rolled thatch edges, ridge tiles, produce on the stalls (near meshes).
+    pub dress: bool,
+}
+
+impl Default for TownLook {
+    /// A lived-in village: a few generations old, dressed.
+    fn default() -> Self {
+        Self {
+            age: 0.7,
+            dress: true,
+        }
+    }
+}
+
+/// The moss, lichen and stains a material gathers at `age` (0..1).
+pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
+    let (moss, lichen, stains) = match mat {
+        BuildingMat::Plaster => (0.08, 0.05, 0.55),
+        BuildingMat::Rubble => (0.5, 0.35, 0.35),
+        BuildingMat::Ashlar => (0.3, 0.55, 0.45),
+        BuildingMat::Oak => (0.1, 0.0, 0.35),
+        BuildingMat::Thatch => (0.28, 0.0, 0.3),
+        BuildingMat::Tile => (0.4, 0.6, 0.2),
+        BuildingMat::Slate => (0.25, 0.6, 0.2),
+        BuildingMat::Shingle => (0.3, 0.3, 0.25),
+        BuildingMat::Glass => (0.0, 0.0, 0.0),
+    };
+    let a = age.clamp(0.0, 1.0);
+    Growth {
+        moss: moss * a,
+        lichen: lichen * a,
+        stains: stains * a,
+    }
+}
+
+/// Where the town's chimneys end (world metres): for smoke.
+pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
+    plan.buildings
+        .iter()
+        .filter_map(|b| {
+            let s = house_shape(b);
+            let k = chimney_stack(b, &s)?;
+            let (c, sn) = (b.angle.cos(), b.angle.sin());
+            Some([
+                b.cx + c * k.a + b.vx * k.b,
+                b.floor_y + k.y1 + 0.1,
+                b.cz + sn * k.a + b.vz * k.b,
+            ])
+        })
+        .collect()
+}
+
+/// Ivy up the walls of some of the town's buildings (more the older it is,
+/// `age` 0..1): on the widest stretch of a wall between its windows and
+/// doors, from the ground to the eaves. One LOD set per building.
+pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineResult<Vec<LodId>> {
+    let mut ids = Vec::new();
+    for b in &plan.buildings {
+        let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
+        if super::building::wobble(1, b.seed) * 0.5 + 0.5 > chance {
+            continue;
+        }
+        let s = house_shape(b);
+        let Some(ground) = s.storeys.first() else {
+            continue;
+        };
+        // Old village ivy: thick, up to the eaves.
+        let look = Ivy {
+            vines_per_m: 4.5,
+            reach: 0.95,
+            density: 22.0,
+            ..Ivy::default()
+        };
+        let mut ivy = IvyGrowth::new(look, b.seed);
+        let mut any = false;
+        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+        // One wall, sometimes two, that has no door.
+        let mut walls: Vec<_> = ground
+            .walls
+            .iter()
+            .filter(|w| !w.opens.iter().any(|o| o.door))
+            .collect();
+        walls.sort_by_key(|w| (super::building::wobble(w.id as u32 + 3, b.seed) * 1000.0) as i64);
+        let n = if super::building::wobble(9, b.seed) > 0.3 {
+            2
+        } else {
+            1
+        };
+        for w in walls.into_iter().take(n) {
+            let (da, db) = (w.a1 - w.a0, w.b1 - w.b0);
+            let len = da.hypot(db);
+            if len < 1.0 {
+                continue;
+            }
+            // The openings on this side over every storey, then the widest gap.
+            let mut cuts: Vec<(f64, f64)> = s
+                .storeys
+                .iter()
+                .flat_map(|st| st.walls.iter().filter(|x| x.id == w.id))
+                .flat_map(|x| x.opens.iter().map(|o| (o.s0 - 0.15, o.s1 + 0.15)))
+                .collect();
+            cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let (mut best, mut at, mut from) = (0.0, 0.0, 0.0);
+            for (c0, c1) in cuts.iter().copied().chain([(len, len)]) {
+                if c0 - from > best {
+                    best = c0 - from;
+                    at = (from + c0) / 2.0;
+                }
+                from = from.max(c1);
+            }
+            if best < 0.8 {
+                continue;
+            }
+            let (fa, fb) = (w.a0 + da / len * at, w.b0 + db / len * at);
+            let (mut na, mut nb) = (db / len, -da / len);
+            if na * fa + nb * fb < 0.0 {
+                (na, nb) = (-na, -nb);
+            }
+            let world_dir = |a: f64, bb: f64| {
+                Vec3::new(
+                    (ux * a + b.vx * bb) as f32,
+                    0.0,
+                    (uz * a + b.vz * bb) as f32,
+                )
+            };
+            let foot = world_dir(fa + na * 0.03, fb + nb * 0.03)
+                + Vec3::new(b.cx as f32, b.ground_y as f32, b.cz as f32);
+            let height = (b.floor_y - b.ground_y + s.top) as f32;
+            ivy.climb(
+                foot,
+                world_dir(da / len, db / len),
+                world_dir(na, nb),
+                (best * 0.9) as f32,
+                height,
+            );
+            any = true;
+        }
+        if any {
+            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?);
+        }
+    }
+    Ok(ids)
 }
 
 /// One cell of a town in one material: near and far meshes, positions
@@ -50,6 +205,7 @@ pub fn town_pieces(
     plan: &TownPlan,
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     cell: f64,
+    dress: bool,
 ) -> Vec<TownPiece> {
     let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
     let mut cells: Vec<(i64, i64)> = plan
@@ -57,6 +213,11 @@ pub fn town_pieces(
         .iter()
         .map(|b| key(b.cx, b.cz))
         .chain(plan.fixtures.iter().map(|f| key(f.x, f.z)))
+        .chain(
+            plan.yards
+                .iter()
+                .flat_map(|y| y.outer.chunks_exact(2).map(|p| key(p[0], p[1]))),
+        )
         .collect();
     cells.sort_unstable();
     cells.dedup();
@@ -67,12 +228,29 @@ pub fn town_pieces(
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
             for b in plan.buildings.iter().filter(|b| key(b.cx, b.cz) == (i, j)) {
-                near.append(&building_mesh(b, origin, true));
-                far.append(&building_mesh(b, origin, false));
+                near.append(&building_mesh_with(b, origin, true, dress));
+                far.append(&building_mesh_with(b, origin, false, false));
             }
             let take = |x: f64, z: f64| key(x, z) == (i, j);
-            near.append(&fixture_mesh(&plan.fixtures, height, origin, true, &take));
-            far.append(&fixture_mesh(&plan.fixtures, height, origin, false, &take));
+            if dress {
+                near.append(&yard_fences(plan, height, origin, &take));
+            }
+            near.append(&fixture_mesh_with(
+                &plan.fixtures,
+                height,
+                origin,
+                true,
+                dress,
+                &take,
+            ));
+            far.append(&fixture_mesh_with(
+                &plan.fixtures,
+                height,
+                origin,
+                false,
+                false,
+                &take,
+            ));
             let (near, far) = (split_by_mat(&near), split_by_mat(&far));
             near.into_iter()
                 .zip(far)
@@ -124,7 +302,7 @@ fn oak_tint(c: [u8; 3]) -> [u8; 3] {
 
 /// An Engine mesh of one material's triangles, textured with its layer
 /// through its uvs (metres over the layer's tile) and tinted per vertex.
-pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat) -> EngineResult<Mesh> {
+pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat, age: f32) -> EngineResult<Mesh> {
     let tex = layer(material_layer(mat));
     let tile = tex.tile_metres;
     let mut mesh = Mesh::new();
@@ -145,6 +323,10 @@ pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat) -> EngineResult<Mesh> {
         mesh.add_triangle(ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize])?;
     }
     tex.apply_uv(&mut mesh)?;
+    let growth = material_growth(mat, age);
+    if !growth.is_none() {
+        mesh.set_growth(growth)?;
+    }
     Ok(mesh)
 }
 
@@ -155,24 +337,39 @@ pub const TOWN_NEAR: f32 = 140.0;
 pub const TOWN_FAR: f32 = 3000.0;
 
 /// Spawns a planned town's buildings and fixtures: one LOD set per cell and
-/// material. Returns the sets.
+/// material, with the [`TownLook::default`] look. Returns the sets.
 pub fn spawn_town(
     world: &mut World,
     plan: &TownPlan,
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
 ) -> EngineResult<Vec<LodId>> {
-    let pieces = town_pieces(plan, height, 48.0);
+    spawn_town_with(world, plan, height, TownLook::default())
+}
+
+/// [`spawn_town`] with a chosen look.
+pub fn spawn_town_with(
+    world: &mut World,
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    look: TownLook,
+) -> EngineResult<Vec<LodId>> {
+    let pieces = town_pieces(plan, height, 48.0, look.dress);
+    let ivy = if look.dress {
+        spawn_town_ivy(world, plan, look.age)?
+    } else {
+        Vec::new()
+    };
     let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces
         .par_iter()
         .map(|p| {
             Ok((
-                engine_mesh(&p.near, p.mat)?,
-                engine_mesh(&p.far, p.mat)?,
+                engine_mesh(&p.near, p.mat, look.age)?,
+                engine_mesh(&p.far, p.mat, look.age)?,
                 p.origin,
             ))
         })
         .collect::<EngineResult<_>>()?;
-    let mut ids = Vec::with_capacity(meshes.len());
+    let mut ids = ivy;
     for (near, far, o) in meshes {
         let id = world.spawn_lod(vec![
             LodLevel::new(near, TOWN_NEAR),
@@ -182,4 +379,52 @@ pub fn spawn_town(
         ids.push(id);
     }
     Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settlement::town::{plan_town, TownSite};
+
+    #[test]
+    #[ignore = "full"]
+    fn dressing_adds_outward_faces() {
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(3, 0.0, 0.0, 2.0, &flat));
+        let tris = |dress: bool| -> usize {
+            town_pieces(&plan, &flat, 48.0, dress)
+                .iter()
+                .map(|p| p.near.triangle_count())
+                .sum()
+        };
+        assert!(
+            tris(true) > tris(false) * 11 / 10,
+            "the dressing adds little"
+        );
+        for p in town_pieces(&plan, &flat, 48.0, true) {
+            let m = &p.near;
+            for t in m.index.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| m.position[t[k] as usize]);
+                let e1 = [v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]];
+                let e2 = [v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]];
+                let g = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                let area = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+                if area < 1e-5 {
+                    continue;
+                }
+                let n: [f32; 3] = (0..3)
+                    .map(|k| t.iter().map(|&i| m.normal[i as usize][k]).sum::<f32>())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap();
+                let d = g[0] * n[0] + g[1] * n[1] + g[2] * n[2];
+                assert!(d >= 0.0, "a {:?} triangle faces inward", p.mat);
+            }
+            assert!(m.normal.iter().flatten().all(|x| x.is_finite()));
+        }
+    }
 }

@@ -10,8 +10,8 @@ render loop.
 **What you get**
 
 - **Rendering:** HDR with AgX tone mapping (ACES on request) and wide multi-level bloom, temporal anti-aliasing (4x MSAA optional), PBR materials
-  (glTF metallic-roughness, normal, occlusion and emissive maps), three shadow
-  cascades with soft filtering, SSAO, voxel-probe global illumination, a
+  (glTF metallic-roughness, normal, occlusion and emissive maps), four shadow
+  cascades with soft filtering (towers cast to 1.5 km), contact shadows, SSAO, voxel-probe global illumination, a
   physical sky with day/night, clouds and weather, distance haze.
 - **Big worlds:** grass blades grown on the GPU around the camera, per-instance LOD with dithered cross-fades, GPU frustum
   culling, an endless GPU clipmap terrain, chunk streaming, a floating origin
@@ -974,6 +974,21 @@ A running character under a follow camera, a swung sword, a turning head
 stay sharp instead of smearing or shimmering. Everything else reprojects by
 the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
 
+**Sun shadows near and far:** three near cascades (12, 40 and 120 m at
+2048 x 2048) and a far one for what stands taller than the land (towers,
+bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
+`Quality::High` and up, 600 m at Medium, off at Low. The far cascade is drawn
+every fourth frame and its still casters come from the cache below; voxel
+ground and characters stay out of it (land far off is height-marched).
+**Contact shadows** come with ambient occlusion: from every pixel a short
+march toward the sun through the depth buffer finds what the maps are too
+coarse for (a stone on the ground, a foot, a fold of cloth, the gap under a
+bench) and takes the sun away there.
+`AmbientOcclusion::default().with_contact_shadows(0.35)` sets their reach in
+metres (0 turns them off). Compare with `ENGINE_FAR_SHADOWS=0`,
+`ENGINE_CONTACT_SHADOWS=0` and `ENGINE_SHADOW_MAP=1024`; see
+`examples/shadows`.
+
 **Cached static shadows** (on by default): each sun cascade keeps a second
 map with only the casters that don't move (meshes and instance batches
 unchanged for half a second that don't sway in the wind, and voxel ground).
@@ -981,8 +996,9 @@ While none of them changes and the cascade stays put, it is copied in and only
 moving things are drawn on top. `world.set_shadow_cache(false)` turns it off.
 
 **Far shadows on alternate frames** (on by default): the near sun cascade is
-drawn every frame, the middle and far ones take turns, so each frame draws two
-shadow maps instead of three (about 40% less shadow work). A cascade not
+drawn every frame, the middle and third ones take turns (the far cascade
+every fourth frame), so each frame draws two or three shadow maps instead of
+four. A cascade not
 drawn this frame is shaded with the matrix its map was drawn with, so its
 shadows stay right, one frame old; it is drawn at once when the sun turns or
 the camera moves a tenth of its radius. `world.set_shadow_cascade_refresh([1, 1, 1])`
@@ -1094,7 +1110,7 @@ driver compile. Nothing to call: it is automatic.
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
 | `vegetation::ivy` | `IvyGrowth::new(Ivy::default(), seed)`, then `.climb(foot, along, out, width, height)` for vines up a standing face and `.hang(&edge, out)` for strands from a ledge or arch ring; `.build()` gives near and far meshes (`lod_levels()`) of glossy evergreen leaf sprigs from the vegetation atlas that light, sway and cast shadows like the trees |
-| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`). A port of AssetGenerator's `@futuremagic/settlement`; farmland, harbours and town walls are not ported yet |
+| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (thatch laid in courses with rolled edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls, split-log stacks, hens round their house, greens in the garden beds, round-pole fences along the back yards (`dress::yard_fences`) and ivy up some walls (`spawn_town_ivy`)); `chimney_tops` gives where smoke rises. A port of AssetGenerator's `@futuremagic/settlement`; farmland, harbours and town walls are not ported yet |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
 | `stream` | `WorldStream` + your `WorldGenerator`: huge worlds streamed around the camera (diggable voxels near, height tiles to the horizon, populated tiles, water window) |
@@ -1163,6 +1179,7 @@ cargo run --release -p <name>
 | `spell_fx` | Spell effects as data: volumetric fire, smoke, mist and frost, looks that grow on bodies, glowing sigils and lightning, sounds, scaled by spell power |
 | `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
 | `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
+| `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1189,6 +1206,9 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_DRAW_COUNT=0` | GPU scene: draw every row (hidden ones with no instances) instead of letting the GPU count the visible ones, to compare |
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
+| `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
+| `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
+| `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |
 | `ENGINE_SHADOW_REFRESH=1` | Draw every sun cascade every frame, whatever `world.set_shadow_cascade_refresh` says, to compare frame times |
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |

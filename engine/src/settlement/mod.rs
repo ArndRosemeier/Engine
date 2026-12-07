@@ -8,6 +8,7 @@
 pub mod building;
 pub mod clip;
 pub mod draw;
+pub mod dress;
 pub mod fixtures;
 pub mod geom2;
 pub mod lots;

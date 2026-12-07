@@ -8,12 +8,20 @@
 //! streets laid on it as ribbons.
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
-//! market; `aerial` looks over the whole village. `VILLAGE_SEED` and
-//! `VILLAGE_SIZE` (0 waystation .. 4 capital) plan another.
+//! market; `yard` looks into a back yard (hens, woodpile, fences); `aerial`
+//! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
+//! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
+//! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
+//! default).
 
 use engine::prelude::*;
-use engine::settlement::town::{plan_town, BuildingKind, StreetKind, TownPlan, TownSite};
-use engine::settlement::{draw::spawn_town, geom2::point_in_poly};
+use engine::settlement::town::{
+    plan_town, BuildingKind, FixtureKind, StreetKind, TownPlan, TownSite,
+};
+use engine::settlement::{
+    draw::{chimney_tops, spawn_town},
+    geom2::point_in_poly,
+};
 
 /// The rolling ground the village stands on (m).
 fn height(x: f64, z: f64) -> f64 {
@@ -46,6 +54,21 @@ fn ground(plan: &TownPlan, half: f64, step: f64) -> EngineResult<(Mesh, Mesh)> {
     Ok((meadow, market))
 }
 
+/// Across a street, from edge to edge: where (-1..1), how far below its
+/// edges (m) and its colour: grassy verges, two wheel ruts worn dark and
+/// wet, a crown of trodden earth between them.
+const ACROSS: [(f64, f64, [u8; 3]); 9] = [
+    (-1.0, -0.02, [130, 156, 90]),
+    (-0.78, 0.0, [214, 202, 172]),
+    (-0.52, 0.03, [150, 128, 104]),
+    (-0.34, 0.035, [118, 98, 80]),
+    (0.0, 0.0, [200, 190, 158]),
+    (0.34, 0.035, [118, 98, 80]),
+    (0.52, 0.03, [150, 128, 104]),
+    (0.78, 0.0, [214, 202, 172]),
+    (1.0, -0.02, [130, 156, 90]),
+];
+
 /// A street as a ribbon laid on the ground, uv across and along it (m).
 fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResult<()> {
     let mut p: Vec<[f64; 2]> = pts.chunks_exact(2).map(|q| [q[0], q[1]]).collect();
@@ -67,7 +90,7 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
     }
     q.push(*p.last().unwrap());
     let mut along = 0.0;
-    let mut prev: Option<(PointId, PointId)> = None;
+    let mut prev: Option<Vec<PointId>> = None;
     for i in 0..q.len() {
         let (a, b) = (q[i.saturating_sub(1)], q[(i + 1).min(q.len() - 1)]);
         let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
@@ -76,19 +99,72 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
         if i > 0 {
             along += (q[i][0] - q[i - 1][0]).hypot(q[i][1] - q[i - 1][1]);
         }
-        let mut side = |s: f64| -> EngineResult<PointId> {
+        // The ruts wander a little from side to side.
+        let sway = 0.08 * (along / 7.0).sin();
+        let mut row = Vec::with_capacity(ACROSS.len());
+        for (k, &(s, sink, c)) in ACROSS.iter().enumerate() {
+            let s = if k == 0 || k + 1 == ACROSS.len() {
+                s
+            } else {
+                s + sway
+            };
             let (x, z) = (q[i][0] + nx * s, q[i][1] + nz * s);
-            let id = mesh.add_point(Vec3::new(x as f32, height(x, z) as f32 + 0.04, z as f32))?;
+            let id = mesh.add_point(Vec3::new(
+                x as f32,
+                (height(x, z) + 0.05 - sink) as f32,
+                z as f32,
+            ))?;
             mesh.set_point_uv(id, [(s * width / 2.0 / 3.0) as f32, (along / 3.0) as f32])?;
-            Ok(id)
-        };
-        let (l_id, r_id) = (side(-1.0)?, side(1.0)?);
-        if let Some((pl, pr)) = prev {
-            mesh.add_quad(pl, pr, r_id, l_id)?;
+            mesh.set_point_color(id, rgb(c[0], c[1], c[2]))?;
+            row.push(id);
         }
-        prev = Some((l_id, r_id));
+        if let Some(pr) = &prev {
+            for k in 0..row.len() - 1 {
+                mesh.add_quad(pr[k], pr[k + 1], row[k + 1], row[k])?;
+            }
+        }
+        prev = Some(row);
     }
     Ok(())
+}
+
+/// How far (m) the point (x, z) is from the polyline `pts` (x, z pairs).
+fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
+    let mut best = f64::INFINITY;
+    for w in pts.chunks_exact(2).collect::<Vec<_>>().windows(2) {
+        let (ax, az, bx, bz) = (w[0][0], w[0][1], w[1][0], w[1][1]);
+        let (dx, dz) = (bx - ax, bz - az);
+        let l2 = (dx * dx + dz * dz).max(1e-9);
+        let t = (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0);
+        best = best.min((x - ax - dx * t).hypot(z - az - dz * t));
+    }
+    best
+}
+
+/// Places for trees round the village: clumps outside its edge, clear of the roads.
+fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
+    let [cx, cz] = plan.centre;
+    let r = plan.radius as f32;
+    let places = Scatter::new(11)
+        .disc(cx as f32, cz as f32, r * 1.65)
+        .spacing(9.0)
+        .jitter(0.9)
+        .density(0.45)
+        .patch_size(40.0)
+        .scale_range(0.8, 1.2)
+        .on_ground(|x, z| height(x as f64, z as f64) as f32 - 0.1)
+        .only_where(|x, z| {
+            let (x, z) = (x as f64, z as f64);
+            let inside = point_in_poly(&plan.outline, x, z)
+                || plan.lots.iter().any(|l| point_in_poly(&l.poly, x, z));
+            let road = plan
+                .streets
+                .iter()
+                .any(|s| dist_to_line(&s.pts, x, z) < s.width / 2.0 + 5.0);
+            !inside && !road && (x - cx).hypot(z - cz) > plan.radius * 0.9
+        })
+        .places();
+    places
 }
 
 #[derive(Default)]
@@ -107,6 +183,10 @@ fn main() -> EngineResult<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(2.0);
+    let hour: f32 = std::env::var("VILLAGE_HOUR")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(15.5);
     let mut scene = Scene::default();
     let settings = Settings::default()
         .window(1280, 720)
@@ -114,7 +194,7 @@ fn main() -> EngineResult<()> {
         .vsync(false);
     Engine::run_with_settings("village", settings, move |world, frame| {
         if frame.first {
-            world.set_physical_sky(Some(PhysicalSky::at_hour(15.5)));
+            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
             let site = TownSite::new(seed, 0.0, 0.0, size, &height);
             let plan = plan_town(&site);
 
@@ -136,6 +216,33 @@ fn main() -> EngineResult<()> {
 
             spawn_town(world, &plan, &height)?;
 
+            // Smoke from every other chimney: cooking fires and the smithy.
+            for (i, c) in chimney_tops(&plan).into_iter().enumerate() {
+                if i % 2 == 0 {
+                    let at = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32);
+                    world
+                        .particles_mut()
+                        .start(ParticleEmitter::smoke(at, 0.9).with_rate(8.0))?;
+                }
+            }
+
+            // Trees round the village: oaks, limes and birches in clumps,
+            // off the streets and out of the plots.
+            let trees = trees_round(&plan)?;
+            let kinds = [
+                (TreeSpecies::Oak, 0),
+                (TreeSpecies::Linden, 1),
+                (TreeSpecies::Birch, 2),
+                (TreeSpecies::Oak, 3),
+            ];
+            let models = build_all(&kinds, |&(s, v)| tree_model(s, v))?;
+            for (tree, mine) in models.iter().zip(Scatter::split(&trees, kinds.len(), 5)) {
+                if !mine.is_empty() {
+                    world.spawn_lod_at(tree.lod_levels(), &mine)?;
+                }
+            }
+            world.report("trees", trees.len());
+
             // The street view: on the road out that the inn stands by, looking back at the market.
             let [mx, mz] = plan.centre;
             let inn = plan
@@ -146,7 +253,30 @@ fn main() -> EngineResult<()> {
             let road = &plan.streets[0].pts;
             let k = road.len().min(16) & !1;
             let (rx, rz) = (road[k.saturating_sub(2)], road[k.saturating_sub(1)]);
-            if view == "aerial" {
+            let hens = plan
+                .fixtures
+                .iter()
+                .find(|f| f.kind == FixtureKind::Chickens)
+                .or_else(|| {
+                    plan.fixtures
+                        .iter()
+                        .find(|f| f.kind == FixtureKind::Woodpile)
+                });
+            if let (true, Some(f)) = (view == "yard", hens) {
+                // A back yard: its hens and woodpile, the house behind.
+                let b = f
+                    .building
+                    .and_then(|i| plan.buildings.iter().find(|b| b.id == i))
+                    .map_or((mx, mz), |b| (b.cx, b.cz));
+                let (dx, dz) = (f.x - b.0, f.z - b.1);
+                let l = dx.hypot(dz).max(1e-3);
+                let (ex, ez) = (
+                    f.x + dx / l * 6.5 + dz / l * 2.0,
+                    f.z + dz / l * 6.5 - dx / l * 2.0,
+                );
+                scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
+            } else if view == "aerial" {
                 let r = plan.radius as f32;
                 scene.eye = Vec3::new(
                     mx as f32 - r * 0.9,
@@ -158,6 +288,18 @@ fn main() -> EngineResult<()> {
                 scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
                 let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));
                 scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 3.0, az as f32);
+            }
+            // VILLAGE_EYE / VILLAGE_AT = "x,y,z": any camera.
+            let v3 = |k: &str| -> Option<Vec3> {
+                let v: Vec<f32> = std::env::var(k)
+                    .ok()?
+                    .split(',')
+                    .filter_map(|t| t.trim().parse().ok())
+                    .collect();
+                (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+            };
+            if let (Some(e), Some(a)) = (v3("VILLAGE_EYE"), v3("VILLAGE_AT")) {
+                (scene.eye, scene.at) = (e, a);
             }
             world.report("buildings", plan.buildings.len());
             world.report("fixtures", plan.fixtures.len());
