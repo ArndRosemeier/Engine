@@ -497,6 +497,7 @@ enum JobOut {
         water: Box<crate::water::Water>,
     },
     Ground {
+        level: usize,
         map: crate::ground_map::GroundMap,
     },
     Paint {
@@ -524,7 +525,7 @@ enum JobKey {
     Far(FarTileKey),
     Tile(IVec2),
     Water,
-    Ground,
+    Ground(usize),
     Paint(usize),
 }
 
@@ -736,8 +737,9 @@ pub struct WorldStream {
     water_centre: Option<IVec2>,
     water_pending: Option<(IVec2, Box<crate::water::Water>)>,
     // The ground map for grass (see crate::ground_map).
-    ground_centre: Option<(Vec2, f32)>,
-    ground_pending: Option<crate::ground_map::GroundMap>,
+    // [round the focus, round the first far view].
+    ground_centre: [Option<(Vec2, f32)>; 2],
+    ground_pending: [Option<crate::ground_map::GroundMap>; 2],
     // The paint maps, near and far (see crate::ground_paint).
     paint_centre: [Option<Vec2>; 3],
     paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
@@ -800,8 +802,8 @@ impl WorldStream {
             ready_tiles: Vec::new(),
             water_centre: None,
             water_pending: None,
-            ground_centre: None,
-            ground_pending: None,
+            ground_centre: [None, None],
+            ground_pending: [None, None],
             paint_centre: [None, None, None],
             paint_pending: [None, None, None],
             errors: Vec::new(),
@@ -924,7 +926,8 @@ impl WorldStream {
         }
         world.set_voxel_terrain(None);
         world.set_ground_map(None);
-        self.ground_centre = None;
+        world.set_ground_map_view(None);
+        self.ground_centre = [None, None];
         for level in 0..3 {
             world.set_ground_paint(level, None);
         }
@@ -1049,9 +1052,9 @@ impl WorldStream {
                     self.inflight.remove(&JobKey::Water);
                     self.water_pending = Some((centre, water));
                 }
-                JobOut::Ground { map } => {
-                    self.inflight.remove(&JobKey::Ground);
-                    self.ground_pending = Some(map);
+                JobOut::Ground { level, map } => {
+                    self.inflight.remove(&JobKey::Ground(level));
+                    self.ground_pending[level] = Some(map);
                 }
                 JobOut::Paint { level, map } => {
                     self.inflight.remove(&JobKey::Paint(level));
@@ -1350,7 +1353,7 @@ impl WorldStream {
                     tile: build_tile(&*gen, coord, settings.tile_size),
                 },
                 JobKey::Water => unreachable!("water jobs are spawned by update_water"),
-                JobKey::Ground => unreachable!("ground maps are spawned by update_ground"),
+                JobKey::Ground(_) => unreachable!("ground maps are spawned by update_ground"),
                 JobKey::Paint(_) => unreachable!("paint maps are spawned by update_paint"),
             };
             let _ = tx.send(out);
@@ -1650,63 +1653,87 @@ impl WorldStream {
 
     // -------------------------------------------------------------- water
 
-    /// Keep the ground map for grass around the focus: rebuilt on a worker
-    /// when the focus has moved a little, so the blades never run out.
+    /// Keep the ground maps for grass, one around the focus and one around
+    /// the first far view (the grass seen through a portal): rebuilt on a
+    /// worker when its centre has moved a little, so the blades never run
+    /// out.
     fn update_ground(&mut self, world: &mut World, focus: Vec3) {
         let Some(grass) = world.voxel_terrain().and_then(|t| t.grass()) else {
             if world.ground_map().is_some() {
                 world.set_ground_map(None);
             }
-            self.ground_centre = None;
+            if world.ground_map_view().is_some() {
+                world.set_ground_map_view(None);
+            }
+            self.ground_centre = [None, None];
             return;
         };
-        if let Some(map) = self.ground_pending.take() {
-            world.set_ground_map(Some(Arc::new(map)));
+        let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
+        for level in 0..2 {
+            if let Some(map) = self.ground_pending[level].take() {
+                let map = Some(Arc::new(map));
+                if level == 0 {
+                    world.set_ground_map(map);
+                } else {
+                    world.set_ground_map_view(map);
+                }
+            }
+            let c = match (level, view) {
+                (0, _) => Vec2::new(focus.x, focus.z),
+                (_, Some(v)) => v,
+                (_, None) => {
+                    // No far view: no map round one (a late build is dropped).
+                    if world.ground_map_view().is_some() {
+                        world.set_ground_map_view(None);
+                    }
+                    self.ground_centre[1] = None;
+                    continue;
+                }
+            };
+            let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
+            if reach < 2.0 {
+                continue;
+            }
+            let half = reach + GROUND_MAP_SLACK;
+            let stale = self.ground_centre[level].is_none_or(|(old, h)| {
+                (old - c).length() > GROUND_MAP_SLACK * 0.75 || (h - half).abs() > 1.0
+            });
+            if !stale || self.inflight.contains(&JobKey::Ground(level)) {
+                continue;
+            }
+            self.inflight.insert(JobKey::Ground(level));
+            self.ground_centre[level] = Some((c, half));
+            let gen = self.gen.clone();
+            let tx = self.tx.clone();
+            // No grass on the sand: it fades out over the beach's top 1.5 m.
+            let beach = world.voxel_terrain().and_then(|t| t.beach());
+            let off_beach = move |h: f32| {
+                beach.map_or(1.0, |top| {
+                    let t = ((h - top) / 1.5).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                })
+            };
+            self.pool.spawn(move || {
+                let map = crate::ground_map::GroundMap::build(
+                    c,
+                    half,
+                    GROUND_MAP_CELL,
+                    &|x, z| gen.height(x, z),
+                    &|x, z| {
+                        let h = gen.height(x, z);
+                        off_beach(h)
+                            * match gen.ground_cover(x, z) {
+                                Some(g) if h > g.snow_line => 0.0,
+                                Some(g) => g.green,
+                                None => 1.0,
+                            }
+                    },
+                    &|x, z| off_beach(gen.height(x, z)) * gen.grain(x, z),
+                    &|x, z| off_beach(gen.height(x, z)) * gen.wild(x, z),
+                );
+                let _ = tx.send(JobOut::Ground { level, map });
+            });
         }
-        let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
-        if reach < 2.0 {
-            return;
-        }
-        let half = reach + GROUND_MAP_SLACK;
-        let c = Vec2::new(focus.x, focus.z);
-        let stale = self.ground_centre.is_none_or(|(old, h)| {
-            (old - c).length() > GROUND_MAP_SLACK * 0.75 || (h - half).abs() > 1.0
-        });
-        if !stale || self.inflight.contains(&JobKey::Ground) {
-            return;
-        }
-        self.inflight.insert(JobKey::Ground);
-        self.ground_centre = Some((c, half));
-        let gen = self.gen.clone();
-        let tx = self.tx.clone();
-        // No grass on the sand: it fades out over the beach's top 1.5 m.
-        let beach = world.voxel_terrain().and_then(|t| t.beach());
-        let off_beach = move |h: f32| {
-            beach.map_or(1.0, |top| {
-                let t = ((h - top) / 1.5).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            })
-        };
-        self.pool.spawn(move || {
-            let map = crate::ground_map::GroundMap::build(
-                c,
-                half,
-                GROUND_MAP_CELL,
-                &|x, z| gen.height(x, z),
-                &|x, z| {
-                    let h = gen.height(x, z);
-                    off_beach(h)
-                        * match gen.ground_cover(x, z) {
-                            Some(g) if h > g.snow_line => 0.0,
-                            Some(g) => g.green,
-                            None => 1.0,
-                        }
-                },
-                &|x, z| off_beach(gen.height(x, z)) * gen.grain(x, z),
-                &|x, z| off_beach(gen.height(x, z)) * gen.wild(x, z),
-            );
-            let _ = tx.send(JobOut::Ground { map });
-        });
     }
 
     /// Keep the paint maps around the focus when the ground has texture
@@ -2331,6 +2358,52 @@ mod tests {
         let s = world.stream().unwrap();
         assert!(!s.ground_ready_at(far));
         assert!(!s.tiles.contains_key(&tile));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_far_view_gets_its_own_grass_map() {
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let stream = WorldStream::new(
+            TestWorld {
+                model: None,
+                water: false,
+            },
+            small(),
+        )
+        .with_terrain(|t| {
+            t.with_grass(Some(crate::proc_terrain::Grass {
+                height: 0.4,
+                density: 1.0,
+                distance: 40.0,
+            }))
+        });
+        world.set_stream(Some(stream)).unwrap();
+        pump(&mut world);
+        assert!(world.ground_map_view().is_none(), "no far view, no map");
+        let far = Vec3::new(2600.0, 10.0, 300.0);
+        world.set_far_views(&[far]).unwrap();
+        for _ in 0..200 {
+            world.tick_stream();
+            if world.ground_map_view().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let map = world
+            .ground_map_view()
+            .cloned()
+            .expect("a grass map round the far view");
+        let reach = map.cell * (map.n - 1) as f32;
+        let centre = map.origin + Vec2::splat(reach * 0.5);
+        assert!((centre - Vec2::new(far.x, far.z)).length() < 2.0);
+        // The one round the camera stays where it was.
+        let near = world.ground_map().cloned().expect("the camera's grass map");
+        assert!(near.origin.length() < 100.0);
+        world.set_far_views(&[]).unwrap();
+        world.tick_stream();
+        assert!(world.ground_map_view().is_none());
     }
 
     #[test]

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.164 (2026-12-07)
+
+- Grass grows on the land seen through a portal (World::ground_map_view), drawn only inside the opening
+
 ## 0.163 (2026-12-07)
 
 - Ground seen through a portal is painted: roads, fields and texture sets show at a far view's end, not only near the camera
