@@ -259,6 +259,7 @@ impl Renderer {
         let pipeline_cache = pipeline_cache::DiskCache::open(&adapter, &device);
         let mipgen = mipgen::register(&device);
         let joint_layout = joint_bind_layout(&device);
+        let motion = motion::MotionGpu::new(&device);
         let mut shadow = ShadowGpu::new(&device, &queue, ShadowSettings::default(), &joint_layout);
         let shadow_scene = (draw_count && !shadow_scene::disabled_by_env())
             .then(|| shadow_scene::ShadowScene::new(&device));
@@ -349,6 +350,7 @@ impl Renderer {
                 let (device, depth) = (&device, &depth_texture);
                 let (bind_layout, albedo_layout) =
                     (&pipelines.bind_layout, &pipelines.albedo_layout);
+                let motion_layout = &motion.layout;
                 let terrain =
                     s.spawn(move || create_terrain_pipelines(device, HDR_FORMAT, bind_layout));
                 let water =
@@ -360,6 +362,7 @@ impl Renderer {
                         bind_layout,
                         joint_layout,
                         albedo_layout,
+                        motion_layout,
                     )
                 });
                 let crowd = {
@@ -573,6 +576,7 @@ impl Renderer {
             ribbons,
             postprocess,
             taa,
+            motion,
             taa_frame: 0,
             taa_jitter: glam::Vec2::ZERO,
             render_scale: 1.0,
