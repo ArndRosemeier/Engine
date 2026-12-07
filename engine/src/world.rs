@@ -79,6 +79,8 @@ mod world_labels;
 mod world_lamps;
 #[path = "world_lighting.rs"]
 mod world_lighting;
+#[path = "world_loading.rs"]
+mod world_loading;
 #[path = "world_lod_quality.rs"]
 mod world_lod_quality;
 #[path = "world_physics.rs"]
@@ -1148,6 +1150,8 @@ pub struct World {
     /// Settings bind-listen: Esc cancels listen only (no close / unlock / quit).
     bind_listen: bool,
     escape_quits: bool,
+    /// The loading screen: what the game asked for, and how it went.
+    pub(crate) loading: crate::loading_screen::LoadingControl,
     /// Seconds since start, for animated materials.
     time: f32,
     /// How far the camera helpers put their far plane.
@@ -1402,6 +1406,7 @@ impl Default for World {
             fullscreen: false,
             bind_listen: false,
             escape_quits: true,
+            loading: Default::default(),
             time: 0.0,
             view_distance: Camera::default().far(),
             haze: None,

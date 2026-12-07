@@ -1,0 +1,62 @@
+//! The loading screen (see `crate::loading_screen`).
+//!
+//! Part of `impl World`, split from `world.rs` by topic.
+
+use super::*;
+use crate::loading_screen::{LoadingRequest, LoadingScreen, LoadingStats};
+
+impl World {
+    /// Show `screen` over the window from this frame on, painted and
+    /// presented by a thread of its own: it keeps moving however long the
+    /// game's closure takes, so load in big steps (or block) while it is
+    /// up. The world is still drawn every frame, but not shown, until
+    /// [`World::hide_loading`]. Showing another screen replaces it.
+    pub fn show_loading(&mut self, screen: LoadingScreen) {
+        self.loading.request = Some(LoadingRequest::Show(Box::new(screen)));
+        self.loading.shown = true;
+        self.loading.stats = LoadingStats::default();
+    }
+
+    /// How far the loading is, 0..1 ([`crate::loading_screen::LoadingFrame::progress`]).
+    pub fn set_loading_progress(&mut self, progress: f32) {
+        self.loading.progress = if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    /// Give the window back to the world: the screen fades out over it for
+    /// `fade_s` seconds (0: at once), painted on the main thread.
+    pub fn hide_loading(&mut self, fade_s: f32) {
+        if self.loading.shown {
+            self.loading.request = Some(LoadingRequest::Hide {
+                fade_s: if fade_s.is_finite() {
+                    fade_s.max(0.0)
+                } else {
+                    0.0
+                },
+            });
+        }
+        self.loading.shown = false;
+    }
+
+    /// Whether a loading screen is up (shown and not yet hidden).
+    pub fn loading_shown(&self) -> bool {
+        self.loading.shown
+    }
+
+    /// How smoothly the loading screen's thread showed its frames, since it
+    /// was last shown.
+    pub fn loading_stats(&self) -> LoadingStats {
+        self.loading.stats
+    }
+
+    pub(crate) fn take_loading_request(&mut self) -> Option<LoadingRequest> {
+        self.loading.request.take()
+    }
+
+    pub(crate) fn set_loading_stats(&mut self, stats: LoadingStats) {
+        self.loading.stats = stats;
+    }
+}

@@ -78,6 +78,13 @@ struct App {
     verify_result: Option<EngineResult<()>>,
     /// Game time on a fixed step: the steps so far.
     fixed_time: f32,
+    /// The loading screen's thread, while one shows the window.
+    loading: Option<crate::loading_screen::LoadingThread>,
+    /// A hidden loading screen fading out over the world: the screen, the
+    /// game time the fade began and how long it takes.
+    loading_fade: Option<(crate::loading_screen::LoadingScreen, f32, f32)>,
+    /// When the world was last drawn (unseen) under a loading screen.
+    loading_drawn_at: Option<Instant>,
     /// The sound device; `None` when there is none (the game runs silent).
     _audio_out: Option<crate::audio::scene::AudioOutput>,
 }
@@ -154,6 +161,9 @@ impl App {
             verify,
             verify_result: None,
             fixed_time: 0.0,
+            loading: None,
+            loading_fade: None,
+            loading_drawn_at: None,
             _audio_out: None,
         })
     }
@@ -401,6 +411,33 @@ impl App {
                 if self.fatal_error.is_none() {
                     world.draw_labels(ui.ctx(), dt);
                 }
+                // The loading screen: start or stop its thread as the game
+                // asked, and paint its fade over the world (over the
+                // labels too).
+                let ppp = window.scale_factor() as f32;
+                run_callback_until_fatal(&mut self.fatal_error, &mut self.game_error, || {
+                    apply_loading_request(
+                        world,
+                        &mut self.loading,
+                        &mut self.loading_fade,
+                        self.renderer.as_ref(),
+                        time,
+                        ppp,
+                    )
+                });
+                if self.fatal_error.is_some() {
+                    // The error must be seen: the window is the main thread's again.
+                    self.loading = None;
+                    self.loading_fade = None;
+                }
+                if let Some((screen, from, secs)) = self.loading_fade.as_ref() {
+                    let k = (time - from) / secs;
+                    if k < 1.0 {
+                        screen.paint_main(ui, time, 1.0, 1.0 - k);
+                    } else {
+                        self.loading_fade = None;
+                    }
+                }
                 if whats_new_env.as_deref() == Some("open") && first {
                     crate::version::set_whats_new_open(ui.ctx(), true);
                 }
@@ -413,6 +450,14 @@ impl App {
         };
         let update_ms = elapsed_ms(update_t);
         self.input.end_frame();
+        if let Some(thread) = self.loading.as_ref() {
+            thread.update(
+                self.world.loading.progress,
+                window.scale_factor() as f32,
+                self.refresh_hz,
+            );
+            self.world.set_loading_stats(thread.stats());
+        }
 
         // Escape gives the mouse back before it closes the window: a
         // player whose cursor is pinned reaches for Escape to get it
@@ -492,22 +537,50 @@ impl App {
                 renderer.request_capture();
             }
             let render_t = Instant::now();
-            match renderer.render_with(&self.world, |device, queue, encoder, view| {
-                ui_backend.paint(
-                    &window,
-                    device,
-                    queue,
-                    UiPaintTarget {
-                        view,
-                        viewport: UiViewport {
-                            width: size.width,
-                            height: size.height,
-                        },
-                        encoder,
-                    },
-                    full_output,
-                );
-            }) {
+            // While a loading screen shows the window, the world is drawn
+            // but not shown, and the UI is not drawn at all.
+            // Unseen, it is drawn only now and then: enough to build its
+            // pipelines and land its data, without taking the GPU from the
+            // loading screen (and the CPU from loading) every frame.
+            renderer.set_presenting(self.loading.is_none());
+            let draw_world = match (self.loading.is_some(), self.loading_drawn_at) {
+                (false, _) => {
+                    self.loading_drawn_at = None;
+                    true
+                }
+                (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
+                (true, _) => {
+                    self.loading_drawn_at = Some(Instant::now());
+                    true
+                }
+            };
+            let mut ui_output = Some(full_output);
+            let rendered = if !draw_world {
+                Ok(())
+            } else {
+                renderer.render_with(&self.world, |device, queue, encoder, view| {
+                    if let Some(full_output) = ui_output.take() {
+                        ui_backend.paint(
+                            &window,
+                            device,
+                            queue,
+                            UiPaintTarget {
+                                view,
+                                viewport: UiViewport {
+                                    width: size.width,
+                                    height: size.height,
+                                },
+                                encoder,
+                            },
+                            full_output,
+                        );
+                    }
+                })
+            };
+            if let Some(full_output) = ui_output.take() {
+                ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
+            }
+            match rendered {
                 Ok(()) => {}
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                     renderer.resize(renderer.size());
@@ -593,6 +666,14 @@ impl App {
                 }
             }
             self.frame_index += 1;
+            // Nothing waits for the display while a loading screen shows
+            // the window: a frame with little to load must not spin.
+            if self.loading.is_some() && !self.no_pacing {
+                let spent = now.elapsed();
+                if let Some(rest) = LOADING_MIN_FRAME.checked_sub(spent) {
+                    std::thread::sleep(rest);
+                }
+            }
             self.frame_done_at = Some(Instant::now());
             self.world.verify_next_frame();
             let queued = self.world.take_screenshot_queue();
@@ -1026,6 +1107,58 @@ pub fn run_with_settings(
 /// Runs the game's callback until it first returns an error. The error is
 /// printed to stderr at once (the window shows it too, until it is closed)
 /// and kept so `run` can return it.
+/// The shortest main-thread frame while a loading screen shows the window.
+const LOADING_MIN_FRAME: std::time::Duration = std::time::Duration::from_millis(4);
+
+/// How often the unseen world is drawn while a loading screen shows the window.
+const LOADING_WORLD_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Starts or stops the loading screen's thread as the game asked this frame.
+fn apply_loading_request(
+    world: &mut World,
+    loading: &mut Option<crate::loading_screen::LoadingThread>,
+    fade: &mut Option<(crate::loading_screen::LoadingScreen, f32, f32)>,
+    renderer: Option<&Renderer>,
+    time: f32,
+    pixels_per_point: f32,
+) -> EngineResult<()> {
+    use crate::loading_screen::{LoadingGpu, LoadingRequest, LoadingThread};
+    match world.take_loading_request() {
+        None => {}
+        Some(LoadingRequest::Show(screen)) => {
+            *fade = None;
+            // A new screen replaces the old one (its thread stops first:
+            // one thread at a time presents).
+            *loading = None;
+            let renderer = renderer.ok_or_else(|| {
+                EngineError::Gpu("show_loading before the window has a renderer".into())
+            })?;
+            let gpu = LoadingGpu {
+                device: renderer.device().clone(),
+                queue: renderer.queue().clone(),
+                surface: renderer.shared_surface(),
+                format: renderer.surface_format(),
+            };
+            let thread =
+                LoadingThread::start(gpu, *screen, time, pixels_per_point).map_err(|e| {
+                    EngineError::InvalidValue(format!(
+                        "could not start the loading screen's thread: {e}"
+                    ))
+                })?;
+            *loading = Some(thread);
+        }
+        Some(LoadingRequest::Hide { fade_s }) => {
+            if let Some(thread) = loading.take() {
+                let screen = thread.stop();
+                if fade_s > 0.0 {
+                    *fade = Some((screen, time, fade_s));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_callback_until_fatal(
     fatal_error: &mut Option<String>,
     game_error: &mut Option<EngineError>,

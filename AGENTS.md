@@ -459,6 +459,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Clouds that cover the sun, drifting cloud shadows on the land, rays fanning from the gaps | `examples/cloud_shadows` |
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
 | A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
+| A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
