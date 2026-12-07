@@ -32,6 +32,31 @@ impl World {
         Ok(id)
     }
 
+    /// Gives animated entity `id` another model with the same joints and
+    /// clips: an outfit change, built with [`AnimatedModel::attach_meshes`].
+    /// The animation goes on where it was (clip, time, graph, foot IK).
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # use std::sync::Arc;
+    /// # fn f(world: &mut World, hero: EntityId, body: &AnimatedModel) -> EngineResult<()> {
+    /// let mut dressed = body.clone();
+    /// dressed.attach_meshes(&AnimatedModel::load("garments/hauberk.glb")?)?;
+    /// world.set_animated_model(hero, Arc::new(dressed))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn set_animated_model(
+        &mut self,
+        id: EntityId,
+        model: Arc<AnimatedModel>,
+    ) -> EngineResult<()> {
+        self.animated
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?
+            .animator
+            .set_model(model)
+    }
+
     pub fn configure_animation(
         &mut self,
         id: EntityId,

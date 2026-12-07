@@ -7,9 +7,25 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.119 (2026-12-07)
+## 0.123 (2026-12-07)
 
 - Fix: lamp shadows were drawn one layer off since 0.118 (rooms lit by a shadowed lamp went dark in places)
+
+## 0.122 (2026-12-07)
+
+- Outfits: AnimatedModel::attach_meshes binds a garment's skinned mesh to a character's joints by name, and World::set_animated_model changes a character's model (an outfit) while its animation goes on.
+
+## 0.121 (2026-12-07)
+
+- Village walls: boxes of flowers under the windows, climbing roses over some doors, and plaster and stone darkening with damp towards the ground
+
+## 0.120 (2026-12-07)
+
+- Village yards: thatch laid in courses, round-pole fences along the back yards, split-log stacks, hens round their house, greens in the garden beds and ivy up the walls; the village example gets a back-yard view and a free camera (VILLAGE_EYE, VILLAGE_AT)
+
+## 0.119 (2026-12-07)
+
+- Towns look lived in: rolled thatch edges and ridges, ridge tiles, moss on roofs, lichen on stone and rain stains on plaster, produce, sacks and crates at the market stalls; the village example adds chimney smoke, trees round the village and rutted streets
 
 ## 0.118 (2026-12-07)
 

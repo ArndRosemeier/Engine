@@ -232,6 +232,95 @@ impl AnimatedModel {
         load_animated_document(&document, &buffers, &images, limits)
     }
 
+    /// Adds the skinned meshes of `part` (a garment, a piece of armour, a
+    /// cloak made for this skeleton) to this model, bound to this model's
+    /// joints by name; returns how many meshes it added. `part` must be
+    /// skinned in the same rest pose (its inverse bind matrices match this
+    /// model's within a millimetre) or it is refused, naming the joint. Its
+    /// morph targets join this model's by name. Then spawn the model, or
+    /// give a character the new one with `World::set_animated_model` (an
+    /// outfit change).
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// # fn f() -> EngineResult<()> {
+    /// let mut hero = AnimatedModel::load("hero.glb")?;
+    /// hero.attach_meshes(&AnimatedModel::load("garments/tunic.glb")?)?;
+    /// # Ok(()) }
+    /// ```
+    pub fn attach_meshes(&mut self, part: &AnimatedModel) -> EngineResult<usize> {
+        let mut map = Vec::with_capacity(part.skeleton.joint_names.len());
+        for (j, name) in part.skeleton.joint_names.iter().enumerate() {
+            map.push(self.skeleton.joint_index(name));
+            let Some(mine) = map[j] else { continue };
+            let (a, b) = (
+                self.skeleton.inverse_bind.get(mine).copied(),
+                part.skeleton.inverse_bind.get(j).copied(),
+            );
+            if let (Some(a), Some(b)) = (a, b) {
+                // Compare where each puts a point 1 m around the joint.
+                let off = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z]
+                    .iter()
+                    .map(|p| {
+                        let at = a.inverse().transform_point3(*p);
+                        (b.transform_point3(at) - *p).length()
+                    })
+                    .fold(0.0f32, f32::max);
+                if off > 1e-3 {
+                    return Err(EngineError::Model(format!(
+                        "joint `{name}` rests {:.1} mm away from this model's: the part is skinned in another rest pose",
+                        off * 1000.0
+                    )));
+                }
+            }
+        }
+        let mut targets = Vec::with_capacity(part.morph_targets.len());
+        for t in &part.morph_targets {
+            let i = match self.morph_targets.iter().position(|m| m == t) {
+                Some(i) => i,
+                None => {
+                    self.morph_targets.push(t.clone());
+                    self.morph_targets.len() - 1
+                }
+            };
+            targets.push(i);
+        }
+        if self.morph_targets.len() > MAX_MORPH_TARGETS {
+            return Err(EngineError::Model(format!(
+                "{} morph targets with the part (the engine takes {MAX_MORPH_TARGETS})",
+                self.morph_targets.len()
+            )));
+        }
+        let mut added = 0;
+        for mesh in &part.meshes {
+            let mut m = mesh.clone();
+            for (js, ws) in m.joints.iter_mut().zip(&m.weights) {
+                for k in 0..4 {
+                    if ws[k] <= 0.0 {
+                        js[k] = 0;
+                        continue;
+                    }
+                    let j = js[k] as usize;
+                    match map.get(j).copied().flatten() {
+                        Some(mine) => js[k] = mine as u16,
+                        None => {
+                            return Err(EngineError::Model(format!(
+                                "the part is skinned to joint `{}`, which this model does not have",
+                                part.skeleton.joint_names.get(j).map_or("?", |s| s.as_str())
+                            )))
+                        }
+                    }
+                }
+            }
+            for morph in &mut m.morphs {
+                morph.target = targets.get(morph.target).copied().unwrap_or(morph.target);
+            }
+            self.meshes.push(m);
+            added += 1;
+        }
+        Ok(added)
+    }
+
     pub fn clip_names(&self) -> impl Iterator<Item = &str> {
         self.clips.iter().map(|c| c.name.as_str())
     }
@@ -789,6 +878,43 @@ impl Animator {
 
     pub(crate) fn model(&self) -> &Arc<AnimatedModel> {
         &self.model
+    }
+
+    /// Plays on with `model` in place of the current one (an outfit change):
+    /// same joints and clips, so the clip, its time, fades, layers, foot IK
+    /// and graph go on. Morph weights carry over by target name.
+    pub(crate) fn set_model(&mut self, model: Arc<AnimatedModel>) -> EngineResult<()> {
+        validate_morphs(&model)?;
+        let (old, new) = (&self.model, &model);
+        if old.skeleton.joint_names != new.skeleton.joint_names {
+            return Err(EngineError::Model(
+                "the new model has other joints than the character's".into(),
+            ));
+        }
+        if !old
+            .clips
+            .iter()
+            .map(|c| &c.name)
+            .eq(new.clips.iter().map(|c| &c.name))
+        {
+            return Err(EngineError::Model(
+                "the new model has other clips than the character's".into(),
+            ));
+        }
+        let weights = new
+            .morph_targets
+            .iter()
+            .map(|t| {
+                old.morph_targets
+                    .iter()
+                    .position(|o| o == t)
+                    .and_then(|i| self.morph_weights.get(i).copied())
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        self.morph_weights = weights;
+        self.model = model;
+        Ok(())
     }
     /// Jump to `time` seconds into the current clip (for loading saves).
     pub fn seek(&mut self, time: f32) {
@@ -2182,5 +2308,73 @@ pub(crate) mod tests {
         let names: Vec<String> = (0..=MAX_MORPH_TARGETS).map(|i| format!("t{i}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         assert!(Animator::new(Arc::new(morph_model(Vec::new(), &refs))).is_err());
+    }
+
+    /// A body on joints `root` and `arm` (the arm 1 m up), and a garment
+    /// skinned to the same joints listed the other way round.
+    fn body_and_garment(garment_arm_y: f32) -> (AnimatedModel, AnimatedModel) {
+        let mut body = morph_model(Vec::new(), &["blink"]);
+        body.skeleton.joint_names.push("arm".into());
+        body.skeleton.parents.push(Some(0));
+        body.skeleton
+            .inverse_bind
+            .push(Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0)));
+        body.skeleton.joint_node_indices.push(1);
+        body.skeleton.root_transforms.push(Mat4::IDENTITY);
+        body.bind_local.push((Vec3::Y, Quat::IDENTITY, Vec3::ONE));
+        body.clips.push(AnimationClip {
+            name: "idle".into(),
+            duration: 2.0,
+            channels: vec![JointChannels::default(), JointChannels::default()],
+        });
+        let mut garment = morph_model(Vec::new(), &[]);
+        garment.skeleton.joint_names = vec!["arm".into(), "root".into()];
+        garment.skeleton.parents = vec![Some(1), None];
+        garment.skeleton.inverse_bind = vec![
+            Mat4::from_translation(Vec3::new(0.0, -garment_arm_y, 0.0)),
+            Mat4::IDENTITY,
+        ];
+        garment.skeleton.joint_node_indices = vec![0, 1];
+        garment.skeleton.root_transforms = vec![Mat4::IDENTITY; 2];
+        // Vertex 0 on the garment's joint 0 (its `arm`), the rest on `root`.
+        garment.meshes[0].joints = vec![[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
+        (body, garment)
+    }
+
+    #[test]
+    fn garments_bind_to_the_body_by_joint_name() {
+        let (mut body, garment) = body_and_garment(1.0);
+        assert_eq!(body.attach_meshes(&garment).unwrap(), 1);
+        assert_eq!(body.meshes.len(), 2);
+        // The garment's `arm` (its joint 0) is the body's joint 1.
+        assert_eq!(body.meshes[1].joints[0][0], 1);
+        assert_eq!(body.meshes[1].joints[1][0], 0);
+        // Skinned in another rest pose (the arm 5 cm lower): refused, named.
+        let (mut body2, shifted) = body_and_garment(0.95);
+        let e = body2.attach_meshes(&shifted).unwrap_err().to_string();
+        assert!(e.contains("`arm`"), "{e}");
+        // A joint the body lacks: refused.
+        let (mut body3, mut odd) = body_and_garment(1.0);
+        odd.skeleton.joint_names[0] = "tail".into();
+        assert!(body3.attach_meshes(&odd).is_err());
+    }
+
+    #[test]
+    fn an_outfit_change_keeps_the_animation_going() {
+        let (body, garment) = body_and_garment(1.0);
+        let body = Arc::new(body);
+        let mut a = Animator::new(body.clone()).unwrap();
+        a.set_morph_weight(0, 0.5).unwrap();
+        a.tick(0.7);
+        let mut dressed = (*body).clone();
+        dressed.attach_meshes(&garment).unwrap();
+        a.set_model(Arc::new(dressed)).unwrap();
+        assert_eq!(a.model().meshes.len(), 2);
+        assert!((a.time() - 0.7).abs() < 1e-5, "time {}", a.time());
+        assert_eq!(a.morph_weights(), &[0.5]);
+        // Another skeleton is refused.
+        let (mut other, _) = body_and_garment(1.0);
+        other.skeleton.joint_names[1] = "wing".into();
+        assert!(a.set_model(Arc::new(other)).is_err());
     }
 }
