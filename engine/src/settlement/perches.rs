@@ -1,0 +1,61 @@
+//! Where a town's cats walk and climb (for [`crate::cats`]): the open ground
+//! between its houses and fixtures, and the raised places a cat likes,
+//! barrel lids, the rim of a well, benches and the posts of the yard fences.
+
+use super::dress::{yard_fence_spans, FENCE_POST_TOP};
+use super::fixtures::{fixture_blocks, BENCH_SEAT};
+use super::geom2::point_in_poly;
+use super::town::{dist_to_poly, FixtureKind, TownPlan};
+use crate::cats::CatSpot;
+use glam::Vec3;
+
+/// A barrel's lid (m above the ground at its foot).
+const BARREL_TOP: f64 = 0.92;
+/// A well's rim, and how far from the middle a cat sits on it.
+const WELL_RIM: (f64, f64) = (0.76, 0.69);
+
+/// The raised places a cat can jump onto in a planned town, in plan
+/// coordinates (the same as the town's), on the ground `height` gives.
+/// Every second yard-fence post (none where the culture plants hedges).
+pub fn cat_spots(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Vec<CatSpot> {
+    let at = |x: f64, z: f64, up: f64| Vec3::new(x as f32, (height(x, z) + up) as f32, z as f32);
+    let mut out = Vec::new();
+    for f in &plan.fixtures {
+        let (c, n) = (f.yaw.cos(), f.yaw.sin());
+        match f.kind {
+            FixtureKind::Barrel => out.push(CatSpot::new(at(f.x, f.z, BARREL_TOP))),
+            FixtureKind::Well => {
+                // On the rim, the two sides across the winding frame.
+                for s in [-1.0, 1.0] {
+                    let (x, z) = (f.x + c * WELL_RIM.1 * s, f.z + n * WELL_RIM.1 * s);
+                    out.push(CatSpot::new(at(x, z, WELL_RIM.0)));
+                }
+            }
+            FixtureKind::Bench => {
+                // Towards one end of the seat, which runs across the yaw.
+                let (x, z) = (f.x - n * 0.55, f.z + c * 0.55);
+                out.push(CatSpot::new(at(x, z, BENCH_SEAT)));
+            }
+            _ => {}
+        }
+    }
+    if !plan.culture.hedges {
+        for (i, [x0, z0, ..]) in yard_fence_spans(plan, &|_, _| true).into_iter().enumerate() {
+            if i % 2 == 0 {
+                out.push(CatSpot::new(at(x0, z0, FENCE_POST_TOP + 0.02)));
+            }
+        }
+    }
+    out
+}
+
+/// Can a cat walk at (x, z)? Not inside or right against a house, and not
+/// through a fixture (a well, a stall, a barrel). Water and the land beyond
+/// the town are the game's to add.
+pub fn cat_ground(plan: &TownPlan, x: f64, z: f64) -> bool {
+    !plan
+        .buildings
+        .iter()
+        .any(|b| point_in_poly(&b.poly, x, z) || dist_to_poly(&b.poly, x, z) < 0.25)
+        && !plan.fixtures.iter().any(|f| fixture_blocks(f, x, z, 0.12))
+}
