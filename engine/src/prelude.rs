@@ -96,7 +96,7 @@ pub use crate::ui_skin::{
 };
 pub use crate::vegetation::{
     shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, Ivy, IvyGrowth,
-    IvyModel, TreeModel, TreeSpecies,
+    IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};

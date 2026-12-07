@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.145 (2026-12-07)
+## 0.146 (2026-12-07)
 
 - Spell effects: a roots layer, gnarled roots that burst from the ground and coil round the target (the druid's root spell)
+
+## 0.145 (2026-12-07)
+
+- Growth on ledges (LedgeGrowth): moss cushions that creep over the lip of a ledge, parapet or ruined deck and hang down its face, and grass tufts along its top that make a ragged fringe against the sky; rooted on the piece's own stone, so nothing stands over a missing block
 
 ## 0.144 (2026-12-07)
 
