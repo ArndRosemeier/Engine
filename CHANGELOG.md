@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.166 (2026-12-07)
+
+- Sun shadows on the land seen through a portal: a shadow cascade round the first far view
+
 ## 0.165 (2026-12-07)
 
 - Grass grows on the land seen through a portal (World::ground_map_view), drawn only inside the opening
