@@ -14,7 +14,9 @@
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
 //! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
-//! into turf mounds, turf and thatch roofs.
+//! into turf mounds, turf and thatch roofs; `coastal` as Valenport does:
+//! lime-washed houses over limestone, low tile roofs, arcades and balconies;
+//! `orc` lays out a war-camp.
 
 use engine::prelude::*;
 use engine::settlement::camp::{plan_camp, CampSite, CampThing};
@@ -283,6 +285,8 @@ fn main() -> EngineResult<()> {
                 let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
                 if culture == "halfling" {
                     site.culture = Culture::halfling();
+                } else if culture == "coastal" {
+                    site.culture = Culture::coastal();
                 }
                 let plan = plan_town(&site);
 
@@ -317,12 +321,21 @@ fn main() -> EngineResult<()> {
                 // Trees round the village: oaks, limes and birches in clumps,
                 // off the streets and out of the plots.
                 let trees = trees_round(&plan)?;
-                let kinds = [
-                    (TreeSpecies::Oak, 0),
-                    (TreeSpecies::Linden, 1),
-                    (TreeSpecies::Birch, 2),
-                    (TreeSpecies::Oak, 3),
-                ];
+                let kinds = if culture == "coastal" {
+                    [
+                        (TreeSpecies::Cypress, 0),
+                        (TreeSpecies::Plane, 1),
+                        (TreeSpecies::Cypress, 2),
+                        (TreeSpecies::Juniper, 3),
+                    ]
+                } else {
+                    [
+                        (TreeSpecies::Oak, 0),
+                        (TreeSpecies::Linden, 1),
+                        (TreeSpecies::Birch, 2),
+                        (TreeSpecies::Oak, 3),
+                    ]
+                };
                 let models = build_all(&kinds, |&(s, v)| tree_model(s, v))?;
                 for (tree, mine) in models.iter().zip(Scatter::split(&trees, kinds.len(), 5)) {
                     if !mine.is_empty() {
@@ -366,15 +379,21 @@ fn main() -> EngineResult<()> {
                     scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
                 } else if view == "home" {
                     // In front of a home's door: a hill home in a halfling village.
+                    // In a coastal town: the first house with an arcade.
                     let home = plan
                         .buildings
                         .iter()
-                        .find(|b| b.kind == BuildingKind::Cottage)
+                        .find(|b| b.style.arcade)
+                        .or(plan
+                            .buildings
+                            .iter()
+                            .find(|b| b.kind == BuildingKind::Cottage))
                         .or(plan.buildings.first());
                     if let Some(b) = home {
                         let [dx, dz, _] = b.door;
                         let (ox, oz) = (-b.vx, -b.vz);
-                        let (ex, ez) = (dx + ox * 7.5 + oz * 2.0, dz + oz * 7.5 - ox * 2.0);
+                        let back = if b.style.arcade { 9.0 } else { 7.5 };
+                        let (ex, ez) = (dx + ox * back + oz * 2.0, dz + oz * back - ox * 2.0);
                         scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
                         scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 1.4, dz as f32);
                     }

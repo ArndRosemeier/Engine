@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.132 (2026-12-07)
+
+- Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields)
+
 ## 0.131 (2026-12-07)
 
 - Orc war-camps: a ring palisade of sharpened stakes with gates, hide tents around a bonfire, a fighting pit, watch tower, pens, banners and leaning standing stones with chains (settlement::camp, VILLAGE_CULTURE=orc); new hide and iron texgen layers

@@ -13,7 +13,7 @@
 
 use std::f64::consts::PI;
 
-use super::building::house_shape;
+use super::building::{house_shape, Rgb};
 use super::clip::{
     difference, intersection, shape_area, shapes_to_polys, stroke_polylines, union, Cap, Join,
     Shape,
@@ -464,7 +464,8 @@ pub enum BuildingKind {
 }
 
 /// What the walls are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WallKind {
     /// Timber framing.
     Timber,
@@ -519,6 +520,59 @@ pub struct Culture {
     pub max_floors: i64,
     /// Yards are bounded by hedges (else by split-rail fences).
     pub hedges: bool,
+    /// Wall kinds and how often each is chosen (framed buildings but the
+    /// temple, smithy and seat of rule); empty keeps the planner's mix.
+    pub walls: Vec<(WallKind, f64)>,
+    /// Roof pitch (rise per run) for tile, slate and shingle roofs, from
+    /// and to; `None` keeps the planner's steep northern roofs.
+    pub pitch: Option<(f64, f64)>,
+    /// Plaster washes to choose from; empty keeps the built-in ones.
+    pub washes: Vec<Rgb>,
+    /// Paints for shutters and doors; empty keeps the built-in ones.
+    pub paints: Vec<Rgb>,
+    /// Timber colours; empty keeps the built-in ones.
+    pub timbers: Vec<Rgb>,
+    /// How many windows have shutters (0..1); `None` rolls it per building.
+    pub shutters: Option<f64>,
+    /// Upper storeys may jut out over the street.
+    pub jetties: bool,
+    /// Chance that a building of two or more storeys stands on a stone ground floor.
+    pub stone_base: f64,
+    /// Chance that a town house, inn or workshop of two or more storeys
+    /// opens its ground floor to the street in round stone arches.
+    pub arcades: f64,
+    /// Chance that a building of two or more storeys has a timber balcony
+    /// on its first upper floor.
+    pub balconies: f64,
+    /// Street life on dressed buildings: lanterns on iron brackets by doors
+    /// and arches, pots of plants at the wall's foot, rain and salt
+    /// streaks under the sills.
+    pub street_life: bool,
+}
+
+/// How one building looks beyond its plan: rolled from its seed by its
+/// people's [`Culture`] at the end of planning. The default (every human
+/// building) changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    /// Its plaster's wash.
+    pub wash: Option<Rgb>,
+    /// Its shutters' and door's paint.
+    pub paint: Option<Rgb>,
+    /// Its timbers.
+    pub timber: Option<Rgb>,
+    /// How many of its windows have shutters.
+    pub shutters: Option<f64>,
+    /// No upper storey juts out.
+    pub no_jetty: bool,
+    /// Its ground floor is stone.
+    pub stone_base: bool,
+    /// Its ground floor opens to the street in round arches.
+    pub arcade: bool,
+    /// A timber balcony on its first upper floor.
+    pub balcony: bool,
+    /// Lanterns, pots and streaks when dressed (see [`Culture::street_life`]).
+    pub street_life: bool,
 }
 
 impl Default for Culture {
@@ -536,6 +590,17 @@ impl Culture {
             covers: Vec::new(),
             max_floors: 0,
             hedges: false,
+            walls: Vec::new(),
+            pitch: None,
+            washes: Vec::new(),
+            paints: Vec::new(),
+            timbers: Vec::new(),
+            shutters: None,
+            jetties: true,
+            stone_base: 0.0,
+            arcades: 0.0,
+            balconies: 0.0,
+            street_life: false,
         }
     }
 
@@ -548,6 +613,50 @@ impl Culture {
             covers: vec![(RoofCover::Turf, 0.6), (RoofCover::Thatch, 0.4)],
             max_floors: 1,
             hedges: true,
+            ..Culture::human()
+        }
+    }
+
+    /// Coastal humans (Valenport): lime-washed houses over rubble limestone,
+    /// low tile and slate roofs, shutters on every window, bleached timber
+    /// balconies, and ground floors opened in round arches for shops.
+    pub fn coastal() -> Self {
+        Culture {
+            name: "coastal".into(),
+            covers: vec![(RoofCover::Tile, 0.65), (RoofCover::Slate, 0.35)],
+            walls: vec![(WallKind::Plaster, 0.75), (WallKind::Stone, 0.25)],
+            pitch: Some((0.36, 0.5)),
+            washes: vec![
+                [246, 242, 232],
+                [240, 236, 226],
+                [236, 230, 216],
+                [244, 238, 222],
+                [232, 226, 214],
+                [238, 228, 210],
+                [228, 222, 212],
+                [236, 222, 200],
+            ],
+            paints: vec![
+                [118, 148, 160],
+                [100, 132, 150],
+                [136, 166, 160],
+                [160, 178, 170],
+                [186, 176, 152],
+                [120, 152, 136],
+            ],
+            timbers: vec![
+                [206, 196, 180],
+                [194, 182, 164],
+                [182, 170, 152],
+                [214, 206, 192],
+            ],
+            shutters: Some(0.9),
+            jetties: false,
+            stone_base: 0.75,
+            arcades: 0.4,
+            balconies: 0.45,
+            street_life: true,
+            ..Culture::human()
         }
     }
 }
@@ -633,6 +742,8 @@ pub struct TownBuilding {
     pub seed: u32,
     /// How it is built (from the site's [`Culture`]).
     pub form: BuildingForm,
+    /// How it looks beyond its plan (from the site's [`Culture`]).
+    pub style: Style,
 }
 
 /// Things in the town that offer people something to do.
@@ -1673,6 +1784,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         if culture.max_floors > 0 && b.trade != "ruler" {
             b.floors = b.floors.min(culture.max_floors);
         }
+        b.style = style_of(b, culture);
     }
 
     TownPlan {
@@ -2271,7 +2383,49 @@ pub fn make_building(
         sanctuary: None,
         seed: derive_seed(site.seed, &["building".into(), Part::N(li)]),
         form,
+        style: Style::default(),
     }
+}
+
+/// Rolls `b`'s [`Style`] from its own stream, and the wall and pitch its
+/// people choose. A smithy keeps its walls: its forge was set along them.
+fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
+    let mut st = Style::default();
+    if b.form != BuildingForm::Framed || b.kind == BuildingKind::Temple || b.trade == "ruler" {
+        return st;
+    }
+    let mut r = Rng::new(b.seed ^ 0xc0a5_7a1e);
+    if !culture.walls.is_empty() && b.kind != BuildingKind::Smithy {
+        let w: Vec<f64> = culture.walls.iter().map(|c| c.1).collect();
+        b.wall = culture.walls[r.weighted_index(&w)].0;
+    }
+    if let Some((lo, hi)) = culture.pitch {
+        if !matches!(b.cover, RoofCover::Thatch | RoofCover::Turf) {
+            b.pitch = r.range(lo, hi);
+        }
+    }
+    let mut pick = |list: &[Rgb]| -> Option<Rgb> {
+        if list.is_empty() {
+            None
+        } else {
+            Some(list[(r.float() * list.len() as f64).floor() as usize % list.len()])
+        }
+    };
+    st.wash = pick(&culture.washes);
+    st.paint = pick(&culture.paints);
+    st.timber = pick(&culture.timbers);
+    st.shutters = culture.shutters;
+    st.no_jetty = !culture.jetties;
+    let tall = b.floors > 1;
+    st.stone_base = tall && r.chance(culture.stone_base);
+    st.arcade =
+        tall && matches!(
+            b.kind,
+            BuildingKind::House | BuildingKind::Inn | BuildingKind::Workshop | BuildingKind::Bakery
+        ) && r.chance(culture.arcades);
+    st.balcony = tall && r.chance(culture.balconies);
+    st.street_life = culture.street_life;
+    st
 }
 
 /// The temple grounds: a walled plot of about 40 × 28 m (times `scale`) in the block's corner nearest the market.
