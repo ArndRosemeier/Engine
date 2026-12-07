@@ -68,6 +68,12 @@ pub struct ShadowUniforms {
     pub lamp_origin1: [f32; 4],
     /// One shadow-map texel of each cascade, in metres.
     pub cascade_texel: [f32; 4],
+    /// The clouds' shadow map (`cloud_shadow.rs`): corner x and z on the
+    /// plane of the cloud bases, span, and the bases' height.
+    pub cloud: [f32; 4],
+    /// x how strongly the clouds shade (0 none), y how much wider shadows
+    /// blur under thin cloud.
+    pub cloud2: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -169,6 +175,8 @@ struct ShadowUniforms {
     lamp_origin0: vec4<f32>,
     lamp_origin1: vec4<f32>,
     cascade_texel: vec4<f32>,
+    cloud: vec4<f32>,
+    cloud2: vec4<f32>,
 };
 "#
     };
@@ -267,6 +275,7 @@ pub const SCENE_SHADOW_WGSL: &str = concat!(
 @group(0) @binding(12) var<storage, read> lamp_cells: array<u32>;
 @group(0) @binding(13) var<storage, read> lamp_views: array<mat4x4<f32>>;
 @group(0) @binding(14) var lamp_shadow_map: texture_depth_2d_array;
+@group(0) @binding(23) var cloud_shadow_tex: texture_2d<f32>;
 
 "#,
     terrain_formula_wgsl!(),
@@ -433,7 +442,7 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
 // Sun visibility from one cascade: a 3x3 grid of bilinear depth compares
 // spread over about six texels, so penumbrae are soft and free of the
 // stair-steps and noise that fewer taps or random rotations give.
-fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
+fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -> f32 {
     // About one texel along the normal (at least 4 cm per cascade), so
     // surfaces do not shadow themselves however coarse the cascade.
     let texel = shadow.cascade_texel[layer];
@@ -444,7 +453,7 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    let step = shadow.map_texel * 1.5;
+    let step = shadow.map_texel * 1.5 * soft;
     var s = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -457,7 +466,7 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
 
 // Cascaded shadow lookup. The last tenth of each cascade blends into the
 // next, and the last cascade fades out, so no boundary shows as a line.
-fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
+fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>, soft: f32) -> f32 {
     let d = distance(world_p, eye);
     let ends = shadow.cascade_end;
     // The far cascade (3) only when it reaches past the third.
@@ -476,27 +485,54 @@ fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     let end = ends[layer];
     let start = select(ends[max(layer - 1, 0)], 0.0, layer == 0);
     let blend_from = end - (end - start) * 0.1;
-    var vis = cascade_visibility(layer, world_p, n);
+    var vis = cascade_visibility(layer, world_p, n, soft);
     if d > blend_from {
         let t = smoothstep(blend_from, end, d);
         var next = 1.0;
         if layer < last {
-            next = cascade_visibility(layer + 1, world_p, n);
+            next = cascade_visibility(layer + 1, world_p, n, soft);
         }
         vis = mix(vis, next, t);
     }
     return vis;
 }
 
+// How much of the sun the clouds let through to `world_p` (1 without
+// cloud shadows): the clouds' shadow map where the sun's ray from the
+// point meets the plane of the cloud bases (see cloud_shadow.rs).
+fn cloud_light(world_p: vec3<f32>) -> f32 {
+    let k = shadow.cloud2.x;
+    let l = shadow.light_dir;
+    if k <= 0.0 || l.y <= 0.01 {
+        return 1.0;
+    }
+    let rise = max(shadow.cloud.w - world_p.y, 0.0);
+    let uv = (world_p.xz + l.xz / l.y * rise - shadow.cloud.xy) / shadow.cloud.z;
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if edge >= 0.5 {
+        return 1.0;
+    }
+    let t = textureSampleLevel(cloud_shadow_tex, ao_samp, uv, 0.0).r;
+    // Fade out towards the map's rim, so its end never shows as a line.
+    return mix(1.0, t, k * (1.0 - smoothstep(0.42, 0.5, edge)));
+}
+
 fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let cloud = cloud_light(world_p);
+    // Deep in a cloud's shadow no cast shadow can show.
+    if cloud < 0.003 {
+        return cloud;
+    }
+    // Thin cloud spreads the sun into a wider, softer light.
+    let soft = 1.0 + shadow.cloud2.y * (1.0 - cloud);
     var vis = 1.0;
     if (shadow.flags & 1u) != 0u {
-        vis = min(vis, csm_visibility(world_p, n, eye));
+        vis = min(vis, csm_visibility(world_p, n, eye, soft));
     }
     if (shadow.flags & 8u) != 0u {
         vis = min(vis, height_visibility(world_p));
     }
-    return vis;
+    return vis * cloud;
 }
 "#;
 
@@ -515,6 +551,7 @@ pub const CLIPMAP_SHADOW_WGSL: &str = r#"
 @group(1) @binding(11) var<storage, read> lamp_cells: array<u32>;
 @group(1) @binding(12) var<storage, read> lamp_views: array<mat4x4<f32>>;
 @group(1) @binding(13) var lamp_shadow_map: texture_depth_2d_array;
+@group(1) @binding(22) var cloud_shadow_tex: texture_2d<f32>;
 
 fn atlas_ground(xz: vec2<f32>) -> f32 {
     if shadow.atlas_extent <= 0.0 {
@@ -676,7 +713,7 @@ fn lamp_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 22] {
+fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
     [
         wgpu::BindGroupLayoutEntry {
             binding: base,
@@ -827,6 +864,17 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 22] {
             },
             count: None,
         },
+        // The clouds' shadow map (`cloud_shadow.rs`), read through ao_samp.
+        wgpu::BindGroupLayoutEntry {
+            binding: base + 22,
+            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
     ]
 }
 
@@ -952,6 +1000,7 @@ struct ResourceViews<'a> {
     elements: &'a wgpu::Buffer,
     reflect: &'a ReflectResources,
     decals: &'a super::decals::DecalGpu,
+    cloud: &'a wgpu::TextureView,
 }
 
 fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntry<'_>; 3] {
@@ -1075,6 +1124,10 @@ fn create_resource_bind(
         .into_iter()
         .chain(v.reflect.entries(15))
         .chain(decal_entries(v.decals, 19))
+        .chain([wgpu::BindGroupEntry {
+            binding: 22,
+            resource: wgpu::BindingResource::TextureView(v.cloud),
+        }])
         .collect::<Vec<_>>(),
     })
 }
@@ -1110,6 +1163,10 @@ pub struct ShadowGpu {
     atlas_sampler: wgpu::Sampler,
     ao_view: wgpu::TextureView,
     ao_sampler: wgpu::Sampler,
+    /// The clouds' shadow map; drawn by `cloud_shadow::CloudShadowPass`.
+    #[allow(dead_code)]
+    cloud_texture: wgpu::Texture,
+    pub cloud_view: wgpu::TextureView,
     gi_views: [wgpu::TextureView; 3],
     pub reflect: ReflectResources,
     pub decals: super::decals::DecalGpu,
@@ -1461,6 +1518,7 @@ impl ShadowGpu {
             ],
         });
         let lamps = super::lights::LampResources::new(device, &cascade_layout, &element_states);
+        let (cloud_texture, cloud_view) = super::cloud_shadow::create_map(device);
         let resource_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow-resource-layout"),
             entries: &resource_layout_entries(0),
@@ -1483,6 +1541,7 @@ impl ShadowGpu {
                 gi: &gi_views,
                 lamps: &lamps,
                 elements: &element_states,
+                cloud: &cloud_view,
             },
         );
 
@@ -1658,6 +1717,8 @@ impl ShadowGpu {
             atlas_sampler,
             ao_view,
             ao_sampler,
+            cloud_texture,
+            cloud_view,
             gi_views,
             reflect,
             decals,
@@ -1740,6 +1801,7 @@ impl ShadowGpu {
                 elements: &self.element_states,
                 reflect: &self.reflect,
                 decals: &self.decals,
+                cloud: &self.cloud_view,
             },
         );
     }
@@ -1816,6 +1878,10 @@ impl ShadowGpu {
         ];
         out.extend(self.reflect.entries(16));
         out.extend(decal_entries(&self.decals, 20));
+        out.push(wgpu::BindGroupEntry {
+            binding: 23,
+            resource: wgpu::BindingResource::TextureView(&self.cloud_view),
+        });
         out
     }
 
@@ -1901,6 +1967,9 @@ impl ShadowGpu {
         let light = world.light().direction.normalize_or_zero();
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;
+        (uniforms.cloud, uniforms.cloud2) = super::cloud_shadow::shadow_uniforms(
+            super::cloud_shadow::placement(world, eye).as_ref(),
+        );
         if let Some(gi) = self.gi {
             uniforms.flags |= FLAG_GI;
             uniforms.gi_origin = gi.origin.into();

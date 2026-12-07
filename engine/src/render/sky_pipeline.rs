@@ -131,16 +131,9 @@ impl SkyUniforms {
         let Some(c) = world.volumetric_clouds() else {
             return self;
         };
-        let speed = world.physical_sky().map(|s| s.cloud_speed).unwrap_or(1.0);
         self.vclouds = [1.0, c.bottom_m, c.bottom_m + c.thickness_m, c.size_m];
-        // Wrapped to the noise's period, so the offset keeps its precision.
-        let period = c.size_m * 8.0;
-        self.vclouds2 = [
-            c.detail,
-            c.steps as f32,
-            (c.wind[0] * speed * time).rem_euclid(period),
-            (c.wind[1] * speed * time).rem_euclid(period),
-        ];
+        let drift = super::cloud_shadow::cloud_drift(world, &c, time);
+        self.vclouds2 = [c.detail, c.steps as f32, drift[0], drift[1]];
         self
     }
 
@@ -243,6 +236,8 @@ pub struct SkyPipelines {
     cloud_sampler: wgpu::Sampler,
     /// Whether the volumetric clouds' noise volume has been made.
     cloud_noise_ready: bool,
+    /// The noise volume, once made (the clouds' shadow pass reads it too).
+    cloud_noise: Option<wgpu::TextureView>,
 }
 
 fn cloud_noise_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
@@ -332,7 +327,13 @@ impl SkyPipelines {
             &view,
             &self.cloud_sampler,
         );
+        self.cloud_noise = Some(view);
         self.cloud_noise_ready = true;
+    }
+
+    /// The cloud noise volume and its sampler, once made.
+    pub fn cloud_noise(&self) -> Option<(&wgpu::TextureView, &wgpu::Sampler)> {
+        self.cloud_noise.as_ref().map(|v| (v, &self.cloud_sampler))
     }
 
     /// Upload the atmosphere's sky-view table when it changed.
@@ -425,10 +426,6 @@ struct SkyUniforms {
 
 const CLOUD_EARTH_R: f32 = 6360000.0;
 
-fn cloud_remap(v: f32, lo: f32, hi: f32) -> f32 {
-    return clamp((v - lo) / max(hi - lo, 1e-4), 0.0, 1.0);
-}
-
 // Distance along `d` from the eye (at `alt` metres) to the sphere `r` metres
 // above the ground, going outwards; -1 when there is none.
 fn cloud_shell(alt: f32, d: vec3<f32>, r: f32) -> f32 {
@@ -442,26 +439,12 @@ fn cloud_shell(alt: f32, d: vec3<f32>, r: f32) -> f32 {
     return -b + sqrt(disc);
 }
 
-// Cloud density at `p` (metres from the eye's foot, y up from the ground);
-// `hf` is the height in the shell, 0 at the bases, 1 at the top.
+// Cloud density at `p` (world x and z, y up from the ground); `hf` is the
+// height in the shell, 0 at the bases, 1 at the top. The shapes themselves
+// are crate::render::cloud_shadow::CLOUD_DENSITY_WGSL, shared with the
+// clouds' shadow on the land.
 fn cloud_density(p: vec3<f32>, hf: f32, detail: bool) -> f32 {
-    let period = s.vclouds.w * 8.0;
-    let uvw = (p + vec3<f32>(s.vclouds2.z, 0.0, s.vclouds2.w)) / period;
-    let base = textureSampleLevel(cloud_tex, cloud_smp, uvw * vec3<f32>(1.0, 2.0, 1.0), 0.0).r;
-    // Weather: a slow, wide pattern of more and less cloud.
-    let wide = textureSampleLevel(cloud_tex, cloud_smp, uvw * 0.21 + vec3<f32>(0.37, 0.11, 0.73), 0.0).g;
-    let cover = clamp(s.cloud_cover + (wide - 0.5) * 0.7, 0.0, 1.0);
-    // Cumulus: flat bases, rounded towers that narrow towards the top.
-    let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
-    var d = cloud_remap(base * grad, 1.0 - cover, 1.0) * cover;
-    if detail && d > 0.0 {
-        let w = textureSampleLevel(cloud_tex, cloud_smp, uvw * 4.7, 0.0).gba;
-        let fbm = w.x * 0.625 + w.y * 0.25 + w.z * 0.125;
-        // Wisps at the bases, billows above.
-        let erode = mix(1.0 - fbm, fbm, clamp(hf * 3.0, 0.0, 1.0));
-        d = cloud_remap(d, erode * s.vclouds2.x * 0.5, 1.0);
-    }
-    return d;
+    return cloud_shape(p, hf, detail, s.vclouds.w, s.vclouds2.zw, s.cloud_cover, s.vclouds2.x);
 }
 
 fn cloud_hg(c: f32, g: f32) -> f32 {
@@ -488,7 +471,7 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
     }
     let steps = i32(s.vclouds2.y);
     let ds = (t1 - t0) / f32(steps);
-    let sigma_max = 0.05 * (0.35 + s.cloud.x);
+    let sigma_max = cloud_sigma_max(s.cloud.x);
     let cos_t = dot(direction, sun);
     // Forward glow round the sun and a little light thrown back.
     let phase = mix(cloud_hg(cos_t, 0.75), cloud_hg(cos_t, -0.25), 0.3);
@@ -1133,10 +1116,16 @@ fn fs_main(v: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(color, 1.0);
 }
 "#;
+
+/// The sky shader with the cloud shapes it shares with the clouds' shadow.
+fn sky_shader() -> String {
+    format!("{SHADER}\n{}", super::cloud_shadow::CLOUD_DENSITY_WGSL)
+}
+
 pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) -> SkyPipelines {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("sky-shader"),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        source: wgpu::ShaderSource::Wgsl(sky_shader().into()),
     });
 
     let empty = SkyUniforms {
@@ -1322,12 +1311,13 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         sky_view_view,
         cloud_sampler,
         cloud_noise_ready: false,
+        cloud_noise: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SHADER;
+    use super::{sky_shader, SHADER};
 
     #[test]
     fn gradient_normalization_never_divides_by_zero() {
@@ -1345,7 +1335,7 @@ mod tests {
     #[test]
     #[ignore = "full"]
     fn the_sky_shader_validates() {
-        crate::render::assert_valid_wgsl(SHADER);
+        crate::render::assert_valid_wgsl(&sky_shader());
     }
 
     #[test]

@@ -762,6 +762,15 @@ impl Renderer {
         if self.shadow.encode_horizon(encoder) {
             self.gpu_stats.terrain_horizon_rebuilds += 1;
         }
+        self.cloud_shadow.encode(
+            &self.device,
+            &self.queue,
+            encoder,
+            world,
+            scene_camera.eye(),
+            self.sky.cloud_noise(),
+            &self.shadow.cloud_view,
+        );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
         self.encode_shadow_pass(encoder, recorded, world);
         self.mark_gpu(encoder, Mark::ShadowDone);

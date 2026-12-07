@@ -1,5 +1,6 @@
 mod audit;
 mod clipmap;
+mod cloud_shadow;
 mod crowd;
 mod decals;
 pub(crate) mod frustum;
@@ -879,6 +880,8 @@ pub struct Renderer {
     crowd: crowd::CrowdGpu,
     sky: SkyPipelines,
     shadow: ShadowGpu,
+    /// Draws the clouds' shadow map the lit shaders read (`cloud_shadow`).
+    cloud_shadow: cloud_shadow::CloudShadowPass,
     shadow_vp: [glam::Mat4; shadow::CASCADE_COUNT],
     /// Which sun cascades are drawn anew this frame (the others keep their
     /// maps; see `World::set_shadow_cascade_refresh`).
