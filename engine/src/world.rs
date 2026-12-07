@@ -1217,6 +1217,8 @@ pub struct World {
     /// Instanced mesh submit path. Default stays CPU so Engine demos match today.
     instance_submit: InstanceSubmit,
     bloom: BloomSettings,
+    depth_of_field: Option<crate::lens::DepthOfField>,
+    motion_blur: Option<crate::lens::MotionBlur>,
     ambient_occlusion: Option<AmbientOcclusion>,
     weathering: Weathering,
     eye_adaptation: Option<EyeAdaptation>,
@@ -1432,6 +1434,8 @@ impl Default for World {
             shadow_cache: true,
             instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
+            depth_of_field: None,
+            motion_blur: None,
             ambient_occlusion: Some(AmbientOcclusion::default()),
             weathering: Weathering::NONE,
             eye_adaptation: None,

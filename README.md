@@ -1029,6 +1029,26 @@ a turning windmill, a door, a cart). They stay sharp instead of smearing or
 shimmering. Everything else, and instance batches and wind sway, reprojects
 by the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
 
+**Depth of field and motion blur** (off by default): a lens on the finished
+frame, after TAA and before bloom.
+```rust,ignore
+// Sharp on what is at the screen centre (a creator, a dialogue), soft beyond.
+world.set_depth_of_field(Some(DepthOfField::auto().range(0.8).falloff(5.0)))?;
+// Or a fixed focus 12 m away, only the background soft, blur up to 8 px.
+world.set_depth_of_field(Some(DepthOfField::at(12.0).far_only().max_blur(8.0)))?;
+// Streaks along the motion: half the frame's movement (a 180 degree shutter).
+world.set_motion_blur(Some(MotionBlur::default().shutter(0.5).objects_only()))?;
+```
+Depth of field gathers 32 taps in a disk, each counting where its own blur
+reaches the pixel, so a soft foreground spills over a sharp background but a
+soft background never over a sharp foreground. Motion blur follows the
+motion vectors (characters, crowds, moving meshes; TAA on) and, unless
+`objects_only`, the camera's own movement; it streaks within each surface
+(an edge does not smear over what lies behind it). Pixel sizes are at
+1080 p and scale with the window. `ENGINE_DOF=0|1` and
+`ENGINE_MOTION_BLUR=0|1` force them off, or on with the defaults, to
+compare (`ENGINE_CHARACTERS_LENS=dof|blur|both` in `examples/characters`).
+
 **Sun shadows near and far:** three near cascades (12, 40 and 120 m at
 2048 x 2048) and a far one for what stands taller than the land (towers,
 bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
@@ -1270,6 +1290,8 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
 | `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for characters, crowds and moving meshes), to compare |
+| `ENGINE_DOF=0\|1` | Depth of field off whatever the game asked, or on with the defaults (auto focus) |
+| `ENGINE_MOTION_BLUR=0\|1` | Motion blur off whatever the game asked, or on with the defaults |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |

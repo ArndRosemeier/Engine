@@ -280,6 +280,7 @@ impl Renderer {
             })
         };
         let (depth_texture, depth_view) = create_depth(&device, config.width, config.height);
+        let lens = lens_gpu::LensGpu::new(&device, depth_texture.sample_count());
         audit_note(&format!(
             "renderer starts at {}x{}, {:?}, {}x MSAA, depth {:?}, {:?}",
             config.width,
@@ -584,6 +585,7 @@ impl Renderer {
             ribbons,
             postprocess,
             taa,
+            lens,
             motion,
             taa_frame: 0,
             taa_jitter: glam::Vec2::ZERO,

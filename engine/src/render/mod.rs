@@ -13,6 +13,7 @@ mod gpu_scene;
 mod grass;
 mod ground_paint;
 mod instance_cull;
+mod lens_gpu;
 mod lights;
 mod material;
 mod material_table;
@@ -1080,6 +1081,7 @@ pub struct Renderer {
     ribbons: RibbonGpu,
     postprocess: Postprocess,
     taa: taa::Taa,
+    lens: lens_gpu::LensGpu,
     /// Frames rendered with TAA on (drives jitter and dither).
     taa_frame: u32,
     /// This frame's camera jitter in NDC (zero with TAA off).

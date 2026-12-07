@@ -454,6 +454,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed | `examples/village` |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
+| A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
