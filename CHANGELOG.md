@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.146 (2026-12-07)
+
+- Skinned UI: a label in a translucent colour fades whole (outline and shadow too), and SkinUi::label_faded fades any label, so a place name fades in and out without a dark ghost
+
 ## 0.145 (2026-12-07)
 
 - Growth on ledges (LedgeGrowth): moss cushions that creep over the lip of a ledge, parapet or ruined deck and hang down its face, and grass tufts along its top that make a ragged fringe against the sky; rooted on the piece's own stone, so nothing stands over a missing block
