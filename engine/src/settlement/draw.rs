@@ -592,14 +592,40 @@ pub fn spawn_town(
 
 /// Makes a town solid: a fixed collider box for each of
 /// [`town_solids`](super::solids::town_solids) (houses, open buildings'
-/// walls, floors, stairs and furniture, fixtures, the town wall). Pass the
-/// same `interiors` as the [`TownLook`] the town is drawn with.
+/// walls, floors, stairs and furniture, fixtures, the town wall, the farms'
+/// paddock fences and haystacks). Pass the same `interiors` as the
+/// [`TownLook`] the town is drawn with. The yard fences need the ground:
+/// [`spawn_town_solids_on`].
 pub fn spawn_town_solids(
     world: &mut World,
     plan: &TownPlan,
     interiors: bool,
 ) -> EngineResult<Vec<crate::world::ColliderBox>> {
-    super::solids::town_solids(plan, interiors)
+    spawn_solid_boxes(world, super::solids::town_solids(plan, interiors))
+}
+
+/// [`spawn_town_solids`] on the ground `height` gives
+/// ([`town_solids_on`](super::solids::town_solids_on)), which adds what the
+/// plan alone cannot place: the fences or hedges round the back yards, as a
+/// dressed town draws them. Use this one when you have the ground function.
+pub fn spawn_town_solids_on(
+    world: &mut World,
+    plan: &TownPlan,
+    interiors: bool,
+    height: &dyn Fn(f64, f64) -> f64,
+) -> EngineResult<Vec<crate::world::ColliderBox>> {
+    spawn_solid_boxes(
+        world,
+        super::solids::town_solids_on(plan, interiors, height),
+    )
+}
+
+/// A collider box for each of `boxes`.
+pub fn spawn_solid_boxes(
+    world: &mut World,
+    boxes: Vec<super::solids::SolidBox>,
+) -> EngineResult<Vec<crate::world::ColliderBox>> {
+    boxes
         .into_iter()
         .map(|s| {
             world.add_collider_box(

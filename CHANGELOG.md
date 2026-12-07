@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.185 (2026-12-07)
+
+- Solid trees, rocks and fences: cheap solids (Solid posts and boxes; World::add_solids, Tile::add_solid on streamed land) that stop bodies and characters, with a collider only while a body is near; World::slide, free_place and solid_blocks for mobs and animals the game moves itself; TreeModel::trunk_solid, RockModel::solid; a town's paddock fences, haystacks and yard fences or hedges are solid (town_solids, town_solids_on); herd animals walk round solids
+
 ## 0.184 (2026-12-07)
 
 - A new person or animal no longer stops a frame to read through its maps: each map's hash (the renderer shares textures by it) is worked out once and kept with the bytes, where before every new townsperson had all its maps read again, megabytes each, on the main thread. Loading a model works the hashes out on the loading thread; AnimatedModel::prepare does it for models built in code. The hitch log names the parts of a model's first drawing (skinned.morph_table, meshes, map_hashes, map_uploads, reach)

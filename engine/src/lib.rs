@@ -111,6 +111,7 @@ pub mod settings;
 pub mod settlement;
 pub mod sim;
 pub mod sky;
+pub mod solids;
 pub mod space;
 pub mod surface;
 pub mod surface_terrain;

@@ -319,6 +319,7 @@ pub struct Tile {
     meshes: Vec<TileMesh>,
     lamps: Vec<Lamp>,
     effects: Vec<crate::particles::ParticleEmitter>,
+    solids: Vec<crate::solids::Solid>,
 }
 
 struct TileMesh {
@@ -341,6 +342,7 @@ impl Tile {
             meshes: Vec::new(),
             lamps: Vec::new(),
             effects: Vec::new(),
+            solids: Vec::new(),
         }
     }
 
@@ -414,6 +416,15 @@ impl Tile {
             place,
             solid,
         });
+    }
+
+    /// Make something on the tile stop walkers: a trunk, a rock, a fence
+    /// (see [`crate::solids`]). Models placed with [`Self::place`] are drawn
+    /// only; give the ones a walker must not pass a solid:
+    /// `tile.add_solid(Solid::trunk(&place, 0.4, 5.0))`. Thousands are
+    /// cheap: a collider exists only while a body or character is near.
+    pub fn add_solid(&mut self, solid: crate::solids::Solid) {
+        self.solids.push(solid);
     }
 
     /// Add a lamp (street lamp, camp fire) that lives with the tile.
@@ -724,6 +735,7 @@ struct ResidentTile {
     entities: Vec<EntityId>,
     lamps: Vec<LampId>,
     emitters: Vec<crate::particles::EmitterId>,
+    solids: Option<crate::solids::SolidsId>,
     things: usize,
 }
 
@@ -1613,6 +1625,7 @@ impl WorldStream {
             entities: Vec::new(),
             lamps: Vec::new(),
             emitters: Vec::new(),
+            solids: None,
             things,
         };
         let mut models: Vec<(LodId, Vec<Place>)> = tile.models.into_iter().collect();
@@ -1642,6 +1655,12 @@ impl WorldStream {
                 Err(e) => self.errors.push(e),
             }
         }
+        if !tile.solids.is_empty() {
+            match world.add_solids(tile.solids) {
+                Ok(id) => resident.solids = Some(id),
+                Err(e) => self.errors.push(e),
+            }
+        }
         for lamp in tile.lamps {
             match world.add_lamp(lamp) {
                 Ok(id) => resident.lamps.push(id),
@@ -1667,6 +1686,9 @@ impl WorldStream {
             }
             for l in t.lamps {
                 world.remove_lamp(l);
+            }
+            if let Some(id) = t.solids {
+                world.remove_solids(id);
             }
             world.particles_mut().stop_all(&t.emitters);
         }
@@ -2052,7 +2074,9 @@ mod tests {
         fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
             if let Some(model) = self.model {
                 let c = tile.centre();
-                tile.place(model, Place::new(c.x, self.height(c.x, c.y), c.y));
+                let place = Place::new(c.x, self.height(c.x, c.y), c.y);
+                tile.place(model, place);
+                tile.add_solid(crate::solids::Solid::trunk(&place, 0.5, 1.0));
             }
             Ok(())
         }
@@ -2688,6 +2712,8 @@ mod tests {
             .filter(|(_, e)| e.instance_of == Some(levels[0]))
             .count();
         assert_eq!(likes, s.tiles);
+        // Each tile's solid came with it (no body is near: no collider).
+        assert_eq!(world.solid_count(), (s.tiles, 0));
 
         look(&mut world, 5000.0, 0.0);
         for _ in 0..40 {
@@ -2698,6 +2724,7 @@ mod tests {
             .filter(|(_, e)| e.instance_of == Some(levels[0]))
             .count();
         assert!(likes < s.tiles, "far tiles unloaded");
+        assert_eq!(world.solid_count().0, likes, "solids left with their tiles");
     }
 
     #[test]

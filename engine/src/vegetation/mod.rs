@@ -53,6 +53,14 @@ pub struct TreeModel {
 }
 
 impl TreeModel {
+    /// What stops a walker at this tree placed at `place`: its trunk, up to
+    /// the crown (see [`crate::solids`]). On a streamed tile:
+    /// `tile.place(id, place); tile.add_solid(tree.trunk_solid(&place));`.
+    /// The crown stays open: one walks under the branches.
+    pub fn trunk_solid(&self, place: &crate::place::Place) -> crate::solids::Solid {
+        crate::solids::Solid::trunk(place, self.trunk_radius, self.height * 0.6)
+    }
+
     /// LOD levels for [`crate::world::World::spawn_lod`], with distances
     /// scaled to the tree's height (a 15 m tree: 45 m, 120 m, 900 m; shrubs
     /// keep their detail to at least 18 m).

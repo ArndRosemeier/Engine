@@ -3659,6 +3659,7 @@ mod characters_and_joints {
     use crate::mesh::Mesh;
     use crate::physics::{Body, BodyShape, Character, Joint, Trigger};
     use crate::place::Place;
+    use crate::solids::Solid;
     use crate::world::{EntityId, World};
     use glam::{Quat, Vec3};
 
@@ -3718,6 +3719,99 @@ mod characters_and_joints {
         world.remove_collider_box(roof);
         run(&mut world, 1);
         assert!(world.cast_ray(head, Vec3::Y, 9.0).is_none());
+    }
+
+    /// Trees are drawn as LOD instances, which carry no bodies: the player
+    /// walked through every trunk, fence and rock of the land (Arnd,
+    /// 2026-12-07). A solid is a shape only; a walker stops at it, a ray
+    /// finds it, and taken away it is gone for both.
+    #[test]
+    fn a_character_stops_at_a_solid_trunk_and_walks_on_when_it_is_gone() {
+        let mut world = World::new();
+        let p = person(&mut world, Vec3::ZERO);
+        let trunk = world
+            .add_solids(vec![Solid::post((0.0, 0.0, 3.0), 0.5, 6.0)])
+            .unwrap();
+        for _ in 0..180 {
+            world.walk(p, Vec3::Z * 3.0).unwrap();
+            world.tick_physics(1.0 / 60.0);
+        }
+        // Capsule radius 0.3 against a trunk of 0.5 m at z = 3.
+        let z = feet(&world, p).z;
+        assert!(z > 2.0 && z < 2.25, "stopped before the trunk: z {z}");
+        assert_eq!(world.solid_count(), (1, 1));
+        let head = feet(&world, p) + Vec3::Y * 1.6;
+        let hit = world
+            .cast_ray_ignoring(head, Vec3::Z, 5.0, p)
+            .expect("the trunk");
+        assert_eq!(hit.entity, None);
+        assert!((hit.point.z - 2.5).abs() < 0.02, "{hit:?}");
+
+        world.remove_solids(trunk);
+        assert_eq!(world.solid_count(), (0, 0));
+        for _ in 0..120 {
+            world.walk(p, Vec3::Z * 3.0).unwrap();
+            world.tick_physics(1.0 / 60.0);
+        }
+        assert!(feet(&world, p).z > 6.0, "walks on: {}", feet(&world, p));
+        assert!(world.cast_ray_ignoring(head, Vec3::Z, 5.0, p).is_none());
+    }
+
+    /// A forest costs physics nothing: only the trunks near a body or a
+    /// character get a collider, and they lose it when it has walked on.
+    #[test]
+    fn only_solids_near_bodies_get_colliders() {
+        let mut world = World::new();
+        let p = person(&mut world, Vec3::ZERO);
+        // 2500 trunks, 10 m apart, over 500 m.
+        let trunks: Vec<Solid> = (0..2500)
+            .map(|i| {
+                let (x, z) = (
+                    (i % 50) as f32 * 10.0 - 245.0,
+                    (i / 50) as f32 * 10.0 - 245.0,
+                );
+                Solid::post((x, 0.0, z), 0.4, 5.0)
+            })
+            .collect();
+        world.add_solids(trunks).unwrap();
+        run(&mut world, 2);
+        let (all, made) = world.solid_count();
+        assert_eq!(all, 2500);
+        // Within 12 m of a capsule: at most a 3 x 3 patch of the 10 m grid.
+        assert!((1..=9).contains(&made), "colliders made: {made}");
+        // Far away, 4 s later (colliders are kept 3 s): the old ones are gone.
+        world.set_place(p, Place::new(200.0, 0.0, 200.0)).unwrap();
+        run(&mut world, 240);
+        let (_, later) = world.solid_count();
+        assert!((1..=9).contains(&later), "colliders later: {later}");
+        // Something the game moves itself slides round a trunk without physics.
+        let at = world.slide(Vec3::new(5.0, 0.0, 3.0), Vec3::new(5.0, 0.0, 4.8), 0.4);
+        assert!(at.z < 4.25, "held by the trunk at (5, 5): {at}");
+        assert!(world.solid_blocks(Vec3::new(5.0, 0.0, 5.0), 0.4));
+        assert_eq!(world.solids_near(Vec3::new(5.0, 0.0, 5.0), 1.0).len(), 1);
+    }
+
+    /// A collider box is in the index too, so a mob slides along a house wall
+    /// as it does round a tree; a tilted one (a stair) is walked on.
+    #[test]
+    fn collider_boxes_are_solids_for_sliding() {
+        let mut world = World::new();
+        let wall = world
+            .add_collider_box(Place::new(0.0, 1.5, 3.0), Vec3::new(3.0, 1.5, 0.1))
+            .unwrap();
+        world
+            .add_collider_box(
+                Place::new(10.0, 0.5, 3.0).with_pitch_deg(30.0),
+                Vec3::new(1.0, 0.1, 2.0),
+            )
+            .unwrap();
+        let to = Vec3::new(0.0, 0.0, 5.0);
+        assert!(world.slide(Vec3::ZERO, to, 0.4).z < 2.51);
+        assert_eq!(world.solid_count(), (1, 0));
+        let stair = world.slide(Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 5.0), 0.4);
+        assert_eq!(stair.z, 5.0);
+        world.remove_collider_box(wall);
+        assert_eq!(world.slide(Vec3::ZERO, to, 0.4), to);
     }
 
     #[test]

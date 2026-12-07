@@ -1254,7 +1254,7 @@ const WOODS: [Rgb; 3] = [[150, 136, 120], [128, 108, 88], [112, 96, 82]];
 /// Hay, sun-bleached to fresh.
 const HAYS: [Rgb; 3] = [[255, 238, 176], [246, 226, 160], [255, 246, 196]];
 /// Rails only join posts nearer than this (the gate is a wider gap).
-const RAIL_SPAN: f64 = 4.0;
+pub(crate) const RAIL_SPAN: f64 = 4.0;
 
 /// A prop as a mesh relative to `origin`: post-and-rail fences round the
 /// paddocks, stacks of hay. `detail` false gives the far version (every
