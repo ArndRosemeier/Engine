@@ -1,0 +1,42 @@
+{
+  "_about": "How each farm stock is animated (engine::herd::AnimalSpec), by stock key (engine::settlement::livestock::Stock::key). `wildmesh` is for the WildMesh3D farm animals converted for Engine (Solvane assets/wildmesh3d, VILLAGE_ANIMALS=<that folder>); `deer` puts the Quaternius deer of examples/animated_animal in for every four-legged stock when no folder is given.",
+  "wildmesh": {
+    "cattle": { "file": "cow.glb", "idle": "Idle_2", "walk": "Walk_100", "walk_mps": 1.0, "idles": ["Alert"], "graze": ["Idle", "Idle_3"],
+                "rest": { "lying": "Sitting02", "down": "IdleToLying", "up": "LyingToStand" }, "space_m": 2.8, "grazing": 0.6 },
+    "calves": { "file": "calf.glb", "idle": "Idle_2", "walk": "Walk_60", "walk_mps": 0.6, "idles": ["Alert"], "graze": ["Idle", "Idle_3"],
+                "rest": { "lying": "Sitting02", "down": "IdleToLying", "up": "LyingToStand" }, "space_m": 2.2, "grazing": 0.6 },
+    "horses": { "file": "horse.glb", "idle": "Idle", "walk": "G0_Walk", "walk_mps": 1.5,
+                "idles": ["Idle_02", "Idle_03", "Idle_04", "Idle_Fidget_01", "Idle_Fidget_02"], "space_m": 3.2, "grazing": 0.0 },
+    "donkeys": { "file": "donkey.glb", "idle": "idle", "walk": "walk", "idles": ["call"], "graze": ["grazing"],
+                 "rest": { "lying": "sleep", "down": "laydown", "up": "wake up" }, "space_m": 2.2 },
+    "goats": { "file": "goat.glb", "idle": "idle", "walk": "walk", "graze": ["idle2"],
+               "rest": { "lying": "sleep", "down": "laydown", "up": "wake up" }, "space_m": 1.3 },
+    "sheep": { "file": "bighorn-sheep.glb", "idle": "Idle", "walk": "WalkMedium_F", "idles": ["Idle_Breathing"],
+               "graze": ["GrazingOnSpotA_1", "GrazingOnSpotB_1"], "graze_walk": "GrazingWalkSlow_F",
+               "rest": { "lying": "Sitting_Breathing", "down": "Idle2Sitting", "up": "Sitting2Idle" },
+               "space_m": 1.4, "grazing": 0.65, "scale": [0.72, 0.82] },
+    "swine": { "file": "boar.glb", "idle": "Idle", "walk": "WalkMedium_F", "idles": ["Idle_Breathing"],
+               "graze": ["GrazingOnSpotA_1", "GrazingOnSpotB_1"], "graze_walk": "GrazingWalkSlow_F",
+               "rest": { "lying": "Sitting_Breathing", "down": "Idle2Sitting", "up": "Sitting2StandStraght" },
+               "space_m": 1.4, "grazing": 0.65, "scale": [0.85, 1.0] },
+    "hens": { "file": "chicken.glb", "idle": "Idle", "walk": "Walk", "graze": ["Idle2"], "rest": { "lying": "IdleLay" },
+              "space_m": 0.55, "grazing": 0.65 },
+    "rooster": { "file": "rooster.glb", "idle": "Idle", "walk": "Walk", "idles": ["Idle_3", "Idle_4"], "graze": ["Idle_2"], "space_m": 0.7 },
+    "geese": { "file": "goose.glb", "idle": "Idle", "walk": "WalkSlow", "idles": ["Idle_Breathing"],
+               "graze": ["StandGrazingA", "StandGrazingB"], "graze_walk": "WalkGrazing", "space_m": 0.8, "grazing": 0.6 },
+    "ducks": { "file": "duck.glb", "idle": "Idle", "walk": "WalkSlow", "idles": ["Idle_Breathing"],
+               "graze": ["StandGrazingA", "StandGrazingB"], "graze_walk": "WalkGrazing", "space_m": 0.6, "grazing": 0.6 },
+    "dog": { "file": "labrador.glb", "idle": "Idle", "walk": "walk_fwd_01", "idles": ["idle_sniff_01"],
+             "rest": { "lying": "interact_bed_lay_exist_01", "down": "idle_to_idle_lay_01", "up": "idle_lay_to_idle_01" },
+             "space_m": 1.5, "grazing": 0.0 }
+  },
+  "deer": {
+    "cattle":  { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.7, "scale": [0.5, 0.56], "space_m": 2.6 },
+    "horses":  { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.7, "scale": [0.5, 0.56], "space_m": 2.6 },
+    "calves":  { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.6, "scale": [0.36, 0.4], "space_m": 1.9 },
+    "donkeys": { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.6, "scale": [0.36, 0.4], "space_m": 1.9 },
+    "goats":   { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.5, "scale": [0.28, 0.32], "space_m": 1.4 },
+    "sheep":   { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.5, "scale": [0.28, 0.32], "space_m": 1.4 },
+    "swine":   { "file": "deer.gltf", "idle": "Idle", "walk": "Walk", "idles": ["Idle_2"], "graze": ["Eating", "Idle_Headlow"], "wander_mps": 0.5, "scale": [0.28, 0.32], "space_m": 1.4 }
+  }
+}

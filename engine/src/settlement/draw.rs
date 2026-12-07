@@ -10,7 +10,7 @@ use super::building::{
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
-use super::town::{BuildingForm, TownPlan};
+use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::EngineResult;
 use crate::lod::{LodId, LodLevel};
@@ -50,6 +50,10 @@ pub struct TownLook {
     pub age: f32,
     /// Rolled thatch edges, ridge tiles, produce on the stalls (near meshes).
     pub dress: bool,
+    /// The hens pecking round each hen house, drawn as part of the dressing;
+    /// off when a game keeps live hens there instead
+    /// ([`super::livestock`], [`crate::herd`]).
+    pub hens: bool,
 }
 
 impl Default for TownLook {
@@ -58,6 +62,7 @@ impl Default for TownLook {
         Self {
             age: 0.7,
             dress: true,
+            hens: true,
         }
     }
 }
@@ -283,6 +288,17 @@ pub fn town_pieces(
     cell: f64,
     dress: bool,
 ) -> Vec<TownPiece> {
+    town_pieces_hens(plan, height, cell, dress, dress)
+}
+
+/// [`town_pieces`], with the dressing's hens drawn only when `hens`.
+pub fn town_pieces_hens(
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    cell: f64,
+    dress: bool,
+    hens: bool,
+) -> Vec<TownPiece> {
     let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
     let mut cells: Vec<(i64, i64)> = plan
         .buildings
@@ -323,12 +339,17 @@ pub fn town_pieces(
                     far.append(&super::farmland::prop_mesh(p, origin, false));
                 }
             }
+            let (coops, rest): (Vec<Fixture>, Vec<Fixture>) =
+                (plan.fixtures.iter().copied()).partition(|x| x.kind == FixtureKind::Chickens);
             near.append(&fixture_mesh_with(
-                &plan.fixtures,
+                &rest, height, origin, true, dress, &take,
+            ));
+            near.append(&fixture_mesh_with(
+                &coops,
                 height,
                 origin,
                 true,
-                dress,
+                dress && hens,
                 &take,
             ));
             far.append(&fixture_mesh_with(
@@ -513,7 +534,7 @@ pub fn spawn_town_with(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
-    let pieces = town_pieces(plan, height, 48.0, look.dress);
+    let pieces = town_pieces_hens(plan, height, 48.0, look.dress, look.dress && look.hens);
     let ivy = if look.dress {
         spawn_town_ivy(world, plan, look.age)?
     } else {

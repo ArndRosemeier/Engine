@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.159 (2026-12-07)
+
+- Herds: farm animals that graze, wander and lie down in paddocks, yards and pastures, and which animals a town keeps where
+
 ## 0.158 (2026-12-07)
 
 - Portals in a streamed world: an open portal near the camera loads the land, solid ground and detail around its far side, and views through portals draw the streamed ground (World::far_views, World::set_far_views, example portal_world)
