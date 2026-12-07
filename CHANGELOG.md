@@ -10,6 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.162 (2026-12-07)
 
 - Farm animals gather along their paddock's trough, and paddocks are worn bare inside the gate and scuffed where the stock stands
+
 ## 0.161 (2026-12-07)
 
 - Game-size houses (taller storeys, wider footprints, doors and windows to match) and walk-in interiors for inns, shops, temples and halls
