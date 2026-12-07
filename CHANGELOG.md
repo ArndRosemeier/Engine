@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.160 (2026-12-07)
+
+- Small life: butterflies, songbird flocks that lift off when you come near, midges, fireflies after dusk and moths round lamps (engine::critters, examples/critters)
+
 ## 0.159 (2026-12-07)
 
 - Herds: farm animals that graze, wander and lie down in paddocks, yards and pastures, and which animals a town keeps where
