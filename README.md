@@ -209,6 +209,20 @@ sink into the horizon haze. `steps` (default 40) trades smoothness for
 speed. The march runs per sky pixel at full resolution, so lower it for 4K
 on smaller GPUs.
 
+**Clouds that cover the sun:** volumetric clouds shade the land under them.
+Each frame a 1024-texel map, 16 km across, holds how much sunlight gets
+through the cloud shell (marched from the same shapes the sky draws), and
+every lit surface looks itself up in it along the sun's ray: cloud shadows
+drift over the hills with the wind, the sun's light and the shadows it casts
+go soft and faint under thin cloud and vanish under thick, the hazy air lies
+dark in a cloud's shadow (so looking towards a sun behind broken cloud, rays
+fan out from the gaps, over the land and below the clouds in the sky), local
+fog dims under them, and the sun's disc hides behind a cloud however far it
+is. `VolumetricClouds::cumulus().shadows(0.5)` halves the effect, `0.0`
+turns it off; it fades out as the sun sinks. See `examples/cloud_shadows`
+(`CLOUDS_VIEW=sun|land|air`, `CLOUDS_SPEED=200` for a time-lapse) and
+compare with `ENGINE_CLOUD_SHADOWS=0`.
+
 **Destruction:** `world.set_voxel_terrain(Some(VoxelTerrain::new(volume)))`
 gives diggable ground (see `examples/voxel_destruction`);
 `world.shatter(entity, impact_point, Shatter::default())?` breaks a mesh into
@@ -1317,6 +1331,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
 | `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
+| `ENGINE_CLOUD_SHADOWS=0` | Volumetric clouds cast no shadows on the land and air, to compare |
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
 | `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
 | `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |
