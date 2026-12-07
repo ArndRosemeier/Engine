@@ -1831,6 +1831,24 @@ fn load_animated_document(
             };
             apply_alpha_mode(&primitive.material(), &mut albedo);
 
+            // Primitives that share one vertex buffer (three.js writes a character so: body,
+            // face, hair as primitives over all its vertices) keep only the vertices their own
+            // triangles use, in file order, so each uploads its own and none the whole body.
+            let mut indices = indices;
+            let (mut out_pos, mut out_nrm, mut out_col, mut uvs, mut joints, mut weights) =
+                (out_pos, out_nrm, out_col, uvs, joints, weights);
+            if let Some(kept) = used_vertices(&mut indices, out_pos.len()) {
+                fn pick<T: Copy>(v: &[T], kept: &[u32]) -> Vec<T> {
+                    kept.iter().map(|&i| v[i as usize]).collect()
+                }
+                out_pos = pick(&out_pos, &kept);
+                out_nrm = pick(&out_nrm, &kept);
+                out_col = pick(&out_col, &kept);
+                uvs = pick(&uvs, &kept);
+                joints = pick(&joints, &kept);
+                weights = pick(&weights, &kept);
+            }
+
             meshes.push(SkinMesh {
                 positions: out_pos,
                 normals: out_nrm,
@@ -2015,6 +2033,31 @@ fn load_animated_document(
 
 /// Morph data must fit the GPU tables: at most [`MAX_MORPH_TARGETS`] targets,
 /// and each mesh morph naming a target and vertices that exist.
+/// When `indices` use fewer than all `n` vertices: renumbers them to the used ones (kept in
+/// file order) and returns those, else `None`. Indices past `n` are left for validation.
+fn used_vertices(indices: &mut [u32], n: usize) -> Option<Vec<u32>> {
+    let mut used = vec![false; n];
+    for &i in indices.iter() {
+        *used.get_mut(i as usize)? = true;
+    }
+    let count = used.iter().filter(|u| **u).count();
+    if count == n {
+        return None;
+    }
+    let mut new_index = vec![u32::MAX; n];
+    let mut kept = Vec::with_capacity(count);
+    for (i, u) in used.iter().enumerate() {
+        if *u {
+            new_index[i] = kept.len() as u32;
+            kept.push(i as u32);
+        }
+    }
+    for i in indices.iter_mut() {
+        *i = new_index[*i as usize];
+    }
+    Some(kept)
+}
+
 fn validate_morphs(model: &AnimatedModel) -> EngineResult<()> {
     let targets = model.morph_targets.len();
     if targets > MAX_MORPH_TARGETS {
@@ -2376,5 +2419,19 @@ pub(crate) mod tests {
         let (mut other, _) = body_and_garment(1.0);
         other.skeleton.joint_names[1] = "wing".into();
         assert!(a.set_model(Arc::new(other)).is_err());
+    }
+
+    #[test]
+    fn primitives_sharing_vertices_keep_only_their_own() {
+        // Two triangles over six vertices; this primitive uses vertices 3..6 only.
+        let mut idx = vec![3, 4, 5];
+        assert_eq!(used_vertices(&mut idx, 6), Some(vec![3, 4, 5]));
+        assert_eq!(idx, vec![0, 1, 2]);
+        // A prefix keeps its numbers (a body first in a shared buffer).
+        let mut body = vec![0, 2, 1];
+        assert_eq!(used_vertices(&mut body, 6), Some(vec![0, 1, 2]));
+        assert_eq!(body, vec![0, 2, 1]);
+        let mut all = vec![0, 1, 2];
+        assert_eq!(used_vertices(&mut all, 3), None);
     }
 }
