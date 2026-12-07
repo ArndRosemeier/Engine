@@ -62,7 +62,8 @@ pub struct TownGroundStyle {
 impl TownGroundStyle {
     /// The usual surfaces for a plan: a halfling hamlet has gravel lanes
     /// with grass down the middle; a village earth roads with ruts and a
-    /// paved market; a town (over 90 m across its radius) paved roads and
+    /// paved market; a town (over 75 m across its radius at real house
+    /// sizes, [`HOUSE_SCALE`](super::town::HOUSE_SCALE) times that here) paved roads and
     /// lanes as well.
     pub fn for_plan(plan: &TownPlan) -> Self {
         if plan.culture.homes == BuildingForm::Burrow {
@@ -75,7 +76,7 @@ impl TownGroundStyle {
                 worn: 1.8,
             };
         }
-        let town = plan.radius > 90.0;
+        let town = plan.radius > 75.0 * super::town::HOUSE_SCALE;
         Self {
             road: if town { Surface::Paved } else { Surface::Earth },
             lane: if town { Surface::Paved } else { Surface::Earth },

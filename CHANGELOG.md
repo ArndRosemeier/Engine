@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.161 (2026-12-07)
+## 0.162 (2026-12-07)
 
 - Ground seen through a portal is painted: roads, fields and texture sets show at a far view's end, not only near the camera
+
+## 0.161 (2026-12-07)
+
+- Game-size houses (taller storeys, wider footprints, doors and windows to match) and walk-in interiors for inns, shops, temples and halls
 
 ## 0.160 (2026-12-07)
 
