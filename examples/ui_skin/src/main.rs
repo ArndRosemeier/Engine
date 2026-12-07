@@ -1343,7 +1343,9 @@ fn main() -> EngineResult<()> {
                     0.0,
                 );
                 let (h1, e1) = ui.ink_text(&book, l + vec2(0.0, 86.0), pw, "Gnolls of the Red Crags raid the downs by night. Holt wants to know where they gather before the harvest is lost.", "ink_body", 0.3);
-                let (h2, e2) = ui.ink_text(&book, l + vec2(0.0, 100.0 + h1), pw, "Follow the old aqueduct east past the waypost. Where the road turns to chalk, look for stakes hung with rags; the warren mouth faces the morning sun.", "ink_body", e1);
+                // Keywords in red ink can be clicked (a person's words in a dialogue).
+                let said = ui.ink_words("jour-words", &book, l + vec2(0.0, 100.0 + h1), pw, "Follow the old [aqueduct] east past the [waypost]. Where the road turns to chalk, look for stakes hung with rags; the [warren] mouth faces the morning sun.", "ink_body", "ink_red", e1);
+                let (h2, e2) = (said.height, said.end);
                 let sk = Rect::from_min_size(l + vec2(0.0, 118.0 + h1 + h2), vec2(pw, 285.0));
                 ui.ink_image(&book, sk, "img/sketch.webp", 1.2, 2.2);
                 ui.ink_label(

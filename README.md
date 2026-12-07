@@ -1102,7 +1102,9 @@ returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.hex_slot` and `ui.item_cell` (drag and drop: `dropped_from` names the
 slot an item came from), `ui.book` with `ui.ink_text`, `ink_label`,
 `ink_image`, `ink_stroke` and `ink_rule`, which write themselves in when the
-book opens. The skin file is JSON merged onto the built-in moon-glass skin
+book opens; `ui.ink_words` writes text whose `[keywords]` stand out in a
+palette colour and can be clicked (`InkWords::clicked`), for a person's words
+in a dialogue. The skin file is JSON merged onto the built-in moon-glass skin
 (`engine/src/ui_skin/moon_glass.json` lists every key): a `palette` of named
 colours, `fonts` (TTF files), `materials` made of layers (flat, `linear` or
 `radial` gradients, and the textures `cracks`, `frost`, `paper` or an image
