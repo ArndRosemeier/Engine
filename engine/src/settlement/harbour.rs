@@ -5,7 +5,7 @@
 //! more piers. Pure. A port of AssetGenerator's `harbour.ts` (ships are not
 //! ported yet).
 
-use super::building::{BuildingMat, BuildingMesh, Frame, Out, Rgb};
+use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::{ensure_ccw, Poly};
 use super::town::GroundFn;
 
@@ -310,6 +310,453 @@ const SUNK: f64 = 0.6;
 const LOWEST: f64 = -2.0;
 /// Piles along a pier every this many metres.
 const PILE_EVERY: f64 = 4.0;
+/// Where the sea leaves the quay's face dark and wet, m.
+const TIDE: f64 = 0.7;
+const WET_STONE: Rgb = [104, 104, 90];
+const WEED: Rgb = [70, 84, 44];
+const IRON: Rgb = [52, 50, 48];
+const ROPE: Rgb = [176, 150, 108];
+const STAVES: Rgb = [150, 112, 74];
+const CRATE: Rgb = [168, 140, 104];
+
+/// The quay's near dressing: coping blocks along its edge, weed at the tide
+/// line, iron bollards, and barrels, rope coils and crates along the quay.
+fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
+    let n = h.edge.len() / 2;
+    let y = h.quay_y;
+    let pt = |i: usize, inland: f64| {
+        (
+            h.edge[i * 2] - h.out[i * 2] * inland,
+            h.edge[i * 2 + 1] - h.out[i * 2 + 1] * inland,
+        )
+    };
+    let near_pier = |x: f64, z: f64, r: f64| h.piers.iter().any(|p| (p.x0 - x).hypot(p.z0 - z) < r);
+    // Coping: big blocks along the edge, a hand proud of the paving.
+    for i in 0..n.saturating_sub(1) {
+        let ((ax, az), (bx, bz)) = (pt(i, -0.04), pt(i + 1, -0.04));
+        let ((dx, dz), (cx, cz)) = (pt(i, 0.62), pt(i + 1, 0.62));
+        let seg = (bx - ax).hypot(bz - az);
+        let k = (seg / 1.3).round().max(1.0) as usize;
+        let (fx, fz) = (h.out[i * 2], h.out[i * 2 + 1]);
+        for j in 0..k {
+            let (t0, t1) = (j as f64 / k as f64, (j as f64 + 0.97) / k as f64);
+            let lerp = |p: f64, q: f64, t: f64| p + (q - p) * t;
+            let top = y + 0.14 + 0.02 * wobble((i * 7 + j) as u32, 0xc0be);
+            let c = shade(QUAY_STONE, 1.02 + 0.06 * wobble((i * 7 + j) as u32, 0x5707));
+            let a0 = [lerp(ax, bx, t0), top, lerp(az, bz, t0)];
+            let a1 = [lerp(ax, bx, t1), top, lerp(az, bz, t1)];
+            let d0 = [lerp(dx, cx, t0), top, lerp(dz, cz, t0)];
+            let d1 = [lerp(dx, cx, t1), top, lerp(dz, cz, t1)];
+            o.quad(
+                [a0, a1, d1, d0],
+                [0.0, 1.0, 0.0],
+                [[0.0, 0.0], [1.3, 0.0], [1.3, 0.6], [0.0, 0.6]],
+                BuildingMat::Ashlar,
+                c,
+            );
+            let down = |p: [f64; 3], dy: f64| [p[0], dy, p[2]];
+            o.quad(
+                [a0, a1, down(a1, y - 0.25), down(a0, y - 0.25)],
+                [fx, 0.0, fz],
+                [[0.0, top], [1.3, top], [1.3, y], [0.0, y]],
+                BuildingMat::Ashlar,
+                c,
+            );
+            o.quad(
+                [d0, d1, down(d1, y), down(d0, y)],
+                [-fx, 0.0, -fz],
+                [[0.0, top], [1.3, top], [1.3, y], [0.0, y]],
+                BuildingMat::Ashlar,
+                c,
+            );
+            for (p, q, side) in [(a0, d0, -1.0), (a1, d1, 1.0)] {
+                let (ex, ez) = (bx - ax, bz - az);
+                o.quad(
+                    [p, q, down(q, y), down(p, y)],
+                    [ex * side, 0.0, ez * side],
+                    [[0.0, top], [0.6, top], [0.6, y], [0.0, y]],
+                    BuildingMat::Ashlar,
+                    c,
+                );
+            }
+        }
+        // Weed hanging at the tide line.
+        let tide = TIDE.min(y - 0.2);
+        let mut s = 0.0;
+        let mut m = 0u32;
+        while s < seg {
+            m += 1;
+            let t = s / seg;
+            let (wx, wz) = (
+                ax + (bx - ax) * t + fx * 0.05,
+                az + (bz - az) * t + fz * 0.05,
+            );
+            let len = 0.35 + 0.3 * (wobble(m, i as u32 ^ 0xeed) * 0.5 + 0.5);
+            let w = 0.09;
+            let (tx, tz) = ((bx - ax) / seg * w, (bz - az) / seg * w);
+            o.tri(
+                [
+                    [wx - tx, tide + 0.06, wz - tz],
+                    [wx + tx, tide + 0.06, wz + tz],
+                    [wx + fx * 0.04, tide - len, wz + fz * 0.04],
+                ],
+                [fx, 0.0, fz],
+                [[0.0, 0.0], [0.2, 0.0], [0.1, len]],
+                BuildingMat::Turf,
+                shade(WEED, 0.9 + 0.2 * wobble(m + 50, i as u32)),
+            );
+            s += 0.11 + 0.05 * (wobble(m + 9, i as u32) * 0.5 + 0.5);
+        }
+    }
+    // Bollards every few metres a little in from the edge, clear of the piers' roots.
+    let mut i = 1;
+    while i + 1 < n {
+        let (x, z) = pt(i, 1.0);
+        if !near_pier(x, z, 5.0) {
+            o.tube(
+                [x, y, z],
+                [x, y + 0.55, z],
+                0.15,
+                8,
+                0.0,
+                i as u32,
+                BuildingMat::Iron,
+                IRON,
+            );
+            o.tube(
+                [x, y + 0.55, z],
+                [x, y + 0.66, z],
+                0.2,
+                8,
+                0.0,
+                i as u32,
+                BuildingMat::Iron,
+                IRON,
+            );
+            o.ball(
+                [x, y + 0.66, z],
+                [0.2, 0.06, 0.2],
+                3,
+                BuildingMat::Iron,
+                IRON,
+            );
+        }
+        i += 3;
+    }
+    // Barrels, rope coils and crates in little heaps along the quay.
+    let mut i = 2;
+    while i + 2 < n {
+        let k = i as u32;
+        if wobble(k, 0xca6) > -0.45 {
+            let (x, z) = pt(i, 4.5 + 3.0 * wobble(k + 3, 0xca6));
+            let (ox, oz) = (h.out[i * 2], h.out[i * 2 + 1]);
+            let (tx, tz) = (-oz, ox);
+            if !near_pier(x, z, 7.0) {
+                let pick = wobble(k + 7, 0xca6);
+                if pick < -0.2 {
+                    // Barrels: two standing, one lying.
+                    for (j, (u, v)) in [(0.0, 0.0), (0.7, 0.15), (0.3, -0.75)].iter().enumerate() {
+                        let (bx, bz) = (x + tx * u + ox * v, z + tz * u + oz * v);
+                        if j < 2 {
+                            barrel(o, [bx, y, bz], [bx, y + 0.9, bz], k + j as u32);
+                        } else {
+                            let r = 0.32;
+                            barrel(
+                                o,
+                                [bx - tx * 0.45, y + r, bz - tz * 0.45],
+                                [bx + tx * 0.45, y + r, bz + tz * 0.45],
+                                k + 9,
+                            );
+                        }
+                    }
+                } else if pick < 0.3 {
+                    // Crates stacked, one askew.
+                    for (u, v, up, sz) in [
+                        (0.0, 0.0, 0.0, 0.7),
+                        (0.75, 0.05, 0.0, 0.6),
+                        (0.1, 0.0, 0.7, 0.6),
+                    ] {
+                        let (cx, cz) = (x + tx * u + ox * v, z + tz * u + oz * v);
+                        let hs = sz / 2.0;
+                        let mut f = Out {
+                            t: Frame {
+                                cx,
+                                cz,
+                                ux: tx,
+                                uz: tz,
+                                vx: ox,
+                                vz: oz,
+                                y: 0.0,
+                                o: o.t.o,
+                            },
+                            m: BuildingMesh::default(),
+                            dress: false,
+                        };
+                        f.cube(
+                            -hs,
+                            hs,
+                            y + up,
+                            y + up + sz,
+                            -hs,
+                            hs,
+                            BuildingMat::Oak,
+                            CRATE,
+                            false,
+                        );
+                        for bb in [-hs - 0.01, hs + 0.01] {
+                            f.cube(
+                                -hs,
+                                hs,
+                                y + up + sz * 0.45,
+                                y + up + sz * 0.55,
+                                bb - 0.01,
+                                bb + 0.01,
+                                BuildingMat::Oak,
+                                shade(CRATE, 0.8),
+                                false,
+                            );
+                        }
+                        o.m.append(&f.m);
+                    }
+                }
+                // A coil of rope beside most heaps.
+                if pick > -0.6 {
+                    let (rx, rz) = (x - tx * 0.9 + ox * 0.4, z - tz * 0.9 + oz * 0.4);
+                    coil(o, [rx, y, rz], 0.38, k);
+                }
+            }
+        }
+        i += 1;
+    }
+    // Fishing boats tied alongside the quay between the piers, bow one way or the other.
+    let mut i = 3;
+    while i + 3 < n {
+        let k = i as u32;
+        let (ex, ez) = pt(i, 0.0);
+        if wobble(k, 0xb0a7) > -0.1 && !near_pier(ex, ez, 10.0) {
+            let (ox, oz) = (h.out[i * 2], h.out[i * 2 + 1]);
+            let len = 5.5 + 1.5 * wobble(k + 1, 0xb0a7);
+            let beam = len * 0.34;
+            let dir = if wobble(k + 2, 0xb0a7) > 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            let (cx, cz) = (ex + ox * (beam / 2.0 + 0.9), ez + oz * (beam / 2.0 + 0.9));
+            boat(o, [cx, 0.0, cz], (-oz * dir, ox * dir), len, k);
+            // Its line to the nearest bollard's place on the quay.
+            o.tube(
+                [cx - ox * beam * 0.4, 0.55, cz - oz * beam * 0.4],
+                [ex - ox * 1.0, y + 0.5, ez - oz * 1.0],
+                0.02,
+                4,
+                0.0,
+                k,
+                BuildingMat::Plaster,
+                ROPE,
+            );
+        }
+        i += 4;
+    }
+}
+
+const HULLS: [Rgb; 5] = [
+    [70, 98, 120],
+    [150, 64, 52],
+    [62, 92, 74],
+    [190, 176, 150],
+    [96, 74, 56],
+];
+
+/// A clinker fishing boat floating at sea level (`c[1]`), bow along `dir`:
+/// a hull of planks swept up at both ends, its inside, a gunwale and thwarts.
+fn boat(o: &mut Out, c: [f64; 3], dir: (f64, f64), len: f64, seed: u32) {
+    let (ux, uz) = dir;
+    let (vx, vz) = (-uz, ux);
+    let mut f = Out {
+        t: Frame {
+            cx: c[0],
+            cz: c[2],
+            ux,
+            uz,
+            vx,
+            vz,
+            y: c[1],
+            o: o.t.o,
+        },
+        m: BuildingMesh::default(),
+        dress: false,
+    };
+    let beam = len * 0.34;
+    let draft = 0.32;
+    let paint = HULLS[(seed as usize * 7) % HULLS.len()];
+    let inside = [120, 96, 72];
+    let k = 14; // sections along
+    let m = 6; // points round each half section, keel to gunwale
+               // A section at t (0 stern .. 1 bow): its half beam, sheer height and keel depth.
+    let sec = |t: f64| -> (f64, f64, f64) {
+        let s = (t * std::f64::consts::PI).sin().max(0.0);
+        let half = beam / 2.0 * s.powf(0.55);
+        let sheer = 0.55 + 0.35 * (2.0 * t - 1.0).powi(4);
+        let keel = -draft * s.powf(0.4);
+        (half, sheer, keel)
+    };
+    // Point on the hull: section t, side sd, u from keel (0) to gunwale (1).
+    let p = |t: f64, sd: f64, u: f64| -> [f64; 3] {
+        let (half, sheer, keel) = sec(t);
+        let ang = u * std::f64::consts::FRAC_PI_2;
+        [
+            (t - 0.5) * len,
+            keel + (sheer - keel) * (1.0 - ang.cos()),
+            sd * half * ang.sin(),
+        ]
+    };
+    for i in 0..k {
+        let (t0, t1) = (i as f64 / k as f64, (i + 1) as f64 / k as f64);
+        for sd in [-1.0, 1.0] {
+            for j in 0..m {
+                let (u0, u1) = (j as f64 / m as f64, (j + 1) as f64 / m as f64);
+                let q = [p(t0, sd, u0), p(t1, sd, u0), p(t1, sd, u1), p(t0, sd, u1)];
+                let mid = [
+                    (q[0][0] + q[2][0]) / 2.0,
+                    (q[0][1] + q[2][1]) / 2.0,
+                    (q[0][2] + q[2][2]) / 2.0,
+                ];
+                // Outward: away from the hull's middle line, down at the keel.
+                let nrm = [0.0, mid[1] - 0.45, mid[2]];
+                let band = if j >= m - 2 {
+                    paint
+                } else {
+                    shade(paint, 0.75)
+                };
+                let uv = [
+                    [t0 * len, u0],
+                    [t1 * len, u0],
+                    [t1 * len, u1],
+                    [t0 * len, u1],
+                ];
+                f.quad(q, nrm, uv, BuildingMat::Plaster, band);
+                let inn = q.map(|v| [v[0], v[1] + 0.02, v[2] * 0.93]);
+                f.quad(
+                    inn,
+                    [0.0, 0.45 - mid[1], -mid[2]],
+                    uv,
+                    BuildingMat::Oak,
+                    inside,
+                );
+            }
+            // The gunwale along the top.
+            f.tube(
+                p(t0, sd, 1.0),
+                p(t1, sd, 1.0),
+                0.035,
+                4,
+                0.0,
+                seed,
+                BuildingMat::Oak,
+                shade(inside, 0.8),
+            );
+        }
+    }
+    // Thwarts across, and an oar or two lying along them.
+    for t in [0.35, 0.62] {
+        let (half, sheer, _) = sec(t);
+        let a = (t - 0.5) * len;
+        f.cube(
+            a - 0.12,
+            a + 0.12,
+            sheer - 0.2,
+            sheer - 0.15,
+            -half * 0.92,
+            half * 0.92,
+            BuildingMat::Oak,
+            inside,
+            true,
+        );
+    }
+    let (half, sheer, _) = sec(0.5);
+    f.tube(
+        [-len * 0.3, sheer - 0.1, half * 0.4],
+        [len * 0.32, sheer - 0.08, half * 0.3],
+        0.03,
+        4,
+        0.0,
+        seed,
+        BuildingMat::Oak,
+        [170, 146, 110],
+    );
+    o.m.append(&f.m);
+}
+
+fn shade(c: Rgb, k: f64) -> Rgb {
+    c.map(|v| (v as f64 * k).round().clamp(0.0, 255.0) as u8)
+}
+
+/// A barrel from the middle of one end to the other: bulging staves, iron hoops.
+fn barrel(o: &mut Out, a: [f64; 3], b: [f64; 3], seed: u32) {
+    let r = 0.3;
+    let lerp = |t: f64| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    let tint = shade(STAVES, 0.9 + 0.15 * wobble(seed, 0xba7));
+    let k = 6;
+    for j in 0..k {
+        let (t0, t1) = (j as f64 / k as f64, (j + 1) as f64 / k as f64);
+        let bulge = |t: f64| r * (0.86 + 0.14 * (t * std::f64::consts::PI).sin());
+        o.tube(
+            lerp(t0),
+            lerp(t1),
+            (bulge(t0) + bulge(t1)) / 2.0,
+            10,
+            0.0,
+            seed,
+            BuildingMat::Oak,
+            tint,
+        );
+    }
+    for t in [0.12, 0.88] {
+        o.tube(
+            lerp(t - 0.03),
+            lerp(t + 0.03),
+            r * 0.95 + 0.012,
+            10,
+            0.0,
+            seed,
+            BuildingMat::Iron,
+            IRON,
+        );
+    }
+}
+
+/// A coil of rope lying flat: three turns of rope round a hollow middle.
+fn coil(o: &mut Out, c: [f64; 3], r: f64, seed: u32) {
+    let turns = 3;
+    for t in 0..turns {
+        let rr = r * (0.55 + 0.18 * t as f64);
+        let yy = c[1] + 0.045 + 0.07 * (t % 2) as f64;
+        let k = 14;
+        for j in 0..k {
+            let (a0, a1) = (
+                std::f64::consts::TAU * j as f64 / k as f64,
+                std::f64::consts::TAU * (j + 1) as f64 / k as f64,
+            );
+            o.tube(
+                [c[0] + rr * a0.cos(), yy, c[2] + rr * a0.sin()],
+                [c[0] + rr * a1.cos(), yy, c[2] + rr * a1.sin()],
+                0.045,
+                5,
+                0.0,
+                seed,
+                BuildingMat::Plaster,
+                ROPE,
+            );
+        }
+    }
+}
 
 fn out_at(cx: f64, cz: f64, ux: f64, uz: f64, origin: [f64; 3]) -> Out {
     Out {
@@ -374,17 +821,26 @@ pub fn harbour_mesh(
         let fz = (h.out[i * 2 + 1] + h.out[i * 2 + 3]) / 2.0;
         let s0 = i as f64 * 4.0;
         let s1 = s0 + (bx - ax).hypot(bz - az);
+        // Dry stone above the tide line, dark wet stone below it.
+        let tide = if detail { TIDE.min(y - 0.2) } else { y };
+        o.quad(
+            [[ax, y, az], [bx, y, bz], [bx, tide, bz], [ax, tide, az]],
+            [fx, 0.0, fz],
+            [[s0, y], [s1, y], [s1, tide], [s0, tide]],
+            BuildingMat::Ashlar,
+            QUAY_STONE,
+        );
         o.quad(
             [
-                [ax, y, az],
-                [bx, y, bz],
+                [ax, tide, az],
+                [bx, tide, bz],
                 [bx, bed(bx, bz), bz],
                 [ax, bed(ax, az), az],
             ],
             [fx, 0.0, fz],
-            [[s0, y], [s1, y], [s1, bed(bx, bz)], [s0, bed(ax, az)]],
+            [[s0, tide], [s1, tide], [s1, bed(bx, bz)], [s0, bed(ax, az)]],
             BuildingMat::Ashlar,
-            QUAY_STONE,
+            WET_STONE,
         );
         // The back, down to the ground where it lies lower than the quay.
         let g0 = y.min(height(dx, dz) - 0.2);
@@ -420,6 +876,9 @@ pub fn harbour_mesh(
             BuildingMat::Ashlar,
             QUAY_STONE,
         );
+    }
+    if detail {
+        quay_dressing(&mut o, h);
     }
     let mut mesh = o.m;
     for p in &h.piers {
@@ -550,6 +1009,7 @@ mod tests {
             .any(|b| b.kind == BuildingKind::Inn && b.trade == "innkeeper"));
         assert!(plan.fixtures.iter().any(|f| f.kind == FixtureKind::Crane));
         let m = harbour_mesh(h, &height, [0.0, 0.0, 0.0], true);
+
         assert!(!m.index.is_empty());
         assert!(m.index.iter().all(|&i| (i as usize) < m.position.len()));
         assert!(m.position.iter().flatten().all(|v| v.is_finite()));

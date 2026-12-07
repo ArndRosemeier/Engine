@@ -571,6 +571,24 @@ fn main() -> EngineResult<()> {
                         scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
                         scene.at = Vec3::new(ax as f32, y + 4.0, az as f32);
                     }
+                } else if view == "pier" {
+                    // Out on a pier, looking back at the quay, its boats and the town above it.
+                    if let Some(p) = plan
+                        .harbour
+                        .as_ref()
+                        .and_then(|h| h.piers.get(h.piers.len() / 2))
+                    {
+                        let l = (p.x1 - p.x0).hypot(p.z1 - p.z0);
+                        let (ux, uz) = ((p.x1 - p.x0) / l, (p.z1 - p.z0) / l);
+                        let (ex, ez) = (
+                            p.x0 + ux * l * 0.6 + uz * 1.0,
+                            p.z0 + uz * l * 0.6 - ux * 1.0,
+                        );
+                        let (ax, az) = (p.x0 - uz * 14.0 - ux * 4.0, p.z0 + ux * 14.0 - uz * 4.0);
+                        let y = p.deck_y as f32;
+                        scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
+                        scene.at = Vec3::new(ax as f32, y + 2.0, az as f32);
+                    }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;
                     scene.eye = Vec3::new(
