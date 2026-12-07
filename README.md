@@ -140,8 +140,10 @@ spawns a glTF/GLB with all its materials (`Model::load` merges it into one
 `Mesh` instead). Paths must lie under the working directory; `load_scene_with`
 takes another root. Animated characters: `AnimatedModel::load`, then
 `world.spawn_animated(model, place)` and `play_animation(id, "Walk")`.
-Faces and other shape changes are morph targets: fill `AnimatedModel::morph_targets`
-and each `SkinMesh::morphs`, then set weights any frame with
+Faces and other shape changes are morph targets: a glTF's named targets
+(`extras.targetNames` on the mesh, as Blender, three.js and Actors write them)
+load as live ones at weight 0, or fill `AnimatedModel::morph_targets` and each
+`SkinMesh::morphs` yourself; then set weights any frame with
 `world.set_morph_weight(id, "eye-left-closure", 1.0)` or `set_morph_weights(id, &weights)`
 (up to 64 targets; the GPU blends them before skinning).
 
