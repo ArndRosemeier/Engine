@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.187 (2026-12-07)
+
+- The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
+
 ## 0.186 (2026-12-07)
 
 - Bivouacs: `settlement::camp::plan_bivouac` lays out the small open camp of a scouting party, bandits or hunters (a cook fire with a spit on trodden ground, hide lean-tos with bedrolls, logs to sit on, a bone totem with skulls and red rags, a drying rack, spears in the ground, bones; `BivouacSite::stones` adds an arc of standing stones behind the totem), drawn like a war-camp by `spawn_camp`. Camps now say where their people are: `CampPlan::spots` (sit by a fire, sleep on a bed, stand guard at the edge, cook, chant before the totem, stand about), `CampPlan::trodden` (ground worn bare) and `CampPlan::solids()` (what one cannot walk through, as posts; every spot lies clear; `draw::spawn_camp_solids` adds them as colliders). Example: `VILLAGE_CULTURE=bivouac` (views camp, fire, aerial).
