@@ -26,6 +26,11 @@
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
+//! `VILLAGE_FARMLAND=1` plans the fields round it: farmsteads (farmhouse,
+//! barn, stable, a fenced paddock) on the roads out, strips of corn, beans
+//! and cabbages in furlongs, meadows with haystacks; on painted ground the
+//! strips show their crops (standing grain, furrows, rows). Views `farm`
+//! (before the first farmstead) and `fields` (above it) turn it on.
 
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
@@ -206,8 +211,15 @@ fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
 fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
     let [cx, cz] = plan.centre;
     let r = plan.radius as f32;
+    // With farmland, out to beyond its edge: hedgerow trees between the fields.
+    let reach = plan
+        .farmland
+        .edge
+        .chunks_exact(2)
+        .map(|p| (p[0] - cx).hypot(p[1] - cz) as f32 + 30.0)
+        .fold(r * 1.65, f32::max);
     let places = Scatter::new(11)
-        .disc(cx as f32, cz as f32, r * 1.65)
+        .disc(cx as f32, cz as f32, reach)
         .spacing(9.0)
         .jitter(0.9)
         .density(0.45)
@@ -226,9 +238,18 @@ fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
                 .wall
                 .as_ref()
                 .is_some_and(|w| inside_wall(w, x, z) || dist_to_line(&w.ring, x, z) < 9.0);
+            // Fields and farmsteads are open ground.
+            let land = &plan.farmland;
+            let farmed = land.furlongs.iter().any(|f| point_in_poly(f, x, z))
+                || land.paddocks.iter().any(|p| point_in_poly(&p.poly, x, z))
+                || land.farms.iter().any(|f| {
+                    let b = &plan.buildings[f.barn];
+                    point_in_poly(&f.yard, x, z) || (b.cx - x).hypot(b.cz - z) < 22.0
+                });
             !inside
                 && !road
                 && !wall
+                && !farmed
                 && (x - cx).hypot(z - cz) > plan.radius * 0.9
                 && height(x, z) > 0.8
         })
@@ -257,13 +278,24 @@ impl WorldGenerator for TownLand {
         })
     }
 
+    fn grain(&self, x: f32, z: f32) -> f32 {
+        self.town.paint(x as f64, z as f64).grain
+    }
+
+    fn wild(&self, x: f32, z: f32) -> f32 {
+        self.town.paint(x as f64, z as f64).wild
+    }
+
     fn paint(&self, x: f32, z: f32) -> [f32; MAX_GROUND_LAYERS] {
         let mut w = [0.0; MAX_GROUND_LAYERS];
-        let t = self.town.paint(x as f64, z as f64).weights();
+        let p = self.town.paint(x as f64, z as f64);
+        let t = p.weights();
         w[..4].copy_from_slice(&t);
+        // Standing grain: its stubbly soil, golden from afar.
+        w[5] = p.grain * (1.0 - t.iter().sum::<f32>()).max(0.0);
         // The meadow everywhere else (the green of ground_cover is only
         // sampled at a tile's corners, too coarse for streets).
-        w[4] = (1.0 - t.iter().sum::<f32>()).max(0.0);
+        w[4] = (1.0 - t.iter().sum::<f32>() - w[5]).max(0.0);
         w
     }
 
@@ -280,16 +312,19 @@ impl WorldGenerator for TownLand {
 /// ground, whose height (the land with the buildings' pads) it stands on.
 fn painted_ground(world: &mut World, plan: &TownPlan) -> EngineResult<Arc<TownGround>> {
     let town = Arc::new(TownGround::new(plan, TownGroundStyle::for_plan(plan)));
-    // In the order of TownPaint::weights (paved, gravel, earth, ruts), then the meadow.
+    // In the order of TownPaint::weights (paved, gravel, earth, ruts), then
+    // the meadow and the soil under standing grain (golden from afar).
     let layers = GroundLayers::new(vec![
         (*texture_layer(MedievalLayer::Cobbles)).clone(),
         (*texture_layer(GroundLayer::GravelPath)).clone(),
         (*texture_layer(GroundLayer::Dirt)).clone(),
         (*texture_layer(NaturalLayer::Mud)).clone(),
         (*texture_layer(NaturalLayer::WildGrass)).clone(),
+        (*texture_layer(NaturalLayer::Clay)).clone(),
     ])?
     .with_joints(0, 0.3)?
-    .with_joints(1, 0.25)?;
+    .with_joints(1, 0.25)?
+    .with_crop(5, rgb(214, 184, 112), 55.0)?;
     let stream = WorldStream::new(TownLand { town: town.clone() }, StreamSettings::default())
         .with_terrain(move |t| {
             t.with_grass(Some(Grass {
@@ -477,7 +512,28 @@ fn main() -> EngineResult<()> {
                         every: if k == "palisade" { 38.0 } else { 50.0 },
                     });
                 }
+                // VILLAGE_FARMLAND=1 (and the farm views): fields,
+                // farmsteads and paddocks round it.
+                site.farmland = std::env::var("VILLAGE_FARMLAND").is_ok_and(|v| v != "0")
+                    || view == "farm"
+                    || view == "fields";
                 let plan = plan_town(&site);
+                let land = &plan.farmland;
+                if site.farmland {
+                    world.report("farms", land.farms.len());
+                    world.report("fields", land.fields.len());
+                    world.report("paddocks", land.paddocks.len());
+                    world.report("farm props", land.props.len());
+                    for c in engine::settlement::farmland::CropKind::ALL {
+                        let n = land.fields.iter().filter(|f| f.crop == c).count();
+                        world.report(format!("crop {c:?}"), n);
+                    }
+                    world.check("the town has farms round it", !land.farms.is_empty());
+                    world.check(
+                        "the town has fields round it",
+                        land.fields.len() > land.paddocks.len(),
+                    );
+                }
 
                 if coast {
                     let sea = world.add_material(CustomMaterial::new("sea", SEA).see_through())?;
@@ -791,6 +847,39 @@ fn main() -> EngineResult<()> {
                             g.y as f32,
                             g.z as f32 - oz as f32 * 25.0,
                         );
+                    }
+                } else if let (true, Some(f)) = (
+                    view == "farm" || view == "fields",
+                    plan.farmland.farms.first(),
+                ) {
+                    let house = &plan.buildings[f.house];
+                    let [yx, yz] = engine::settlement::geom2::poly_centroid(&f.yard);
+                    // Where the farm's track leaves the road.
+                    let (rx, rz) = plan
+                        .streets
+                        .iter()
+                        .filter(|s| s.kind == StreetKind::Path && s.pts.len() == 6)
+                        .map(|s| (s.pts[0], s.pts[1]))
+                        .min_by(|a, b| {
+                            (a.0 - yx)
+                                .hypot(a.1 - yz)
+                                .total_cmp(&(b.0 - yx).hypot(b.1 - yz))
+                        })
+                        .unwrap_or((house.door[0], house.door[1]));
+                    let (ox, oz) = (rx - yx, rz - yz);
+                    let l = ox.hypot(oz).max(1.0);
+                    let (ox, oz) = (ox / l, oz / l);
+                    if view == "farm" {
+                        // On the road before the farm, a little to the side, looking up its track.
+                        let (ex, ez) = (rx + ox * 6.0 - oz * 9.0, rz + oz * 6.0 + ox * 9.0);
+                        scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                        scene.at = Vec3::new(yx as f32, house.floor_y as f32 + 2.5, yz as f32);
+                    } else {
+                        // High over the road, the farm below and the strips beyond it.
+                        let (ex, ez) = (rx + ox * 40.0 - oz * 30.0, rz + oz * 40.0 + ox * 30.0);
+                        scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 28.0, ez as f32);
+                        let (ax, az) = (yx - ox * 50.0, yz - oz * 50.0);
+                        scene.at = Vec3::new(ax as f32, height(ax, az) as f32, az as f32);
                     }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;

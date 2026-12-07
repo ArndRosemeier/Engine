@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.153 (2026-12-07)
+
+- Farmland round towns (farmsteads, strips of crops, paddocks, haystacks; crops on painted ground), older-looking town walls, far ground paint without speckles
+
 ## 0.152 (2026-12-07)
 
 - Despawning a mesh with a custom material no longer crashes the next frame ("draw source is live")

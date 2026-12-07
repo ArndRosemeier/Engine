@@ -91,6 +91,31 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
     }
 }
 
+/// What a town wall gathers at `age` (0..1), `weather` of the way (0..1)
+/// from a house's [`material_growth`] to centuries-old stone and timber:
+/// moss deep on its tops and ledges, lichen crusts, grime streaked down
+/// from every merlon and slit; timber silvered and lichened.
+pub fn wall_growth(mat: BuildingMat, age: f32, weather: f32) -> Growth {
+    let house = material_growth(mat, age);
+    let (moss, lichen, stains) = match mat {
+        BuildingMat::Ashlar => (0.6, 0.5, 0.85),
+        BuildingMat::Rubble => (0.75, 0.45, 0.7),
+        BuildingMat::Oak => (0.12, 0.06, 0.8),
+        BuildingMat::Shingle => (0.55, 0.5, 0.45),
+        BuildingMat::Flags => (0.3, 0.2, 0.55),
+        BuildingMat::Plaster => (0.0, 0.0, 0.7),
+        _ => return house,
+    };
+    let a = (age * 1.25).clamp(0.0, 1.0);
+    let w = weather.clamp(0.0, 1.0);
+    let mix = |h: f32, old: f32| h + (old * a - h).max(0.0) * w;
+    Growth {
+        moss: mix(house.moss, moss),
+        lichen: mix(house.lichen, lichen),
+        stains: mix(house.stains, stains),
+    }
+}
+
 /// Where the town's chimneys end (world metres): for smoke.
 pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
     plan.buildings
@@ -244,6 +269,10 @@ pub struct TownPiece {
     pub near: BuildingMesh,
     /// The same shapes without the small things.
     pub far: BuildingMesh,
+    /// Older than the houses round it (0..1): a town wall stands for
+    /// centuries while houses are rebuilt, and gathers more moss, lichen
+    /// and grime ([`wall_growth`]).
+    pub weather: f32,
 }
 
 /// The town's buildings and fixtures cut into square cells `cell` metres
@@ -265,6 +294,10 @@ pub fn town_pieces(
                 .iter()
                 .flat_map(|y| y.outer.chunks_exact(2).map(|p| key(p[0], p[1]))),
         )
+        .chain(plan.farmland.props.iter().map(|p| {
+            let [x, z] = p.at();
+            key(x, z)
+        }))
         .collect();
     cells.sort_unstable();
     cells.dedup();
@@ -281,6 +314,14 @@ pub fn town_pieces(
             let take = |x: f64, z: f64| key(x, z) == (i, j);
             if dress {
                 near.append(&yard_fences(plan, height, origin, &take));
+            }
+            // Paddock fences and haystacks (a fence in the cell of its first post).
+            for p in &plan.farmland.props {
+                let [x, z] = p.at();
+                if take(x, z) {
+                    near.append(&super::farmland::prop_mesh(p, origin, true));
+                    far.append(&super::farmland::prop_mesh(p, origin, false));
+                }
             }
             near.append(&fixture_mesh_with(
                 &plan.fixtures,
@@ -308,6 +349,7 @@ pub fn town_pieces(
                     mat: BuildingMat::ALL[k],
                     near,
                     far,
+                    weather: 0.0,
                 })
                 .collect()
         })
@@ -354,6 +396,7 @@ pub fn town_pieces(
                         mat: BuildingMat::ALL[k],
                         near,
                         far,
+                        weather: 1.0,
                     })
                     .collect()
             })
@@ -373,6 +416,7 @@ pub fn town_pieces(
                     mat: BuildingMat::ALL[k],
                     near,
                     far,
+                    weather: 0.0,
                 });
             }
         }
@@ -415,6 +459,11 @@ fn oak_tint(c: [u8; 3]) -> [u8; 3] {
 /// An Engine mesh of one material's triangles, textured with its layer
 /// through its uvs (metres over the layer's tile) and tinted per vertex.
 pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat, age: f32) -> EngineResult<Mesh> {
+    engine_mesh_grown(m, mat, material_growth(mat, age))
+}
+
+/// [`engine_mesh`] with a chosen growth.
+pub fn engine_mesh_grown(m: &BuildingMesh, mat: BuildingMat, growth: Growth) -> EngineResult<Mesh> {
     let tex = layer(material_layer(mat));
     let tile = tex.tile_metres;
     let mut mesh = Mesh::new();
@@ -435,7 +484,6 @@ pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat, age: f32) -> EngineResult
         mesh.add_triangle(ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize])?;
     }
     tex.apply_uv(&mut mesh)?;
-    let growth = material_growth(mat, age);
     if !growth.is_none() {
         mesh.set_growth(growth)?;
     }
@@ -474,9 +522,10 @@ pub fn spawn_town_with(
     let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces
         .par_iter()
         .map(|p| {
+            let g = wall_growth(p.mat, look.age, p.weather);
             Ok((
-                engine_mesh(&p.near, p.mat, look.age)?,
-                engine_mesh(&p.far, p.mat, look.age)?,
+                engine_mesh_grown(&p.near, p.mat, g)?,
+                engine_mesh_grown(&p.far, p.mat, g)?,
                 p.origin,
             ))
         })

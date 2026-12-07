@@ -21,6 +21,10 @@ use glam::Vec2;
 use crate::error::{EngineError, EngineResult};
 use crate::texgen::TextureLayer;
 
+/// Paint maps with cells this big (m) or bigger average several points per
+/// cell ([`PaintMap::build`]).
+const COARSE_CELL: f32 = 3.0;
+
 /// How many texture sets one ground can blend.
 pub const MAX_GROUND_LAYERS: usize = 16;
 
@@ -154,7 +158,27 @@ impl PaintMap {
             .map(|i| {
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
-                Self::quantize(paint(x, z))
+                if cell < COARSE_CELL {
+                    return Self::quantize(paint(x, z));
+                }
+                // A coarse map (far off) averages 3 × 3 points over each
+                // cell, so a strip thinner than a cell (a grass balk between
+                // two fields, a path) blurs into it instead of turning
+                // whole cells over here and there as a row of dots.
+                let mut sum = [0.0f32; MAX_GROUND_LAYERS];
+                for a in [-1.0f32, 0.0, 1.0] {
+                    for b in [-1.0f32, 0.0, 1.0] {
+                        let w = paint(x + a * cell / 3.0, z + b * cell / 3.0);
+                        for (s, v) in sum.iter_mut().zip(w) {
+                            *s += if v.is_finite() {
+                                v.clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            } / 9.0;
+                        }
+                    }
+                }
+                Self::quantize(sum)
             })
             .collect();
         Self {

@@ -372,15 +372,32 @@ fn merlons(
     let step = l / k as f64;
     for i in 0..k {
         let s = a0 + step * (i as f64 + 0.25);
+        // Centuries of frost: no two alike, some broken down, a few gone.
+        let (cx, cz) = (
+            at.0 + at.2.cos() * (s + mw / 2.0),
+            at.1 + at.2.sin() * (s + mw / 2.0),
+        );
+        let seed = (cx * 3.0).round() as i64 as u32 ^ ((cz * 5.0).round() as i64 as u32) << 7;
+        let fate = (wobble(seed, 21) + 1.0) / 2.0;
+        if fate < 0.04 {
+            continue;
+        }
+        let (h, w0, w1) = if fate < 0.14 {
+            // Broken: a stump with a ragged, lower top.
+            let k = 0.45 + 0.2 * (wobble(seed, 22) + 1.0) / 2.0;
+            (mh * k, 0.08, 0.12)
+        } else {
+            (mh * (0.94 + 0.06 * wobble(seed, 23)), 0.0, 0.0)
+        };
         turned_box(
             m,
             origin,
             at,
-            (s, s + mw),
+            (s + w0, s + mw - w1),
             (b - md, b),
-            (y, y + mh),
+            (y, y + h),
             BuildingMat::Ashlar,
-            c,
+            shade(c, cx * 1.7, cz * 1.3),
         );
     }
 }
@@ -551,8 +568,165 @@ pub fn wall_mesh(
             }
         }
     }
+    if detail {
+        weeds_and_rubble(&mut o, w, pick);
+    }
     m.append(&o.m);
     m
+}
+
+/// A clump of long grass and weeds rooted at (x, y, z).
+fn tuft(o: &mut Out, x: f64, y: f64, z: f64, s: u32) {
+    const GRASS: [Rgb; 4] = [
+        [150, 176, 104],
+        [176, 186, 112],
+        [128, 160, 96],
+        [196, 190, 128],
+    ];
+    let tall = 0.3 + 0.5 * (wobble(s, 35) + 1.0) / 2.0;
+    let c = GRASS[(s % 4) as usize];
+    for b in 0..8 {
+        let bs = s.wrapping_add(b * 131);
+        let a = wobble(bs, 36) * PI;
+        let (dx, dz) = (a.cos(), a.sin());
+        let lean = 0.15 + 0.3 * (wobble(bs, 37) + 1.0) / 2.0;
+        let h = tall * (0.55 + 0.45 * (wobble(bs, 38) + 1.0) / 2.0);
+        let r = 0.04 + 0.06 * (wobble(bs, 39) + 1.0) / 2.0;
+        let root = [x + dx * r, y, z + dz * r];
+        let tip = [root[0] + dx * lean * h, y + h, root[2] + dz * lean * h];
+        let wd = 0.04;
+        let (l0, r0) = (
+            [root[0] - dz * wd, y, root[2] + dx * wd],
+            [root[0] + dz * wd, y, root[2] - dx * wd],
+        );
+        let uv = [[0.0, 0.0], [0.05, 0.0], [0.02, 0.3]];
+        let up = [0.0, 1.0, 0.0];
+        o.tri_lit([l0, r0, tip], [dx, 0.4, dz], up, uv, BuildingMat::Turf, c);
+        o.tri_lit([r0, l0, tip], [-dx, 0.4, -dz], up, uv, BuildingMat::Turf, c);
+    }
+}
+
+/// Grass and weeds along the foot of the wall on both sides, where no
+/// scythe reaches, and (a stone wall) the odd block fallen from its top.
+fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) {
+    let rr = &w.ring;
+    let n = rr.len() / 2;
+    let blocked = |x: f64, z: f64| {
+        w.towers.iter().any(|t| in_tower(w, t, x, z, 0.4))
+            || w.gates
+                .iter()
+                .any(|g| (g.x - x).hypot(g.z - z) < g.half + w.tower_half + 0.5)
+    };
+    let foot = match w.kind {
+        Rampart::Stone => w.thick / 2.0,
+        Rampart::Palisade => w.thick / 2.0,
+    };
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (ax, az, bx, bz) = (rr[i * 2], rr[i * 2 + 1], rr[j * 2], rr[j * 2 + 1]);
+        if !pick((ax + bx) / 2.0, (az + bz) / 2.0) {
+            continue;
+        }
+        let l = (bx - ax).hypot(bz - az);
+        if l < 1e-6 {
+            continue;
+        }
+        let (ux, uz) = ((bx - ax) / l, (bz - az) / l);
+        // Outward is to the right of the way round (the ring runs counter-clockwise).
+        let (ox, oz) = (uz, -ux);
+        let seed0 = ((ax * 11.0).round() as i64 as u32) ^ ((az * 17.0).round() as i64 as u32) << 3;
+        let clumps = (l / 0.55).ceil() as usize;
+        for q in 0..clumps {
+            for side in [-1.0f64, 1.0] {
+                let s = seed0
+                    .wrapping_add(q as u32 * 97)
+                    .wrapping_add(if side > 0.0 { 7 } else { 0 });
+                // Patchy: thick in places, bare in others.
+                let patch = wobble(seed0.wrapping_add((q / 6) as u32 * 13), 31);
+                if wobble(s, 32) + 0.6 * patch < 0.1 {
+                    continue;
+                }
+                let f = (q as f64 + 0.5 + 0.4 * wobble(s, 33)) / clumps as f64;
+                let d = foot + 0.08 + 0.35 * (wobble(s, 34) + 1.0) / 2.0;
+                let (x, z) = (
+                    ax + (bx - ax) * f + ox * d * side,
+                    az + (bz - az) * f + oz * d * side,
+                );
+                if blocked(x, z) {
+                    continue;
+                }
+                let y = w.ring_y[i] + (w.ring_y[j] - w.ring_y[i]) * f - 0.05;
+                tuft(o, x, y, z, s);
+            }
+        }
+        // A block fallen from the battlements now and then, half in the grass.
+        if w.kind == Rampart::Stone && wobble(seed0, 40) > 0.55 {
+            for k in 0..1 + ((wobble(seed0, 41) + 1.0) * 1.2) as u32 {
+                let s = seed0.wrapping_add(k * 53);
+                let f = 0.15 + 0.7 * (wobble(s, 42) + 1.0) / 2.0;
+                let d = foot + 0.6 + 1.6 * (wobble(s, 43) + 1.0) / 2.0;
+                let (x, z) = (ax + (bx - ax) * f + ox * d, az + (bz - az) * f + oz * d);
+                if blocked(x, z) {
+                    continue;
+                }
+                let y = w.ring_y[i] + (w.ring_y[j] - w.ring_y[i]) * f;
+                let (hx, hy, hz) = (
+                    0.22 + 0.1 * wobble(s, 44),
+                    0.18 + 0.06 * wobble(s, 45),
+                    0.16 + 0.06 * wobble(s, 46),
+                );
+                let turn = wobble(s, 47) * PI;
+                let t = turned(o.t.o, x, z, turn);
+                let mut b = out_in(t);
+                b.cube(
+                    -hx,
+                    hx,
+                    y - hy * 0.6,
+                    y + hy * 1.4,
+                    -hz,
+                    hz,
+                    BuildingMat::Ashlar,
+                    shade(STONE, x * 3.0, z * 3.0),
+                    false,
+                );
+                o.m.append(&b.m);
+            }
+        }
+    }
+    // Round the towers' feet too (outside their plinths), but not across a gateway.
+    for t in &w.towers {
+        if !pick(t.x, t.z) {
+            continue;
+        }
+        let h = w.tower_half + if w.kind == Rampart::Stone { 0.45 } else { 0.1 };
+        let (ux, uz) = (t.angle.cos(), t.angle.sin());
+        let seed0 = ((t.x * 7.0).round() as i64 as u32) ^ ((t.z * 19.0).round() as i64 as u32) << 5;
+        let per = ((2.0 * h) / 0.5).ceil() as usize;
+        for side in 0..4u32 {
+            for q in 0..per {
+                let s = seed0.wrapping_add(side * 1009 + q as u32 * 37);
+                if wobble(s, 50) < -0.35 {
+                    continue;
+                }
+                let a = -h + 2.0 * h * (q as f64 + 0.5 + 0.3 * wobble(s, 51)) / per as f64;
+                let b = h + 0.06 + 0.25 * (wobble(s, 52) + 1.0) / 2.0;
+                let (la, lb) = match side {
+                    0 => (a, b),
+                    1 => (b, -a),
+                    2 => (-a, -b),
+                    _ => (-b, a),
+                };
+                let (x, z) = (t.x + ux * la - uz * lb, t.z + uz * la + ux * lb);
+                if w.gates
+                    .iter()
+                    .any(|g| (g.x - x).hypot(g.z - z) < g.half + 0.3)
+                {
+                    continue;
+                }
+                tuft(o, x, t.y - 0.05, z, s);
+            }
+        }
+    }
 }
 
 /// A stone tower: square, higher than the wall, a corbelled band and
@@ -872,7 +1046,7 @@ fn stone_gate(m: &mut BuildingMesh, origin: V3, w: &TownWall, g: &TownGate, deta
 fn log(o: &mut Out, x: f64, z: f64, y0: f64, y1: f64, r: f64, tip: f64, seed: u32, c: Rgb) {
     const SIDES: usize = 6;
     let turn = wobble(seed, 7) * PI;
-    let lean = (wobble(seed, 8) * 0.05, wobble(seed, 9) * 0.05);
+    let lean = (wobble(seed, 8) * 0.09, wobble(seed, 9) * 0.09);
     let at = |k: usize| {
         let t = turn + k as f64 / SIDES as f64 * TAU;
         (t.cos(), t.sin())
@@ -897,14 +1071,14 @@ fn log(o: &mut Out, x: f64, z: f64, y0: f64, y1: f64, r: f64, tip: f64, seed: u3
             BuildingMat::Oak,
             c,
         );
-        // The axed point: paler wood where it was cut.
+        // The axed point: end grain, a little paler, long since greyed.
         let n = [c0 + c1, r / tip * 2.0, s0 + s1];
         o.tri(
             [q0, q1, top],
             n,
             [[u0, 0.0], [u1, 0.0], [(u0 + u1) / 2.0, tip]],
             BuildingMat::Oak,
-            shade_rgb(c, 1.6),
+            shade_rgb(c, 1.15),
         );
     }
 }
@@ -944,8 +1118,20 @@ fn palisade_stretch(o: &mut Out, m: &mut BuildingMesh, w: &TownWall, i: usize, d
             }
             let yg = ya + (yb - ya) * f;
             let s = seed0.wrapping_add(q as u32 * 31);
-            let y1 = yg + FOOTING + w.height + 0.3 * wobble(s, 3);
+            let mut y1 = yg + FOOTING + w.height + 0.3 * wobble(s, 3);
             let r = 0.17 + 0.025 * wobble(s, 4);
+            let mut tip = 0.45 + 0.1 * wobble(s, 5);
+            // A few points rotted or split off.
+            if wobble(s, 10) > 0.86 {
+                y1 -= 0.35 + 0.3 * (wobble(s, 11) + 1.0) / 2.0;
+                tip = 0.08;
+            }
+            // Old logs, silvered unevenly; a fresh one here and there.
+            let shade_k = if wobble(s, 12) > 0.93 {
+                1.35
+            } else {
+                1.0 + 0.16 * wobble(s, 6)
+            };
             log(
                 o,
                 x,
@@ -953,9 +1139,9 @@ fn palisade_stretch(o: &mut Out, m: &mut BuildingMesh, w: &TownWall, i: usize, d
                 yg + FOOTING - 0.15,
                 y1,
                 r,
-                0.45 + 0.1 * wobble(s, 5),
+                tip,
                 s,
-                shade_rgb(PINE, 1.0 + 0.1 * wobble(s, 6)),
+                shade_rgb(PINE, shade_k),
             );
         }
         // Two iron bands round the outside.
