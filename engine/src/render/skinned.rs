@@ -792,6 +792,8 @@ pub struct GpuSkinnedEntity {
     /// A sphere around the posed character in the world, renewed with
     /// every pose; what the views cull it by.
     pub bounds: Bounds,
+    /// The model the meshes came from (`Arc::as_ptr`), to notice a new one.
+    pub model_key: usize,
     pub meshes: Vec<GpuSkinnedMesh>,
     pub instance_buf: wgpu::Buffer,
     pub joint_buf: wgpu::Buffer,
@@ -855,6 +857,7 @@ impl GpuSkinnedEntity {
                 centre: transform.w_axis.truncate(),
                 radius: f32::MAX,
             },
+            model_key: 0,
             meshes,
             instance_buf,
             joint_buf,
