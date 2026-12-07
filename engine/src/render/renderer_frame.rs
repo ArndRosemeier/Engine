@@ -655,8 +655,10 @@ impl Renderer {
                     sky_u = sky_u.with_atmosphere(world);
                 }
                 if world.volumetric_clouds().is_some() {
-                    self.sky.ensure_cloud_noise(&self.device, &self.queue);
-                    sky_u = sky_u.with_volumetric_clouds(world, world.time());
+                    self.sky
+                        .ensure_cloud_noise(&self.device, &self.queue, &self.shadow.cloud_view);
+                    let main_eye = Self::main_scene_camera(world).eye();
+                    sky_u = sky_u.with_volumetric_clouds(world, world.time(), main_eye);
                 }
             }
             self.queue
@@ -762,6 +764,15 @@ impl Renderer {
         if self.shadow.encode_horizon(encoder) {
             self.gpu_stats.terrain_horizon_rebuilds += 1;
         }
+        self.cloud_shadow.encode(
+            &self.device,
+            &self.queue,
+            encoder,
+            world,
+            scene_camera.eye(),
+            self.sky.cloud_noise(),
+            &self.shadow.cloud_view,
+        );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
         self.encode_shadow_pass(encoder, recorded, world);
         self.mark_gpu(encoder, Mark::ShadowDone);

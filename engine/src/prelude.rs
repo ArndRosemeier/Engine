@@ -27,6 +27,7 @@ pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
 pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
+pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
 pub use crate::ground_paint::{Crop, GroundLayers};
@@ -95,7 +96,7 @@ pub use crate::ui_skin::{
 };
 pub use crate::vegetation::{
     shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, Ivy, IvyGrowth,
-    IvyModel, TreeModel, TreeSpecies,
+    IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};

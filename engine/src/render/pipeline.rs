@@ -320,6 +320,8 @@ fn shaft_light(world_p: vec3<f32>) -> vec3<f32> {
         let t = len * (f32(k) + jitter) / f32(SHAFT_STEPS);
         lit += shaft_visibility(u.eye + dir * t, t);
     }
+    // A cloud's shadow is far wider than the shafts' reach: one look.
+    lit *= cloud_light(u.eye + dir * len * 0.5);
     return u.light_color * (sigma * phase * len * lit / f32(SHAFT_STEPS));
 }
 
@@ -471,10 +473,36 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     let p_m = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
     let share = (vec3<f32>(1.0) - trans) / max(tau, vec3<f32>(1e-6));
     // Radiance times pi, the engine's unit (see crate::atmosphere).
-    let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI;
+    let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI
+        * air_cloud_light(world_p, d, dir);
     let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
     return color * trans + sun + ms;
 }
+
+// The share of the sun the air between the eye and `world_p` gets past the
+// clouds (1 without cloud shadows, see cloud_light): where the air lies in
+// a cloud's shadow it scatters no sunlight, so looking towards the sun
+// rays fan out from the gaps and the hazy distance is dappled like the
+// land. The first AIR_CLOUD_REACH_M are sampled, jittered per pixel and
+// frame so TAA smooths the steps.
+fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
+    if shadow.cloud2.x <= 0.0 {
+        return 1.0;
+    }
+    let len = min(d, AIR_CLOUD_REACH_M);
+    let clip = u.view_proj * vec4<f32>(world_p, 1.0);
+    let px = floor(clip.xy / max(clip.w, 1e-4) * vec2<f32>(960.0, 540.0));
+    let jitter = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
+    var sum = 0.0;
+    for (var k = 0; k < AIR_CLOUD_STEPS; k++) {
+        let t = len * (f32(k) + jitter) / f32(AIR_CLOUD_STEPS);
+        sum += cloud_light(u.eye + dir * t);
+    }
+    return sum / f32(AIR_CLOUD_STEPS);
+}
+
+const AIR_CLOUD_REACH_M: f32 = 12000.0;
+const AIR_CLOUD_STEPS: i32 = 8;
 "#;
 
 pub const LIGHTING_WGSL: &str = r#"

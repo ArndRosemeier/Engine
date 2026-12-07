@@ -207,7 +207,7 @@ fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGrou
 /// group (0, after its uniform at binding 0) to the shadow resource group 1.
 fn shadow_resources_as_group1() -> String {
     let mut wgsl = super::shadow::SCENE_SHADOW_WGSL.to_string();
-    for binding in (1..=14).rev() {
+    for binding in [23].into_iter().chain((1..=14).rev()) {
         wgsl = wgsl.replace(
             &format!("@group(0) @binding({binding})"),
             &format!("@group(1) @binding({})", binding - 1),

@@ -76,7 +76,9 @@ impl SkinUi<'_> {
         self.text(Xf::IDENTITY, at, align, text, style, 1.0)
     }
 
-    /// Like [`Self::label`] in a colour of your own.
+    /// Like [`Self::label`] in a colour of your own. The colour's alpha
+    /// fades the whole label, its outline and shadow too, so a label can
+    /// fade in and out (a place name on arrival) without a dark ghost.
     pub fn label_colored(
         &self,
         at: Pos2,
@@ -86,7 +88,30 @@ impl SkinUi<'_> {
         color: Color32,
     ) -> Rect {
         let st = self.skin.text_style(style);
-        self.text_with(Xf::IDENTITY, at, align, text, &st, Some(rgbaf(color)), 1.0)
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        let opaque = Color32::from_rgb(r, g, b);
+        self.text_with(
+            Xf::IDENTITY,
+            at,
+            align,
+            text,
+            &st,
+            Some(rgbaf(opaque)),
+            a as f32 / 255.0,
+        )
+    }
+
+    /// Like [`Self::label`], faded: `alpha` 0..1 fades the text, its
+    /// outline and its shadow together.
+    pub fn label_faded(
+        &self,
+        at: Pos2,
+        align: Align2,
+        text: &str,
+        style: &str,
+        alpha: f32,
+    ) -> Rect {
+        self.text(Xf::IDENTITY, at, align, text, style, alpha.clamp(0.0, 1.0))
     }
 
     /// Wrapped text; returns the height used.
