@@ -69,8 +69,7 @@ impl Renderer {
             ctx.record(slot, draws, batches)
         };
         let recorded: Vec<wgpu::RenderBundle> = if jobs.len() > 1 {
-            use rayon::prelude::*;
-            crate::parallel::frame_pool().install(|| jobs.par_iter().map(record).collect())
+            crate::parallel::frame_map(&jobs, record)
         } else {
             jobs.iter().map(record).collect()
         };
@@ -549,11 +548,8 @@ impl Renderer {
             drop(pass);
             encoder.finish()
         };
-        let buffers: Vec<wgpu::CommandBuffer> = {
-            use rayon::prelude::*;
-            crate::parallel::frame_pool().install(|| views.into_par_iter().map(record).collect())
-        };
-        // `collect` keeps the views' order whatever thread finished first.
+        // The buffers come back in the views' order whatever thread finished first.
+        let buffers: Vec<wgpu::CommandBuffer> = crate::parallel::frame_map_vec(views, record);
         recorded.extend(buffers);
     }
 

@@ -1243,7 +1243,7 @@ impl VoxelTerrainGpu {
             }
             self.sampling.insert(node, (faces, gather.clone()));
             let (tx, gen) = (self.sampled.clone(), self.sample_gen);
-            rayon::spawn(move || {
+            crate::parallel::background_pool().spawn(move || {
                 let samples = gather.run();
                 let (vertex_count, index_count, cells) = count_surface(&samples, faces);
                 tx.lock().expect("sampled regions").push(Sampled {
