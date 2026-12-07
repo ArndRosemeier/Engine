@@ -14,6 +14,10 @@
 //!
 //! Lit shaders read the probes through `gi_irradiance` (see `shadow.rs`) in
 //! place of the plain sky dome.
+//!
+//! Under the land (a cave, where the scene knows the land's top: `land_top`
+//! in `shadow.rs`) a ray that leaves the box, or runs out of steps, has not
+//! found the sky: the cave goes on past the box. It brings no light.
 
 use crate::mesh::{InstanceRaw, Vertex};
 use bytemuck::{Pod, Zeroable};
@@ -771,6 +775,8 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         let frac = start - floor(start);
         var t_max = select(frac, vec3<f32>(1.0) - frac, dir > vec3<f32>(0.0)) * inv;
         var radiance = gi_sky(dir);
+        var t_end = 0.0;
+        var hit_something = false;
         for (var s = 0u; s < MAX_STEPS; s++) {
             // The axis to step along, as a 0/1 mask: DirectX's FXC compiler
             // cannot write vector components picked by a runtime index.
@@ -783,6 +789,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
             let t = dot(t_max, mask);
             cell += step * vec3<i32>(mask);
             t_max += inv * mask;
+            t_end = t;
             if !inside(cell) {
                 break;
             }
@@ -791,8 +798,14 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
                 let n = select(vec3<f32>(0.0), -vec3<f32>(step), mask > vec3<f32>(0.5));
                 let hit = gi.origin + (start + dir * t) * gi.voxel;
                 radiance = hit_radiance(v.rgb, hit + n * 0.05, n);
+                hit_something = true;
                 break;
             }
+        }
+        if !hit_something {
+            // The ray saw the sky, unless it ended under the land.
+            let end = gi.origin + (start + dir * t_end) * gi.voxel;
+            radiance *= 1.0 - under_land_at(end);
         }
         mean += radiance;
         lin_r += radiance.r * dir;
