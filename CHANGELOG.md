@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.181 (2026-12-07)
+
+- Streamed sounds: `SoundStream` plays a sound file (wav, ogg, mp3, flac) while it is read, for recorded music and other long pieces: a three minute piece costs a few hundred kilobytes where `Sound::load` holds 60 MB. It is a live sound (`world.play_live`), ends by itself at the end of the file, and its `StreamClock` tells where it is, so `SoundStream::open_at` can go on from there after a fight.
+
 ## 0.180 (2026-12-07)
 
 - The last two loops a running game reached on the shared rayon pool from the main thread (new LOD sets, ground meshes of uploaded meshes) run on the frame's own threads, so they cannot stall a frame for a clock tick or two on Windows either; background workers keep the work they share out to themselves. The hitch log says how long the main thread itself was on a CPU in each phase of a slow frame (far less than the phase took: it waited, for other threads, a lock, the GPU driver or a core), and ENGINE_HITCH_LOG=<file> turns the log on for a game that does not set one. `World::set_hitch_ms` sets from where a frame counts as a hitch (33 ms to start with).
