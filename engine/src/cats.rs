@@ -535,7 +535,7 @@ impl Cats {
         if kinds
             .iter()
             .any(|k| k.0 .0 as usize >= self.kinds.len() || !(k.1.is_finite() && k.1 >= 0.0))
-            || !(total > 0.0)
+            || total <= 0.0
         {
             return Err(EngineError::InvalidValue(format!(
                 "a town's cat kinds must exist and have shares of 0 or more, one above 0: {kinds:?}"
