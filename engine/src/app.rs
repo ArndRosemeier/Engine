@@ -370,6 +370,17 @@ impl App {
         // Screenshot runs hide the button unless ENGINE_WHATS_NEW asks for it.
         let whats_new_env = std::env::var("ENGINE_WHATS_NEW").ok();
         let screenshot_run = self.screenshot_path.is_some() && whats_new_env.is_none();
+        // A screenshot this frame (the run's own, or a verify shot; the
+        // game may queue one too): taken while a loading screen is up, the
+        // main thread shows that frame itself, the screen painted on it.
+        let shot_due = (!self.screenshot_wait
+            && self.screenshot_path.is_some()
+            && self.frame_index + 1 >= self.screenshot_frame)
+            || self
+                .verify
+                .as_ref()
+                .is_some_and(|v| v.shots.contains(&(self.frame_index + 1)));
+        let mut loading_shot = false;
         let update_t = Instant::now();
         let (modal_was_open, full_output) = {
             let (ui_result, full_output) = ui_backend.run_ui(&window, |ui| {
@@ -429,6 +440,14 @@ impl App {
                     // The error must be seen: the window is the main thread's again.
                     self.loading = None;
                     self.loading_fade = None;
+                }
+                if let Some(thread) = self.loading.as_ref() {
+                    if shot_due || world.has_screenshot_queued() {
+                        thread
+                            .screen
+                            .paint_main(ui, time, world.loading.progress, 1.0);
+                        loading_shot = true;
+                    }
                 }
                 if let Some((screen, from, secs)) = self.loading_fade.as_ref() {
                     let k = (time - from) / secs;
@@ -542,8 +561,9 @@ impl App {
             // Unseen, it is drawn only now and then: enough to build its
             // pipelines and land its data, without taking the GPU from the
             // loading screen (and the CPU from loading) every frame.
-            renderer.set_presenting(self.loading.is_none());
+            renderer.set_presenting(self.loading.is_none() || loading_shot);
             let draw_world = match (self.loading.is_some(), self.loading_drawn_at) {
+                (true, _) if loading_shot => true,
                 (false, _) => {
                     self.loading_drawn_at = None;
                     true

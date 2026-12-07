@@ -1057,7 +1057,8 @@ back and fades the screen out over the world (`f.alpha`, painted on the main
 thread for those frames). `paint` runs on two threads, so it captures only
 copies; the skin gets its own memory there (`UiSkin::detached`).
 `world.loading_stats()` says how many frames the screen showed and its longest
-wait. `examples/loading_screen` blocks for 0.4 s per step under one.
+wait. A screenshot (a verify shot) taken while it is up shows the screen: the
+main thread presents that one frame itself. `examples/loading_screen` blocks for 0.4 s per step under one.
 
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
