@@ -127,6 +127,10 @@
     "button": [
       {"colors": ["#0c0e14@0.8"]}
     ],
+    "button_primary": [
+      {"linear": 90, "colors": ["#5a4320@0.92", "#2a1e0e@0.94"]},
+      {"texture": "cracks", "tile": 160, "colors": ["warm@0.12"]}
+    ],
     "dim": [
       {"colors": ["#06080c@0.8"]}
     ],
@@ -174,7 +178,17 @@
     "ink_region": {"font": "ink_caps", "size": 30, "color": "ink"},
     "ink_place": {"font": "ink_caps", "size": 24, "color": "ink"},
     "ink_minor": {"font": "ink_caps", "size": 16, "color": "ink"},
-    "ink_small": {"font": "ink_italic", "size": 15, "color": "ink"}
+    "ink_small": {"font": "ink_italic", "size": 15, "color": "ink"},
+    "heading": {"font": "title", "size": 20, "color": "brass_hi", "outline": "#000000@0.5", "outline_width": 1.2},
+    "button": {"font": "title", "size": 16, "color": "text", "outline": "#000000@0.55", "outline_width": 1.2},
+    "button_primary": {"font": "title", "size": 22, "color": "brass_hi", "outline": "#000000@0.6", "outline_width": 1.5},
+    "button_primary_small": {"font": "title", "size": 16, "color": "brass_hi", "outline": "#000000@0.6", "outline_width": 1.2},
+    "caption": {"font": "title", "size": 13, "color": "text_dim", "outline": "#000000@0.5", "outline_width": 1.2},
+    "value": {"font": "body", "size": 14, "color": "brass_hi", "outline": "#000000@0.5", "outline_width": 1.2},
+    "field": {"font": "body", "size": 19, "color": "text"},
+    "field_hint": {"font": "body", "size": 19, "color": "text_quiet"},
+    "medal": {"font": "title", "size": 11, "color": "text_dim", "outline": "#000000@0.6", "outline_width": 1.2},
+    "medal_on": {"font": "title", "size": 11, "color": "brass_hi", "outline": "#000000@0.6", "outline_width": 1.2}
   },
   "motion": {
     "ring_spin": 60,

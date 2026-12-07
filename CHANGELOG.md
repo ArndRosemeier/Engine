@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.151 (2026-12-07)
+
+- Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N). World::set_escape_quits(false): Escape no longer closes the window, so a game can open its own pause menu with it
+
 ## 0.150 (2026-12-07)
 
 - A running day costs no frame time: when the sun moves, the atmosphere's new sky (20 to 40 ms of work) is worked out on a background thread instead of stalling a frame every second.

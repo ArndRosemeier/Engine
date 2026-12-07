@@ -1147,6 +1147,7 @@ pub struct World {
     fullscreen: bool,
     /// Settings bind-listen: Esc cancels listen only (no close / unlock / quit).
     bind_listen: bool,
+    escape_quits: bool,
     /// Seconds since start, for animated materials.
     time: f32,
     /// How far the camera helpers put their far plane.
@@ -1398,6 +1399,7 @@ impl Default for World {
             pointer_lock: false,
             fullscreen: false,
             bind_listen: false,
+            escape_quits: true,
             time: 0.0,
             view_distance: Camera::default().far(),
             haze: None,

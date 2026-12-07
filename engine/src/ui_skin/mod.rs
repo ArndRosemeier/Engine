@@ -16,6 +16,7 @@
 //! numbers. A skin file holds only what differs from the built-in
 //! moon-glass skin, so another game can restyle everything with one file.
 
+mod menu;
 mod pages;
 mod paint;
 mod skin;
@@ -24,6 +25,7 @@ mod textures;
 mod ui;
 mod widgets;
 
+pub use menu::{ButtonKind, FieldHit};
 pub use pages::{Book, InkMark, ItemHit, Orrery, SlotView};
 pub use paint::Xf;
 pub use skin::{Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
