@@ -26,6 +26,7 @@ mod player;
 mod reverb;
 pub(crate) mod scene;
 mod sound;
+mod stream;
 mod synth;
 
 pub use bank::Stock;
@@ -34,3 +35,4 @@ pub use player::{Audio, ClipId, Play, VoiceId};
 pub use reverb::Reverb;
 pub use scene::{Acoustics, AudioScene, MusicLayer, MusicTrack, PlaySound, SoundId};
 pub use sound::Sound;
+pub use stream::{SoundStream, StreamClock};

@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.181 (2026-12-07)
+## 0.182 (2026-12-07)
 
 - Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly; a home without room gets fewer cats; Cats::prepare makes the crowds while loading
+
+## 0.181 (2026-12-07)
+
+- Streamed sounds: `SoundStream` plays a sound file (wav, ogg, mp3, flac) while it is read, for recorded music and other long pieces: a three minute piece costs a few hundred kilobytes where `Sound::load` holds 60 MB. It is a live sound (`world.play_live`), ends by itself at the end of the file, and its `StreamClock` tells where it is, so `SoundStream::open_at` can go on from there after a fight.
 
 ## 0.180 (2026-12-07)
 
