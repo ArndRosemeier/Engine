@@ -969,7 +969,7 @@ fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
 const FAR_LIMBS: usize = 4;
 const FAR_LIMB_MIN: f32 = 0.3;
 
-fn build_far(cfg: &SpeciesCfg, sk: &Skeleton) -> Part {
+fn build_far(cfg: &SpeciesCfg, sk: &Skeleton, leaves: &Part) -> Part {
     let mut part = Part::default();
     let env = sk.env;
     let trunk = &sk.branches[0];
@@ -1025,25 +1025,165 @@ fn build_far(cfg: &SpeciesCfg, sk: &Skeleton) -> Part {
             [0.2, 0.5],
         );
     }
-    let (ico_v, ico_t) = icosphere();
-    let c = env.centre();
     let decid = if cfg.evergreen { 0.0 } else { 1.0 };
-    let base = part.verts.len() as u32;
-    for d in ico_v {
-        let mut e = env.extent(d) * 0.97;
-        e *= 1.0 + 0.12 * noise3(0x7ee5, Vec3::new(d.x * 1.7 + 3.1, d.y * 1.7, d.z * 1.7));
-        let p = c + d * e.max(0.3);
-        let (n, _) = env.shade(p);
-        let n = n.lerp(d, 0.4).normalize();
-        let shade = 0.75 + 0.25 * (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
-        let col = cfg.far_color.map(|v| v * shade);
-        let aut = cfg.autumn.map(|v| v * shade * 0.85);
-        far_push(&mut part, p, n, 1.0, decid, col, aut, 0.75);
-    }
-    for [a, b, c] in ico_t {
-        part.tri(base + a, base + b, base + c);
+    let (ico_v, ico_t) = icosphere();
+    // The crown as the leaves actually lie: the tufts in a few clumps, each
+    // clump's hull shrink-wrapped round its own tufts, so a far oak keeps
+    // its lumps and gaps, a cypress its spindle, an umbrella pine its flat
+    // top. With no leaves (or too few), the envelope ball as before.
+    let clumps = leaf_clumps(leaves);
+    let hulls: Vec<(Vec3, Vec<f32>)> = if clumps.is_empty() {
+        let c = env.centre();
+        let ext = ico_v
+            .iter()
+            .map(|&d| {
+                let e = env.extent(d)
+                    * 0.97
+                    * (1.0
+                        + 0.12 * noise3(0x7ee5, Vec3::new(d.x * 1.7 + 3.1, d.y * 1.7, d.z * 1.7)));
+                e.max(0.3)
+            })
+            .collect();
+        vec![(c, ext)]
+    } else {
+        clumps
+            .iter()
+            .map(|(c, pts)| (*c, wrap(*c, pts, &ico_v, &ico_t)))
+            .collect()
+    };
+    for (c, ext) in hulls {
+        let base = part.verts.len() as u32;
+        for (d, e) in ico_v.iter().zip(&ext) {
+            let p = c + *d * *e;
+            let (n, _) = env.shade(p);
+            let n = n.lerp(*d, 0.55).normalize();
+            let shade = 0.75 + 0.25 * (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
+            let col = cfg.far_color.map(|v| v * shade);
+            let aut = cfg.autumn.map(|v| v * shade * 0.85);
+            far_push(&mut part, p, n, 1.0, decid, col, aut, 0.75);
+        }
+        for [a, b, cc] in &ico_t {
+            part.tri(base + a, base + b, base + cc);
+        }
     }
     part
+}
+
+/// Most clumps a far crown is made of.
+const FAR_CLUMPS: usize = 6;
+
+/// The leaf cards' centres and half sizes, gathered into clumps (k-means,
+/// seeded deterministically from the top down): (centre, points).
+fn leaf_clumps(leaves: &Part) -> Vec<(Vec3, Vec<(Vec3, f32)>)> {
+    // Cards are four corners each (see `add_card`).
+    let cards: Vec<(Vec3, f32)> = leaves
+        .verts
+        .chunks_exact(4)
+        .map(|q| {
+            let c = (q[0].p + q[1].p + q[2].p + q[3].p) * 0.25;
+            let r = (q[0].p - q[2].p).length() * 0.5;
+            (c, r)
+        })
+        .collect();
+    if cards.len() < 12 {
+        return vec![];
+    }
+    let k = (cards.len() / 40).clamp(2, FAR_CLUMPS);
+    // Farthest-point start: the highest tuft, then the one farthest from all chosen.
+    let mut centres = vec![cards
+        .iter()
+        .map(|c| c.0)
+        .fold(Vec3::splat(f32::MIN), |a, p| if p.y > a.y { p } else { a })];
+    while centres.len() < k {
+        let far = cards
+            .iter()
+            .map(|c| c.0)
+            .max_by(|a, b| {
+                let da = centres
+                    .iter()
+                    .map(|q| q.distance_squared(*a))
+                    .fold(f32::MAX, f32::min);
+                let db = centres
+                    .iter()
+                    .map(|q| q.distance_squared(*b))
+                    .fold(f32::MAX, f32::min);
+                da.total_cmp(&db)
+            })
+            .expect("cards");
+        centres.push(far);
+    }
+    let mut owner = vec![0usize; cards.len()];
+    for _ in 0..8 {
+        for (i, c) in cards.iter().enumerate() {
+            owner[i] = (0..k)
+                .min_by(|&a, &b| {
+                    centres[a]
+                        .distance_squared(c.0)
+                        .total_cmp(&centres[b].distance_squared(c.0))
+                })
+                .unwrap_or(0);
+        }
+        for (j, centre) in centres.iter_mut().enumerate() {
+            let (sum, n) = cards
+                .iter()
+                .zip(&owner)
+                .filter(|(_, &o)| o == j)
+                .fold((Vec3::ZERO, 0), |(s, n), (c, _)| (s + c.0, n + 1));
+            if n > 0 {
+                *centre = sum / n as f32;
+            }
+        }
+    }
+    (0..k)
+        .map(|j| {
+            (
+                centres[j],
+                cards
+                    .iter()
+                    .zip(&owner)
+                    .filter(|(_, &o)| o == j)
+                    .map(|(c, _)| *c)
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, pts)| pts.len() >= 3)
+        .collect()
+}
+
+/// A hull's radius along each icosphere direction: as far as the clump's
+/// tufts reach that way (within a cone), smoothed once over the sphere and
+/// pulled in a little, so the clumps read as foliage, not as spikes.
+fn wrap(c: Vec3, pts: &[(Vec3, f32)], dirs: &[Vec3], tris: &[[u32; 3]]) -> Vec<f32> {
+    let mean = pts.iter().map(|(p, _)| (*p - c).length()).sum::<f32>() / pts.len() as f32;
+    let raw: Vec<f32> = dirs
+        .iter()
+        .map(|d| {
+            let reach = pts
+                .iter()
+                .filter_map(|(p, r)| {
+                    let v = *p - c;
+                    let l = v.length().max(1e-4);
+                    (v.dot(*d) / l > 0.75).then_some(v.dot(*d) + r * 0.6)
+                })
+                .fold(0.0f32, f32::max);
+            reach.max(mean * 0.55).max(0.25)
+        })
+        .collect();
+    let mut nb = vec![vec![]; dirs.len()];
+    for t in tris {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            nb[a as usize].push(b as usize);
+            nb[b as usize].push(a as usize);
+        }
+    }
+    raw.iter()
+        .enumerate()
+        .map(|(i, &r)| {
+            let n = &nb[i];
+            let avg = n.iter().map(|&j| raw[j]).sum::<f32>() / n.len().max(1) as f32;
+            (r * 0.5 + avg * 0.5) * 0.92
+        })
+        .collect()
 }
 
 // -------------------------------------------------------------------------
@@ -1290,7 +1430,7 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
     let seed = variant * 131 + 7;
     let wood = build_wood(&cfg, &sk, seed, usize::MAX);
     let leaves = build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 1.0);
-    let far = build_far(&cfg, &sk);
+    let far = build_far(&cfg, &sk, &leaves);
     let mid_wood = build_wood(&cfg, &sk, seed, cfg.levels.len().saturating_sub(1).max(1));
     let mid_leaves = build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.5);
     let height = sk.height.max(leaves.max_y());

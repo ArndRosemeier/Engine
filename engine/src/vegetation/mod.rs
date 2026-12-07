@@ -325,7 +325,7 @@ mod tests {
             let m = tree_model(s, 1).expect("tree grows");
             let (near, mid, far) = (m.near.face_count(), m.mid.face_count(), m.far.face_count());
             assert!(near > mid && mid > far, "{s:?}: {near} > {mid} > {far}");
-            assert!(far < 400, "{s:?} far hull has {far} faces");
+            assert!(far < 700, "{s:?} far hull has {far} faces");
             assert!((4.5..25.0).contains(&m.height), "{s:?} height {}", m.height);
             assert!(m.near.albedo().is_some() && m.far.albedo().is_none());
             let (lo, hi) = m.near.bounds().expect("bounds");
