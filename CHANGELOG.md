@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.164 (2026-12-07)
+## 0.165 (2026-12-07)
 
 - Grass grows on the land seen through a portal (World::ground_map_view), drawn only inside the opening
+
+## 0.164 (2026-12-07)
+
+- Small life: butterflies, songbird flocks that lift off when you come near, midges, fireflies after dusk and moths round lamps (engine::critters, examples/critters). Herds learn wild-animal manners: a run clip, alert and flee from a threat (Herds::alarm, alert), and take an animal out for a fight and put it back (take, put_back)
 
 ## 0.163 (2026-12-07)
 
