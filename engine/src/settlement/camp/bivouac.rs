@@ -31,6 +31,9 @@ pub struct BivouacSite<'a> {
     pub shelters: usize,
     /// Whether a bone totem stands at its edge.
     pub totem: bool,
+    /// Uncut standing stones in an arc behind the totem (0 to 9): a place
+    /// of rites. None without a totem.
+    pub stones: usize,
     /// Ground height.
     pub height: GroundFn<'a>,
 }
@@ -44,6 +47,7 @@ impl<'a> BivouacSite<'a> {
             z,
             shelters,
             totem: true,
+            stones: 0,
             height,
         }
     }
@@ -198,6 +202,36 @@ pub fn plan_bivouac(site: &BivouacSite) -> CampPlan {
         let (sx, sz) = (cx + (d - 1.7) * a.cos(), cz + (d - 1.7) * a.sin());
         spot(&mut plan, CampSpotKind::Chant, sx, sz, face(sx, sz, x, z));
         taken.push((sx, sz, 0.5));
+        // Standing stones behind it, an uneven arc open to the fire.
+        let n = site.stones.min(9);
+        let ring = 3.4 + 0.25 * n as f64;
+        for i in 0..n {
+            let t = if n > 1 {
+                i as f64 / (n - 1) as f64 - 0.5
+            } else {
+                0.0
+            };
+            let b = a + t * (0.5 * n as f64).min(3.6) + r.range(-0.08, 0.08);
+            let d = ring + r.range(-0.3, 0.3);
+            let (mx, mz) = (sx + d * b.cos(), sz + d * b.sin());
+            // One that would stand in a lean-to is left out.
+            if free(&taken, mx, mz, 0.9) {
+                put(
+                    &mut plan,
+                    CampThing::Megalith,
+                    mx,
+                    mz,
+                    r.range(0.0, TAU),
+                    0.0,
+                );
+                taken.push((mx, mz, 1.0));
+            }
+        }
+        if n > 0 {
+            // The ground before the stones is trodden too.
+            plan.trodden
+                .push([sx + 1.2 * a.cos(), sz + 1.2 * a.sin(), ring * 0.8]);
+        }
     }
     // Gear, where there is room: a drying rack, spears, firewood, bones.
     let mut things = vec![
@@ -249,9 +283,19 @@ pub fn plan_bivouac(site: &BivouacSite) -> CampPlan {
         if i == 2 && shelters < 3 {
             break;
         }
-        let d = rad + r.range(2.0, 3.5);
-        let (x, z) = (cx + d * a.cos(), cz + d * a.sin());
+        // Clear of the standing stones: a little further round if need be.
+        let mut a = a;
+        let (mut x, mut z);
+        loop {
+            let d = rad + r.range(2.0, 3.5);
+            (x, z) = (cx + d * a.cos(), cz + d * a.sin());
+            if free(&taken, x, z, 0.6) {
+                break;
+            }
+            a -= side * 0.3;
+        }
         spot(&mut plan, CampSpotKind::Guard, x, z, face(cx, cz, x, z));
+        taken.push((x, z, 0.6));
     }
     // Free ground to stand about on, between the fire and the edge.
     let mut made = 0;
@@ -620,8 +664,25 @@ mod tests {
         let height = |x: f64, z: f64| 1.5 * (x / 30.0).sin() + (z / 40.0).cos();
         for seed in 1..=12u32 {
             for shelters in 1..=5usize {
-                let plan = plan_bivouac(&BivouacSite::new(seed, 10.0, -5.0, shelters, &height));
-                let what = format!("seed {seed}, {shelters} shelters");
+                // Every other one is a place of rites, with standing stones.
+                let stones = if (seed + shelters as u32) % 2 == 0 {
+                    5
+                } else {
+                    0
+                };
+                let mut site = BivouacSite::new(seed, 10.0, -5.0, shelters, &height);
+                site.stones = stones;
+                let plan = plan_bivouac(&site);
+                let what = format!("seed {seed}, {shelters} shelters, {stones} stones");
+                let megaliths = plan
+                    .pieces
+                    .iter()
+                    .filter(|p| p.kind == CampThing::Megalith)
+                    .count();
+                assert!(
+                    megaliths <= stones && megaliths + 1 >= stones,
+                    "{what}: {megaliths}"
+                );
                 assert_eq!(plan.tents.len(), shelters, "{what}");
                 assert_eq!(plan.fires().len(), 1, "{what}");
                 let count = |k: CampSpotKind| plan.spots.iter().filter(|s| s.kind == k).count();

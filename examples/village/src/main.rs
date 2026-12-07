@@ -459,7 +459,13 @@ fn bivouac(
     shelters: usize,
     view: &str,
 ) -> EngineResult<()> {
-    let plan = plan_bivouac(&BivouacSite::new(seed, 0.0, 0.0, shelters, &height));
+    let mut site = BivouacSite::new(seed, 0.0, 0.0, shelters, &height);
+    // VILLAGE_STONES=<n>: standing stones behind the totem.
+    site.stones = std::env::var("VILLAGE_STONES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let plan = plan_bivouac(&site);
     // The meadow, worn to bare earth where the camp is trodden.
     let n = 120;
     let half = 60.0;
