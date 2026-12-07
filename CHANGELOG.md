@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.142 (2026-12-07)
+
+- Ivy lies on the stone: climbing leaves stay within 2 cm of the face, tilt out only a little and never reach past the face's corners (near and far), so from an angle ivy no longer reads as a green strip floating beside a wall
+
 ## 0.141 (2026-12-07)
 
 - Harbour life: warehouses on the quay turn their gables to it and haul goods up through loading doors under a hoist beam (pulley, rope, a crate or bale on the hook); a sea wall runs from the quay's end out past the piers and round, with a parapet to the sea and a lighthouse on its head (red band, gallery, glass lantern, copper cap); mooring rings in the quay's face; coping blocks no longer grow moss. Village example: VILLAGE_VIEW=warehouse and light
