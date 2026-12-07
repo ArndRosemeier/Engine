@@ -18,7 +18,11 @@
 //! lime-washed houses over limestone, low tile roofs, arcades and balconies;
 //! `valenport` is the coastal town with quarters of dwarves (dark basalt,
 //! grilles), elves (pale stone, copper roofs, spires) and halflings (views
-//! `dwarf`, `elf`); `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
+//! `dwarf`, `elf`); `frontier` builds Oakhaven: dark pine frames, steep
+//! shingle roofs and a palisade with timber towers and beacons (views `gate`,
+//! `walk` on the wall walk, `wallair`); a capital (`VILLAGE_SIZE=4`) gets
+//! its stone wall (same views), and `VILLAGE_WALL=stone|palisade` walls any
+//! town; `orc` lays out a war-camp. `VILLAGE_GROUND=painted` lays
 //! it on streamed, painted ground (`settlement::ground::TownGround`): grass
 //! blades, cobbles with weeds in their joints, gravel lanes, earth roads with
 //! ruts, trodden earth by doors and wells, and level pads under the houses.
@@ -29,8 +33,9 @@ use engine::settlement::camp::{plan_camp, CampSite, CampThing};
 use engine::settlement::harbour::HarbourSite;
 use engine::settlement::town::{
     plan_town, BuildingForm, BuildingKind, Culture, District, FixtureKind, StreetKind, TownPlan,
-    TownSite,
+    TownSite, WallRules,
 };
+use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
     draw::{chimney_tops, spawn_camp, spawn_town},
     geom2::point_in_poly,
@@ -217,7 +222,15 @@ fn trees_round(plan: &TownPlan) -> EngineResult<Vec<Place>> {
                 .streets
                 .iter()
                 .any(|s| dist_to_line(&s.pts, x, z) < s.width / 2.0 + 5.0);
-            !inside && !road && (x - cx).hypot(z - cz) > plan.radius * 0.9 && height(x, z) > 0.8
+            let wall = plan
+                .wall
+                .as_ref()
+                .is_some_and(|w| inside_wall(w, x, z) || dist_to_line(&w.ring, x, z) < 9.0);
+            !inside
+                && !road
+                && !wall
+                && (x - cx).hypot(z - cz) > plan.radius * 0.9
+                && height(x, z) > 0.8
         })
         .places();
     places
@@ -413,7 +426,15 @@ fn main() -> EngineResult<()> {
                         dz: 1.0,
                     });
                 }
-                if culture == "halfling" {
+                if culture == "frontier" {
+                    // Oakhaven: a frontier town in a stockade of pine logs.
+                    site.culture = Culture::frontier();
+                    site.wall = Some(WallRules {
+                        out: 8.0,
+                        height: 4.6,
+                        every: 38.0,
+                    });
+                } else if culture == "halfling" {
                     site.culture = Culture::halfling();
                 } else if culture == "coastal" {
                     site.culture = Culture::coastal();
@@ -442,6 +463,19 @@ fn main() -> EngineResult<()> {
                             from: 0.45,
                         },
                     ];
+                }
+                // VILLAGE_WALL=stone|palisade walls any town.
+                if let Ok(k) = std::env::var("VILLAGE_WALL") {
+                    site.culture.rampart = if k == "palisade" {
+                        Rampart::Palisade
+                    } else {
+                        Rampart::Stone
+                    };
+                    site.wall = Some(WallRules {
+                        out: 9.0,
+                        height: if k == "palisade" { 4.6 } else { 8.0 },
+                        every: if k == "palisade" { 38.0 } else { 50.0 },
+                    });
                 }
                 let plan = plan_town(&site);
 
@@ -501,6 +535,23 @@ fn main() -> EngineResult<()> {
 
                 spawn_town(world, &plan, &height)?;
 
+                // Beacons burning on the wall's towers.
+                if let Some(w) = &plan.wall {
+                    for b in beacons(w) {
+                        let at = Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32);
+                        world
+                            .particles_mut()
+                            .start(ParticleEmitter::flames(at, 0.8))?;
+                        world
+                            .particles_mut()
+                            .start(ParticleEmitter::smoke(at + Vec3::Y * 0.8, 0.5))?;
+                        world.add_lamp(Lamp::fire(at + Vec3::Y * 0.4))?;
+                    }
+                    world.report("wall towers", w.towers.len());
+                    world.report("wall gates", w.gates.len());
+                    world.check("the walled town has gates", !w.gates.is_empty());
+                }
+
                 // Smoke from every other chimney: cooking fires and the smithy.
                 for (i, c) in chimney_tops(&plan).into_iter().enumerate() {
                     if i % 2 == 0 {
@@ -514,7 +565,14 @@ fn main() -> EngineResult<()> {
                 // Trees round the village: oaks, limes and birches in clumps,
                 // off the streets and out of the plots.
                 let trees = trees_round(&plan)?;
-                let kinds = if coast {
+                let kinds = if culture == "frontier" {
+                    [
+                        (TreeSpecies::Spruce, 0),
+                        (TreeSpecies::Fir, 1),
+                        (TreeSpecies::Pine, 2),
+                        (TreeSpecies::Spruce, 3),
+                    ]
+                } else if coast {
                     [
                         (TreeSpecies::Cypress, 0),
                         (TreeSpecies::Plane, 1),
@@ -689,6 +747,50 @@ fn main() -> EngineResult<()> {
                         let y = p.deck_y as f32;
                         scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
                         scene.at = Vec3::new(ax as f32, y + 2.0, az as f32);
+                    }
+                } else if let (true, Some(w)) = (
+                    view == "gate" || view == "walk" || view == "wallair",
+                    &plan.wall,
+                ) {
+                    // Before the first gate, on the wall walk beside it, or
+                    // above the fields outside it.
+                    let g = w.gates[0];
+                    let (ox, oz) = (g.angle.cos(), g.angle.sin());
+                    let (sx, sz) = (-oz, ox);
+                    let y = |x: f64, z: f64| height(x, z) as f32;
+                    if view == "gate" {
+                        let (ex, ez) = (g.x + ox * 17.0 + sx * 4.0, g.z + oz * 17.0 + sz * 4.0);
+                        scene.eye = Vec3::new(ex as f32, y(ex, ez) + 1.7, ez as f32);
+                        scene.at = Vec3::new(g.x as f32, g.y as f32 + 3.2, g.z as f32);
+                    } else if view == "walk" {
+                        // Up on the walk a few metres along, looking along the wall.
+                        let n = w.ring.len() / 2;
+                        let k = (0..n)
+                            .min_by(|&a, &b| {
+                                let d = |i: usize| {
+                                    (w.ring[i * 2] - g.x - sx * 14.0)
+                                        .hypot(w.ring[i * 2 + 1] - g.z - sz * 14.0)
+                                };
+                                d(a).total_cmp(&d(b))
+                            })
+                            .unwrap_or(0);
+                        let (ex, ez) = (w.ring[k * 2] - ox * 0.9, w.ring[k * 2 + 1] - oz * 0.9);
+                        let wy = w.ring_y[k] + 0.6 + w.height - 1.55;
+                        scene.eye = Vec3::new(ex as f32, wy as f32 + 1.65, ez as f32);
+                        let j = (k + 6) % n;
+                        scene.at = Vec3::new(
+                            w.ring[j * 2] as f32,
+                            wy as f32 + 1.2,
+                            w.ring[j * 2 + 1] as f32,
+                        );
+                    } else {
+                        let (ex, ez) = (g.x + ox * 60.0 + sx * 30.0, g.z + oz * 60.0 + sz * 30.0);
+                        scene.eye = Vec3::new(ex as f32, y(ex, ez) + 34.0, ez as f32);
+                        scene.at = Vec3::new(
+                            g.x as f32 - ox as f32 * 25.0,
+                            g.y as f32,
+                            g.z as f32 - oz as f32 * 25.0,
+                        );
                     }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;

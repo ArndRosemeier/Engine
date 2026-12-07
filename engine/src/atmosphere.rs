@@ -27,6 +27,8 @@
 //! transmittance; sky colours are radiance times pi, so a uniform sky of
 //! colour `c` lights an upward surface with `c`.
 
+use std::sync::{Arc, OnceLock};
+
 use glam::Vec3;
 
 use crate::error::{EngineError, EngineResult};
@@ -514,21 +516,42 @@ pub struct AtmosphereLight {
 }
 
 /// An atmosphere with its tables, updated as the sun moves.
+///
+/// A running day moves the sun a little every second, and a new sky takes
+/// a few tens of milliseconds to work out: after the first one, that work
+/// runs on a background thread while the frames go on with the last sky,
+/// so a moving sun costs no frame time. A verify run (and a big jump of
+/// the sun or the eye) works it out within the frame instead.
 #[derive(Clone, Debug)]
 pub struct AtmosphereState {
-    tables: Tables,
+    tables: Arc<Tables>,
     key: Option<(Vec3, f32)>,
     light: Option<AtmosphereLight>,
     version: u64,
+    /// The sky being worked out in the background, for the key it holds.
+    pending: Option<Arc<SkyJob>>,
 }
+
+/// One sky worked out off the frame.
+#[derive(Debug)]
+struct SkyJob {
+    key: (Vec3, f32),
+    done: OnceLock<AtmosphereLight>,
+}
+
+/// The sun moves farther than this between two skies, or the eye climbs
+/// farther, before the frame waits for the new one: a jump, not a day.
+const JUMP_COS: f32 = 0.998_629_5; // cos 3 degrees
+const JUMP_ALTITUDE_M: f32 = 500.0;
 
 impl AtmosphereState {
     pub fn new(air: Atmosphere) -> Self {
         Self {
-            tables: Tables::new(air),
+            tables: Arc::new(Tables::new(air)),
             key: None,
             light: None,
             version: 0,
+            pending: None,
         }
     }
 
@@ -549,11 +572,12 @@ impl AtmosphereState {
             ..air
         } == old;
         if same_tables {
-            self.tables.air = air;
+            Arc::make_mut(&mut self.tables).air = air;
         } else {
-            self.tables = Tables::new(air);
+            self.tables = Arc::new(Tables::new(air));
         }
         self.key = None;
+        self.pending = None;
     }
 
     pub fn light(&self) -> Option<&AtmosphereLight> {
@@ -561,109 +585,148 @@ impl AtmosphereState {
     }
 
     /// Recompute the sky for a sun direction (world space, +Y up) and an eye
-    /// altitude in metres; cheap when neither moved noticeably.
+    /// altitude in metres; cheap when neither moved noticeably. A small move
+    /// is worked out in the background and shows a frame or two later.
     pub fn update(&mut self, sun: Vec3, eye_altitude_m: f32) -> &AtmosphereLight {
         let sun = sun.normalize_or(Vec3::Y);
         let alt = eye_altitude_m.clamp(1.0, 50_000.0);
-        let fresh = match self.key {
-            Some((s, h)) => s.dot(sun) > (0.05_f32.to_radians()).cos() && (h - alt).abs() < 50.0,
-            None => false,
+        let near = |key: (Vec3, f32), cos: f32, metres: f32| {
+            key.0.dot(sun) > cos && (key.1 - alt).abs() < metres
         };
-        if !fresh || self.light.is_none() {
-            self.version += 1;
-            self.light = Some(self.compute(sun, alt));
-            self.key = Some((sun, alt));
+        // A finished background sky comes in first.
+        if let Some(job) = self.pending.as_ref().filter(|j| j.done.get().is_some()) {
+            let key = job.key;
+            let light = job.done.get().cloned();
+            self.pending = None;
+            self.install(light.expect("checked above"), key);
+        }
+        let fresh_cos = 0.05_f32.to_radians().cos();
+        let fresh = self.key.is_some_and(|k| near(k, fresh_cos, 50.0));
+        if self.light.is_none() || !fresh {
+            let small = self.key.is_some_and(|k| near(k, JUMP_COS, JUMP_ALTITUDE_M));
+            if self.light.is_none() || !small || crate::verify::steady_frames() {
+                self.pending = None;
+                let light = compute(&self.tables, sun, alt);
+                self.install(light, (sun, alt));
+            } else if self.pending.is_none() {
+                let job = Arc::new(SkyJob {
+                    key: (sun, alt),
+                    done: OnceLock::new(),
+                });
+                let (tables, work) = (self.tables.clone(), job.clone());
+                let spawned =
+                    std::thread::Builder::new()
+                        .name("engine-sky".into())
+                        .spawn(move || {
+                            let _ = work.done.set(compute(&tables, work.key.0, work.key.1));
+                        });
+                match spawned {
+                    Ok(_) => self.pending = Some(job),
+                    Err(_) => {
+                        let light = compute(&self.tables, sun, alt);
+                        self.install(light, (sun, alt));
+                    }
+                }
+            }
         }
         self.light.as_ref().expect("computed above")
     }
 
-    fn compute(&self, sun_world: Vec3, alt: f32) -> AtmosphereLight {
-        let t = &self.tables;
-        let a = &t.air;
-        let e = a.sun_illuminance;
-        let r = a.ground_radius_m + alt;
-        // Sun-relative frame: the sun in the x-y plane.
-        let sun = Vec3::new(
-            (sun_world.x * sun_world.x + sun_world.z * sun_world.z).sqrt(),
-            sun_world.y,
-            0.0,
-        )
-        .normalize_or(Vec3::Y);
-        let mut sky_view = vec![[0.0_f32; 4]; SKY_VIEW_W * SKY_VIEW_H];
-        let mut grid = vec![Vec3::ZERO; SKY_VIEW_W * SKY_VIEW_H];
-        for j in 0..SKY_VIEW_H {
-            let el = sky_view_elevation(j as f32 / (SKY_VIEW_H - 1) as f32);
-            // Below the horizon: the air seen against the ground, which the
-            // terrain hides; the horizon's row is copied there instead.
-            let el = el.max(0.0);
-            for i in 0..SKY_VIEW_W {
-                let az = i as f32 / (SKY_VIEW_W - 1) as f32 * PI;
-                let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
-                let l = t.sky_radiance(r, dir, sun, 30) * e;
-                grid[j * SKY_VIEW_W + i] = l;
-                sky_view[j * SKY_VIEW_W + i] = [l.x, l.y, l.z, 1.0];
-            }
+    fn install(&mut self, mut light: AtmosphereLight, key: (Vec3, f32)) {
+        self.version += 1;
+        light.version = self.version;
+        self.light = Some(light);
+        self.key = Some(key);
+    }
+}
+
+/// The sky for a sun direction and an eye altitude (`version` 0: the
+/// state numbers it when it takes it).
+fn compute(t: &Tables, sun_world: Vec3, alt: f32) -> AtmosphereLight {
+    let a = &t.air;
+    let e = a.sun_illuminance;
+    let r = a.ground_radius_m + alt;
+    // Sun-relative frame: the sun in the x-y plane.
+    let sun = Vec3::new(
+        (sun_world.x * sun_world.x + sun_world.z * sun_world.z).sqrt(),
+        sun_world.y,
+        0.0,
+    )
+    .normalize_or(Vec3::Y);
+    let mut sky_view = vec![[0.0_f32; 4]; SKY_VIEW_W * SKY_VIEW_H];
+    let mut grid = vec![Vec3::ZERO; SKY_VIEW_W * SKY_VIEW_H];
+    for j in 0..SKY_VIEW_H {
+        let el = sky_view_elevation(j as f32 / (SKY_VIEW_H - 1) as f32);
+        // Below the horizon: the air seen against the ground, which the
+        // terrain hides; the horizon's row is copied there instead.
+        let el = el.max(0.0);
+        for i in 0..SKY_VIEW_W {
+            let az = i as f32 / (SKY_VIEW_W - 1) as f32 * PI;
+            let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
+            let l = t.sky_radiance(r, dir, sun, 30) * e;
+            grid[j * SKY_VIEW_W + i] = l;
+            sky_view[j * SKY_VIEW_W + i] = [l.x, l.y, l.z, 1.0];
         }
-        // Irradiance from the table: cosine-weighted sums over the upper
-        // hemisphere. Table values are radiance times pi.
-        let mut up = Vec3::ZERO;
-        let mut toward = Vec3::ZERO;
-        let mut away = Vec3::ZERO;
-        let mut side = Vec3::ZERO;
-        let mut horizon = Vec3::ZERO;
-        const N_EL: usize = 24;
-        const N_AZ: usize = 48;
-        let d_el = PI * 0.5 / N_EL as f32;
-        let d_az = 2.0 * PI / N_AZ as f32;
-        let lookup = |dir: Vec3| -> Vec3 {
-            let el = dir.y.clamp(-1.0, 1.0).asin();
-            let az = dir.z.abs().atan2(dir.x);
-            let c = (el / (PI * 0.5)).clamp(-1.0, 1.0);
-            let v = 0.5 + 0.5 * c.signum() * c.abs().sqrt();
-            bilinear(&grid, SKY_VIEW_W, SKY_VIEW_H, az / PI, v)
-        };
-        for k in 0..N_EL {
-            let el = (k as f32 + 0.5) * d_el;
-            for m in 0..N_AZ {
-                let az = (m as f32 + 0.5) * d_az;
-                let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
-                let l = lookup(dir) / PI;
-                let d_omega = el.cos() * d_el * d_az;
-                up += l * dir.y * d_omega;
-                toward += l * dir.x.max(0.0) * d_omega;
-                away += l * (-dir.x).max(0.0) * d_omega;
-                let horiz = (dir.x * dir.x + dir.z * dir.z).sqrt();
-                // A vertical wall facing every way in turn: the average of
-                // cos to its normal over azimuths is horiz / pi.
-                side += l * horiz / PI * d_omega;
-            }
-        }
+    }
+    // Irradiance from the table: cosine-weighted sums over the upper
+    // hemisphere. Table values are radiance times pi.
+    let mut up = Vec3::ZERO;
+    let mut toward = Vec3::ZERO;
+    let mut away = Vec3::ZERO;
+    let mut side = Vec3::ZERO;
+    let mut horizon = Vec3::ZERO;
+    const N_EL: usize = 24;
+    const N_AZ: usize = 48;
+    let d_el = PI * 0.5 / N_EL as f32;
+    let d_az = 2.0 * PI / N_AZ as f32;
+    let lookup = |dir: Vec3| -> Vec3 {
+        let el = dir.y.clamp(-1.0, 1.0).asin();
+        let az = dir.z.abs().atan2(dir.x);
+        let c = (el / (PI * 0.5)).clamp(-1.0, 1.0);
+        let v = 0.5 + 0.5 * c.signum() * c.abs().sqrt();
+        bilinear(&grid, SKY_VIEW_W, SKY_VIEW_H, az / PI, v)
+    };
+    for k in 0..N_EL {
+        let el = (k as f32 + 0.5) * d_el;
         for m in 0..N_AZ {
             let az = (m as f32 + 0.5) * d_az;
-            horizon += lookup(Vec3::new(az.cos(), 0.0, az.sin())) / N_AZ as f32;
+            let dir = Vec3::new(el.cos() * az.cos(), el.sin(), el.cos() * az.sin());
+            let l = lookup(dir) / PI;
+            let d_omega = el.cos() * d_el * d_az;
+            up += l * dir.y * d_omega;
+            toward += l * dir.x.max(0.0) * d_omega;
+            away += l * (-dir.x).max(0.0) * d_omega;
+            let horiz = (dir.x * dir.x + dir.z * dir.z).sqrt();
+            // A vertical wall facing every way in turn: the average of
+            // cos to its normal over azimuths is horiz / pi.
+            side += l * horiz / PI * d_omega;
         }
-        let ts = t.transmittance(r, sun.y);
-        // The sun's disc sinks below the horizon over half a degree.
-        let disc = smoothstep(-0.0045, 0.0045, sun.y);
-        let sun_light = ts * e * disc;
-        // The ground under the sun and the sky, reflected up.
-        let ground_e = sun_light * sun.y.max(0.0) + up;
-        let down = ground_e * a.ground_albedo;
-        // A wall sees half sky, half ground: the ground's light comes in
-        // as well. The sun-side term is the sky's own asymmetry.
-        let side_all = side + down * 0.5;
-        AtmosphereLight {
-            sun: sun_light,
-            sun_transmittance: ts,
-            irradiance_up: up,
-            irradiance_side: side_all,
-            irradiance_down: down,
-            irradiance_sun_side: (toward - away) * 0.5,
-            haze_ambient: t.ms_lookup(r, sun.y) * e * PI,
-            horizon,
-            sky_view,
-            version: self.version,
-        }
+    }
+    for m in 0..N_AZ {
+        let az = (m as f32 + 0.5) * d_az;
+        horizon += lookup(Vec3::new(az.cos(), 0.0, az.sin())) / N_AZ as f32;
+    }
+    let ts = t.transmittance(r, sun.y);
+    // The sun's disc sinks below the horizon over half a degree.
+    let disc = smoothstep(-0.0045, 0.0045, sun.y);
+    let sun_light = ts * e * disc;
+    // The ground under the sun and the sky, reflected up.
+    let ground_e = sun_light * sun.y.max(0.0) + up;
+    let down = ground_e * a.ground_albedo;
+    // A wall sees half sky, half ground: the ground's light comes in
+    // as well. The sun-side term is the sky's own asymmetry.
+    let side_all = side + down * 0.5;
+    AtmosphereLight {
+        sun: sun_light,
+        sun_transmittance: ts,
+        irradiance_up: up,
+        irradiance_side: side_all,
+        irradiance_down: down,
+        irradiance_sun_side: (toward - away) * 0.5,
+        haze_ambient: t.ms_lookup(r, sun.y) * e * PI,
+        horizon,
+        sky_view,
+        version: 0,
     }
 }
 
@@ -754,6 +817,34 @@ mod tests {
         world.set_atmosphere(None).unwrap();
         assert!(world.atmosphere_light().is_none());
         assert!(world.atmosphere_haze().is_none());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_moving_sun_is_worked_out_off_the_frame() {
+        let mut s = AtmosphereState::new(Atmosphere::earth());
+        let first = s.update(sun_at(30.0), 10.0).version;
+        // Half a degree on: the frame keeps the last sky and goes on.
+        let start = std::time::Instant::now();
+        assert_eq!(s.update(sun_at(30.5), 10.0).version, first);
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(5),
+            "the frame waited"
+        );
+        let mut new = first;
+        for _ in 0..400 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            new = s.update(sun_at(30.5), 10.0).version;
+            if new != first {
+                break;
+            }
+        }
+        assert!(new > first, "the background sky never came");
+        let want = compute(&s.tables, sun_at(30.5), 10.0);
+        assert!((luma(s.light().unwrap().irradiance_up) - luma(want.irradiance_up)).abs() < 1e-4);
+        // A jump (the hour set by hand) is worked out at once.
+        let jumped = s.update(sun_at(60.0), 10.0).version;
+        assert!(jumped > new);
     }
 
     #[test]
