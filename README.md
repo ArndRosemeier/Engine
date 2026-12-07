@@ -738,6 +738,23 @@ attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
 .whole_body_below("speed", 0.5))` plays it on a trigger while the states go on;
 standing still the whole body swings (footwork and all), running only the
 upper body. Clip events fire for layer clips too (`e.state` is the layer).
+
+**Outfits: garments and armour on a character:** a garment made for the
+character's skeleton (a .glb with the same joint names and rest pose, one
+skinned mesh) is added with `attach_meshes`, which binds it to the body's
+joints by name; `set_animated_model` gives a character the dressed model while
+its animation goes on (clip, time, state machine, foot IK).
+```rust,ignore
+let body = AnimatedModel::load("hero.glb")?; // keep the undressed body
+let mut dressed = body.clone();
+for g in ["garments/tunic.glb", "garments/hauberk.glb"] {
+    dressed.attach_meshes(&AnimatedModel::load(g)?)?;
+}
+world.set_animated_model(hero, Arc::new(dressed))?; // on every equip change
+```
+A garment skinned in another rest pose, or to a joint the body lacks, is
+refused with the joint's name. Skin under a garment can be dropped by editing
+the body mesh's `indices` before the swap.
 `world.layer_weight(id, "upper")` says how strongly one shows. Press L in
 `examples/characters` to compare with a whole-body clip.
 
@@ -1093,7 +1110,7 @@ driver compile. Nothing to call: it is automatic.
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
 | `vegetation::ivy` | `IvyGrowth::new(Ivy::default(), seed)`, then `.climb(foot, along, out, width, height)` for vines up a standing face and `.hang(&edge, out)` for strands from a ledge or arch ring; `.build()` gives near and far meshes (`lod_levels()`) of glossy evergreen leaf sprigs from the vegetation atlas that light, sway and cast shadows like the trees |
-| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (thatch laid in courses with rolled edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls, split-log stacks, hens round their house, greens in the garden beds, round-pole fences along the back yards (`dress::yard_fences`) and ivy up some walls (`spawn_town_ivy`)); `chimney_tops` gives where smoke rises. A port of AssetGenerator's `@futuremagic/settlement`; farmland, harbours and town walls are not ported yet |
+| `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (thatch laid in courses with rolled edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls, split-log stacks, hens round their house, greens in the garden beds, round-pole fences along the back yards (`dress::yard_fences`) ivy up some walls (`spawn_town_ivy`), boxes of flowers under windows, climbing roses arching over doors, and walls darkening towards the ground); `chimney_tops` gives where smoke rises. A port of AssetGenerator's `@futuremagic/settlement`; farmland, harbours and town walls are not ported yet |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
 | `stream` | `WorldStream` + your `WorldGenerator`: huge worlds streamed around the camera (diggable voxels near, height tiles to the horizon, populated tiles, water window) |

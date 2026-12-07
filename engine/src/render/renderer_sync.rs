@@ -285,6 +285,10 @@ impl Renderer {
                 .entry(key)
                 .or_insert_with(|| Arc::new(skinned::SkinReach::of(anim.animator.model())))
                 .bounds(&joints, anim.transform);
+            // A new model on the same character (an outfit change): new buffers.
+            if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
+                self.gpu_skinned.remove(id);
+            }
             match self.gpu_skinned.get_mut(id) {
                 Some(gpu) => {
                     gpu.bounds = bounds;
@@ -336,6 +340,7 @@ impl Renderer {
                         anim.animator.morph_weights(),
                     );
                     gpu.bounds = bounds;
+                    gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
                 }
             }
