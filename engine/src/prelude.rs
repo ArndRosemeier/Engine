@@ -37,6 +37,7 @@ pub use crate::lamps::{Lamp, LampId, LampShape};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
 pub use crate::limits::EngineLimits;
+pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
 pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
 pub use crate::mesh::{Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial};

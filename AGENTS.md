@@ -455,6 +455,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed | `examples/village` |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | A soft background behind a character, streaks on fast movement (depth of field, motion blur) | README "Depth of field and motion blur", `examples/characters` |
+| Fog that sits in places: ground mist, haze in a hall, smoke in a room, fog banks, lit by sun, sky and lamps | `examples/local_fog` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

@@ -36,6 +36,13 @@ impl Renderer {
             world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
             world.time(),
         );
+        // ENGINE_LOCAL_FOG=0 hides every local fog (a debug switch).
+        if crate::lens::env_switch("ENGINE_LOCAL_FOG") == Some(false) {
+            self.fx_volumes.sync_fog(std::iter::empty());
+        } else {
+            self.fx_volumes
+                .sync_fog(world.local_fog().visible().map(|(_, f)| f));
+        }
         let (particle_commands, particle_dt, particle_time) = world.particles_frame();
         self.particles
             .sync(&self.queue, particle_commands, particle_dt, particle_time);
