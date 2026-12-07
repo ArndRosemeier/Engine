@@ -325,7 +325,9 @@ fn freeze(world: &mut World, target: EntityId, amount: f32) -> EngineResult<Body
 ```
 
 For animated characters (clips chosen by rules on speed, flags and
-triggers, with footstep events) see `examples/anim_states`; for custom
+triggers, with footstep events) see `examples/anim_states`; for a swing
+while running or a flinch on top (`world.play_layer`, `LayerPlay`) see
+README "Animation layers"; for custom
 shader looks see the next section.
 
 ## A custom material
@@ -425,6 +427,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | HUD text, health bars, menus, crosshair | README "Game UI (HUD)", `examples/gameplay` |
 | Names over things, damage numbers | README "Text in the world", `examples/gameplay` |
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
+| A swing while running, a flinch on any stance (upper-body and additive layers) | README "Animation layers", `examples/characters` |
 | Glass and other see-through things | README "See-through things", `examples/glass` |
 | Lava, holograms, force fields: your own shader code | README "Custom materials", `examples/materials`, and below |
 | Characters, animation, foot IK | README "Character animation", `examples/characters` |
