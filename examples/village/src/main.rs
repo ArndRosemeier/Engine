@@ -8,11 +8,14 @@
 //! streets laid on it as ribbons.
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
-//! market; `aerial` looks over the whole village. `VILLAGE_SEED` and
+//! market; `yard` looks into a back yard (hens, woodpile, fences); `aerial`
+//! looks over the whole village. `VILLAGE_SEED` and
 //! `VILLAGE_SIZE` (0 waystation .. 4 capital) plan another.
 
 use engine::prelude::*;
-use engine::settlement::town::{plan_town, BuildingKind, StreetKind, TownPlan, TownSite};
+use engine::settlement::town::{
+    plan_town, BuildingKind, FixtureKind, StreetKind, TownPlan, TownSite,
+};
 use engine::settlement::{
     draw::{chimney_tops, spawn_town},
     geom2::point_in_poly,
@@ -53,15 +56,15 @@ fn ground(plan: &TownPlan, half: f64, step: f64) -> EngineResult<(Mesh, Mesh)> {
 /// edges (m) and its colour: grassy verges, two wheel ruts worn dark and
 /// wet, a crown of trodden earth between them.
 const ACROSS: [(f64, f64, [u8; 3]); 9] = [
-    (-1.0, -0.02, [120, 150, 80]),
-    (-0.78, 0.0, [235, 222, 190]),
-    (-0.52, 0.03, [120, 100, 82]),
-    (-0.34, 0.035, [92, 76, 62]),
-    (0.0, 0.0, [214, 204, 166]),
-    (0.34, 0.035, [92, 76, 62]),
-    (0.52, 0.03, [120, 100, 82]),
-    (0.78, 0.0, [235, 222, 190]),
-    (1.0, -0.02, [120, 150, 80]),
+    (-1.0, -0.02, [130, 156, 90]),
+    (-0.78, 0.0, [214, 202, 172]),
+    (-0.52, 0.03, [150, 128, 104]),
+    (-0.34, 0.035, [118, 98, 80]),
+    (0.0, 0.0, [200, 190, 158]),
+    (0.34, 0.035, [118, 98, 80]),
+    (0.52, 0.03, [150, 128, 104]),
+    (0.78, 0.0, [214, 202, 172]),
+    (1.0, -0.02, [130, 156, 90]),
 ];
 
 /// A street as a ribbon laid on the ground, uv across and along it (m).
@@ -244,7 +247,30 @@ fn main() -> EngineResult<()> {
             let road = &plan.streets[0].pts;
             let k = road.len().min(16) & !1;
             let (rx, rz) = (road[k.saturating_sub(2)], road[k.saturating_sub(1)]);
-            if view == "aerial" {
+            let hens = plan
+                .fixtures
+                .iter()
+                .find(|f| f.kind == FixtureKind::Chickens)
+                .or_else(|| {
+                    plan.fixtures
+                        .iter()
+                        .find(|f| f.kind == FixtureKind::Woodpile)
+                });
+            if let (true, Some(f)) = (view == "yard", hens) {
+                // A back yard: its hens and woodpile, the house behind.
+                let b = f
+                    .building
+                    .and_then(|i| plan.buildings.iter().find(|b| b.id == i))
+                    .map_or((mx, mz), |b| (b.cx, b.cz));
+                let (dx, dz) = (f.x - b.0, f.z - b.1);
+                let l = dx.hypot(dz).max(1e-3);
+                let (ex, ez) = (
+                    f.x + dx / l * 6.5 + dz / l * 2.0,
+                    f.z + dz / l * 6.5 - dx / l * 2.0,
+                );
+                scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
+            } else if view == "aerial" {
                 let r = plan.radius as f32;
                 scene.eye = Vec3::new(
                     mx as f32 - r * 0.9,

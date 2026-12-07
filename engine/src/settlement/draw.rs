@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use super::building::{
     building_mesh_with, chimney_stack, house_shape, BuildingMat, BuildingMesh, BUILDING_MAT_COUNT,
 };
+use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
 use super::town::TownPlan;
 use crate::color::Color;
@@ -59,10 +60,10 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Rubble => (0.5, 0.35, 0.35),
         BuildingMat::Ashlar => (0.3, 0.55, 0.45),
         BuildingMat::Oak => (0.1, 0.0, 0.35),
-        BuildingMat::Thatch => (0.45, 0.0, 0.3),
+        BuildingMat::Thatch => (0.28, 0.0, 0.3),
         BuildingMat::Tile => (0.4, 0.6, 0.2),
         BuildingMat::Slate => (0.25, 0.6, 0.2),
-        BuildingMat::Shingle => (0.5, 0.35, 0.25),
+        BuildingMat::Shingle => (0.3, 0.3, 0.25),
         BuildingMat::Glass => (0.0, 0.0, 0.0),
     };
     let a = age.clamp(0.0, 1.0);
@@ -118,6 +119,11 @@ pub fn town_pieces(
         .iter()
         .map(|b| key(b.cx, b.cz))
         .chain(plan.fixtures.iter().map(|f| key(f.x, f.z)))
+        .chain(
+            plan.yards
+                .iter()
+                .flat_map(|y| y.outer.chunks_exact(2).map(|p| key(p[0], p[1]))),
+        )
         .collect();
     cells.sort_unstable();
     cells.dedup();
@@ -132,6 +138,9 @@ pub fn town_pieces(
                 far.append(&building_mesh_with(b, origin, false, false));
             }
             let take = |x: f64, z: f64| key(x, z) == (i, j);
+            if dress {
+                near.append(&yard_fences(plan, height, origin, &take));
+            }
             near.append(&fixture_mesh_with(
                 &plan.fixtures,
                 height,
