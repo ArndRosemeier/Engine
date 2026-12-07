@@ -1088,6 +1088,232 @@ impl Run {
     }
 }
 
+fn shade_rgb(c: Rgb, k: f64) -> Rgb {
+    c.map(|v| (v as f64 * k).clamp(0.0, 255.0) as u8)
+}
+
+/// Walls darken towards the ground where rain splashes and damp rises:
+/// plaster and stone tints fall off over the lowest metre.
+fn rising_damp(m: &mut BuildingMesh, ground: f64) {
+    for i in 0..m.position.len() {
+        if !matches!(
+            m.mat[i],
+            BuildingMat::Plaster | BuildingMat::Rubble | BuildingMat::Ashlar
+        ) {
+            continue;
+        }
+        let h = (m.position[i][1] as f64 - ground).clamp(0.0, 1.4) / 1.4;
+        let k = 0.72 + 0.28 * h * h * (3.0 - 2.0 * h);
+        let c = &mut m.tint[i];
+        *c = [
+            (c[0] as f64 * k) as u8,
+            (c[1] as f64 * (k + 0.02)) as u8,
+            (c[2] as f64 * (k - 0.02).max(0.0)) as u8,
+        ];
+    }
+}
+
+/// A box on a wall run: along `s0..s1`, height `t0..t1`, out from the face `d0..d1`.
+#[allow(clippy::too_many_arguments)]
+fn run_box(
+    o: &mut Out,
+    w: &Run,
+    s0: f64,
+    s1: f64,
+    t0: f64,
+    t1: f64,
+    d0: f64,
+    d1: f64,
+    m: BuildingMat,
+    c: Rgb,
+) {
+    let (n, along) = (w.n(), [w.da, 0.0, w.db]);
+    let faces: [([V3; 4], V3); 5] = [
+        (
+            [
+                w.p(s0, t0, d1),
+                w.p(s1, t0, d1),
+                w.p(s1, t1, d1),
+                w.p(s0, t1, d1),
+            ],
+            n,
+        ),
+        (
+            [
+                w.p(s0, t1, d0),
+                w.p(s1, t1, d0),
+                w.p(s1, t1, d1),
+                w.p(s0, t1, d1),
+            ],
+            [0.0, 1.0, 0.0],
+        ),
+        (
+            [
+                w.p(s0, t0, d0),
+                w.p(s1, t0, d0),
+                w.p(s1, t0, d1),
+                w.p(s0, t0, d1),
+            ],
+            [0.0, -1.0, 0.0],
+        ),
+        (
+            [
+                w.p(s0, t0, d0),
+                w.p(s0, t0, d1),
+                w.p(s0, t1, d1),
+                w.p(s0, t1, d0),
+            ],
+            neg(along),
+        ),
+        (
+            [
+                w.p(s1, t0, d0),
+                w.p(s1, t0, d1),
+                w.p(s1, t1, d1),
+                w.p(s1, t1, d0),
+            ],
+            along,
+        ),
+    ];
+    for (p, fnl) in faces {
+        let uv = [[s0, t0], [s1, t0], [s1, t1], [s0, t1]];
+        o.quad(p, fnl, uv, m, c);
+    }
+}
+
+/// Flowers in bloom: red and pink geraniums, white, yellow.
+const BLOOMS: [Rgb; 5] = [
+    [206, 40, 44],
+    [232, 96, 140],
+    [244, 240, 232],
+    [240, 196, 60],
+    [176, 70, 150],
+];
+/// Leaves of window boxes and climbing roses.
+const FOLIAGE: Rgb = [70, 108, 52];
+
+/// What grows on a wall: boxes of flowers under some windows, a climbing
+/// rose by some doors (only drawn with the dressing).
+fn wall_dressing(o: &mut Out, w: &Run, len: f64, y0: f64, y1: f64, opens: &[WallOpening]) {
+    let seed = ((w.a0 * 113.0) as i64 as u32)
+        ^ ((w.b0 * 71.0) as i64 as u32).rotate_left(11)
+        ^ ((y0 * 31.0) as i64 as u32).rotate_left(22);
+    for (i, q) in opens.iter().enumerate() {
+        let i = i as u32;
+        if !q.door {
+            if wobble(i, seed) < 0.2 {
+                continue;
+            }
+            // A trough under the sill, flowers heaped over its rim.
+            let (s0, s1) = (q.s0 - 0.06, q.s1 + 0.06);
+            let t = y0 + q.t0;
+            run_box(
+                o,
+                w,
+                s0,
+                s1,
+                t - 0.24,
+                t - 0.04,
+                0.0,
+                0.24,
+                BuildingMat::Oak,
+                [150, 112, 80],
+            );
+            let bloom = BLOOMS[((wobble(i + 50, seed) * 0.5 + 0.5) * 4.99) as usize];
+            let mut k = 0u32;
+            let mut s = s0 + 0.07;
+            while s < s1 - 0.05 {
+                k += 1;
+                let wv = wobble(k, seed ^ i);
+                let leaf = w.p(s, t + 0.0, 0.12 + 0.04 * wv);
+                o.ball(leaf, [0.08, 0.07, 0.08], 4, BuildingMat::Thatch, FOLIAGE);
+                for f in 0..3u32 {
+                    let a = wobble(k * 3 + f, seed ^ 0x77);
+                    let b = wobble(k * 3 + f + 900, seed ^ 0x77);
+                    let fl = w.p(s + 0.06 * a, t + 0.05 + 0.03 * b, 0.12 + 0.07 * b);
+                    o.ball(fl, [0.035; 3], 3, BuildingMat::Plaster, bloom);
+                }
+                s += 0.13;
+            }
+        } else if y0 < 0.6 && wobble(i + 300, seed) > 0.1 {
+            // A climbing rose beside the door, arching over it.
+            let side = if q.s1 + 0.45 < len {
+                q.s1 + 0.28
+            } else {
+                q.s0 - 0.28
+            };
+            if side < 0.2 {
+                continue;
+            }
+            // Under the eaves, which hang below the wall's top.
+            let top = (y0 + q.t1 + 0.35).min(y1 - 0.85);
+            let mid = (q.s0 + q.s1) / 2.0;
+            let mut pts: Vec<V3> = Vec::new();
+            let mut t = y0 - 0.1;
+            while t < top {
+                let k = pts.len() as u32;
+                pts.push(w.p(
+                    side + 0.12 * wobble(k, seed),
+                    t,
+                    0.14 + 0.05 * wobble(k + 60, seed),
+                ));
+                t += 0.22;
+            }
+            let steps = 4;
+            for j in 1..=steps {
+                let f = j as f64 / steps as f64;
+                let s = side + (mid - side) * f;
+                pts.push(w.p(s, top + 0.12 * (f * std::f64::consts::PI).sin(), 0.12));
+            }
+            let bloom = if wobble(i + 400, seed) > 0.0 {
+                [214, 70, 110]
+            } else {
+                [236, 150, 170]
+            };
+            for (k, &p) in pts.iter().enumerate() {
+                let k = k as u32;
+                let r = 0.2 + 0.1 * (wobble(k, seed ^ 0x55) * 0.5 + 0.5);
+                o.ball(p, [r, r * 0.8, r * 0.6], 4, BuildingMat::Thatch, FOLIAGE);
+                // A second, smaller clump off to one side keeps it from reading as beads.
+                let off = 0.16 * wobble(k + 700, seed);
+                let p2 = [p[0] + w.da * off, p[1] + 0.08, p[2] + w.db * off];
+                o.ball(
+                    p2,
+                    [r * 0.7, r * 0.6, r * 0.5],
+                    4,
+                    BuildingMat::Thatch,
+                    shade_rgb(FOLIAGE, 0.85),
+                );
+                for f in 0..3u32 {
+                    let a = wobble(k * 5 + f, seed ^ 0x99);
+                    let b = wobble(k * 5 + f + 200, seed ^ 0x99);
+                    if a < -0.3 {
+                        continue;
+                    }
+                    let q = [
+                        p[0] + w.na * r * 0.7 + w.da * r * b,
+                        p[1] + r * a * 0.6,
+                        p[2] + w.nb * r * 0.7 + w.db * r * b,
+                    ];
+                    o.ball(q, [0.045; 3], 3, BuildingMat::Plaster, bloom);
+                }
+            }
+            for pair in pts.windows(2) {
+                o.tube(
+                    pair[0],
+                    pair[1],
+                    0.018,
+                    4,
+                    0.0,
+                    seed,
+                    BuildingMat::Oak,
+                    [96, 80, 56],
+                );
+            }
+        }
+    }
+}
+
 /// The front door's outside: paint on the plaster layer, bare wood on oak (lifted).
 fn door_face(l: &Look) -> (BuildingMat, Rgb) {
     if l.door_painted {
@@ -1222,6 +1448,9 @@ fn wall(
         nb: -da,
     };
     let n = w.n();
+    if o.dress && detail {
+        wall_dressing(o, &w, len, y0, y1, opens);
+    }
     // The face, split on a grid at the openings' edges.
     let mut ss = vec![0.0, len];
     let mut ts = vec![y0, y1];
@@ -2792,6 +3021,9 @@ pub fn building_mesh_with(
     }
     if b.trade == "ruler" {
         seat_of_rule(&mut o, b, &s, detail);
+    }
+    if dress {
+        rising_damp(&mut o.m, b.ground_y - origin[1]);
     }
     o.m
 }
