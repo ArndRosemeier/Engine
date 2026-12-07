@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.182 (2026-12-07)
+
+- The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
+
 ## 0.181 (2026-12-07)
 
 - Streamed sounds: `SoundStream` plays a sound file (wav, ogg, mp3, flac) while it is read, for recorded music and other long pieces: a three minute piece costs a few hundred kilobytes where `Sound::load` holds 60 MB. It is a live sound (`world.play_live`), ends by itself at the end of the file, and its `StreamClock` tells where it is, so `SoundStream::open_at` can go on from there after a fight.
