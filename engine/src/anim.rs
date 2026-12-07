@@ -228,7 +228,28 @@ impl AnimatedModel {
             )));
         }
 
-        load_animated_document(&document, &buffers, &images, limits)
+        let model = load_animated_document(&document, &buffers, &images, limits)?;
+        model.prepare();
+        Ok(model)
+    }
+
+    /// Does now what the first drawing of this model would otherwise do on
+    /// the main thread: reads through its maps for the hashes the renderer
+    /// shares textures by (megabytes per map). Loading a file does it; call
+    /// it on the thread that builds a model in code or gives it new maps (a
+    /// baked skin, a tinted garment), before the model goes to the world.
+    pub fn prepare(&self) {
+        for mesh in &self.meshes {
+            let maps = [
+                &mesh.albedo,
+                &mesh.maps.normal,
+                &mesh.maps.orm,
+                &mesh.maps.emissive,
+            ];
+            for map in maps.into_iter().flatten() {
+                map.rgba.content_hash();
+            }
+        }
     }
 
     /// Adds the skinned meshes of `part` (a garment, a piece of armour, a

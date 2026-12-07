@@ -614,6 +614,10 @@ pub struct SharedMap {
 pub struct MapCache {
     maps: HashMap<(u64, u32, u32, MapKind), Weak<SharedMap>>,
     inserts: usize,
+    /// Time spent finding and uploading maps since it was last taken, in
+    /// milliseconds: hashing (a map nobody hashed before) and uploading.
+    pub hash_ms: f32,
+    pub upload_ms: f32,
 }
 
 impl MapCache {
@@ -626,17 +630,16 @@ impl MapCache {
         map: &AlbedoMap,
         kind: MapKind,
     ) -> Arc<SharedMap> {
-        let key = (
-            crate::world::content_hash(&map.rgba),
-            map.width,
-            map.height,
-            kind,
-        );
+        let t = std::time::Instant::now();
+        let key = (map.rgba.content_hash(), map.width, map.height, kind);
+        self.hash_ms += t.elapsed().as_secs_f32() * 1000.0;
         if let Some(m) = self.maps.get(&key).and_then(Weak::upgrade) {
             return m;
         }
+        let t = std::time::Instant::now();
         let bytes = mip_chain_bytes(map.width, map.height);
         let view = upload_map(device, queue, map, kind).create_view(&Default::default());
+        self.upload_ms += t.elapsed().as_secs_f32() * 1000.0;
         let m = Arc::new(SharedMap { view, bytes });
         self.inserts += 1;
         if self.inserts.is_multiple_of(64) {
