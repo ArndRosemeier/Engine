@@ -4888,7 +4888,13 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
     };
     assert!(GroundLayers::new(vec![]).is_err());
     assert!(GroundLayers::new(vec![set(4), set(8)]).is_err());
-    assert!(GroundLayers::new((0..9).map(|_| set(4)).collect()).is_err());
+    assert!(GroundLayers::new((0..17).map(|_| set(4)).collect()).is_err());
+    assert_eq!(
+        GroundLayers::new((0..16).map(|_| set(4)).collect())
+            .unwrap()
+            .len(),
+        16
+    );
     assert_eq!(GroundLayers::new(vec![set(4), set(4)]).unwrap().len(), 2);
 }
 
