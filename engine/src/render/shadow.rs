@@ -303,7 +303,8 @@ fn shadow_ground(xz: vec2<f32>) -> f32 {
 "#
 );
 
-pub const SHADOW_EVAL_WGSL: &str = r#"
+pub const SHADOW_EVAL_WGSL: &str = concat!(
+    r#"
 // Pipelines drawing over surfaces they do not occlude (glass, water) set
 // this false: the occlusion texture describes what lies behind them.
 override SCENE_AO: bool = true;
@@ -501,20 +502,8 @@ fn csm_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>, soft: f32) -
 // cloud shadows): the clouds' shadow map where the sun's ray from the
 // point meets the plane of the cloud bases (see cloud_shadow.rs).
 fn cloud_light(world_p: vec3<f32>) -> f32 {
-    let k = shadow.cloud2.x;
-    let l = shadow.light_dir;
-    if k <= 0.0 || l.y <= 0.01 {
-        return 1.0;
-    }
-    let rise = max(shadow.cloud.w - world_p.y, 0.0);
-    let uv = (world_p.xz + l.xz / l.y * rise - shadow.cloud.xy) / shadow.cloud.z;
-    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
-    if edge >= 0.5 {
-        return 1.0;
-    }
-    let t = textureSampleLevel(cloud_shadow_tex, ao_samp, uv, 0.0).r;
-    // Fade out towards the map's rim, so its end never shows as a line.
-    return mix(1.0, t, k * (1.0 - smoothstep(0.42, 0.5, edge)));
+    return cloud_map_light(cloud_shadow_tex, ao_samp, world_p, shadow.cloud,
+        normalize(shadow.light_dir), shadow.cloud2.x);
 }
 
 fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
@@ -534,7 +523,9 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     }
     return vis * cloud;
 }
-"#;
+"#,
+    super::cloud_shadow::cloud_map_wgsl!()
+);
 
 pub const CLIPMAP_SHADOW_WGSL: &str = r#"
 @group(1) @binding(0) var<uniform> shadow: ShadowUniforms;

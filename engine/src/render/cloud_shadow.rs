@@ -65,6 +65,34 @@ fn cloud_sigma_max(density: f32) -> f32 {
 }
 "#;
 
+/// Light through the clouds at `p` from their shadow map: `map` holds the
+/// map's corner (x, z) on the plane of the cloud bases, its span and the
+/// bases' height, `l` points towards the light and `k` is the strength.
+/// Used by the lit shaders (`cloud_light` in `shadow.rs`) and the sky.
+macro_rules! cloud_map_wgsl {
+    () => {
+        r#"
+fn cloud_map_light(tex: texture_2d<f32>, smp: sampler, p: vec3<f32>, map: vec4<f32>,
+        l: vec3<f32>, k: f32) -> f32 {
+    if k <= 0.0 || l.y <= 0.01 {
+        return 1.0;
+    }
+    let rise = max(map.w - p.y, 0.0);
+    let uv = (p.xz + l.xz / l.y * rise - map.xy) / map.z;
+    let edge = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
+    if edge >= 0.5 {
+        return 1.0;
+    }
+    let t = textureSampleLevel(tex, smp, uv, 0.0).r;
+    // Fade out towards the map's rim, so its end never shows as a line.
+    return mix(1.0, t, k * (1.0 - smoothstep(0.42, 0.5, edge)));
+}
+"#
+    };
+}
+pub(crate) use cloud_map_wgsl;
+pub const CLOUD_MAP_WGSL: &str = cloud_map_wgsl!();
+
 /// How far the wind has carried the clouds by `time`, wrapped to the
 /// noise's period so the offset keeps its precision.
 pub fn cloud_drift(world: &World, clouds: &crate::clouds::VolumetricClouds, time: f32) -> [f32; 2] {

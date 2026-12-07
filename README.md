@@ -1289,6 +1289,7 @@ cargo run --release -p <name>
 | `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
 | `shadows` | Sun shadows near and far: contact shadows under small things, towers and an aqueduct casting a kilometre away |
 | `local_fog` | Fog that sits in places: mist in a hollow at dawn, dust in a ruined hall, a fog bank, lamps in the fog at night |
+| `cloud_shadows` | Clouds that cover the sun: drifting cloud shadows over hills, a dimmed sun, rays from the gaps |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

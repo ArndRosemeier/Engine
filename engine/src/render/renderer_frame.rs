@@ -655,8 +655,10 @@ impl Renderer {
                     sky_u = sky_u.with_atmosphere(world);
                 }
                 if world.volumetric_clouds().is_some() {
-                    self.sky.ensure_cloud_noise(&self.device, &self.queue);
-                    sky_u = sky_u.with_volumetric_clouds(world, world.time());
+                    self.sky
+                        .ensure_cloud_noise(&self.device, &self.queue, &self.shadow.cloud_view);
+                    let main_eye = Self::main_scene_camera(world).eye();
+                    sky_u = sky_u.with_volumetric_clouds(world, world.time(), main_eye);
                 }
             }
             self.queue
