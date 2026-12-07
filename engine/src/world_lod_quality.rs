@@ -716,4 +716,13 @@ impl World {
     pub fn hitch_log(&self) -> Option<&Path> {
         self.hitch_log.as_deref()
     }
+
+    /// Log frames whose work (and the time between frames) takes `ms` or
+    /// longer; 33 to start with. `ENGINE_HITCH_MS` overrides it.
+    pub fn set_hitch_ms(&mut self, ms: f32) {
+        if !ms.is_finite() || ms <= 0.0 {
+            panic!("hitch ms must be finite and > 0, got {ms}");
+        }
+        self.hitch_ms = ms;
+    }
 }

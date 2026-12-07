@@ -1303,6 +1303,8 @@ pub struct World {
     /// when [`Self::set_hitch_log`] has a path.
     hitch_spans: Vec<HitchSpan>,
     hitch_log: Option<PathBuf>,
+    /// Frames whose work takes this long go to the hitch log.
+    pub(crate) hitch_ms: f32,
     /// The parts of a world tick (`anim.*`), for `ENGINE_CPU_TRACE` and the
     /// hitch log; collected only while one of them is on.
     pub(crate) step_spans: crate::cpu_trace::Spans,
@@ -1502,6 +1504,7 @@ impl Default for World {
             shadow_contact_epoch: 0,
             hitch_spans: Vec::new(),
             hitch_log: None,
+            hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
             lod_members: HashMap::new(),
             screenshot_queue: Vec::new(),

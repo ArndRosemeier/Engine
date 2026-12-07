@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.179 (2026-12-07)
 
-- The last two loops a running game reached on the shared rayon pool from the main thread (new LOD sets, ground meshes of uploaded meshes) run on the frame's own threads, so they cannot stall a frame for a clock tick or two on Windows either; background workers keep the work they share out to themselves. The hitch log says how long the main thread itself was on a CPU in each phase of a slow frame (far less than the phase took: it waited, for other threads, a lock, the GPU driver or a core), and ENGINE_HITCH_LOG=<file> turns the log on for a game that does not set one.
+- The last two loops a running game reached on the shared rayon pool from the main thread (new LOD sets, ground meshes of uploaded meshes) run on the frame's own threads, so they cannot stall a frame for a clock tick or two on Windows either; background workers keep the work they share out to themselves. The hitch log says how long the main thread itself was on a CPU in each phase of a slow frame (far less than the phase took: it waited, for other threads, a lock, the GPU driver or a core), and ENGINE_HITCH_LOG=<file> turns the log on for a game that does not set one. `World::set_hitch_ms` sets from where a frame counts as a hitch (33 ms to start with).
 
 ## 0.178 (2026-12-07)
 

@@ -70,7 +70,8 @@ struct App {
     pointer_locked: bool,
     /// The window is borderless fullscreen right now.
     fullscreen: bool,
-    hitch_ms: f32,
+    /// `ENGINE_HITCH_MS`, which wins over the world's own setting.
+    hitch_ms: Option<f32>,
     /// This frame's `tick.*` timings, kept for the hitch log.
     tick_spans: Vec<(&'static str, f32)>,
     cpu_trace: Option<crate::cpu_trace::CpuTrace>,
@@ -726,7 +727,8 @@ impl App {
                     phases.render_ms
                 );
             }
-            if phases.work_ms() + phases.between_ms >= self.hitch_ms {
+            if phases.work_ms() + phases.between_ms >= self.hitch_ms.unwrap_or(self.world.hitch_ms)
+            {
                 if let Some(path) = self.world.hitch_log() {
                     emit_hitch(
                         path,
@@ -1042,7 +1044,7 @@ fn input_log() -> bool {
 /// Frames between two counts of what the renderer holds.
 const CENSUS_EVERY_FRAMES: u32 = 30;
 
-fn hitch_threshold_ms() -> EngineResult<f32> {
+fn hitch_threshold_ms() -> EngineResult<Option<f32>> {
     match std::env::var("ENGINE_HITCH_MS") {
         Ok(raw) => {
             let ms = raw.parse::<f32>().map_err(|error| {
@@ -1055,9 +1057,9 @@ fn hitch_threshold_ms() -> EngineResult<f32> {
                     "ENGINE_HITCH_MS must be > 0, got {ms}"
                 )));
             }
-            Ok(ms)
+            Ok(Some(ms))
         }
-        Err(std::env::VarError::NotPresent) => Ok(33.0),
+        Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(_)) => Err(EngineError::InvalidValue(
             "ENGINE_HITCH_MS must contain valid Unicode".into(),
         )),
