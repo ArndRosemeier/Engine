@@ -25,6 +25,50 @@ impl World {
         self.bloom = bloom;
     }
 
+    /// Depth of field (off by default): things nearer or farther than the
+    /// focus go soft (README "Depth of field and motion blur").
+    /// `ENGINE_DOF=0` turns it off to compare, `=1` on with the defaults.
+    pub fn set_depth_of_field(
+        &mut self,
+        dof: Option<crate::lens::DepthOfField>,
+    ) -> crate::error::EngineResult<()> {
+        if let Some(d) = &dof {
+            d.validate()?;
+        }
+        self.depth_of_field = dof;
+        Ok(())
+    }
+
+    pub fn depth_of_field(&self) -> Option<crate::lens::DepthOfField> {
+        match crate::lens::env_switch("ENGINE_DOF") {
+            Some(false) => None,
+            Some(true) => self.depth_of_field.or(Some(Default::default())),
+            None => self.depth_of_field,
+        }
+    }
+
+    /// Motion blur (off by default): fast movement on screen streaks.
+    /// `ENGINE_MOTION_BLUR=0` turns it off to compare, `=1` on with the
+    /// defaults.
+    pub fn set_motion_blur(
+        &mut self,
+        blur: Option<crate::lens::MotionBlur>,
+    ) -> crate::error::EngineResult<()> {
+        if let Some(b) = &blur {
+            b.validate()?;
+        }
+        self.motion_blur = blur;
+        Ok(())
+    }
+
+    pub fn motion_blur(&self) -> Option<crate::lens::MotionBlur> {
+        match crate::lens::env_switch("ENGINE_MOTION_BLUR") {
+            Some(false) => None,
+            Some(true) => self.motion_blur.or(Some(Default::default())),
+            None => self.motion_blur,
+        }
+    }
+
     /// Choose the tone-mapping curve (AgX by default). `ENGINE_TONEMAP=aces`
     /// or `agx` overrides it for quick comparisons.
     pub fn set_tone_map(&mut self, tone_map: ToneMap) {
