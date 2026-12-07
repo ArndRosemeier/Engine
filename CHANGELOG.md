@@ -10,6 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.162 (2026-12-07)
 
 - Farm animals gather along their paddock's trough, and paddocks are worn bare inside the gate and scuffed where the stock stands
+- A herd starts together round one spot (closer the more it flocks), not scattered over its whole pen
 
 ## 0.161 (2026-12-07)
 
