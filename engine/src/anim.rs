@@ -439,6 +439,8 @@ pub struct Animator {
     pub(crate) layer_serial: u64,
     /// Look-at, aim and hand IK (see [`crate::anim_ik`]).
     pub(crate) upper: Option<Box<crate::anim_ik::UpperIk>>,
+    /// Blinks, darts and gaze (see [`crate::anim_eyes`]).
+    pub(crate) eyes: Option<Box<crate::anim_eyes::EyeState>>,
 }
 
 /// Joint locals that replace the clips' by `weight` (0 = clips only,
@@ -720,6 +722,7 @@ impl Animator {
             layers: Vec::new(),
             layer_serial: 0,
             upper: None,
+            eyes: None,
         })
     }
 
@@ -727,6 +730,27 @@ impl Animator {
     /// [`AnimatedModel::morph_targets`]).
     pub fn morph_weights(&self) -> &[f32] {
         &self.morph_weights
+    }
+
+    /// The morph weights drawn: [`Self::morph_weights`] with the eyes'
+    /// blink laid over (the larger of the two closes the lids).
+    pub(crate) fn shown_morph_weights(&self) -> std::borrow::Cow<'_, [f32]> {
+        match self
+            .eyes
+            .as_ref()
+            .filter(|e| e.lids > 0.0 && !e.blink_morphs.is_empty())
+        {
+            Some(e) => {
+                let mut w = self.morph_weights.clone();
+                for &i in &e.blink_morphs {
+                    if let Some(x) = w.get_mut(i) {
+                        *x = x.max(e.lids);
+                    }
+                }
+                std::borrow::Cow::Owned(w)
+            }
+            None => std::borrow::Cow::Borrowed(&self.morph_weights),
+        }
     }
 
     /// Sets the weight of morph target `index` (usually 0..1; non-finite
@@ -929,6 +953,9 @@ impl Animator {
             .collect();
         self.morph_weights = weights;
         self.model = model;
+        if let Some(eyes) = self.eyes.as_mut() {
+            eyes.rebind_morphs(&self.model);
+        }
         Ok(())
     }
     /// Jump to `time` seconds into the current clip (for loading saves).
@@ -1172,6 +1199,9 @@ impl Animator {
         }
         if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
             upper.apply(skeleton, &mut scratch.locals, &mut scratch.global);
+        }
+        if let Some(eyes) = self.eyes.as_ref().filter(|_| self.pose_override.is_none()) {
+            eyes.apply(skeleton, &mut scratch.locals, &mut scratch.global);
         }
         out.clear();
         out.extend(
@@ -2056,7 +2086,15 @@ fn load_animated_document(
                 albedo,
                 maps: material_maps(&primitive.material(), images)?,
                 morphs,
-                material: primitive.material().name().unwrap_or_default().to_string(),
+                // The material's name, else the mesh node's (MakeHuman's
+                // materials have none: "eyes", "body").
+                material: primitive
+                    .material()
+                    .name()
+                    .or(node.name())
+                    .or(mesh.name())
+                    .unwrap_or_default()
+                    .to_string(),
             });
         }
     }

@@ -581,6 +581,8 @@ struct SurfaceLook {
     // Multiplies the sun's diffuse for skin's wrap the way the caller's
     // `sun_diffuse` does (characters keep their full-strength sun); 0 is 1.
     sun_boost: f32,
+    // Eyes: gain on the wet cornea's reflections (sun, lamps, sky); 0 is 1.
+    coat: f32,
 };
 var<private> look: SurfaceLook;
 
@@ -685,6 +687,8 @@ fn pbr_shade(
         // speckled with NaN black.
         spec = min(d * g * f / (4.0 * nv) * PI, vec3<f32>(SUN_SPEC_MAX));
     }
+    let coat = select(look.coat, 1.0, look.coat <= 0.0);
+    spec *= coat;
     // The caller's sun diffuse is already soft (characters wrap it), so skin
     // only moves its colour at the shadow line toward red, at the same
     // brightness, rather than adding light there (lamps add it: see lamp_light).
@@ -721,7 +725,7 @@ fn pbr_shade(
     if light.reflection.a > 0.0 {
         env_rad = mix(env_rad, light.reflection.rgb, light.reflection.a);
     }
-    let env_spec = fr * env_rad * light.env_strength;
+    let env_spec = fr * env_rad * light.env_strength * coat;
     let env_diffuse = diffuse_color * sky_e * (vec3<f32>(1.0) - fr);
     // Sheen in sky light: a soft rim (a fit of the sheen's directional albedo).
     let env_sheen = look.sheen.rgb * sky_e * select(0.0, 0.1 + 0.35 * pow(1.0 - nv, 3.0), look.sheen.a > 0.0);

@@ -227,6 +227,101 @@ pub struct SurfaceLook {
     /// Hair: the strands' direction in the texture, in radians from +U
     /// (glTF anisotropy rotation); MetaHuman cards run along +V (pi/2).
     pub strand_rotation: f32,
+    /// Eyes: a wet cornea over an iris that lies deeper (see [`EyeLook`]).
+    pub eye: Option<EyeLook>,
+}
+
+/// An eye's surface: the mesh is the cornea and the white, and the iris
+/// painted in the texture is drawn as if it lay `depth_m` under the cornea
+/// (it shifts with the view, bent the way the cornea bends light), with a
+/// dark limbal ring around it, a wet mirror coat, and the shade the lids
+/// cast on the white. For [`SurfaceLook::eye`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EyeLook {
+    /// Where the iris sits in the texture (UV). A texture with both eyes
+    /// side by side (MakeHuman) gives both; one eye: the same point twice.
+    pub iris_centers: [[f32; 2]; 2],
+    /// The iris's radius in the texture, in UV.
+    pub iris_radius: f32,
+    /// The iris's radius on the mesh, in UV: the texture's iris is drawn
+    /// this big (the white around it follows). 0: as painted. MetaHuman's
+    /// eye textures paint the iris about 1.4 times larger than it shows (in
+    /// Unreal the eye material shrinks it), which reads as huge dark eyes.
+    pub iris_size: f32,
+    /// How far the iris lies under the cornea at its middle, in metres
+    /// (about 2.5 mm in people).
+    pub depth_m: f32,
+    /// How dark the limbal ring around the iris is, 0 to 1.
+    pub limbus: f32,
+    /// How much the lids and lashes shade the white, 0 to 1.
+    pub lid_shade: f32,
+    /// How bright the cornea's reflections and its catchlight (the sky
+    /// above the viewer, seen in the wet surface) are; 1 is a plain
+    /// dielectric. Eyes read as wet by their catchlights, so the default
+    /// lifts them, as film lighting does.
+    pub wet: f32,
+}
+
+impl Default for EyeLook {
+    /// A MetaHuman eye: the iris in the middle of the texture.
+    fn default() -> Self {
+        Self {
+            iris_centers: [[0.5, 0.5]; 2],
+            iris_radius: 0.21,
+            iris_size: 0.15,
+            depth_m: 0.0025,
+            limbus: 0.35,
+            lid_shade: 0.6,
+            wet: 2.0,
+        }
+    }
+}
+
+impl EyeLook {
+    /// The iris at `center` (UV) with `radius` (UV), drawn as painted.
+    pub fn iris(center: [f32; 2], radius: f32) -> Self {
+        Self {
+            iris_centers: [center; 2],
+            iris_radius: radius,
+            iris_size: 0.0,
+            ..Self::default()
+        }
+    }
+    /// Two irises in one texture (both eyes on one map), drawn as painted.
+    pub fn irises(a: [f32; 2], b: [f32; 2], radius: f32) -> Self {
+        Self {
+            iris_centers: [a, b],
+            iris_radius: radius,
+            iris_size: 0.0,
+            ..Self::default()
+        }
+    }
+    /// Draw the iris `size` (UV radius on the mesh) instead of as painted:
+    /// smaller for a wider white, larger for a doe-eyed look.
+    pub fn iris_size(mut self, size: f32) -> Self {
+        self.iris_size = size;
+        self
+    }
+    /// MakeHuman's eye texture (both eyes on one map).
+    pub fn makehuman() -> Self {
+        Self::irises([0.29, 0.29], [0.705, 0.70], 0.113)
+    }
+    pub fn depth(mut self, metres: f32) -> Self {
+        self.depth_m = metres;
+        self
+    }
+    pub fn limbus(mut self, darkness: f32) -> Self {
+        self.limbus = darkness;
+        self
+    }
+    pub fn lid_shade(mut self, shade: f32) -> Self {
+        self.lid_shade = shade;
+        self
+    }
+    pub fn wet(mut self, gain: f32) -> Self {
+        self.wet = gain;
+        self
+    }
 }
 
 impl Default for SurfaceLook {
@@ -238,6 +333,7 @@ impl Default for SurfaceLook {
             sheen_roughness: 0.0,
             strands: 0.0,
             strand_rotation: 0.0,
+            eye: None,
         }
     }
 }
@@ -268,6 +364,15 @@ impl SurfaceLook {
         Self {
             sheen: color,
             sheen_roughness: 0.5,
+            ..Self::default()
+        }
+    }
+
+    /// Eyes: a wet cornea over an iris with depth (see [`EyeLook`]; the
+    /// default is a MetaHuman eye, [`EyeLook::makehuman`] MakeHuman's).
+    pub fn eye(look: EyeLook) -> Self {
+        Self {
+            eye: Some(look),
             ..Self::default()
         }
     }

@@ -198,7 +198,10 @@ fn scene_reflection(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, roughness: f32,
     if refl.probe_info.x > 0.0 {
         probe = probe_reflection(p, r, roughness);
     }
-    if fres < 0.06 || refl.ssr.x <= 0.0 || roughness >= 0.45 {
+    // An eye's cornea (look.coat set) is too small and too curved for the
+    // screen to hold what it mirrors: tracing it finds the face itself in
+    // splinters, so it keeps the sky and probes.
+    if fres < 0.06 || refl.ssr.x <= 0.0 || roughness >= 0.45 || look.coat > 0.0 {
         return probe;
     }
     let noise = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)) + u.dither_frame * 0.618034));
