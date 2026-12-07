@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.188 (2026-12-07)
+
+- Solid trees, rocks and fences: cheap solids (Solid posts and boxes; World::add_solids, Tile::add_solid on streamed land) that stop bodies and characters, with a collider only while a body is near; World::slide, free_place and solid_blocks for mobs and animals the game moves itself; TreeModel::trunk_solid, RockModel::solid; a town's paddock fences, haystacks and yard fences or hedges are solid (town_solids, town_solids_on); herd animals walk round solids
+
 ## 0.187 (2026-12-07)
 
 - The cave lighting's land-top map is resampled on the stream's worker; the main thread only uploads it
