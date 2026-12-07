@@ -1076,6 +1076,7 @@ cargo run --release -p <name>
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
 | `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
+| `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

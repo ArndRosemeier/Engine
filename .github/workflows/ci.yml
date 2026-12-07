@@ -133,6 +133,9 @@ jobs:
       - name: "drystone_walls (Dry-stone walls built stone by stone: courses, coping, three)"
         run: python3 tools/verify.py drystone_walls --frames 600 --width 640 --height 360
 
+      - name: "village (A village planned from a seed: streets, plots, timber houses)"
+        run: python3 tools/verify.py village --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

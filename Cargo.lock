@@ -3632,6 +3632,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "village"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "voxel_destruction"
 version = "0.1.0"
 dependencies = [
