@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.183 (2026-12-07)
+
+- The frame comes first: the main thread and the frame's threads run one step above normal priority (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy (ENGINE_FRAME_PRIORITY=normal turns it off). UI skin images are read and shrunk on a background thread at first use instead of stopping a frame (they show a frame or two later; preload still reads at once). The hitch log now also says how many cores the game and the whole machine kept busy, and how long the main thread waited for the frame's threads
+
 ## 0.182 (2026-12-07)
 
 - Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly; a home without room gets fewer cats; Cats::prepare makes the crowds while loading
