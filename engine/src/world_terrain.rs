@@ -55,6 +55,19 @@ impl World {
         self.ground_map = map;
     }
 
+    /// The ground map round the first far view (a portal's far end), for
+    /// the grass seen through it, if there is one.
+    pub fn ground_map_view(&self) -> Option<&std::sync::Arc<crate::ground_map::GroundMap>> {
+        self.ground_map_view.as_ref()
+    }
+
+    pub(crate) fn set_ground_map_view(
+        &mut self,
+        map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
+    ) {
+        self.ground_map_view = map;
+    }
+
     /// The paint weights of a streamed ground (see [`crate::ground_paint`]):
     /// `[near, far, view]` (view: round the first far view, a portal's far
     /// end), each `None` until it is built.
