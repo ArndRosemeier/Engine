@@ -33,7 +33,7 @@ use crate::lamps::{Lamp, LampId};
 use crate::particles::{
     EmitterId, ParticleBlend, ParticleEmitter, ParticleShape, ParticleSilhouette, SizeOverLife,
 };
-use crate::{Color, EngineError, EngineResult, EntityId, World};
+use crate::{Color, EngineError, EngineResult, EntityId, Place, World};
 use glam::Vec3;
 use serde::Deserialize;
 use std::path::Path;
@@ -423,6 +423,56 @@ pub struct FxBodyLayer {
     pub glow: Option<f32>,
 }
 
+/// Roots that burst out of the ground round the anchor's body, wind round
+/// it while the layer lasts and sink back when it ends (anchor at the
+/// feet: `target_feet`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxRootsLayer {
+    /// How many roots.
+    #[serde(default = "seven")]
+    pub count: u32,
+    /// How far from the body they come out of the ground, metres at power 1.
+    #[serde(default = "root_reach")]
+    pub reach: f32,
+    /// How high they climb, as a share of the body's height.
+    #[serde(default = "root_rise")]
+    pub rise: f32,
+    /// Thickness at the ground, metres at power 1.
+    #[serde(default = "root_thickness")]
+    pub thickness: f32,
+    /// How far each winds round the body, turns.
+    #[serde(default = "root_wrap")]
+    pub wrap: f32,
+    /// Seconds to burst out.
+    #[serde(default = "root_grow")]
+    pub grow: f32,
+    #[serde(default = "bark")]
+    pub color: FxColor,
+}
+
+fn seven() -> u32 {
+    7
+}
+fn root_reach() -> f32 {
+    0.6
+}
+fn root_rise() -> f32 {
+    0.55
+}
+fn root_thickness() -> f32 {
+    0.07
+}
+fn root_wrap() -> f32 {
+    0.7
+}
+fn root_grow() -> f32 {
+    0.45
+}
+fn bark() -> FxColor {
+    FxColor(Color::rgb(118, 96, 70))
+}
+
 fn full_amount() -> [f32; 2] {
     [1.0, 1.0]
 }
@@ -431,6 +481,7 @@ fn full_amount() -> [f32; 2] {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FxWhat {
     Body(FxBodyLayer),
+    Roots(FxRootsLayer),
     Sigil(FxSigilLayer),
     Volume(FxVolumeLayer),
     Particles(FxParticleLayer),
@@ -560,6 +611,20 @@ impl Fx {
                         ));
                     }
                 }
+                FxWhat::Roots(r) => {
+                    if !(r.count >= 1
+                        && r.count <= 32
+                        && r.reach > 0.0
+                        && r.rise > 0.0
+                        && r.thickness > 0.0
+                        && r.wrap.is_finite()
+                        && r.grow > 0.0)
+                    {
+                        return bad(format!(
+                            "layer {i}: roots need a count of 1 to 32, reach, rise, thickness and grow above 0"
+                        ));
+                    }
+                }
                 FxWhat::Sound(_) | FxWhat::Decal(_) => {}
             }
         }
@@ -663,6 +728,8 @@ enum Live {
     Sound(SoundId),
     Body(crate::body_fx::BodyFxId),
     Lines(Vec<crate::fx_lines::FxLineId>),
+    /// Root entities and where each leaves the ground (from the feet).
+    Roots(Vec<(EntityId, Vec3)>),
     Done,
 }
 
@@ -1029,6 +1096,11 @@ impl World {
                     self.fx_lines_mut().remove(id);
                 }
             }
+            Live::Roots(roots) => {
+                for (id, _) in roots {
+                    self.despawn(id);
+                }
+            }
             Live::Sound(id) => {
                 if let FxWhat::Sound(s) = &layer.what {
                     if s.looped {
@@ -1159,6 +1231,7 @@ impl World {
                     *live = Live::Lines(ids);
                 }
             }
+            FxWhat::Roots(r) => self.drive_roots(live, r, &s),
             FxWhat::Body(b) => {
                 let Some(entity) = s.body else {
                     *live = Live::Done;
@@ -1220,6 +1293,74 @@ impl World {
             }
         }
     }
+}
+
+impl World {
+    fn drive_roots(&mut self, live: &mut Live, r: &FxRootsLayer, s: &LayerState) {
+        // The body's height and girth, from its joints when it has them.
+        let (tall, girth) = match s.body.and_then(|e| self.fx_body(e)) {
+            Some((_mid, top)) => {
+                let tall = (top - s.at.y).max(0.3);
+                (tall, (tall * 0.16).clamp(0.08, 0.5))
+            }
+            None => (1.6, 0.2),
+        };
+        if matches!(live, Live::None) {
+            let n = r.count;
+            let mut roots = Vec::with_capacity(n as usize);
+            for i in 0..n {
+                let j = |k: u32| crate::fx_roots::hash01(s.seed, i * 13 + k);
+                let spec = crate::fx_roots::RootSpec {
+                    angle: (i as f32 + 0.6 * j(1)) / n as f32 * std::f32::consts::TAU,
+                    reach: (r.reach * (0.8 + 0.45 * j(2)) * s.grow).max(girth * 1.6),
+                    hug: girth * (0.75 + 0.5 * j(3)),
+                    rise: tall * r.rise * (0.55 + 0.6 * j(4)),
+                    wrap: r.wrap
+                        * std::f32::consts::TAU
+                        * (0.6 + 0.8 * j(5))
+                        * if j(6) < 0.5 { -1.0 } else { 1.0 },
+                    thickness: r.thickness * (0.7 + 0.6 * j(7)) * s.grow.sqrt(),
+                    color: r.color.0,
+                    seed: s.seed.wrapping_add(i * 7919),
+                };
+                let Ok(mesh) = crate::fx_roots::root_mesh(&spec) else {
+                    continue;
+                };
+                let base = spec.base();
+                let id = self.spawn(mesh);
+                let _ = self.set_place(
+                    id,
+                    Place::new(s.at.x + base.x, s.at.y - 1.0, s.at.z + base.z).with_scale(0.01),
+                );
+                roots.push((id, base));
+            }
+            *live = Live::Roots(roots);
+        }
+        if let Live::Roots(roots) = live {
+            for (i, (id, base)) in roots.iter().enumerate() {
+                // Each bursts out a little after the one before, overshoots
+                // and settles; when the layer ends it sinks back.
+                let t = ((s.age - i as f32 * 0.035) / r.grow).clamp(0.0, 1.0);
+                let burst = ease_out_back(t);
+                let scale = (burst * (0.55 + 0.45 * s.fade)).max(0.01);
+                let sink = (1.0 - s.fade) * tall * 0.35;
+                let writhe = (s.age * 1.7 + i as f32 * 1.3).sin() * 2.0 * t;
+                let at = s.at + *base - Vec3::Y * sink;
+                let _ = self.set_place(
+                    *id,
+                    Place::new(at.x, at.y, at.z)
+                        .with_scale(scale)
+                        .with_roll_deg(writhe * 0.4),
+                );
+            }
+        }
+    }
+}
+
+fn ease_out_back(t: f32) -> f32 {
+    let c = 1.6;
+    let u = t - 1.0;
+    1.0 + (c + 1.0) * u * u * u + c * u * u
 }
 
 struct LayerState {
