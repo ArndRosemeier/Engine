@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.124 (2026-12-07)
+
+- Characters whose glTF primitives share one vertex buffer (three.js exports: body, face and hair over all the vertices) keep only each part's own vertices, so the body is no longer uploaded once per part.
+
 ## 0.123 (2026-12-07)
 
 - Clover in the grass: trefoil leaves lying open in patches of a grazed sward on streamed ground
