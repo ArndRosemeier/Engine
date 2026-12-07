@@ -904,3 +904,25 @@ fn a_river_runs_through_open_edges_and_keeps_its_levels() {
     // The dry banks did not open.
     assert!(open.surface_at(Vec3::new(10.0, 9.0, 1.0)).is_none());
 }
+
+/// A window that moves on keeps the water of the old one, and only that: a
+/// dry column of the old window stays dry in the new one even where the old
+/// window's bottom cut the ground off higher up (a cave far under the old
+/// window's land). It once came back as a flood up to that bottom.
+#[test]
+fn a_moved_window_keeps_dry_ground_dry() {
+    let flat = HeightMapTerrain(|_, _| 0.0);
+    // The old window reaches down only to 10 m: its cells stand on that.
+    let old = Water::new(
+        WaterRegion::new(Vec2::ZERO, Vec2::splat(16.0), 1.0, 10.0, 40.0),
+        &flat,
+    );
+    assert_eq!(old.total_volume(), 0.0);
+    let mut new = Water::new(
+        WaterRegion::new(Vec2::ZERO, Vec2::splat(16.0), 1.0, -5.0, 40.0),
+        &flat,
+    );
+    new.adopt_state(&old);
+    assert_eq!(new.total_volume(), 0.0, "no water came from dry cells");
+    assert!(!new.is_submerged(Vec3::new(8.0, 1.0, 8.0)));
+}

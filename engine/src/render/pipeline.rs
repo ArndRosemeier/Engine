@@ -2391,7 +2391,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     }
     // Painted rock (the fraction of surface5.w): the level beds banded red,
     // ochre and cream, each bed its own colour along the whole cliff.
-    let painted = fract(in.surface5.w) / 0.99;
+    // Surfaces opened up by digging (and caves) show the plain rock: the
+    // painted beds belong to the cliffs of the land.
+    let dug = clamp(in.uv.y, 0.0, 1.0);
+    let painted = fract(in.surface5.w) / 0.99 * (1.0 - dug);
     if painted > 0.0 {
         let bed = p.y * 0.045 + (fbm3_lod(p * 0.013 + vec3<f32>(seed, 2.0, 7.0), 0.5, foot * 0.013) - 0.5) * 0.9;
         let k = fract(bed);
@@ -2460,7 +2463,6 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let bare = mix(rock, earth * 0.85, smoothstep(0.35, 0.8, up));
     let snow = vec3<f32>(0.86, 0.89, 0.94) * (0.94 + 0.08 * fine);
     let natural = mix(mix(mix(rock, earth, earth_w), grass, grass_w), snow, snow_w);
-    let dug = clamp(in.uv.y, 0.0, 1.0);
     var base = mix(natural, bare, dug);
     var roughness = mix(in.surface.x, 0.95, max(grass_w, snow_w) * (1.0 - dug));
     var n = n_bump;
