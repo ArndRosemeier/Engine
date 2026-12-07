@@ -158,8 +158,8 @@ pub use anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When}
 pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
 pub use audio::{
-    Acoustics, Audio, AudioScene, Bus, ClipId, MusicLayer, MusicTrack, Play, PlaySound, Reverb,
-    Sound, SoundId, Stock, VoiceId,
+    Acoustics, Audio, AudioScene, Bus, ClipId, LiveSound, MusicLayer, MusicTrack, Play, PlaySound,
+    Reverb, Sound, SoundId, Stock, VoiceId,
 };
 pub use body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook, MAX_BODY_FX};
 pub use camera::Camera;

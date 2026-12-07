@@ -1241,6 +1241,32 @@ world.audio_mut().set_bus_volume(Bus::Music, 0.5);
 world.set_room_reverb(hall, Some(Reverb::HALL));           // instead of the guess from its size
 ```
 
+**Live sounds** are made while they play: music composed on the fly, a
+synthesizer, a stream. Implement `LiveSound` (its rate, and `fill` for the
+next stereo frames) and start it with `world.play_live`; it is placed, faded
+and stopped like any sound, and the mixer resamples it to the device's rate.
+`fill` runs on the audio thread: keep it quick and send it commands through
+a channel.
+
+```rust
+struct Hum { phase: f32, pitch: std::sync::mpsc::Receiver<f32>, hz: f32 }
+impl LiveSound for Hum {
+    fn rate(&self) -> u32 { 48_000 }
+    fn fill(&mut self, out: &mut [f32]) -> bool {
+        while let Ok(hz) = self.pitch.try_recv() { self.hz = hz; }  // the game's wishes
+        for frame in out.chunks_mut(2) {                             // left, right
+            self.phase = (self.phase + self.hz / 48_000.0).fract();
+            frame.fill((self.phase * std::f32::consts::TAU).sin() * 0.2);
+        }
+        true                                                         // false: it is over
+    }
+}
+let (set_pitch, pitch) = std::sync::mpsc::channel();
+let hum = world.play_live(Hum { phase: 0.0, pitch, hz: 110.0 }, PlaySound::following(machine));
+set_pitch.send(220.0).ok();
+world.stop_sound(hum, 1.0);
+```
+
 No audio files needed to start: recorded explosions, crumbling, digging,
 knocks, splashes and loops for fire, streams, rivers, surf and wind are built
 in (`Sound::stock(Stock::Explosion, variant)`), and `Sound::explosion(seed)`,

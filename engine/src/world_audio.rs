@@ -6,7 +6,9 @@
 use super::World;
 use crate::audio::bank;
 use crate::audio::scene::ListenerPose;
-use crate::audio::{Acoustics, AudioScene, MusicTrack, PlaySound, Reverb, Sound, SoundId};
+use crate::audio::{
+    Acoustics, AudioScene, LiveSound, MusicTrack, PlaySound, Reverb, Sound, SoundId,
+};
 use crate::rooms::RoomId;
 use glam::Vec3;
 use std::collections::HashMap;
@@ -45,6 +47,47 @@ impl World {
     /// Play a sound once at a point in the world.
     pub fn play_sound_at(&mut self, sound: &Sound, at: impl Into<Vec3>) -> SoundId {
         self.audio.play(sound, PlaySound::at(at))
+    }
+
+    /// Play a sound that is made while it plays: the mixer asks `source`
+    /// for its next samples as the device needs them (music composed on
+    /// the fly, a synthesizer, a stream). Placed, faded and stopped like
+    /// any sound; see [`LiveSound`] and [`crate::AudioScene::play_live`].
+    ///
+    /// ```no_run
+    /// # use engine::prelude::*;
+    /// /// A tone the game can retune while it sounds.
+    /// struct Hum {
+    ///     phase: f32,
+    ///     hz: f32,
+    ///     pitch: std::sync::mpsc::Receiver<f32>,
+    /// }
+    /// impl LiveSound for Hum {
+    ///     fn rate(&self) -> u32 {
+    ///         48_000
+    ///     }
+    ///     fn fill(&mut self, out: &mut [f32]) -> bool {
+    ///         // On the audio thread: take what the game sent, never wait.
+    ///         while let Ok(hz) = self.pitch.try_recv() {
+    ///             self.hz = hz;
+    ///         }
+    ///         for frame in out.chunks_mut(2) {
+    ///             self.phase = (self.phase + self.hz / 48_000.0).fract();
+    ///             frame.fill((self.phase * std::f32::consts::TAU).sin() * 0.2);
+    ///         }
+    ///         true // false: the sound is over
+    ///     }
+    /// }
+    /// # fn f(world: &mut World, machine: EntityId) {
+    /// let (set_pitch, pitch) = std::sync::mpsc::channel();
+    /// let hum = Hum { phase: 0.0, hz: 110.0, pitch };
+    /// let id = world.play_live(hum, PlaySound::following(machine));
+    /// set_pitch.send(220.0).ok();
+    /// world.stop_sound(id, 1.0);
+    /// # }
+    /// ```
+    pub fn play_live(&mut self, source: impl LiveSound, play: PlaySound) -> SoundId {
+        self.audio.play_live(source, play)
     }
 
     /// Stop a sound, fading out over `fade` seconds.
