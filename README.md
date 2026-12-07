@@ -715,6 +715,32 @@ first transition that holds wins, one per frame. `world.anim_state(id)` says
 where it is. Misspelt states, clips or value names are errors that list the
 right ones. See `examples/anim_states`.
 
+**Animation layers:** play a clip over the base pose on some joints only, or
+add it on top, while the clips or state machine underneath go on: a sword
+swing on the upper body while the legs keep running, a flinch on any stance.
+```rust,ignore
+// Arms, chest and head swing; hips and legs keep the run.
+world.play_layer(hero, "upper", "sword attack", LayerPlay::once().upper_body())?;
+// The clip's motion away from its first frame, added at 60 %.
+world.play_layer(hero, "hit", "hit react", LayerPlay::once().additive().weight(0.6))?;
+// A torch arm, looped until stopped.
+world.play_layer(hero, "arm", "hold torch", LayerPlay::looped().from_joint("upperarm_l"))?;
+world.stop_layer(hero, "arm", 0.3)?;
+```
+A layer is a named slot: a new clip there fades the old one out
+(`.fade(s)`, `.fade_in`, `.fade_out`; once-clips fade out as they end, or
+`.hold()` their last frame). Masks: `.upper_body()` finds the spine from the
+legs (UE, Mixamo, Blender rigs) and lets the lower spine share the turn
+(`.ramp(n)`); `.from_joint(name)` and `.without(name)` pick any limb. Layers
+apply after the base cross-fade and before foot IK, in the order started (at
+most 8 at once). In a state machine, `.overlay(Overlay::new("upper", "sword
+attack", When::trigger("swing")).play(LayerPlay::once().upper_body())
+.whole_body_below("speed", 0.5))` plays it on a trigger while the states go on;
+standing still the whole body swings (footwork and all), running only the
+upper body. Clip events fire for layer clips too (`e.state` is the layer).
+`world.layer_weight(id, "upper")` says how strongly one shows. Press L in
+`examples/characters` to compare with a whole-body clip.
+
 **Navigation (AI walking):** `world.build_nav(min, max, NavSettings::default())?`
 works out where characters can walk: ground, floors, steps and bridges made of
 fixed bodies, several levels above each other, kept a radius away from walls
@@ -1050,6 +1076,7 @@ driver compile. Nothing to call: it is automatic.
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
+| `vegetation::ivy` | `IvyGrowth::new(Ivy::default(), seed)`, then `.climb(foot, along, out, width, height)` for vines up a standing face and `.hang(&edge, out)` for strands from a ledge or arch ring; `.build()` gives near and far meshes (`lod_levels()`) of glossy evergreen leaf sprigs from the vegetation atlas that light, sway and cast shadows like the trees |
 | `settlement` | `plan_town(&TownSite::new(seed, x, z, size, &height))`: a settlement from a seed and the ground it stands on, any size from a waystation (0) through hamlet, village and town to a capital (4) and past it: a market, roads out that follow the land, an outline that stops at water and cliffs, crooked lanes, plots facing the streets, houses by zone (tall timber houses round the market, cottages at the edge), a temple with its burial ground, an inn, smithy, bakery, stable, mill and crafts, and the yard fixtures people use (well, stalls, anvil, gardens, washing lines). `house_shape` gives every storey, window, door and chimney (for interiors); `building_mesh`/`fixture_mesh` draw them; `draw::spawn_town(world, &plan, &height)` spawns it all as near and far LOD cells textured with texgen layers (`examples/village`); `spawn_town_with(.., TownLook { age, dress })` chooses how old it looks (moss on thatch and tiles, lichen on stone, rain stains on plaster, `material_growth`) and whether it is dressed (rolled thatch edges and ridges, half-round ridge tiles, produce, sacks and crates at the stalls); `chimney_tops` gives where smoke rises. A port of AssetGenerator's `@futuremagic/settlement`; farmland, harbours and town walls are not ported yet |
 | `texgen` | `texture_layer(layer)`: 61 tileable albedo/normal/roughness layers |
 | `scatter` | `Scatter`: deterministic places with clumping, ground snapping, filters |
@@ -1086,7 +1113,7 @@ cargo run --release -p <name>
 | `anim_states` | An animation state machine: idle, walk, jog, sword attack and talk chosen by rules on speed, a flag and a trigger; footstep sounds from clip events |
 | `glass` | Coloured glass panes, a glass ball and glass cubes seen from every side, sorted far to near (`ENGINE_GLASS_YAW` holds the camera) |
 | `materials` | Custom WGSL materials: a flowing lava pool, a flickering hologram and a force-field dome that ripples when the game says it is hit |
-| `characters` | Walk, run and idle blending into each other, speed-matched; feet planted on stone steps by foot IK (I toggles IK, B blending) |
+| `characters` | Walk, run and idle blending into each other, speed-matched; feet planted on stone steps by foot IK; sword swings on an upper-body layer while running (I toggles IK, B blending, L layer or whole-body clip) |
 | `navigation` | Villagers find their own way around houses, walls, a fountain and crates and up stairs to a terrace; click sends everyone there, N shows the walkable area |
 | `prefabs` | Carts built from parts driving with spinning wheels, a windmill turning its sails, a lantern carried in a hand; C drops carts that tumble whole, X removes them |
 | `buildings` | A block of breakable towers: punch panels (click), blast (F), topple (T), pancake (P), rebuild (R) |

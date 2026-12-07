@@ -342,6 +342,9 @@ pub struct Animator {
     pub(crate) pose_override: Option<PoseOverride>,
     /// Weight of each of the model's morph targets.
     morph_weights: Vec<f32>,
+    /// Clips played over the base on some joints (see [`crate::anim_layers`]).
+    pub(crate) layers: Vec<crate::anim_layers::ActiveLayer>,
+    pub(crate) layer_serial: u64,
 }
 
 /// Joint locals that replace the clips' by `weight` (0 = clips only,
@@ -611,6 +614,8 @@ impl Animator {
             fade: None,
             ik: None,
             pose_override: None,
+            layers: Vec::new(),
+            layer_serial: 0,
         })
     }
 
@@ -872,6 +877,7 @@ impl Animator {
     }
 
     pub fn tick(&mut self, dt: f32) {
+        self.tick_layers(dt);
         let was_action = !self.looping;
         let Some(clip) = self.model.clips.get(self.clip_index) else {
             return;
@@ -942,6 +948,9 @@ impl Animator {
                 cur.2 = old.2.lerp(cur.2, w);
             }
         }
+        if !self.layers.is_empty() {
+            self.apply_layers(&mut s.locals, &mut s.other);
+        }
         if let Some(o) = self.pose_override.as_ref() {
             let w = o.weight.clamp(0.0, 1.0);
             if w > 0.0 && o.locals.len() == s.locals.len() {
@@ -1011,7 +1020,7 @@ pub struct PoseScratch {
 
 /// Local TRS of every joint for one clip at `time` (bind pose where the clip
 /// has no channel).
-fn sample_locals(
+pub(crate) fn sample_locals(
     model: &AnimatedModel,
     clip_index: usize,
     time: f32,

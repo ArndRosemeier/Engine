@@ -15,9 +15,11 @@
 
 mod atlas;
 mod grow;
+mod ivy;
 pub(crate) mod rng;
 mod species;
 
+pub use ivy::{Ivy, IvyGrowth, IvyModel};
 pub use species::TreeSpecies;
 
 use crate::color::Color;
@@ -237,6 +239,18 @@ fn textured_mesh(
     translucency: f32,
     bloom: Option<Bloom>,
 ) -> EngineResult<Mesh> {
+    textured_mesh_with(wood, leaves, leaf_cell, translucency, bloom, 0.78)
+}
+
+/// [`textured_mesh`] with the leaves' roughness (glossy ivy is lower).
+fn textured_mesh_with(
+    wood: &Part,
+    leaves: &Part,
+    leaf_cell: u32,
+    translucency: f32,
+    bloom: Option<Bloom>,
+    leaf_roughness: f32,
+) -> EngineResult<Mesh> {
     let mut mesh = Mesh::new();
     let mut surfaces = Vec::new();
     push_part(
@@ -259,7 +273,16 @@ fn textured_mesh(
         &mut surfaces,
         leaves,
         |v| [v.uv[0], v.uv[1] * atlas::LEAF_V_SCALE],
-        |v| surface(PROFILE_LEAF, v, 0.78, translucency, autumn, aut[3]),
+        |v| {
+            surface(
+                PROFILE_LEAF,
+                v,
+                leaf_roughness,
+                translucency,
+                autumn,
+                aut[3],
+            )
+        },
     )?;
     mesh.set_surface_overrides(surfaces);
     let a = atlas::atlas();

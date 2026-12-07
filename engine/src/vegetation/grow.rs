@@ -599,7 +599,7 @@ fn cell_uv(cell: u32, u: f32, v: f32, wide_cells: f32) -> [f32; 2] {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add_card(
+pub(super) fn add_card(
     part: &mut Part,
     base: Vec3,
     axis: Vec3,

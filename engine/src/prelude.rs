@@ -1,7 +1,8 @@
 //! Everyday imports for the friendly API.
 
 pub use crate::anim::{AnimatedModel, AnimationProfile, FootIk, Locomotion};
-pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, When};
+pub use crate::anim_graph::{AnimEvent, AnimGraph, AnimState, Overlay, When};
+pub use crate::anim_layers::{LayerBlend, LayerPlay};
 pub use crate::atmosphere::Atmosphere;
 pub use crate::audio::{
     Acoustics, Audio, Bus, ClipId, MusicTrack, Play, PlaySound, Reverb, Sound, SoundId, Stock,
@@ -90,8 +91,8 @@ pub use crate::ui_skin::{
     SkinUi, SlotView, Target, Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
-    shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, TreeModel,
-    TreeSpecies,
+    shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, Ivy, IvyGrowth,
+    IvyModel, TreeModel, TreeSpecies,
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};
