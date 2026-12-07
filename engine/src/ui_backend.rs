@@ -124,6 +124,28 @@ impl UiBackend {
         (out.expect("egui run always invokes closure"), full_output)
     }
 
+    /// A frame whose UI is not drawn (a loading screen shows the window):
+    /// egui's texture changes still land, so later frames find them.
+    pub fn discard(
+        &mut self,
+        window: &Window,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        full_output: FullOutput,
+    ) {
+        self.state
+            .handle_platform_output(window, full_output.platform_output);
+        for id in self.free_next.drain(..) {
+            self.renderer.free_texture(&id);
+        }
+        for (id, image_delta) in &full_output.textures_delta.set {
+            self.renderer
+                .update_texture(device, queue, *id, image_delta);
+        }
+        self.free_next
+            .extend(full_output.textures_delta.free.iter().copied());
+    }
+
     /// Draw the tessellated UI over `view`.
     ///
     /// Everything a paint needs in one place: target, GPU handles, viewport,

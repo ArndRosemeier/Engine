@@ -450,7 +450,8 @@ impl Renderer {
             pipeline_cache,
             pipeline_cache_settled: false,
             clipmap_pipelines,
-            surface,
+            surface: std::sync::Arc::new(std::sync::Mutex::new(surface)),
+            presenting: true,
             device,
             queue,
             adapter,
@@ -608,16 +609,16 @@ impl Renderer {
         if let Some(pinned) = self.env_present_mode {
             if self.config.present_mode != pinned {
                 self.config.present_mode = pinned;
-                self.surface.configure(&self.device, &self.config);
+                lock_surface(&self.surface).configure(&self.device, &self.config);
             }
             self.synced_vsync = Some(vsync);
             return;
         }
-        let caps = self.surface.get_capabilities(&self.adapter);
+        let caps = lock_surface(&self.surface).get_capabilities(&self.adapter);
         let requested = resolve_present_mode(vsync, &caps.present_modes);
         if requested != self.config.present_mode {
             self.config.present_mode = requested;
-            self.surface.configure(&self.device, &self.config);
+            lock_surface(&self.surface).configure(&self.device, &self.config);
         }
         self.synced_vsync = Some(vsync);
     }
@@ -633,7 +634,7 @@ impl Renderer {
             "resize to {}x{} (frame {})",
             new_size.width, new_size.height, self.audit_frame
         ));
-        self.surface.configure(&self.device, &self.config);
+        lock_surface(&self.surface).configure(&self.device, &self.config);
         self.rebuild_screen_targets();
     }
 
@@ -645,7 +646,7 @@ impl Renderer {
                 "surface reconfigured (frame {})",
                 self.audit_frame
             ));
-            self.surface.configure(&self.device, &self.config);
+            lock_surface(&self.surface).configure(&self.device, &self.config);
         }
         if asked.1 != self.rebuild_seen.1 {
             audit_note(&format!(

@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.160 (2026-12-07)
+
+- A loading screen on its own thread (World::show_loading, LoadingScreen): it keeps moving however long a loading step holds the game; the world is drawn unseen meanwhile and the screen fades out over it (examples/loading_screen).
+- UiSkin is Send and Sync now (UiSkin::detached gives a copy with its own memory).
+
 ## 0.159 (2026-12-07)
 
 - Herds: farm animals that graze, wander and lie down in paddocks, yards and pastures, and which animals a town keeps where
