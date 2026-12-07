@@ -31,6 +31,9 @@
 //! and cabbages in furlongs, meadows with haystacks; on painted ground the
 //! strips show their crops (standing grain, furrows, rows). Views `farm`
 //! (before the first farmstead) and `fields` (above it) turn it on.
+//! `VILLAGE_INTERIORS=1` draws the inns, shops, temples and halls open and
+//! furnished (`settlement::interior`); views `inn`, `shop` and `temple`
+//! stand inside the first of each, by the door, looking in, the hearth lit.
 
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
@@ -42,9 +45,10 @@ use engine::settlement::town::{
 };
 use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
-    draw::{chimney_tops, spawn_camp, spawn_town},
+    draw::{chimney_tops, spawn_camp, spawn_town_with, TownLook},
     geom2::point_in_poly,
     ground::{TownGround, TownGroundStyle},
+    interior::{enterable, plan_interior, InteriorFixtureKind, InteriorUse},
 };
 use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
 use std::sync::Arc;
@@ -589,7 +593,125 @@ fn main() -> EngineResult<()> {
                     world.spawn(streets);
                 }
 
-                spawn_town(world, &plan, &height)?;
+                let inside_view = matches!(view.as_str(), "inn" | "shop" | "temple");
+                let interiors =
+                    inside_view || std::env::var("VILLAGE_INTERIORS").is_ok_and(|v| v != "0");
+                spawn_town_with(
+                    world,
+                    &plan,
+                    &height,
+                    TownLook {
+                        interiors,
+                        ..TownLook::default()
+                    },
+                )?;
+                if interiors {
+                    let open: Vec<_> = plan
+                        .buildings
+                        .iter()
+                        .filter(|b| b.form == BuildingForm::Framed && enterable(b))
+                        .collect();
+                    world.report("open buildings", open.len());
+                    for b in &open {
+                        let inside = plan_interior(b, InteriorUse::Own);
+                        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+                        let at = |a: f64, y: f64, bb: f64| {
+                            Vec3::new(
+                                (b.cx + ux * a + b.vx * bb) as f32,
+                                (b.floor_y + y) as f32,
+                                (b.cz + uz * a + b.vz * bb) as f32,
+                            )
+                        };
+                        // A fire in every hearth, a lantern under the ceiling of the ground floor.
+                        for f in inside.fixtures.iter().filter(|f| {
+                            matches!(
+                                f.kind,
+                                InteriorFixtureKind::Hearth
+                                    | InteriorFixtureKind::Forge
+                                    | InteriorFixtureKind::Oven
+                            )
+                        }) {
+                            let y = inside.storeys[f.storey].y;
+                            let p = at(f.a, y + 0.35, f.b);
+                            world.add_lamp(Lamp::fire(p).intensity(6.0).range(9.0))?;
+                            world
+                                .particles_mut()
+                                .start(ParticleEmitter::flames(p, 0.35))?;
+                        }
+                        // Dust in the air of the ground floor: sunbeams through the windows.
+                        let g = inside.storeys[0];
+                        let mid = at(0.0, g.y + g.height / 2.0, (g.b0 + g.b1) / 2.0);
+                        world.local_fog_mut().spawn(
+                            LocalFog::haze(
+                                mid,
+                                Vec3::new(
+                                    (g.a1 - g.a0 - 0.2) as f32,
+                                    (g.height - 0.1) as f32,
+                                    (g.b1 - g.b0 - 0.2) as f32,
+                                ),
+                            )
+                            .density(0.018)
+                            .yaw(b.vx.atan2(b.vz).to_degrees() as f32),
+                        )?;
+                        // Lanterns hung from the joists, one every five metres or so.
+                        let n = ((g.b1 - g.b0) / 5.0).ceil().max(1.0) as usize;
+                        for k in 0..n {
+                            let bb = g.b0 + (g.b1 - g.b0) * (k as f64 + 0.5) / n as f64;
+                            world.add_lamp(
+                                Lamp::point(
+                                    at(0.0, g.y + g.height - 0.9, bb),
+                                    Color::rgb(255, 196, 140),
+                                    3.5,
+                                    9.0,
+                                )
+                                .flicker(0.15),
+                            )?;
+                        }
+                    }
+                    if inside_view {
+                        let want =
+                            |b: &&&engine::settlement::town::TownBuilding| match view.as_str() {
+                                "inn" => b.kind == BuildingKind::Inn,
+                                "temple" => b.kind == BuildingKind::Temple,
+                                _ => {
+                                    !b.trade.is_empty()
+                                        && !matches!(
+                                            b.kind,
+                                            BuildingKind::Inn
+                                                | BuildingKind::Temple
+                                                | BuildingKind::Smithy
+                                                | BuildingKind::Bakery
+                                                | BuildingKind::Workshop
+                                                | BuildingKind::Mill
+                                        )
+                                }
+                            };
+                        let pick = open.iter().find(want);
+                        world.check("the view's building is in the town", pick.is_some());
+                        if let Some(b) = pick {
+                            let inside = plan_interior(b, InteriorUse::Own);
+                            let g = inside.storeys[0];
+                            let (ux, uz) = (b.angle.cos(), b.angle.sin());
+                            let at = |a: f64, y: f64, bb: f64| {
+                                Vec3::new(
+                                    (b.cx + ux * a + b.vx * bb) as f32,
+                                    (b.floor_y + y) as f32,
+                                    (b.cz + uz * a + b.vz * bb) as f32,
+                                )
+                            };
+                            // In a corner by the door, looking across the room to the back.
+                            let side = if g.a1 > 2.5 { 0.45 * g.a1 } else { 0.0 };
+                            scene.eye = at(side, g.y + 1.65, g.b0 + 0.45);
+                            scene.at = at(-side * 0.6, g.y + 1.2, g.b1);
+                            world.report("inside fixtures", inside.fixtures.len());
+                            // The eye gets used to the dim room (as a player's does), and
+                            // the sun lights the dusty air in beams through the windows.
+                            world.set_eye_adaptation(Some(EyeAdaptation::default()));
+                            world.set_light_shafts(4.0)?;
+                            world.report("inside storeys", inside.storeys.len());
+                        }
+                    }
+                }
 
                 // Beacons burning on the wall's towers.
                 if let Some(w) = &plan.wall {
@@ -889,6 +1011,8 @@ fn main() -> EngineResult<()> {
                         mz as f32 - r * 1.1,
                     );
                     scene.at = Vec3::new(mx as f32, height(mx, mz) as f32, mz as f32);
+                } else if inside_view {
+                    // Set above, inside the building.
                 } else {
                     scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
                     let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));

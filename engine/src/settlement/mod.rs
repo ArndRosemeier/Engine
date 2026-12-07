@@ -16,6 +16,7 @@ pub mod fixtures;
 pub mod geom2;
 pub mod ground;
 pub mod harbour;
+pub mod interior;
 pub mod lots;
 pub mod rng;
 pub mod streets;

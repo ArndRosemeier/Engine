@@ -1273,6 +1273,7 @@ pub fn prop_mesh(p: &TownProp, origin: V3, detail: bool) -> BuildingMesh {
         },
         m: BuildingMesh::default(),
         dress: false,
+        open: false,
     };
     match p {
         TownProp::Fence { posts, seed } => {

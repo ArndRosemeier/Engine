@@ -45,6 +45,7 @@ pub fn yard_fences(
         },
         m: BuildingMesh::default(),
         dress: true,
+        open: false,
     };
     // Where yards meet, their shared edge gets one fence.
     let mut done: HashSet<(i64, i64)> = HashSet::new();
