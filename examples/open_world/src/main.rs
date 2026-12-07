@@ -108,6 +108,8 @@ impl WorldGenerator for Continents {
                 &self.models.leafy
             };
             tile.place(set[i % set.len()], p);
+            // Drawn only until it has a solid: the trunk stops walkers.
+            tile.add_solid(Solid::trunk(&p, 0.4, 5.0));
         }
         let shrubs = Scatter::new(seed ^ 0x51)
             .rect(min.x, min.y, max.x, max.y)
@@ -131,6 +133,7 @@ impl WorldGenerator for Continents {
             .places()?;
         for (i, p) in rocks.into_iter().enumerate() {
             tile.place(self.models.rocks[i % self.models.rocks.len()], p);
+            tile.add_solid(engine::rocks::rock_solid(0.9, 1.2, &p));
         }
         // Now and then a hut with a camp fire on flat ground.
         if seed.is_multiple_of(7) {
@@ -413,6 +416,14 @@ fn main() -> EngineResult<()> {
             let green = m.data.iter().map(|d| d[1]).sum::<f32>() / m.data.len() as f32;
             world.report("grass_map_green", green);
         }
+        // The trees and rocks of the tiles stop walkers (solids, no bodies).
+        let (solids, colliders) = world.solid_count();
+        world.report("solids", solids);
+        world.report("solid_colliders", colliders);
+        world.check(
+            "the tiles' trees and rocks are solid",
+            frame.time < 3.0 || solids > 0,
+        );
 
         if let Some(stream) = world.stream() {
             let s = stream.stats();

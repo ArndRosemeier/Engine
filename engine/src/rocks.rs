@@ -157,6 +157,15 @@ pub struct RockModel {
 }
 
 impl RockModel {
+    /// What stops a walker at this rock placed at `place` (its scale,
+    /// stretch and yaw count): a round post for a rock about as wide as
+    /// long, a box for a slab, a little inside the rock's outline so nobody
+    /// bumps into air, with a flat top one can stand on (see
+    /// [`crate::solids`]).
+    pub fn solid(&self, place: &crate::place::Place) -> crate::solids::Solid {
+        rock_solid(self.foot, self.height, place)
+    }
+
     /// LOD levels for [`crate::world::World::spawn_lod`] at the rock's
     /// natural 2 m size: 25 m, 70 m, 400 m (multiply by `scale` when the rock
     /// is placed larger or smaller).
@@ -463,6 +472,28 @@ fn vertex_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
     out.iter()
         .map(|n| n.try_normalize().unwrap_or(Vec3::Y))
         .collect()
+}
+
+/// The solid of a rock with `foot` and `height` (see [`RockModel`]) at `place`.
+pub fn rock_solid(foot: f32, height: f32, place: &crate::place::Place) -> crate::solids::Solid {
+    use crate::solids::Solid;
+    let (wx, wz) = (
+        foot * place.scale * place.stretch.x.abs(),
+        foot * place.scale * place.stretch.z.abs(),
+    );
+    // Rounded shoulders: the solid is lower and narrower than the outline.
+    let tall = height * place.scale * place.stretch.y.abs() * 0.8;
+    let below = 0.5;
+    let p = place.position;
+    if (wx - wz).abs() <= 0.25 * wx.max(wz) {
+        Solid::post(p - Vec3::Y * below, (wx + wz) * 0.5 * 0.8, tall + below)
+    } else {
+        Solid::cuboid(
+            p + Vec3::Y * (tall - below) * 0.5,
+            Vec3::new(wx * 0.7, (tall + below) * 0.5, wz * 0.7),
+            place.yaw_degrees,
+        )
+    }
 }
 
 #[cfg(test)]

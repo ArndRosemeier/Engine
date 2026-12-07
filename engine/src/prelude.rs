@@ -88,6 +88,7 @@ pub use crate::scatter::Scatter;
 pub use crate::settings::Settings;
 pub use crate::sim::{Headless, HeadlessRun, SimClock, SimSteps};
 pub use crate::sky::{MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
+pub use crate::solids::{Solid, SolidsId};
 pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
     RenderPosition,

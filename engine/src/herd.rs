@@ -829,6 +829,8 @@ impl Herds {
     }
 
     /// Moves every animal on by `dt` seconds; `ground` gives the height.
+    /// Animals walk round the world's solids (`World::add_solids`, collider
+    /// boxes): trunks, troughs, fences.
     pub fn tick(
         &mut self,
         world: &mut World,
@@ -841,6 +843,7 @@ impl Herds {
             ));
         }
         let dt = dt.min(0.25);
+        let solid_world = world.solid_count().0 > 0;
         for h in self.herds.iter_mut().flatten() {
             let n = h.beasts.len();
             for i in 0..n {
@@ -851,6 +854,7 @@ impl Herds {
                 let k = &self.kinds[b.kind];
                 let crowd = k.crowd.expect("a herd's kinds have crowds");
                 b.left -= dt;
+                let was = b.at;
                 match b.act {
                     Act::Walk { to, grazing } => step_walk(h, i, &mut b, k, to, grazing, dt),
                     Act::Flee { from, left_m } => step_flee(h, &mut b, k, from, left_m, dt),
@@ -862,6 +866,22 @@ impl Herds {
                         b.yaw = wrap360(b.yaw + wrap180(want - b.yaw).clamp(-turn, turn));
                     }
                     _ => b.speed = 0.0,
+                }
+                if solid_world && b.at != was {
+                    // Round the trunks, troughs and fences in its way (the
+                    // world's solids); held up, it soon thinks of something else.
+                    let y = ground(was.x, was.y);
+                    let radius = (k.half_len * b.scale * 0.5).clamp(0.15, 0.6);
+                    let got = world.slide(
+                        Vec3::new(was.x, y, was.y),
+                        Vec3::new(b.at.x, y, b.at.y),
+                        radius,
+                    );
+                    let got = Vec2::new(got.x, got.z);
+                    if got.distance(b.at) > was.distance(b.at) * 0.5 {
+                        b.left -= dt * 3.0;
+                    }
+                    b.at = got;
                 }
                 if b.left <= 0.0 && !matches!(b.act, Act::Walk { .. } | Act::Flee { .. }) {
                     decide(h, i, &mut b, k);
@@ -1551,6 +1571,46 @@ mod tests {
             herds.tick(&mut world, 1.0 / 60.0, &flat).unwrap();
         }
         assert!(herds.animals(id).any(|a| a.state == AnimalState::Alert));
+    }
+
+    /// Animals ran through fences and trunks like the player did (Arnd,
+    /// 2026-12-07): a herd in flight stops at a fence across its way.
+    #[test]
+    #[ignore = "full"]
+    fn fleeing_animals_do_not_pass_a_fence() {
+        let mut world = World::new();
+        let mut herds = Herds::new();
+        let kind = herds
+            .add_animal(Animal::new("deer", character(), "idle", "walk").walk_speed(1.2))
+            .unwrap();
+        let pen = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(30.0, 0.0),
+            Vec2::new(30.0, 30.0),
+            Vec2::new(0.0, 30.0),
+        ];
+        let flat = |_x: f32, _z: f32| 0.0;
+        let id = herds
+            .add_herd(&mut world, Herd::new(pen).animals(kind, 5).seed(3), &flat)
+            .unwrap();
+        // A long fence 4 m beyond the pen, across the way they will run.
+        world
+            .add_solids(vec![crate::solids::Solid::cuboid(
+                (15.0, 0.6, 34.0),
+                (60.0, 0.6, 0.08),
+                0.0,
+            )])
+            .unwrap();
+        assert_eq!(herds.alarm(id, Vec2::new(15.0, -5.0), 100.0, 60.0), 5);
+        let mut furthest = f32::MIN;
+        for _ in 0..60 * 20 {
+            herds.tick(&mut world, 1.0 / 60.0, &flat).unwrap();
+            for a in herds.animals(id) {
+                furthest = furthest.max(a.at.y);
+            }
+        }
+        assert!(furthest > 30.0, "they ran out of the pen: {furthest}");
+        assert!(furthest < 34.0, "and stopped at the fence: {furthest}");
     }
 }
 

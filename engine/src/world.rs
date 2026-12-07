@@ -91,6 +91,8 @@ mod world_resources;
 mod world_sim;
 #[path = "world_sky.rs"]
 mod world_sky;
+#[path = "world_solids.rs"]
+mod world_solids;
 #[path = "world_spaces.rs"]
 mod world_spaces;
 #[path = "world_spawn.rs"]
@@ -1253,6 +1255,10 @@ pub struct World {
     fluids: world_fluids::Fluids,
     /// Rigid bodies, including pieces of shattered meshes.
     physics: crate::physics::Physics,
+    /// Cheap solids (trunks, posts, rocks, boxes): see [`crate::solids`].
+    solids: crate::solids::Solids,
+    /// The index entry of each collider box.
+    collider_box_solids: HashMap<u32, crate::solids::SolidsId>,
     /// The fixed simulation tick (see [`crate::sim`]), when on.
     sim_clock: Option<crate::sim::SimClock>,
     /// Steps begun with `begin_sim_step`.
@@ -1474,6 +1480,8 @@ impl Default for World {
             fluids: Default::default(),
             stream: None,
             physics: crate::physics::Physics::new(),
+            solids: crate::solids::Solids::default(),
+            collider_box_solids: HashMap::new(),
             sim_clock: None,
             sim_tick: 0,
             sim_alpha: 1.0,
