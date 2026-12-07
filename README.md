@@ -624,11 +624,16 @@ usual moon. See `examples/moons`.
 8.0)` splits a moon's face with fissures (dark cuts on the lit side, a faint
 cold glow from its core on the dark side) and breaks chunks off its rim, and
 lays a ribbon of its debris along its path across the sky, horizon to
-horizon: a bright thread of dust with glinting specks and tumbling shards,
-densest and widest round the moon, thinning and narrowing away from it.
+horizon: a luminous band of dust full of glinting specks and broken stones,
+with boulders crowding round the moon, densest and widest there and
+thinning and narrowing away from it (a band, not a thin bright line that
+would read as a beam).
 The shards have a sunlit and a dark side; by day the ribbon is a faint
 ghost; clouds and overcast hide it like the moon. `cracked` and `debris`
-run 0 to 1, the width 1 to 30 degrees. `ENGINE_MOONS_BROKEN=1` on
+run 0 to 1, the width 1 to 30 degrees. `shine(3.0)` draws a moon's disc
+and debris three times as bright without changing the light it throws on
+the land (`brightness`), so a night sky can catch the eye and the night
+stay dark. `ENGINE_MOONS_BROKEN=1` on
 `examples/moons` breaks its big moon.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the

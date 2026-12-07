@@ -119,6 +119,9 @@ pub struct CloudPlacement {
     pub light: Vec3,
 }
 
+/// How much of the cloud shadows is left by night (see `placement`).
+const NIGHT_SHADOWS: f32 = 0.3;
+
 /// `ENGINE_CLOUD_SHADOWS=0` turns cloud shadows off (before/after shots).
 fn disabled_by_env() -> bool {
     std::env::var("ENGINE_CLOUD_SHADOWS").is_ok_and(|v| v.trim() == "0")
@@ -148,6 +151,12 @@ pub fn placement(world: &World, eye: Vec3) -> Option<CloudPlacement> {
     ];
     let texel = MAP_EXTENT_M / MAP_SIZE as f32;
     let snap = |v: f32| (v / texel).round() * texel;
+    // By night the light is the moons', which the sky already dims by the
+    // cloud in front of each as seen from here (`MoonView::clear`); the
+    // map would take it a second time, and from the moons' average
+    // direction. It keeps a faint drift of moon shadow.
+    let day = sky.lighting().day;
+    let night_share = NIGHT_SHADOWS + (1.0 - NIGHT_SHADOWS) * day.clamp(0.0, 1.0);
     Some(CloudPlacement {
         origin_xz: [
             snap(centre[0]) - MAP_EXTENT_M * 0.5,
@@ -156,7 +165,7 @@ pub fn placement(world: &World, eye: Vec3) -> Option<CloudPlacement> {
         extent: MAP_EXTENT_M,
         bottom,
         top: bottom + clouds.thickness_m,
-        strength: clouds.shadows * fade,
+        strength: clouds.shadows * fade * night_share,
         light,
     })
 }
@@ -452,6 +461,15 @@ mod tests {
             (cx - want).abs() <= MAP_EXTENT_M / MAP_SIZE as f32,
             "{cx} vs {want}"
         );
+        // By night the moons' light is dimmed by the clouds already: only a
+        // faint drift of moon shadow is left.
+        for hour in [21.0, 23.0, 1.0, 3.0] {
+            world.set_physical_sky(Some(crate::sky::PhysicalSky::at_hour(hour)));
+            world.tick_sky();
+            if let Some(p) = placement(&world, Vec3::ZERO) {
+                assert!(p.strength <= NIGHT_SHADOWS + 1e-3, "{hour}: {}", p.strength);
+            }
+        }
         world
             .set_volumetric_clouds(Some(
                 crate::clouds::VolumetricClouds::cumulus().shadows(0.0),
