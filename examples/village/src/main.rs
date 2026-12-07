@@ -497,6 +497,8 @@ fn bivouac(
     let g = world.spawn(meadow);
     world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
     spawn_camp(world, &plan, &height, 0.4)?;
+    let solids = engine::settlement::draw::spawn_camp_solids(world, &plan)?;
+    world.report("solids", solids.len());
     for f in plan.fires() {
         let at = Vec3::new(f[0] as f32, f[1] as f32, f[2] as f32);
         world
