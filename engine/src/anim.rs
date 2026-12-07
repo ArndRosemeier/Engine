@@ -209,6 +209,7 @@ impl AnimatedModel {
         limits: &EngineLimits,
     ) -> EngineResult<Self> {
         let path = resolve_allowed_path(path.as_ref(), base_dir.as_ref())?;
+        let _watch = crate::cpu_trace::load_watch("animated model", &path);
         let meta = std::fs::metadata(&path)?;
         if meta.len() > limits.max_gltf_buffer_bytes {
             return Err(EngineError::ResourceLimit(format!(

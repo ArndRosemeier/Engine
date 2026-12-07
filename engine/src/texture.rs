@@ -211,6 +211,7 @@ pub(crate) struct WaterMaterial {
 /// Decode a PNG file into RGBA8 (loud failure on bad paths / formats).
 pub fn load_rgba8_png(path: impl AsRef<Path>) -> EngineResult<(u32, u32, Vec<u8>)> {
     let path = path.as_ref();
+    let _watch = crate::cpu_trace::load_watch("image", path);
     let img = image::open(path).map_err(|e| {
         EngineError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

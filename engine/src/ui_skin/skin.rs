@@ -245,6 +245,7 @@ impl UiSkin {
     /// needs to be in it. Font and texture paths are relative to the file.
     pub fn load(path: impl AsRef<Path>) -> EngineResult<UiSkin> {
         let path = path.as_ref();
+        let _watch = crate::cpu_trace::load_watch("UI skin", path);
         let text = std::fs::read_to_string(path)
             .map_err(|e| EngineError::InvalidValue(format!("UI skin {}: {e}", path.display())))?;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
