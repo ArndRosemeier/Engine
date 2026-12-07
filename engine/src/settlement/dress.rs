@@ -17,6 +17,8 @@ fn shade(c: Rgb, w: f64) -> Rgb {
 
 /// Grey, weathered fence wood.
 const FENCE: Rgb = [150, 138, 118];
+/// Hedge leaves (over the grass texture).
+const HEDGE: Rgb = [150, 172, 128];
 /// How far apart a fence's posts stand (m).
 const POST_STEP: f64 = 1.7;
 
@@ -89,6 +91,32 @@ pub fn yard_fences(
                 }
                 n += 1;
                 let (g0, g1) = (height(x0, z0), height(x1, z1));
+                if plan.culture.hedges {
+                    // A clipped hedge: a lumpy loaf of leaves, a man's height or less.
+                    let c = shade(HEDGE, wobble(n, 23) * 0.5);
+                    let (ex, ez) = ((x1 - x0) * 0.06, (z1 - z0) * 0.06);
+                    o.tube(
+                        [x0 - ex, g0 + 0.35, z0 - ez],
+                        [x1 + ex, g1 + 0.35, z1 + ez],
+                        0.5,
+                        7,
+                        0.18,
+                        n,
+                        BuildingMat::Turf,
+                        c,
+                    );
+                    o.tube(
+                        [x0, g0 + 0.75, z0],
+                        [x1, g1 + 0.75, z1],
+                        0.4,
+                        6,
+                        0.25,
+                        n + 500,
+                        BuildingMat::Turf,
+                        c,
+                    );
+                    continue;
+                }
                 // A post at the start of each run (and one at its end), two rails.
                 let lean = 0.03 * wobble(n, 77);
                 // Round, barked poles: posts a hand across, rails thinner.
