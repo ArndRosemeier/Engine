@@ -14,6 +14,11 @@
 //! The same pass measures edges for weathering ([`crate::world::Weathering`]):
 //! how far the surface falls away within a few centimetres, so a block's
 //! outside corners read as convex. Blue holds that, lightly blurred.
+//!
+//! And contact shadows: from each pixel a short march toward the sun through
+//! the depth buffer finds the small casters the sun's shadow maps are too
+//! coarse for. Alpha holds the sun's visibility; `screen_contact` in the lit
+//! shaders multiplies the sun by it.
 
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
@@ -39,9 +44,17 @@ struct AoParams {
     /// no edges.
     edge_radius: f32,
     _pad: [f32; 3],
+    /// Toward the sun in view space; `w` the contact-shadow length (0: off).
+    sun_view: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<AoParams>() == 112);
+const _: () = assert!(std::mem::size_of::<AoParams>() == 128);
+
+/// `ENGINE_CONTACT_SHADOWS=0` turns contact shadows off, to compare.
+pub fn contact_env_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ENGINE_CONTACT_SHADOWS").map_or(true, |v| v.trim() != "0"))
+}
 
 /// What the occlusion should look like, from [`crate::world::AmbientOcclusion`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +65,10 @@ pub struct AoFrame {
     pub intensity: f32,
     /// Edge band width for weathering, 0 when no edges are wanted.
     pub edge_radius_m: f32,
+    /// Toward the sun, in view space.
+    pub sun_view: glam::Vec3,
+    /// Contact-shadow length in metres, 0 for none.
+    pub contact_m: f32,
 }
 
 struct Targets {
@@ -228,6 +245,7 @@ impl Ssao {
             bias: 0.01,
             edge_radius: frame.edge_radius_m,
             _pad: [0.0; 3],
+            sun_view: frame.sun_view.extend(frame.contact_m).into(),
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
     }
@@ -355,6 +373,7 @@ struct AoParams {
     intensity: f32,
     bias: f32,
     edge_radius: f32,
+    sun_view: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> p: AoParams;
@@ -418,10 +437,11 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let noise = fract(52.9829189 * fract(dot(frag.xy, vec2<f32>(0.06711056, 0.00583715))));
     let spin = noise * 6.2831853;
     let edge = edge_convexity(cp, pos, n, depth, spin);
+    let contact = contact_shadow(pos, n, depth, noise);
 
     let radius_px = min(p.radius * p.proj_scale / depth, p.full_size.y * 0.12);
     if radius_px < 1.5 {
-        return vec4<f32>(1.0, depth, edge, 1.0);
+        return vec4<f32>(1.0, depth, edge, contact);
     }
     let r2 = p.radius * p.radius;
     var sum = 0.0;
@@ -440,7 +460,54 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         sum += max(rise, 0.0) / (vv + 0.01 * r2) * falloff;
     }
     let ao = clamp(1.0 - p.intensity * p.radius * sum / f32(SAMPLE_COUNT), 0.0, 1.0);
-    return vec4<f32>(ao, depth, edge, 1.0);
+    return vec4<f32>(ao, depth, edge, contact);
+}
+
+// Where a view-space point lands on screen, in full-resolution pixels.
+fn project_px(q: vec3<f32>) -> vec2<f32> {
+    return p.full_size * 0.5 + vec2<f32>(q.x, -q.y) / -q.z * p.proj_scale;
+}
+
+const CONTACT_STEPS: i32 = 16;
+
+// Sun visibility from small casters close by: march `sun_view.w` metres
+// toward the sun and look for a surface in front of the ray, but not so far
+// in front that it is something else entirely (a thickness test). 1 lit.
+fn contact_shadow(pos: vec3<f32>, n: vec3<f32>, depth: f32, noise: f32) -> f32 {
+    let len = p.sun_view.w;
+    let l = p.sun_view.xyz;
+    // Surfaces turned from the sun get none of it anyway.
+    if len <= 0.0 || dot(n, l) <= 0.0 {
+        return 1.0;
+    }
+    let fade = 1.0 - smoothstep(40.0, 80.0, depth);
+    // Too short on screen to find anything.
+    if fade <= 0.0 || len * p.proj_scale / depth < 2.0 {
+        return 1.0;
+    }
+    let start = pos + n * (0.01 + depth * 0.002);
+    let last = vec2<f32>(p.full_size) - vec2<f32>(1.0);
+    for (var i = 0; i < CONTACT_STEPS; i++) {
+        let f = (f32(i) + noise) / f32(CONTACT_STEPS);
+        let t = len * f;
+        let q = start + l * t;
+        if q.z > -0.05 {
+            break;
+        }
+        let px = project_px(q);
+        if any(px < vec2<f32>(0.0)) || any(px > last) {
+            break;
+        }
+        let s = view_pos(vec2<i32>(px), load_depth(vec2<i32>(px)));
+        // How far the surface on screen stands in front of the ray point.
+        let gap = s.z - q.z;
+        let bias = 0.005 + -q.z * 0.0015;
+        if gap > bias && gap < 0.25 + t {
+            // Weaker towards the end of the ray, so its reach has no edge.
+            return 1.0 - fade * (1.0 - smoothstep(0.6, 1.0, f));
+        }
+    }
+    return 1.0;
 }
 
 // How sharply the surface falls away within `edge_radius` around `pos`:
@@ -487,6 +554,9 @@ fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
     // Edges keep a narrow kernel: they are thin lines, not soft shading.
     var edge = centre.b;
     var edge_weight = 1.0;
+    // Contact shadows keep a narrow kernel too: they are crisp.
+    var contact = centre.a;
+    var contact_weight = 1.0;
     for (var i = -4; i <= 4; i++) {
         if i == 0 {
             continue;
@@ -501,8 +571,13 @@ fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
             edge += s.b * similar * 0.5;
             edge_weight += similar * 0.5;
         }
+        if abs(i) <= 2 {
+            let wc = similar * select(0.35, 0.7, abs(i) == 1);
+            contact += s.a * wc;
+            contact_weight += wc;
+        }
     }
-    return vec4<f32>(sum / weight, z, edge / edge_weight, 1.0);
+    return vec4<f32>(sum / weight, z, edge / edge_weight, contact / contact_weight);
 }
 
 @fragment

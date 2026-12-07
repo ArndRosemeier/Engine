@@ -554,7 +554,7 @@ impl CrowdGpu {
         view_bind: &wgpu::BindGroup,
         cascade: usize,
     ) {
-        if self.draws.values().all(|d| d.shadow[cascade] == 0) {
+        if cascade >= 3 || self.draws.values().all(|d| d.shadow[cascade] == 0) {
             return;
         }
         pass.set_pipeline(&self.shadow);

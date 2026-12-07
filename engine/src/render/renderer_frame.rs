@@ -719,7 +719,8 @@ impl Renderer {
                 world,
                 &crowd::CrowdViews {
                     frustum: self.frustum,
-                    cascades: self.shadow_vp.map(Frustum::from_view_projection),
+                    // Crowds cast into the three near cascades only.
+                    cascades: [0, 1, 2].map(|c| Frustum::from_view_projection(self.shadow_vp[c])),
                     eye: scene_camera.eye(),
                 },
                 |m, material| {
@@ -912,6 +913,15 @@ impl Renderer {
                     intensity: ao.intensity(),
                     edge_radius_m: if world.weathering().edge_wear() > 0.0 {
                         world.weathering().edge_width_m()
+                    } else {
+                        0.0
+                    },
+                    sun_view: scene_camera
+                        .view_matrix()
+                        .transform_vector3(world.light().direction)
+                        .normalize_or_zero(),
+                    contact_m: if ssao::contact_env_enabled() {
+                        ao.contact_shadows_m()
                     } else {
                         0.0
                     },

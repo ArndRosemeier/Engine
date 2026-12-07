@@ -218,14 +218,16 @@ impl Renderer {
         if !sun && lamp_views.is_empty() {
             return;
         }
+        // Characters cast into the near cascades only.
         let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
+        const CASCADES: usize = shadow::CASCADE_COUNT;
         let focus = world.camera().target();
         let submit = world.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.
         let mut frustums: Vec<Frustum> = Vec::new();
         let mut slots: Vec<usize> = Vec::new();
         if sun {
-            for cascade in (0..3).filter(|&c| self.shadow_draw[c]) {
+            for cascade in (0..CASCADES).filter(|&c| self.shadow_draw[c]) {
                 frustums.push(Frustum::from_view_projection(self.shadow_vp[cascade]));
                 slots.push(cascade);
             }
@@ -234,7 +236,7 @@ impl Renderer {
             self.shadow_draw.iter().filter(|d| **d).count() as u32 * u32::from(sun);
         for (i, vp) in lamp_views.iter().enumerate() {
             frustums.push(Frustum::from_view_projection(*vp));
-            slots.push(3 + i);
+            slots.push(CASCADES + i);
         }
         if frustums.is_empty() {
             return;
@@ -265,7 +267,7 @@ impl Renderer {
                 self.shadow.static_cache = Some(shadow::StaticShadowCache::new(&self.device, size));
             }
             for (i, &slot) in slots.iter().enumerate() {
-                if slot >= 3 {
+                if slot >= CASCADES {
                     continue;
                 }
                 let (fixed, moving) = self.split_static_casters(&selections[i]);
@@ -384,13 +386,15 @@ impl Renderer {
                     }
                     // A caster outside a cascade's box cannot shade
                     // anything inside it: the box runs along the light.
-                    slot >= 3 || t.distance(focus) <= far + 16.0
+                    slot >= CASCADES
+                        || (slot != shadow::FAR_CASCADE && t.distance(focus) <= far + 16.0)
                 })
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>();
             // Voxel ground is static: drawn with the static casters when the
             // cache is used, so not again on a hit.
-            let voxel = (voxel_on && uses[i] != ShadowCacheUse::Hit)
+            // Not into the far cascade: land far off is height-marched.
+            let voxel = (voxel_on && uses[i] != ShadowCacheUse::Hit && slot != shadow::FAR_CASCADE)
                 .then(|| self.voxel.visible_in(frustum));
             views.push((slot, uses[i], view_encoder, skinned, voxel));
         }
@@ -416,15 +420,15 @@ impl Renderer {
                 skinned,
                 voxel,
             } = work;
-            let (target, view_bind) = if slot < 3 {
+            let (target, view_bind) = if slot < CASCADES {
                 (
                     &this.shadow.layer_views[slot],
                     &this.shadow.cascade_binds[slot],
                 )
             } else {
                 (
-                    &this.shadow.lamps.layer_views[slot - 3],
-                    &this.shadow.lamps.layer_binds[slot - 3],
+                    &this.shadow.lamps.layer_views[slot - CASCADES],
+                    &this.shadow.lamps.layer_binds[slot - CASCADES],
                 )
             };
             let draw_voxel = |pass: &mut wgpu::RenderPass<'_>| {
@@ -504,7 +508,7 @@ impl Renderer {
                 &mut encoder,
                 target,
                 load,
-                if slot < 3 {
+                if slot < CASCADES {
                     "shadow-csm"
                 } else {
                     "shadow-lamp"
@@ -537,7 +541,7 @@ impl Renderer {
                     pass.draw_indexed(0..mesh.index_count, 0, 0..1);
                 }
             }
-            if slot < 3 && default_space {
+            if slot < shadow::FAR_CASCADE && default_space {
                 this.crowd.draw_shadow(&mut pass, view_bind, slot);
             }
             drop(pass);
