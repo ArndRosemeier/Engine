@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.181 (2026-12-07)
 
-- Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly
+- Cats: a town whose perches lie outside the home or are walled in no longer fails to start; cats up on a perch at the start stay a good while; a town's cats are dealt its coats evenly; a home without room gets fewer cats; Cats::prepare makes the crowds while loading
 
 ## 0.180 (2026-12-07)
 

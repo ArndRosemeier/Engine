@@ -757,7 +757,10 @@ start the day already up on one (sitting, loafing or asleep, and still
 there a quarter of a minute later, most after a minute), the others
 on the ground within 5 m of one, and a wandering cat over 10 m from every
 spot turns back (a home without spots keeps them round its middle; spots
-outside the home start no cat). A
+outside the home start no cat). A home with too little free ground gets
+fewer cats, not an error (`Cats::count`). `Cats::prepare(world)` makes the
+kinds' crowds while loading (about 10 ms a kind), so the first town does
+not pay for them in a frame of play. A
 spot says how much it is liked (`CatSpot::liked`, 1 by default: liked
 spots are chosen more often) and whether it only has room to sit
 (`CatSpot::narrow`, a post: nobody sleeps on it). A town of several coats:

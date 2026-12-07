@@ -502,7 +502,9 @@ impl Cats {
     }
 
     /// Puts `count` cats of `kind` into a town. They start by its spots,
-    /// some up on one, some already asleep or sitting.
+    /// some up on one, some already asleep or sitting. A home with too
+    /// little free ground gets fewer cats (count them with [`Cats::cats`]
+    /// or [`Cats::count`]); that is not an error.
     #[allow(clippy::too_many_arguments)]
     pub fn add_town(
         &mut self,
@@ -594,10 +596,10 @@ impl Cats {
                 };
                 let p = (0..220)
                     .map(&mut near)
-                    .find(|p| p.distance(home.centre) <= home.radius && free(p.x, p.y))
-                    .ok_or_else(|| {
-                        EngineError::InvalidValue("no free ground for a cat in its home".into())
-                    })?;
+                    .find(|p| p.distance(home.centre) <= home.radius && free(p.x, p.y));
+                // A home with no room on the ground (an islet, a town under
+                // water) keeps only the cats its spots hold.
+                let Some(p) = p else { continue };
                 (Vec3::new(p.x, ground(p.x, p.y), p.y), None)
             };
             // The kind furthest behind its share, with a little chance: a
@@ -686,6 +688,25 @@ impl Cats {
         }
         self.towns.push(Some(town));
         Ok(CatTownId(self.towns.len() as u32 - 1))
+    }
+
+    /// How many cats a town has (fewer than asked for where its home had
+    /// no room for more).
+    pub fn count(&self, id: CatTownId) -> usize {
+        (self.towns.get(id.0 as usize))
+            .and_then(|t| t.as_ref())
+            .map_or(0, |t| t.cats.len())
+    }
+
+    /// Makes every kind's crowd now (its far model is simplified from the
+    /// near one, which takes a moment): call it while loading, so the first
+    /// town does not pay for it in a frame of play. Kinds added later are
+    /// made when their first town is.
+    pub fn prepare(&mut self, world: &mut World) -> EngineResult<()> {
+        for ki in 0..self.kinds.len() {
+            self.crowd(world, ki)?;
+        }
+        Ok(())
     }
 
     /// Takes a town's cats away.
@@ -1637,6 +1658,17 @@ mod tests {
             }
             assert!(cats.remove_town(&mut world, town));
         }
+        // No free ground at all: the cats its spots hold, and no error.
+        let none = |_x: f32, _z: f32| false;
+        for seed in 0..10 {
+            let town = cats
+                .add_town(&mut world, kind, odd.clone(), 5, seed, &ground, &none)
+                .unwrap();
+            assert!(cats.count(town) <= 1, "seed {seed}");
+            assert!(cats.cats().all(|c| c.perched == Some(0)));
+            assert!(cats.remove_town(&mut world, town));
+        }
+        cats.prepare(&mut world).unwrap();
         for bad in [
             &[][..],
             &[(kind, 0.0)],
