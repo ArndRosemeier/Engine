@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.136 (2026-12-07)
+## 0.137 (2026-12-07)
 
 - spell_fx second pass against the references: the heal updraft is narrow and bright instead of a muddy column, the shadow curse shows strong violet veins and ash, the mez crystal cage is big enough to read round the head.
+
+## 0.136 (2026-12-07)
+
+- Blend spaces: one animation state mixes several clips by one or two values (AnimState::blend with BlendSpace::new or new_2d), so the gait changes smoothly with speed and characters can strafe or walk backwards while facing a target; gaits keep step across the mix
 
 ## 0.135 (2026-12-07)
 
