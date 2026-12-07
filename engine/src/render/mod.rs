@@ -588,7 +588,7 @@ const SHADOW_GROUP: usize = 128;
 
 /// Bundle slots of the sun cascades' static casters (cascade `c` at
 /// `STATIC_SHADOW_SLOT + c`), after the live views' slots.
-const STATIC_SHADOW_SLOT: usize = 3 + lights::SHADOW_LAYERS;
+const STATIC_SHADOW_SLOT: usize = shadow::CASCADE_COUNT + lights::SHADOW_LAYERS;
 /// A caster counts as static once it has not changed for this many frames.
 const STATIC_SHADOW_SETTLE: u64 = 30;
 /// Most `settling` entries kept before the shadow scene is built again instead.
@@ -872,10 +872,10 @@ pub struct Renderer {
     crowd: crowd::CrowdGpu,
     sky: SkyPipelines,
     shadow: ShadowGpu,
-    shadow_vp: [glam::Mat4; 3],
+    shadow_vp: [glam::Mat4; shadow::CASCADE_COUNT],
     /// Which sun cascades are drawn anew this frame (the others keep their
     /// maps; see `World::set_shadow_cascade_refresh`).
-    shadow_draw: [bool; 3],
+    shadow_draw: [bool; shadow::CASCADE_COUNT],
     /// Frames synced so far.
     frame_no: u64,
     /// When each mesh entity or batch prototype last changed on the GPU
@@ -927,7 +927,7 @@ pub struct Renderer {
     shadow_scene: Option<shadow_scene::ShadowScene>,
     /// Per sun cascade: goes up when a static caster in its view changes
     /// (the GPU shadow scene's part of the static cache key).
-    static_caster_gen: [u64; 3],
+    static_caster_gen: [u64; shadow::CASCADE_COUNT],
     /// Goes up whenever textures and materials are synced (their bind
     /// groups may be new).
     materials_synced: u64,

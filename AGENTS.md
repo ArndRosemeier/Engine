@@ -450,6 +450,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed | `examples/village` |
+| Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

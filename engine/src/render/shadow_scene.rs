@@ -25,7 +25,7 @@ pub fn disabled_by_env() -> bool {
 
 /// Shadow views a frame can draw: the bundle slots of `mod.rs` (cascades,
 /// lamp layers, then the cascades' static layers).
-pub const MAX_VIEWS: usize = 6 + super::lights::SHADOW_LAYERS;
+pub const MAX_VIEWS: usize = 2 * super::shadow::CASCADE_COUNT + super::lights::SHADOW_LAYERS;
 
 /// What a view draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

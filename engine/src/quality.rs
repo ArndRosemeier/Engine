@@ -50,6 +50,11 @@ impl Quality {
         let shadows = match self {
             Quality::Low => ShadowSettings {
                 cascade_end_m: [8.0, 25.0, 70.0],
+                far_end_m: 0.0,
+                ..ShadowSettings::default()
+            },
+            Quality::Medium => ShadowSettings {
+                far_end_m: 600.0,
                 ..ShadowSettings::default()
             },
             _ => ShadowSettings::default(),

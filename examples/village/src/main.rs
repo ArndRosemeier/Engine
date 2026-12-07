@@ -9,8 +9,9 @@
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
 //! market; `yard` looks into a back yard (hens, woodpile, fences); `aerial`
-//! looks over the whole village. `VILLAGE_SEED` and
-//! `VILLAGE_SIZE` (0 waystation .. 4 capital) plan another.
+//! looks over the whole village. `VILLAGE_SEED` and `VILLAGE_SIZE`
+//! (0 waystation .. 4 capital) plan another; `VILLAGE_HOUR` sets the time of
+//! day (15.5 by default).
 
 use engine::prelude::*;
 use engine::settlement::town::{
@@ -181,6 +182,10 @@ fn main() -> EngineResult<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(2.0);
+    let hour: f32 = std::env::var("VILLAGE_HOUR")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(15.5);
     let mut scene = Scene::default();
     let settings = Settings::default()
         .window(1280, 720)
@@ -188,7 +193,7 @@ fn main() -> EngineResult<()> {
         .vsync(false);
     Engine::run_with_settings("village", settings, move |world, frame| {
         if frame.first {
-            world.set_physical_sky(Some(PhysicalSky::at_hour(15.5)));
+            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
             let site = TownSite::new(seed, 0.0, 0.0, size, &height);
             let plan = plan_town(&site);
 
