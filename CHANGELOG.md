@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.127 (2026-12-07)
+
+- Building cultures: halfling villages dig their homes into turf mounds (round doors and windows, cob fronts, brick chimneys, hanging grass, wildflowers, ivy, pots) and bound their yards with hedges; turf roofs; Culture as data (human, halfling) on TownSite
+
 ## 0.126 (2026-12-07)
 
 - Fix: lamp shadows were drawn one layer off since 0.118 (rooms lit by a shadowed lamp went dark in places)

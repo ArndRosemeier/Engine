@@ -384,6 +384,8 @@ pub struct TownSite<'a> {
     pub grow_most: Vec<(BuildingKind, f64)>,
     /// Storey height (m) of a grown kind's rooms, if higher than its house's.
     pub grow_height: Vec<(BuildingKind, f64)>,
+    /// How its people build.
+    pub culture: Culture,
 }
 
 impl<'a> TownSite<'a> {
@@ -401,6 +403,7 @@ impl<'a> TownSite<'a> {
             grow: Vec::new(),
             grow_most: Vec::new(),
             grow_height: Vec::new(),
+            culture: Culture::human(),
         }
     }
 }
@@ -472,7 +475,8 @@ pub enum WallKind {
 }
 
 /// What covers the roof.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RoofCover {
     /// Thatch.
     Thatch,
@@ -482,6 +486,70 @@ pub enum RoofCover {
     Shingle,
     /// Slate.
     Slate,
+    /// Turf: grass on a bed of earth over boards.
+    Turf,
+}
+
+/// How a building is built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildingForm {
+    /// Walls and a roof on them: timber, plaster or stone.
+    #[default]
+    Framed,
+    /// A hill home: dug into a turf mound, its front a curved wall with a
+    /// round door and round windows.
+    Burrow,
+}
+
+/// How a people builds: the forms and covers of its buildings. Data, so a
+/// game can load one per people (`serde`); [`Culture::human`] is the
+/// default, [`Culture::halfling`] digs its homes into the hills.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Culture {
+    /// Its name (a key, such as "halfling").
+    pub name: String,
+    /// How homes (houses and cottages) are built.
+    pub homes: BuildingForm,
+    /// Roof covers and how often each is chosen; empty keeps the planner's
+    /// own mix (tile round the market, thatch at the edge).
+    pub covers: Vec<(RoofCover, f64)>,
+    /// How many storeys a framed building has at most (0: no limit).
+    pub max_floors: i64,
+    /// Yards are bounded by hedges (else by split-rail fences).
+    pub hedges: bool,
+}
+
+impl Default for Culture {
+    fn default() -> Self {
+        Culture::human()
+    }
+}
+
+impl Culture {
+    /// Human villages and towns: timber, plaster and stone houses.
+    pub fn human() -> Self {
+        Culture {
+            name: "human".into(),
+            homes: BuildingForm::Framed,
+            covers: Vec::new(),
+            max_floors: 0,
+            hedges: false,
+        }
+    }
+
+    /// Halfling hamlets: homes dug into turf mounds; the inn, mill and
+    /// crafts framed, one storey, under turf or thatch.
+    pub fn halfling() -> Self {
+        Culture {
+            name: "halfling".into(),
+            homes: BuildingForm::Burrow,
+            covers: vec![(RoofCover::Turf, 0.6), (RoofCover::Thatch, 0.4)],
+            max_floors: 1,
+            hedges: true,
+        }
+    }
 }
 
 /// The roof's form.
@@ -563,6 +631,8 @@ pub struct TownBuilding {
     pub sanctuary: Option<Sanctuary>,
     /// Seed of its look.
     pub seed: u32,
+    /// How it is built (from the site's [`Culture`]).
+    pub form: BuildingForm,
 }
 
 /// Things in the town that offer people something to do.
@@ -666,6 +736,8 @@ pub struct TownPlan {
     pub buildings: Vec<TownBuilding>,
     /// The fixtures.
     pub fixtures: Vec<Fixture>,
+    /// How its people build (the site's).
+    pub culture: Culture,
 }
 
 /// A yard forge's half width along the wall and its flue's top (m).
@@ -1586,6 +1658,23 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         );
     }
 
+    // The people's way of building, once every building has its trade:
+    // homes in their form, no storey over the most it builds.
+    let culture = &site.culture;
+    for b in &mut buildings {
+        b.form = if matches!(b.kind, BuildingKind::House | BuildingKind::Cottage) {
+            culture.homes
+        } else {
+            BuildingForm::Framed
+        };
+        if b.form == BuildingForm::Burrow {
+            b.floors = 1;
+        }
+        if culture.max_floors > 0 && b.trade != "ruler" {
+            b.floors = b.floors.min(culture.max_floors);
+        }
+    }
+
     TownPlan {
         seed,
         centre: [cx, cz],
@@ -1601,6 +1690,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         quarters,
         buildings,
         fixtures: fx.list,
+        culture: site.culture.clone(),
     }
 }
 
@@ -2111,13 +2201,31 @@ pub fn make_building(
     } else {
         [RoofCover::Shingle, RoofCover::Thatch, RoofCover::Tile][r.weighted_index(&[2.0, 1.5, 1.5])]
     };
+    let culture = &site.culture;
+    let cover = if culture.covers.is_empty() {
+        cover
+    } else {
+        let w: Vec<f64> = culture.covers.iter().map(|c| c.1).collect();
+        culture.covers[r.weighted_index(&w)].0
+    };
+    let form = if matches!(kind, BuildingKind::House | BuildingKind::Cottage) {
+        culture.homes
+    } else {
+        BuildingForm::Framed
+    };
     let tall = size_rules(site.size).tall.unwrap_or(TALL_DEFAULT);
-    let floors = if edge {
+    // Hill homes have one floor, dug in.
+    let floors = if form == BuildingForm::Burrow || edge {
         1
     } else if core {
         r.int(tall.core.0, tall.core.1)
     } else {
         r.int(tall.mid.0, tall.mid.1)
+    };
+    let floors = if culture.max_floors > 0 {
+        floors.min(culture.max_floors)
+    } else {
+        floors
     };
     let floor_h = r.range(2.6, 2.9);
     let roof = if edge && r.chance(0.5) {
@@ -2127,7 +2235,7 @@ pub fn make_building(
     };
     // Round the market the gables face the street; in the rest of the town the eaves often do.
     let ridge_along_u = if core { r.chance(0.25) } else { r.chance(0.6) };
-    let pitch = if cover == RoofCover::Thatch {
+    let pitch = if matches!(cover, RoofCover::Thatch | RoofCover::Turf) {
         r.range(1.1, 1.4)
     } else {
         r.range(0.8, 1.15)
@@ -2162,6 +2270,7 @@ pub fn make_building(
         household,
         sanctuary: None,
         seed: derive_seed(site.seed, &["building".into(), Part::N(li)]),
+        form,
     }
 }
 
