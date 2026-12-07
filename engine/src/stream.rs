@@ -541,6 +541,10 @@ impl VolumeSource for GenSource {
         self.gen.density(p, self.gen.height(p.x, p.z)) / self.voxel
     }
 
+    fn fills_materials(&self) -> bool {
+        true
+    }
+
     fn fill(&self, origin: Vec3, step: f32, n: usize, out: &mut Vec<f32>) {
         let mut ground = Vec::with_capacity(n * n);
         for z in 0..n {
@@ -571,12 +575,21 @@ fn fill_with_ground(
             let pz = origin.z + z as f32 * step;
             for x in 0..n {
                 let px = origin.x + x as f32 * step;
-                let d = gen.density(Vec3::new(px, py, pz), ground[z * n + x]) * inv;
-                out.push(if d.is_finite() { d } else { -1.0 });
+                let g = ground[z * n + x];
+                let d = gen.density(Vec3::new(px, py, pz), g) * inv;
+                let d = if d.is_finite() { d } else { -1.0 };
+                // Caves (surfaces well under the ground height) are bare
+                // rock and earth: no grass, no painted ground from above.
+                let cave = py < g - CAVE_BELOW_M;
+                out.push(crate::volume::pack_material(d, u8::from(cave)));
             }
         }
     }
 }
+
+/// How far under the ground height a voxel surface counts as a cave's
+/// (bare rock and earth, see [`fill_with_ground`]).
+pub const CAVE_BELOW_M: f32 = 2.5;
 
 /// The deepest a generator's caves are followed below the ground (m): a
 /// wrong answer must not make a column of a thousand chunks.
@@ -2662,6 +2675,76 @@ mod tests {
             world.water().unwrap().region().min_xz,
             first,
             "the window moved"
+        );
+    }
+
+    /// Caves carved deep under the ground are bare (material 1); the land
+    /// near its surface is natural, so grass and painted ground stay on top.
+    #[test]
+    #[ignore = "full"]
+    fn generated_caves_are_bare_and_the_surface_natural() {
+        struct Cave;
+        impl WorldGenerator for Cave {
+            fn height(&self, _x: f32, _z: f32) -> f32 {
+                20.0
+            }
+            fn density(&self, p: Vec3, ground: f32) -> f32 {
+                // A room from y = 2 to 6 under level ground at 20.
+                let room = (p.y - 2.0).min(6.0 - p.y);
+                (ground - p.y).min(-room)
+            }
+        }
+        let gen: Arc<dyn WorldGenerator> = Arc::new(Cave);
+        let n = 4;
+        let ground = vec![20.0; n * n];
+        let mut out = vec![];
+        fill_with_ground(
+            &*gen,
+            Vec3::new(0.0, 1.0, 0.0),
+            1.0,
+            n,
+            &ground,
+            1.0,
+            &mut out,
+        );
+        assert!(
+            out.iter().all(|d| d.to_bits() & 3 == 1),
+            "the cave's samples are bare"
+        );
+        fill_with_ground(
+            &*gen,
+            Vec3::new(0.0, 18.5, 0.0),
+            1.0,
+            n,
+            &ground,
+            1.0,
+            &mut out,
+        );
+        assert!(
+            out.iter().all(|d| d.to_bits() & 3 == 0),
+            "the top of the ground is natural"
+        );
+        // The volume keeps the cave's material for the mesher.
+        let src = GenSource { gen, voxel: 1.0 };
+        let mut v = Volume::new(1.0).with_source(Arc::new(src));
+        let mut samples = vec![];
+        v.source_gather(IVec3::new(0, 0, 0), 1, CHUNK_SIZE + 1)
+            .expect("nothing loaded")
+            .run()
+            .clone_into(&mut samples);
+        assert!(samples.iter().any(|d| d.to_bits() & 3 == 1));
+        let mut chunk = vec![];
+        GenSource {
+            gen: Arc::new(Cave),
+            voxel: 1.0,
+        }
+        .fill(Vec3::ZERO, 1.0, (CHUNK_SIZE + 1) as usize, &mut chunk);
+        assert!(v.insert_generated(IVec3::new(0, 0, 0), chunk));
+        let mut gathered = vec![];
+        v.gather(IVec3::new(0, 0, 0), 1, 4, &mut gathered);
+        assert!(
+            gathered.iter().all(|d| d.to_bits() & 3 == 1),
+            "loaded chunks keep it"
         );
     }
 
