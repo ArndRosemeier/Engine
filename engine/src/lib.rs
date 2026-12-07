@@ -54,6 +54,7 @@ pub mod collision;
 pub mod color;
 pub mod contact;
 mod cpu_trace;
+pub mod critters;
 pub mod crowd;
 pub mod custom_material;
 pub mod debris;

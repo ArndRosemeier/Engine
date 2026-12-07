@@ -162,6 +162,8 @@ struct Spot {
     x: f64,
     z: f64,
     r: f64,
+    /// How bare it is worn, 0..1.
+    k: f64,
 }
 
 /// Grid cell for looking things up, m.
@@ -363,16 +365,43 @@ impl TownGround {
             });
         }
         let worn = style.worn;
-        let mut spot = |x: f64, z: f64, r: f64| {
+        let seed = g.seed;
+        let mut spot_k = |x: f64, z: f64, r: f64, k: f64| {
             if r <= 0.0 {
                 return;
             }
             let id = g.spots.len() as u32;
-            for c in cells([x - r, z - r], [x + r, z + r]) {
+            let reach = r * 1.4;
+            for c in cells([x - reach, z - reach], [x + reach, z + reach]) {
                 g.grid.entry(c).or_default().2.push(id);
             }
-            g.spots.push(Spot { x, z, r });
+            g.spots.push(Spot { x, z, r, k });
         };
+        // Paddocks: the stock wears the ground bare inside the gate, and
+        // scuffs patches where it stands about (the trough is a fixture,
+        // below).
+        for p in &plan.farmland.paddocks {
+            let [gx, gz, into] = p.gate;
+            let (ix, iz) = (into.cos(), into.sin());
+            spot_k(gx + ix * 1.6, gz + iz * 1.6, 2.4 * worn / 1.8, 0.95);
+            let (min, max) = poly_box(&p.poly, 0.0);
+            let mut placed = 0;
+            for i in 0..40u32 {
+                if placed >= 6 {
+                    break;
+                }
+                let h = |k: u32| hash(p.id as i64, (i * 4 + k) as i64, seed ^ 0x5CAF);
+                let (x, z) = (
+                    min[0] + (max[0] - min[0]) * h(0),
+                    min[1] + (max[1] - min[1]) * h(1),
+                );
+                if point_in_poly(&p.poly, x, z) && dist_point_poly_edge(&p.poly, x, z) > 1.5 {
+                    spot_k(x, z, 0.8 + 1.1 * h(2), 0.45 + 0.4 * h(3));
+                    placed += 1;
+                }
+            }
+        }
+        let mut spot = |x: f64, z: f64, r: f64| spot_k(x, z, r, 0.95);
         for b in &plan.buildings {
             spot(b.door[0], b.door[1], worn);
         }
@@ -536,7 +565,7 @@ impl TownGround {
             let s = &self.spots[id as usize];
             let d = ((x - s.x).powi(2) + (z - s.z).powi(2)).sqrt();
             let r = s.r * (1.0 + 0.35 * noise(x, z, 0.9, seed ^ 11));
-            let trod = (1.0 - smoothstep(r * 0.45, r, d)) * 0.95;
+            let trod = (1.0 - smoothstep(r * 0.45, r, d)) * s.k;
             if trod > 0.0 {
                 // Over a paved or gravel street the surface stays; earth
                 // takes the rest.
