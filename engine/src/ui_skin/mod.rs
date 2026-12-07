@@ -17,6 +17,7 @@
 //! moon-glass skin, so another game can restyle everything with one file.
 
 mod menu;
+mod ornament;
 mod pages;
 mod paint;
 mod skin;

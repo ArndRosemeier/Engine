@@ -260,6 +260,7 @@ impl SkinUi<'_> {
             seed + 0.3,
         );
         self.ring_mat(xf, c, r + 19.0, 1.5, "brass", 1.0);
+        self.filigree(xf, c, r + 19.0, if big { 8 } else { 6 }, big);
 
         // A little moon orbiting the ring.
         let orbit = self.spin(if big { m.orbit } else { m.orbit_slow }) * dir + seed * 360.0;
@@ -538,6 +539,15 @@ impl SkinUi<'_> {
         }
         let bb = Rect::from_min_max(pos2(-230.0, -230.0 * tilt), pos2(230.0, 0.0));
         self.fill(xf, &g, "glass_band", bb, 1.0, 0.2);
+        if self.skin.shape.star_chart > 0 {
+            // A faint night glass under the chart, so its stars read on a bright sky.
+            let mut inner = paint::band(Pos2::ZERO, 2.0, 210.0, -90.0, 90.0, px * 1.8);
+            for p in &mut inner.pts {
+                p.y *= tilt;
+            }
+            self.fill_color(xf, &inner, self.skin.rgba("night"), 0.3);
+            self.star_chart(xf, 208.0, tilt);
+        }
         let rim: Vec<Pos2> = (-90..=90)
             .step_by(2)
             .map(|a| {
@@ -645,6 +655,7 @@ impl SkinUi<'_> {
             0.0,
         );
         self.ring_mat(xf, pc, 36.5, 3.0, "brass", 1.0);
+        self.filigree(xf, pc, 36.5, 6, false);
 
         // Name, health, cast.
         let st = self.skin.text_style("target_name");
@@ -901,6 +912,8 @@ impl SkinUi<'_> {
                 0.0,
             );
         }
+        let sockets: Vec<f32> = (0..n).map(|i| -spread + i as f32 * step).collect();
+        self.hotbar_filigree(xf, cc, rr, band, &sockets);
         // Dotted engraving.
         let dots = ((2.0 * band).to_radians() * (rr + 40.0) / 9.0) as i32;
         for d in 0..dots {
@@ -1249,6 +1262,7 @@ impl SkinUi<'_> {
             self.fill(inner, &paint::disc(c, ri, px), "iron", bx(ri), 1.0, 0.0);
             self.ring_mat(inner, c, ri, 3.0, "brass", 1.0);
             self.glyph(inner, glyph, ri * 0.75);
+            self.filigree(xf, c, r, 8, false);
         } else {
             let inner = xf.then(Xf::scale(1.0 - 0.06 * press.clamp(0.0, 1.0)));
             self.fill_color(inner, &paint::disc(c, r, px), [0.08, 0.086, 0.12, 1.0], 1.0);
