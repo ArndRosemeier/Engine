@@ -1237,6 +1237,8 @@ pub struct World {
     /// Height and cover around the camera for grass on streamed ground.
     ground_map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     ground_map_view: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
+    land_top: Option<std::sync::Arc<crate::ground_map::LandTop>>,
+    land_top_epoch: u64,
     /// Paint weights of the streamed ground: fine near the camera, coarse far.
     ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 3],
     /// The world stream, if one is set (taken out while it updates).
@@ -1461,6 +1463,8 @@ impl Default for World {
             voxel_terrain: None,
             ground_map: None,
             ground_map_view: None,
+            land_top: None,
+            land_top_epoch: 0,
             ground_paint: [None, None, None],
             voxel_baseline_rev: 0,
             water: None,

@@ -42,6 +42,9 @@ const FLAG_HORIZON: u32 = 8;
 const FLAG_GI: u32 = 16;
 /// The far view's cascade is drawn (`light_vp4`, `view_cascade`).
 const FLAG_VIEW: u32 = 32;
+/// The height atlas holds the land's top (`World::land_top`), plain heights:
+/// `land_top` in the shaders. Never together with the atlas or the formula.
+const FLAG_LAND: u32 = 64;
 const MISSING_HEIGHT: f32 = -10_000.0;
 
 #[repr(C)]
@@ -95,13 +98,24 @@ pub struct ShadowUniforms {
 ///
 /// `focus` is snapped onto the light-space texel grid first so a walk that stays
 /// inside one texel does not move the cascade.
-pub fn cascade_view_proj(focus: Vec3, light_dir: Vec3, radius: f32, map_size: u32) -> Mat4 {
+///
+/// Casters count up to `up_sun` metres farther toward the sun than the
+/// cascade's own depth (twice its radius): the hill over a cave, the cliff
+/// over a gorge, a tall tree whose shadow reaches the camera. The map's
+/// width and its texels do not change with it.
+pub fn cascade_view_proj(
+    focus: Vec3,
+    light_dir: Vec3,
+    radius: f32,
+    map_size: u32,
+    up_sun: f32,
+) -> Mat4 {
     let mut light = light_dir.normalize_or_zero();
     if light.length_squared() < 1e-12 {
         light = Vec3::Y;
     }
     let r = radius.max(0.5);
-    let back = r * 2.0;
+    let back = r * 2.0 + up_sun.max(0.0);
     let up = if light.y.abs() > 0.95 {
         Vec3::Z
     } else {
@@ -120,6 +134,28 @@ pub fn cascade_view_proj(focus: Vec3, light_dir: Vec3, radius: f32, map_size: u3
         glam::camera::rh::view::look_at_mat4(snapped_focus + light * back, snapped_focus, up);
     let proj = glam::camera::rh::proj::directx::orthographic(-r, r, -r, r, 0.5, back + r * 2.0);
     proj * view
+}
+
+/// The land's top resampled onto the atlas, which then covers exactly the
+/// map (`top.origin`, `top.cell * (top.n - 1)` metres).
+pub fn fill_land_atlas(pixels: &mut [f32], size: u32, top: &crate::ground_map::LandTop) {
+    let size_n = size as usize;
+    if pixels.len() != size_n * size_n {
+        panic!("height atlas pixels len {} != {size}×{size}", pixels.len());
+    }
+    let extent = top.cell * (top.n - 1) as f32;
+    let step = extent / size as f32;
+    use rayon::prelude::*;
+    pixels
+        .par_chunks_mut(size_n)
+        .enumerate()
+        .for_each(|(z, row)| {
+            let wz = top.origin.y + (z as f32 + 0.5) * step;
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let wx = top.origin.x + (x as f32 + 0.5) * step;
+                *pixel = top.sample(wx, wz).unwrap_or(MISSING_HEIGHT);
+            }
+        });
 }
 
 /// Rasterise resident contact heights into a world-XZ atlas (render space).
@@ -326,10 +362,33 @@ pub const SHADOW_EVAL_WGSL: &str = concat!(
 // this false: the occlusion texture describes what lies behind them.
 override SCENE_AO: bool = true;
 
+// The land's top at `xz` where the scene knows it (a streamed world with
+// caves: a coarse map that is never above the real ground), else far below
+// everything.
+fn land_top(xz: vec2<f32>) -> f32 {
+    if (shadow.flags & 64u) == 0u {
+        return -10000.0;
+    }
+    return atlas_ground(xz);
+}
+
+// How far under the land `p` lies: 0 in the open, 1 from 8 m under the
+// land's top (in a cave), where neither the sun nor the sky reaches.
+fn under_land_at(p: vec3<f32>) -> f32 {
+    return smoothstep(4.0, 8.0, land_top(p.xz) - p.y);
+}
+
+// The same for a surface at `p` facing `n`, taken a probe spacing off it,
+// so a cliff face reads the low ground in front of it and stays in the open.
+fn under_land(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    return under_land_at(p + n * shadow.gi_spacing);
+}
+
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light
-// probes, in the units of `sky_irradiance * ambient`. Alpha is how much to
-// trust it: 0 outside the probe box or with no live probe around, fading to
-// 0 toward the box edge.
+// probes, in the units of `sky_irradiance * ambient`. Alpha is how much of
+// the open sky's light it replaces: where the probes do not reach (outside
+// their box, fading toward its edge, or no live probe around) that is 0 in
+// the open, and 1 with no light under the land, where no open sky is.
 fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     if (shadow.flags & 16u) == 0u {
         return vec4<f32>(0.0);
@@ -338,8 +397,9 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let size = vec3<f32>(dims);
     // Half a probe off the surface, so the probes behind it do not count.
     let g = (p + n * shadow.gi_spacing * 0.5 - shadow.gi_origin) / shadow.gi_spacing - vec3<f32>(0.5);
+    let under = under_land(p, n);
     if any(g < vec3<f32>(-0.5)) || any(g > size - vec3<f32>(0.5)) {
-        return vec4<f32>(0.0);
+        return vec4<f32>(0.0, 0.0, 0.0, under);
     }
     let edge = min(min(g + vec3<f32>(0.5), size - vec3<f32>(0.5) - g), vec3<f32>(2.0));
     let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z)));
@@ -373,9 +433,11 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         weight += w;
     }
     if weight < 1e-5 {
-        return vec4<f32>(0.0);
+        return vec4<f32>(0.0, 0.0, 0.0, under);
     }
-    return vec4<f32>(sum / weight, fade);
+    // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
+    let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
+    return vec4<f32>(sum / weight * (fade / max(alpha, 1e-4)), alpha);
 }
 
 // Ambient occlusion where `clip` lands on screen; `strength` 0 switches it
@@ -1205,6 +1267,8 @@ pub struct ShadowGpu {
     atlas_origin_xz: [f32; 2],
     atlas_extent: f32,
     last_contact_epoch: u64,
+    /// Which land top (`World::land_top_epoch`) the atlas holds.
+    land_top_key: Option<u64>,
     last_origin: RenderOrigin,
     last_focus_xz: [f32; 2],
     atlas_wrote: bool,
@@ -1321,6 +1385,22 @@ pub(crate) fn cascade_holds(last: &DrawnCascade, light: Vec3, focus: Vec3, radiu
     (last.radius - radius).abs() <= 1e-3
         && last.light.dot(light) >= CASCADE_LIGHT_COS
         && last.focus.distance(focus) <= radius * CASCADE_FOCUS_SHARE
+}
+
+/// Casters this high above a cascade's centre still count, however small
+/// the cascade: the hill over a cave, the cliff over a gorge, a tower.
+const CASTER_HEIGHT_M: f32 = 300.0;
+/// The farthest toward the sun a cascade looks for casters (a low sun).
+const CASTER_REACH_M: f32 = 800.0;
+
+/// How much farther toward the sun than its own depth (twice `reach`) a
+/// cascade takes casters from, so that it sees [`CASTER_HEIGHT_M`] above
+/// its centre. Without it a camera in a cave got the sun through the hill
+/// (the hilltop lies outside a 12 m cascade's own depth), and a tall tree's
+/// shadow ended where its crown left the cascade.
+pub(crate) fn casters_up_sun(light: Vec3, reach: f32) -> f32 {
+    let along = CASTER_HEIGHT_M / light.y.abs().max(0.2);
+    (along.min(CASTER_REACH_M) - 2.0 * reach).max(0.0)
 }
 
 /// The half-size a cascade of `radius` is drawn with: a margin for the
@@ -1758,6 +1838,7 @@ impl ShadowGpu {
             cascade_frame: 0,
             cascade_drawn: [None; CASCADE_COUNT],
             last_contact_epoch: u64::MAX,
+            land_top_key: None,
             last_origin: RenderOrigin::default(),
             last_focus_xz: [f32::MAX, f32::MAX],
             atlas_wrote: false,
@@ -2081,8 +2162,10 @@ impl ShadowGpu {
                 let kept = last
                     .copied()
                     .filter(|l| cascade_holds(l, light, focus, radius));
+                let reach = cascade_reach(radius);
+                let up_sun = casters_up_sun(light, reach);
                 let drawn = kept.unwrap_or_else(|| DrawnCascade {
-                    vp: cascade_view_proj(focus, light, cascade_reach(radius), self.map_size),
+                    vp: cascade_view_proj(focus, light, reach, self.map_size, up_sun),
                     light,
                     focus,
                     radius,
@@ -2175,6 +2258,45 @@ impl ShadowGpu {
             uniforms.atlas_origin_xz = origin_xz;
             uniforms.atlas_extent = extent;
         }
+        // A streamed world with caves: the land's top goes into the atlas,
+        // for `land_top` only (no terrain shadow is read from it).
+        if uniforms.flags & (FLAG_ATLAS | FLAG_FORMULA) == 0 {
+            if let Some(top) = world.land_top() {
+                let key = world.land_top_epoch();
+                if self.land_top_key != Some(key) {
+                    self.land_top_key = Some(key);
+                    self.atlas_generation += 1;
+                    let extent = top.cell * (top.n - 1) as f32;
+                    fill_land_atlas(&mut self.atlas_pixels, self.atlas_size, top);
+                    upload_atlas(
+                        queue,
+                        &self.horizon.ground_texture,
+                        &self.atlas_pixels,
+                        self.atlas_size,
+                    );
+                    self.atlas_origin_xz = [top.origin.x, top.origin.y];
+                    self.atlas_extent = extent;
+                }
+                // A sun straight overhead: the map of horizon heights is the
+                // ground itself.
+                self.horizon.prepare(
+                    queue,
+                    focus,
+                    self.atlas_extent,
+                    Some(self.atlas_origin_xz),
+                    Vec3::Y,
+                    GroundSource::Atlas,
+                    self.atlas_generation,
+                    0.0,
+                );
+                let (origin_xz, extent) = self.horizon.region();
+                uniforms.atlas_origin_xz = origin_xz;
+                uniforms.atlas_extent = extent;
+                uniforms.flags |= FLAG_LAND;
+            } else {
+                self.land_top_key = None;
+            }
+        }
 
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
         (mats, draw)
@@ -2245,12 +2367,39 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
+    fn a_small_cascade_under_a_hill_takes_the_hilltop_as_a_caster() {
+        // A camera in a cave 60 m under the hilltop, the sun 30 degrees up.
+        let light = Vec3::new(0.6, 0.5, 0.3).normalize();
+        let focus = Vec3::new(700.0, 340.0, -3200.0);
+        let reach = cascade_reach(12.0);
+        let hilltop = focus + light * (60.0 / light.y);
+        let on_map = |vp: Mat4| {
+            let ndc = vp.project_point3(hilltop);
+            ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 && (0.0..=1.0).contains(&ndc.z)
+        };
+        // The cascade's own depth stops well short of it ...
+        assert!(!on_map(cascade_view_proj(focus, light, reach, 2048, 0.0)));
+        // ... and reaching up-sun takes it in.
+        let up_sun = casters_up_sun(light, reach);
+        assert!(up_sun > 60.0 / light.y - 2.0 * reach);
+        assert!(on_map(cascade_view_proj(focus, light, reach, 2048, up_sun)));
+        // A big cascade is deep enough by itself.
+        assert_eq!(casters_up_sun(light, 1000.0), 0.0);
+        // The map is as wide as before: a point at its edge stays at its edge.
+        let side = light.cross(Vec3::Y).normalize() * reach;
+        let a = cascade_view_proj(focus, light, reach, 2048, 0.0).project_point3(focus + side);
+        let b = cascade_view_proj(focus, light, reach, 2048, up_sun).project_point3(focus + side);
+        assert!((a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3);
+    }
+
+    #[test]
     fn a_kept_cascade_still_covers_its_radius_round_the_moved_camera() {
         let light = Vec3::new(0.2, -1.0, 0.1).normalize();
         let radius = 300.0;
         let at = Vec3::new(10.0, 2.0, -4.0);
         let drawn = DrawnCascade {
-            vp: cascade_view_proj(at, light, cascade_reach(radius), 2048),
+            vp: cascade_view_proj(at, light, cascade_reach(radius), 2048, 0.0),
             light,
             focus: at,
             radius,
@@ -2282,10 +2431,22 @@ mod tests {
         let radius = 40.0;
         let map_size = 1024;
         let texel = (2.0 * radius) / map_size as f32;
-        let a = cascade_view_proj(Vec3::ZERO, light, radius, map_size);
-        let b = cascade_view_proj(Vec3::new(texel * 0.25, 0.0, 0.0), light, radius, map_size);
+        let a = cascade_view_proj(Vec3::ZERO, light, radius, map_size, 0.0);
+        let b = cascade_view_proj(
+            Vec3::new(texel * 0.25, 0.0, 0.0),
+            light,
+            radius,
+            map_size,
+            0.0,
+        );
         assert_eq!(a, b);
-        let c = cascade_view_proj(Vec3::new(texel * 3.0, 0.0, 0.0), light, radius, map_size);
+        let c = cascade_view_proj(
+            Vec3::new(texel * 3.0, 0.0, 0.0),
+            light,
+            radius,
+            map_size,
+            0.0,
+        );
         assert_ne!(a, c);
     }
 

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.178 (2026-12-07)
+
+- Caves stay dark by day: under the land there is no sunlight through the hill, no open-sky light and no daylight haze, so a cave is lit by its torches and by what really falls in through a mouth or a shaft
+
 ## 0.177 (2026-12-07)
 
 - Cats keep to the houses: some start the day up on a barrel, bench or post, the others close by, and wanderers turn back. A town can keep cats of several kinds (coats) by share: Cats::add_town_of
