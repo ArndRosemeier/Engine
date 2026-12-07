@@ -56,6 +56,10 @@ pub struct Masonry {
     pub missing: f32,
     /// How much the blocks differ in shade, 0 to 1.
     pub variation: f32,
+    /// A ruined top, 0 to 1: the share of a box's top slabs and top-course
+    /// blocks that have fallen (the course below loses a third as many), so
+    /// the skyline is ragged.
+    pub ruin: f32,
 }
 
 impl Default for Masonry {
@@ -72,6 +76,7 @@ impl Default for Masonry {
             chipped: 0.3,
             missing: 0.012,
             variation: 0.3,
+            ruin: 0.0,
         }
     }
 }
@@ -88,7 +93,8 @@ impl Masonry {
             && (0.0..0.2).contains(&self.proud)
             && (0.0..=1.0).contains(&self.chipped)
             && (0.0..=1.0).contains(&self.missing)
-            && (0.0..=1.0).contains(&self.variation);
+            && (0.0..=1.0).contains(&self.variation)
+            && (0.0..=1.0).contains(&self.ruin);
         if ok {
             Ok(())
         } else {
@@ -271,6 +277,23 @@ pub fn masonry_box(size: Vec3, m: &Masonry, seed: u32) -> EngineResult<Mesh> {
                 l.block(c, true);
             }
         }
+    }
+    // A ruined top: the slabs and the top course fall first.
+    if m.ruin > 0.0 && courses.len() > 1 {
+        let top = courses[courses.len() - 1].0 - 1e-3;
+        let below = courses[courses.len() - 2].0 - 1e-3;
+        let mut rng = Rng::from(&["masonry", "ruin"], seed);
+        l.blocks.retain(|blk| {
+            let y = blk.c.iter().map(|c| c.y).fold(f32::MAX, f32::min);
+            let p = if y >= top {
+                m.ruin
+            } else if y >= below {
+                m.ruin * 0.35
+            } else {
+                0.0
+            };
+            !rng.chance(p)
+        });
     }
     let mut mesh = Mesh::new();
     for blk in &l.blocks {
@@ -493,10 +516,12 @@ fn add_block(mesh: &mut Mesh, b: &Block, m: &Masonry) -> EngineResult<()> {
     Ok(())
 }
 
+// Rubble fill in shade: dark enough that joints read deep, light enough
+// that a fallen block is a recess, not a black window.
 const CORE: Color = Color {
-    r: 0.12,
-    g: 0.11,
-    b: 0.1,
+    r: 0.3,
+    g: 0.28,
+    b: 0.25,
     a: 1.0,
 };
 
@@ -667,5 +692,17 @@ mod tests {
         let (lo, hi) = arch.bounds().unwrap();
         assert!(lo.x > -3.05 && hi.x < 3.05 && hi.y < 3.75, "{lo} {hi}");
         assert!(masonry_arch(Vec3::new(6.0, 2.0, 2.2), &m, 3).is_err());
+        // A ruined top has fewer blocks, and none above the outline.
+        let ruined = masonry_box(
+            Vec3::new(2.2, 6.0, 2.2),
+            &Masonry {
+                ruin: 0.6,
+                ..m.clone()
+            },
+            3,
+        )
+        .unwrap();
+        assert!(ruined.face_count() < pier.face_count());
+        assert!(ruined.bounds().unwrap().1.y < 6.05);
     }
 }

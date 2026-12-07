@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.123 (2026-12-07)
+## 0.125 (2026-12-07)
 
 - Fix: lamp shadows were drawn one layer off since 0.118 (rooms lit by a shadowed lamp went dark in places)
+
+## 0.124 (2026-12-07)
+
+- Ruined masonry tops: Masonry::ruin drops a share of the top slabs and top course, so a skyline is ragged; holes and joints show grey shade, not black
+
+## 0.123 (2026-12-07)
+
+- Clover in the grass: trefoil leaves lying open in patches of a grazed sward on streamed ground
 
 ## 0.122 (2026-12-07)
 

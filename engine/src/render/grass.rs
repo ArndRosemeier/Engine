@@ -352,6 +352,13 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         kind = 1u;
     } else if r4 < flower_p + 0.16 * wild {
         kind = 2u;
+    } else if on_map && grain < 0.5 {
+        // Clover in the grazed turf: low trefoil leaves in patches, few
+        // where the grass grows long.
+        let clover_patch = smoothstep(0.35, 0.75, value_noise(at * 0.35, terrain.seed ^ 0x7C10u) * 0.5 + 0.5);
+        if r4 > 1.0 - 0.55 * clover_patch * (1.0 - wild) {
+            kind = 3u;
+        }
     }
 
     let tall = 0.7 + 0.6 * (value_noise(xz * 0.07, terrain.seed ^ 0x6161u) * 0.5 + 0.5);
@@ -364,9 +371,12 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     // spikes against the ground; grain keeps its height (fields read as
     // fields).
     h *= mix(1.0, mix(0.5, 1.0, grain), smoothstep(12.0, grass.outer, dist));
-    if kind != 0u {
+    if kind == 1u || kind == 2u {
         // Flowers and seed heads stand above the grass round them.
         h = grass.height * (0.9 + 0.9 * wild) * (0.75 + 0.5 * r0) * fade;
+    } else if kind == 3u {
+        // Clover leaves stand a hand high on their stalks, under the grass.
+        h = (0.05 + 0.06 * r0) * fade;
     }
     if h < 0.025 {
         return grass_none();
@@ -426,16 +436,34 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     // Keep the blade's length: a strongly bent blade gets lower.
     let bend_len = length(bend);
     let up_h = h * inverseSqrt(1.0 + (bend_len * bend_len) / max(h * h, 1e-6));
-    let p = vec3<f32>(at.x, ground_h - select(0.0, 0.04, on_map), at.y)
+    var p = vec3<f32>(at.x, ground_h - select(0.0, 0.04, on_map), at.y)
         + side * (across * width * taper)
         + vec3<f32>(0.0, up_h * t, 0.0)
         + bend * (t * t);
+    // A clover leaf: a stalk, then the trefoil lying open, a diamond in the
+    // ground's plane (cut to three leaflets in the fragment shader).
+    let leaf = (0.05 + 0.03 * r3) * mix(1.0, 1.8, smoothstep(6.0, 30.0, dist));
+    if kind == 3u {
+        let top = vec3<f32>(at.x, ground_h - select(0.0, 0.04, on_map) + h, at.y) + wind_dir * gust * h * 0.3;
+        if seg == 0u {
+            p = vec3<f32>(at.x, ground_h - 0.05, at.y) + side * (across * 0.004);
+        } else if seg == 1u {
+            p = top - fwd * leaf;
+        } else if seg == 2u {
+            p = top + side * (across * 2.0 * leaf) + vec3<f32>(0.0, 0.006, 0.0);
+        } else {
+            p = top + fwd * leaf;
+        }
+    }
 
     // Normal: the blade's face, bent towards the sky at the tip so a field
     // reads as one soft surface.
     let tangent = normalize(vec3<f32>(0.0, up_h, 0.0) + bend * (2.0 * t) + vec3<f32>(0.0, 1e-4, 0.0));
     let face = normalize(cross(side, tangent));
-    let nrm = normalize(mix(face, ground_n, 0.7 + 0.2 * t));
+    var nrm = normalize(mix(face, ground_n, 0.7 + 0.2 * t));
+    if kind == 3u {
+        nrm = normalize(ground_n + face * 0.12);
+    }
 
     // Colour: the ground layer's own texture under the blade (a coarse mip),
     // varied per blade, lighter towards the tip.
@@ -466,6 +494,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     base = mix(base, dry, clamp(0.45 * clump + 0.3 * step(0.93, r3) + 0.1 * wild, 0.0, 0.8));
     if kind == 1u && seg >= 2u {
         base = flower_species(species) * (0.85 + 0.3 * r2);
+    } else if kind == 3u {
+        // Clover is bluer and darker than the grass round it.
+        base = mix(base, vec3<f32>(0.06, 0.15, 0.045), 0.75) * (0.85 + 0.3 * r2);
     } else if kind == 2u && seg >= 2u {
         // Seed heads: straw, some purplish like bents.
         base = mix(vec3<f32>(0.55, 0.45, 0.24), vec3<f32>(0.32, 0.2, 0.24), step(0.6, r5));
@@ -483,6 +514,12 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         let hx = select(0.0, select(-1.0, 1.0, (vi & 1u) == 1u), seg == 2u);
         let hy = select(select(-1.0, 0.0, seg == 2u), 1.0, seg == 3u);
         out.head = vec4<f32>(hx, hy, 1.0, f32(species) + 0.25 + 0.5 * r5);
+    }
+    if kind == 3u && seg >= 1u {
+        // The leaf's diamond: back (y -1), the sides (x -1, 1), the front (y 1).
+        let hx = select(0.0, select(-1.0, 1.0, (vi & 1u) == 1u), seg == 2u);
+        let hy = select(select(-1.0, 0.0, seg == 2u), 1.0, seg == 3u);
+        out.head = vec4<f32>(hx, hy, 1.0, 5.0 + 0.25 + 0.5 * r5);
     }
     return out;
 }
@@ -517,6 +554,13 @@ fn flower_head(h: vec4<f32>, base: vec3<f32>) -> vec4<f32> {
         case 3u: {
             edge = 0.7 + 0.3 * cos(5.0 * a);
             col = mix(col * 1.1, col * 0.7, smoothstep(0.0, 0.3, r) * (1.0 - smoothstep(0.3, 0.9, r)));
+        }
+        case 5u: {
+            // Clover: three heart-shaped leaflets, a pale chevron on each.
+            let lobe = abs(cos(1.5 * a));
+            edge = (0.25 + 0.75 * pow(lobe, 0.6)) * (1.0 - 0.25 * pow(lobe, 40.0));
+            let chevron = smoothstep(0.08, 0.0, abs(r - 0.45 - 0.1 * lobe)) * 0.35;
+            col = base * (0.9 + 0.2 * r) + vec3<f32>(chevron * 0.5);
         }
         default: {
             edge = 0.86 + 0.14 * cos(13.0 * a);
