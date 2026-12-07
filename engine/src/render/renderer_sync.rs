@@ -489,6 +489,10 @@ impl Renderer {
         if !gone.is_empty() {
             let keep = |id: &EntityId| !gone.contains(id);
             self.source_opaque.retain(keep);
+            // Custom-material meshes too: a despawned one left here was drawn
+            // after it was gone ("draw source is live" panic).
+            self.source_custom
+                .retain(|d| !matches!(d, TransparentDraw::Mesh(id) if gone.contains(id)));
             self.source_terrain.retain(keep);
             self.source_transparent.retain(keep);
             self.source_water.retain(keep);

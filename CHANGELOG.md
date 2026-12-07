@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.152 (2026-12-07)
+
+- Despawning a mesh with a custom material no longer crashes the next frame ("draw source is live")
+- glTF files with empty accessors (no buffer view, no sparse data: all zeros, as exporters write empty morph targets) load instead of failing validation
+
 ## 0.151 (2026-12-07)
 
 - Menu widgets on the UI skin: buttons, sliders, choices, colour swatches, a text field, medallions, cards and titled panels for main menus, character creation and pause menus (examples/ui_skin, N). World::set_escape_quits(false): Escape no longer closes the window, so a game can open its own pause menu with it
