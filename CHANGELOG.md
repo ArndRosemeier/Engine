@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.131 (2026-12-07)
+
+- Orc war-camps: a ring palisade of sharpened stakes with gates, hide tents around a bonfire, a fighting pit, watch tower, pens, banners and leaning standing stones with chains (settlement::camp, VILLAGE_CULTURE=orc); new hide and iron texgen layers
+
 ## 0.130 (2026-12-07)
 
 - Market stalls: striped cloth awnings that sag between their posts with a scalloped flap; sacks that slump, fold over at the top or lie on their side; no moss on plaster and little on wood
