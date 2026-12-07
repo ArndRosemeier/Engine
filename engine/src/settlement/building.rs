@@ -918,14 +918,14 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    fn point(&self, a: f64, y: f64, b: f64) -> V3 {
+    pub(crate) fn point(&self, a: f64, y: f64, b: f64) -> V3 {
         [
             self.cx + self.ux * a + self.vx * b - self.o[0],
             self.y + y - self.o[1],
             self.cz + self.uz * a + self.vz * b - self.o[2],
         ]
     }
-    fn dir(&self, a: f64, y: f64, b: f64) -> V3 {
+    pub(crate) fn dir(&self, a: f64, y: f64, b: f64) -> V3 {
         let x = self.ux * a + self.vx * b;
         let z = self.uz * a + self.vz * b;
         let l = (x * x + y * y + z * z).sqrt();
@@ -1297,7 +1297,7 @@ impl Run {
     }
 }
 
-fn shade_rgb(c: Rgb, k: f64) -> Rgb {
+pub(crate) fn shade_rgb(c: Rgb, k: f64) -> Rgb {
     c.map(|v| (v as f64 * k).clamp(0.0, 255.0) as u8)
 }
 

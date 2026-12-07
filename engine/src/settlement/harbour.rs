@@ -897,7 +897,7 @@ fn coil(o: &mut Out, c: [f64; 3], r: f64, seed: u32) {
 /// A round of stone: a frustum about (x, z) from `y0` (radius `r0`) to `y1`
 /// (radius `r1`), `sides` facets, smooth; `top` closes it.
 #[allow(clippy::too_many_arguments)]
-fn frustum(
+pub(crate) fn frustum(
     o: &mut Out,
     (x, z): (f64, f64),
     (y0, r0): (f64, f64),

@@ -27,6 +27,7 @@ use super::harbour::{plan_harbour, HarbourPlan, HarbourSite};
 use super::lots::{perimeter_lots, Lot, LotRules};
 use super::rng::{angle_diff, derive_seed, Noise, Part, Rng};
 use super::streets::organic_cuts;
+use super::town_wall::{town_wall, Rampart, TownWall};
 use super::wet::{edge_wets, poly_wet, wet_near};
 
 /// The named sizes of settlement, each a whole number on the size scale.
@@ -393,6 +394,9 @@ pub struct TownSite<'a> {
     /// Quarters of other peoples (see [`District`]); the rest of the town
     /// is `culture`'s.
     pub districts: Vec<District>,
+    /// A wall round the town in place of its size's (a capital has one);
+    /// what it is built of is the culture's [`Culture::rampart`].
+    pub wall: Option<WallRules>,
 }
 
 /// A quarter where another people lives, inside a town: the buildings in
@@ -441,6 +445,7 @@ impl<'a> TownSite<'a> {
             culture: Culture::human(),
             harbour: None,
             districts: Vec::new(),
+            wall: None,
         }
     }
 }
@@ -599,6 +604,8 @@ pub struct Culture {
     pub pointed: bool,
     /// How many buildings carry spire finials on their roofs (0..1).
     pub spires: f64,
+    /// What its town walls are built of.
+    pub rampart: Rampart,
 }
 
 /// How one building looks beyond its plan: rolled from its seed by its
@@ -675,6 +682,7 @@ impl Culture {
             heavy: false,
             pointed: false,
             spires: 0.0,
+            rampart: Rampart::Stone,
         }
     }
 
@@ -738,6 +746,38 @@ impl Culture {
             covers: vec![(RoofCover::Turf, 0.6), (RoofCover::Thatch, 0.4)],
             max_floors: 1,
             hedges: true,
+            ..Culture::human()
+        }
+    }
+
+    /// Frontier humans (Oakhaven): dark resin-stained pine frames over
+    /// mortared fieldstone, steep snow-shedding shingle roofs, shutters, and
+    /// a palisade of sharpened logs with timber towers and beacons when the
+    /// town is walled.
+    pub fn frontier() -> Self {
+        Culture {
+            name: "frontier".into(),
+            covers: vec![(RoofCover::Shingle, 1.0)],
+            walls: vec![(WallKind::Timber, 0.7), (WallKind::Stone, 0.3)],
+            pitch: Some((1.0, 1.35)),
+            washes: vec![
+                [214, 204, 184],
+                [206, 198, 182],
+                [222, 212, 190],
+                [200, 192, 176],
+            ],
+            paints: vec![[96, 62, 50], [70, 82, 64], [86, 74, 60], [104, 84, 58]],
+            timbers: vec![[64, 50, 40], [72, 56, 44], [58, 46, 38], [80, 62, 48]],
+            shutters: Some(0.85),
+            jetties: false,
+            stone_base: 0.55,
+            stones: vec![
+                [150, 144, 132],
+                [140, 134, 124],
+                [160, 152, 138],
+                [134, 128, 120],
+            ],
+            rampart: Rampart::Palisade,
             ..Culture::human()
         }
     }
@@ -978,6 +1018,8 @@ pub struct TownPlan {
     pub districts: Vec<District>,
     /// Its harbour (a town by the sea): quay, piers and berths.
     pub harbour: Option<HarbourPlan>,
+    /// Its wall, gates and towers, if it has one.
+    pub wall: Option<TownWall>,
 }
 
 /// A yard forge's half width along the wall and its flue's top (m).
@@ -1250,7 +1292,17 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         wet,
         height,
     );
-    keep_dry(&mut outline, cx, cz, wet);
+    // A wall (a capital's, or the site's), a little outside the edge, a gate
+    // on each road. Edge, wall, towers and gates stand dry: where a brook
+    // between two rays still crosses them, the town draws back from it.
+    let wall = match site.wall.or(s.wall) {
+        Some(rules) => {
+            let kind = site.culture.rampart;
+            let build = |o: &Poly| town_wall(o, &roads, rules, ROAD_W, height, kind);
+            keep_dry(&mut outline, cx, cz, wet, Some(&build), rules.out)
+        }
+        None => keep_dry(&mut outline, cx, cz, wet, None, 0.0),
+    };
     // A town by the sea: its quay along the waterline, piers out over the water, and a way down from the market to it.
     let depth = |x: f64, z: f64| site.water.map_or(0.0, |w| w(x, z));
     let harbour = site
@@ -2154,6 +2206,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         culture: site.culture.clone(),
         districts: site.districts.clone(),
         harbour,
+        wall,
     }
 }
 
@@ -3134,16 +3187,88 @@ const DRY_ROUNDS: usize = 24;
 
 /// Keeps a town's edge off the water: wherever water is found on it, the
 /// points of the outline round that way are drawn back short of it.
-fn keep_dry(outline: &mut Poly, cx: f64, cz: f64, wet: &dyn Fn(f64, f64) -> bool) {
+/// A gate's way through: water this far (m) before or behind its middle,
+/// along the road, floods it.
+const GATE_REACH: f64 = 6.0;
+
+/// Keeps a town's edge, and its wall if it has one (`build` makes it from
+/// the edge, `out` m outside), off the water: the outline draws back from
+/// each wet spot until none is left. Returns the wall.
+fn keep_dry(
+    outline: &mut Poly,
+    cx: f64,
+    cz: f64,
+    wet: &dyn Fn(f64, f64) -> bool,
+    build: Option<&dyn Fn(&Poly) -> TownWall>,
+    out: f64,
+) -> Option<TownWall> {
+    let mut wall = build.map(|b| b(outline));
     for round in 0..DRY_ROUNDS {
-        let spots = edge_wets(outline, wet, super::wet::WET_STEP, 12.0);
+        let spots = wet_spots(outline, wet, wall.as_ref(), out);
         if spots.is_empty() {
             break;
         }
-        for [x, z] in spots {
-            draw_back(outline, cx, cz, x, z, DRY_BACK + round as f64 * DRY_MORE);
+        for (x, z, back) in spots {
+            draw_back(outline, cx, cz, x, z, back + round as f64 * DRY_MORE);
+        }
+        if let Some(b) = build {
+            wall = Some(b(outline));
         }
     }
+    wall
+}
+
+/// Where the edge, or the wall, its towers or its gates, stand in water, and
+/// how far the edge must draw back from each.
+fn wet_spots(
+    outline: &Poly,
+    wet: &dyn Fn(f64, f64) -> bool,
+    wall: Option<&TownWall>,
+    out: f64,
+) -> Vec<(f64, f64, f64)> {
+    let mut spots: Vec<(f64, f64, f64)> = edge_wets(outline, wet, super::wet::WET_STEP, 12.0)
+        .into_iter()
+        .map(|[x, z]| (x, z, DRY_BACK))
+        .collect();
+    let Some(w) = wall else { return spots };
+    let mut add = |x: f64, z: f64, back: f64| {
+        if let Some(s) = spots.iter_mut().find(|s| (s.0 - x).hypot(s.1 - z) < 12.0) {
+            s.2 = s.2.max(back);
+        } else {
+            spots.push((x, z, back));
+        }
+    };
+    // The wall's foot: its ring walked, its half thickness and a metre round each step.
+    let rr = &w.ring;
+    let n = rr.len() / 2;
+    let reach = w.thick / 2.0 + 1.0;
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (ax, az, bx, bz) = (rr[i * 2], rr[i * 2 + 1], rr[j * 2], rr[j * 2 + 1]);
+        let k = (((bx - ax).hypot(bz - az) / (1.5 * reach)).ceil() as usize).max(1);
+        for st in 0..k {
+            let x = ax + (bx - ax) * st as f64 / k as f64;
+            let z = az + (bz - az) * st as f64 / k as f64;
+            if wet_near(wet, x, z, reach) {
+                add(x, z, out + DRY_BACK);
+            }
+        }
+    }
+    for t in &w.towers {
+        if wet_near(wet, t.x, t.z, w.tower_half * 1.5) {
+            add(t.x, t.z, out + w.tower_half + DRY_BACK);
+        }
+    }
+    for g in &w.gates {
+        let (ux, uz, r) = (g.angle.cos(), g.angle.sin(), GATE_REACH);
+        if wet_near(wet, g.x, g.z, g.half)
+            || wet_near(wet, g.x + ux * r, g.z + uz * r, g.half)
+            || wet_near(wet, g.x - ux * r, g.z - uz * r, g.half)
+        {
+            add(g.x, g.z, out + r + DRY_BACK);
+        }
+    }
+    spots
 }
 
 fn draw_back(outline: &mut Poly, cx: f64, cz: f64, x: f64, z: f64, back: f64) {
