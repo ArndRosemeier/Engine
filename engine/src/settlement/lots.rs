@@ -2,7 +2,10 @@
 //! the yards left behind.
 
 use super::clip::{difference, intersection, shape_area, shapes_to_polys, union, Shape};
-use super::geom2::{clean_poly, dist_sq_point_seg, ensure_ccw, min_area_rect, poly_area, poly_centroid, rectangularity, simplify_closed, split_poly_by_line, Poly};
+use super::geom2::{
+    clean_poly, dist_sq_point_seg, ensure_ccw, min_area_rect, poly_area, poly_centroid,
+    rectangularity, simplify_closed, split_poly_by_line, Poly,
+};
 use super::rng::Rng;
 
 /// A building plot; `front` is the edge on the street, `[ax, az, bx, bz]`.
@@ -46,10 +49,23 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
     let outer = &blk.outer;
     let area = shape_area(blk);
     if area < rules.width.1 * rules.depth.1 * 1.3 {
-        let parts = split_free(outer, area / if area > rules.width.1 * rules.depth.0 { 2.0 } else { 1.0 }, r, 1);
+        let parts = split_free(
+            outer,
+            area / if area > rules.width.1 * rules.depth.0 {
+                2.0
+            } else {
+                1.0
+            },
+            r,
+            1,
+        );
         for q in parts {
             let front = front_edge(&q, outer).unwrap_or_else(|| longest_edge(&q));
-            out.lots.push(Lot { poly: q, front, corner: true });
+            out.lots.push(Lot {
+                poly: q,
+                front,
+                corner: true,
+            });
         }
         return out;
     }
@@ -87,7 +103,11 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
         inner.push(simp[i * 2 + 1] + bz * sc);
     }
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&x, &y| edge_len(&simp, y).partial_cmp(&edge_len(&simp, x)).unwrap_or(std::cmp::Ordering::Equal));
+    order.sort_by(|&x, &y| {
+        edge_len(&simp, y)
+            .partial_cmp(&edge_len(&simp, x))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut taken: Vec<Poly> = Vec::new();
     let min_lot = rules.width.0 * depth * 0.45;
     for i in order {
@@ -96,8 +116,20 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
         if l < 2.0 {
             continue;
         }
-        let strip = vec![simp[i * 2], simp[i * 2 + 1], simp[j * 2], simp[j * 2 + 1], inner[j * 2], inner[j * 2 + 1], inner[i * 2], inner[i * 2 + 1]];
-        let strip_clean: Vec<Shape> = union(&[strip]).into_iter().filter(|sh| shape_area(sh) > 1.0).collect();
+        let strip = vec![
+            simp[i * 2],
+            simp[i * 2 + 1],
+            simp[j * 2],
+            simp[j * 2 + 1],
+            inner[j * 2],
+            inner[j * 2 + 1],
+            inner[i * 2],
+            inner[i * 2 + 1],
+        ];
+        let strip_clean: Vec<Shape> = union(&[strip])
+            .into_iter()
+            .filter(|sh| shape_area(sh) > 1.0)
+            .collect();
         if strip_clean.is_empty() {
             continue;
         }
@@ -112,7 +144,10 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
             let mut rest = ensure_ccw(clean_poly(&pc.outer, 0.05));
             if poly_area(&rest).abs() < min_lot {
                 if poly_area(&rest).abs() > 20.0 {
-                    out.yards.push(Shape { outer: rest, holes: vec![] });
+                    out.yards.push(Shape {
+                        outer: rest,
+                        holes: vec![],
+                    });
                 }
                 continue;
             }
@@ -143,7 +178,11 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
                     c[0] * dx + c[1] * dz
                 };
                 let mut ps = res.pieces;
-                ps.sort_by(|p1, p2| along(p1).partial_cmp(&along(p2)).unwrap_or(std::cmp::Ordering::Equal));
+                ps.sort_by(|p1, p2| {
+                    along(p1)
+                        .partial_cmp(&along(p2))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
                 let last = ps.len() - 1;
                 lots_here.push(ps[0].clone());
                 for p in ps.iter().take(last).skip(1) {
@@ -160,10 +199,17 @@ pub fn perimeter_lots(blk: &Shape, rules: &LotRules, r: &mut Rng) -> Lots {
                 }
                 let fr = front_edge(&q, outer).or_else(|| front_edge(&q, &simp));
                 match fr {
-                    None => out.yards.push(Shape { outer: q, holes: vec![] }),
+                    None => out.yards.push(Shape {
+                        outer: q,
+                        holes: vec![],
+                    }),
                     Some(front) => {
                         let corner = count_front_edges(&q, &simp) > 1;
-                        out.lots.push(Lot { poly: q, front, corner });
+                        out.lots.push(Lot {
+                            poly: q,
+                            front,
+                            corner,
+                        });
                     }
                 }
             }
@@ -195,7 +241,12 @@ pub fn split_free(poly: &[f64], target: f64, r: &mut Rng, max_depth: u32) -> Vec
         let c = poly_centroid(&q);
         let shift = r.range(-0.12, 0.12) * o.hu.max(o.hv);
         let res = split_poly_by_line(&q, c[0] + lx * shift, c[1] + lz * shift, -lz, lx);
-        if res.pieces.len() < 2 || res.pieces.iter().any(|pc| rectangularity(pc) < 0.45 && poly_area(pc).abs() > 80.0) {
+        if res.pieces.len() < 2
+            || res
+                .pieces
+                .iter()
+                .any(|pc| rectangularity(pc) < 0.45 && poly_area(pc).abs() > 80.0)
+        {
             out.push(q);
             continue;
         }
@@ -231,7 +282,12 @@ fn count_front_edges(q: &[f64], outer: &[f64]) -> usize {
         .filter(|&i| {
             let j = (i + 1) % n;
             let l = (q[j * 2] - q[i * 2]).hypot(q[j * 2 + 1] - q[i * 2 + 1]);
-            l > 4.0 && on_outline((q[i * 2] + q[j * 2]) / 2.0, (q[i * 2 + 1] + q[j * 2 + 1]) / 2.0, outer)
+            l > 4.0
+                && on_outline(
+                    (q[i * 2] + q[j * 2]) / 2.0,
+                    (q[i * 2 + 1] + q[j * 2 + 1]) / 2.0,
+                    outer,
+                )
         })
         .count()
 }
@@ -240,7 +296,14 @@ fn on_outline(x: f64, z: f64, outer: &[f64]) -> bool {
     let n = outer.len() / 2;
     (0..n).any(|i| {
         let j = (i + 1) % n;
-        dist_sq_point_seg(x, z, outer[i * 2], outer[i * 2 + 1], outer[j * 2], outer[j * 2 + 1]) < 0.3
+        dist_sq_point_seg(
+            x,
+            z,
+            outer[i * 2],
+            outer[i * 2 + 1],
+            outer[j * 2],
+            outer[j * 2 + 1],
+        ) < 0.3
     })
 }
 

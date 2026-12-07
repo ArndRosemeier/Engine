@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.112 (2026-12-07)
+
+- Settlements: plan a town or village from a seed and the ground (streets, plots, houses, trades, fixtures) and draw it (engine::settlement, examples/village)
+
 ## 0.111 (2026-12-06)
 
 - Cut-stone masonry: piers, ledges and arches built block by block in relief (masonry_box, masonry_arch)

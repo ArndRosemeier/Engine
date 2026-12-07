@@ -25,7 +25,12 @@ pub fn edge_wet(p: &[f64], wet: &dyn Fn(f64, f64) -> bool, step: f64) -> Option<
 }
 
 /// Every wet point along a ring's sides, each at least `apart` m from those before.
-pub fn edge_wets(p: &[f64], wet: &dyn Fn(f64, f64) -> bool, step: f64, apart: f64) -> Vec<[f64; 2]> {
+pub fn edge_wets(
+    p: &[f64],
+    wet: &dyn Fn(f64, f64) -> bool,
+    step: f64,
+    apart: f64,
+) -> Vec<[f64; 2]> {
     let mut out: Vec<[f64; 2]> = Vec::new();
     let n = p.len() / 2;
     for i in 0..n {

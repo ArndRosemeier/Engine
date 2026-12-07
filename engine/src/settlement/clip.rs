@@ -2,7 +2,10 @@
 //! centimetres. A [`Shape`] is an outer ring with holes; outer rings come out
 //! counter-clockwise, holes clockwise.
 
-use clipper2_rust::{ClipType, Clipper64, ClipperOffset, EndType, FillRule, JoinType, Path64, Paths64, Point64, PolyTree64};
+use clipper2_rust::{
+    ClipType, Clipper64, ClipperOffset, EndType, FillRule, JoinType, Path64, Paths64, Point64,
+    PolyTree64,
+};
 
 use super::geom2::Poly;
 
@@ -18,7 +21,14 @@ pub struct Shape {
 }
 
 fn to_path(p: &[f64]) -> Path64 {
-    (0..p.len() / 2).map(|i| Point64::new((p[i * 2] * S).round() as i64, (p[i * 2 + 1] * S).round() as i64)).collect()
+    (0..p.len() / 2)
+        .map(|i| {
+            Point64::new(
+                (p[i * 2] * S).round() as i64,
+                (p[i * 2 + 1] * S).round() as i64,
+            )
+        })
+        .collect()
 }
 fn to_paths(ps: &[Poly]) -> Paths64 {
     ps.iter().map(|p| to_path(p)).collect()
@@ -36,7 +46,10 @@ fn tree_to_shapes(tree: &PolyTree64) -> Vec<Shape> {
     let mut shapes = Vec::new();
     fn visit(tree: &PolyTree64, node: usize, shapes: &mut Vec<Shape>) {
         for &child in tree.nodes[node].children() {
-            let mut shape = Shape { outer: from_path(tree.nodes[child].polygon()), holes: vec![] };
+            let mut shape = Shape {
+                outer: from_path(tree.nodes[child].polygon()),
+                holes: vec![],
+            };
             for &h in tree.nodes[child].children() {
                 shape.holes.push(from_path(tree.nodes[h].polygon()));
                 visit(tree, h, shapes); // islands inside holes
@@ -126,7 +139,13 @@ pub enum Cap {
     Square,
 }
 
-fn offset_tree(paths: &Paths64, delta: f64, jt: JoinType, et: EndType, miter_limit: f64) -> Vec<Shape> {
+fn offset_tree(
+    paths: &Paths64,
+    delta: f64,
+    jt: JoinType,
+    et: EndType,
+    miter_limit: f64,
+) -> Vec<Shape> {
     let mut co = ClipperOffset::new(miter_limit, 0.25 * S, false, false);
     co.add_paths(paths, jt, et);
     let mut tree = PolyTree64::new();
@@ -136,7 +155,13 @@ fn offset_tree(paths: &Paths64, delta: f64, jt: JoinType, et: EndType, miter_lim
 
 /// Offsets closed polygons (positive grows).
 pub fn offset(polys: &[Poly], delta: f64, j: Join, miter_limit: f64) -> Vec<Shape> {
-    offset_tree(&to_paths(polys), delta, join(j), EndType::Polygon, miter_limit)
+    offset_tree(
+        &to_paths(polys),
+        delta,
+        join(j),
+        EndType::Polygon,
+        miter_limit,
+    )
 }
 
 /// Thick strokes along open polylines.
@@ -174,14 +199,17 @@ mod tests {
         let u = union(&[a.clone(), b.clone()]);
         assert_eq!(u.len(), 1);
         assert!((shape_area(&u[0]) - 175.0).abs() < 1e-6);
-        let i = intersection(&[a.clone()], &[b.clone()]);
+        let i = intersection(std::slice::from_ref(&a), std::slice::from_ref(&b));
         assert!((shape_area(&i[0]) - 25.0).abs() < 1e-6);
-        let d = difference(&[a.clone()], &[b]);
+        let d = difference(std::slice::from_ref(&a), &[b]);
         assert!((shape_area(&d[0]) - 75.0).abs() < 1e-6);
-        let o = offset(&[a.clone()], -1.0, Join::Miter, 2.5);
+        let o = offset(std::slice::from_ref(&a), -1.0, Join::Miter, 2.5);
         assert!((shape_area(&o[0]) - 64.0).abs() < 1e-6);
         let s = stroke_polylines(&[vec![0.0, 0.0, 10.0, 0.0]], 1.0, Join::Round, Cap::Butt);
         assert!((shape_area(&s[0]) - 20.0).abs() < 1e-3);
-        assert!(super::super::geom2::poly_area(&u[0].outer) > 0.0, "outer rings come out counter-clockwise");
+        assert!(
+            super::super::geom2::poly_area(&u[0].outer) > 0.0,
+            "outer rings come out counter-clockwise"
+        );
     }
 }

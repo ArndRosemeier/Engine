@@ -21,7 +21,11 @@ pub fn hash_combine(a: u32, b: u32) -> u32 {
 
 /// Hash of an integer cell under a seed.
 pub fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
-    hash32(seed ^ hash32((x as u32).wrapping_mul(0x27d4_eb2d) ^ hash32((y as u32).wrapping_mul(0x1656_67b1))))
+    hash32(
+        seed ^ hash32(
+            (x as u32).wrapping_mul(0x27d4_eb2d) ^ hash32((y as u32).wrapping_mul(0x1656_67b1)),
+        ),
+    )
 }
 
 /// A hash as a float in [0, 1).
@@ -101,7 +105,13 @@ pub struct Rng {
 impl Rng {
     /// A generator from a seed.
     pub fn new(seed: u32) -> Self {
-        let mut r = Rng { a: 0x9e37_79b9, b: 0x243f_6a88, c: 0xb7e1_5162, d: seed, seed };
+        let mut r = Rng {
+            a: 0x9e37_79b9,
+            b: 0x243f_6a88,
+            c: 0xb7e1_5162,
+            d: seed,
+            seed,
+        };
         for _ in 0..12 {
             r.next_u32();
         }
@@ -113,7 +123,7 @@ impl Rng {
         self.d = self.d.wrapping_add(1);
         self.a = self.b ^ (self.b >> 9);
         self.b = self.c.wrapping_add(self.c << 3);
-        self.c = (self.c << 21) | (self.c >> 11);
+        self.c = self.c.rotate_left(21);
         self.c = self.c.wrapping_add(t);
         t
     }
@@ -270,7 +280,15 @@ pub fn angle_diff(a: f64, b: f64) -> f64 {
 
 /// The height to set a footprint's base at: the lowest ground over a box
 /// `hx` × `hz` turned by `yaw`, less `sink`.
-pub fn seat_height(ground: &dyn Fn(f64, f64) -> f64, x: f64, z: f64, hx: f64, hz: f64, yaw: f64, sink: f64) -> f64 {
+pub fn seat_height(
+    ground: &dyn Fn(f64, f64) -> f64,
+    x: f64,
+    z: f64,
+    hx: f64,
+    hz: f64,
+    yaw: f64,
+    sink: f64,
+) -> f64 {
     let (c, s) = (yaw.cos(), yaw.sin());
     let nx = hx.ceil().max(1.0) as i32;
     let nz = hz.ceil().max(1.0) as i32;
@@ -289,6 +307,11 @@ pub fn seat_height(ground: &dyn Fn(f64, f64) -> f64, x: f64, z: f64, hx: f64, hz
 mod tests {
     use super::*;
 
+    const TS_HASH32_12345: u32 = 2_435_775_735;
+    const TS_DERIVE_7_TOWN: u32 = 1_034_165_794;
+    const TS_RNG_FIRST3: [u32; 3] = [3_275_930_774, 1_018_123_872, 861_000_238];
+    const TS_NOISE_99: f64 = 0.830_369_934_101_670_9;
+
     // Values printed by @futuremagic/core (AssetGenerator) for the same calls.
     #[test]
     fn matches_typescript_core() {
@@ -301,12 +324,3 @@ mod tests {
         assert!((n.n2(1.3, -2.7) - TS_NOISE_99).abs() < 1e-12);
     }
 }
-
-#[cfg(test)]
-const TS_HASH32_12345: u32 = 2_435_775_735;
-#[cfg(test)]
-const TS_DERIVE_7_TOWN: u32 = 1_034_165_794;
-#[cfg(test)]
-const TS_RNG_FIRST3: [u32; 3] = [3_275_930_774, 1_018_123_872, 861_000_238];
-#[cfg(test)]
-const TS_NOISE_99: f64 = 0.830_369_934_101_670_9;

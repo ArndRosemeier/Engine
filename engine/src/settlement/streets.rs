@@ -38,12 +38,18 @@ pub fn organic_cuts(poly: &[f64], block: (f64, f64), rng: &mut Rng, min_cut: f64
         let obb = min_area_rect(&p);
         let long_len = obb.hu.max(obb.hv) * 2.0;
         let short_len = obb.hu.min(obb.hv) * 2.0;
-        if (area < short_t * long_t * 1.35 && long_len < long_t * 1.4) || (short_len < short_t * 0.9 && long_len < long_t * 1.6) {
+        if (area < short_t * long_t * 1.35 && long_len < long_t * 1.4)
+            || (short_len < short_t * 0.9 && long_len < long_t * 1.6)
+        {
             out.pieces.push(p);
             continue;
         }
         let long_u = obb.hu >= obb.hv;
-        let (lx, lz) = if long_u { (obb.ux, obb.uz) } else { (-obb.uz, obb.ux) };
+        let (lx, lz) = if long_u {
+            (obb.ux, obb.uz)
+        } else {
+            (-obb.uz, obb.ux)
+        };
         let c = poly_centroid(&p);
         let ja = rng.range(-0.3, 0.3);
         let (nx, nz) = (lx * ja.cos() - lz * ja.sin(), lx * ja.sin() + lz * ja.cos());
@@ -54,7 +60,11 @@ pub fn organic_cuts(poly: &[f64], block: (f64, f64), rng: &mut Rng, min_cut: f64
             continue;
         }
         if res.pieces.iter().any(sliver) {
-            let r2 = if depth < 3 { Some(split_poly_by_line(&p, c[0], c[1], -lz, lx)) } else { None };
+            let r2 = if depth < 3 {
+                Some(split_poly_by_line(&p, c[0], c[1], -lz, lx))
+            } else {
+                None
+            };
             match r2 {
                 Some(r2) if r2.pieces.len() >= 2 && !r2.pieces.iter().any(sliver) => {
                     keep(&r2.chords, &mut out.cuts);

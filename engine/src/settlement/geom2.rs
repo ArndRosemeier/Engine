@@ -71,7 +71,12 @@ pub fn poly_centroid(p: &[f64]) -> [f64; 2] {
 
 /// [x0, z0, x1, z1].
 pub fn poly_bounds(p: &[f64]) -> [f64; 4] {
-    let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for k in 0..n_of(p) {
         let (x, z) = (p[k * 2], p[k * 2 + 1]);
         b[0] = b[0].min(x);
@@ -119,7 +124,11 @@ pub fn poly_perimeter(p: &[f64]) -> f64 {
 pub fn dist_sq_point_seg(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
     let (dx, dz) = (bx - ax, bz - az);
     let l2 = dx * dx + dz * dz;
-    let t = if l2 > 0.0 { (((px - ax) * dx + (pz - az) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let t = if l2 > 0.0 {
+        (((px - ax) * dx + (pz - az) * dz) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let (qx, qz) = (ax + dx * t - px, az + dz * t - pz);
     qx * qx + qz * qz
 }
@@ -133,7 +142,14 @@ pub fn dist_point_poly_edge(p: &[f64], x: f64, z: f64) -> f64 {
     }
     let mut j = n - 1;
     for i in 0..n {
-        best = best.min(dist_sq_point_seg(x, z, p[j * 2], p[j * 2 + 1], p[i * 2], p[i * 2 + 1]));
+        best = best.min(dist_sq_point_seg(
+            x,
+            z,
+            p[j * 2],
+            p[j * 2 + 1],
+            p[i * 2],
+            p[i * 2 + 1],
+        ));
         j = i;
     }
     best.sqrt()
@@ -151,7 +167,11 @@ pub fn closest_on_poly(p: &[f64], x: f64, z: f64) -> [f64; 2] {
         let (ax, az) = (p[j * 2], p[j * 2 + 1]);
         let (dx, dz) = (p[i * 2] - ax, p[i * 2 + 1] - az);
         let l2 = dx * dx + dz * dz;
-        let t = if l2 > 0.0 { (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if l2 > 0.0 {
+            (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let (qx, qz) = (ax + dx * t, az + dz * t);
         let d = (qx - x).powi(2) + (qz - z).powi(2);
         if d < best {
@@ -166,7 +186,16 @@ pub fn closest_on_poly(p: &[f64], x: f64, z: f64) -> [f64; 2] {
 
 /// Where segments AB and CD cross: (t along AB, u along CD).
 #[allow(clippy::too_many_arguments)]
-pub fn seg_intersect(ax: f64, az: f64, bx: f64, bz: f64, cx: f64, cz: f64, dx: f64, dz: f64) -> Option<(f64, f64)> {
+pub fn seg_intersect(
+    ax: f64,
+    az: f64,
+    bx: f64,
+    bz: f64,
+    cx: f64,
+    cz: f64,
+    dx: f64,
+    dz: f64,
+) -> Option<(f64, f64)> {
     let (rx, rz, sx, sz) = (bx - ax, bz - az, dx - cx, dz - cz);
     let den = rx * sz - rz * sx;
     if den.abs() < 1e-12 {
@@ -197,7 +226,18 @@ pub fn polys_meet(a: &[f64], b: &[f64]) -> bool {
         if !(ax.max(bx) < bb[0] || ax.min(bx) > bb[2] || az.max(bz) < bb[1] || az.min(bz) > bb[3]) {
             let mut j = 0;
             while j < m {
-                if seg_intersect(ax, az, bx, bz, b[j], b[j + 1], b[(j + 2) % m], b[(j + 3) % m]).is_some() {
+                if seg_intersect(
+                    ax,
+                    az,
+                    bx,
+                    bz,
+                    b[j],
+                    b[j + 1],
+                    b[(j + 2) % m],
+                    b[(j + 3) % m],
+                )
+                .is_some()
+                {
                     return true;
                 }
                 j += 2;
@@ -220,7 +260,9 @@ pub struct Split {
 pub fn split_poly_by_line(p: &[f64], ox: f64, oz: f64, dx: f64, dz: f64) -> Split {
     let n = n_of(p);
     let (nx, nz) = (-dz, dx);
-    let mut side: Vec<f64> = (0..n).map(|i| (p[i * 2] - ox) * nx + (p[i * 2 + 1] - oz) * nz).collect();
+    let mut side: Vec<f64> = (0..n)
+        .map(|i| (p[i * 2] - ox) * nx + (p[i * 2 + 1] - oz) * nz)
+        .collect();
     for s in side.iter_mut() {
         if s.abs() < 1e-7 {
             *s = 1e-7;
@@ -237,20 +279,42 @@ pub fn split_poly_by_line(p: &[f64], ox: f64, oz: f64, dx: f64, dz: f64) -> Spli
     let mut ring: Vec<V> = Vec::new();
     for i in 0..n {
         let j = (i + 1) % n;
-        ring.push(V { x: p[i * 2], z: p[i * 2 + 1], cross: false, t: 0.0, partner: usize::MAX, visited: false });
+        ring.push(V {
+            x: p[i * 2],
+            z: p[i * 2 + 1],
+            cross: false,
+            t: 0.0,
+            partner: usize::MAX,
+            visited: false,
+        });
         if (side[i] > 0.0) != (side[j] > 0.0) {
             let f = side[i] / (side[i] - side[j]);
             let x = p[i * 2] + (p[j * 2] - p[i * 2]) * f;
             let z = p[i * 2 + 1] + (p[j * 2 + 1] - p[i * 2 + 1]) * f;
-            ring.push(V { x, z, cross: true, t: (x - ox) * dx + (z - oz) * dz, partner: usize::MAX, visited: false });
+            ring.push(V {
+                x,
+                z,
+                cross: true,
+                t: (x - ox) * dx + (z - oz) * dz,
+                partner: usize::MAX,
+                visited: false,
+            });
         }
     }
     let mut crosses: Vec<usize> = (0..ring.len()).filter(|&i| ring[i].cross).collect();
     if crosses.len() < 2 {
-        return Split { pieces: vec![ensure_ccw(p.to_vec())], chords: vec![] };
+        return Split {
+            pieces: vec![ensure_ccw(p.to_vec())],
+            chords: vec![],
+        };
     }
     // Stable, as Array.prototype.sort.
-    crosses.sort_by(|&a, &b| ring[a].t.partial_cmp(&ring[b].t).unwrap_or(std::cmp::Ordering::Equal));
+    crosses.sort_by(|&a, &b| {
+        ring[a]
+            .t
+            .partial_cmp(&ring[b].t)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut chords = Vec::new();
     let mut k = 0;
     while k + 1 < crosses.len() {
@@ -318,7 +382,14 @@ pub fn clean_poly(p: &[f64], eps: f64) -> Poly {
         let m = pts.len() / 2;
         for i in 0..m {
             let (a, c) = ((i + m - 1) % m, (i + 1) % m);
-            let (ax, az, bx, bz, cx, cz) = (pts[a * 2], pts[a * 2 + 1], pts[i * 2], pts[i * 2 + 1], pts[c * 2], pts[c * 2 + 1]);
+            let (ax, az, bx, bz, cx, cz) = (
+                pts[a * 2],
+                pts[a * 2 + 1],
+                pts[i * 2],
+                pts[i * 2 + 1],
+                pts[c * 2],
+                pts[c * 2 + 1],
+            );
             let cr = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
             let len = (cx - ax).hypot(cz - az);
             if cr.abs() < eps * len.max(1.0) {
@@ -353,7 +424,10 @@ pub struct Obb {
 /// The minimum-area oriented bounding box (rotating edges).
 pub fn min_area_rect(p: &[f64]) -> Obb {
     let n = n_of(p);
-    let mut best = Obb { ux: 1.0, ..Default::default() };
+    let mut best = Obb {
+        ux: 1.0,
+        ..Default::default()
+    };
     let mut best_area = f64::INFINITY;
     for i in 0..n {
         let j = (i + 1) % n;
@@ -365,7 +439,12 @@ pub fn min_area_rect(p: &[f64]) -> Obb {
         ux /= l;
         uz /= l;
         let (vx, vz) = (-uz, ux);
-        let (mut u0, mut u1, mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        let (mut u0, mut u1, mut v0, mut v1) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
         for k in 0..n {
             let (x, z) = (p[k * 2], p[k * 2 + 1]);
             let (u, v) = (x * ux + z * uz, x * vx + z * vz);
@@ -378,7 +457,15 @@ pub fn min_area_rect(p: &[f64]) -> Obb {
         if area < best_area {
             best_area = area;
             let (cu, cv) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
-            best = Obb { cx: cu * ux + cv * vx, cz: cu * uz + cv * vz, ux, uz, hu: (u1 - u0) / 2.0, hv: (v1 - v0) / 2.0, angle: uz.atan2(ux) };
+            best = Obb {
+                cx: cu * ux + cv * vx,
+                cz: cu * uz + cv * vz,
+                ux,
+                uz,
+                hu: (u1 - u0) / 2.0,
+                hv: (v1 - v0) / 2.0,
+                angle: uz.atan2(ux),
+            };
         }
     }
     best
@@ -401,7 +488,12 @@ pub fn chaikin(pts: &[f64], iterations: usize) -> Poly {
         let mut out = vec![cur[0], cur[1]];
         for i in 0..n - 1 {
             let (ax, az, bx, bz) = (cur[i * 2], cur[i * 2 + 1], cur[i * 2 + 2], cur[i * 2 + 3]);
-            out.extend_from_slice(&[0.75 * ax + 0.25 * bx, 0.75 * az + 0.25 * bz, 0.25 * ax + 0.75 * bx, 0.25 * az + 0.75 * bz]);
+            out.extend_from_slice(&[
+                0.75 * ax + 0.25 * bx,
+                0.75 * az + 0.25 * bz,
+                0.25 * ax + 0.75 * bx,
+                0.25 * az + 0.75 * bz,
+            ]);
         }
         out.push(cur[cur.len() - 2]);
         out.push(cur[cur.len() - 1]);
@@ -436,7 +528,11 @@ pub fn resample(pts: &[f64], spacing: f64) -> Poly {
             seg += 1;
             seg_len = (pts[seg * 2 + 2] - pts[seg * 2]).hypot(pts[seg * 2 + 3] - pts[seg * 2 + 1]);
         }
-        let t = if seg_len > 0.0 { ((d - seg_start) / seg_len).min(1.0) } else { 0.0 };
+        let t = if seg_len > 0.0 {
+            ((d - seg_start) / seg_len).min(1.0)
+        } else {
+            0.0
+        };
         out.push(pts[seg * 2] + (pts[seg * 2 + 2] - pts[seg * 2]) * t);
         out.push(pts[seg * 2 + 1] + (pts[seg * 2 + 3] - pts[seg * 2 + 1]) * t);
     }
@@ -468,7 +564,11 @@ pub fn closest_on_polyline(pts: &[f64], x: f64, z: f64) -> OnLine {
         let (dx, dz) = (bx - ax, bz - az);
         let l2 = dx * dx + dz * dz;
         let len = l2.sqrt();
-        let t = if l2 > 0.0 { (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let t = if l2 > 0.0 {
+            (((x - ax) * dx + (z - az) * dz) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let (px, pz) = (ax + dx * t, az + dz * t);
         let d = (px - x) * (px - x) + (pz - z) * (pz - z);
         if d < best {
@@ -481,7 +581,13 @@ pub fn closest_on_polyline(pts: &[f64], x: f64, z: f64) -> OnLine {
         acc += len;
         i += 2;
     }
-    OnLine { d: best.sqrt(), s: bs, seg: bseg, px: bpx, pz: bpz }
+    OnLine {
+        d: best.sqrt(),
+        s: bs,
+        seg: bseg,
+        px: bpx,
+        pz: bpz,
+    }
 }
 
 /// Douglas-Peucker on a closed ring.
@@ -515,7 +621,14 @@ pub fn simplify_closed(p: &[f64], tol: f64) -> Poly {
         let (mut max_d, mut idx) = (-1.0, usize::MAX);
         let mut k = (i + 1) % n;
         while k != j {
-            let d = dist_sq_point_seg(p[k * 2], p[k * 2 + 1], p[i * 2], p[i * 2 + 1], p[j * 2], p[j * 2 + 1]);
+            let d = dist_sq_point_seg(
+                p[k * 2],
+                p[k * 2 + 1],
+                p[i * 2],
+                p[i * 2 + 1],
+                p[j * 2],
+                p[j * 2 + 1],
+            );
             if d > max_d {
                 max_d = d;
                 idx = k;
@@ -552,7 +665,14 @@ pub fn simplify_open(pts: &[f64], tol: f64) -> Poly {
     while let Some((i, j)) = stack.pop() {
         let (mut max_d, mut idx) = (-1.0, usize::MAX);
         for k in i + 1..j {
-            let d = dist_sq_point_seg(pts[k * 2], pts[k * 2 + 1], pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1]);
+            let d = dist_sq_point_seg(
+                pts[k * 2],
+                pts[k * 2 + 1],
+                pts[i * 2],
+                pts[i * 2 + 1],
+                pts[j * 2],
+                pts[j * 2 + 1],
+            );
             if d > max_d {
                 max_d = d;
                 idx = k;

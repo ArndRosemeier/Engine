@@ -14,9 +14,15 @@
 use std::f64::consts::PI;
 
 use super::building::house_shape;
-use super::clip::{difference, intersection, shape_area, shapes_to_polys, stroke_polylines, union, Cap, Join, Shape};
+use super::clip::{
+    difference, intersection, shape_area, shapes_to_polys, stroke_polylines, union, Cap, Join,
+    Shape,
+};
 use super::fixtures::fixture_clear;
-use super::geom2::{chaikin, dist_sq_point_seg, ensure_ccw, min_area_rect, point_in_poly, poly_area, poly_bounds, poly_centroid, Poly};
+use super::geom2::{
+    chaikin, dist_sq_point_seg, ensure_ccw, min_area_rect, point_in_poly, poly_area, poly_bounds,
+    poly_centroid, Poly,
+};
 use super::lots::{perimeter_lots, Lot, LotRules};
 use super::rng::{angle_diff, derive_seed, Noise, Part, Rng};
 use super::streets::organic_cuts;
@@ -66,7 +72,11 @@ pub struct Tall {
     pub front: f64,
 }
 
-const TALL_DEFAULT: Tall = Tall { core: (2, 3), mid: (1, 2), front: 11.0 };
+const TALL_DEFAULT: Tall = Tall {
+    core: (2, 3),
+    mid: (1, 2),
+    front: 11.0,
+};
 
 /// What a size of settlement has.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,10 +163,50 @@ const BASE: SizeRules = SizeRules {
 /// The rules of a named size.
 pub fn named_rules(size: SettlementSize) -> SizeRules {
     match size {
-        SettlementSize::Waystation => SizeRules { radius: (20.0, 26.0), roads: (2, 2), market: 0.3, stalls: false, inner: 0.78, inn: true, stable: true, by_road: true, ..BASE },
-        SettlementSize::Hamlet => SizeRules { radius: (38.0, 52.0), roads: (1, 2), market: 0.55, stalls: false, inner: 0.78, ..BASE },
-        SettlementSize::Village => SizeRules { radius: (62.0, 85.0), roads: (2, 3), market: 0.75, lanes: Some((70.0, 120.0)), inner: 0.42, temple: true, graves: 10, inn: true, smithy: true, crafts: 2, ..BASE },
-        SettlementSize::Town => SizeRules { lanes: Some((48.0, 90.0)), temple: true, graves: 18, inn: true, hall: true, bakery: true, smithy: true, stable: true, crafts: 8, ..BASE },
+        SettlementSize::Waystation => SizeRules {
+            radius: (20.0, 26.0),
+            roads: (2, 2),
+            market: 0.3,
+            stalls: false,
+            inner: 0.78,
+            inn: true,
+            stable: true,
+            by_road: true,
+            ..BASE
+        },
+        SettlementSize::Hamlet => SizeRules {
+            radius: (38.0, 52.0),
+            roads: (1, 2),
+            market: 0.55,
+            stalls: false,
+            inner: 0.78,
+            ..BASE
+        },
+        SettlementSize::Village => SizeRules {
+            radius: (62.0, 85.0),
+            roads: (2, 3),
+            market: 0.75,
+            lanes: Some((70.0, 120.0)),
+            inner: 0.42,
+            temple: true,
+            graves: 10,
+            inn: true,
+            smithy: true,
+            crafts: 2,
+            ..BASE
+        },
+        SettlementSize::Town => SizeRules {
+            lanes: Some((48.0, 90.0)),
+            temple: true,
+            graves: 18,
+            inn: true,
+            hall: true,
+            bakery: true,
+            smithy: true,
+            stable: true,
+            crafts: 8,
+            ..BASE
+        },
         SettlementSize::Capital => SizeRules {
             radius: (240.0, 300.0),
             roads: (5, 6),
@@ -171,19 +221,33 @@ pub fn named_rules(size: SettlementSize) -> SizeRules {
             smithy: true,
             stable: true,
             crafts: 16,
-            wall: Some(WallRules { out: 10.0, height: 8.0, every: 55.0 }),
+            wall: Some(WallRules {
+                out: 10.0,
+                height: 8.0,
+                every: 55.0,
+            }),
             seat: true,
             inns: 3,
             smithies: 3,
             bakeries: 3,
             quarters: true,
-            tall: Some(Tall { core: (4, 5), mid: (2, 4), front: 7.5 }),
+            tall: Some(Tall {
+                core: (4, 5),
+                mid: (2, 4),
+                front: 7.5,
+            }),
             ..BASE
         },
     }
 }
 
-const SIZE_SCALE: [SettlementSize; 5] = [SettlementSize::Waystation, SettlementSize::Hamlet, SettlementSize::Village, SettlementSize::Town, SettlementSize::Capital];
+const SIZE_SCALE: [SettlementSize; 5] = [
+    SettlementSize::Waystation,
+    SettlementSize::Hamlet,
+    SettlementSize::Village,
+    SettlementSize::Town,
+    SettlementSize::Capital,
+];
 
 fn mix(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
@@ -219,9 +283,17 @@ fn blend(a: &SizeRules, b: &SizeRules, t: f64) -> SizeRules {
         }
     }
     let pair = |a: (f64, f64), b: (f64, f64)| (mix(a.0, b.0, t), mix(a.1, b.1, t));
-    let pair_i = |a: (i64, i64), b: (i64, i64)| (js_round(mix(a.0 as f64, b.0 as f64, t)) as i64, js_round(mix(a.1 as f64, b.1 as f64, t)) as i64);
+    let pair_i = |a: (i64, i64), b: (i64, i64)| {
+        (
+            js_round(mix(a.0 as f64, b.0 as f64, t)) as i64,
+            js_round(mix(a.1 as f64, b.1 as f64, t)) as i64,
+        )
+    };
     let round_u = |a: usize, b: usize| js_round(mix(a as f64, b as f64, t)) as usize;
-    let (ta, tb) = (a.tall.unwrap_or(TALL_DEFAULT), b.tall.unwrap_or(TALL_DEFAULT));
+    let (ta, tb) = (
+        a.tall.unwrap_or(TALL_DEFAULT),
+        b.tall.unwrap_or(TALL_DEFAULT),
+    );
     SizeRules {
         radius: pair(a.radius, b.radius),
         roads: pair_i(a.roads, b.roads),
@@ -248,7 +320,15 @@ fn blend(a: &SizeRules, b: &SizeRules, t: f64) -> SizeRules {
         inns: round_u(a.inns, b.inns),
         smithies: round_u(a.smithies, b.smithies),
         bakeries: round_u(a.bakeries, b.bakeries),
-        tall: if a.tall.is_some() || b.tall.is_some() { Some(Tall { core: pair_i(ta.core, tb.core), mid: pair_i(ta.mid, tb.mid), front: mix(ta.front, tb.front, t) }) } else { None },
+        tall: if a.tall.is_some() || b.tall.is_some() {
+            Some(Tall {
+                core: pair_i(ta.core, tb.core),
+                mid: pair_i(ta.mid, tb.mid),
+                front: mix(ta.front, tb.front, t),
+            })
+        } else {
+            None
+        },
     }
 }
 
@@ -266,7 +346,11 @@ fn beyond(c: &SizeRules, e: f64) -> SizeRules {
         inns: g(c.inns),
         smithies: g(c.smithies),
         bakeries: g(c.bakeries),
-        tall: Some(Tall { core: ((tall.core.0 + up).min(5), (tall.core.1 + up).min(6)), mid: ((tall.mid.0 + up).min(4), (tall.mid.1 + up).min(5)), front: (tall.front - e).max(6.5) }),
+        tall: Some(Tall {
+            core: ((tall.core.0 + up).min(5), (tall.core.1 + up).min(6)),
+            mid: ((tall.mid.0 + up).min(4), (tall.mid.1 + up).min(5)),
+            front: (tall.front - e).max(6.5),
+        }),
         ..*c
     }
 }
@@ -305,7 +389,19 @@ pub struct TownSite<'a> {
 impl<'a> TownSite<'a> {
     /// A site of a named or any size on flat dry ground.
     pub fn new(seed: u32, x: f64, z: f64, size: f64, height: GroundFn<'a>) -> Self {
-        TownSite { seed, x, z, size, radius: None, height, water: None, roads: None, grow: Vec::new(), grow_most: Vec::new(), grow_height: Vec::new() }
+        TownSite {
+            seed,
+            x,
+            z,
+            size,
+            radius: None,
+            height,
+            water: None,
+            roads: None,
+            grow: Vec::new(),
+            grow_most: Vec::new(),
+            grow_height: Vec::new(),
+        }
     }
 }
 
@@ -603,7 +699,10 @@ fn sum_area(s: &[Shape]) -> f64 {
 }
 
 /// The index of the first item with the least key (as a stable sort's first).
-fn first_min<T, K: PartialOrd>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Option<T> {
+fn first_min<T, K: PartialOrd>(
+    items: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> K,
+) -> Option<T> {
     let mut best: Option<(T, K)> = None;
     for it in items {
         let k = key(&it);
@@ -624,15 +723,34 @@ impl Fixer<'_> {
     fn wet_at(&self, x: f64, z: f64) -> bool {
         wet_near(self.wet, x, z, FIXTURE_REACH)
     }
-    fn add(&mut self, buildings: &[TownBuilding], kind: FixtureKind, x: f64, z: f64, yaw: f64, building: Option<usize>) {
+    fn add(
+        &mut self,
+        buildings: &[TownBuilding],
+        kind: FixtureKind,
+        x: f64,
+        z: f64,
+        yaw: f64,
+        building: Option<usize>,
+    ) {
         if self.wet_at(x, z) {
             return;
         }
         if buildings.iter().any(|b| point_in_poly(&b.poly, x, z)) {
             return;
         }
-        let polys: Vec<&Poly> = buildings.iter().filter(|b| (b.cx - x).hypot(b.cz - z) < b.hu.hypot(b.hv) + 6.0).map(|b| &b.poly).collect();
-        let mut f = Fixture { id: self.list.len(), kind, x, z, yaw, building };
+        let polys: Vec<&Poly> = buildings
+            .iter()
+            .filter(|b| (b.cx - x).hypot(b.cz - z) < b.hu.hypot(b.hv) + 6.0)
+            .map(|b| &b.poly)
+            .collect();
+        let mut f = Fixture {
+            id: self.list.len(),
+            kind,
+            x,
+            z,
+            yaw,
+            building,
+        };
         let mut near: Option<&Poly> = None;
         let mut nd = f64::INFINITY;
         for p in &polys {
@@ -660,7 +778,8 @@ impl Fixer<'_> {
                 let (c, s) = (turn.cos(), turn.sin());
                 f.x = x + (ox * c - oz * s) * d;
                 f.z = z + (ox * s + oz * c) * d;
-                if self.wet_at(f.x, f.z) || !fixture_clear(&f, &polys, point_in_poly, dist_to_poly) {
+                if self.wet_at(f.x, f.z) || !fixture_clear(&f, &polys, point_in_poly, dist_to_poly)
+                {
                     continue;
                 }
                 self.list.push(f);
@@ -696,16 +815,55 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         None => road_directions(&mut rng.fork(&["roads".into()]), s.roads),
     };
     let road_length = radius * 1.5;
-    let roads: Vec<Poly> = dirs.iter().enumerate().map(|(i, &d)| trace_road(site, &mut rng.fork(&["road".into(), i.into()]), cx, cz, d, road_length)).collect();
+    let roads: Vec<Poly> = dirs
+        .iter()
+        .enumerate()
+        .map(|(i, &d)| {
+            trace_road(
+                site,
+                &mut rng.fork(&["road".into(), i.into()]),
+                cx,
+                cz,
+                d,
+                road_length,
+            )
+        })
+        .collect();
 
     // 3. The outline: round, but grown along the roads, and stopping short of water.
-    let mut outline = town_outline(&Noise::new(derive_seed(seed, &["outline".into()])), cx, cz, radius, &dirs, wet, height);
+    let mut outline = town_outline(
+        &Noise::new(derive_seed(seed, &["outline".into()])),
+        cx,
+        cz,
+        radius,
+        &dirs,
+        wet,
+        height,
+    );
     keep_dry(&mut outline, cx, cz, wet);
 
     // 4. The ground between: the outline less roads, market and edge track, split by lanes.
-    let mut streets: Vec<TownStreet> = roads.iter().map(|pts| TownStreet { kind: StreetKind::Road, pts: pts.clone(), width: ROAD_W, closed: false }).collect();
-    streets.push(TownStreet { kind: StreetKind::Track, pts: outline.clone(), width: TRACK_W, closed: true });
-    let mut open_polys = shapes_to_polys(&stroke_polylines(&roads, ROAD_W / 2.0, Join::Round, Cap::Round));
+    let mut streets: Vec<TownStreet> = roads
+        .iter()
+        .map(|pts| TownStreet {
+            kind: StreetKind::Road,
+            pts: pts.clone(),
+            width: ROAD_W,
+            closed: false,
+        })
+        .collect();
+    streets.push(TownStreet {
+        kind: StreetKind::Track,
+        pts: outline.clone(),
+        width: TRACK_W,
+        closed: true,
+    });
+    let mut open_polys = shapes_to_polys(&stroke_polylines(
+        &roads,
+        ROAD_W / 2.0,
+        Join::Round,
+        Cap::Round,
+    ));
     open_polys.push(market.clone());
     let open = union(&open_polys);
     let sectors = difference(std::slice::from_ref(&outline), &shapes_to_polys(&open));
@@ -716,19 +874,41 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             if shape_area(sec) < 400.0 * K * K {
                 continue;
             }
-            for ch in organic_cuts(&sec.outer, (lanes_rule.0 * K, lanes_rule.1 * K), &mut lr, 14.0 * K).cuts {
+            for ch in organic_cuts(
+                &sec.outer,
+                (lanes_rule.0 * K, lanes_rule.1 * K),
+                &mut lr,
+                14.0 * K,
+            )
+            .cuts
+            {
                 lanes.push(crooked(&ch, &mut lr));
             }
         }
     }
     for pts in &lanes {
-        streets.push(TownStreet { kind: StreetKind::Lane, pts: pts.clone(), width: LANE_W, closed: false });
+        streets.push(TownStreet {
+            kind: StreetKind::Lane,
+            pts: pts.clone(),
+            width: LANE_W,
+            closed: false,
+        });
     }
     let mut ring = outline.clone();
     ring.push(outline[0]);
     ring.push(outline[1]);
-    let mut cut_polys = shapes_to_polys(&stroke_polylines(&lanes, LANE_W / 2.0, Join::Round, Cap::Round));
-    cut_polys.extend(shapes_to_polys(&stroke_polylines(&[ring], TRACK_W / 2.0, Join::Round, Cap::Butt)));
+    let mut cut_polys = shapes_to_polys(&stroke_polylines(
+        &lanes,
+        LANE_W / 2.0,
+        Join::Round,
+        Cap::Round,
+    ));
+    cut_polys.extend(shapes_to_polys(&stroke_polylines(
+        &[ring],
+        TRACK_W / 2.0,
+        Join::Round,
+        Cap::Butt,
+    )));
     let cut = union(&cut_polys);
     let cut_p = shapes_to_polys(&cut);
     let mut blocks: Vec<Shape> = Vec::new();
@@ -744,7 +924,10 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     let mut lots: Vec<Lot> = Vec::new();
     let mut yards: Vec<Shape> = Vec::new();
     let mut buildings: Vec<TownBuilding> = Vec::new();
-    let mut fx = Fixer { list: Vec::new(), wet };
+    let mut fx = Fixer {
+        list: Vec::new(),
+        wet,
+    };
     let dist = |x: f64, z: f64| s.inner.max((x - cx).hypot(z - cz) / radius * s.spread);
     let near = |b: &Shape| {
         let mut m = f64::INFINITY;
@@ -754,13 +937,26 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         m
     };
     let mut temple_grounds: Option<Shape> = None;
-    let mut plots: Vec<Shape> = if s.by_road { Vec::new() } else { blocks.clone() };
+    let mut plots: Vec<Shape> = if s.by_road {
+        Vec::new()
+    } else {
+        blocks.clone()
+    };
     let mut crr = rng.fork(&["temple".into()]);
-    let mut cands: Vec<&Shape> = blocks.iter().filter(|b| s.temple && near(b) < (s.inner + 0.15).max(0.4) && shape_area(b) > 900.0 * K * K).collect();
+    let mut cands: Vec<&Shape> = blocks
+        .iter()
+        .filter(|b| {
+            s.temple && near(b) < (s.inner + 0.15).max(0.4) && shape_area(b) > 900.0 * K * K
+        })
+        .collect();
     cands.sort_by(|a, b| near(a).total_cmp(&near(b)));
     for blk in cands {
-        let Some(yard) = grounds_in(blk, cx, cz, &mut crr, K) else { continue };
-        let Some(b) = temple_on(&yard, buildings.len(), site, &mut crr) else { continue };
+        let Some(yard) = grounds_in(blk, cx, cz, &mut crr, K) else {
+            continue;
+        };
+        let Some(b) = temple_on(&yard, buildings.len(), site, &mut crr) else {
+            continue;
+        };
         buildings.push(b);
         splice_plot(&mut plots, blk, &yard);
         temple_grounds = Some(yard);
@@ -770,11 +966,19 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     let mut seat_grounds: Option<Shape> = None;
     let mut srr = rng.fork(&["seat".into()]);
     if s.seat {
-        let mut cands: Vec<Shape> = plots.iter().filter(|b| near(b) < 0.45 && shape_area(b) > 1600.0 * K * K).cloned().collect();
+        let mut cands: Vec<Shape> = plots
+            .iter()
+            .filter(|b| near(b) < 0.45 && shape_area(b) > 1600.0 * K * K)
+            .cloned()
+            .collect();
         cands.sort_by(|a, b| near(a).total_cmp(&near(b)));
         for blk in &cands {
-            let Some(yard) = grounds_in(blk, cx, cz, &mut srr, 1.3 * K) else { continue };
-            let Some(b) = seat_on(&yard, buildings.len(), site, &mut srr) else { continue };
+            let Some(yard) = grounds_in(blk, cx, cz, &mut srr, 1.3 * K) else {
+                continue;
+            };
+            let Some(b) = seat_on(&yard, buildings.len(), site, &mut srr) else {
+                continue;
+            };
             buildings.push(b);
             splice_plot(&mut plots, blk, &yard);
             seat_grounds = Some(yard);
@@ -789,7 +993,10 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         } else {
             ((12.0, 19.0), (16.0, 25.0))
         };
-        LotRules { width: (w.0 * K, w.1 * K), depth: (dp.0 * K, dp.1 * K) }
+        LotRules {
+            width: (w.0 * K, w.1 * K),
+            depth: (dp.0 * K, dp.1 * K),
+        }
     };
     let mut lot_rng = rng.fork(&["lots".into()]);
     for blk in &plots {
@@ -806,7 +1013,15 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     // 6. A house on every plot that holds one (by the road: one on each side of it, facing it).
     let mut br = rng.fork(&["houses".into()]);
     for (li, lot) in lots.iter().enumerate() {
-        if let Some(b) = house_on(lot, li as i64, buildings.len(), &dist, site, &mut br, &buildings) {
+        if let Some(b) = house_on(
+            lot,
+            li as i64,
+            buildings.len(),
+            &dist,
+            site,
+            &mut br,
+            &buildings,
+        ) {
             buildings.push(b);
         }
     }
@@ -818,11 +1033,23 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     // 7. Trades.
     let mut tr = rng.fork(&["trades".into()]);
     let near_market = |b: &TownBuilding| dist_to_poly(&market, b.door[0], b.door[1]);
-    let on_road = |b: &TownBuilding| roads.iter().map(|r| dist_to_line(r, b.door[0], b.door[1])).fold(f64::INFINITY, f64::min);
+    let on_road = |b: &TownBuilding| {
+        roads
+            .iter()
+            .map(|r| dist_to_line(r, b.door[0], b.door[1]))
+            .fold(f64::INFINITY, f64::min)
+    };
     let is_home = |b: &TownBuilding| matches!(b.kind, BuildingKind::House | BuildingKind::Cottage);
-    let homes = |bs: &[TownBuilding]| -> Vec<usize> { (0..bs.len()).filter(|&i| is_home(&bs[i])).collect() };
+    let homes = |bs: &[TownBuilding]| -> Vec<usize> {
+        (0..bs.len()).filter(|&i| is_home(&bs[i])).collect()
+    };
     let area = |b: &TownBuilding| b.hu * b.hv;
-    fn take(bs: &mut [TownBuilding], i: Option<usize>, kind: BuildingKind, trade: &str) -> Option<usize> {
+    fn take(
+        bs: &mut [TownBuilding],
+        i: Option<usize>,
+        kind: BuildingKind,
+        trade: &str,
+    ) -> Option<usize> {
         let i = i?;
         bs[i].kind = kind;
         bs[i].trade = trade.to_string();
@@ -830,7 +1057,17 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     }
     if s.inn {
         let h = homes(&buildings);
-        let pick = first_min(h.iter().copied().filter(|&i| near_market(&buildings[i]) < 8.0), |&i| -area(&buildings[i])).or_else(|| first_min(h.iter().copied(), |&i| dist(buildings[i].cx, buildings[i].cz)));
+        let pick = first_min(
+            h.iter()
+                .copied()
+                .filter(|&i| near_market(&buildings[i]) < 8.0),
+            |&i| -area(&buildings[i]),
+        )
+        .or_else(|| {
+            first_min(h.iter().copied(), |&i| {
+                dist(buildings[i].cx, buildings[i].cz)
+            })
+        });
         if let Some(i) = take(&mut buildings, pick, BuildingKind::Inn, "innkeeper") {
             let extra = if tr.chance(0.4) { 1 } else { 0 };
             buildings[i].floors = buildings[i].floors.max(2) + extra;
@@ -839,7 +1076,13 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     }
     if s.hall {
         let h = homes(&buildings);
-        let pick = first_min(h.iter().copied().filter(|&i| near_market(&buildings[i]) < 8.0), |&i| -area(&buildings[i])).or_else(|| first_min(h.iter().copied(), |&i| near_market(&buildings[i])));
+        let pick = first_min(
+            h.iter()
+                .copied()
+                .filter(|&i| near_market(&buildings[i]) < 8.0),
+            |&i| -area(&buildings[i]),
+        )
+        .or_else(|| first_min(h.iter().copied(), |&i| near_market(&buildings[i])));
         if let Some(i) = take(&mut buildings, pick, BuildingKind::Hall, "reeve") {
             buildings[i].floors = 2;
             buildings[i].wall = WallKind::Timber;
@@ -847,24 +1090,54 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         }
     }
     if s.bakery {
-        let mut h: Vec<usize> = homes(&buildings).into_iter().filter(|&i| dist(buildings[i].cx, buildings[i].cz) < 0.5).collect();
+        let mut h: Vec<usize> = homes(&buildings)
+            .into_iter()
+            .filter(|&i| dist(buildings[i].cx, buildings[i].cz) < 0.5)
+            .collect();
         h.sort_by(|&a, &b| near_market(&buildings[a]).total_cmp(&near_market(&buildings[b])));
-        take(&mut buildings, h.get(1).copied(), BuildingKind::Bakery, "baker");
+        take(
+            &mut buildings,
+            h.get(1).copied(),
+            BuildingKind::Bakery,
+            "baker",
+        );
     }
     // A town that has a smith always has the smithy: on a road out if a house stands there, else the house nearest a road, farthest out.
     if s.smithy {
         let h = homes(&buildings);
-        let pick = first_min(h.iter().copied().filter(|&i| on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) > 0.45), |&i| -dist(buildings[i].cx, buildings[i].cz))
-            .or_else(|| first_min(h.iter().copied(), |&i| (js_round(on_road(&buildings[i]) / 6.0), -dist(buildings[i].cx, buildings[i].cz))));
+        let pick = first_min(
+            h.iter().copied().filter(|&i| {
+                on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) > 0.45
+            }),
+            |&i| -dist(buildings[i].cx, buildings[i].cz),
+        )
+        .or_else(|| {
+            first_min(h.iter().copied(), |&i| {
+                (
+                    js_round(on_road(&buildings[i]) / 6.0),
+                    -dist(buildings[i].cx, buildings[i].cz),
+                )
+            })
+        });
         if let Some(i) = take(&mut buildings, pick, BuildingKind::Smithy, "smith") {
             forge_house(&mut buildings[i]);
         }
     }
     // A capital has more of each, spread over the town: the next, apart from those there are.
-    let apart = |bs: &[TownBuilding], kind: BuildingKind, m: f64, b: &TownBuilding| bs.iter().all(|o| o.kind != kind || (o.cx - b.cx).hypot(o.cz - b.cz) >= m);
+    let apart = |bs: &[TownBuilding], kind: BuildingKind, m: f64, b: &TownBuilding| {
+        bs.iter()
+            .all(|o| o.kind != kind || (o.cx - b.cx).hypot(o.cz - b.cz) >= m)
+    };
     for _ in 1..s.inns {
         let h = homes(&buildings);
-        let pick = first_min(h.into_iter().filter(|&i| on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) < 0.8 && apart(&buildings, BuildingKind::Inn, 90.0, &buildings[i])), |&i| -area(&buildings[i]));
+        let pick = first_min(
+            h.into_iter().filter(|&i| {
+                on_road(&buildings[i]) < 6.0
+                    && dist(buildings[i].cx, buildings[i].cz) < 0.8
+                    && apart(&buildings, BuildingKind::Inn, 90.0, &buildings[i])
+            }),
+            |&i| -area(&buildings[i]),
+        );
         if let Some(i) = take(&mut buildings, pick, BuildingKind::Inn, "innkeeper") {
             buildings[i].floors = buildings[i].floors.max(2);
             buildings[i].household = 4;
@@ -872,32 +1145,86 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     }
     for _ in 1..s.bakeries {
         let h = homes(&buildings);
-        let pick = first_min(h.into_iter().filter(|&i| dist(buildings[i].cx, buildings[i].cz) < 0.7 && apart(&buildings, BuildingKind::Bakery, 80.0, &buildings[i])), |&i| near_market(&buildings[i]));
+        let pick = first_min(
+            h.into_iter().filter(|&i| {
+                dist(buildings[i].cx, buildings[i].cz) < 0.7
+                    && apart(&buildings, BuildingKind::Bakery, 80.0, &buildings[i])
+            }),
+            |&i| near_market(&buildings[i]),
+        );
         take(&mut buildings, pick, BuildingKind::Bakery, "baker");
     }
     for _ in 1..s.smithies {
         let h = homes(&buildings);
-        let pick = first_min(h.into_iter().filter(|&i| on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) > 0.45 && apart(&buildings, BuildingKind::Smithy, 120.0, &buildings[i])), |&i| -dist(buildings[i].cx, buildings[i].cz));
+        let pick = first_min(
+            h.into_iter().filter(|&i| {
+                on_road(&buildings[i]) < 6.0
+                    && dist(buildings[i].cx, buildings[i].cz) > 0.45
+                    && apart(&buildings, BuildingKind::Smithy, 120.0, &buildings[i])
+            }),
+            |&i| -dist(buildings[i].cx, buildings[i].cz),
+        );
         if let Some(i) = take(&mut buildings, pick, BuildingKind::Smithy, "smith") {
             forge_house(&mut buildings[i]);
         }
     }
     if s.stable {
         let h = homes(&buildings);
-        let pick = first_min(h.into_iter().filter(|&i| on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) > 0.6), |&i| -area(&buildings[i]));
+        let pick = first_min(
+            h.into_iter().filter(|&i| {
+                on_road(&buildings[i]) < 6.0 && dist(buildings[i].cx, buildings[i].cz) > 0.6
+            }),
+            |&i| -area(&buildings[i]),
+        );
         take(&mut buildings, pick, BuildingKind::Stable, "carter");
     }
     {
         let h = homes(&buildings);
-        let pick = first_min(h.into_iter().filter(|&i| water_near(&buildings[i], wet, 22.0)), |&i| -dist(buildings[i].cx, buildings[i].cz));
+        let pick = first_min(
+            h.into_iter()
+                .filter(|&i| water_near(&buildings[i], wet, 22.0)),
+            |&i| -dist(buildings[i].cx, buildings[i].cz),
+        );
         take(&mut buildings, pick, BuildingKind::Mill, "miller");
     }
-    let mut crafts: Vec<&str> = ["weaver", "cobbler", "carpenter", "cooper", "potter", "tailor", "chandler", "butcher", "tanner", "dyer", "glazier", "fletcher", "bowyer", "armourer", "jeweller", "bookbinder"].into_iter().take(s.crafts).collect();
+    let mut crafts: Vec<&str> = [
+        "weaver",
+        "cobbler",
+        "carpenter",
+        "cooper",
+        "potter",
+        "tailor",
+        "chandler",
+        "butcher",
+        "tanner",
+        "dyer",
+        "glazier",
+        "fletcher",
+        "bowyer",
+        "armourer",
+        "jeweller",
+        "bookbinder",
+    ]
+    .into_iter()
+    .take(s.crafts)
+    .collect();
     // Quarters (a capital's): the crafts take the crafts quarter first.
-    let quarters = if s.quarters { quarters_of(&sectors, &buildings) } else { Vec::new() };
+    let quarters = if s.quarters {
+        quarters_of(&sectors, &buildings)
+    } else {
+        Vec::new()
+    };
     let crafts_q = quarters.iter().find(|q| q.kind == QuarterKind::Crafts);
-    let in_crafts = |b: &TownBuilding| crafts_q.is_some_and(|q| point_in_poly(&q.outline, b.cx, b.cz));
-    let mut shops: Vec<usize> = homes(&buildings).into_iter().filter(|&i| on_road(&buildings[i]) < 6.0 || near_market(&buildings[i]) < 8.0 || in_crafts(&buildings[i])).collect();
+    let in_crafts =
+        |b: &TownBuilding| crafts_q.is_some_and(|q| point_in_poly(&q.outline, b.cx, b.cz));
+    let mut shops: Vec<usize> = homes(&buildings)
+        .into_iter()
+        .filter(|&i| {
+            on_road(&buildings[i]) < 6.0
+                || near_market(&buildings[i]) < 8.0
+                || in_crafts(&buildings[i])
+        })
+        .collect();
     tr.shuffle(&mut shops);
     if crafts_q.is_some() {
         shops.sort_by_key(|&i| !in_crafts(&buildings[i]));
@@ -923,14 +1250,20 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             keep.push(t.outer.clone());
         }
         let keep_out = union(&keep);
-        let lookup = |v: &[(BuildingKind, f64)], k: BuildingKind| v.iter().find(|(kk, _)| *kk == k).map(|(_, f)| *f);
+        let lookup = |v: &[(BuildingKind, f64)], k: BuildingKind| {
+            v.iter().find(|(kk, _)| *kk == k).map(|(_, f)| *f)
+        };
         let order: Vec<(usize, BuildingKind)> = buildings.iter().map(|b| (b.id, b.kind)).collect();
         for (id, kind) in order {
-            let Some(f) = lookup(&site.grow, kind) else { continue };
+            let Some(f) = lookup(&site.grow, kind) else {
+                continue;
+            };
             if f <= 1.0 {
                 continue;
             }
-            let Some(at) = buildings.iter().position(|b| b.id == id) else { continue };
+            let Some(at) = buildings.iter().position(|b| b.id == id) else {
+                continue;
+            };
             let most = lookup(&site.grow_most, kind).unwrap_or(f64::INFINITY);
             let b = &buildings[at];
             let factor = f.min(most / (2.0 * b.hu)).min(most / (2.0 * b.hv)).max(1.0);
@@ -969,10 +1302,21 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
                 }
                 let t = (k as f64 + 0.5) * (l / n as f64);
                 let (sx, sz) = (ax + ux * t + in_x * 3.2, az + uz * t + in_z * 3.2);
-                if fx.list.iter().any(|f| f.kind == FixtureKind::Stall && (f.x - sx).hypot(f.z - sz) < 3.4) {
+                if fx
+                    .list
+                    .iter()
+                    .any(|f| f.kind == FixtureKind::Stall && (f.x - sx).hypot(f.z - sz) < 3.4)
+                {
                     continue;
                 }
-                fx.add(&buildings, FixtureKind::Stall, sx, sz, in_z.atan2(in_x), None);
+                fx.add(
+                    &buildings,
+                    FixtureKind::Stall,
+                    sx,
+                    sz,
+                    in_z.atan2(in_x),
+                    None,
+                );
             }
         }
     }
@@ -992,12 +1336,21 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
                 // The yard work before the front, seen from the street: a forge with its back to the wall, the anvil
                 // out before it, the smith between them, the quench tub by his hand.
                 let (ox, oz) = (-bd.vx, -bd.vz);
-                let at = |u: f64, o: f64, side: f64| -> (f64, f64) { (bd.cx - bd.vx * (bd.hv + o) + ux * u * side, bd.cz - bd.vz * (bd.hv + o) + uz * u * side) };
+                let at = |u: f64, o: f64, side: f64| -> (f64, f64) {
+                    (
+                        bd.cx - bd.vx * (bd.hv + o) + ux * u * side,
+                        bd.cz - bd.vz * (bd.hv + o) + uz * u * side,
+                    )
+                };
                 // Along the front where no window or door is behind the forge's hood and flue.
                 let shape = house_shape(bd);
                 let mut front: Vec<(f64, f64)> = Vec::new();
                 for st in shape.storeys.iter().filter(|st| st.y0 < FORGE_TOP) {
-                    for w in st.walls.iter().filter(|w| w.id == super::building::WallSide::Front) {
+                    for w in st
+                        .walls
+                        .iter()
+                        .filter(|w| w.id == super::building::WallSide::Front)
+                    {
                         let len = (w.a1 - w.a0).hypot(w.b1 - w.b0);
                         let da = (w.a1 - w.a0) / len;
                         for q in &w.opens {
@@ -1006,7 +1359,11 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
                         }
                     }
                 }
-                let free = |a: f64| !front.iter().any(|&(a0, a1)| a + FORGE_HALF > a0 - 0.1 && a - FORGE_HALF < a1 + 0.1);
+                let free = |a: f64| {
+                    !front
+                        .iter()
+                        .any(|&(a0, a1)| a + FORGE_HALF > a0 - 0.1 && a - FORGE_HALF < a1 + 0.1)
+                };
                 let mut u = bd.hu + 1.1;
                 'found: for sd in [side, -side] {
                     let mut k = 1.9;
@@ -1032,33 +1389,95 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
                 fx.add(bs, FixtureKind::Forge, px, pz, yaw + PI, id);
                 // Room for the smith between the forge (maybe nudged off the wall) and the anvil.
                 let forge_out = match fx.list.last() {
-                    Some(f) if f.kind == FixtureKind::Forge && f.building == id => (f.x - bd.cx) * ox + (f.z - bd.cz) * oz - bd.hv,
+                    Some(f) if f.kind == FixtureKind::Forge && f.building == id => {
+                        (f.x - bd.cx) * ox + (f.z - bd.cz) * oz - bd.hv
+                    }
                     _ => 0.75,
                 };
                 let o = (forge_out + 1.45).max((room - 0.4).min(2.6));
                 let (px, pz) = at(u, o, side);
                 fx.add(bs, FixtureKind::Anvil, px, pz, yaw, id);
-                let qu = if u - 1.1 < QUENCH_DOOR { u + 1.1 } else { u - 1.1 };
+                let qu = if u - 1.1 < QUENCH_DOOR {
+                    u + 1.1
+                } else {
+                    u - 1.1
+                };
                 let (px, pz) = at(qu, o - 0.5, side);
                 fx.add(bs, FixtureKind::Quench, px, pz, yaw, id);
                 fx.add(bs, FixtureKind::Woodpile, back_x, back_z, yaw, id);
             }
             BuildingKind::Inn => {
-                fx.add(bs, FixtureKind::Table, dx + ux * 2.2, dz + uz * 2.2, yaw, id);
-                fx.add(bs, FixtureKind::Table, dx - ux * 2.2, dz - uz * 2.2, yaw, id);
-                fx.add(bs, FixtureKind::Barrel, dx + ux * (bd.hu - 0.6), dz + uz * (bd.hu - 0.6), yaw, id);
+                fx.add(
+                    bs,
+                    FixtureKind::Table,
+                    dx + ux * 2.2,
+                    dz + uz * 2.2,
+                    yaw,
+                    id,
+                );
+                fx.add(
+                    bs,
+                    FixtureKind::Table,
+                    dx - ux * 2.2,
+                    dz - uz * 2.2,
+                    yaw,
+                    id,
+                );
+                fx.add(
+                    bs,
+                    FixtureKind::Barrel,
+                    dx + ux * (bd.hu - 0.6),
+                    dz + uz * (bd.hu - 0.6),
+                    yaw,
+                    id,
+                );
                 fx.add(bs, FixtureKind::Woodpile, back_x, back_z, yaw, id);
             }
             BuildingKind::Bakery => {
                 fx.add(bs, FixtureKind::Oven, back_x, back_z, yaw, id);
-                fx.add(bs, FixtureKind::Woodpile, back_x + ux * 2.0, back_z + uz * 2.0, yaw, id);
+                fx.add(
+                    bs,
+                    FixtureKind::Woodpile,
+                    back_x + ux * 2.0,
+                    back_z + uz * 2.0,
+                    yaw,
+                    id,
+                );
             }
-            BuildingKind::Hall => fx.add(bs, FixtureKind::Bench, dx + ux * 2.0, dz + uz * 2.0, yaw, id),
-            BuildingKind::Stable => fx.add(bs, FixtureKind::Trough, dx + ux * 2.0 * side, dz + uz * 2.0 * side, yaw + PI / 2.0, id),
-            BuildingKind::Workshop => fx.add(bs, FixtureKind::Workbench, dx + ux * 1.8 * side, dz + uz * 1.8 * side, yaw + PI, id),
+            BuildingKind::Hall => fx.add(
+                bs,
+                FixtureKind::Bench,
+                dx + ux * 2.0,
+                dz + uz * 2.0,
+                yaw,
+                id,
+            ),
+            BuildingKind::Stable => fx.add(
+                bs,
+                FixtureKind::Trough,
+                dx + ux * 2.0 * side,
+                dz + uz * 2.0 * side,
+                yaw + PI / 2.0,
+                id,
+            ),
+            BuildingKind::Workshop => fx.add(
+                bs,
+                FixtureKind::Workbench,
+                dx + ux * 1.8 * side,
+                dz + uz * 1.8 * side,
+                yaw + PI,
+                id,
+            ),
             _ => {
                 if fr.chance(0.35) {
-                    fx.add(bs, FixtureKind::Bench, dx + ux * 2.0 * side, dz + uz * 2.0 * side, yaw, id);
+                    fx.add(
+                        bs,
+                        FixtureKind::Bench,
+                        dx + ux * 2.0 * side,
+                        dz + uz * 2.0 * side,
+                        yaw,
+                        id,
+                    );
                 }
             }
         }
@@ -1066,50 +1485,134 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             continue;
         }
         // The back: a woodpile against the wall, and where there is room a garden, a washing line, hens.
-        if !matches!(bd.kind, BuildingKind::Smithy | BuildingKind::Bakery | BuildingKind::Inn) {
-            fx.add(bs, FixtureKind::Woodpile, back_x - ux * (bd.hu - 1.0) * side, back_z - uz * (bd.hu - 1.0) * side, yaw, id);
+        if !matches!(
+            bd.kind,
+            BuildingKind::Smithy | BuildingKind::Bakery | BuildingKind::Inn
+        ) {
+            fx.add(
+                bs,
+                FixtureKind::Woodpile,
+                back_x - ux * (bd.hu - 1.0) * side,
+                back_z - uz * (bd.hu - 1.0) * side,
+                yaw,
+                id,
+            );
         }
         let (gx, gz) = (bd.cx + bd.vx * (bd.hv + 4.0), bd.cz + bd.vz * (bd.hv + 4.0));
         if in_yard(&yards, &lots, gx, gz) {
-            if !fx.list.iter().any(|f| f.kind == FixtureKind::Garden && (f.x - gx).hypot(f.z - gz) < 3.0) {
+            if !fx
+                .list
+                .iter()
+                .any(|f| f.kind == FixtureKind::Garden && (f.x - gx).hypot(f.z - gz) < 3.0)
+            {
                 fx.add(bs, FixtureKind::Garden, gx, gz, yaw + PI, id);
             }
             if fr.chance(0.4) {
-                fx.add(bs, FixtureKind::Washline, gx + ux * 3.0 * side, gz + uz * 3.0 * side, bd.angle, id);
+                fx.add(
+                    bs,
+                    FixtureKind::Washline,
+                    gx + ux * 3.0 * side,
+                    gz + uz * 3.0 * side,
+                    bd.angle,
+                    id,
+                );
             }
             if bd.kind == BuildingKind::Cottage && fr.chance(0.5) {
-                fx.add(bs, FixtureKind::Chickens, gx - ux * 3.0 * side, gz - uz * 3.0 * side, yaw, id);
+                fx.add(
+                    bs,
+                    FixtureKind::Chickens,
+                    gx - ux * 3.0 * side,
+                    gz - uz * 3.0 * side,
+                    yaw,
+                    id,
+                );
             }
             if fr.chance(0.3) {
-                fx.add(bs, FixtureKind::Chopblock, back_x + ux * 1.5 * side, back_z + uz * 1.5 * side, yaw, id);
+                fx.add(
+                    bs,
+                    FixtureKind::Chopblock,
+                    back_x + ux * 1.5 * side,
+                    back_z + uz * 1.5 * side,
+                    yaw,
+                    id,
+                );
             }
         }
     }
     if let Some(tg) = &temple_grounds {
-        let ch = buildings.iter().find(|b| b.kind == BuildingKind::Temple).expect("temple grounds have a temple");
+        let ch = buildings
+            .iter()
+            .find(|b| b.kind == BuildingKind::Temple)
+            .expect("temple grounds have a temple");
         let mut cr = rng.fork(&["graves".into()]);
         let [x0, z0, x1, z1] = poly_bounds(&tg.outer);
         let mut k = 0;
-        while k < 140 && fx.list.iter().filter(|f| f.kind == FixtureKind::Grave).count() < s.graves {
+        while k < 140
+            && fx
+                .list
+                .iter()
+                .filter(|f| f.kind == FixtureKind::Grave)
+                .count()
+                < s.graves
+        {
             k += 1;
             let (x, z) = (cr.range(x0, x1), cr.range(z0, z1));
             if !point_in_poly(&tg.outer, x, z) || dist_to_poly(&tg.outer, x, z) < 2.5 {
                 continue;
             }
-            if fx.list.iter().any(|f| f.kind == FixtureKind::Grave && (f.x - x).hypot(f.z - z) < 2.4) {
+            if fx
+                .list
+                .iter()
+                .any(|f| f.kind == FixtureKind::Grave && (f.x - x).hypot(f.z - z) < 2.4)
+            {
                 continue;
             }
-            fx.add(&buildings, FixtureKind::Grave, x, z, ch.angle + PI / 2.0, Some(ch.id));
+            fx.add(
+                &buildings,
+                FixtureKind::Grave,
+                x,
+                z,
+                ch.angle + PI / 2.0,
+                Some(ch.id),
+            );
         }
-        fx.add(&buildings, FixtureKind::Offering, ch.door[0] + ch.door[2].cos() * 3.0, ch.door[1] + ch.door[2].sin() * 3.0, ch.door[2] + PI, Some(ch.id));
+        fx.add(
+            &buildings,
+            FixtureKind::Offering,
+            ch.door[0] + ch.door[2].cos() * 3.0,
+            ch.door[1] + ch.door[2].sin() * 3.0,
+            ch.door[2] + PI,
+            Some(ch.id),
+        );
     }
 
-    TownPlan { seed, centre: [cx, cz], radius, market, outline, streets, blocks, lots, yards, temple_grounds, seat_grounds, quarters, buildings, fixtures: fx.list }
+    TownPlan {
+        seed,
+        centre: [cx, cz],
+        radius,
+        market,
+        outline,
+        streets,
+        blocks,
+        lots,
+        yards,
+        temple_grounds,
+        seat_grounds,
+        quarters,
+        buildings,
+        fixtures: fx.list,
+    }
 }
 
 /// Replaces `blk` in `plots` with what is left of it outside `yard`.
 fn splice_plot(plots: &mut Vec<Shape>, blk: &Shape, yard: &Shape) {
-    let rest: Vec<Shape> = difference(std::slice::from_ref(&blk.outer), std::slice::from_ref(&yard.outer)).into_iter().filter(|s| shape_area(s) > 150.0 * K * K).collect();
+    let rest: Vec<Shape> = difference(
+        std::slice::from_ref(&blk.outer),
+        std::slice::from_ref(&yard.outer),
+    )
+    .into_iter()
+    .filter(|s| shape_area(s) > 150.0 * K * K)
+    .collect();
     if let Some(at) = plots.iter().position(|p| p == blk) {
         plots.splice(at..=at, rest);
     }
@@ -1150,15 +1653,44 @@ fn by_the_road(road: &[f64], id: usize, site: &TownSite, r: &mut Rng) -> Vec<Tow
         }
     };
     let (ux, uz) = ((road[k] - ax) / l, (road[k + 1] - az) / l);
-    let sides = if r.chance(0.5) { [1.0, -1.0] } else { [-1.0, 1.0] };
-    let s0 = (r.range(6.0, 7.5) * K, r.range(4.5, 5.5) * K, r.range(-2.0, 2.0) * K);
-    let s1 = (r.range(6.5, 8.0) * K, r.range(3.5, 4.2) * K, r.range(4.0, 8.0) * K);
+    let sides = if r.chance(0.5) {
+        [1.0, -1.0]
+    } else {
+        [-1.0, 1.0]
+    };
+    let s0 = (
+        r.range(6.0, 7.5) * K,
+        r.range(4.5, 5.5) * K,
+        r.range(-2.0, 2.0) * K,
+    );
+    let s1 = (
+        r.range(6.5, 8.0) * K,
+        r.range(3.5, 4.2) * K,
+        r.range(4.0, 8.0) * K,
+    );
     let mut out = Vec::new();
     for (i, (hu, hv, along)) in [s0, s1].into_iter().enumerate() {
         let (vx, vz) = (-uz * sides[i], ux * sides[i]);
         let off = ROAD_W / 2.0 + r.range(1.5, 2.5) + hv;
         let (bcx, bcz) = (ax + ux * along + vx * off, az + uz * along + vz * off);
-        let mut b = make_building(id + i, BuildingKind::House, bcx, bcz, ux, uz, vx, vz, hu, hv, false, false, false, i as i64, site, r);
+        let mut b = make_building(
+            id + i,
+            BuildingKind::House,
+            bcx,
+            bcz,
+            ux,
+            uz,
+            vx,
+            vz,
+            hu,
+            hv,
+            false,
+            false,
+            false,
+            i as i64,
+            site,
+            r,
+        );
         b.floors = if i == 0 { 2 } else { 1 };
         out.push(b);
     }
@@ -1168,7 +1700,9 @@ fn by_the_road(road: &[f64], id: usize, site: &TownSite, r: &mut Rng) -> Vec<Tow
 fn road_directions(r: &mut Rng, (few, more): (i64, i64)) -> Vec<f64> {
     let n = if r.chance(0.5) { few } else { more };
     let rot = r.range(0.0, PI * 2.0);
-    (0..n).map(|i| rot + (i as f64 / n as f64) * PI * 2.0 + r.range(-0.3, 0.3)).collect()
+    (0..n)
+        .map(|i| rot + (i as f64 / n as f64) * PI * 2.0 + r.range(-0.3, 0.3))
+        .collect()
 }
 
 /// A road from the middle outwards: each 6 m step turns towards the gentlest, driest way that keeps the heading.
@@ -1186,7 +1720,11 @@ fn trace_road(site: &TownSite, r: &mut Rng, cx: f64, cz: f64, dir: f64, length: 
             let (nx, nz) = (x + a.cos() * step, z + a.sin() * step);
             let slope = ((site.height)(nx, nz) - (site.height)(x, z)).abs() / step;
             let wet = if water(nx, nz) > 0.0 { 6.0 } else { 0.0 };
-            let cost = slope * 30.0 + angle_diff(a, dir).abs() * 1.2 + wet + turn.abs() * wiggle + r.range(0.0, 0.15);
+            let cost = slope * 30.0
+                + angle_diff(a, dir).abs() * 1.2
+                + wet
+                + turn.abs() * wiggle
+                + r.range(0.0, 0.15);
             if cost < best_cost {
                 best_cost = cost;
                 best = a;
@@ -1214,7 +1752,15 @@ fn steep_at(height: GroundFn, x: f64, z: f64) -> bool {
 }
 
 /// The town's outline: 64 rays, round with noise, longer along the roads, cut short before water and steep ground.
-fn town_outline(n: &Noise, cx: f64, cz: f64, rad: f64, dirs: &[f64], wet: &dyn Fn(f64, f64) -> bool, height: GroundFn) -> Poly {
+fn town_outline(
+    n: &Noise,
+    cx: f64,
+    cz: f64,
+    rad: f64,
+    dirs: &[f64],
+    wet: &dyn Fn(f64, f64) -> bool,
+    height: GroundFn,
+) -> Poly {
     let mut out = Vec::with_capacity(128);
     for i in 0..64 {
         let a = (i as f64 / 64.0) * PI * 2.0;
@@ -1264,7 +1810,15 @@ fn crooked(ch: &[f64; 4], r: &mut Rng) -> Poly {
 // ---------------------------------------------------------------- buildings
 
 #[allow(clippy::too_many_arguments)]
-fn house_on(lot: &Lot, li: i64, id: usize, dist: &dyn Fn(f64, f64) -> f64, site: &TownSite, r: &mut Rng, placed: &[TownBuilding]) -> Option<TownBuilding> {
+fn house_on(
+    lot: &Lot,
+    li: i64,
+    id: usize,
+    dist: &dyn Fn(f64, f64) -> f64,
+    site: &TownSite,
+    r: &mut Rng,
+    placed: &[TownBuilding],
+) -> Option<TownBuilding> {
     let [ax, az, bx, bz] = lot.front;
     let l = (bx - ax).hypot(bz - az);
     if l < 4.5 * K {
@@ -1281,7 +1835,11 @@ fn house_on(lot: &Lot, li: i64, id: usize, dist: &dyn Fn(f64, f64) -> f64, site:
     let d = dist((ax + bx) / 2.0, (az + bz) / 2.0);
     let core = d < 0.42;
     let edge = d >= 0.78;
-    let attached = if core { r.chance(0.85) } else { !edge && r.chance(0.4) };
+    let attached = if core {
+        r.chance(0.85)
+    } else {
+        !edge && r.chance(0.4)
+    };
     let gap = if attached {
         0.05
     } else if edge {
@@ -1318,9 +1876,27 @@ fn house_on(lot: &Lot, li: i64, id: usize, dist: &dyn Fn(f64, f64) -> f64, site:
             return None;
         }
         let t0 = (l - w) / 2.0;
-        let poly = rect(ax + ux * t0 + vx * setback, az + uz * t0 + vz * setback, ux, uz, vx, vz, w, dep);
-        let inside = sum_area(&intersection(std::slice::from_ref(&poly), std::slice::from_ref(&lot.poly)));
-        let clash = placed.iter().any(|o| (o.cx - poly[0]).abs() < 30.0 && (o.cz - poly[1]).abs() < 30.0 && intersection(std::slice::from_ref(&poly), std::slice::from_ref(&o.poly)).iter().any(|x| shape_area(x) > 0.02));
+        let poly = rect(
+            ax + ux * t0 + vx * setback,
+            az + uz * t0 + vz * setback,
+            ux,
+            uz,
+            vx,
+            vz,
+            w,
+            dep,
+        );
+        let inside = sum_area(&intersection(
+            std::slice::from_ref(&poly),
+            std::slice::from_ref(&lot.poly),
+        ));
+        let clash = placed.iter().any(|o| {
+            (o.cx - poly[0]).abs() < 30.0
+                && (o.cz - poly[1]).abs() < 30.0
+                && intersection(std::slice::from_ref(&poly), std::slice::from_ref(&o.poly))
+                    .iter()
+                    .any(|x| shape_area(x) > 0.02)
+        });
         if inside >= w * dep * 0.99 && w * dep < lot_area * 0.9 && !clash {
             // A hillside or a cliff foot under it: the plot stays empty.
             if too_steep(&poly, site.height) {
@@ -1328,8 +1904,29 @@ fn house_on(lot: &Lot, li: i64, id: usize, dist: &dyn Fn(f64, f64) -> f64, site:
             }
             let ccx = ax + ux * (t0 + w / 2.0) + vx * (setback + dep / 2.0);
             let ccz = az + uz * (t0 + w / 2.0) + vz * (setback + dep / 2.0);
-            let kind = if edge { BuildingKind::Cottage } else { BuildingKind::House };
-            return Some(make_building(id, kind, ccx, ccz, ux, uz, vx, vz, w / 2.0, dep / 2.0, attached, core, edge, li, site, r));
+            let kind = if edge {
+                BuildingKind::Cottage
+            } else {
+                BuildingKind::House
+            };
+            return Some(make_building(
+                id,
+                kind,
+                ccx,
+                ccz,
+                ux,
+                uz,
+                vx,
+                vz,
+                w / 2.0,
+                dep / 2.0,
+                attached,
+                core,
+                edge,
+                li,
+                site,
+                r,
+            ));
         }
         if tries % 2 == 0 {
             dep *= 0.85;
@@ -1346,19 +1943,43 @@ const GROW_RISE: f64 = 0.25;
 
 /// Grows building `at` to `f` times its width and depth, or as near as there
 /// is room; returns the ids of the houses it took the place of.
-fn grow_building(buildings: &mut [TownBuilding], at: usize, f: f64, outline: &Poly, keep_out: &[Shape], site: &TownSite, wet: &dyn Fn(f64, f64) -> bool) -> Vec<usize> {
+fn grow_building(
+    buildings: &mut [TownBuilding],
+    at: usize,
+    f: f64,
+    outline: &Poly,
+    keep_out: &[Shape],
+    site: &TownSite,
+    wet: &dyn Fn(f64, f64) -> bool,
+) -> Vec<usize> {
     let b = buildings[at].clone();
     let (ux, uz) = (b.angle.cos(), b.angle.sin());
     let (fx, fz) = (b.cx - b.vx * b.hv, b.cz - b.vz * b.hv);
     let keep_p = shapes_to_polys(keep_out);
     let fit = |hu: f64, hv: f64, shift: f64| -> Option<(Poly, f64, f64, Vec<usize>)> {
         let (cx, cz) = (fx + ux * shift + b.vx * hv, fz + uz * shift + b.vz * hv);
-        let poly = ensure_ccw(rect(cx - ux * hu - b.vx * hv, cz - uz * hu - b.vz * hv, ux, uz, b.vx, b.vz, hu * 2.0, hv * 2.0));
+        let poly = ensure_ccw(rect(
+            cx - ux * hu - b.vx * hv,
+            cz - uz * hu - b.vz * hv,
+            ux,
+            uz,
+            b.vx,
+            b.vz,
+            hu * 2.0,
+            hv * 2.0,
+        ));
         let area = hu * hv * 4.0;
-        if sum_area(&intersection(std::slice::from_ref(&poly), std::slice::from_ref(outline))) < area * 0.995 {
+        if sum_area(&intersection(
+            std::slice::from_ref(&poly),
+            std::slice::from_ref(outline),
+        )) < area * 0.995
+        {
             return None;
         }
-        if intersection(std::slice::from_ref(&poly), &keep_p).iter().any(|x| shape_area(x) > 0.05) {
+        if intersection(std::slice::from_ref(&poly), &keep_p)
+            .iter()
+            .any(|x| shape_area(x) > 0.05)
+        {
             return None;
         }
         if poly_wet(&poly, wet) || too_steep(&poly, site.height) {
@@ -1372,7 +1993,10 @@ fn grow_building(buildings: &mut [TownBuilding], at: usize, f: f64, outline: &Po
             if o.id == b.id || (o.cx - cx).hypot(o.cz - cz) > hu + hv + o.hu + o.hv + 1.0 {
                 continue;
             }
-            if !intersection(std::slice::from_ref(&poly), std::slice::from_ref(&o.poly)).iter().any(|x| shape_area(x) > 0.05) {
+            if !intersection(std::slice::from_ref(&poly), std::slice::from_ref(&o.poly))
+                .iter()
+                .any(|x| shape_area(x) > 0.05)
+            {
                 continue;
             }
             if !matches!(o.kind, BuildingKind::House | BuildingKind::Cottage) {
@@ -1389,14 +2013,25 @@ fn grow_building(buildings: &mut [TownBuilding], at: usize, f: f64, outline: &Po
     // The biggest that fits: a twentieth of the way at a time, the width given up last.
     for k in (1..=20).rev() {
         let s = 1.0 + ((f - 1.0) * k as f64) / 20.0;
-        for (su, sv) in [(s, s), (s, 1.0 + (s - 1.0) * 0.6), (1.0 + (s - 1.0) * 0.6, s)] {
+        for (su, sv) in [
+            (s, s),
+            (s, 1.0 + (s - 1.0) * 0.6),
+            (1.0 + (s - 1.0) * 0.6, s),
+        ] {
             let (hu, hv) = (b.hu * su, b.hv * sv);
             let spare = hu - b.hu;
             for shift in [0.0, spare, -spare] {
-                let Some((poly, gcx, gcz, gone)) = fit(hu, hv, shift) else { continue };
+                let Some((poly, gcx, gcz, gone)) = fit(hu, hv, shift) else {
+                    continue;
+                };
                 let (lo, hi) = ground_under(&poly, site.height);
                 let (dx, dz) = (gcx - b.vx * (hv + 0.9), gcz - b.vz * (hv + 0.9));
-                let attached = buildings.iter().any(|o| o.id != b.id && !gone.contains(&o.id) && (o.cx - gcx).hypot(o.cz - gcz) < hu + hv + o.hu + o.hv && polys_touch(&o.poly, &poly));
+                let attached = buildings.iter().any(|o| {
+                    o.id != b.id
+                        && !gone.contains(&o.id)
+                        && (o.cx - gcx).hypot(o.cz - gcz) < hu + hv + o.hu + o.hv
+                        && polys_touch(&o.poly, &poly)
+                });
                 let g = &mut buildings[at];
                 g.cx = gcx;
                 g.cz = gcz;
@@ -1417,18 +2052,53 @@ fn grow_building(buildings: &mut [TownBuilding], at: usize, f: f64, outline: &Po
 
 /// Do two footprints touch (within 0.2 m) anywhere?
 fn polys_touch(a: &[f64], b: &[f64]) -> bool {
-    (0..a.len()).step_by(2).any(|i| dist_to_poly(b, a[i], a[i + 1]) < 0.2) || (0..b.len()).step_by(2).any(|i| dist_to_poly(a, b[i], b[i + 1]) < 0.2)
+    (0..a.len())
+        .step_by(2)
+        .any(|i| dist_to_poly(b, a[i], a[i + 1]) < 0.2)
+        || (0..b.len())
+            .step_by(2)
+            .any(|i| dist_to_poly(a, b[i], b[i + 1]) < 0.2)
 }
 
 /// A building on a rectangle (u along its front, v away from the door), its look rolled from `r`.
 #[allow(clippy::too_many_arguments)]
-pub fn make_building(id: usize, kind: BuildingKind, cx: f64, cz: f64, ux: f64, uz: f64, vx: f64, vz: f64, hu: f64, hv: f64, attached: bool, core: bool, edge: bool, li: i64, site: &TownSite, r: &mut Rng) -> TownBuilding {
-    let poly = ensure_ccw(rect(cx - ux * hu - vx * hv, cz - uz * hu - vz * hv, ux, uz, vx, vz, hu * 2.0, hv * 2.0));
+pub fn make_building(
+    id: usize,
+    kind: BuildingKind,
+    cx: f64,
+    cz: f64,
+    ux: f64,
+    uz: f64,
+    vx: f64,
+    vz: f64,
+    hu: f64,
+    hv: f64,
+    attached: bool,
+    core: bool,
+    edge: bool,
+    li: i64,
+    site: &TownSite,
+    r: &mut Rng,
+) -> TownBuilding {
+    let poly = ensure_ccw(rect(
+        cx - ux * hu - vx * hv,
+        cz - uz * hu - vz * hv,
+        ux,
+        uz,
+        vx,
+        vz,
+        hu * 2.0,
+        hv * 2.0,
+    ));
     let (lo, hi) = ground_under(&poly, site.height);
     let wall = if edge {
         [WallKind::Plaster, WallKind::Stone, WallKind::Timber][r.weighted_index(&[3.0, 1.5, 1.0])]
     } else {
-        [WallKind::Timber, WallKind::Plaster, WallKind::Stone][r.weighted_index(&[if core { 4.0 } else { 2.5 }, 1.5, if core { 1.0 } else { 0.6 }])]
+        [WallKind::Timber, WallKind::Plaster, WallKind::Stone][r.weighted_index(&[
+            if core { 4.0 } else { 2.5 },
+            1.5,
+            if core { 1.0 } else { 0.6 },
+        ])]
     };
     let cover = if edge {
         if r.chance(0.8) {
@@ -1450,10 +2120,18 @@ pub fn make_building(id: usize, kind: BuildingKind, cx: f64, cz: f64, ux: f64, u
         r.int(tall.mid.0, tall.mid.1)
     };
     let floor_h = r.range(2.6, 2.9);
-    let roof = if edge && r.chance(0.5) { RoofKind::Hip } else { RoofKind::Gable };
+    let roof = if edge && r.chance(0.5) {
+        RoofKind::Hip
+    } else {
+        RoofKind::Gable
+    };
     // Round the market the gables face the street; in the rest of the town the eaves often do.
     let ridge_along_u = if core { r.chance(0.25) } else { r.chance(0.6) };
-    let pitch = if cover == RoofCover::Thatch { r.range(1.1, 1.4) } else { r.range(0.8, 1.15) };
+    let pitch = if cover == RoofCover::Thatch {
+        r.range(1.1, 1.4)
+    } else {
+        r.range(0.8, 1.15)
+    };
     let (dx, dz) = (cx - vx * (hv + 0.9), cz - vz * (hv + 0.9));
     let household = if edge { r.int(2, 5) } else { r.int(2, 6) };
     TownBuilding {
@@ -1510,14 +2188,33 @@ fn grounds_in(blk: &Shape, cx: f64, cz: f64, r: &mut Rng, scale: f64) -> Option<
     let o = min_area_rect(&blk.outer);
     let long = r.range(36.0, 44.0) * scale;
     let short = r.range(26.0, 30.0) * scale;
-    let (px, pz) = (ax + ((bx - ax) / l) * l.min(long * 0.55), az + ((bz - az) / l) * l.min(long * 0.55));
+    let (px, pz) = (
+        ax + ((bx - ax) / l) * l.min(long * 0.55),
+        az + ((bz - az) / l) * l.min(long * 0.55),
+    );
     let (ux, uz) = (o.ux, o.uz);
     let (vx, vz) = (-uz, ux);
-    let (hu, hv) = if o.hu >= o.hv { (long / 2.0, short / 2.0) } else { (short / 2.0, long / 2.0) };
-    let sq = rect(px - ux * hu - vx * hv, pz - uz * hu - vz * hv, ux, uz, vx, vz, hu * 2.0, hv * 2.0);
+    let (hu, hv) = if o.hu >= o.hv {
+        (long / 2.0, short / 2.0)
+    } else {
+        (short / 2.0, long / 2.0)
+    };
+    let sq = rect(
+        px - ux * hu - vx * hv,
+        pz - uz * hu - vz * hv,
+        ux,
+        uz,
+        vx,
+        vz,
+        hu * 2.0,
+        hv * 2.0,
+    );
     let mut pieces = intersection(&[ensure_ccw(sq)], std::slice::from_ref(&blk.outer));
     pieces.sort_by(|a, b| shape_area(b).total_cmp(&shape_area(a)));
-    pieces.into_iter().next().filter(|p| shape_area(p) > 600.0 * scale * scale)
+    pieces
+        .into_iter()
+        .next()
+        .filter(|p| shape_area(p) > 600.0 * scale * scale)
 }
 
 /// The seat of rule (a capital's): a great hall of stone in the middle of its grounds.
@@ -1534,8 +2231,28 @@ fn seat_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<TownB
     }
     let (ux, uz) = (lx, lz);
     let (vx, vz) = (-uz, ux);
-    let mut b = make_building(id, BuildingKind::Hall, o.cx, o.cz, ux, uz, vx, vz, hu, hv, false, true, false, -1, site, r);
-    let area = sum_area(&intersection(std::slice::from_ref(&b.poly), std::slice::from_ref(&blk.outer)));
+    let mut b = make_building(
+        id,
+        BuildingKind::Hall,
+        o.cx,
+        o.cz,
+        ux,
+        uz,
+        vx,
+        vz,
+        hu,
+        hv,
+        false,
+        true,
+        false,
+        -1,
+        site,
+        r,
+    );
+    let area = sum_area(&intersection(
+        std::slice::from_ref(&b.poly),
+        std::slice::from_ref(&blk.outer),
+    ));
     if area < hu * hv * 4.0 * 0.95 || too_steep(&b.poly, site.height) {
         return None;
     }
@@ -1554,7 +2271,13 @@ fn seat_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<TownB
 
 /// The quarters (a capital's): each stretch between two roads out is one.
 fn quarters_of(sectors: &[Shape], buildings: &[TownBuilding]) -> Vec<Quarter> {
-    let holds = |s: &Shape, kind: BuildingKind, trade: Option<&str>| buildings.iter().any(|b| b.kind == kind && trade.is_none_or(|t| b.trade == t) && point_in_poly(&s.outer, b.cx, b.cz));
+    let holds = |s: &Shape, kind: BuildingKind, trade: Option<&str>| {
+        buildings.iter().any(|b| {
+            b.kind == kind
+                && trade.is_none_or(|t| b.trade == t)
+                && point_in_poly(&s.outer, b.cx, b.cz)
+        })
+    };
     let mut out: Vec<(Quarter, f64)> = sectors
         .iter()
         .filter(|s| shape_area(s) > 2000.0)
@@ -1566,10 +2289,22 @@ fn quarters_of(sectors: &[Shape], buildings: &[TownBuilding]) -> Vec<Quarter> {
             } else {
                 QuarterKind::Common
             };
-            (Quarter { kind, outline: s.outer.clone() }, shape_area(s))
+            (
+                Quarter {
+                    kind,
+                    outline: s.outer.clone(),
+                },
+                shape_area(s),
+            )
         })
         .collect();
-    let crafts = first_min(0..out.len(), |&i| if out[i].0.kind == QuarterKind::Common { -out[i].1 } else { f64::INFINITY });
+    let crafts = first_min(0..out.len(), |&i| {
+        if out[i].0.kind == QuarterKind::Common {
+            -out[i].1
+        } else {
+            f64::INFINITY
+        }
+    });
     if let Some(i) = crafts {
         if out[i].0.kind == QuarterKind::Common {
             out[i].0.kind = QuarterKind::Crafts;
@@ -1594,8 +2329,28 @@ fn temple_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<Tow
     let (vx, vz) = (lx, lz);
     let (ux, uz) = (vz, -vx);
     let (ccx, ccz) = (o.cx + vx * 1.2 * K, o.cz + vz * 1.2 * K);
-    let mut b = make_building(id, BuildingKind::Temple, ccx, ccz, ux, uz, vx, vz, hu, hv, false, false, false, -1, site, r);
-    let area = sum_area(&intersection(std::slice::from_ref(&b.poly), std::slice::from_ref(&blk.outer)));
+    let mut b = make_building(
+        id,
+        BuildingKind::Temple,
+        ccx,
+        ccz,
+        ux,
+        uz,
+        vx,
+        vz,
+        hu,
+        hv,
+        false,
+        false,
+        false,
+        -1,
+        site,
+        r,
+    );
+    let area = sum_area(&intersection(
+        std::slice::from_ref(&b.poly),
+        std::slice::from_ref(&blk.outer),
+    ));
     if area < hu * hv * 4.0 * 0.95 || too_steep(&b.poly, site.height) {
         return None;
     }
@@ -1603,15 +2358,28 @@ fn temple_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<Tow
     b.floors = 1;
     b.floor_h = r.range(5.5, 6.5);
     b.wall = WallKind::Stone;
-    b.cover = if r.chance(0.6) { RoofCover::Slate } else { RoofCover::Tile };
+    b.cover = if r.chance(0.6) {
+        RoofCover::Slate
+    } else {
+        RoofCover::Tile
+    };
     b.roof = RoofKind::Hip;
     b.ridge_along_u = false;
     b.pitch = r.range(0.45, 0.55);
     b.household = 0;
     let sr = hu * 0.72;
     let h = b.floor_h + hu * b.pitch + r.range(3.6, 4.6);
-    b.sanctuary = Some(Sanctuary { cx: ccx, cz: ccz, r: sr, h });
-    b.door = [ccx - vx * (hv + 3.0), ccz - vz * (hv + 3.0), (-vz).atan2(-vx)];
+    b.sanctuary = Some(Sanctuary {
+        cx: ccx,
+        cz: ccz,
+        r: sr,
+        h,
+    });
+    b.door = [
+        ccx - vx * (hv + 3.0),
+        ccz - vz * (hv + 3.0),
+        (-vz).atan2(-vx),
+    ];
     b.seed = derive_seed(site.seed, &["temple".into()]);
     Some(b)
 }
@@ -1621,7 +2389,16 @@ fn temple_on(blk: &Shape, id: usize, site: &TownSite, r: &mut Rng) -> Option<Tow
 /// A rectangle from corner (ax, az), `w` along u and `d` along v.
 #[allow(clippy::too_many_arguments)]
 pub fn rect(ax: f64, az: f64, ux: f64, uz: f64, vx: f64, vz: f64, w: f64, d: f64) -> Poly {
-    vec![ax, az, ax + ux * w, az + uz * w, ax + ux * w + vx * d, az + uz * w + vz * d, ax + vx * d, az + vz * d]
+    vec![
+        ax,
+        az,
+        ax + ux * w,
+        az + uz * w,
+        ax + ux * w + vx * d,
+        az + uz * w + vz * d,
+        ax + vx * d,
+        az + vz * d,
+    ]
 }
 
 /// How much the ground rises under a footprint (m).
@@ -1675,14 +2452,22 @@ pub fn ground_under(poly: &[f64], height: GroundFn) -> (f64, f64) {
         hi = hi.max(h);
     };
     let n = poly.len() / 2;
-    let (mut x0, mut x1, mut z0, mut z1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    let (mut x0, mut x1, mut z0, mut z1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
     for i in 0..n {
         let (ax, az) = (poly[i * 2], poly[i * 2 + 1]);
         let j = (i + 1) % n;
         let (bx, bz) = (poly[j * 2], poly[j * 2 + 1]);
         let k = ((bx - ax).hypot(bz - az) / UNDER_STEP).ceil().max(1.0) as usize;
         for t in 0..k {
-            at(ax + ((bx - ax) * t as f64) / k as f64, az + ((bz - az) * t as f64) / k as f64);
+            at(
+                ax + ((bx - ax) * t as f64) / k as f64,
+                az + ((bz - az) * t as f64) / k as f64,
+            );
         }
         x0 = x0.min(ax);
         x1 = x1.max(ax);
@@ -1746,7 +2531,8 @@ fn water_near(b: &TownBuilding, wet: &dyn Fn(f64, f64) -> bool, reach: f64) -> b
 }
 
 fn in_yard(yards: &[Shape], lots: &[Lot], x: f64, z: f64) -> bool {
-    lots.iter().any(|l| point_in_poly(&l.poly, x, z)) || yards.iter().any(|y| point_in_poly(&y.outer, x, z))
+    lots.iter().any(|l| point_in_poly(&l.poly, x, z))
+        || yards.iter().any(|y| point_in_poly(&y.outer, x, z))
 }
 
 /// Distance from a point to a polygon's outline.
@@ -1755,7 +2541,14 @@ pub fn dist_to_poly(p: &[f64], x: f64, z: f64) -> f64 {
     let mut best = f64::INFINITY;
     for i in 0..n {
         let j = (i + 1) % n;
-        best = best.min(dist_sq_point_seg(x, z, p[i * 2], p[i * 2 + 1], p[j * 2], p[j * 2 + 1]));
+        best = best.min(dist_sq_point_seg(
+            x,
+            z,
+            p[i * 2],
+            p[i * 2 + 1],
+            p[j * 2],
+            p[j * 2 + 1],
+        ));
     }
     best.sqrt()
 }
@@ -1765,81 +2558,43 @@ pub fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
     let mut best = f64::INFINITY;
     let mut i = 0;
     while i + 3 < pts.len() {
-        best = best.min(dist_sq_point_seg(x, z, pts[i], pts[i + 1], pts[i + 2], pts[i + 3]));
+        best = best.min(dist_sq_point_seg(
+            x,
+            z,
+            pts[i],
+            pts[i + 1],
+            pts[i + 2],
+            pts[i + 3],
+        ));
         i += 2;
     }
     best.sqrt()
 }
 
 #[cfg(test)]
-mod tests {
+mod invariants {
     use super::*;
-    use std::collections::BTreeMap;
 
-    fn height(x: f64, z: f64) -> f64 {
-        3.0 * (x / 40.0).sin() + 2.0 * (z / 55.0).cos()
-    }
-    fn water(x: f64, _z: f64) -> f64 {
-        if x > 70.0 {
-            1.0
-        } else {
-            0.0
-        }
-    }
-
-    fn summary(size: f64, seed: u32) -> String {
-        let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
-        site.water = Some(&water);
-        let p = plan_town(&site);
-        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-        for b in &p.buildings {
-            *kinds.entry(format!("{:?}", b.kind)).or_default() += 1;
-        }
-        let mut fk: BTreeMap<String, usize> = BTreeMap::new();
-        for f in &p.fixtures {
-            *fk.entry(format!("{:?}", f.kind)).or_default() += 1;
-        }
-        let b0: Vec<_> = p.buildings.iter().take(3).map(|b| (b.kind, b.cx, b.cz, b.floors, b.wall, b.cover)).collect();
-        format!(
-            "radius {} market {:?} outline {:?} streets {} roads0 {:?} blocks {} lots {} buildings {} {:?} fixtures {} {:?} b0 {:?}",
-            p.radius,
-            p.market,
-            &p.outline[..8],
-            p.streets.len(),
-            &p.streets[0].pts[..6],
-            p.blocks.len(),
-            p.lots.len(),
-            p.buildings.len(),
-            kinds,
-            p.fixtures.len(),
-            fk,
-            b0
-        )
-    }
-
+    /// No two buildings overlap, and none stands on a road or lane; a
+    /// village has its temple, inn and smithy.
     #[test]
     #[ignore = "full"]
-    fn print_plans() {
-        for size in [2.0, 3.0] {
-            println!("{}", summary(size, 7));
-        }
-    }
-}
-
-#[cfg(test)]
-mod counts {
-    use super::*;
-    #[test]
-    #[ignore = "full"]
-    fn print_counts() {
-        let height = |x: f64, z: f64| 3.0 * (x / 40.0).sin() + 2.0 * (z / 55.0).cos();
-        let water = |x: f64, _z: f64| if x > 70.0 { 1.0 } else { 0.0 };
-        for size in 0..5 {
-            for seed in 1..=8u32 {
-                let mut site = TownSite::new(seed, 0.0, 0.0, size as f64, &height);
-                site.water = Some(&water);
-                let p = plan_town(&site);
-                println!("COUNT {} {} {} {} {}", size, seed, p.lots.len(), p.buildings.len(), p.fixtures.len());
+    fn buildings_keep_off_streets_and_each_other() {
+        let height = |x: f64, z: f64| 2.5 * (x / 45.0).sin() + 1.8 * (z / 60.0).cos();
+        for seed in 1..=4u32 {
+            let p = plan_town(&TownSite::new(seed, 0.0, 0.0, 2.0, &height));
+            for (i, a) in p.buildings.iter().enumerate() {
+                for b in &p.buildings[i + 1..] {
+                    let o: f64 = intersection(std::slice::from_ref(&a.poly), std::slice::from_ref(&b.poly)).iter().map(shape_area).sum();
+                    assert!(o < 0.05, "seed {seed}: buildings {} and {} overlap by {o} m²", a.id, b.id);
+                }
+                for st in p.streets.iter().filter(|s| matches!(s.kind, StreetKind::Road | StreetKind::Lane)) {
+                    let [cx, cz] = poly_centroid(&a.poly);
+                    assert!(dist_to_line(&st.pts, cx, cz) > st.width / 2.0, "seed {seed}: building {} stands on a street", a.id);
+                }
+            }
+            for kind in [BuildingKind::Temple, BuildingKind::Inn, BuildingKind::Smithy] {
+                assert!(p.buildings.iter().any(|b| b.kind == kind), "seed {seed}: no {kind:?}");
             }
         }
     }

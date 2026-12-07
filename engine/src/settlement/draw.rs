@@ -46,9 +46,18 @@ pub struct TownPiece {
 
 /// The town's buildings and fixtures cut into square cells `cell` metres
 /// across (each building in the cell of its middle), split by material.
-pub fn town_pieces(plan: &TownPlan, height: &(dyn Fn(f64, f64) -> f64 + Sync), cell: f64) -> Vec<TownPiece> {
+pub fn town_pieces(
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    cell: f64,
+) -> Vec<TownPiece> {
     let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
-    let mut cells: Vec<(i64, i64)> = plan.buildings.iter().map(|b| key(b.cx, b.cz)).chain(plan.fixtures.iter().map(|f| key(f.x, f.z))).collect();
+    let mut cells: Vec<(i64, i64)> = plan
+        .buildings
+        .iter()
+        .map(|b| key(b.cx, b.cz))
+        .chain(plan.fixtures.iter().map(|f| key(f.x, f.z)))
+        .collect();
     cells.sort_unstable();
     cells.dedup();
     let per_cell: Vec<Vec<TownPiece>> = cells
@@ -69,7 +78,12 @@ pub fn town_pieces(plan: &TownPlan, height: &(dyn Fn(f64, f64) -> f64 + Sync), c
                 .zip(far)
                 .enumerate()
                 .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
-                .map(|(k, (near, far))| TownPiece { origin, mat: BuildingMat::ALL[k], near, far })
+                .map(|(k, (near, far))| TownPiece {
+                    origin,
+                    mat: BuildingMat::ALL[k],
+                    near,
+                    far,
+                })
                 .collect()
         })
         .collect();
@@ -78,7 +92,9 @@ pub fn town_pieces(plan: &TownPlan, height: &(dyn Fn(f64, f64) -> f64 + Sync), c
 
 /// One mesh per material, in [`BuildingMat::ALL`] order.
 pub fn split_by_mat(m: &BuildingMesh) -> Vec<BuildingMesh> {
-    let mut out: Vec<BuildingMesh> = (0..BUILDING_MAT_COUNT).map(|_| BuildingMesh::default()).collect();
+    let mut out: Vec<BuildingMesh> = (0..BUILDING_MAT_COUNT)
+        .map(|_| BuildingMesh::default())
+        .collect();
     // (A vertex belongs to one material: every triangle's corners share theirs.)
     let mut remap = vec![u32::MAX; m.position.len()];
     for tri in m.index.chunks_exact(3) {
@@ -117,7 +133,11 @@ pub fn engine_mesh(m: &BuildingMesh, mat: BuildingMat) -> EngineResult<Mesh> {
         let id = mesh.add_point(m.position[i])?;
         mesh.set_point_normal(id, m.normal[i])?;
         mesh.set_point_uv(id, [m.uv[i][0] / tile, m.uv[i][1] / tile])?;
-        let t = if mat == BuildingMat::Oak { oak_tint(m.tint[i]) } else { m.tint[i] };
+        let t = if mat == BuildingMat::Oak {
+            oak_tint(m.tint[i])
+        } else {
+            m.tint[i]
+        };
         mesh.set_point_color(id, Color::rgb(t[0], t[1], t[2]))?;
         ids.push(id);
     }
@@ -136,12 +156,28 @@ pub const TOWN_FAR: f32 = 3000.0;
 
 /// Spawns a planned town's buildings and fixtures: one LOD set per cell and
 /// material. Returns the sets.
-pub fn spawn_town(world: &mut World, plan: &TownPlan, height: &(dyn Fn(f64, f64) -> f64 + Sync)) -> EngineResult<Vec<LodId>> {
+pub fn spawn_town(
+    world: &mut World,
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+) -> EngineResult<Vec<LodId>> {
     let pieces = town_pieces(plan, height, 48.0);
-    let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces.par_iter().map(|p| Ok((engine_mesh(&p.near, p.mat)?, engine_mesh(&p.far, p.mat)?, p.origin))).collect::<EngineResult<_>>()?;
+    let meshes: Vec<(Mesh, Mesh, [f64; 3])> = pieces
+        .par_iter()
+        .map(|p| {
+            Ok((
+                engine_mesh(&p.near, p.mat)?,
+                engine_mesh(&p.far, p.mat)?,
+                p.origin,
+            ))
+        })
+        .collect::<EngineResult<_>>()?;
     let mut ids = Vec::with_capacity(meshes.len());
     for (near, far, o) in meshes {
-        let id = world.spawn_lod(vec![LodLevel::new(near, TOWN_NEAR), LodLevel::new(far, TOWN_FAR)])?;
+        let id = world.spawn_lod(vec![
+            LodLevel::new(near, TOWN_NEAR),
+            LodLevel::new(far, TOWN_FAR),
+        ])?;
         world.set_lod_places(id, &[Place::new(o[0] as f32, o[1] as f32, o[2] as f32)])?;
         ids.push(id);
     }

@@ -32,8 +32,13 @@ fn ground(plan: &TownPlan, half: f64, step: f64) -> EngineResult<(Mesh, Mesh)> {
             let (x0, z0) = at(i, j);
             let (x1, z1) = at(i + 1, j + 1);
             let (mx, mz) = ((x0 + x1) / 2.0, (z0 + z1) / 2.0);
-            let m = if point_in_poly(&plan.market, mx, mz) { &mut market } else { &mut meadow };
-            let mut p = |x: f64, z: f64| m.add_point(Vec3::new(x as f32, height(x, z) as f32, z as f32));
+            let m = if point_in_poly(&plan.market, mx, mz) {
+                &mut market
+            } else {
+                &mut meadow
+            };
+            let mut p =
+                |x: f64, z: f64| m.add_point(Vec3::new(x as f32, height(x, z) as f32, z as f32));
             let (a, b, c, d) = (p(x0, z0)?, p(x0, z1)?, p(x1, z1)?, p(x1, z0)?);
             m.add_quad(a, b, c, d)?;
         }
@@ -54,7 +59,10 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
         let k = (l / 1.5).ceil().max(1.0) as usize;
         for t in 0..k {
             let f = t as f64 / k as f64;
-            q.push([w[0][0] + (w[1][0] - w[0][0]) * f, w[0][1] + (w[1][1] - w[0][1]) * f]);
+            q.push([
+                w[0][0] + (w[1][0] - w[0][0]) * f,
+                w[0][1] + (w[1][1] - w[0][1]) * f,
+            ]);
         }
     }
     q.push(*p.last().unwrap());
@@ -91,10 +99,19 @@ struct Scene {
 
 fn main() -> EngineResult<()> {
     let view = std::env::var("VILLAGE_VIEW").unwrap_or_else(|_| "street".into());
-    let seed: u32 = std::env::var("VILLAGE_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
-    let size: f64 = std::env::var("VILLAGE_SIZE").ok().and_then(|s| s.parse().ok()).unwrap_or(2.0);
+    let seed: u32 = std::env::var("VILLAGE_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(3);
+    let size: f64 = std::env::var("VILLAGE_SIZE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2.0);
     let mut scene = Scene::default();
-    let settings = Settings::default().window(1280, 720).quality(Quality::High).vsync(false);
+    let settings = Settings::default()
+        .window(1280, 720)
+        .quality(Quality::High)
+        .vsync(false);
     Engine::run_with_settings("village", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(15.5)));
@@ -121,13 +138,21 @@ fn main() -> EngineResult<()> {
 
             // The street view: on the road out that the inn stands by, looking back at the market.
             let [mx, mz] = plan.centre;
-            let inn = plan.buildings.iter().find(|b| b.kind == BuildingKind::Inn).or(plan.buildings.first());
+            let inn = plan
+                .buildings
+                .iter()
+                .find(|b| b.kind == BuildingKind::Inn)
+                .or(plan.buildings.first());
             let road = &plan.streets[0].pts;
             let k = road.len().min(16) & !1;
             let (rx, rz) = (road[k.saturating_sub(2)], road[k.saturating_sub(1)]);
             if view == "aerial" {
                 let r = plan.radius as f32;
-                scene.eye = Vec3::new(mx as f32 - r * 0.9, height(mx, mz) as f32 + r * 0.55, mz as f32 - r * 1.1);
+                scene.eye = Vec3::new(
+                    mx as f32 - r * 0.9,
+                    height(mx, mz) as f32 + r * 0.55,
+                    mz as f32 - r * 1.1,
+                );
                 scene.at = Vec3::new(mx as f32, height(mx, mz) as f32, mz as f32);
             } else {
                 scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
@@ -140,7 +165,11 @@ fn main() -> EngineResult<()> {
             world.check("the village has houses", plan.buildings.len() > 10);
         }
         let d = (scene.at - scene.eye).normalize();
-        world.look_first_person(scene.eye, d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees());
+        world.look_first_person(
+            scene.eye,
+            d.x.atan2(d.z).to_degrees(),
+            d.y.asin().to_degrees(),
+        );
         Ok(())
     })
 }
