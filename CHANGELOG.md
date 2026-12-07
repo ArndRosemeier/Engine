@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.135 (2026-12-07)
+
+- Blend spaces: one animation state mixes several clips by one or two values (AnimState::blend with BlendSpace::new or new_2d), so the gait changes smoothly with speed and characters can strafe or walk backwards while facing a target; gaits keep step across the mix
+
 ## 0.134 (2026-12-07)
 
 - Motion vectors for moving things beyond characters: a sword in a hand, a thrown crate, turning windmill sails, doors and carts (any single mesh whose place changed since the last frame) and the far agents of crowds now tell TAA where they were, so they stay sharp instead of smearing or going jagged at a lower render scale
