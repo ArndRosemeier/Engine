@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.141 (2026-12-07)
+
+- Harbour life: warehouses on the quay turn their gables to it and haul goods up through loading doors under a hoist beam (pulley, rope, a crate or bale on the hook); a sea wall runs from the quay's end out past the piers and round, with a parapet to the sea and a lighthouse on its head (red band, gallery, glass lantern, copper cap); mooring rings in the quay's face; coping blocks no longer grow moss. Village example: VILLAGE_VIEW=warehouse and light
+
 ## 0.140 (2026-12-07)
 
 - Coastal towns (Valenport): lime-washed houses over limestone, low tile roofs, painted shutters, timber balconies, ground floors in round stone arches, lanterns on iron brackets, pots and rain streaks (Culture::coastal, more Culture fields); harbours: a town by the sea gets a stone quay along the waterline with flagstone paving, timber piers on piles out to deep water, cranes and cargo by the piers, nets and fish stalls, a way down from the market, and its tavern, harbour master, warehouses and fisherfolk on the quay (TownSite::harbour, settlement::harbour; VILLAGE_CULTURE=coastal VILLAGE_VIEW=quay) Quays are dressed: coping stones along the edge, a dark wet tide line with weed, iron bollards, barrels, crates and rope coils, and fishing boats moored alongside (VILLAGE_VIEW=pier).

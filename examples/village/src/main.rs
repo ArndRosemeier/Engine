@@ -431,6 +431,14 @@ fn main() -> EngineResult<()> {
                     let water = world.spawn(m);
                     world.set_custom_material(water, sea)?;
                     world.report("harbour", plan.harbour.is_some());
+                    world.report(
+                        "lighthouse",
+                        plan.harbour.as_ref().is_some_and(|h| h.light.is_some()),
+                    );
+                    world.report(
+                        "warehouses with hoists",
+                        plan.buildings.iter().filter(|b| b.style.hoist).count(),
+                    );
                     world.check("the coastal town has a harbour", plan.harbour.is_some());
                 }
                 let painted = std::env::var("VILLAGE_GROUND").is_ok_and(|g| g == "painted");
@@ -570,6 +578,34 @@ fn main() -> EngineResult<()> {
                         let y = h.quay_y as f32;
                         scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
                         scene.at = Vec3::new(ax as f32, y + 4.0, az as f32);
+                    }
+                } else if view == "warehouse" {
+                    // Before a warehouse on the quay: its loading doors and hoist.
+                    if let Some(b) = plan.buildings.iter().find(|b| b.style.hoist) {
+                        let [dx, dz, _] = b.door;
+                        let (ox, oz) = (-b.vx, -b.vz);
+                        let (ex, ez) = (dx + ox * 11.0 + oz * 3.0, dz + oz * 11.0 - ox * 3.0);
+                        scene.eye = Vec3::new(
+                            ex as f32,
+                            height(ex, ez).max(b.floor_y) as f32 + 1.7,
+                            ez as f32,
+                        );
+                        scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 4.5, dz as f32);
+                    }
+                } else if view == "light" {
+                    // From the quay's middle out to the sea wall and its lighthouse.
+                    if let (Some(h), Some([lx, lz])) =
+                        (&plan.harbour, plan.harbour.as_ref().and_then(|h| h.light))
+                    {
+                        let n = h.edge.len() / 2;
+                        let k = n / 2;
+                        let (ex, ez) = (
+                            h.edge[k * 2] - h.out[k * 2] * 2.0,
+                            h.edge[k * 2 + 1] - h.out[k * 2 + 1] * 2.0,
+                        );
+                        let y = h.quay_y as f32;
+                        scene.eye = Vec3::new(ex as f32, y + 1.7, ez as f32);
+                        scene.at = Vec3::new(lx as f32, y + 6.0, lz as f32);
                     }
                 } else if view == "pier" {
                     // Out on a pier, looking back at the quay, its boats and the town above it.
