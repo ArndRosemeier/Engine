@@ -2585,16 +2585,40 @@ mod invariants {
             let p = plan_town(&TownSite::new(seed, 0.0, 0.0, 2.0, &height));
             for (i, a) in p.buildings.iter().enumerate() {
                 for b in &p.buildings[i + 1..] {
-                    let o: f64 = intersection(std::slice::from_ref(&a.poly), std::slice::from_ref(&b.poly)).iter().map(shape_area).sum();
-                    assert!(o < 0.05, "seed {seed}: buildings {} and {} overlap by {o} m²", a.id, b.id);
+                    let o: f64 =
+                        intersection(std::slice::from_ref(&a.poly), std::slice::from_ref(&b.poly))
+                            .iter()
+                            .map(shape_area)
+                            .sum();
+                    assert!(
+                        o < 0.05,
+                        "seed {seed}: buildings {} and {} overlap by {o} m²",
+                        a.id,
+                        b.id
+                    );
                 }
-                for st in p.streets.iter().filter(|s| matches!(s.kind, StreetKind::Road | StreetKind::Lane)) {
+                for st in p
+                    .streets
+                    .iter()
+                    .filter(|s| matches!(s.kind, StreetKind::Road | StreetKind::Lane))
+                {
                     let [cx, cz] = poly_centroid(&a.poly);
-                    assert!(dist_to_line(&st.pts, cx, cz) > st.width / 2.0, "seed {seed}: building {} stands on a street", a.id);
+                    assert!(
+                        dist_to_line(&st.pts, cx, cz) > st.width / 2.0,
+                        "seed {seed}: building {} stands on a street",
+                        a.id
+                    );
                 }
             }
-            for kind in [BuildingKind::Temple, BuildingKind::Inn, BuildingKind::Smithy] {
-                assert!(p.buildings.iter().any(|b| b.kind == kind), "seed {seed}: no {kind:?}");
+            for kind in [
+                BuildingKind::Temple,
+                BuildingKind::Inn,
+                BuildingKind::Smithy,
+            ] {
+                assert!(
+                    p.buildings.iter().any(|b| b.kind == kind),
+                    "seed {seed}: no {kind:?}"
+                );
             }
         }
     }
