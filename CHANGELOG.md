@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.177 (2026-12-07)
 
-- Cats keep to the houses: some start the day up on a barrel, bench or post, the others close by, and wanderers turn back
+- Cats keep to the houses: some start the day up on a barrel, bench or post, the others close by, and wanderers turn back. A town can keep cats of several kinds (coats) by share: Cats::add_town_of
 
 ## 0.176 (2026-12-07)
 
