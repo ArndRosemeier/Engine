@@ -145,7 +145,7 @@ pub use anim::{
     AnimatedModel, AnimationAction, AnimationClip, AnimationProfile, Animator, FootIk, Locomotion,
     PoseScratch,
 };
-pub use anim_graph::{AnimEvent, AnimGraph, AnimState, Overlay, When};
+pub use anim_graph::{AnimEvent, AnimGraph, AnimState, BlendSpace, Overlay, When};
 pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
 pub use audio::{
