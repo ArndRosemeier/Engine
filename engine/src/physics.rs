@@ -36,6 +36,10 @@ use std::collections::{HashMap, HashSet};
 const WATER_KG_M3: f32 = 1000.0;
 /// `user_data` tag for ground colliders.
 const GROUND_TAG: u128 = u128::MAX;
+/// Tag of a fixed box that is a thing in the world and no ground: rays and
+/// sweeps hit it (the ground itself is found by its own ray, so colliders
+/// tagged [`GROUND_TAG`] are passed through). It belongs to no entity.
+const SOLID_TAG: u128 = u128::MAX - 1;
 /// Side of one height-terrain collider tile in metres, and its samples per side.
 const HEIGHT_TILE_M: f32 = 16.0;
 const HEIGHT_TILE_SAMPLES: usize = 33;
@@ -1477,11 +1481,36 @@ impl Physics {
         rotation: Quat,
         half: Vec3,
     ) {
+        self.add_static_box_tagged(owner, part, center, rotation, half, GROUND_TAG);
+    }
+
+    /// [`Self::add_static_box`] for a thing that rays and sweeps must see
+    /// (a wall a camera stops at, a roof a ray finds overhead).
+    pub fn add_solid_box(
+        &mut self,
+        owner: u64,
+        part: u32,
+        center: Vec3,
+        rotation: Quat,
+        half: Vec3,
+    ) {
+        self.add_static_box_tagged(owner, part, center, rotation, half, SOLID_TAG);
+    }
+
+    fn add_static_box_tagged(
+        &mut self,
+        owner: u64,
+        part: u32,
+        center: Vec3,
+        rotation: Quat,
+        half: Vec3,
+        tag: u128,
+    ) {
         self.remove_static(owner, part);
         let c = ColliderBuilder::cuboid(half.x.max(0.01), half.y.max(0.01), half.z.max(0.01))
             .position(pose(center, rotation))
             .friction(0.7)
-            .user_data(GROUND_TAG)
+            .user_data(tag)
             .collision_groups(ground_groups());
         let h = self.world.insert_collider(c, None);
         self.statics.insert((owner, part), h);

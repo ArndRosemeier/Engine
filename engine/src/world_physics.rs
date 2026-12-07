@@ -16,7 +16,8 @@ impl World {
     /// for things drawn as LOD instances (field walls, fences, rocks), whose
     /// meshes cannot carry bodies, or for invisible barriers. `place` is the
     /// box's middle and turn (its stretch and scale are ignored); `half` its
-    /// half extents.
+    /// half extents. Rays and sphere sweeps hit it ([`Self::cast_ray`],
+    /// [`Self::cast_sphere`], a follow camera's pull-in), with no entity.
     pub fn add_collider_box(&mut self, place: Place, half: Vec3) -> EngineResult<ColliderBox> {
         if !(half.is_finite() && half.min_element() > 0.0) {
             return Err(EngineError::InvalidValue(format!(
@@ -27,7 +28,7 @@ impl World {
         let id = self.next_id as u32;
         self.next_id += 1;
         self.physics
-            .add_static_box(COLLIDER_BOX_OWNER, id, pos, rot, half);
+            .add_solid_box(COLLIDER_BOX_OWNER, id, pos, rot, half);
         Ok(ColliderBox(id))
     }
 

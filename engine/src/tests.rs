@@ -3689,6 +3689,37 @@ mod characters_and_joints {
         id
     }
 
+    /// A collider box is a thing in the world: a ray finds a roof made of
+    /// one overhead, and a camera's sweep stops at a wall made of one. (They
+    /// were tagged as ground, which rays pass through: a camera went through
+    /// a town's house walls, and nothing could tell indoors from outdoors.)
+    #[test]
+    fn rays_and_sweeps_hit_collider_boxes() {
+        let mut world = World::new();
+        // (Someone off to the side: a world with no body in it takes no physics step.)
+        person(&mut world, Vec3::new(20.0, 0.0, 0.0));
+        let roof = world
+            .add_collider_box(Place::new(0.0, 4.0, 0.0), Vec3::new(3.0, 0.2, 3.0))
+            .unwrap();
+        world
+            .add_collider_box(Place::new(0.0, 1.5, -3.0), Vec3::new(3.0, 1.5, 0.1))
+            .unwrap();
+        run(&mut world, 1);
+        let head = Vec3::new(0.0, 1.6, 0.0);
+        let up = world.cast_ray(head, Vec3::Y, 9.0).expect("the roof");
+        assert!((up.distance - 2.2).abs() < 0.01, "{up:?}");
+        assert_eq!(up.entity, None);
+        let back = world
+            .cast_sphere(head, Vec3::NEG_Z, 0.25, 6.0)
+            .expect("the wall");
+        assert!((back.distance - 2.65).abs() < 0.02, "{back:?}");
+        assert_eq!(back.entity, None);
+        // Taken away, the sky is overhead again.
+        world.remove_collider_box(roof);
+        run(&mut world, 1);
+        assert!(world.cast_ray(head, Vec3::Y, 9.0).is_none());
+    }
+
     #[test]
     fn a_follow_camera_ignores_the_player_but_not_walls() {
         let mut world = World::new();
