@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.189 (2026-12-07)
+
+- Trees, rocks and fences can be solid at almost no cost: Tile::add_solid and World::add_solids take posts and boxes (TreeModel::trunk_solid, RockModel::solid) that become colliders only near a body; World::slide, solid_blocks and free_place move mobs and animals round them without physics; a town's paddock fences, yard fences, hedges and haystacks are solid (town_solids_on, spawn_town_solids_on, and prepare_town with solids); herd animals no longer pass fences
+
 ## 0.188 (2026-12-07)
 
-- Solid trees, rocks and fences: cheap solids (Solid posts and boxes; World::add_solids, Tile::add_solid on streamed land) that stop bodies and characters, with a collider only while a body is near; World::slide, free_place and solid_blocks for mobs and animals the game moves itself; TreeModel::trunk_solid, RockModel::solid; a town's paddock fences, haystacks and yard fences or hedges are solid (town_solids, town_solids_on); herd animals walk round solids
+- Towns that come into view cost no frame: prepare_town builds a town off the main thread, PreparedTown::spawn_some hands it over a little each frame. And a town takes gigabytes less memory: every mesh a texture layer or the vegetation atlas textures now shares its maps' bytes (a town's thousand pieces and each ivy had their own copies, about 3 MB and 16 MB a mesh); TextureLayer's albedo, normal and orm are MapBytes (make them from a Vec<u8> with .into()), Mesh::set_albedo_map sets a shared map
 
 ## 0.187 (2026-12-07)
 

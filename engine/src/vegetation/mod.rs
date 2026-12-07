@@ -296,12 +296,16 @@ fn textured_mesh_with(
     )?;
     mesh.set_surface_overrides(surfaces);
     let a = atlas::atlas();
-    mesh.set_albedo_rgba(atlas::ATLAS_W, atlas::ATLAS_H, a.color.clone())?;
+    mesh.set_albedo_map(AlbedoMap {
+        width: atlas::ATLAS_W,
+        height: atlas::ATLAS_H,
+        rgba: a.color.clone(),
+    })?;
     mesh.set_material_maps(MaterialMaps {
         normal: Some(AlbedoMap {
             width: atlas::ATLAS_W,
             height: atlas::ATLAS_H,
-            rgba: a.normal.clone().into(),
+            rgba: a.normal.clone(),
         }),
         normal_scale: 1.1,
         roughness: 0.9,

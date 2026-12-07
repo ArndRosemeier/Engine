@@ -10,15 +10,17 @@ use super::building::{
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
+use super::solids::SolidBox;
 use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::EngineResult;
 use crate::lod::{LodId, LodLevel};
-use crate::mesh::{Growth, Mesh, SurfaceMaterial};
+use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial};
 use crate::place::Place;
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
-use crate::vegetation::{Ivy, IvyGrowth};
+use crate::vegetation::{Ivy, IvyGrowth, IvyModel};
 use crate::world::World;
+use crate::world::{ColliderBox, EntityId};
 
 /// The texgen layer a building material is drawn with.
 pub fn material_layer(mat: BuildingMat) -> Layer {
@@ -154,6 +156,14 @@ fn ivy_place(b: &super::town::TownBuilding) -> Place {
 /// `age` 0..1): on the widest stretch of a wall between its windows and
 /// doors, from the ground to the eaves. One LOD set per building.
 pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineResult<Vec<LodId>> {
+    town_ivy(plan, age)?
+        .into_iter()
+        .map(|(ivy, place)| world.spawn_lod_at(ivy.lod_levels(), &[place]))
+        .collect()
+}
+
+/// The town's ivy, grown ([`spawn_town_ivy`]): each building's model and where it is placed.
+fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
     let mut ids = Vec::new();
     for b in &plan.buildings {
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
@@ -187,7 +197,7 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
                 ivy.climb(at(a, -b.hv - 0.03), along, out, w as f32, h as f32);
             }
             if !spots.is_empty() {
-                ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
+                ids.push((ivy.build()?, ivy_place(b)));
             }
             continue;
         }
@@ -267,7 +277,7 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
             any = true;
         }
         if any {
-            ids.push(world.spawn_lod_at(ivy.build()?.lod_levels(), &[ivy_place(b)])?);
+            ids.push((ivy.build()?, ivy_place(b)));
         }
     }
     Ok(ids)
@@ -625,18 +635,7 @@ pub fn spawn_solid_boxes(
     world: &mut World,
     boxes: Vec<super::solids::SolidBox>,
 ) -> EngineResult<Vec<crate::world::ColliderBox>> {
-    boxes
-        .into_iter()
-        .map(|s| {
-            world.add_collider_box(
-                Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
-                    .with_yaw_deg(s.yaw_deg as f32)
-                    // Place's pitch lowers +Z; a SolidBox's lifts it.
-                    .with_pitch_deg(-s.pitch_deg as f32),
-                Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
-            )
-        })
-        .collect()
+    boxes.iter().map(|s| add_solid(world, s)).collect()
 }
 
 /// A camp one cannot walk through: every post of [`CampPlan::solids`]
@@ -667,6 +666,23 @@ pub fn spawn_town_with(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
+    let mut spawned = SpawnedTown::default();
+    for set in prepared_sets(plan, height, look)? {
+        set.spawn(world, &mut spawned)?;
+    }
+    Ok(spawned.sets)
+}
+
+/// A town's pieces, insides and ivy, each made ready to spawn. A piece is
+/// turned into its meshes and dropped one at a time per worker: a town is
+/// some nine million vertices, and holding every stage of all of it at
+/// once took gigabytes.
+fn prepared_sets(
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    look: TownLook,
+) -> EngineResult<Vec<PreparedSet>> {
+    let place = |o: [f64; 3]| Place::new(o[0] as f32, o[1] as f32, o[2] as f32);
     let pieces = town_pieces_with(
         plan,
         height,
@@ -675,27 +691,18 @@ pub fn spawn_town_with(
         look.dress && look.hens,
         look.interiors,
     );
-    let ivy = if look.dress {
-        spawn_town_ivy(world, plan, look.age)?
-    } else {
-        Vec::new()
-    };
-    let meshes: Vec<(Mesh, Option<Mesh>, [f64; 3])> = pieces
-        .par_iter()
+    let mut sets: Vec<PreparedSet> = pieces
+        .into_par_iter()
         .map(|p| {
             let g = if p.inside {
                 Growth::default()
             } else {
                 wall_growth(p.mat, look.age, p.weather)
             };
-            let far = if p.inside {
-                None
-            } else {
-                Some(engine_mesh_grown(&p.far, p.mat, g)?)
-            };
             let mut near = engine_mesh_grown(&p.near, p.mat, g)?;
-            if p.inside && p.mat == BuildingMat::Glass {
-                // Panes seen from inside glow with the day outside.
+            // Panes seen from inside glow with the day outside.
+            let pane = p.inside && p.mat == BuildingMat::Glass;
+            if pane {
                 near.set_surface_material(
                     SurfaceMaterial {
                         emission: INSIDE_PANE_GLOW,
@@ -704,30 +711,248 @@ pub fn spawn_town_with(
                     .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
                 );
             }
-            Ok((near, far, p.origin))
+            let levels = if p.inside {
+                // Insides: only near (seen through the door and the windows).
+                vec![(near.prepare(), INSIDE_NEAR)]
+            } else {
+                let near = near.prepare();
+                let far = engine_mesh_grown(&p.far, p.mat, g)?.prepare();
+                vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
+            };
+            Ok(PreparedSet::new(levels, place(p.origin), pane))
         })
         .collect::<EngineResult<_>>()?;
-    let mut ids = ivy;
-    for (near, far, o) in meshes {
-        if far.is_none() && near.surface_material().glow_channel == DAYLIGHT_GLOW_CHANNEL {
-            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
-            let e = world.spawn(near);
-            world.set_place(e, Place::new(o[0] as f32, o[1] as f32, o[2] as f32))?;
-            world.set_casts_shadow(e, false)?;
-            continue;
-        }
-        let id = match far {
-            Some(far) => world.spawn_lod(vec![
-                LodLevel::new(near, TOWN_NEAR),
-                LodLevel::new(far, TOWN_FAR),
-            ])?,
-            // Insides: only near (seen through the door and the windows).
-            None => world.spawn_lod(vec![LodLevel::new(near, INSIDE_NEAR)])?,
-        };
-        world.set_lod_places(id, &[Place::new(o[0] as f32, o[1] as f32, o[2] as f32)])?;
-        ids.push(id);
+    if look.dress {
+        let ivy = town_ivy(plan, look.age)?;
+        sets.par_extend(ivy.into_par_iter().map(|(ivy, at)| {
+            let levels = ivy
+                .lod_levels()
+                .into_iter()
+                .map(|l| (l.mesh.prepare(), l.max_distance))
+                .collect();
+            PreparedSet::new(levels, at, false)
+        }));
     }
-    Ok(ids)
+    Ok(sets)
+}
+
+/// One hand-over of a [`PreparedTown`]: a LOD set, or a pane seen from inside.
+struct PreparedSet {
+    levels: Vec<(PreparedMesh, f32)>,
+    place: Place,
+    /// A plain mesh that casts no shadow (the sun comes in through it).
+    pane: bool,
+    vertices: usize,
+}
+
+/// A town built and made ready to spawn, away from the main thread
+/// ([`prepare_town`]). [`Self::spawn_some`] hands it to the world a little
+/// each frame, so a town that comes into view costs no frame.
+pub struct PreparedTown {
+    sets: std::collections::VecDeque<PreparedSet>,
+    solids: std::collections::VecDeque<SolidBox>,
+}
+
+/// What a [`PreparedTown`] has put into the world so far: keep it to take
+/// the town out again ([`Self::despawn`]).
+#[derive(Debug, Default)]
+pub struct SpawnedTown {
+    /// The LOD sets (pieces, insides, ivy).
+    pub sets: Vec<LodId>,
+    /// The window panes seen from inside (plain entities).
+    pub panes: Vec<EntityId>,
+    /// The collider boxes.
+    pub solids: Vec<ColliderBox>,
+}
+
+impl SpawnedTown {
+    /// Takes everything out of the world again.
+    pub fn despawn(&mut self, world: &mut World) {
+        for id in self.sets.drain(..) {
+            world.despawn_lod(id);
+        }
+        for e in self.panes.drain(..) {
+            world.despawn(e);
+        }
+        for c in self.solids.drain(..) {
+            world.remove_collider_box(c);
+        }
+    }
+}
+
+/// How much of a [`PreparedTown`] one frame takes in
+/// ([`PreparedTown::spawn_some`]). Every call hands over at least one thing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandOver {
+    /// Stop once the hand-over itself has taken this long (seconds).
+    pub seconds: f32,
+    /// Stop once this many vertices are handed over: what the renderer has
+    /// to upload in the same frame.
+    pub vertices: usize,
+    /// Collider boxes per call, at most.
+    pub solids: usize,
+}
+
+impl Default for HandOver {
+    /// For a running game: 2 ms, 60 000 vertices, 64 boxes a frame.
+    fn default() -> Self {
+        Self {
+            seconds: 0.002,
+            vertices: 60_000,
+            solids: 64,
+        }
+    }
+}
+
+/// Builds a town ready to spawn: everything [`spawn_town_with`] makes (and
+/// with `solids` everything [`spawn_town_solids_on`] adds), with the slow work
+/// done here. Needs no [`World`], so call it on a thread of your own
+/// (mark it with [`crate::parallel::background_thread`]); its loops run on
+/// the engine's background workers, which give way to the frame.
+///
+/// ```no_run
+/// # use engine::prelude::*;
+/// # use engine::settlement::draw::{prepare_town, HandOver, PreparedTown, SpawnedTown, TownLook};
+/// # use engine::settlement::town::TownPlan;
+/// # fn demo(world: &mut World, plan: std::sync::Arc<TownPlan>) -> EngineResult<()> {
+/// // When the town comes within reach: start building it.
+/// let build = std::thread::spawn(move || {
+///     engine::parallel::background_thread();
+///     prepare_town(&plan, &|_, _| 0.0, TownLook::default(), true)
+/// });
+/// // Later, once `build.is_finished()`: a little every frame.
+/// let mut town: PreparedTown = build.join().expect("the town's thread")?;
+/// let mut spawned = SpawnedTown::default();
+/// let done = town.spawn_some(world, &mut spawned, HandOver::default())?;
+/// # let _ = done;
+/// # Ok(()) }
+/// ```
+pub fn prepare_town(
+    plan: &TownPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    look: TownLook,
+    solids: bool,
+) -> EngineResult<PreparedTown> {
+    let town = crate::parallel::background_pool().install(|| {
+        let sets = prepared_sets(plan, height, look)?;
+        let solids = if solids {
+            // With the yard fences and hedges, which need the ground.
+            super::solids::town_solids_on(plan, look.interiors, height)
+        } else {
+            Vec::new()
+        };
+        Ok(PreparedTown {
+            sets: sets.into(),
+            solids: solids.into(),
+        })
+    });
+    // What the build used and freed goes back to the system now (glibc
+    // would keep the gigabytes for later).
+    #[cfg(target_os = "linux")]
+    // SAFETY: malloc_trim only releases free heap pages; no pointers change.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    town
+}
+
+impl PreparedSet {
+    fn new(levels: Vec<(PreparedMesh, f32)>, place: Place, pane: bool) -> Self {
+        let vertices = levels.iter().map(|l| l.0.vertex_count()).sum();
+        Self {
+            levels,
+            place,
+            pane,
+            vertices,
+        }
+    }
+
+    /// Into the world; what it made is added to `into`.
+    fn spawn(self, world: &mut World, into: &mut SpawnedTown) -> EngineResult<()> {
+        if self.pane {
+            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
+            for (mesh, _) in self.levels {
+                let e = world.place_prepared(mesh, self.place)?;
+                world.set_casts_shadow(e, false)?;
+                into.panes.push(e);
+            }
+        } else {
+            let id = world.spawn_lod_prepared(self.levels)?;
+            into.sets.push(id);
+            world.set_lod_places(id, &[self.place])?;
+        }
+        Ok(())
+    }
+}
+
+impl PreparedTown {
+    /// How many hand-overs are left (sets, and boxes).
+    pub fn left(&self) -> (usize, usize) {
+        (self.sets.len(), self.solids.len())
+    }
+
+    /// True once everything is in the world.
+    pub fn is_done(&self) -> bool {
+        self.sets.is_empty() && self.solids.is_empty()
+    }
+
+    /// Hands over what is nearest to (x, z) first: call it once before the
+    /// first [`Self::spawn_some`], with where the player is.
+    pub fn nearest_first(&mut self, x: f64, z: f64) {
+        let d = |px: f64, pz: f64| (px - x).hypot(pz - z);
+        self.sets.make_contiguous().sort_by(|p, q| {
+            let (p, q) = (p.place.position, q.place.position);
+            d(p.x as f64, p.z as f64).total_cmp(&d(q.x as f64, q.z as f64))
+        });
+        self.solids
+            .make_contiguous()
+            .sort_by(|p, q| d(p.center[0], p.center[2]).total_cmp(&d(q.center[0], q.center[2])));
+    }
+
+    /// Puts the next part of the town into the world: its solid boxes
+    /// first (so nobody walks into a house that is drawn already), then
+    /// its pieces, until `budget` is spent. What it spawned is added to
+    /// `into`. True once the whole town is in.
+    pub fn spawn_some(
+        &mut self,
+        world: &mut World,
+        into: &mut SpawnedTown,
+        budget: HandOver,
+    ) -> EngineResult<bool> {
+        let start = std::time::Instant::now();
+        let spent = |start: std::time::Instant| start.elapsed().as_secs_f32() >= budget.seconds;
+        let mut boxes = 0;
+        while let Some(s) = self.solids.pop_front() {
+            into.solids.push(add_solid(world, &s)?);
+            boxes += 1;
+            if boxes >= budget.solids.max(1) || spent(start) {
+                return Ok(self.is_done());
+            }
+        }
+        if boxes > 0 {
+            return Ok(self.is_done());
+        }
+        let mut vertices = 0;
+        while let Some(set) = self.sets.pop_front() {
+            vertices += set.vertices;
+            set.spawn(world, into)?;
+            if vertices >= budget.vertices || spent(start) {
+                break;
+            }
+        }
+        Ok(self.is_done())
+    }
+}
+
+/// One of a town's solid boxes as a collider.
+fn add_solid(world: &mut World, s: &SolidBox) -> EngineResult<ColliderBox> {
+    world.add_collider_box(
+        Place::new(s.center[0] as f32, s.center[1] as f32, s.center[2] as f32)
+            .with_yaw_deg(s.yaw_deg as f32)
+            // Place's pitch lowers +Z; a SolidBox's lifts it.
+            .with_pitch_deg(-s.pitch_deg as f32),
+        Vec3::new(s.half[0] as f32, s.half[1] as f32, s.half[2] as f32),
+    )
 }
 
 /// Spawns a planned war-camp: one LOD set per material (near and far
@@ -799,6 +1024,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A town prepared on another thread and handed over in slices ends up
+    /// as the same sets, panes and boxes as one spawned in one go, and
+    /// despawns whole.
+    #[test]
+    #[ignore = "full"]
+    fn a_prepared_town_is_the_same_town() {
+        let flat = |_: f64, _: f64| 0.0;
+        let plan = plan_town(&TownSite::new(2, 0.0, 0.0, 2.0, &flat));
+        let look = TownLook {
+            interiors: true,
+            ..TownLook::default()
+        };
+        let mut one_go = World::new();
+        let before = one_go.entity_count();
+        let sets = spawn_town_with(&mut one_go, &plan, &flat, look).unwrap();
+        let boxes = spawn_town_solids_on(&mut one_go, &plan, true, &flat).unwrap();
+        let entities = one_go.entity_count() - before;
+
+        let plan2 = plan.clone();
+        let mut town = std::thread::spawn(move || {
+            crate::parallel::background_thread();
+            prepare_town(&plan2, &|_, _| 0.0, look, true)
+        })
+        .join()
+        .unwrap()
+        .unwrap();
+        town.nearest_first(0.0, 0.0);
+        let mut world = World::new();
+        let start = world.entity_count();
+        let mut spawned = SpawnedTown::default();
+        let budget = HandOver {
+            seconds: 0.0,
+            vertices: 1,
+            solids: 50,
+        };
+        let mut calls = 0;
+        while !town.spawn_some(&mut world, &mut spawned, budget).unwrap() {
+            calls += 1;
+            assert!(calls < 100_000, "the hand-over never ends");
+        }
+        assert!(calls > 20, "handed over in {calls} calls: no slices");
+        // (spawn_town_with does not return its panes: the entity count covers them.)
+        assert_eq!(spawned.sets.len(), sets.len());
+        assert!(!spawned.panes.is_empty(), "no panes seen from inside");
+        assert_eq!(spawned.solids.len(), boxes.len());
+        assert_eq!(world.entity_count() - start, entities);
+        spawned.despawn(&mut world);
+        assert_eq!(world.entity_count(), start, "the town left entities behind");
     }
 
     #[test]
