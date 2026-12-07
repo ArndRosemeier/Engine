@@ -130,6 +130,9 @@ jobs:
       - name: "ui_skin (A game HUD, inventory, journal and map drawn with a data-dri)"
         run: python3 tools/verify.py ui_skin --frames 150 --width 1280 --height 720
 
+      - name: "spell_fx (Spell effects: volumetric fire, smoke, mist, glow and heat s)"
+        run: python3 tools/verify.py spell_fx --frames 600 --width 640 --height 360
+
       - name: "drystone_walls (Dry-stone walls built stone by stone: courses, coping, three)"
         run: python3 tools/verify.py drystone_walls --frames 600 --width 640 --height 360
 

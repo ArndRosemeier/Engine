@@ -259,6 +259,7 @@ impl Renderer {
         let pipeline_cache = pipeline_cache::DiskCache::open(&adapter, &device);
         let mipgen = mipgen::register(&device);
         let joint_layout = joint_bind_layout(&device);
+        let motion = motion::MotionGpu::new(&device);
         let mut shadow = ShadowGpu::new(&device, &queue, ShadowSettings::default(), &joint_layout);
         let shadow_scene = (draw_count && !shadow_scene::disabled_by_env())
             .then(|| shadow_scene::ShadowScene::new(&device));
@@ -349,6 +350,7 @@ impl Renderer {
                 let (device, depth) = (&device, &depth_texture);
                 let (bind_layout, albedo_layout) =
                     (&pipelines.bind_layout, &pipelines.albedo_layout);
+                let motion_layout = &motion.layout;
                 let terrain =
                     s.spawn(move || create_terrain_pipelines(device, HDR_FORMAT, bind_layout));
                 let water =
@@ -360,6 +362,7 @@ impl Renderer {
                         bind_layout,
                         joint_layout,
                         albedo_layout,
+                        motion_layout,
                     )
                 });
                 let crowd = {
@@ -393,6 +396,19 @@ impl Renderer {
                     water_gpu,
                 )
             });
+        let fx_volumes = fx_volumes_gpu::FxVolumeGpu::new(
+            &device,
+            HDR_FORMAT,
+            &pipelines.bind_layout,
+            &skinned.joint_bind_layout,
+            &depth_texture,
+        );
+        let fx_lines = fx_lines_gpu::FxLinesGpu::new(
+            &device,
+            HDR_FORMAT,
+            &pipelines.bind_layout,
+            &depth_texture,
+        );
         shadow.init_cutout(&device, &pipelines.albedo_layout);
         let gpu_profiler = gpu_profile_interval.map(|every| {
             GpuProfiler::new(
@@ -553,11 +569,14 @@ impl Renderer {
             poses: Vec::new(),
             last_color: None,
             capture_next_frame: false,
+            fx_volumes,
+            fx_lines,
             particles,
             cpu_spans: crate::cpu_trace::Spans::default(),
             ribbons,
             postprocess,
             taa,
+            motion,
             taa_frame: 0,
             taa_jitter: glam::Vec2::ZERO,
             render_scale: 1.0,
@@ -651,6 +670,8 @@ impl Renderer {
         self.depth_texture = depth_texture;
         self.depth_view = depth_view;
         self.particles.set_depth(&self.device, &self.depth_texture);
+        self.fx_volumes.set_depth(&self.depth_texture);
+        self.fx_lines.set_depth(&self.depth_texture);
         self.occlusion.resize(&self.device, &self.depth_texture);
         self.ssao.resize(&self.device, &self.depth_texture, sw, sh);
         self.shadow

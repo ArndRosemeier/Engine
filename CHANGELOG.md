@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.112 (2026-12-07)
+## 0.114 (2026-12-07)
 
 - Settlements: plan a town or village from a seed and the ground (streets, plots, houses, trades, fixtures) and draw it (engine::settlement, examples/village)
+
+## 0.113 (2026-12-06)
+
+- Motion vectors: animated characters stay sharp under TAA and the render-scale upscale (ENGINE_MOTION_VECTORS=0 to compare)
+
+## 0.112 (2026-12-06)
+
+- Spell effects as data: ray-marched fire, smoke, mist and frost that scale with spell power; frost, char, dark veins, holy light and glow growing on bodies; glowing sigils and lightning; sounds. The spell_fx example plays fire bolt, frost bolt, heal, shadow curse, mez and lightning.
 
 ## 0.111 (2026-12-06)
 

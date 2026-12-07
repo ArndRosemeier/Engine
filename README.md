@@ -746,6 +746,39 @@ Destruction makes its own dust and chunks: `world.dig(pos, r)`,
 (`tile.add_fire(..)`, `tile.add_effect(..)`). Particles run by themselves;
 call `particles_mut().advance(dt)` only for slow motion or fixed steps.
 
+**Spell effects:** an effect is a JSON file of layers on a timeline: `cast`
+(at the caster's hand while the spell charges), `travel` (a projectile flying
+at `speed` m/s), `impact` and `status` (on the target while a debuff lasts).
+`let fire = Fx::load("fx/fire_bolt.json")?;` then
+`world.play_fx(&fire, FxPlay::between(caster, target).cast_time(1.2).power(2.0))?`
+plays it and returns a handle (`world.stop_fx(handle)` ends the status). Power
+makes the effect bigger (power^`power_size`, 0.5 by default), brighter and
+denser, so a strong spell looks the part. A layer is one of:
+
+- `volume`: ray-marched medium (`FxVolume`, also usable alone through
+  `world.fx_volumes_mut()`): `fire` glows by temperature with soot where it
+  cools, `smoke` is lit by sun, sky and lamps and shadows itself, `mist`
+  eats light and carries glowing filaments, `glow` is light alone, `frost`
+  is cold scattering vapour, `shimmer` bends the scene behind it (heat haze,
+  a spell's lens). Balls or capsules; `taper` thins a trail to a flame tip
+  or spreads it into smoke.
+- `body`: a look that grows over the caster's or target's animated mesh
+  (`BodyFx`, `world.body_fx_mut()`): `frost` rime, `char` with ember
+  cracks, `veins` with a running pulse, `holy` light, a `glow` rim. It sticks
+  to the skin as the body moves and `amount` grows it.
+- `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
+  in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
+  crystal `lattice`, forked `lightning` from hand to target.
+- `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
+  for the layer's life).
+
+Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
+`projectile` and `between`; `offset` is in the layer's frame (z toward the
+target). `examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
+mesmerize and lightning with their sounds, a gallery to try them
+(`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
+`SPELL_FX_BODY=frost` to watch a body look grow.
+
 **Input:** `frame.input.down(Key::W)`, `pressed(Key::Space)` (this frame only),
 `mouse_down(MouseButton::Left)`, `move_xz()` for WASD, `mouse_delta()`.
 `FlyCamera` does all of it for a free camera.
@@ -890,6 +923,13 @@ the TAA pass upscale it, like FSR 2 or Unreal's TSR. Any value from 0.5 to 1.0
 works. Depth, AO, reflections and occlusion shrink with it; bloom, tone
 mapping and the UI stay at full size. A still view gathers nearly full detail
 over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
+
+**Motion vectors** (automatic with TAA): animated characters write how far
+each of their pixels moved on screen since the last frame, so TAA (and the
+render-scale upscale) fetches their history from where they really were.
+A running character under a follow camera, a swung sword, a turning head
+stay sharp instead of smearing or shimmering. Everything else reprojects by
+the camera. `ENGINE_MOTION_VECTORS=0` turns them off to compare.
 
 **Cached static shadows** (on by default): each sun cascade keeps a second
 map with only the casters that don't move (meshes and instance batches
@@ -1076,6 +1116,7 @@ cargo run --release -p <name>
 | `eye_adaptation` | Eye adaptation: the view opens up in a dark tunnel and stops down again in the sun |
 | `light_shafts` | Light shafts: low sun through a misty spruce wood and the windows of a ruin |
 | `ui_skin` | A game HUD, inventory, journal and map drawn with a data-driven UI skin (moon-glass) |
+| `spell_fx` | Spell effects as data: volumetric fire, smoke, mist and frost, looks that grow on bodies, glowing sigils and lightning, sounds, scaled by spell power |
 | `drystone_walls` | Dry-stone walls built stone by stone: courses, coping, three details |
 | `village` | A village planned from a seed: streets, plots, timber houses, temple, inn, smithy and yard fixtures |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
@@ -1108,6 +1149,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |
+| `ENGINE_MOTION_VECTORS=0` | TAA follows the camera only (no motion vectors for animated characters), to compare |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |

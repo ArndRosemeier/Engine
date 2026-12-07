@@ -98,8 +98,52 @@ impl Renderer {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
-            let (scene_view, _) = self.postprocess.scene_target();
-            let scene_view = scene_view.clone();
+            let (scene_view, scene_texture) = self.postprocess.scene_target();
+            let (scene_view, scene_texture) = (scene_view.clone(), scene_texture.clone());
+            let bodies: Vec<_> = world
+                .body_fx()
+                .visible()
+                .filter_map(|fx| {
+                    let gpu = self.gpu_skinned.get(&fx.entity)?;
+                    self.frustum
+                        .intersects(gpu.bounds)
+                        .then(|| (gpu, fx_volumes_gpu::BodyRaw::of(fx)))
+                })
+                .collect();
+            self.fx_volumes.encode_bodies(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                &scene_texture,
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                view_proj,
+                camera.eye(),
+                &bodies,
+            );
+            self.fx_volumes.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                &scene_texture,
+                self.taa.reactive_view(),
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                view_proj,
+                camera.eye(),
+            );
+            self.fx_lines.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &scene_view,
+                self.taa.reactive_view(),
+                self.pipelines.scene_bind_group(self.main_uniform_slot),
+                (scene_texture.width(), scene_texture.height()),
+                view_proj,
+                camera.projection_matrix(aspect),
+                camera.eye(),
+            );
             self.particles.encode_draw(
                 &self.queue,
                 &mut encoder,
@@ -135,6 +179,10 @@ impl Renderer {
             }
             let aspect = width as f32 / height as f32;
             let vp = Self::main_scene_camera(world).view_projection(aspect);
+            if taa_on {
+                let prev_vp = self.taa.prev_view_projection(vp);
+                self.encode_motion(&mut encoder, world, vp, prev_vp);
+            }
             let (view, _) = self.postprocess.scene_target();
             self.taa.encode(
                 &self.device,
