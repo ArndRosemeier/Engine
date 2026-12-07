@@ -75,6 +75,13 @@ impl Spans {
         }
     }
 
+    /// A span measured elsewhere.
+    pub(crate) fn note(&mut self, name: &'static str, ms: f32) {
+        if self.on {
+            self.list.push((name, ms));
+        }
+    }
+
     pub(crate) fn take(&mut self) -> Vec<(&'static str, f32)> {
         std::mem::take(&mut self.list)
     }
