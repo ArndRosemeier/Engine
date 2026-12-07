@@ -8,15 +8,17 @@
 //! streets laid on it as ribbons.
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
-//! market; `yard` looks into a back yard (hens, woodpile, fences); `aerial`
+//! market; `yard` looks into a back yard (hens, woodpile, fences); `home`
+//! stands before a home's front door; `aerial`
 //! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
-//! default).
+//! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
+//! into turf mounds, turf and thatch roofs.
 
 use engine::prelude::*;
 use engine::settlement::town::{
-    plan_town, BuildingKind, FixtureKind, StreetKind, TownPlan, TownSite,
+    plan_town, BuildingKind, Culture, FixtureKind, StreetKind, TownPlan, TownSite,
 };
 use engine::settlement::{
     draw::{chimney_tops, spawn_town},
@@ -187,6 +189,7 @@ fn main() -> EngineResult<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(15.5);
+    let culture = std::env::var("VILLAGE_CULTURE").unwrap_or_default();
     let mut scene = Scene::default();
     let settings = Settings::default()
         .window(1280, 720)
@@ -195,7 +198,10 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("village", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
-            let site = TownSite::new(seed, 0.0, 0.0, size, &height);
+            let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
+            if culture == "halfling" {
+                site.culture = Culture::halfling();
+            }
             let plan = plan_town(&site);
 
             let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
@@ -276,6 +282,20 @@ fn main() -> EngineResult<()> {
                 );
                 scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
                 scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
+            } else if view == "home" {
+                // In front of a home's door: a hill home in a halfling village.
+                let home = plan
+                    .buildings
+                    .iter()
+                    .find(|b| b.kind == BuildingKind::Cottage)
+                    .or(plan.buildings.first());
+                if let Some(b) = home {
+                    let [dx, dz, _] = b.door;
+                    let (ox, oz) = (-b.vx, -b.vz);
+                    let (ex, ez) = (dx + ox * 7.5 + oz * 2.0, dz + oz * 7.5 - ox * 2.0);
+                    scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
+                    scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 1.4, dz as f32);
+                }
             } else if view == "aerial" {
                 let r = plan.radius as f32;
                 scene.eye = Vec3::new(

@@ -10,13 +10,13 @@ use super::building::{
 };
 use super::dress::yard_fences;
 use super::fixtures::fixture_mesh_with;
-use super::town::TownPlan;
+use super::town::{BuildingForm, TownPlan};
 use crate::color::Color;
 use crate::error::EngineResult;
 use crate::lod::{LodId, LodLevel};
 use crate::mesh::{Growth, Mesh};
 use crate::place::Place;
-use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, RoofLayer};
+use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
 use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
 
@@ -32,6 +32,8 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Slate => RoofLayer::Slate.into(),
         BuildingMat::Shingle => MedievalLayer::Shingle.into(),
         BuildingMat::Glass => MedievalLayer::Leaded.into(),
+        BuildingMat::Turf => NaturalLayer::WildGrass.into(),
+        BuildingMat::Brick => MedievalLayer::Brick.into(),
     }
 }
 
@@ -67,6 +69,8 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         BuildingMat::Slate => (0.25, 0.6, 0.2),
         BuildingMat::Shingle => (0.3, 0.3, 0.25),
         BuildingMat::Glass => (0.0, 0.0, 0.0),
+        BuildingMat::Turf => (0.3, 0.0, 0.0),
+        BuildingMat::Brick => (0.3, 0.3, 0.4),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -101,6 +105,38 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
     for b in &plan.buildings {
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
         if super::building::wobble(1, b.seed) * 0.5 + 0.5 > chance {
+            continue;
+        }
+        if b.form == BuildingForm::Burrow {
+            // Ivy up the front's bare ends, out beyond the windows.
+            let mut ivy = IvyGrowth::new(
+                Ivy {
+                    vines_per_m: 5.0,
+                    reach: 1.0,
+                    density: 24.0,
+                    ..Ivy::default()
+                },
+                b.seed,
+            );
+            let (ux, uz) = (b.angle.cos() as f32, b.angle.sin() as f32);
+            let along = Vec3::new(ux, 0.0, uz);
+            let out = Vec3::new(-b.vx as f32, 0.0, -b.vz as f32);
+            let spots = super::burrow::burrow_ivy(b);
+            for &(a, w, h) in &spots {
+                let at = |a: f64, bb: f64| {
+                    Vec3::new(
+                        (b.cx + ux as f64 * a + b.vx * bb) as f32,
+                        b.ground_y as f32,
+                        (b.cz + uz as f64 * a + b.vz * bb) as f32,
+                    )
+                };
+                ivy.climb(at(a, -b.hv - 0.03), along, out, w as f32, h as f32);
+            }
+            if !spots.is_empty() {
+                ids.push(
+                    world.spawn_lod_at(ivy.build()?.lod_levels(), &[Place::new(0.0, 0.0, 0.0)])?,
+                );
+            }
             continue;
         }
         let s = house_shape(b);

@@ -5,7 +5,7 @@
 //! agree.
 
 use super::rng::Rng;
-use super::town::{BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
+use super::town::{BuildingForm, BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
 
 /// Surface materials. A game maps each to a texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -28,10 +28,14 @@ pub enum BuildingMat {
     Shingle = 7,
     /// Leaded glass.
     Glass = 8,
+    /// Turf: grass growing on earth (hill homes, turf roofs).
+    Turf = 9,
+    /// Kiln-fired brick (chimneys).
+    Brick = 10,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 9;
+pub const BUILDING_MAT_COUNT: usize = 11;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -45,6 +49,8 @@ impl BuildingMat {
         BuildingMat::Slate,
         BuildingMat::Shingle,
         BuildingMat::Glass,
+        BuildingMat::Turf,
+        BuildingMat::Brick,
     ];
 }
 
@@ -605,10 +611,10 @@ fn openings(
 
 /// How far the roof reaches out past the walls (m).
 pub fn eave_of(b: &TownBuilding) -> f64 {
-    if b.cover == RoofCover::Thatch {
-        0.6
-    } else {
-        0.42
+    match b.cover {
+        RoofCover::Thatch => 0.6,
+        RoofCover::Turf => 0.5,
+        _ => 0.42,
     }
 }
 
@@ -664,6 +670,9 @@ pub struct ChimneyStack {
 
 /// The chimney stack of `b` with shape `s`, if it has one.
 pub fn chimney_stack(b: &TownBuilding, s: &HouseShape) -> Option<ChimneyStack> {
+    if b.form == BuildingForm::Burrow {
+        return Some(super::burrow::burrow_chimney(b));
+    }
     let c = s.chimney?;
     let mut r = Rng::new(b.seed ^ 0xc41e);
     let half = 0.32;
@@ -844,7 +853,14 @@ impl Out {
     }
 
     /// A smooth-shaded quad: four local corners, each with its own local normal.
-    fn quad_smooth(&mut self, p: [V3; 4], n: [V3; 4], uv: [V2; 4], m: BuildingMat, c: Rgb) {
+    pub(crate) fn quad_smooth(
+        &mut self,
+        p: [V3; 4],
+        n: [V3; 4],
+        uv: [V2; 4],
+        m: BuildingMat,
+        c: Rgb,
+    ) {
         let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
         let wn = n.map(|q| self.t.dir(q[0], q[1], q[2]));
         let base = self.m.position.len() as u32;
@@ -998,6 +1014,32 @@ impl Out {
                     c,
                 );
             }
+        }
+    }
+
+    /// A triangle that faces `face` (sets which side is drawn) but is lit as
+    /// if it faced `lit`: grass blades lit like the ground they grow from.
+    pub(crate) fn tri_lit(
+        &mut self,
+        p: [V3; 3],
+        face: V3,
+        lit: V3,
+        uv: [V2; 3],
+        m: BuildingMat,
+        c: Rgb,
+    ) {
+        let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
+        let wf = self.t.dir(face[0], face[1], face[2]);
+        let wl = self.t.dir(lit[0], lit[1], lit[2]);
+        let base = self.m.position.len() as u32;
+        for i in 0..3 {
+            self.vertex(w[i], f32s(wl), uv[i], m, c);
+        }
+        let cr = cross(sub(w[1], w[0]), sub(w[2], w[0]));
+        if dot(cr, wf) >= 0.0 {
+            self.m.index.extend_from_slice(&[base, base + 1, base + 2]);
+        } else {
+            self.m.index.extend_from_slice(&[base, base + 2, base + 1]);
         }
     }
 
@@ -1182,7 +1224,7 @@ fn run_box(
 }
 
 /// Flowers in bloom: red and pink geraniums, white, yellow.
-const BLOOMS: [Rgb; 5] = [
+pub(crate) const BLOOMS: [Rgb; 5] = [
     [206, 40, 44],
     [232, 96, 140],
     [244, 240, 232],
@@ -1190,7 +1232,7 @@ const BLOOMS: [Rgb; 5] = [
     [176, 70, 150],
 ];
 /// Leaves of window boxes and climbing roses.
-const FOLIAGE: Rgb = [70, 108, 52];
+pub(crate) const FOLIAGE: Rgb = [70, 108, 52];
 
 /// What grows on a wall: boxes of flowers under some windows, a climbing
 /// rose by some doors (only drawn with the dressing).
@@ -1807,15 +1849,16 @@ fn cover_mat(c: RoofCover) -> BuildingMat {
         RoofCover::Tile => BuildingMat::Tile,
         RoofCover::Slate => BuildingMat::Slate,
         RoofCover::Shingle => BuildingMat::Shingle,
+        RoofCover::Turf => BuildingMat::Turf,
     }
 }
 
 /// The roof's thickness at the eave (m).
 pub fn roof_thick(b: &TownBuilding) -> f64 {
-    if b.cover == RoofCover::Thatch {
-        0.38
-    } else {
-        0.14
+    match b.cover {
+        RoofCover::Thatch => 0.38,
+        RoofCover::Turf => 0.3,
+        _ => 0.14,
     }
 }
 
@@ -2255,6 +2298,20 @@ fn roof(
             RoofCover::Shingle => {
                 for e in ridges {
                     roll(o, e, 0.09, 0.0, m, tint);
+                }
+            }
+            RoofCover::Turf => {
+                // Sod laid over boards: the grass hangs over the edges in a
+                // lumpy roll, and a heap of it along the ridge.
+                let lush = [226, 236, 206];
+                for e in eaves {
+                    roll(o, e, thick * 0.6, 0.3, m, tint);
+                }
+                for e in rakes {
+                    roll(o, e, thick * 0.55, 0.3, m, tint);
+                }
+                for e in ridges {
+                    roll(o, e, 0.26, 0.25, m, lush);
                 }
             }
         }
@@ -3014,7 +3071,10 @@ pub fn building_mesh_with(
         m: BuildingMesh::default(),
         dress,
     };
-    if b.kind == BuildingKind::Temple {
+    if b.form == BuildingForm::Burrow {
+        super::burrow::burrow(&mut o, b, detail);
+        draw_entrance(&mut o, b, &s.look);
+    } else if b.kind == BuildingKind::Temple {
         temple(&mut o, b, &s, &mut r, detail);
     } else {
         house(&mut o, b, &s, &mut r, detail);
@@ -3111,6 +3171,7 @@ mod tests {
                     h: s["h"].as_f64().unwrap(),
                 }),
             seed: v["seed"].as_u64().unwrap() as u32,
+            form: BuildingForm::Framed,
         }
     }
 
@@ -3145,7 +3206,13 @@ mod tests {
                 .iter()
                 .map(|x| x.as_u64().unwrap())
                 .collect();
-            assert_eq!(mats.to_vec(), want, "{label} materials");
+            // Materials added since (turf, brick) come after the ones the
+            // TypeScript knows, and the ported meshes use none of them.
+            assert_eq!(mats[..want.len()].to_vec(), want, "{label} materials");
+            assert!(
+                mats[want.len()..].iter().all(|&n| n == 0),
+                "{label} materials"
+            );
             let mut sum = [0f64; 4];
             for p in &m.position {
                 for i in 0..3 {
