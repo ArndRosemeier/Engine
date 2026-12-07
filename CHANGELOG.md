@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.166 (2026-12-07)
+## 0.168 (2026-12-07)
 
 - Sun shadows on the land seen through a portal: a shadow cascade round the first far view
+
+## 0.167 (2026-12-07)
+
+- Ink text with clickable keywords: SkinUi::ink_words writes a person's words in a book with [keywords] in a palette colour that underline on hover and report a click (InkWords), for dialogues where asking about a keyword moves the talk on. The ui_skin example's journal shows it
+
+## 0.166 (2026-12-07)
+
+- Townsfolk: the people of a planned town going about their day. settlement::life plans who lives where and their trade (smith, baker, innkeeper, crafters, merchants, farmers, fishers, a priest, guards at the gates, home-keepers), each person's day on the clock (work at forges, stalls and wells, a meal at noon, the inn of an evening, guards on watch round the clock) and the walk along the streets; Townsfolk draws them as crowds (full characters near) where the clock says, so a jump in time or a co-op guest sees the same town. Village example: VILLAGE_PEOPLE=1.
 
 ## 0.165 (2026-12-07)
 

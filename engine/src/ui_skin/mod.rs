@@ -27,7 +27,7 @@ mod ui;
 mod widgets;
 
 pub use menu::{ButtonKind, FieldHit};
-pub use pages::{Book, InkMark, ItemHit, Orrery, SlotView};
+pub use pages::{Book, InkMark, InkWords, ItemHit, Orrery, SlotView};
 pub use paint::Xf;
 pub use skin::{Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
 pub use textures::BUILT_IN as BUILT_IN_TEXTURES;

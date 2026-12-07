@@ -753,6 +753,76 @@ impl<'a> SkinUi<'a> {
         h
     }
 
+    /// Wrapped text in sections of their own colour (`(text, color)`, joined
+    /// as given); returns the height used and, per section, the boxes its
+    /// glyphs cover in design units (one per row it spans).
+    pub(crate) fn wrapped_sections(
+        &self,
+        top_left: Pos2,
+        width: f32,
+        sections: &[(String, Rgbaf, f32)],
+        st: &TextStyle,
+        line_height: f32,
+    ) -> (f32, Vec<Vec<Rect>>) {
+        let sx = self.to_screen(Xf::IDENTITY);
+        let font = self.font(st, Xf::IDENTITY);
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = width * sx.s;
+        let mut owner: Vec<usize> = vec![];
+        let mut chars: Vec<char> = vec![];
+        for (i, (text, color, alpha)) in sections.iter().enumerate() {
+            let fmt = TextFormat {
+                font_id: font.clone(),
+                color: paint::to_color32(*color, alpha.clamp(0.0, 1.0)),
+                line_height: Some(line_height * st.size * sx.s),
+                ..Default::default()
+            };
+            job.append(text, 0.0, fmt);
+            for c in text.chars() {
+                owner.push(i);
+                chars.push(c);
+            }
+        }
+        let galley = self.painter.layout_job(job);
+        let h = galley.size().y / sx.s.max(1e-4);
+        let pos = sx.apply(top_left);
+        let mut boxes: Vec<Vec<Rect>> = vec![vec![]; sections.len()];
+        // Glyphs come in text order (a wrap may drop the space it breaks at).
+        let mut at = 0;
+        for row in &galley.rows {
+            let mut row_box: Option<(usize, Rect)> = None;
+            for g in &row.row.glyphs {
+                while at < chars.len() && chars[at] != g.chr {
+                    at += 1;
+                }
+                if at >= chars.len() {
+                    break;
+                }
+                let sec = owner[at];
+                at += 1;
+                let r = g
+                    .logical_rect()
+                    .translate(row.pos.to_vec2() + pos.to_vec2());
+                let r = Rect::from_min_max(sx.invert(r.min), sx.invert(r.max));
+                row_box = match row_box {
+                    Some((s, b)) if s == sec => Some((s, b.union(r))),
+                    Some((s, b)) => {
+                        boxes[s].push(b);
+                        Some((sec, r))
+                    }
+                    None => Some((sec, r)),
+                };
+            }
+            if let Some((s, b)) = row_box {
+                boxes[s].push(b);
+            }
+        }
+        let mut t = TextShape::new(pos, galley, Color32::WHITE);
+        t.angle = sx.angle();
+        self.painter.add(Shape::Text(t));
+        (h, boxes)
+    }
+
     /// Width of a line of text in a text style, in design units.
     pub fn text_width(&self, text: &str, style: &str) -> f32 {
         let st = self.skin.text_style(style);
