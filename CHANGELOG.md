@@ -7,9 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.160 (2026-12-07)
+## 0.161 (2026-12-07)
 
 - Game-size houses (taller storeys, wider footprints, doors and windows to match) and walk-in interiors for inns, shops, temples and halls
+
+## 0.160 (2026-12-07)
+
+- A loading screen on its own thread (World::show_loading, LoadingScreen): it keeps moving however long a loading step holds the game; the world is drawn unseen meanwhile and the screen fades out over it (examples/loading_screen).
+- UiSkin is Send and Sync now (UiSkin::detached gives a copy with its own memory).
 
 ## 0.159 (2026-12-07)
 

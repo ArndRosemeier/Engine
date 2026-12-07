@@ -855,8 +855,22 @@ enum SceneUniformTarget {
     Probe,
 }
 
+/// A window surface that two threads take turns with.
+pub(crate) type SharedSurface = std::sync::Arc<std::sync::Mutex<wgpu::Surface<'static>>>;
+
+/// The surface, also after a thread panicked while holding it.
+pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu::Surface<'static>> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct Renderer {
-    surface: wgpu::Surface<'static>,
+    /// The window's surface. Shared with a loading screen's thread
+    /// (`crate::loading_screen`), which presents to it while the world
+    /// loads; whoever acquires an image holds the lock until it is shown.
+    surface: SharedSurface,
+    /// False while a loading screen owns the window: the world is still
+    /// drawn (pipelines compile, uploads land) but never shown.
+    presenting: bool,
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter: wgpu::Adapter,

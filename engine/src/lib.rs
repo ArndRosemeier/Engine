@@ -82,6 +82,7 @@ pub mod lamps;
 pub mod landscape;
 pub mod lens;
 pub mod limits;
+pub mod loading_screen;
 pub mod local_fog;
 pub mod lod;
 pub mod masonry;
