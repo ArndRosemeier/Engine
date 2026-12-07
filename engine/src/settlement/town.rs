@@ -578,6 +578,8 @@ pub struct Style {
     pub balcony: bool,
     /// Lanterns, pots and streaks when dressed (see [`Culture::street_life`]).
     pub street_life: bool,
+    /// A warehouse's front: loading doors one over another under a hoist beam.
+    pub hoist: bool,
 }
 
 impl Default for Culture {
@@ -1415,7 +1417,9 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         let piers = harbour.as_ref().map_or(0, |h| h.piers.len());
         for _ in 0..3.min(piers + 1) {
             let pick = quay_front(&buildings);
-            take(&mut buildings, pick, BuildingKind::Workshop, "warehouse");
+            if let Some(i) = take(&mut buildings, pick, BuildingKind::Workshop, "warehouse") {
+                buildings[i].floors = buildings[i].floors.max(3);
+            }
         }
         // Fisherfolk mend their nets on the quay; beside them the herbalist brews for the harbour.
         for trade in ["fisher", "herbalist"] {
@@ -2634,6 +2638,12 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
         ) && r.chance(culture.arcades);
     st.balcony = tall && r.chance(culture.balconies);
     st.street_life = culture.street_life;
+    // A warehouse hauls its goods up its front, whoever built it.
+    if b.trade == "warehouse" {
+        st.hoist = true;
+        st.arcade = false;
+        st.balcony = false;
+    }
     st
 }
 

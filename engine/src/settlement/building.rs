@@ -237,6 +237,20 @@ pub struct HouseShape {
     pub chimney: Option<HouseChimney>,
     /// A balcony, if any.
     pub balcony: Option<Balcony>,
+    /// A warehouse's hoist beam over its loading doors, if any.
+    pub hoist: Option<Hoist>,
+}
+
+/// A hoist beam jutting from the middle of a warehouse's front under its
+/// eaves, a pulley at its tip and a load on the rope.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hoist {
+    /// The front it juts from (v).
+    pub front: f64,
+    /// The beam's top.
+    pub y: f64,
+    /// How high the load hangs (its bottom).
+    pub load: f64,
 }
 
 /// A timber balcony before a storey's front, from `a0` to `a1` along u.
@@ -370,6 +384,7 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
             back: hv,
             chimney: None,
             balcony: None,
+            hoist: None,
         };
     }
     let wall_mat = if b.wall == WallKind::Stone {
@@ -469,6 +484,23 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
                     });
                 }
             }
+            // A warehouse: a cart door and loading doors one over another in the front's middle.
+            if b.style.hoist && id == WallSide::Front && !blind {
+                let mid = len / 2.0;
+                let (half, t0, t1) = if ground {
+                    (1.0, 0.0, (h - 0.35).min(2.8))
+                } else {
+                    (0.65, 0.1, (h - 0.45).min(2.2))
+                };
+                opens.retain(|q| q.s1 < mid - half - 0.35 || q.s0 > mid + half + 0.35);
+                opens.push(WallOpening {
+                    s0: mid - half,
+                    s1: mid + half,
+                    t0,
+                    t1,
+                    door: true,
+                });
+            }
             if let Some(at) = at {
                 opens.retain(|q| q.s1 < at - breast || q.s0 > at + breast);
             }
@@ -498,6 +530,16 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
         });
         y += h;
     }
+    // The load hangs somewhere between the cart door and the top loading door.
+    let hoist = (b.style.hoist && storeys.len() > 1).then(|| {
+        let lo = storeys[0].y1 - 0.4;
+        let hi = storeys[storeys.len() - 1].y0 + 0.2;
+        Hoist {
+            front,
+            y: y - 0.04,
+            load: lo + (hi - lo).max(0.0) * (0.5 + 0.5 * wobble(7, b.seed)),
+        }
+    });
     HouseShape {
         look,
         storeys,
@@ -506,6 +548,7 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
         back,
         chimney: chim,
         balcony,
+        hoist,
     }
 }
 
@@ -2673,6 +2716,9 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
     if let Some(bc) = s.balcony {
         balcony(o, &bc, &s.storeys[bc.storey], l, detail);
     }
+    if let Some(hs) = s.hoist {
+        hoist(o, &hs, l, b.seed, detail);
+    }
     if o.dress && detail && b.style.street_life {
         street_life(o, b, s);
     }
@@ -3152,6 +3198,150 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
 }
 
 /// A timber balcony: a plank floor on brackets, posts, rails and balusters.
+/// A warehouse's hoist (see [`Hoist`]): a beam out over the street on a
+/// brace, a pulley block at its tip, and a rope down to a crate or a bale
+/// (the near mesh only, past the beam itself).
+fn hoist(o: &mut Out, hs: &Hoist, l: &Look, seed: u32, detail: bool) {
+    let (f, y) = (hs.front, hs.y);
+    let reach = 1.35;
+    let tip = f - reach;
+    o.cube(
+        -0.11,
+        0.11,
+        y - 0.24,
+        y,
+        tip,
+        f + 0.05,
+        BuildingMat::Oak,
+        l.timber,
+        true,
+    );
+    if !detail {
+        return;
+    }
+    // A knee brace under the beam, back to the wall.
+    beam(
+        o,
+        [0.0, y - 1.05, f - 0.02],
+        [0.0, y - 0.24, f - 0.75],
+        0.08,
+        l.timber,
+        BuildingMat::Oak,
+    );
+    // The pulley block hanging under the tip, its wheel showing.
+    let px = tip + 0.18;
+    o.cube(
+        -0.07,
+        0.07,
+        y - 0.5,
+        y - 0.24,
+        px - 0.09,
+        px + 0.09,
+        BuildingMat::Oak,
+        [70, 58, 46],
+        true,
+    );
+    o.tube(
+        [-0.05, y - 0.43, px],
+        [0.05, y - 0.43, px],
+        0.13,
+        8,
+        0.0,
+        seed,
+        BuildingMat::Oak,
+        [96, 80, 62],
+    );
+    // The rope down to the load, and its hauling end back into the top door.
+    let rope = [176, 150, 108];
+    let top = hs.load + 0.62;
+    o.tube(
+        [0.0, y - 0.5, px - 0.1],
+        [0.0, top + 0.18, px - 0.1],
+        0.018,
+        4,
+        0.0,
+        seed,
+        BuildingMat::Oak,
+        rope,
+    );
+    o.tube(
+        [0.0, y - 0.5, px + 0.1],
+        [0.0, y - 1.3, f - 0.05],
+        0.018,
+        4,
+        0.0,
+        seed,
+        BuildingMat::Oak,
+        rope,
+    );
+    // A sling over the load: four ropes to a hook.
+    let hook = [0.0, top + 0.18, px - 0.1];
+    let crate_box = wobble(3, seed) > -0.2;
+    let (hw, hd) = if crate_box { (0.34, 0.3) } else { (0.3, 0.42) };
+    let mid = px - 0.1;
+    for (da, db) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        o.tube(
+            hook,
+            [da * hw * 0.9, top - 0.02, mid + db * hd * 0.9],
+            0.012,
+            3,
+            0.0,
+            seed,
+            BuildingMat::Oak,
+            rope,
+        );
+    }
+    if crate_box {
+        o.cube(
+            -hw,
+            hw,
+            hs.load,
+            top,
+            mid - hd,
+            mid + hd,
+            BuildingMat::Oak,
+            [168, 140, 104],
+            true,
+        );
+        // Battens round it.
+        for t in [hs.load + 0.08, top - 0.1] {
+            o.cube(
+                -hw - 0.02,
+                hw + 0.02,
+                t - 0.04,
+                t + 0.04,
+                mid - hd - 0.02,
+                mid + hd + 0.02,
+                BuildingMat::Oak,
+                [128, 104, 76],
+                true,
+            );
+        }
+    } else {
+        // A bale of cloth or wool, bound twice.
+        o.ball(
+            [0.0, (hs.load + top) / 2.0, mid],
+            [hw, (top - hs.load) / 2.0, hd],
+            5,
+            BuildingMat::Plaster,
+            [196, 182, 150],
+        );
+        for db in [-0.18, 0.18] {
+            o.cube(
+                -hw - 0.01,
+                hw + 0.01,
+                hs.load + 0.05,
+                top - 0.05,
+                mid + db - 0.03,
+                mid + db + 0.03,
+                BuildingMat::Oak,
+                rope,
+                false,
+            );
+        }
+    }
+}
+
 fn balcony(o: &mut Out, bc: &Balcony, st: &HouseStorey, l: &Look, detail: bool) {
     let (a0, a1, y, fb) = (bc.a0, bc.a1, st.y0, st.front);
     let out = fb - bc.depth;
