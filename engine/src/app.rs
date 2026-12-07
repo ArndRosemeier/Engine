@@ -519,6 +519,7 @@ impl App {
         self.apply_fullscreen(&window, wants_fullscreen);
 
         let anim_t = Instant::now();
+        self.world.step_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
         if self.fatal_error.is_none() {
             self.world.set_time(time);
             timed!(self, "tick.stream", self.world.tick_stream());
@@ -658,6 +659,7 @@ impl App {
             }
             let render_ms = elapsed_ms(render_t);
             let mut engine_spans = std::mem::take(&mut self.tick_spans);
+            engine_spans.extend(self.world.step_spans.take());
             engine_spans.extend(renderer.cpu_spans.take());
             if let Some(trace) = self.cpu_trace.as_mut() {
                 trace.add("game update", update_ms);

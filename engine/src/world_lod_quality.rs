@@ -83,10 +83,22 @@ impl World {
                 assigned_for: None,
                 assigned_views: Vec::new(),
                 bounds: None,
+                max_scale: 0.0,
                 assigned_zone: None,
             },
         );
+        self.remember_lod_levels(id);
         id
+    }
+
+    /// Files a set's level entities under the set, for what walks every
+    /// entity but treats sets apart (what feet stand on).
+    fn remember_lod_levels(&mut self, id: LodId) {
+        if let Some(set) = self.lods.get(&id) {
+            for (k, (e, _)) in set.levels.iter().enumerate() {
+                self.lod_members.insert(*e, (id, k));
+            }
+        }
     }
 
     /// Another LOD set drawing the same model as `model` at `places`. Its
@@ -128,9 +140,11 @@ impl World {
                 assigned_for: None,
                 assigned_views: Vec::new(),
                 bounds: None,
+                max_scale: 0.0,
                 assigned_zone: None,
             },
         );
+        self.remember_lod_levels(id);
         if let Err(e) = self.set_lod_places(id, places) {
             self.despawn_lod(id);
             return Err(e);
