@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.121 (2026-12-07)
+
+- Village walls: boxes of flowers under the windows, climbing roses over some doors, and plaster and stone darkening with damp towards the ground
+
 ## 0.120 (2026-12-07)
 
 - Village yards: thatch laid in courses, round-pole fences along the back yards, split-log stacks, hens round their house, greens in the garden beds and ivy up the walls; the village example gets a back-yard view and a free camera (VILLAGE_EYE, VILLAGE_AT)
