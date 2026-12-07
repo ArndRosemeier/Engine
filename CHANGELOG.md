@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.142 (2026-12-07)
+## 0.143 (2026-12-07)
 
 - Ivy lies on the stone: climbing leaves stay within 2 cm of the face, tilt out only a little and never reach past the face's corners (near and far), so from an angle ivy no longer reads as a green strip floating beside a wall
+
+## 0.142 (2026-12-07)
+
+- Fog that sits in places: LocalFog boxes and ellipsoids (ground mist, dust in a hall, smoke, fog banks) lit by the sun through its shadows, the sky and probes, and lamps; examples/local_fog
 
 ## 0.141 (2026-12-07)
 

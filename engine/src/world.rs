@@ -1334,6 +1334,7 @@ pub struct World {
     auto_audio: world_audio::AutoAudio,
     ribbons: RibbonWorld,
     fx_volumes: crate::fx_volumes::FxVolumes,
+    local_fog: crate::local_fog::LocalFogs,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
     pub(crate) fx_player: crate::fx::FxPlayer,
@@ -1506,6 +1507,7 @@ impl Default for World {
             auto_audio: Default::default(),
             ribbons: RibbonWorld::default(),
             fx_volumes: crate::fx_volumes::FxVolumes::default(),
+            local_fog: crate::local_fog::LocalFogs::default(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
             fx_player: crate::fx::FxPlayer::default(),
@@ -1559,6 +1561,14 @@ impl World {
     }
     pub fn fx_volumes(&self) -> &crate::fx_volumes::FxVolumes {
         &self.fx_volumes
+    }
+    /// Fog that sits in places: ground mist, haze in a hall, a fog bank
+    /// ([`crate::LocalFog`]), lit by the sun, sky and lamps.
+    pub fn local_fog_mut(&mut self) -> &mut crate::local_fog::LocalFogs {
+        &mut self.local_fog
+    }
+    pub fn local_fog(&self) -> &crate::local_fog::LocalFogs {
+        &self.local_fog
     }
     /// Looks that grow on animated bodies: frost, char, veins, holy light
     /// (see [`crate::body_fx`]).

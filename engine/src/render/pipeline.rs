@@ -289,49 +289,6 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     return mix(color, u.haze_color, clamp(f, 0.0, 1.0)) + air_light(world_p) + shaft_light(world_p);
 }
 
-// Air depth from the eye to `world_p` for air thinning every `h` metres
-// with height (y = 0 is sea level): metres of air at ground density.
-fn air_column(h: f32, y0: f32, y1: f32, d: f32) -> f32 {
-    let a0 = exp(-max(y0, 0.0) / h);
-    let a1 = exp(-max(y1, 0.0) / h);
-    let rise = y1 - y0;
-    if abs(rise) > 1.0 {
-        return d * h * (a0 - a1) / rise;
-    }
-    return d * a0;
-}
-
-// Aerial perspective from the physically based atmosphere
-// (crate::atmosphere): the scene fades by the air's transmittance and
-// gains the light the air scatters toward the eye: sunlight through the
-// Rayleigh and Mie phase functions (bluish away from the sun, a warm glow
-// toward it) plus the higher orders as an even glow. Single scattering with
-// the sun's light taken at the eye (Hoffman and Preetham 2002, with the
-// air thinning by height).
-fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
-    let ray = world_p - u.eye;
-    let d = length(ray);
-    if d < 1e-3 {
-        return color;
-    }
-    let dir = ray / d;
-    let m_r = air_column(u.atmo_shape.x, u.eye.y, world_p.y, d);
-    let m_m = air_column(u.atmo_shape.y, u.eye.y, world_p.y, d);
-    let tau_r = u.atmo_scatter.rgb * m_r;
-    let s_m = u.atmo_scatter.w * m_m;
-    let tau = tau_r + vec3<f32>(s_m * u.atmo_shape.z);
-    let trans = exp(-tau);
-    let c = dot(dir, normalize(u.light_dir));
-    let p_r = 3.0 / (16.0 * PI) * (1.0 + c * c);
-    let g = u.atmo_ambient.w;
-    let p_m = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
-    let share = (vec3<f32>(1.0) - trans) / max(tau, vec3<f32>(1e-6));
-    // Radiance times pi, the engine's unit (see crate::atmosphere).
-    let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI;
-    let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
-    return color * trans + sun + ms;
-}
-
 // Sun- or moonlight scattered toward the eye by the air in front of
 // `world_p`: light shafts. The view ray's first SHAFT_MAX_M are marched
 // through the sun's shadow cascades (one filtered tap per step, the steps
@@ -473,6 +430,53 @@ const AIR_SHADOW_STEPS: i32 = 6;
 /// bounce) for diffuse light and, sharpened by roughness, for reflections, so
 /// shaded sides pick up blue from above and warm bounce from below and glossy
 /// or metal surfaces reflect the sky instead of going black.
+/// Aerial perspective from the physically based atmosphere: the scene
+/// shader's, shared with passes that draw lit air (local fog).
+pub const AIR_PERSPECTIVE_WGSL: &str = r#"
+// Air depth from the eye to `world_p` for air thinning every `h` metres
+// with height (y = 0 is sea level): metres of air at ground density.
+fn air_column(h: f32, y0: f32, y1: f32, d: f32) -> f32 {
+    let a0 = exp(-max(y0, 0.0) / h);
+    let a1 = exp(-max(y1, 0.0) / h);
+    let rise = y1 - y0;
+    if abs(rise) > 1.0 {
+        return d * h * (a0 - a1) / rise;
+    }
+    return d * a0;
+}
+
+// Aerial perspective from the physically based atmosphere
+// (crate::atmosphere): the scene fades by the air's transmittance and
+// gains the light the air scatters toward the eye: sunlight through the
+// Rayleigh and Mie phase functions (bluish away from the sun, a warm glow
+// toward it) plus the higher orders as an even glow. Single scattering with
+// the sun's light taken at the eye (Hoffman and Preetham 2002, with the
+// air thinning by height).
+fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
+    let ray = world_p - u.eye;
+    let d = length(ray);
+    if d < 1e-3 {
+        return color;
+    }
+    let dir = ray / d;
+    let m_r = air_column(u.atmo_shape.x, u.eye.y, world_p.y, d);
+    let m_m = air_column(u.atmo_shape.y, u.eye.y, world_p.y, d);
+    let tau_r = u.atmo_scatter.rgb * m_r;
+    let s_m = u.atmo_scatter.w * m_m;
+    let tau = tau_r + vec3<f32>(s_m * u.atmo_shape.z);
+    let trans = exp(-tau);
+    let c = dot(dir, normalize(u.light_dir));
+    let p_r = 3.0 / (16.0 * PI) * (1.0 + c * c);
+    let g = u.atmo_ambient.w;
+    let p_m = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
+    let share = (vec3<f32>(1.0) - trans) / max(tau, vec3<f32>(1e-6));
+    // Radiance times pi, the engine's unit (see crate::atmosphere).
+    let sun = (tau_r * p_r + vec3<f32>(s_m * p_m)) * share * u.atmo_sun.rgb * PI;
+    let ms = (tau_r + vec3<f32>(s_m)) * share * u.atmo_ambient.rgb;
+    return color * trans + sun + ms;
+}
+"#;
+
 pub const LIGHTING_WGSL: &str = r#"
 // The half vector between a light and the eye. When they point exactly
 // opposite ways the sum is zero and normalize() gives NaN; then this is zero
@@ -754,13 +758,14 @@ fn veg_wind(p: vec3<f32>, n: vec3<f32>, w: f32, flutter: f32, seed: f32,
 
 pub fn scene_shader_prefix() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}{}",
         super::shadow::element_dead_wgsl(0, 15),
         VEG_WIND_WGSL,
         crate::lod::LOD_DITHER_WGSL,
         LIGHTING_WGSL,
         SCENE_UNIFORMS_WGSL,
         SCENE_WGSL,
+        AIR_PERSPECTIVE_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::SCENE_SHADOW_WGSL,
         super::shadow::SHADOW_EVAL_WGSL,
