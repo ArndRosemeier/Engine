@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.135 (2026-12-07)
+
+- spell_fx second pass against the references: the heal updraft is narrow and bright instead of a muddy column, the shadow curse shows strong violet veins and ash, the mez crystal cage is big enough to read round the head.
+
 ## 0.134 (2026-12-07)
 
 - Motion vectors for moving things beyond characters: a sword in a hand, a thrown crate, turning windmill sails, doors and carts (any single mesh whose place changed since the last frame) and the far agents of crowds now tell TAA where they were, so they stay sharp instead of smearing or going jagged at a lower render scale
