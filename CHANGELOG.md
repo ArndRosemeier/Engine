@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.135 (2026-12-07)
+## 0.136 (2026-12-07)
 
 - spell_fx second pass against the references: the heal updraft is narrow and bright instead of a muddy column, the shadow curse shows strong violet veins and ash, the mez crystal cage is big enough to read round the head.
+
+## 0.135 (2026-12-07)
+
+- Town ground for streamed painted ground: settlement::ground::TownGround lays cobbles, gravel lanes with grass down the middle, earth roads with muddy ruts, trodden earth by doors, wells and stalls, and level pads under houses, all from a town plan. The village example shows it with VILLAGE_GROUND=painted. Joint weeds are a deeper green.
 
 ## 0.134 (2026-12-07)
 
