@@ -113,15 +113,22 @@ pub struct LandTop {
     pub n: u32,
     /// Heights (m), row by row along z.
     pub heights: Vec<f32>,
+    /// The same map resampled to `atlas_size` x `atlas_size` texels (texel
+    /// centres), ready to upload as the lighting's height atlas: made here,
+    /// on the worker, so the main thread only hands it to the GPU.
+    pub atlas: Vec<f32>,
+    pub atlas_size: u32,
 }
 
 impl LandTop {
     /// Sample `height` around `center`, `half` metres each way, then take
-    /// the lowest of each sample and its eight neighbours.
+    /// the lowest of each sample and its eight neighbours; `atlas_size` is
+    /// the side of the atlas it is resampled to. Call it on a worker thread.
     pub fn build(
         center: Vec2,
         half: f32,
         cell: f32,
+        atlas_size: u32,
         height: &(dyn Fn(f32, f32) -> f32 + Sync),
     ) -> Self {
         use rayon::prelude::*;
@@ -160,12 +167,31 @@ impl LandTop {
                 low
             })
             .collect();
-        Self {
+        let mut top = Self {
             origin,
             cell,
             n,
             heights,
-        }
+            atlas: Vec::new(),
+            atlas_size: atlas_size.max(1),
+        };
+        let size = top.atlas_size as usize;
+        let step = top.extent() / size as f32;
+        top.atlas = (0..size * size)
+            .into_par_iter()
+            .map(|i| {
+                let x = origin.x + ((i % size) as f32 + 0.5) * step;
+                let z = origin.y + ((i / size) as f32 + 0.5) * step;
+                // Texel centres lie inside the map.
+                top.sample(x, z).unwrap_or(f32::MIN)
+            })
+            .collect();
+        top
+    }
+
+    /// The side of the square the map covers, in metres.
+    pub fn extent(&self) -> f32 {
+        self.cell * (self.n - 1) as f32
     }
 
     /// The top at a point (bilinear), or `None` outside the map.
@@ -194,7 +220,18 @@ mod land_top_tests {
     fn the_land_top_is_never_above_the_ground_near_a_cliff() {
         // A plateau at 100 m that drops to 0 at x = 0.
         let cliff = |x: f32, _z: f32| if x < 0.0 { 100.0 } else { 0.0 };
-        let top = LandTop::build(Vec2::ZERO, 64.0, 4.0, &cliff);
+        let top = LandTop::build(Vec2::ZERO, 64.0, 4.0, 64, &cliff);
+        // The atlas is the same map, texel by texel.
+        assert_eq!(top.atlas.len(), 64 * 64);
+        let step = top.extent() / 64.0;
+        let texel = |x: usize, z: usize| {
+            top.sample(
+                top.origin.x + (x as f32 + 0.5) * step,
+                top.origin.y + (z as f32 + 0.5) * step,
+            )
+        };
+        assert_eq!(Some(top.atlas[5 * 64 + 9]), texel(9, 5));
+        assert_eq!(Some(top.atlas[40 * 64 + 60]), texel(60, 40));
         // At the foot of the cliff and a cell into the plateau it reads the
         // low ground; well inside the plateau it reads the plateau.
         assert_eq!(top.sample(1.0, 0.0), Some(0.0));

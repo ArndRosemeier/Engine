@@ -72,6 +72,11 @@ struct App {
     fullscreen: bool,
     /// `ENGINE_HITCH_MS`, which wins over the world's own setting.
     hitch_ms: Option<f32>,
+    /// The machine's CPU times when last read, when that was, and the
+    /// share busy between the last two readings (hitch log).
+    machine_cpu: Option<(f64, f64)>,
+    machine_at: Instant,
+    machine_busy: Option<f32>,
     /// This frame's `tick.*` timings, kept for the hitch log.
     tick_spans: Vec<(&'static str, f32)>,
     cpu_trace: Option<crate::cpu_trace::CpuTrace>,
@@ -168,6 +173,9 @@ impl App {
             pointer_locked: false,
             fullscreen: false,
             hitch_ms: hitch_threshold_ms()?,
+            machine_cpu: None,
+            machine_at: now,
+            machine_busy: None,
             tick_spans: Vec::new(),
             cpu_trace: crate::cpu_trace::CpuTrace::from_env(),
             clock,
@@ -397,7 +405,25 @@ impl App {
         } else {
             Default::default()
         };
+        if self.frame_index > 0 {
+            // Setup is over: a file this thread reads now stops a frame.
+            crate::cpu_trace::watch_main_thread_loads();
+        }
         let update_cpu = cpu_now!(self);
+        let process_cpu = self
+            .world
+            .hitch_log()
+            .and_then(|_| crate::cpu_trace::process_cpu_ms());
+        crate::parallel::set_pool_trace(self.world.hitch_log().is_some());
+        if self.world.hitch_log().is_some() && self.machine_at.elapsed().as_secs_f32() >= 1.0 {
+            // How busy the whole machine was over the last second.
+            let now = crate::cpu_trace::machine_cpu();
+            self.machine_busy = now
+                .zip(self.machine_cpu)
+                .and_then(|((b1, t1), (b0, t0))| (t1 > t0).then(|| ((b1 - b0) / (t1 - t0)) as f32));
+            self.machine_cpu = now;
+            self.machine_at = Instant::now();
+        }
         let update = &mut self.update;
         let world = &mut self.world;
         let fps = self.fps;
@@ -683,6 +709,10 @@ impl App {
                 let at = [update_cpu?, anim_cpu?, sync_cpu?, render_cpu?, done_cpu?];
                 Some([0, 1, 2, 3].map(|i| (at[i + 1] - at[i]) as f32))
             })();
+            let process_cpu = process_cpu
+                .zip(crate::cpu_trace::process_cpu_ms().filter(|_| done_cpu.is_some()))
+                .map(|(a, b)| (b - a) as f32);
+            let pool = crate::parallel::take_pool_trace();
             let mut engine_spans = std::mem::take(&mut self.tick_spans);
             engine_spans.extend(self.world.step_spans.take());
             engine_spans.extend(renderer.cpu_spans.take());
@@ -705,7 +735,13 @@ impl App {
                     tested: gpu.occlusion_tested,
                     hidden: gpu.occlusion_hidden,
                 });
-            let notes = self.world.take_hitch_spans();
+            let mut notes = self.world.take_hitch_spans();
+            let loads = crate::cpu_trace::take_main_thread_loads();
+            notes.extend(loads.into_iter().map(|(name, ms)| HitchSpan {
+                name,
+                ms,
+                detail: String::new(),
+            }));
             let phases = HitchPhases {
                 update_ms,
                 anim_ms,
@@ -715,6 +751,9 @@ impl App {
                 pace_ms,
                 resize_ms,
                 on_cpu,
+                process_cpu,
+                machine_busy: self.machine_busy,
+                pool,
                 steps: engine_spans,
             };
             if self.frame_index < 5 && crate::render::pipeline_cache::log_enabled() {
@@ -1086,6 +1125,13 @@ struct HitchPhases {
     /// ticks, of sync and of render to the start of the next (the last: to
     /// the end of render), where the system has a clock for it.
     on_cpu: Option<[f32; 4]>,
+    /// CPU time of all the game's threads over the frame's work.
+    process_cpu: Option<f32>,
+    /// The share of the machine's processors busy over the last second
+    /// (every program), 0 to 1.
+    machine_busy: Option<f32>,
+    /// What the frame's threads cost the main thread.
+    pool: crate::parallel::PoolTrace,
     /// Engine's own steps (ticks, sync and render stages) and their times.
     steps: Vec<(&'static str, f32)>,
 }
@@ -1123,6 +1169,33 @@ fn emit_hitch(
         text.push_str(&format!(
             "  main thread on CPU: from update {update:.1}ms, from the ticks {anim:.1}ms, from sync {sync:.1}ms, from render {render:.1}ms\n"
         ));
+    }
+    if let Some(all) = phases.process_cpu {
+        // Near the processor count: the game itself kept every core busy.
+        let mut line = format!(
+            "  all the game's threads on CPUs: {all:.1}ms ({:.1} cores busy)",
+            all / work_ms.max(0.001)
+        );
+        if let Some(busy) = phases.machine_busy {
+            line.push_str(&format!(
+                "; the machine, every program, over the last second: {:.0}% busy",
+                busy * 100.0
+            ));
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    if phases.pool.waited_ms >= 1.0 {
+        // The slowest part far longer than its CPU time: that thread waited too.
+        let mut line = format!(
+            "  frame threads: the main thread waited {:.1}ms for parts in progress; the slowest part took {:.1}ms",
+            phases.pool.waited_ms, phases.pool.slowest_ms
+        );
+        if let Some(cpu) = phases.pool.slowest_on_cpu_ms {
+            line.push_str(&format!(", {cpu:.1}ms of it on a CPU"));
+        }
+        text.push_str(&line);
+        text.push('\n');
     }
     let mut notes = notes.to_vec();
     notes.sort_by(|a, b| b.ms.total_cmp(&a.ms));
@@ -1212,6 +1285,8 @@ pub fn run_with_settings(
     settings: crate::settings::Settings,
     update: impl FnMut(&mut World, &Frame) -> EngineResult<()> + 'static,
 ) -> EngineResult<()> {
+    // The frame comes first on this machine (see `frame_thread_priority`).
+    crate::parallel::frame_thread_priority();
     let mut app = App::new(title.into(), settings, Box::new(update))?;
     let event_loop = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
     event_loop.set_control_flow(ControlFlow::Poll);

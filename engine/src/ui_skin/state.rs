@@ -8,7 +8,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct SkinState {
     pub textures: HashMap<(String, u32), TextureHandle>,
-    pub images: HashMap<String, Option<ImageMips>>,
+    pub images: HashMap<String, ImageSlot>,
     pub fonts_set: bool,
     pub anims: HashMap<Id, Anim>,
     /// Time of this frame and the one before (from the game's clock).
@@ -81,31 +81,92 @@ impl ImageMips {
     }
 }
 
-pub(crate) fn load_image(
-    ctx: &Context,
-    path: &std::path::Path,
-    key: &str,
-) -> Result<ImageMips, String> {
+/// An image file of the skin: being read, there, or not readable.
+pub(crate) enum ImageSlot {
+    /// A background thread reads and shrinks it; nothing is drawn yet.
+    Reading(std::sync::mpsc::Receiver<Result<ImageRead, String>>),
+    Ready(ImageMips),
+    /// It could not be read (said once on stderr).
+    Missing,
+}
+
+/// An image file read and shrunk to its smaller copies, largest first:
+/// everything that takes time, done before the textures are made.
+pub(crate) struct ImageRead {
+    levels: Vec<(ColorImage, u32)>,
+    aspect: f32,
+}
+
+/// Open and decode `path` and make its smaller copies. Opening a file can
+/// take tens of milliseconds the first time (the disk, a virus scanner),
+/// so a running game calls this off the main thread ([`read_image_beside`]).
+pub(crate) fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
     let base = std::env::current_dir().map_err(|e| e.to_string())?;
     let path = crate::model::resolve_allowed_path(path, &base).map_err(|e| e.to_string())?;
+    let _watch = crate::cpu_trace::load_watch("UI image", &path);
     let img = image::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut rgba = img.to_rgba8();
     let aspect = rgba.width() as f32 / rgba.height().max(1) as f32;
     let mut levels = vec![];
-    let mut i = 0;
     loop {
         let (w, h) = rgba.dimensions();
         let color = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
-        let tex = ctx.load_texture(format!("skin-img:{key}:{i}"), color, TextureOptions::LINEAR);
-        levels.push((tex, w.max(h)));
+        levels.push((color, w.max(h)));
         if w.max(h) <= 24 {
             break;
         }
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         rgba = image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle);
-        i += 1;
     }
-    Ok(ImageMips { levels, aspect })
+    Ok(ImageRead { levels, aspect })
+}
+
+/// [`read_image`] on a background thread; the result arrives on the channel.
+pub(crate) fn read_image_beside(
+    path: std::path::PathBuf,
+) -> std::sync::mpsc::Receiver<Result<ImageRead, String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::parallel::background_pool().spawn(move || {
+        // (The skin may be gone by now: then nobody wants the image.)
+        let _ = tx.send(read_image(&path));
+    });
+    rx
+}
+
+/// The textures of a read image (quick: egui copies them up after the frame).
+pub(crate) fn image_textures(
+    ctx: &Context,
+    read: ImageRead,
+    key: &str,
+    options: TextureOptions,
+) -> ImageMips {
+    let levels = read
+        .levels
+        .into_iter()
+        .enumerate()
+        .map(|(i, (color, size))| {
+            let name = format!("skin-img:{key}:{i}");
+            (ctx.load_texture(name, color, options), size)
+        })
+        .collect();
+    ImageMips {
+        levels,
+        aspect: read.aspect,
+    }
+}
+
+/// Read an image and make its textures, all at once (setup, verify runs).
+pub(crate) fn load_image(
+    ctx: &Context,
+    path: &std::path::Path,
+    key: &str,
+) -> Result<ImageMips, String> {
+    Ok(image_textures(
+        ctx,
+        read_image(path)?,
+        key,
+        TextureOptions::LINEAR,
+    ))
 }
 
 /// Small deterministic random numbers.
@@ -131,4 +192,33 @@ pub(crate) fn hash01(a: u64, b: u64) -> f32 {
     let mut r = Rng::new(a.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ b.wrapping_add(0x1234_5678));
     r.next();
     r.next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn an_image_is_read_on_a_background_thread_and_a_missing_one_says_so() {
+        // (Image paths must lie in the working directory.)
+        let name = format!("ui-image-test-{}.png", std::process::id());
+        image::RgbaImage::from_pixel(64, 32, image::Rgba([200, 100, 50, 255]))
+            .save(&name)
+            .unwrap();
+        let read =
+            read_image_beside(name.clone().into()).recv_timeout(std::time::Duration::from_secs(20));
+        std::fs::remove_file(&name).unwrap();
+        let read = read.expect("the background thread answers").unwrap();
+        assert_eq!(read.aspect, 2.0);
+        // The file's own size first, then halves down to 24 pixels or less.
+        let sizes: Vec<u32> = read.levels.iter().map(|l| l.1).collect();
+        assert_eq!(sizes, [64, 32, 16]);
+        assert_eq!(read.levels[0].0.size, [64, 32]);
+
+        let missing = read_image_beside("no-such-ui-image.png".into())
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the background thread answers");
+        assert!(missing.is_err_and(|e| e.contains("no-such-ui-image.png")));
+    }
 }
