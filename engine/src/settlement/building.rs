@@ -32,10 +32,16 @@ pub enum BuildingMat {
     Turf = 9,
     /// Kiln-fired brick (chimneys).
     Brick = 10,
+    /// Stitched hide (tents, banners).
+    Hide = 11,
+    /// Wrought iron (cages, chains, bands).
+    Iron = 12,
+    /// Raw rock (standing stones, boulders).
+    Rock = 13,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 11;
+pub const BUILDING_MAT_COUNT: usize = 14;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -51,6 +57,9 @@ impl BuildingMat {
         BuildingMat::Glass,
         BuildingMat::Turf,
         BuildingMat::Brick,
+        BuildingMat::Hide,
+        BuildingMat::Iron,
+        BuildingMat::Rock,
     ];
 }
 

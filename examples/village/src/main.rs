@@ -17,11 +17,12 @@
 //! into turf mounds, turf and thatch roofs.
 
 use engine::prelude::*;
+use engine::settlement::camp::{plan_camp, CampSite, CampThing};
 use engine::settlement::town::{
     plan_town, BuildingKind, Culture, FixtureKind, StreetKind, TownPlan, TownSite,
 };
 use engine::settlement::{
-    draw::{chimney_tops, spawn_town},
+    draw::{chimney_tops, spawn_camp, spawn_town},
     geom2::point_in_poly,
 };
 
@@ -175,6 +176,79 @@ struct Scene {
     at: Vec3,
 }
 
+/// An orc war-camp on red steppe ground instead of a village
+/// (`VILLAGE_CULTURE=orc`): views `gate` (outside the gate, the default),
+/// `inside` (by the bonfire) and `aerial`.
+fn orc_camp(world: &mut World, scene: &mut Scene, seed: u32, view: &str) -> EngineResult<()> {
+    let site = CampSite::new(seed, 0.0, 0.0, 22.0, &height);
+    let plan = plan_camp(&site);
+    // The steppe: badland clay, tinted red ochre.
+    let n = 120;
+    let half = 90.0;
+    let step = 2.0 * half / n as f64;
+    let mut steppe = Mesh::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (x0, z0) = (-half + i as f64 * step, -half + j as f64 * step);
+            let (x1, z1) = (x0 + step, z0 + step);
+            let mut p = |x: f64, z: f64| {
+                steppe.add_point(Vec3::new(x as f32, height(x, z) as f32, z as f32))
+            };
+            let (a, b, c, d) = (p(x0, z0)?, p(x0, z1)?, p(x1, z1)?, p(x1, z0)?);
+            steppe.add_quad(a, b, c, d)?;
+        }
+    }
+    steppe.paint_all(rgb(255, 196, 160));
+    texture_layer(NaturalLayer::Clay).apply_triplanar(&mut steppe)?;
+    let g = world.spawn(steppe);
+    world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
+    spawn_camp(world, &plan, &height, 0.4)?;
+    // Fire: flames, smoke and a flickering lamp at each.
+    for (i, f) in plan.fires().into_iter().enumerate() {
+        let at = Vec3::new(f[0] as f32, f[1] as f32, f[2] as f32);
+        let big = plan
+            .pieces
+            .iter()
+            .any(|p| p.kind == CampThing::Bonfire && (p.x - f[0]).hypot(p.z - f[2]) < 0.1);
+        let size = if big { 1.0 } else { 0.4 };
+        world
+            .particles_mut()
+            .start(ParticleEmitter::flames(at, size))?;
+        world
+            .particles_mut()
+            .start(ParticleEmitter::smoke(at + Vec3::Y * 1.5 * size, size))?;
+        if big || i % 2 == 0 {
+            world.add_lamp(Lamp::fire(at + Vec3::Y * 0.8))?;
+        }
+    }
+    let g0 = plan.gates[0];
+    let [gx, gz] = plan.ring_at(g0);
+    let (ox, oz) = (g0.cos(), g0.sin());
+    let y = |x: f64, z: f64| height(x, z) as f32;
+    match view {
+        "aerial" => {
+            let (ex, ez) = (gx + ox * 22.0 + oz * 10.0, gz + oz * 22.0 - ox * 10.0);
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 26.0, ez as f32);
+            scene.at = Vec3::new(0.0, y(0.0, 0.0), 0.0);
+        }
+        "inside" => {
+            let (ex, ez) = (ox * 7.0 - oz * 4.0, oz * 7.0 + ox * 4.0);
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 1.7, ez as f32);
+            let (ax, az) = (-ox * 12.0 - oz * 4.0, -oz * 12.0 + ox * 4.0);
+            scene.at = Vec3::new(ax as f32, y(ax, az) + 1.5, az as f32);
+        }
+        _ => {
+            let (ex, ez) = (gx + ox * 11.0 + oz * 2.5, gz + oz * 11.0 - ox * 2.5);
+            scene.eye = Vec3::new(ex as f32, y(ex, ez) + 1.7, ez as f32);
+            scene.at = Vec3::new(gx as f32, y(gx, gz) + 2.0, gz as f32);
+        }
+    }
+    world.report("tents", plan.tents.len());
+    world.report("camp pieces", plan.pieces.len());
+    world.check("the camp has tents", plan.tents.len() > 4);
+    Ok(())
+}
+
 fn main() -> EngineResult<()> {
     let view = std::env::var("VILLAGE_VIEW").unwrap_or_else(|_| "street".into());
     let seed: u32 = std::env::var("VILLAGE_SEED")
@@ -198,133 +272,142 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("village", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
-            let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
-            if culture == "halfling" {
-                site.culture = Culture::halfling();
-            }
-            let plan = plan_town(&site);
-
-            let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
-            meadow.paint_all(rgb(255, 255, 255));
-            texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
-            texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
-            let g = world.spawn(meadow);
-            world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
-            world.spawn(market);
-            let mut streets = Mesh::new();
-            for st in &plan.streets {
-                if st.kind != StreetKind::Path {
-                    ribbon(&st.pts, st.width * 0.8, st.closed, &mut streets)?;
+            if culture == "orc" {
+                let v = if view == "street" {
+                    "gate"
+                } else {
+                    view.as_str()
+                };
+                orc_camp(world, &mut scene, seed, v)?;
+            } else {
+                let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
+                if culture == "halfling" {
+                    site.culture = Culture::halfling();
                 }
-            }
-            texture_layer(GroundLayer::Dirt).apply_uv(&mut streets)?;
-            world.spawn(streets);
+                let plan = plan_town(&site);
 
-            spawn_town(world, &plan, &height)?;
-
-            // Smoke from every other chimney: cooking fires and the smithy.
-            for (i, c) in chimney_tops(&plan).into_iter().enumerate() {
-                if i % 2 == 0 {
-                    let at = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32);
-                    world
-                        .particles_mut()
-                        .start(ParticleEmitter::smoke(at, 0.9).with_rate(8.0))?;
+                let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
+                meadow.paint_all(rgb(255, 255, 255));
+                texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
+                texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
+                let g = world.spawn(meadow);
+                world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
+                world.spawn(market);
+                let mut streets = Mesh::new();
+                for st in &plan.streets {
+                    if st.kind != StreetKind::Path {
+                        ribbon(&st.pts, st.width * 0.8, st.closed, &mut streets)?;
+                    }
                 }
-            }
+                texture_layer(GroundLayer::Dirt).apply_uv(&mut streets)?;
+                world.spawn(streets);
 
-            // Trees round the village: oaks, limes and birches in clumps,
-            // off the streets and out of the plots.
-            let trees = trees_round(&plan)?;
-            let kinds = [
-                (TreeSpecies::Oak, 0),
-                (TreeSpecies::Linden, 1),
-                (TreeSpecies::Birch, 2),
-                (TreeSpecies::Oak, 3),
-            ];
-            let models = build_all(&kinds, |&(s, v)| tree_model(s, v))?;
-            for (tree, mine) in models.iter().zip(Scatter::split(&trees, kinds.len(), 5)) {
-                if !mine.is_empty() {
-                    world.spawn_lod_at(tree.lod_levels(), &mine)?;
+                spawn_town(world, &plan, &height)?;
+
+                // Smoke from every other chimney: cooking fires and the smithy.
+                for (i, c) in chimney_tops(&plan).into_iter().enumerate() {
+                    if i % 2 == 0 {
+                        let at = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32);
+                        world
+                            .particles_mut()
+                            .start(ParticleEmitter::smoke(at, 0.9).with_rate(8.0))?;
+                    }
                 }
-            }
-            world.report("trees", trees.len());
 
-            // The street view: on the road out that the inn stands by, looking back at the market.
-            let [mx, mz] = plan.centre;
-            let inn = plan
-                .buildings
-                .iter()
-                .find(|b| b.kind == BuildingKind::Inn)
-                .or(plan.buildings.first());
-            let road = &plan.streets[0].pts;
-            let k = road.len().min(16) & !1;
-            let (rx, rz) = (road[k.saturating_sub(2)], road[k.saturating_sub(1)]);
-            let hens = plan
-                .fixtures
-                .iter()
-                .find(|f| f.kind == FixtureKind::Chickens)
-                .or_else(|| {
-                    plan.fixtures
-                        .iter()
-                        .find(|f| f.kind == FixtureKind::Woodpile)
-                });
-            if let (true, Some(f)) = (view == "yard", hens) {
-                // A back yard: its hens and woodpile, the house behind.
-                let b = f
-                    .building
-                    .and_then(|i| plan.buildings.iter().find(|b| b.id == i))
-                    .map_or((mx, mz), |b| (b.cx, b.cz));
-                let (dx, dz) = (f.x - b.0, f.z - b.1);
-                let l = dx.hypot(dz).max(1e-3);
-                let (ex, ez) = (
-                    f.x + dx / l * 6.5 + dz / l * 2.0,
-                    f.z + dz / l * 6.5 - dx / l * 2.0,
-                );
-                scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
-                scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
-            } else if view == "home" {
-                // In front of a home's door: a hill home in a halfling village.
-                let home = plan
+                // Trees round the village: oaks, limes and birches in clumps,
+                // off the streets and out of the plots.
+                let trees = trees_round(&plan)?;
+                let kinds = [
+                    (TreeSpecies::Oak, 0),
+                    (TreeSpecies::Linden, 1),
+                    (TreeSpecies::Birch, 2),
+                    (TreeSpecies::Oak, 3),
+                ];
+                let models = build_all(&kinds, |&(s, v)| tree_model(s, v))?;
+                for (tree, mine) in models.iter().zip(Scatter::split(&trees, kinds.len(), 5)) {
+                    if !mine.is_empty() {
+                        world.spawn_lod_at(tree.lod_levels(), &mine)?;
+                    }
+                }
+                world.report("trees", trees.len());
+
+                // The street view: on the road out that the inn stands by, looking back at the market.
+                let [mx, mz] = plan.centre;
+                let inn = plan
                     .buildings
                     .iter()
-                    .find(|b| b.kind == BuildingKind::Cottage)
+                    .find(|b| b.kind == BuildingKind::Inn)
                     .or(plan.buildings.first());
-                if let Some(b) = home {
-                    let [dx, dz, _] = b.door;
-                    let (ox, oz) = (-b.vx, -b.vz);
-                    let (ex, ez) = (dx + ox * 7.5 + oz * 2.0, dz + oz * 7.5 - ox * 2.0);
-                    scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
-                    scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 1.4, dz as f32);
+                let road = &plan.streets[0].pts;
+                let k = road.len().min(16) & !1;
+                let (rx, rz) = (road[k.saturating_sub(2)], road[k.saturating_sub(1)]);
+                let hens = plan
+                    .fixtures
+                    .iter()
+                    .find(|f| f.kind == FixtureKind::Chickens)
+                    .or_else(|| {
+                        plan.fixtures
+                            .iter()
+                            .find(|f| f.kind == FixtureKind::Woodpile)
+                    });
+                if let (true, Some(f)) = (view == "yard", hens) {
+                    // A back yard: its hens and woodpile, the house behind.
+                    let b = f
+                        .building
+                        .and_then(|i| plan.buildings.iter().find(|b| b.id == i))
+                        .map_or((mx, mz), |b| (b.cx, b.cz));
+                    let (dx, dz) = (f.x - b.0, f.z - b.1);
+                    let l = dx.hypot(dz).max(1e-3);
+                    let (ex, ez) = (
+                        f.x + dx / l * 6.5 + dz / l * 2.0,
+                        f.z + dz / l * 6.5 - dx / l * 2.0,
+                    );
+                    scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
+                    scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
+                } else if view == "home" {
+                    // In front of a home's door: a hill home in a halfling village.
+                    let home = plan
+                        .buildings
+                        .iter()
+                        .find(|b| b.kind == BuildingKind::Cottage)
+                        .or(plan.buildings.first());
+                    if let Some(b) = home {
+                        let [dx, dz, _] = b.door;
+                        let (ox, oz) = (-b.vx, -b.vz);
+                        let (ex, ez) = (dx + ox * 7.5 + oz * 2.0, dz + oz * 7.5 - ox * 2.0);
+                        scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
+                        scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 1.4, dz as f32);
+                    }
+                } else if view == "aerial" {
+                    let r = plan.radius as f32;
+                    scene.eye = Vec3::new(
+                        mx as f32 - r * 0.9,
+                        height(mx, mz) as f32 + r * 0.55,
+                        mz as f32 - r * 1.1,
+                    );
+                    scene.at = Vec3::new(mx as f32, height(mx, mz) as f32, mz as f32);
+                } else {
+                    scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
+                    let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));
+                    scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 3.0, az as f32);
                 }
-            } else if view == "aerial" {
-                let r = plan.radius as f32;
-                scene.eye = Vec3::new(
-                    mx as f32 - r * 0.9,
-                    height(mx, mz) as f32 + r * 0.55,
-                    mz as f32 - r * 1.1,
-                );
-                scene.at = Vec3::new(mx as f32, height(mx, mz) as f32, mz as f32);
-            } else {
-                scene.eye = Vec3::new(rx as f32, height(rx, rz) as f32 + 1.7, rz as f32);
-                let (ax, az) = inn.map_or((mx, mz), |b| ((b.cx + mx) / 2.0, (b.cz + mz) / 2.0));
-                scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 3.0, az as f32);
+                // VILLAGE_EYE / VILLAGE_AT = "x,y,z": any camera.
+                let v3 = |k: &str| -> Option<Vec3> {
+                    let v: Vec<f32> = std::env::var(k)
+                        .ok()?
+                        .split(',')
+                        .filter_map(|t| t.trim().parse().ok())
+                        .collect();
+                    (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+                };
+                if let (Some(e), Some(a)) = (v3("VILLAGE_EYE"), v3("VILLAGE_AT")) {
+                    (scene.eye, scene.at) = (e, a);
+                }
+                world.report("buildings", plan.buildings.len());
+                world.report("fixtures", plan.fixtures.len());
+                world.report("lots", plan.lots.len());
+                world.check("the village has houses", plan.buildings.len() > 10);
             }
-            // VILLAGE_EYE / VILLAGE_AT = "x,y,z": any camera.
-            let v3 = |k: &str| -> Option<Vec3> {
-                let v: Vec<f32> = std::env::var(k)
-                    .ok()?
-                    .split(',')
-                    .filter_map(|t| t.trim().parse().ok())
-                    .collect();
-                (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
-            };
-            if let (Some(e), Some(a)) = (v3("VILLAGE_EYE"), v3("VILLAGE_AT")) {
-                (scene.eye, scene.at) = (e, a);
-            }
-            world.report("buildings", plan.buildings.len());
-            world.report("fixtures", plan.fixtures.len());
-            world.report("lots", plan.lots.len());
-            world.check("the village has houses", plan.buildings.len() > 10);
         }
         let d = (scene.at - scene.eye).normalize();
         world.look_first_person(
