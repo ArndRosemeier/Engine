@@ -159,7 +159,7 @@ pub use anim_ik::{Aim, Hand, HandIk, HandTarget, LookAt};
 pub use anim_layers::{LayerBlend, LayerMask, LayerPlay};
 pub use audio::{
     Acoustics, Audio, AudioScene, Bus, ClipId, LiveSound, MusicLayer, MusicTrack, Play, PlaySound,
-    Reverb, Sound, SoundId, Stock, VoiceId,
+    Reverb, Sound, SoundId, SoundStream, Stock, StreamClock, VoiceId,
 };
 pub use body_fx::{BodyFx, BodyFxId, BodyFxs, BodyLook, MAX_BODY_FX};
 pub use camera::Camera;

@@ -167,7 +167,7 @@ The everyday calls, so you don't have to search the source. All are in
   pitch)`.
 - **Rays**: `cast_ray(origin, dir, max)` and `cast_sphere(origin, dir,
   radius, max)` return `Option<RayHit>` with `entity: Option<EntityId>`
-  (None for ground), `point`, `normal` and `distance`. A ray that starts
+  (None for ground and for `add_collider_box` boxes), `point`, `normal` and `distance`. A ray that starts
   inside the player hits the player: use `cast_ray_ignoring(.., player)` /
   `cast_sphere_ignoring(.., player)`.
 - **Bodies**: `Body::fixed()` (walls, floors), `Body::dynamic()` (physics
@@ -445,6 +445,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |
 | Sound made while it plays: generated music, a synthesizer, a stream (`LiveSound`, `world.play_live`) | README "Sound" (live sounds) |
+| Recorded music and other long sound files, played while they are read (`SoundStream`, with a clock to go on from later) | README "Sound" (streamed sounds) |
 | Save and load | README "Save and load" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |

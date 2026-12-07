@@ -1077,6 +1077,52 @@ fn tavern_tables(p: &mut Planner) {
             p.fixtures.pop();
         }
     }
+    tavern_stores(p);
+}
+
+/// What an inn keeps in its taproom, where the walls are still free: a row
+/// of barrels and a chest along one side wall, sacks and a barrel along the
+/// other, each row from the first place that takes it (from the back).
+fn tavern_stores(p: &mut Planner) {
+    use InteriorFixtureKind as K;
+    let (ha, hb) = (p.ha, p.hb);
+    // (What it is, across, deep, high.)
+    type Thing = (InteriorFixtureKind, f64, f64, f64);
+    let rows: [(f64, &[Thing]); 2] = [
+        (
+            -1.0,
+            &[
+                (K::Barrel, 0.7, 0.7, 0.95),
+                (K::Barrel, 0.6, 0.6, 0.9),
+                (K::Chest, 0.5, 0.9, 0.5),
+            ],
+        ),
+        (
+            1.0,
+            &[
+                (K::Sack, 0.55, 0.5, 0.75),
+                (K::Sack, 0.5, 0.55, 0.7),
+                (K::Barrel, 0.6, 0.6, 0.9),
+            ],
+        ),
+    ];
+    for (side, things) in rows {
+        let mut b = hb - 0.45;
+        let mut next = 0;
+        while next < things.len() && b > -hb + 1.6 {
+            let (kind, w, d, h) = things[next];
+            let a = side * (ha - w / 2.0 - 0.04);
+            if p.add(kind, a, b - d / 2.0, w, d, h, 0.04) {
+                next += 1;
+                b -= d + 0.08;
+            } else if next > 0 {
+                // The row ends where something else stands.
+                break;
+            } else {
+                b -= 0.5;
+            }
+        }
+    }
 }
 
 fn tables_round_and_long(p: &mut Planner) {
@@ -2412,82 +2458,260 @@ fn chair(o: &mut Out, f: &InteriorFixture, face: [f64; 2], seed: u32) {
         );
     };
     let hw = f.w.min(f.d) / 2.0 - 0.04;
-    let fur = shade_rgb(
-        [132, 104, 78],
-        0.9 + 0.1 * super::building::wobble(3, seed ^ (f.a * 31.0) as i32 as u32),
-    );
+    let own = seed ^ (f.a * 31.0) as i32 as u32 ^ ((f.b * 17.0) as i32 as u32) << 8;
+    // A point of the chair: across (s), up (y), along the facing (t).
+    let at = |s: f64, y: f64, t: f64| [f.a + fa * t - fb * s, y, f.b + fb * t + fa * s];
+    // Turned legs; the front ones go on up as posts under the arms.
     for (s, t) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        put(
+        let p = at(s * (hw - 0.05), 0.0, t * (hw - 0.05));
+        lathe(
             o,
-            s * (hw - 0.03) - 0.03,
-            s * (hw - 0.03) + 0.03,
+            p[0],
+            p[2],
             0.0,
-            0.42,
-            t * (hw - 0.03) - 0.03,
-            t * (hw - 0.03) + 0.03,
+            &[(0.03, 0.0), (0.026, 0.18), (0.04, 0.36), (0.04, 0.4)],
+            8,
             BuildingMat::Oak,
             DARK,
         );
+        if t > 0.0 {
+            lathe(
+                o,
+                p[0],
+                p[2],
+                0.46,
+                &[(0.034, 0.0), (0.024, 0.09), (0.036, 0.2), (0.03, 0.22)],
+                8,
+                BuildingMat::Oak,
+                DARK,
+            );
+        }
     }
-    put(o, -hw, hw, 0.38, 0.46, -hw, hw, BuildingMat::Oak, TIMBER);
+    // The seat, the back between two uprights, the arms.
+    put(o, -hw, hw, 0.4, 0.46, -hw, hw, BuildingMat::Oak, TIMBER);
     put(
         o,
-        -hw,
-        hw,
-        0.42,
-        f.h,
-        -hw,
-        -hw + 0.09,
+        -hw + 0.05,
+        hw - 0.05,
+        0.5,
+        f.h - 0.04,
+        -hw + 0.02,
+        -hw + 0.06,
         BuildingMat::Oak,
         TIMBER,
     );
     for s in [-1.0, 1.0] {
         put(
             o,
-            s * hw - 0.05,
-            s * hw + 0.05,
+            s * (hw - 0.035) - 0.035,
+            s * (hw - 0.035) + 0.035,
             0.46,
-            0.7,
+            f.h,
             -hw,
-            hw - 0.05,
+            -hw + 0.08,
+            BuildingMat::Oak,
+            DARK,
+        );
+        put(
+            o,
+            s * (hw - 0.04) - 0.045,
+            s * (hw - 0.04) + 0.045,
+            0.68,
+            0.72,
+            -hw + 0.04,
+            hw + 0.02,
             BuildingMat::Oak,
             DARK,
         );
     }
-    // The fur: over the back and down onto the seat, a little ragged.
     put(
         o,
-        -hw + 0.04,
-        hw - 0.04,
-        0.46,
-        0.53,
+        -hw,
+        hw,
+        f.h - 0.06,
+        f.h,
+        -hw,
         -hw + 0.08,
-        hw - 0.02,
-        BuildingMat::Thatch,
-        fur,
+        BuildingMat::Oak,
+        DARK,
     );
-    put(
-        o,
-        -hw + 0.03,
-        hw - 0.03,
-        0.5,
-        f.h + 0.03,
-        -hw + 0.09,
-        -hw + 0.13,
-        BuildingMat::Thatch,
-        fur,
+    // A fur thrown over it: down the back behind, over the top rail, down
+    // the front of the back, across the seat and over its front edge.
+    let pelt = shade_rgb(
+        [168, 150, 136],
+        0.9 + 0.12 * super::building::wobble(3, own),
     );
-    put(
-        o,
-        -hw + 0.06,
-        hw - 0.06,
-        f.h - 0.05,
-        f.h + 0.04,
-        -hw - 0.02,
-        -hw + 0.13,
-        BuildingMat::Thatch,
-        fur,
-    );
+    let line = [
+        (-hw - 0.035, f.h - 0.36),
+        (-hw - 0.04, f.h - 0.12),
+        (-hw - 0.025, f.h + 0.02),
+        (-hw + 0.04, f.h + 0.045),
+        (-hw + 0.105, f.h + 0.01),
+        (-hw + 0.115, 0.76),
+        (-hw + 0.15, 0.52),
+        (-hw + 0.26, 0.49),
+        (0.02, 0.485),
+        (hw - 0.03, 0.49),
+        (hw + 0.025, 0.465),
+        (hw + 0.04, 0.37),
+    ];
+    let across = 7;
+    let rows: Vec<Vec<V3>> = line
+        .iter()
+        .enumerate()
+        .map(|(i, &(t, y))| {
+            // Ragged sides, and a pile that swells toward the middle.
+            let half = (hw - 0.085) * (0.9 + 0.1 * super::building::wobble(40 + i as u32, own));
+            let lean = 0.03 * super::building::wobble(60 + i as u32, own);
+            (0..across)
+                .map(|j| {
+                    let u = j as f64 / (across - 1) as f64 * 2.0 - 1.0;
+                    let puff = 0.012 * (1.0 - u * u)
+                        + 0.006 * super::building::wobble((i * across + j) as u32, own ^ 0x9e37);
+                    // Out from the chair: up on the seat, forward on the back.
+                    let (dt, dy) = if y > 0.5 && t < -hw + 0.2 {
+                        (if t < -hw { -puff } else { puff }, 0.0)
+                    } else {
+                        (0.0, puff)
+                    };
+                    at(u * half + lean, y + dy, t + dt)
+                })
+                .collect()
+        })
+        .collect();
+    fur_sheet(o, &rows, pelt, own, true);
+    let n = rows.len();
+    let left: Vec<V3> = rows.iter().map(|r| r[0]).collect();
+    let left_in: Vec<V3> = rows.iter().map(|r| r[1]).collect();
+    let right: Vec<V3> = rows.iter().map(|r| r[across - 1]).collect();
+    let right_in: Vec<V3> = rows.iter().map(|r| r[across - 2]).collect();
+    fur_fringe(o, &left, &left_in, pelt, own ^ 1);
+    fur_fringe(o, &right, &right_in, pelt, own ^ 2);
+    fur_fringe(o, &rows[0], &rows[1], pelt, own ^ 3);
+    fur_fringe(o, &rows[n - 1], &rows[n - 2], pelt, own ^ 4);
+}
+
+/// What fur is drawn in: thatch's fine strands, tinted (hide is leather:
+/// dark and smooth).
+const FUR: BuildingMat = BuildingMat::Thatch;
+
+/// A fur (a pelt over a chair, a hide on the floor): a soft sheet through
+/// `rows` (rows of points across it, in the frame), its hair in lighter and
+/// darker patches; `both_sides` when its skin side can be seen too.
+fn fur_sheet(o: &mut Out, rows: &[Vec<V3>], c: Rgb, seed: u32, both_sides: bool) {
+    let (nr, nc) = (rows.len(), rows[0].len());
+    let sub = |p: V3, q: V3| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let normal = |i: usize, j: usize| -> V3 {
+        let du = sub(rows[i][(j + 1).min(nc - 1)], rows[i][j.saturating_sub(1)]);
+        let dv = sub(rows[(i + 1).min(nr - 1)][j], rows[i.saturating_sub(1)][j]);
+        let n = [
+            dv[1] * du[2] - dv[2] * du[1],
+            dv[2] * du[0] - dv[0] * du[2],
+            dv[0] * du[1] - dv[1] * du[0],
+        ];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l < 1e-9 {
+            [0.0, 1.0, 0.0]
+        } else if !both_sides && n[1] < 0.0 {
+            // One side only: the one that faces up.
+            [-n[0] / l, -n[1] / l, -n[2] / l]
+        } else {
+            [n[0] / l, n[1] / l, n[2] / l]
+        }
+    };
+    for i in 0..nr - 1 {
+        for j in 0..nc - 1 {
+            let ix = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
+            let p = ix.map(|(i, j)| rows[i][j]);
+            let n = ix.map(|(i, j)| normal(i, j));
+            let uv = ix.map(|(i, j)| [j as f64 * 0.35, i as f64 * 0.35]);
+            let k = 0.86 + 0.16 * super::building::wobble((i * nc + j) as u32, seed ^ 0xf00d);
+            let tint = shade_rgb(c, k);
+            o.quad_smooth(p, n, uv, FUR, tint);
+            if !both_sides {
+                continue;
+            }
+            // The skin side, a hair's breadth under.
+            let under = [0, 1, 2, 3].map(|q| {
+                [
+                    p[q][0] - n[q][0] * 0.006,
+                    p[q][1] - n[q][1] * 0.006,
+                    p[q][2] - n[q][2] * 0.006,
+                ]
+            });
+            let back = n.map(|q| [-q[0], -q[1], -q[2]]);
+            o.quad_smooth(under, back, uv, FUR, shade_rgb(c, 0.7));
+        }
+    }
+}
+
+/// The ragged edge of a fur: tufts out from `edge` (away from `inner`, the
+/// points one step in), a few to each stretch, hanging a little.
+fn fur_fringe(o: &mut Out, edge: &[V3], inner: &[V3], c: Rgb, seed: u32) {
+    for i in 0..edge.len() - 1 {
+        let (p0, p1) = (edge[i], edge[i + 1]);
+        let len =
+            ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2) + (p1[2] - p0[2]).powi(2)).sqrt();
+        let tufts = ((len / 0.028).round() as usize).clamp(1, 16);
+        for k in 0..tufts {
+            let w = super::building::wobble((i * 16 + k) as u32, seed);
+            let (t0, t1) = (k as f64 / tufts as f64, (k + 1) as f64 / tufts as f64);
+            let mix = |t: f64, a: V3, b: V3| {
+                [
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                ]
+            };
+            let (a, b) = (mix(t0, p0, p1), mix(t1, p0, p1));
+            let (m, mi) = (
+                mix((t0 + t1) / 2.0 + 0.2 * w, p0, p1),
+                mix((t0 + t1) / 2.0, inner[i], inner[i + 1]),
+            );
+            let out = [m[0] - mi[0], m[1] - mi[1], m[2] - mi[2]];
+            let l = (out[0] * out[0] + out[1] * out[1] + out[2] * out[2])
+                .sqrt()
+                .max(1e-6);
+            let reach = 0.016 + 0.03 * (0.5 + 0.5 * w);
+            let tip = [
+                m[0] + out[0] / l * reach,
+                m[1] + out[1] / l * reach - 0.008,
+                m[2] + out[2] / l * reach,
+            ];
+            // Across the tuft and along it gives its face; both sides show.
+            let (e, g) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [tip[0] - a[0], tip[1] - a[1], tip[2] - a[2]],
+            );
+            let n = [
+                e[1] * g[2] - e[2] * g[1],
+                e[2] * g[0] - e[0] * g[2],
+                e[0] * g[1] - e[1] * g[0],
+            ];
+            let nl = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if nl < 1e-9 {
+                continue;
+            }
+            let n = [n[0] / nl, n[1] / nl, n[2] / nl];
+            let uv = [[0.0, 0.0], [0.2, 0.0], [0.1, 0.2]];
+            let tint = shade_rgb(c, 0.86 + 0.14 * (0.5 + 0.5 * w));
+            o.tri([a, b, tip], n, uv, FUR, tint);
+            let low = |p: V3| {
+                [
+                    p[0] - n[0] * 0.004,
+                    p[1] - n[1] * 0.004,
+                    p[2] - n[2] * 0.004,
+                ]
+            };
+            o.tri(
+                [low(a), low(b), low(tip)],
+                [-n[0], -n[1], -n[2]],
+                uv,
+                FUR,
+                tint,
+            );
+        }
+    }
 }
 
 /// A sack standing slumped, tied at the neck.
@@ -2654,7 +2878,7 @@ fn table_wares(o: &mut Out, f: &InteriorFixture, ra: f64, rb: f64, seed: u32) {
 
 /// An open fireplace: a stone hearth slab out into the room, jambs, a sooty
 /// firebox with firedogs, logs and embers (an inn's has a cauldron on a
-/// chain), an oak mantel beam with a shelf, a plastered hood and the
+/// chain), an oak mantel beam with a shelf, a stone hood and the
 /// chimney breast up to the ceiling. It faces the room: away from the back
 /// wall when wider than deep, else away from its side wall.
 fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: bool) {
@@ -2692,6 +2916,8 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
     let open = hw - jamb;
     let slab = 0.07;
     let sooty = [74, 64, 58];
+    // Rough fieldstone from the floor to the ceiling, smoke-dark over the fire.
+    let rough = shade_rgb(STONE, 0.66);
     // Hearth slab, jambs, back, the throat over the fire.
     put(
         o,
@@ -2712,8 +2938,8 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         h - 0.3,
         0.0,
         deep,
-        BuildingMat::Ashlar,
-        STONE,
+        BuildingMat::Rubble,
+        rough,
     );
     put(
         o,
@@ -2723,8 +2949,8 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         h - 0.3,
         0.0,
         deep,
-        BuildingMat::Ashlar,
-        STONE,
+        BuildingMat::Rubble,
+        rough,
     );
     put(
         o,
@@ -2781,8 +3007,8 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         h + 0.06 + hood,
         0.02,
         deep,
-        BuildingMat::Plaster,
-        shade_rgb(LIME, 0.82),
+        BuildingMat::Rubble,
+        shade_rgb(STONE, 0.46),
     );
     let [wa, wb] = breast_half(f);
     let bw = if back { wa } else { wb };
@@ -2795,8 +3021,8 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         ceiling,
         deep - bd,
         deep,
-        BuildingMat::Plaster,
-        shade_rgb(LIME, 0.72),
+        BuildingMat::Rubble,
+        shade_rgb(STONE, 0.56),
     );
     // Embers, firedogs and logs.
     put(
@@ -2885,34 +3111,41 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         );
     }
     if wide >= 2.4 {
-        // A fur rug before the hearth: a hide, wider than deep, its edge uneven.
-        let n = 14;
-        let mid = at(0.0, 0.03, -1.25);
-        let pts: Vec<[f64; 3]> = (0..n)
+        // A fur rug before the hearth: a pelt lying across it, its four legs
+        // spread, the hair lying along the spine, the pile thicker there.
+        let pelt = [158, 152, 150];
+        let (long, rows_n, cols) = (1.45, 19, 9);
+        let lobe = |x: f64, at: f64| (-((x - at) / 0.3).powi(2)).exp();
+        let rows: Vec<Vec<V3>> = (0..rows_n)
             .map(|i| {
-                let t = i as f64 / n as f64 * 2.0 * PI;
-                let r = 1.0 + 0.12 * super::building::wobble(i as u32, seed ^ 0xf0f);
-                let p = at(t.cos() * 1.25 * r, 0.02, -1.25 + t.sin() * 0.8 * r);
-                [p[0], p[1], p[2]]
+                let x = (i as f64 / (rows_n - 1) as f64 * 2.0 - 1.0) * long;
+                let cap = (1.0 - (x / long).powi(4)).max(0.0).sqrt();
+                let legs = lobe(x, -0.95) + lobe(x, 0.95);
+                let half = (0.74
+                    * cap
+                    * (0.56 + 0.44 * legs)
+                    * (1.0 + 0.08 * super::building::wobble(i as u32, seed ^ 0xf0f)))
+                .max(0.06);
+                let skew = 0.04 * super::building::wobble(40 + i as u32, seed ^ 0xf0f);
+                (0..cols)
+                    .map(|j| {
+                        let u = j as f64 / (cols - 1) as f64 * 2.0 - 1.0;
+                        at(
+                            x,
+                            0.03 + 0.035 * (1.0 - u * u) * cap,
+                            -1.3 + skew + u * half,
+                        )
+                    })
+                    .collect()
             })
             .collect();
-        for i in 0..n {
-            let (p0, p1) = (pts[i], pts[(i + 1) % n]);
-            // Wound so it faces up whichever way the frame turns.
-            let cross = (p0[0] - mid[0]) * (p1[2] - mid[2]) - (p0[2] - mid[2]) * (p1[0] - mid[0]);
-            let tri = if cross > 0.0 {
-                [mid, p0, p1]
-            } else {
-                [mid, p1, p0]
-            };
-            o.tri(
-                tri,
-                [0.0, 1.0, 0.0],
-                [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-                BuildingMat::Thatch,
-                [176, 156, 132],
-            );
-        }
+        fur_sheet(o, &rows, pelt, seed ^ 0xf0f, false);
+        let edge = shade_rgb(pelt, 0.92);
+        let side = |j: usize| -> Vec<V3> { rows.iter().map(|r| r[j]).collect() };
+        fur_fringe(o, &side(0), &side(1), edge, seed ^ 0xf1f);
+        fur_fringe(o, &side(cols - 1), &side(cols - 2), edge, seed ^ 0xf2f);
+        fur_fringe(o, &rows[0], &rows[1], edge, seed ^ 0xf3f);
+        fur_fringe(o, &rows[rows_n - 1], &rows[rows_n - 2], edge, seed ^ 0xf4f);
     } else {
         // A kitchen's or a home's: pans and a ladle from hooks on the beam, a kettle on the slab.
         for (k, s) in [-0.7, -0.35, 0.35].into_iter().enumerate() {
@@ -4777,6 +5010,42 @@ mod tests {
     fn town() -> crate::settlement::town::TownPlan {
         let flat = |_: f64, _: f64| 0.0;
         plan_town(&TownSite::new(7, 0.0, 0.0, 3.0, &flat))
+    }
+
+    /// Every storey has a solid over its head (the floor above or the top
+    /// ceiling), except under a stair well: a ray up from inside a room
+    /// hits it, which is how a game tells indoors from outdoors.
+    #[test]
+    #[ignore = "full"]
+    fn every_storey_has_a_solid_ceiling() {
+        let plan = town();
+        for b in &plan.buildings {
+            if b.form != crate::settlement::town::BuildingForm::Framed || !enterable(b) {
+                continue;
+            }
+            let p = plan_interior(b, InteriorUse::Own);
+            let solids = interior_solids(&p);
+            for (k, st) in p.storeys.iter().enumerate() {
+                let [a, bb] = st.entry;
+                let top = st.y + st.height;
+                let over = solids.iter().any(|q| {
+                    a > q.a0
+                        && a < q.a1
+                        && bb > q.b0
+                        && bb < q.b1
+                        && q.y0 > top - 0.05
+                        && q.y0 < top + 0.5
+                        && q.y1 > q.y0 + 0.01
+                });
+                assert!(
+                    over,
+                    "{:?} {}: nothing solid over storey {k}'s entry (top {top}, next floor {:?})",
+                    b.kind,
+                    b.id,
+                    p.storeys.get(k + 1).map(|s| s.y)
+                );
+            }
+        }
     }
 
     #[test]
