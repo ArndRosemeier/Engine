@@ -33,19 +33,55 @@ pub struct AlbedoMap {
 /// copying megabytes, and writing to a shared copy copies it first (so a
 /// change never shows through another map). Reads like a `[u8]`; make one
 /// from a `Vec<u8>` with `.into()`.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct MapBytes(std::sync::Arc<Vec<u8>>);
+#[derive(Clone, Default)]
+pub struct MapBytes(std::sync::Arc<MapData>);
+
+/// A map's bytes with their hash, worked out once and kept: megabytes are
+/// read through only the first time a renderer asks (a town's people share
+/// their maps, and each new one asked again).
+#[derive(Default)]
+struct MapData {
+    bytes: Vec<u8>,
+    hash: std::sync::OnceLock<u64>,
+}
+
+impl Clone for MapData {
+    /// A copy to write to: its hash is worked out afresh.
+    fn clone(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            hash: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl PartialEq for MapBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.shares(other) || self.0.bytes == other.0.bytes
+    }
+}
+
+impl Eq for MapBytes {}
 
 impl MapBytes {
     /// The bytes as a `Vec`, copied only if another map shares them.
     pub fn into_vec(self) -> Vec<u8> {
-        std::sync::Arc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone())
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(mine) => mine.bytes,
+            Err(shared) => shared.bytes.clone(),
+        }
     }
 
     /// A fast 64-bit hash of the bytes (several GB/s), to find maps with
-    /// the same texels; not for security.
+    /// the same texels; not for security. Worked out the first time it is
+    /// asked for and kept with the bytes (its copies have it too), so call
+    /// it where a model is loaded or built, off the main thread, and the
+    /// renderer finds it ready.
     pub fn content_hash(&self) -> u64 {
-        crate::world::content_hash(&self.0)
+        *self
+            .0
+            .hash
+            .get_or_init(|| crate::world::content_hash(&self.0.bytes))
     }
 
     /// Does another map hold these bytes too (a clone of this one, or the
@@ -62,8 +98,11 @@ impl MapBytes {
 }
 
 impl From<Vec<u8>> for MapBytes {
-    fn from(v: Vec<u8>) -> Self {
-        Self(std::sync::Arc::new(v))
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(std::sync::Arc::new(MapData {
+            bytes,
+            hash: std::sync::OnceLock::new(),
+        }))
     }
 }
 
@@ -76,21 +115,23 @@ impl FromIterator<u8> for MapBytes {
 impl std::ops::Deref for MapBytes {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        &self.0
+        &self.0.bytes
     }
 }
 
 impl std::ops::DerefMut for MapBytes {
     /// Copies the bytes first if another map shares them.
     fn deref_mut(&mut self) -> &mut [u8] {
-        let bytes: &mut Vec<u8> = std::sync::Arc::make_mut(&mut self.0);
-        bytes
+        let data = std::sync::Arc::make_mut(&mut self.0);
+        // (The bytes may change now: the hash is worked out again.)
+        data.hash = std::sync::OnceLock::new();
+        &mut data.bytes
     }
 }
 
 impl std::fmt::Debug for MapBytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "MapBytes({} bytes)", self.0.len())
+        write!(f, "MapBytes({} bytes)", self.0.bytes.len())
     }
 }
 
@@ -2032,6 +2073,15 @@ mod map_bytes_tests {
         assert_ne!(a.rgba.content_hash(), b.rgba.content_hash());
         b.rgba[0] = 1;
         assert_eq!(a.rgba.content_hash(), b.rgba.content_hash());
+        // The hash is kept with the bytes: it must follow every write.
+        let mut c = b.clone();
+        c.rgba[7] = 0;
+        for map in [&a, &b, &c] {
+            let fresh = crate::world::content_hash(&map.rgba);
+            assert_eq!(map.rgba.content_hash(), fresh);
+        }
+        assert_ne!(c.rgba.content_hash(), b.rgba.content_hash());
+        assert_eq!(c.rgba.clone().into_vec(), [1, 2, 3, 4, 5, 6, 7, 0]);
         assert_eq!(&b.rgba[..], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(b.rgba.clone().into_vec().len(), 8);
         assert_eq!(format!("{:?}", a.rgba), "MapBytes(8 bytes)");

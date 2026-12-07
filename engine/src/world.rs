@@ -255,11 +255,11 @@ pub(crate) fn texture_key(
         (None, None) => return None,
     };
     (share || map.rgba.len() >= 1 << 20).then(|| {
-        let mut h = content_hash(&map.rgba) ^ ((map.width as u64) << 32 | map.height as u64);
+        let mut h = map.rgba.content_hash() ^ ((map.width as u64) << 32 | map.height as u64);
         let mut mix = |v: u64| h = (h ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
         if let Some(m) = maps {
             for map in [&m.normal, &m.orm, &m.emissive] {
-                mix(map.as_ref().map_or(1, |n| content_hash(&n.rgba)));
+                mix(map.as_ref().map_or(1, |n| n.rgba.content_hash()));
             }
             mix(m.normal_scale.to_bits() as u64);
             mix(m.roughness.to_bits() as u64);
