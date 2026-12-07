@@ -559,6 +559,189 @@ fn heap(o: &mut Out, at: [f64; 3], rad: f64, size: f64, n: usize, c: Rgb, seed: 
     }
 }
 
+/// A hen house on legs with its ramp.
+fn draw_coop(o: &mut Out, detail: bool) {
+    use BuildingMat as M;
+    for (a, b) in [(-0.35, -0.45), (0.35, -0.45), (-0.35, 0.45), (0.35, 0.45)] {
+        o.cube(
+            a - 0.04,
+            a + 0.04,
+            0.0,
+            0.35,
+            b - 0.04,
+            b + 0.04,
+            M::Oak,
+            DARK,
+            false,
+        );
+    }
+    o.cube(-0.4, 0.4, 0.35, 0.95, -0.5, 0.5, M::Oak, TIMBER, false);
+    gable(o, -0.5, 0.5, 0.95, 1.25, -0.6, 0.6, M::Shingle, DARK);
+    if detail {
+        o.quad(
+            [
+                [-0.12, 0.4, 0.52],
+                [0.12, 0.4, 0.52],
+                [0.12, 0.0, 1.0],
+                [-0.12, 0.0, 1.0],
+            ],
+            [0.0, 0.77, 0.64],
+            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            M::Oak,
+            LIGHT_WOOD,
+        );
+    }
+}
+
+/// A bed of greens: cabbages, leeks or beans, one kind to a bed.
+fn garden_row(o: &mut Out, b: f64, id: u32) {
+    use BuildingMat as M;
+    let seed = id ^ ((b * 10.0) as i32 as u32);
+    let kind = ((wobble(1, seed) * 0.5 + 0.5) * 2.99) as u32;
+    let mut n = 0u32;
+    for row in [-0.2, 0.2] {
+        let mut a = -0.85;
+        while a < 0.86 {
+            n += 1;
+            let w = wobble(n, seed);
+            let c = shade(LEAVES, w);
+            match kind {
+                // Cabbages: a round head in a ring of loose leaves.
+                0 => {
+                    o.ball(
+                        [a, 0.2, b + row],
+                        [0.13, 0.07, 0.13],
+                        4,
+                        M::Thatch,
+                        shade(c, -0.3),
+                    );
+                    o.ball(
+                        [a, 0.24, b + row],
+                        [0.08, 0.075, 0.08],
+                        4,
+                        M::Plaster,
+                        [150, 176, 110],
+                    );
+                    a += 0.3;
+                }
+                // Leeks and onions: upright tufts.
+                1 => {
+                    o.tube(
+                        [a, 0.14, b + row],
+                        [a + 0.02 * w, 0.42, b + row],
+                        0.03,
+                        5,
+                        0.0,
+                        n,
+                        M::Thatch,
+                        c,
+                    );
+                    a += 0.14;
+                }
+                // Beans on a cane.
+                _ => {
+                    o.tube(
+                        [a, 0.1, b + row],
+                        [a, 1.2, b + row * 0.3],
+                        0.012,
+                        4,
+                        0.0,
+                        n,
+                        M::Oak,
+                        LIGHT_WOOD,
+                    );
+                    o.ball(
+                        [a, 0.6, b + row * 0.65],
+                        [0.09, 0.45, 0.09],
+                        4,
+                        M::Thatch,
+                        c,
+                    );
+                    a += 0.42;
+                }
+            }
+        }
+    }
+}
+
+/// Split logs stacked under the lean-to, their cut ends out.
+fn log_stack(o: &mut Out, id: u32) {
+    use BuildingMat as M;
+    let mut n = 0u32;
+    let mut y = 0.08;
+    let mut row = 0;
+    while y < 0.95 {
+        let shift = if row % 2 == 0 { 0.0 } else { 0.07 };
+        let mut b = -0.78 + shift;
+        while b < 0.78 {
+            n += 1;
+            let r = 0.065 + 0.015 * wobble(n, id);
+            let a = 0.03 * wobble(n + 500, id);
+            let c = shade(LIGHT_WOOD, wobble(n + 900, id));
+            o.tube([-0.3 + a, y, b], [0.32 + a, y, b], r, 7, 0.0, n, M::Oak, c);
+            b += 0.145;
+        }
+        y += 0.125;
+        row += 1;
+    }
+}
+
+/// Hens: white, brown and speckled, pecking round their house.
+fn hens(o: &mut Out, id: u32) {
+    use BuildingMat as M;
+    const FEATHERS: [Rgb; 4] = [
+        [236, 230, 214],
+        [150, 86, 46],
+        [118, 70, 40],
+        [196, 150, 96],
+    ];
+    for i in 0..5u32 {
+        let ang = 0.8 + i as f64 * 1.1 + 0.4 * wobble(i, id);
+        let d = 1.0 + 0.6 * (wobble(i + 10, id) * 0.5 + 0.5);
+        let (a, b) = (ang.cos() * d, ang.sin() * d + 0.6);
+        let yaw = wobble(i + 20, id) * std::f64::consts::PI;
+        let (fa, fb) = (yaw.cos(), yaw.sin());
+        let pecking = wobble(i + 30, id) > 0.2;
+        let c = FEATHERS[((wobble(i + 40, id) * 0.5 + 0.5) * 3.99) as usize];
+        let at = |f: f64, y: f64| [a + fa * f, y, b + fb * f];
+        // Body, tail, head with comb and beak; legs are too thin to see.
+        o.ball(at(0.0, 0.2), [0.13, 0.11, 0.13], 5, M::Plaster, c);
+        o.ball(
+            at(-0.12, 0.28),
+            [0.06, 0.08, 0.06],
+            4,
+            M::Plaster,
+            shade(c, -0.5),
+        );
+        let (hf, hy) = if pecking { (0.17, 0.12) } else { (0.13, 0.33) };
+        o.ball(at(hf, hy), [0.05, 0.055, 0.05], 4, M::Plaster, c);
+        o.ball(
+            at(hf, hy + 0.05),
+            [0.02, 0.025, 0.02],
+            3,
+            M::Plaster,
+            [190, 30, 26],
+        );
+        o.ball(
+            at(hf + 0.05, hy - 0.01),
+            [0.02, 0.012, 0.012],
+            3,
+            M::Plaster,
+            [214, 170, 60],
+        );
+        o.tube(
+            at(0.0, 0.0),
+            at(0.0, 0.11),
+            0.012,
+            4,
+            0.0,
+            i,
+            M::Plaster,
+            [214, 170, 60],
+        );
+    }
+}
+
 fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
     use BuildingMat as M;
     let sides = if detail { 10 } else { 6 };
@@ -816,6 +999,10 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             o.cube(-0.25, 0.25, 0.0, 0.5, -0.9, 0.9, M::Oak, DARK, false);
             flat(o, -0.2, 0.2, 0.45, -0.85, 0.85, M::Slate, WATER);
         }
+        FixtureKind::Woodpile if o.dress && detail => {
+            log_stack(o, f.id as u32);
+            lean(o, -0.4, 0.45, 1.25, 1.0, -0.9, 0.9, M::Shingle, TIMBER);
+        }
         FixtureKind::Woodpile => {
             o.cube(-0.3, 0.3, 0.0, 0.9, -0.8, 0.8, M::Oak, LIGHT_WOOD, false);
             if detail {
@@ -866,7 +1053,9 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     EARTH,
                     false,
                 );
-                if detail {
+                if detail && o.dress {
+                    garden_row(o, b, f.id as u32);
+                } else if detail {
                     for i in 0..5 {
                         let a = -0.8 + i as f64 * 0.4;
                         let top = 0.3 + r.range(0.0, 0.1);
@@ -916,37 +1105,11 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                 o.quad(p, [-1.0, 0.0, 0.0], uv, M::Plaster, c);
             }
         }
-        FixtureKind::Chickens => {
-            for (a, b) in [(-0.35, -0.45), (0.35, -0.45), (-0.35, 0.45), (0.35, 0.45)] {
-                o.cube(
-                    a - 0.04,
-                    a + 0.04,
-                    0.0,
-                    0.35,
-                    b - 0.04,
-                    b + 0.04,
-                    M::Oak,
-                    DARK,
-                    false,
-                );
-            }
-            o.cube(-0.4, 0.4, 0.35, 0.95, -0.5, 0.5, M::Oak, TIMBER, false);
-            gable(o, -0.5, 0.5, 0.95, 1.25, -0.6, 0.6, M::Shingle, DARK);
-            if detail {
-                o.quad(
-                    [
-                        [-0.12, 0.4, 0.52],
-                        [0.12, 0.4, 0.52],
-                        [0.12, 0.0, 1.0],
-                        [-0.12, 0.0, 1.0],
-                    ],
-                    [0.0, 0.77, 0.64],
-                    [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                    M::Oak,
-                    LIGHT_WOOD,
-                );
-            }
+        FixtureKind::Chickens if o.dress && detail => {
+            hens(o, f.id as u32);
+            draw_coop(o, detail);
         }
+        FixtureKind::Chickens => draw_coop(o, detail),
         FixtureKind::Grave => {
             o.cube(
                 -0.45,

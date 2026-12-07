@@ -1892,10 +1892,18 @@ fn roof(
         let mut eaves: Vec<(V3, V3)> = Vec::new();
         let mut rakes: Vec<(V3, V3)> = Vec::new();
         let mut ridges: Vec<(V3, V3)> = Vec::new();
+        // Each slope as (eave start, eave end, top end, top start).
+        let mut faces: Vec<[V3; 4]> = Vec::new();
         let mid = eave_y - thick * 0.5;
         if !hip {
             for side in [-1.0, 1.0] {
                 let qe = side * (qq + eave);
+                faces.push([
+                    to_local(-pp - verge, eave_y, qe),
+                    to_local(pp + verge, eave_y, qe),
+                    to_local(pp + verge, y + rise, 0.0),
+                    to_local(-pp - verge, y + rise, 0.0),
+                ]);
                 eaves.push((
                     to_local(-pp - verge, mid, qe),
                     to_local(pp + verge, mid, qe),
@@ -1919,6 +1927,15 @@ fn roof(
             let px = pp + eave;
             let ridge = (pp - qq).max(0.0);
             let c = |s: f64, t: f64| to_local(s * px, mid, t * ex);
+            let ct = |s: f64, t: f64| to_local(s * px, eave_y, t * ex);
+            let (r0, r1) = (
+                to_local(-ridge, y + rise, 0.0),
+                to_local(ridge, y + rise, 0.0),
+            );
+            faces.push([ct(-1.0, -1.0), ct(1.0, -1.0), r1, r0]);
+            faces.push([ct(1.0, 1.0), ct(-1.0, 1.0), r0, r1]);
+            faces.push([ct(-1.0, 1.0), ct(-1.0, -1.0), r0, r0]);
+            faces.push([ct(1.0, -1.0), ct(1.0, 1.0), r1, r1]);
             eaves.push((c(-1.0, -1.0), c(1.0, -1.0)));
             eaves.push((c(-1.0, 1.0), c(1.0, 1.0)));
             eaves.push((c(-1.0, -1.0), c(-1.0, 1.0)));
@@ -1939,12 +1956,49 @@ fn roof(
         let mut n = 0u32;
         let mut roll = |o: &mut Out, (a, bb): (V3, V3), r: f64, lumps: f64, mat, c| {
             n += 1;
-            o.tube(a, bb, r, 10, lumps, seed ^ n.wrapping_mul(0x51ed), mat, c);
+            let sides = if r < 0.07 { 5 } else { 10 };
+            o.tube(
+                a,
+                bb,
+                r,
+                sides,
+                lumps,
+                seed ^ n.wrapping_mul(0x51ed),
+                mat,
+                c,
+            );
         };
         match b.cover {
             RoofCover::Thatch => {
                 // Hand-laid thatch: a thick rounded edge all round, a raised ridge.
                 let ridge_tint = [228, 214, 190];
+                // Courses: each layer of straw laid over the one below
+                // shows as a rounded step across the slope.
+                let course_tint = [214, 200, 176];
+                for f in &faces {
+                    let lerp = |a: V3, c: V3, t: f64| {
+                        [
+                            a[0] + (c[0] - a[0]) * t,
+                            a[1] + (c[1] - a[1]) * t,
+                            a[2] + (c[2] - a[2]) * t,
+                        ]
+                    };
+                    let up = sub(f[3], f[0]);
+                    let slope = dot(up, up).sqrt();
+                    let k = (slope / 0.34).floor() as usize;
+                    for i in 1..k {
+                        let t = i as f64 / k as f64;
+                        let (a, bb) = (lerp(f[0], f[3], t), lerp(f[1], f[2], t));
+                        let d = sub(bb, a);
+                        if dot(d, d) < 0.09 {
+                            continue;
+                        }
+                        // Sunk so that a third shows above the slope.
+                        let a = [a[0], a[1] - 0.025, a[2]];
+                        let bb = [bb[0], bb[1] - 0.025, bb[2]];
+                        roll(o, (a, bb), 0.055, 0.18, m, course_tint);
+                    }
+                }
                 for e in eaves {
                     roll(o, e, thick * 0.62, 0.12, m, tint);
                 }
