@@ -407,6 +407,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloud_shadows"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "coast"
 version = "0.1.0"
 dependencies = [

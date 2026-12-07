@@ -14,6 +14,14 @@
 //!
 //! Coverage, density, storm darkness and drift come from the physical
 //! sky's [`crate::sky::SkyWeather`] as for the flat clouds.
+//!
+//! The clouds also shade the land: a map of how much sunlight gets through
+//! the shell, made each frame from the same shapes the sky draws, dims the
+//! sun wherever a cloud stands between it and the ground. Cloud shadows
+//! drift over the hills, the sun's light and its shadows go soft and faint
+//! under thin cloud, and the hazy air lies dark in a cloud's shadow, so
+//! rays fan out from the gaps. [`VolumetricClouds::shadows`] sets how
+//! strongly (1 by default, 0 for none).
 
 use crate::error::{EngineError, EngineResult};
 
@@ -32,6 +40,9 @@ pub struct VolumetricClouds {
     pub steps: u32,
     /// Wind, metres per second along +X and +Z.
     pub wind: [f32; 2],
+    /// How strongly the clouds shade the land, 0..1: 1 takes the sun as
+    /// the cloud between it and the ground does, 0 casts no cloud shadows.
+    pub shadows: f32,
 }
 
 impl Default for VolumetricClouds {
@@ -51,6 +62,7 @@ impl VolumetricClouds {
             detail: 0.45,
             steps: 40,
             wind: [6.0, 2.0],
+            shadows: 1.0,
         }
     }
 
@@ -84,6 +96,12 @@ impl VolumetricClouds {
         self
     }
 
+    /// How strongly the clouds shade the land, 0..1 (see the field).
+    pub fn shadows(mut self, strength: f32) -> Self {
+        self.shadows = strength;
+        self
+    }
+
     pub fn validate(&self) -> EngineResult<()> {
         let all = [
             self.bottom_m,
@@ -92,6 +110,7 @@ impl VolumetricClouds {
             self.detail,
             self.wind[0],
             self.wind[1],
+            self.shadows,
         ];
         if all.iter().any(|v| !v.is_finite()) {
             return Err(EngineError::InvalidValue(
@@ -108,6 +127,12 @@ impl VolumetricClouds {
             return Err(EngineError::InvalidValue(format!(
                 "volumetric clouds: detail {} must be within 0..1",
                 self.detail
+            )));
+        }
+        if !(0.0..=1.0).contains(&self.shadows) {
+            return Err(EngineError::InvalidValue(format!(
+                "volumetric clouds: shadows {} must be within 0..1",
+                self.shadows
             )));
         }
         if !(4..=256).contains(&self.steps) {
@@ -279,6 +304,8 @@ mod tests {
             .is_err());
         assert!(VolumetricClouds::cumulus().detail(2.0).validate().is_err());
         assert!(VolumetricClouds::cumulus().steps(1).validate().is_err());
+        assert!(VolumetricClouds::cumulus().shadows(1.5).validate().is_err());
+        assert!(VolumetricClouds::cumulus().shadows(0.0).validate().is_ok());
     }
 
     #[test]

@@ -89,7 +89,7 @@ impl Renderer {
         if draw_count {
             required_features |= wgpu::Features::MULTI_DRAW_INDIRECT_COUNT;
         }
-        let mut required_limits = wgpu::Limits::default();
+        let mut required_limits = scene_limits(&adapter);
         let mut texture_arrays = multi_draw
             && adapter
                 .features()
@@ -158,7 +158,7 @@ impl Renderer {
                 texture_arrays = false;
                 partial_table = false;
                 gpu_profile_interval = None;
-                required_limits = wgpu::Limits::default();
+                required_limits = scene_limits(&adapter);
                 adapter
                     .request_device(&describe(base_features, &required_limits))
                     .await
@@ -444,6 +444,7 @@ impl Renderer {
         }
         let ground_paint =
             ground_paint::GroundPaintGpu::new(&device, &queue, &pipelines.ground_paint_layout);
+        let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
         Ok(Self {
             ground_paint,
             pipeline_cache,
@@ -465,6 +466,7 @@ impl Renderer {
             crowd,
             sky,
             shadow,
+            cloud_shadow,
             shadow_vp: [glam::Mat4::IDENTITY; shadow::CASCADE_COUNT],
             shadow_draw: [true; shadow::CASCADE_COUNT],
             frame_no: 0,
@@ -754,5 +756,19 @@ impl Renderer {
             }
         }
         std::mem::take(&mut self.gpu_stats)
+    }
+}
+
+/// The limits every device asks for: the defaults, with room for the
+/// textures the lit shaders read (the scene's shadow, light, reflection,
+/// decal and cloud shadow maps plus a material's or the ground's own), which
+/// is more than the default 16 per stage. Every desktop GPU offers it.
+fn scene_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    wgpu::Limits {
+        max_sampled_textures_per_shader_stage: adapter
+            .limits()
+            .max_sampled_textures_per_shader_stage
+            .clamp(16, 32),
+        ..wgpu::Limits::default()
     }
 }
