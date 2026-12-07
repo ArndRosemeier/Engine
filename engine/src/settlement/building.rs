@@ -1,0 +1,2609 @@
+//! A planned building's shape: its look (washes, timbers, paint), its storeys
+//! (jettied out over the street), every window and door on every wall, and
+//! the chimney. The mesh ([`super::building_mesh`]) draws it from outside; an
+//! interior planner can furnish it from within, and both read this, so they
+//! agree.
+
+use super::rng::Rng;
+use super::town::{BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
+
+/// Surface materials. A game maps each to a texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum BuildingMat {
+    /// Lime plaster (its wash is the tint).
+    Plaster = 0,
+    /// Rubble stone.
+    Rubble = 1,
+    /// Dressed stone.
+    Ashlar = 2,
+    /// Oak: frames, beams, doors, the roof's underside.
+    Oak = 3,
+    /// Thatch.
+    Thatch = 4,
+    /// Clay tiles.
+    Tile = 5,
+    /// Slate.
+    Slate = 6,
+    /// Wooden shingles.
+    Shingle = 7,
+    /// Leaded glass.
+    Glass = 8,
+}
+
+/// How many [`BuildingMat`]s there are.
+pub const BUILDING_MAT_COUNT: usize = 9;
+
+impl BuildingMat {
+    /// Every material, in order.
+    pub const ALL: [BuildingMat; BUILDING_MAT_COUNT] = [
+        BuildingMat::Plaster,
+        BuildingMat::Rubble,
+        BuildingMat::Ashlar,
+        BuildingMat::Oak,
+        BuildingMat::Thatch,
+        BuildingMat::Tile,
+        BuildingMat::Slate,
+        BuildingMat::Shingle,
+        BuildingMat::Glass,
+    ];
+}
+
+/// An sRGB colour, 0..255.
+pub type Rgb = [u8; 3];
+
+/// Lime washes, ochres and pale earth colours for plaster.
+pub(crate) const WASHES: [Rgb; 8] = [
+    [244, 238, 224],
+    [238, 228, 204],
+    [232, 214, 178],
+    [226, 206, 170],
+    [236, 222, 212],
+    [214, 222, 214],
+    [240, 232, 214],
+    [222, 196, 160],
+];
+/// Old oak, from weathered silver-brown to almost black.
+pub(crate) const TIMBERS: [Rgb; 5] = [
+    [150, 120, 96],
+    [110, 82, 62],
+    [86, 62, 48],
+    [66, 48, 38],
+    [128, 104, 86],
+];
+/// Painted shutters and doors.
+pub(crate) const PAINTS: [Rgb; 6] = [
+    [120, 150, 110],
+    [150, 70, 54],
+    [80, 104, 130],
+    [176, 140, 74],
+    [116, 92, 70],
+    [96, 120, 96],
+];
+pub(crate) const STONES: [Rgb; 4] = [
+    [236, 228, 214],
+    [222, 214, 200],
+    [210, 204, 196],
+    [232, 220, 196],
+];
+
+/// A hole in a wall: from `s0` to `s1` along it (m from its first corner),
+/// `t0` to `t1` up from the storey's floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallOpening {
+    /// Start along the wall.
+    pub s0: f64,
+    /// End along the wall.
+    pub s1: f64,
+    /// Bottom over the storey's floor.
+    pub t0: f64,
+    /// Top over the storey's floor.
+    pub t1: f64,
+    /// A door (else a window).
+    pub door: bool,
+}
+
+/// The look of one building, rolled from its seed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// Plaster's wash.
+    pub wash: Rgb,
+    /// The timbers.
+    pub timber: Rgb,
+    /// Shutters and doors.
+    pub paint: Rgb,
+    /// Stone.
+    pub stone: Rgb,
+    /// How many windows have shutters (0..1).
+    pub shutters: f64,
+    /// How far each upper storey stands out (m), 0 for none.
+    pub jetty: f64,
+    /// Window spacing (m).
+    pub bay: f64,
+    /// The front door's outside colour.
+    pub door: Rgb,
+    /// The door is painted (else bare wood).
+    pub door_painted: bool,
+}
+
+/// Which wall of a storey: the front has the door.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallSide {
+    /// The street front.
+    Front = 0,
+    /// The right (+a).
+    Right = 1,
+    /// The back.
+    Back = 2,
+    /// The left (-a).
+    Left = 3,
+}
+
+/// One wall of a storey: from (a0, b0) to (a1, b1) in the building's frame,
+/// counter-clockwise seen from above.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HouseWall {
+    /// Which side.
+    pub id: WallSide,
+    /// Start, along u.
+    pub a0: f64,
+    /// Start, along v.
+    pub b0: f64,
+    /// End, along u.
+    pub a1: f64,
+    /// End, along v.
+    pub b1: f64,
+    /// Its windows and door.
+    pub opens: Vec<WallOpening>,
+}
+
+/// One storey: its floor and the walls' top over the building's floor (m),
+/// and its front and back (v).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HouseStorey {
+    /// Floor.
+    pub y0: f64,
+    /// Walls' top.
+    pub y1: f64,
+    /// Front (v).
+    pub front: f64,
+    /// Back (v).
+    pub back: f64,
+    /// The wall's material.
+    pub mat: BuildingMat,
+    /// The wall's colour (plaster's wash or the stone's).
+    pub tint: Rgb,
+    /// Plaster between timber framing.
+    pub timbered: bool,
+    /// Front, right, back, left.
+    pub walls: Vec<HouseWall>,
+}
+
+/// The wall a hearth is built against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChimneyWall {
+    /// -a.
+    Left,
+    /// +a.
+    Right,
+    /// The back.
+    Back,
+}
+
+/// Where the chimney's stack stands (its middle in the building's frame).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HouseChimney {
+    /// Along u.
+    pub a: f64,
+    /// Along v.
+    pub b: f64,
+    /// The hearth's wall.
+    pub wall: ChimneyWall,
+}
+
+/// A building's shape as the outside shows it and the inside must match.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HouseShape {
+    /// Colours and rolls.
+    pub look: Look,
+    /// Bottom up.
+    pub storeys: Vec<HouseStorey>,
+    /// The walls' top, where the roof sits.
+    pub top: f64,
+    /// The top storey's front (v).
+    pub front: f64,
+    /// The top storey's back (v).
+    pub back: f64,
+    /// The chimney, if any.
+    pub chimney: Option<HouseChimney>,
+}
+
+/// Inner wall thickness (m): the inside faces stand this far in from the outside ones.
+pub const WALL_THICK: f64 = 0.28;
+
+/// How high a house door's lintel is (m over the wall's foot): a 2.1 m hero
+/// clears it with a hand to spare.
+pub const DOOR_TOP: f64 = 2.35;
+
+fn pick<T: Copy>(r: &mut Rng, items: &[T]) -> T {
+    items[(r.float() * items.len() as f64).floor() as usize]
+}
+
+/// The look of `b`, rolled from its seed, and the rng left after it (the
+/// shape keeps rolling from there).
+fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
+    let wash = pick(r, &WASHES);
+    let timber = pick(r, &TIMBERS);
+    let paint = pick(r, &PAINTS);
+    let stone = pick(r, &STONES);
+    let shutters = r.range(0.2, 0.8);
+    let jetty = if b.kind != BuildingKind::Temple
+        && b.floors > 1
+        && b.wall != WallKind::Stone
+        && r.chance(if b.attached { 0.7 } else { 0.4 })
+    {
+        r.range(0.3, 0.5)
+    } else {
+        0.0
+    };
+    let bay = r.range(2.4, 3.1);
+    let door_painted = Rng::new(b.seed ^ 0xd00e).chance(0.5);
+    Look {
+        wash,
+        timber,
+        paint,
+        stone,
+        shutters,
+        jetty,
+        bay,
+        door: if door_painted { paint } else { timber },
+        door_painted,
+    }
+}
+
+/// The shape of `b` (see [`HouseShape`]). Pure and seeded.
+pub fn house_shape(b: &TownBuilding) -> HouseShape {
+    let mut r = Rng::new(b.seed);
+    let look = look_of(b, &mut r);
+    let (hu, hv) = (b.hu, b.hv);
+    if b.kind == BuildingKind::Temple {
+        // The hall: a low square of stone, small windows high up, a wide door at the front.
+        let h = b.floor_h;
+        let sides = [
+            (hu, -hv, hu, hv, WallSide::Right),
+            (hu, hv, -hu, hv, WallSide::Back),
+            (-hu, hv, -hu, -hv, WallSide::Left),
+            (-hu, -hv, hu, -hv, WallSide::Front),
+        ];
+        let mut walls = Vec::new();
+        for (a0, b0, a1, b1, id) in sides {
+            let len = (a1 - a0).hypot(b1 - b0);
+            let mut opens = Vec::new();
+            if id != WallSide::Front {
+                let mut s = 1.8;
+                while s < len - 1.2 {
+                    opens.push(WallOpening {
+                        s0: s - 0.35,
+                        s1: s + 0.35,
+                        t0: h - 2.1,
+                        t1: h - 1.3,
+                        door: false,
+                    });
+                    s += 2.6;
+                }
+            } else {
+                opens.push(WallOpening {
+                    s0: len / 2.0 - 1.1,
+                    s1: len / 2.0 + 1.1,
+                    t0: 0.0,
+                    t1: 3.2,
+                    door: true,
+                });
+            }
+            walls.push(HouseWall {
+                id,
+                a0,
+                b0,
+                a1,
+                b1,
+                opens,
+            });
+        }
+        return HouseShape {
+            look,
+            storeys: vec![HouseStorey {
+                y0: 0.0,
+                y1: h,
+                front: -hv,
+                back: hv,
+                mat: BuildingMat::Ashlar,
+                tint: look.stone,
+                timbered: false,
+                walls,
+            }],
+            top: h,
+            front: -hv,
+            back: hv,
+            chimney: None,
+        };
+    }
+    let wall_mat = if b.wall == WallKind::Stone {
+        if r.chance(0.6) {
+            BuildingMat::Rubble
+        } else {
+            BuildingMat::Ashlar
+        }
+    } else {
+        BuildingMat::Plaster
+    };
+    let tint = if b.wall == WallKind::Stone {
+        look.stone
+    } else {
+        look.wash
+    };
+    // The chimney first: no window where its breast stands against the wall inside.
+    let chim = chimney_of(b, &mut r);
+    let breast = match chim {
+        Some(_) if matches!(b.kind, BuildingKind::Smithy | BuildingKind::Bakery) => 1.2,
+        Some(_) => 0.9,
+        None => 0.0,
+    };
+    let mut storeys = Vec::new();
+    let (mut y, mut front, mut back) = (0.0, -hv, hv);
+    for f in 0..b.floors {
+        let h = b.floor_h;
+        // A jetty: each upper storey stands out over the street (and on free-standing houses over the back too).
+        if f > 0 && look.jetty > 0.0 {
+            front -= look.jetty;
+            if !b.attached {
+                back += look.jetty * 0.6;
+            }
+        }
+        let ground = f == 0;
+        // A stone ground floor under plastered or timbered upper floors, now and then.
+        let mat = if ground && b.wall != WallKind::Stone && b.floors > 1 && r.chance(0.3) {
+            BuildingMat::Rubble
+        } else {
+            wall_mat
+        };
+        let sides = [
+            (-hu, front, hu, front, WallSide::Front),
+            (hu, front, hu, back, WallSide::Right),
+            (hu, back, -hu, back, WallSide::Back),
+            (-hu, back, -hu, front, WallSide::Left),
+        ];
+        let mut walls = Vec::new();
+        for (a0, b0, a1, b1, id) in sides {
+            let len = (a1 - a0).hypot(b1 - b0);
+            let blind = b.attached && matches!(id, WallSide::Right | WallSide::Left);
+            // Where the breast is along this wall (s from its first corner).
+            let at = chim.and_then(|c| match (c.wall, id) {
+                (ChimneyWall::Back, WallSide::Back) => Some(hu - c.a),
+                (ChimneyWall::Right, WallSide::Right) => Some(c.b - front),
+                (ChimneyWall::Left, WallSide::Left) => Some(back - c.b),
+                _ => None,
+            });
+            let door = if ground && id == WallSide::Front {
+                Some(door_at(a0, a1, len))
+            } else {
+                None
+            };
+            let mut opens = if blind {
+                Vec::new()
+            } else {
+                openings(len, h, look.bay, door, ground, b.kind, &mut r)
+            };
+            if let Some(at) = at {
+                opens.retain(|q| q.s1 < at - breast || q.s0 > at + breast);
+            }
+            walls.push(HouseWall {
+                id,
+                a0,
+                b0,
+                a1,
+                b1,
+                opens,
+            });
+        }
+        let timbered = b.wall == WallKind::Timber && mat == BuildingMat::Plaster;
+        storeys.push(HouseStorey {
+            y0: y,
+            y1: y + h,
+            front,
+            back,
+            mat,
+            tint: if mat == BuildingMat::Plaster {
+                tint
+            } else {
+                look.stone
+            },
+            timbered,
+            walls,
+        });
+        y += h;
+    }
+    HouseShape {
+        look,
+        storeys,
+        top: y,
+        front,
+        back,
+        chimney: chim,
+    }
+}
+
+/// Where the hearth and its chimney go: over the forge or the oven at the back
+/// of a smithy or bakery, else against a gable wall; the inn's on its left
+/// wall, clear of the counter across the back.
+fn chimney_of(b: &TownBuilding, r: &mut Rng) -> Option<HouseChimney> {
+    if matches!(
+        b.kind,
+        BuildingKind::Stable | BuildingKind::Barn | BuildingKind::Temple
+    ) {
+        return None;
+    }
+    let ha = (b.hu - WALL_THICK).max(1.6);
+    let hb = (b.hv - WALL_THICK).max(1.6);
+    if b.kind == BuildingKind::Smithy {
+        let s = if r.chance(0.5) { -1.0 } else { 1.0 };
+        return Some(HouseChimney {
+            a: s * (ha - 1.0).min(1.2),
+            b: hb - 0.6,
+            wall: ChimneyWall::Back,
+        });
+    }
+    if b.kind == BuildingKind::Bakery {
+        return Some(HouseChimney {
+            a: 0.0,
+            b: hb - 0.7,
+            wall: ChimneyWall::Back,
+        });
+    }
+    if b.kind == BuildingKind::Inn {
+        return Some(if b.ridge_along_u {
+            HouseChimney {
+                a: -(ha - 0.45),
+                b: r.range(-0.5, 0.5),
+                wall: ChimneyWall::Left,
+            }
+        } else {
+            HouseChimney {
+                a: r.range(-0.5, 0.5),
+                b: hb - 0.45,
+                wall: ChimneyWall::Back,
+            }
+        });
+    }
+    let side = if r.chance(0.5) { -1.0 } else { 1.0 };
+    if b.ridge_along_u || hb < 2.2 {
+        return Some(HouseChimney {
+            a: side * (ha - 0.45),
+            b: r.range(-0.3, 0.3),
+            wall: if side < 0.0 {
+                ChimneyWall::Left
+            } else {
+                ChimneyWall::Right
+            },
+        });
+    }
+    Some(HouseChimney {
+        a: side * r.range(0.25, 0.5) * ha,
+        b: hb - 0.45,
+        wall: ChimneyWall::Back,
+    })
+}
+
+/// Where the door goes along the front wall (s from a0): the middle.
+fn door_at(a0: f64, a1: f64, len: f64) -> f64 {
+    if a1 > a0 {
+        -a0
+    } else {
+        len + a0
+    }
+}
+
+/// Windows (and the door) on a wall `len` long and `h` high.
+fn openings(
+    len: f64,
+    h: f64,
+    bay: f64,
+    door: Option<f64>,
+    ground: bool,
+    kind: BuildingKind,
+    r: &mut Rng,
+) -> Vec<WallOpening> {
+    let mut out: Vec<WallOpening> = Vec::new();
+    let shop = ground
+        && matches!(
+            kind,
+            BuildingKind::Workshop
+                | BuildingKind::Bakery
+                | BuildingKind::Smithy
+                | BuildingKind::Inn
+        );
+    if let Some(door) = door {
+        // A barn's doors take a loaded wagon.
+        let w = match kind {
+            BuildingKind::Barn => 3.4,
+            BuildingKind::Stable | BuildingKind::Smithy | BuildingKind::Mill => 1.9,
+            BuildingKind::Inn => 1.3,
+            _ => 1.05,
+        };
+        let top = match kind {
+            BuildingKind::Barn => 3.4,
+            BuildingKind::Stable => 2.5,
+            _ => DOOR_TOP,
+        };
+        out.push(WallOpening {
+            s0: door - w / 2.0,
+            s1: door + w / 2.0,
+            t0: 0.0,
+            t1: (h - 0.3).min(top),
+            door: true,
+        });
+    }
+    // Barns are dark inside: a few small vents high up, no windows.
+    if kind == BuildingKind::Barn {
+        for c in [len * 0.2, len * 0.8] {
+            if door.is_none_or(|d| (c - d).abs() > 2.6) {
+                out.push(WallOpening {
+                    s0: c - 0.3,
+                    s1: c + 0.3,
+                    t0: h - 1.2,
+                    t1: h - 0.7,
+                    door: false,
+                });
+            }
+        }
+        return out;
+    }
+    let n = ((len / bay).round() as i64).max(1);
+    for i in 0..n {
+        let c = (i as f64 + 0.5) * (len / n as f64);
+        let w = if shop {
+            1.4
+        } else if ground {
+            0.75
+        } else {
+            0.85
+        };
+        let hh = if shop {
+            1.2
+        } else if ground {
+            0.95
+        } else {
+            1.1
+        };
+        let t0 = if shop {
+            0.75
+        } else if ground {
+            1.0
+        } else {
+            0.85
+        };
+        if c - w / 2.0 < 0.45 || c + w / 2.0 > len - 0.45 {
+            continue;
+        }
+        if out
+            .iter()
+            .any(|q| q.door && c + w / 2.0 > q.s0 - 0.5 && c - w / 2.0 < q.s1 + 0.5)
+        {
+            continue;
+        }
+        if !shop && r.chance(0.12) {
+            continue; // a blank bay now and then
+        }
+        out.push(WallOpening {
+            s0: c - w / 2.0,
+            s1: c + w / 2.0,
+            t0,
+            t1: (h - 0.3).min(t0 + hh),
+            door: false,
+        });
+    }
+    out
+}
+
+/// How far the roof reaches out past the walls (m).
+pub fn eave_of(b: &TownBuilding) -> f64 {
+    if b.cover == RoofCover::Thatch {
+        0.6
+    } else {
+        0.42
+    }
+}
+
+/// The roof's rise over the walls' top (m) for the rectangle front..back.
+pub fn roof_rise(b: &TownBuilding, front: f64, back: f64) -> f64 {
+    (if b.ridge_along_u {
+        (back - front) / 2.0
+    } else {
+        b.hu
+    }) * b.pitch
+}
+
+/// The roof's top surface over (a, b) of a house (m over its floor).
+pub fn roof_at(b: &TownBuilding, s: &HouseShape, a: f64, bb: f64) -> f64 {
+    let along_u = b.ridge_along_u;
+    let mid = (s.front + s.back) / 2.0;
+    let (p_half, q_half) = if along_u {
+        (b.hu, (s.back - s.front) / 2.0)
+    } else {
+        ((s.back - s.front) / 2.0, b.hu)
+    };
+    let (p, q) = if along_u {
+        (a, bb - mid)
+    } else {
+        (bb - mid, a)
+    };
+    let rise = q_half * b.pitch;
+    let mut h = rise - q.abs() * b.pitch;
+    if b.roof == RoofKind::Hip && p_half > q_half * 0.6 {
+        // The hip ends fall from the ridge's ends to the eaves.
+        let ridge = (p_half - q_half).max(0.0);
+        let e = eave_of(b);
+        h = h.min(rise - (p.abs() - ridge).max(0.0) * (rise + e * b.pitch) / (p_half + e - ridge));
+    }
+    s.top + h
+}
+
+/// A house's chimney stack: its middle, half width, and from where it comes
+/// out of the roof to its top.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChimneyStack {
+    /// Middle along u.
+    pub a: f64,
+    /// Middle along v.
+    pub b: f64,
+    /// Half its side.
+    pub half: f64,
+    /// Bottom (inside the roof), over the floor.
+    pub y0: f64,
+    /// Top, over the floor.
+    pub y1: f64,
+}
+
+/// The chimney stack of `b` with shape `s`, if it has one.
+pub fn chimney_stack(b: &TownBuilding, s: &HouseShape) -> Option<ChimneyStack> {
+    let c = s.chimney?;
+    let mut r = Rng::new(b.seed ^ 0xc41e);
+    let half = 0.32;
+    let y1 = s.top + roof_rise(b, s.front, s.back) + r.range(0.7, 1.2);
+    let mut y0 = f64::INFINITY;
+    for da in [-half, half] {
+        for db in [-half, half] {
+            y0 = y0.min(roof_at(b, s, c.a + da, c.b + db));
+        }
+    }
+    Some(ChimneyStack {
+        a: c.a,
+        b: c.b,
+        half,
+        y0: y0 - 0.25,
+        y1,
+    })
+}
+
+// ---------------------------------------------------------------- the mesh
+
+/// A building as triangles: positions relative to an origin, normals, uv in
+/// metres (divide by a texture's tile size), a material and a tint per vertex.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BuildingMesh {
+    /// Positions (m, relative to the origin given).
+    pub position: Vec<[f32; 3]>,
+    /// Unit normals.
+    pub normal: Vec<[f32; 3]>,
+    /// Texture coordinates in metres.
+    pub uv: Vec<[f32; 2]>,
+    /// Material per vertex.
+    pub mat: Vec<BuildingMat>,
+    /// Tint per vertex (multiplies the texture).
+    pub tint: Vec<Rgb>,
+    /// Triangles.
+    pub index: Vec<u32>,
+}
+
+impl BuildingMesh {
+    /// Triangles in it.
+    pub fn triangle_count(&self) -> usize {
+        self.index.len() / 3
+    }
+    /// Appends `other` (positions already relative to the same origin).
+    pub fn append(&mut self, other: &BuildingMesh) {
+        let base = self.position.len() as u32;
+        self.position.extend_from_slice(&other.position);
+        self.normal.extend_from_slice(&other.normal);
+        self.uv.extend_from_slice(&other.uv);
+        self.mat.extend_from_slice(&other.mat);
+        self.tint.extend_from_slice(&other.tint);
+        self.index.extend(other.index.iter().map(|i| i + base));
+    }
+}
+
+pub(crate) type V3 = [f64; 3];
+pub(crate) type V2 = [f64; 2];
+const WHITE: Rgb = [255, 255, 255];
+/// The dome's tint over slate: weathered copper green.
+const DOME: Rgb = [150, 200, 178];
+/// How far timber framing stands out of the plaster, m.
+const FRAME_D: f64 = 0.045;
+
+/// The building's frame: local a along u, b along v, y up from the floor.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Frame {
+    pub(crate) cx: f64,
+    pub(crate) cz: f64,
+    pub(crate) ux: f64,
+    pub(crate) uz: f64,
+    pub(crate) vx: f64,
+    pub(crate) vz: f64,
+    pub(crate) y: f64,
+    pub(crate) o: V3,
+}
+
+impl Frame {
+    fn point(&self, a: f64, y: f64, b: f64) -> V3 {
+        [
+            self.cx + self.ux * a + self.vx * b - self.o[0],
+            self.y + y - self.o[1],
+            self.cz + self.uz * a + self.vz * b - self.o[2],
+        ]
+    }
+    fn dir(&self, a: f64, y: f64, b: f64) -> V3 {
+        let x = self.ux * a + self.vx * b;
+        let z = self.uz * a + self.vz * b;
+        let l = (x * x + y * y + z * z).sqrt();
+        let l = if l == 0.0 { 1.0 } else { l };
+        [x / l, y / l, z / l]
+    }
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+pub(crate) fn normalise(v: V3) -> V3 {
+    let l = dot(v, v).sqrt();
+    let l = if l == 0.0 { 1.0 } else { l };
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+fn neg(v: V3) -> V3 {
+    [-v[0], -v[1], -v[2]]
+}
+fn f32s(v: V3) -> [f32; 3] {
+    [v[0] as f32, v[1] as f32, v[2] as f32]
+}
+
+/// UV in metres for a planar face with normal n: the two axes in its plane.
+fn plane_uv(q: V3, n: V3) -> V2 {
+    if n[1].abs() > 0.5 {
+        [q[0], q[2]]
+    } else if n[0].abs() > 0.5 {
+        [q[2], q[1]]
+    } else {
+        [q[0], q[1]]
+    }
+}
+
+/// Collects triangles in a building's frame.
+pub(crate) struct Out {
+    pub(crate) t: Frame,
+    pub(crate) m: BuildingMesh,
+}
+
+impl Out {
+    fn vertex(&mut self, p: V3, n: [f32; 3], uv: V2, m: BuildingMat, c: Rgb) {
+        self.m.position.push(f32s(p));
+        self.m.normal.push(n);
+        self.m.uv.push([uv[0] as f32, uv[1] as f32]);
+        self.m.mat.push(m);
+        self.m.tint.push(c);
+    }
+
+    /// A quad from four local corners (any winding: turned to face `n`).
+    pub(crate) fn quad(&mut self, p: [V3; 4], n: V3, uv: [V2; 4], m: BuildingMat, c: Rgb) {
+        let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
+        let wn = self.t.dir(n[0], n[1], n[2]);
+        let base = self.m.position.len() as u32;
+        for i in 0..4 {
+            self.vertex(w[i], f32s(wn), uv[i], m, c);
+        }
+        let cr = cross(sub(w[2], w[0]), sub(w[3], w[1]));
+        if dot(cr, wn) >= 0.0 {
+            self.m
+                .index
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        } else {
+            self.m
+                .index
+                .extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
+        }
+    }
+
+    pub(crate) fn tri(&mut self, p: [V3; 3], n: V3, uv: [V2; 3], m: BuildingMat, c: Rgb) {
+        let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
+        let wn = self.t.dir(n[0], n[1], n[2]);
+        let base = self.m.position.len() as u32;
+        for i in 0..3 {
+            self.vertex(w[i], f32s(wn), uv[i], m, c);
+        }
+        let cr = cross(sub(w[1], w[0]), sub(w[2], w[0]));
+        if dot(cr, wn) >= 0.0 {
+            self.m.index.extend_from_slice(&[base, base + 1, base + 2]);
+        } else {
+            self.m.index.extend_from_slice(&[base, base + 2, base + 1]);
+        }
+    }
+
+    /// An axis-aligned box in local space; `bottom` false leaves the underside out.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cube(
+        &mut self,
+        a0: f64,
+        a1: f64,
+        y0: f64,
+        y1: f64,
+        b0: f64,
+        b1: f64,
+        m: BuildingMat,
+        c: Rgb,
+        bottom: bool,
+    ) {
+        let mut faces: Vec<([V3; 4], V3)> = vec![
+            (
+                [[a0, y0, b0], [a1, y0, b0], [a1, y1, b0], [a0, y1, b0]],
+                [0.0, 0.0, -1.0],
+            ),
+            (
+                [[a1, y0, b1], [a0, y0, b1], [a0, y1, b1], [a1, y1, b1]],
+                [0.0, 0.0, 1.0],
+            ),
+            (
+                [[a0, y0, b1], [a0, y0, b0], [a0, y1, b0], [a0, y1, b1]],
+                [-1.0, 0.0, 0.0],
+            ),
+            (
+                [[a1, y0, b0], [a1, y0, b1], [a1, y1, b1], [a1, y1, b0]],
+                [1.0, 0.0, 0.0],
+            ),
+            (
+                [[a0, y1, b0], [a1, y1, b0], [a1, y1, b1], [a0, y1, b1]],
+                [0.0, 1.0, 0.0],
+            ),
+        ];
+        if bottom {
+            faces.push((
+                [[a0, y0, b1], [a1, y0, b1], [a1, y0, b0], [a0, y0, b0]],
+                [0.0, -1.0, 0.0],
+            ));
+        }
+        for (p, n) in faces {
+            self.quad(p, n, p.map(|q| plane_uv(q, n)), m, c);
+        }
+    }
+}
+
+/// One wall's run in the frame: its start, direction and outward normal.
+#[derive(Clone, Copy)]
+struct Run {
+    a0: f64,
+    b0: f64,
+    da: f64,
+    db: f64,
+    na: f64,
+    nb: f64,
+}
+
+impl Run {
+    fn p(&self, s: f64, t: f64, d: f64) -> V3 {
+        [
+            self.a0 + self.da * s + self.na * d,
+            t,
+            self.b0 + self.db * s + self.nb * d,
+        ]
+    }
+    fn n(&self) -> V3 {
+        [self.na, 0.0, self.nb]
+    }
+}
+
+/// The front door's outside: paint on the plaster layer, bare wood on oak (lifted).
+fn door_face(l: &Look) -> (BuildingMat, Rgb) {
+    if l.door_painted {
+        (
+            BuildingMat::Plaster,
+            l.door.map(|v| (v as f64 * 0.9).round() as u8),
+        )
+    } else {
+        (
+            BuildingMat::Oak,
+            l.door
+                .map(|v| (255.0 * (v as f64 / 150.0).min(1.0).sqrt()).round() as u8),
+        )
+    }
+}
+
+/// A plastered wall seen from afar: its tint carries frames and windows on average.
+fn far_wall(c: Rgb, l: &Look, timbered: bool) -> Rgb {
+    let k = if timbered { 0.3 } else { 0.0 };
+    let dim = 0.86;
+    [0, 1, 2].map(|i| ((c[i] as f64 * (1.0 - k) + l.timber[i] as f64 * k) * dim).round() as u8)
+}
+
+/// A shut plinth's top over the floor, on a lattice that keeps neighbours apart.
+fn plinth_top(b: &TownBuilding) -> f64 {
+    ((b.floor_y + 0.05) / 0.02).ceil() * 0.02 + 0.004 * (b.id % 5) as f64 - b.floor_y
+}
+
+/// A box lying on the wall face from (s0, t0) to (s1, t1), `d` thick (outwards).
+#[allow(clippy::too_many_arguments)]
+fn frame_box(
+    o: &mut Out,
+    w: &Run,
+    s0: f64,
+    s1: f64,
+    t0: f64,
+    t1: f64,
+    d: f64,
+    m: BuildingMat,
+    c: Rgb,
+) {
+    let n = w.n();
+    o.quad(
+        [
+            w.p(s0, t0, d),
+            w.p(s1, t0, d),
+            w.p(s1, t1, d),
+            w.p(s0, t1, d),
+        ],
+        n,
+        [[s0, t0], [s1, t0], [s1, t1], [s0, t1]],
+        m,
+        c,
+    );
+    o.quad(
+        [
+            w.p(s0, t1, 0.0),
+            w.p(s1, t1, 0.0),
+            w.p(s1, t1, d),
+            w.p(s0, t1, d),
+        ],
+        [0.0, 1.0, 0.0],
+        [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        m,
+        c,
+    );
+    o.quad(
+        [
+            w.p(s0, t0, 0.0),
+            w.p(s1, t0, 0.0),
+            w.p(s1, t0, d),
+            w.p(s0, t0, d),
+        ],
+        [0.0, -1.0, 0.0],
+        [[s0, 0.0], [s1, 0.0], [s1, d], [s0, d]],
+        m,
+        c,
+    );
+    o.quad(
+        [
+            w.p(s0, t0, 0.0),
+            w.p(s0, t1, 0.0),
+            w.p(s0, t1, d),
+            w.p(s0, t0, d),
+        ],
+        [-w.da, 0.0, -w.db],
+        [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        m,
+        c,
+    );
+    o.quad(
+        [
+            w.p(s1, t0, 0.0),
+            w.p(s1, t1, 0.0),
+            w.p(s1, t1, d),
+            w.p(s1, t0, d),
+        ],
+        [w.da, 0.0, w.db],
+        [[t0, 0.0], [t1, 0.0], [t1, d], [t0, d]],
+        m,
+        c,
+    );
+}
+
+/// One storey of one wall: the face with holes for its openings, their
+/// reveals, glass, frames, sills and shutters, the door leaf, timber framing.
+#[allow(clippy::too_many_arguments)]
+fn wall(
+    o: &mut Out,
+    a0: f64,
+    b0: f64,
+    a1: f64,
+    b1: f64,
+    y0: f64,
+    y1: f64,
+    opens: &[WallOpening],
+    m: BuildingMat,
+    c: Rgb,
+    detail: bool,
+    l: &Look,
+    timbered: bool,
+    r: &mut Rng,
+) {
+    let len = (a1 - a0).hypot(b1 - b0);
+    let (da, db) = ((a1 - a0) / len, (b1 - b0) / len);
+    let w = Run {
+        a0,
+        b0,
+        da,
+        db,
+        na: db,
+        nb: -da,
+    };
+    let n = w.n();
+    // The face, split on a grid at the openings' edges.
+    let mut ss = vec![0.0, len];
+    let mut ts = vec![y0, y1];
+    for q in opens {
+        ss.extend([q.s0, q.s1]);
+        ts.extend([y0 + q.t0, y0 + q.t1]);
+    }
+    ss.sort_by(f64::total_cmp);
+    ss.dedup();
+    ts.sort_by(f64::total_cmp);
+    ts.dedup();
+    for i in 0..ss.len() - 1 {
+        for j in 0..ts.len() - 1 {
+            let sm = (ss[i] + ss[i + 1]) / 2.0;
+            let tm = (ts[j] + ts[j + 1]) / 2.0 - y0;
+            if opens
+                .iter()
+                .any(|q| sm > q.s0 && sm < q.s1 && tm > q.t0 && tm < q.t1)
+            {
+                continue;
+            }
+            let (s0, s1, t0, t1) = (ss[i], ss[i + 1], ts[j], ts[j + 1]);
+            o.quad(
+                [
+                    w.p(s0, t0, 0.0),
+                    w.p(s1, t0, 0.0),
+                    w.p(s1, t1, 0.0),
+                    w.p(s0, t1, 0.0),
+                ],
+                n,
+                [[s0, t0], [s1, t0], [s1, t1], [s0, t1]],
+                m,
+                c,
+            );
+        }
+    }
+    let (frame_mat, frame_tint) = if m == BuildingMat::Plaster {
+        (BuildingMat::Oak, l.timber)
+    } else {
+        (BuildingMat::Ashlar, l.stone)
+    };
+    for q in opens {
+        let (t0, t1) = (y0 + q.t0, y0 + q.t1);
+        let back = if q.door { 0.12 } else { 0.16 };
+        if detail {
+            // Reveals.
+            o.quad(
+                [
+                    w.p(q.s0, t0, 0.0),
+                    w.p(q.s0, t1, 0.0),
+                    w.p(q.s0, t1, -back),
+                    w.p(q.s0, t0, -back),
+                ],
+                [da, 0.0, db],
+                [[0.0, t0], [0.0, t1], [back, t1], [back, t0]],
+                m,
+                c,
+            );
+            o.quad(
+                [
+                    w.p(q.s1, t0, 0.0),
+                    w.p(q.s1, t1, 0.0),
+                    w.p(q.s1, t1, -back),
+                    w.p(q.s1, t0, -back),
+                ],
+                [-da, 0.0, -db],
+                [[0.0, t0], [0.0, t1], [back, t1], [back, t0]],
+                m,
+                c,
+            );
+            o.quad(
+                [
+                    w.p(q.s0, t1, 0.0),
+                    w.p(q.s1, t1, 0.0),
+                    w.p(q.s1, t1, -back),
+                    w.p(q.s0, t1, -back),
+                ],
+                [0.0, -1.0, 0.0],
+                [[q.s0, 0.0], [q.s1, 0.0], [q.s1, back], [q.s0, back]],
+                m,
+                c,
+            );
+            if !q.door {
+                o.quad(
+                    [
+                        w.p(q.s0, t0, 0.0),
+                        w.p(q.s1, t0, 0.0),
+                        w.p(q.s1, t0, -back),
+                        w.p(q.s0, t0, -back),
+                    ],
+                    [0.0, 1.0, 0.0],
+                    [[q.s0, 0.0], [q.s1, 0.0], [q.s1, back], [q.s0, back]],
+                    m,
+                    c,
+                );
+            }
+        }
+        let d = if detail { -back } else { -0.02 };
+        let pane = [
+            w.p(q.s0, t0, d),
+            w.p(q.s1, t0, d),
+            w.p(q.s1, t1, d),
+            w.p(q.s0, t1, d),
+        ];
+        let puv = [[q.s0, t0], [q.s1, t0], [q.s1, t1], [q.s0, t1]];
+        if q.door {
+            // (The roll is kept so the rest of the walls roll as before.)
+            r.chance(0.5);
+            let (fm, ft) = door_face(l);
+            o.quad(pane, n, puv, fm, ft);
+        } else {
+            o.quad(pane, n, puv, BuildingMat::Glass, WHITE);
+        }
+        if !detail {
+            continue;
+        }
+        // Frame, and a sill under windows.
+        let (fw, fo) = (0.09, 0.035);
+        frame_box(
+            o,
+            &w,
+            q.s0 - fw,
+            q.s0,
+            t0,
+            t1 + fw,
+            fo,
+            frame_mat,
+            frame_tint,
+        );
+        frame_box(
+            o,
+            &w,
+            q.s1,
+            q.s1 + fw,
+            t0,
+            t1 + fw,
+            fo,
+            frame_mat,
+            frame_tint,
+        );
+        frame_box(o, &w, q.s0, q.s1, t1, t1 + fw, fo, frame_mat, frame_tint);
+        if !q.door {
+            frame_box(
+                o,
+                &w,
+                q.s0 - fw - 0.04,
+                q.s1 + fw + 0.04,
+                t0 - 0.07,
+                t0,
+                fo,
+                frame_mat,
+                frame_tint,
+            );
+            // Shutters, folded back against the wall.
+            if r.float() < l.shutters {
+                let hw = (q.s1 - q.s0) / 2.0;
+                frame_box(
+                    o,
+                    &w,
+                    q.s0 - fw - hw,
+                    q.s0 - fw - 0.01,
+                    t0,
+                    t1,
+                    0.03,
+                    frame_mat,
+                    frame_tint,
+                );
+                frame_box(
+                    o,
+                    &w,
+                    q.s1 + fw + 0.01,
+                    q.s1 + fw + hw,
+                    t0,
+                    t1,
+                    0.03,
+                    frame_mat,
+                    frame_tint,
+                );
+            }
+        }
+    }
+    if detail && timbered {
+        frame_wall(o, &w, len, y0, y1, opens, l, r);
+    }
+}
+
+/// Timber framing over a plastered storey: corner posts, rails, posts at the openings, braces.
+#[allow(clippy::too_many_arguments)]
+fn frame_wall(
+    o: &mut Out,
+    w: &Run,
+    len: f64,
+    y0: f64,
+    y1: f64,
+    opens: &[WallOpening],
+    l: &Look,
+    r: &mut Rng,
+) {
+    let (bw, d, c) = (0.2, FRAME_D, l.timber);
+    let bx = |o: &mut Out, s0: f64, s1: f64, t0: f64, t1: f64| {
+        frame_box(o, w, s0, s1, t0, t1, d, BuildingMat::Oak, c)
+    };
+    bx(o, 0.0, len, y0, y0 + bw);
+    bx(o, 0.0, len, y1 - bw, y1);
+    bx(o, 0.0, bw, y0 + bw, y1 - bw);
+    bx(o, len - bw, len, y0 + bw, y1 - bw);
+    // Posts beside the openings, and between them where the gap is wide.
+    let mut posts: Vec<f64> = Vec::new();
+    for q in opens {
+        posts.extend([q.s0 - 0.09 - bw / 2.0, q.s1 + 0.09 + bw / 2.0]);
+    }
+    posts.sort_by(f64::total_cmp);
+    let mut all = vec![bw / 2.0];
+    all.extend(posts);
+    all.push(len - bw / 2.0);
+    let mut keep: Vec<f64> = Vec::new();
+    for p in all {
+        if let Some(&last) = keep.last() {
+            if p - last > 1.7 {
+                let k = ((p - last) / 1.5).ceil() as usize;
+                for i in 1..k {
+                    keep.push(last + ((p - last) * i as f64) / k as f64);
+                }
+            }
+        }
+        if keep.last().is_none_or(|&last| p - last > 0.5) {
+            keep.push(p);
+        }
+    }
+    if keep.len() > 2 {
+        for &p in &keep[1..keep.len() - 1] {
+            if !opens.iter().any(|q| p > q.s0 - 0.05 && p < q.s1 + 0.05) {
+                bx(o, p - bw / 2.0, p + bw / 2.0, y0 + bw, y1 - bw);
+            }
+        }
+    }
+    // A rail at window-sill height, and braces in the blank panels.
+    for i in 0..keep.len().saturating_sub(1) {
+        let (s0, s1) = (keep[i] + bw / 2.0, keep[i + 1] - bw / 2.0);
+        if s1 - s0 < 0.6 {
+            continue;
+        }
+        if opens
+            .iter()
+            .any(|q| (s0 + s1) / 2.0 > q.s0 && (s0 + s1) / 2.0 < q.s1)
+        {
+            continue;
+        }
+        let mid = y0 + (y1 - y0) * 0.42;
+        bx(o, s0, s1, mid - 0.08, mid + 0.08);
+        if s1 - s0 > 1.1 && r.chance(0.8) {
+            let left = r.chance(0.5);
+            let (sa, sb) = if left { (s0, s1) } else { (s1, s0) };
+            brace_on(o, w, sa, y0 + bw, sb, mid - 0.08, 0.17, d, c);
+            brace_on(o, w, sb, mid + 0.08, sa, y1 - bw, 0.17, d, c);
+        }
+    }
+}
+
+/// A diagonal timber on the wall face from (s0, t0) to (s1, t1), cut to its panel.
+#[allow(clippy::too_many_arguments)]
+fn brace_on(o: &mut Out, w: &Run, s0: f64, t0: f64, s1: f64, t1: f64, bw: f64, d: f64, c: Rgb) {
+    let (ds, dt) = (s1 - s0, t1 - t0);
+    let l = ds.hypot(dt);
+    let l = if l == 0.0 { 1.0 } else { l };
+    let (os, ot) = ((-dt / l) * (bw / 2.0), (ds / l) * (bw / 2.0));
+    let q = clip_to_box(
+        vec![
+            [s0 - os, t0 - ot],
+            [s1 - os, t1 - ot],
+            [s1 + os, t1 + ot],
+            [s0 + os, t0 + ot],
+        ],
+        s0.min(s1),
+        s0.max(s1),
+        t0.min(t1),
+        t0.max(t1),
+    );
+    if q.len() < 3 {
+        return;
+    }
+    let uv_of = |p: V2| {
+        [
+            (p[0] - s0) * ds / l + (p[1] - t0) * dt / l,
+            -(p[0] - s0) * dt / l + (p[1] - t0) * ds / l,
+        ]
+    };
+    for i in 1..q.len() - 1 {
+        let f = [q[0], q[i], q[i + 1], q[i + 1]];
+        o.quad(
+            f.map(|p| w.p(p[0], p[1], d)),
+            w.n(),
+            f.map(uv_of),
+            BuildingMat::Oak,
+            c,
+        );
+    }
+    for i in 0..q.len() {
+        let ([s, t], [s2, t2]) = (q[i], q[(i + 1) % q.len()]);
+        let el = (s2 - s).hypot(t2 - t);
+        if el < 1e-4 {
+            continue;
+        }
+        let ms = (s + s2) / 2.0 - (s0 + s1) / 2.0;
+        let mt = (t + t2) / 2.0 - (t0 + t1) / 2.0;
+        let nrm = [w.da * ms, mt, w.db * ms];
+        o.quad(
+            [
+                w.p(s, t, 0.0),
+                w.p(s2, t2, 0.0),
+                w.p(s2, t2, d),
+                w.p(s, t, d),
+            ],
+            nrm,
+            [[0.0, 0.0], [el, 0.0], [el, d], [0.0, d]],
+            BuildingMat::Oak,
+            c,
+        );
+    }
+}
+
+/// A convex polygon (s, t points) cut to the box s0..s1 × t0..t1.
+fn clip_to_box(poly: Vec<V2>, s0: f64, s1: f64, t0: f64, t1: f64) -> Vec<V2> {
+    let mut out = poly;
+    for (k, v, keep) in [
+        (0usize, s0, 1.0),
+        (0, s1, -1.0),
+        (1, t0, 1.0),
+        (1, t1, -1.0),
+    ] {
+        let mut next = Vec::new();
+        for i in 0..out.len() {
+            let (a, b) = (out[i], out[(i + 1) % out.len()]);
+            let (da, db) = ((a[k] - v) * keep, (b[k] - v) * keep);
+            if da >= 0.0 {
+                next.push(a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let f = da / (da - db);
+                next.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+            }
+        }
+        out = next;
+        if out.len() < 3 {
+            return Vec::new();
+        }
+    }
+    out
+}
+
+fn cover_mat(c: RoofCover) -> BuildingMat {
+    match c {
+        RoofCover::Thatch => BuildingMat::Thatch,
+        RoofCover::Tile => BuildingMat::Tile,
+        RoofCover::Slate => BuildingMat::Slate,
+        RoofCover::Shingle => BuildingMat::Shingle,
+    }
+}
+
+/// The roof's thickness at the eave (m).
+pub fn roof_thick(b: &TownBuilding) -> f64 {
+    if b.cover == RoofCover::Thatch {
+        0.38
+    } else {
+        0.14
+    }
+}
+
+/// How the roof is drawn: ridge along u or v, hip or gable, attached or not.
+struct RoofForm {
+    along_u: bool,
+    hip: bool,
+    attached: bool,
+}
+
+/// The roof over the rectangle a0..a1 × b0..b1 whose walls end at `y`.
+#[allow(clippy::too_many_arguments)]
+fn roof(
+    o: &mut Out,
+    b: &TownBuilding,
+    form: &RoofForm,
+    a0: f64,
+    a1: f64,
+    b0: f64,
+    b1: f64,
+    y: f64,
+    l: &Look,
+    detail: bool,
+) {
+    let m = cover_mat(b.cover);
+    let thick = roof_thick(b);
+    let eave = eave_of(b);
+    let tint: Rgb = match b.cover {
+        RoofCover::Thatch => [255, 246, 228],
+        RoofCover::Tile => [255, 236, 226],
+        _ => WHITE,
+    };
+    let along_u = form.along_u;
+    let (pp, qq) = if along_u {
+        ((a1 - a0) / 2.0, (b1 - b0) / 2.0)
+    } else {
+        ((b1 - b0) / 2.0, (a1 - a0) / 2.0)
+    };
+    let (ca, cb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
+    let to_local = |p: f64, h: f64, q: f64| -> V3 {
+        if along_u {
+            [ca + p, h, cb + q]
+        } else {
+            [ca + q, h, cb + p]
+        }
+    };
+    let rise = qq * b.pitch;
+    let verge = if form.attached && along_u { 0.02 } else { 0.3 };
+    let hip = form.hip && pp > qq * 0.6;
+    let eave_y = y - eave * b.pitch;
+    let down = |v: V3| [v[0], v[1] - thick, v[2]];
+    if !hip {
+        for side in [-1.0, 1.0] {
+            let n = normalise([0.0, qq, side * rise]);
+            let nl = if along_u {
+                [0.0, n[1], n[2]]
+            } else {
+                [n[2], n[1], 0.0]
+            };
+            let qe = side * (qq + eave);
+            let slope = (qq + eave).hypot(rise + eave * b.pitch);
+            let top = [
+                to_local(-pp - verge, eave_y, qe),
+                to_local(pp + verge, eave_y, qe),
+                to_local(pp + verge, y + rise, 0.0),
+                to_local(-pp - verge, y + rise, 0.0),
+            ];
+            let uv = [
+                [-pp - verge, 0.0],
+                [pp + verge, 0.0],
+                [pp + verge, slope],
+                [-pp - verge, slope],
+            ];
+            o.quad(top, nl, uv, m, tint);
+            let under = top.map(down);
+            o.quad(under, neg(nl), uv, BuildingMat::Oak, l.timber);
+            // The eave's edge and the verges.
+            let en = if along_u {
+                [0.0, 0.0, side]
+            } else {
+                [side, 0.0, 0.0]
+            };
+            o.quad(
+                [top[0], top[1], under[1], under[0]],
+                en,
+                [[-pp, 0.0], [pp, 0.0], [pp, thick], [-pp, thick]],
+                m,
+                tint,
+            );
+            for e in [0, 1] {
+                let (i, j) = if e == 0 { (0, 3) } else { (1, 2) };
+                let s = if e == 0 { -1.0 } else { 1.0 };
+                let vn = if along_u {
+                    [s, 0.0, 0.0]
+                } else {
+                    [0.0, 0.0, s]
+                };
+                o.quad(
+                    [top[i], top[j], under[j], under[i]],
+                    vn,
+                    [[0.0, 0.0], [slope, 0.0], [slope, thick], [0.0, thick]],
+                    m,
+                    tint,
+                );
+            }
+        }
+        // The gables: wall triangles at both ends, framed on timber houses.
+        for e in [-1.0, 1.0] {
+            let p = e * pp;
+            let gm = if b.wall == WallKind::Stone {
+                BuildingMat::Rubble
+            } else {
+                BuildingMat::Plaster
+            };
+            let gc = if b.wall == WallKind::Stone {
+                l.stone
+            } else if detail {
+                l.wash
+            } else {
+                far_wall(l.wash, l, b.wall == WallKind::Timber)
+            };
+            let n = if along_u {
+                [e, 0.0, 0.0]
+            } else {
+                [0.0, 0.0, e]
+            };
+            o.tri(
+                [
+                    to_local(p, y, -qq),
+                    to_local(p, y, qq),
+                    to_local(p, y + rise - 0.05, 0.0),
+                ],
+                n,
+                [[-qq, y], [qq, y], [0.0, y + rise]],
+                gm,
+                gc,
+            );
+            if detail && b.wall == WallKind::Timber {
+                let off = e * 0.04;
+                let post = |o: &mut Out, q0: f64, q1: f64, h0: f64, h1: f64| {
+                    let pts = [
+                        to_local(p + off, h0, q0),
+                        to_local(p + off, h0, q1),
+                        to_local(p + off, h1, q1),
+                        to_local(p + off, h1, q0),
+                    ];
+                    o.quad(
+                        pts,
+                        n,
+                        [[q0, h0], [q1, h0], [q1, h1], [q0, h1]],
+                        BuildingMat::Oak,
+                        l.timber,
+                    );
+                };
+                let strut = |o: &mut Out, q0: f64, h0: f64, q1: f64, h1: f64| {
+                    let (dq, dh) = (q1 - q0, h1 - h0);
+                    let ll = dq.hypot(dh);
+                    let ll = if ll == 0.0 { 1.0 } else { ll };
+                    let (wq, wh) = ((-dh / ll) * 0.08, (dq / ll) * 0.08);
+                    let cut = clip_to_box(
+                        vec![
+                            [q0 - wq, h0 - wh],
+                            [q1 - wq, h1 - wh],
+                            [q1 + wq, h1 + wh],
+                            [q0 + wq, h0 + wh],
+                        ],
+                        -qq,
+                        qq,
+                        h0.min(h1),
+                        h0.max(h1),
+                    );
+                    let uv_of = |v: V2| {
+                        [
+                            ((v[0] - q0) * dq + (v[1] - h0) * dh) / ll,
+                            ((v[0] - q0) * -dh + (v[1] - h0) * dq) / ll + 0.08,
+                        ]
+                    };
+                    for i in 1..cut.len().saturating_sub(1) {
+                        let f = [cut[0], cut[i], cut[i + 1], cut[i + 1]];
+                        o.quad(
+                            f.map(|v| to_local(p + off, v[1], v[0])),
+                            n,
+                            f.map(uv_of),
+                            BuildingMat::Oak,
+                            l.timber,
+                        );
+                    }
+                };
+                let collar = y + rise * 0.45;
+                let half = qq * 0.55;
+                post(o, -half, half, collar - 0.09, collar + 0.09);
+                strut(o, -qq * 0.8, y + 0.1, -half * 0.45, collar - 0.09);
+                strut(o, qq * 0.8, y + 0.1, half * 0.45, collar - 0.09);
+                post(o, -qq, qq, y - 0.1, y + 0.1);
+            }
+            // A small window high in the gable.
+            if detail && rise > 2.2 {
+                let off = e * 0.03;
+                let (h0, h1) = (y + rise * 0.3, y + rise * 0.3 + 0.7);
+                o.quad(
+                    [
+                        to_local(p + off, h0, -0.3),
+                        to_local(p + off, h0, 0.3),
+                        to_local(p + off, h1, 0.3),
+                        to_local(p + off, h1, -0.3),
+                    ],
+                    n,
+                    [[-0.3, h0], [0.3, h0], [0.3, h1], [-0.3, h1]],
+                    BuildingMat::Glass,
+                    WHITE,
+                );
+            }
+        }
+        // The ridge.
+        let ry = y + rise + 0.06;
+        let rc = [
+            to_local(-pp - verge, ry, -0.14),
+            to_local(pp + verge, ry, -0.14),
+            to_local(pp + verge, ry, 0.14),
+            to_local(-pp - verge, ry, 0.14),
+        ];
+        o.quad(
+            rc,
+            [0.0, 1.0, 0.0],
+            [[-pp, 0.0], [pp, 0.0], [pp, 0.28], [-pp, 0.28]],
+            m,
+            tint,
+        );
+    } else {
+        // A hip roof: two trapezoids along the ridge and two triangles at the ends, all at one pitch.
+        let ex = qq + eave;
+        let ridge = (pp - qq).max(0.0);
+        let mut tops: Vec<([V3; 4], V3)> = Vec::new();
+        for side in [-1.0, 1.0] {
+            let n = normalise([0.0, qq, side * rise]);
+            let nl = if along_u {
+                [0.0, n[1], n[2]]
+            } else {
+                [n[2], n[1], 0.0]
+            };
+            tops.push((
+                [
+                    to_local(-pp - eave, eave_y, side * ex),
+                    to_local(pp + eave, eave_y, side * ex),
+                    to_local(ridge, y + rise, 0.0),
+                    to_local(-ridge, y + rise, 0.0),
+                ],
+                nl,
+            ));
+        }
+        for side in [-1.0, 1.0] {
+            let n = normalise([side * rise, qq, 0.0]);
+            let nl = if along_u {
+                [n[0], n[1], 0.0]
+            } else {
+                [0.0, n[1], n[0]]
+            };
+            let apex = to_local(side * ridge, y + rise, 0.0);
+            let a = to_local(side * (pp + eave), eave_y, -ex);
+            let c = to_local(side * (pp + eave), eave_y, ex);
+            o.tri(
+                [a, c, apex],
+                nl,
+                [[-ex, 0.0], [ex, 0.0], [0.0, (qq + eave).hypot(rise)]],
+                m,
+                tint,
+            );
+            o.tri(
+                [down(a), down(c), down(apex)],
+                neg(nl),
+                [[-ex, 0.0], [ex, 0.0], [0.0, 1.0]],
+                BuildingMat::Oak,
+                l.timber,
+            );
+        }
+        for (p, n) in tops {
+            let slope = (qq + eave).hypot(rise);
+            o.quad(
+                p,
+                n,
+                [[-pp, 0.0], [pp, 0.0], [ridge, slope], [-ridge, slope]],
+                m,
+                tint,
+            );
+            o.quad(
+                p.map(down),
+                neg(n),
+                [[-pp, 0.0], [pp, 0.0], [ridge, 1.0], [-ridge, 1.0]],
+                BuildingMat::Oak,
+                l.timber,
+            );
+            o.quad(
+                [p[0], p[1], down(p[1]), down(p[0])],
+                [n[0], 0.0, n[2]],
+                [[-pp, 0.0], [pp, 0.0], [pp, thick], [-pp, thick]],
+                m,
+                tint,
+            );
+        }
+    }
+}
+
+/// A flight's steps: each rises at most this much (m), and is this deep (m).
+pub const STEP_RISE: f64 = 0.18;
+/// A step's tread (m).
+pub const STEP_TREAD: f64 = 0.3;
+const STEP_LEAST: f64 = 0.12;
+
+/// A box in a building's frame (u across, v from the front), its top over the floor (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntranceBox {
+    /// Across.
+    pub u0: f64,
+    /// Across.
+    pub u1: f64,
+    /// Along v.
+    pub v0: f64,
+    /// Along v.
+    pub v1: f64,
+    /// Top over the building's floor.
+    pub top: f64,
+    /// Material.
+    pub mat: BuildingMat,
+}
+
+/// What stands in front of a building's door: platforms and steps, and posts in the way.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entrance {
+    /// Walked on.
+    pub floors: Vec<EntranceBox>,
+    /// Solid from the ground up.
+    pub posts: Vec<EntranceBox>,
+}
+
+fn steps_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Vec<EntranceBox> {
+    let rise = top + b.floor_y - b.door_ground_y;
+    if rise <= STEP_LEAST {
+        return Vec::new();
+    }
+    let risers = ((rise / STEP_RISE).ceil() as usize).max(2);
+    let n = risers - 1;
+    let h = rise / risers as f64;
+    (0..n)
+        .map(|i| EntranceBox {
+            u0: -half,
+            u1: half,
+            v0: front - STEP_TREAD * (n - i) as f64,
+            v1: front,
+            top: top - h * (n - i) as f64,
+            mat: BuildingMat::Ashlar,
+        })
+        .collect()
+}
+
+struct Porch {
+    w: f64,
+    f0: f64,
+    f1: f64,
+    top: f64,
+    cols: Vec<f64>,
+}
+
+fn porch(b: &TownBuilding, detail: bool) -> Porch {
+    let w = (b.hu - 0.4).min(3.6);
+    let d = 2.2;
+    let n = if detail { 4 } else { 2 };
+    Porch {
+        w,
+        f0: -b.hv - d,
+        f1: -b.hv,
+        top: b.floor_h - 0.6,
+        cols: (0..n)
+            .map(|i| -w + 0.3 + ((2.0 * w - 0.6) * i as f64) / (n - 1) as f64)
+            .collect(),
+    }
+}
+
+/// A seat of rule's corner towers: half their side (m).
+const TOWER_HALF: f64 = 2.1;
+
+fn ruler_towers(b: &TownBuilding) -> [(f64, f64, f64); 2] {
+    let top = b.floors as f64 * b.floor_h + 6.5;
+    [-1.0, 1.0].map(|s| (s * (b.hu - 0.6), -b.hv + 0.6, top))
+}
+
+/// The porch, steps and columns before a building's door.
+pub fn building_entrance(b: &TownBuilding) -> Entrance {
+    if b.kind == BuildingKind::Temple {
+        let p = porch(b, true);
+        let floor = EntranceBox {
+            u0: -p.w - 0.4,
+            u1: p.w + 0.4,
+            v0: p.f0 - 0.5,
+            v1: p.f1,
+            top: 0.25,
+            mat: BuildingMat::Rubble,
+        };
+        let posts = p
+            .cols
+            .iter()
+            .map(|&a| EntranceBox {
+                u0: a - 0.25,
+                u1: a + 0.25,
+                v0: p.f0 + 0.1,
+                v1: p.f0 + 0.6,
+                top: p.top,
+                mat: BuildingMat::Ashlar,
+            })
+            .collect();
+        let mut floors = vec![floor];
+        floors.extend(steps_up(b, p.f0 - 0.5, 0.25, p.w.min(1.6)));
+        return Entrance { floors, posts };
+    }
+    if b.trade == "ruler" {
+        let landing = EntranceBox {
+            u0: -3.2,
+            u1: 3.2,
+            v0: -b.hv - 2.4,
+            v1: -b.hv - 0.06,
+            top: 0.0,
+            mat: BuildingMat::Ashlar,
+        };
+        let mut floors = vec![landing];
+        floors.extend(steps_up(b, -b.hv - 2.4, 0.0, 3.2));
+        let posts = ruler_towers(b)
+            .iter()
+            .map(|&(a, bb, top)| EntranceBox {
+                u0: a - TOWER_HALF,
+                u1: a + TOWER_HALF,
+                v0: bb - TOWER_HALF,
+                v1: bb + TOWER_HALF,
+                top,
+                mat: BuildingMat::Ashlar,
+            })
+            .collect();
+        return Entrance { floors, posts };
+    }
+    let mut floors = Vec::new();
+    if let Some(d) = b.door_landing {
+        floors.push(EntranceBox {
+            u0: -0.9,
+            u1: 0.9,
+            v0: -b.hv - d,
+            v1: -b.hv - 0.06,
+            top: b.door_ground_y - b.floor_y,
+            mat: BuildingMat::Ashlar,
+        });
+    }
+    floors.extend(steps_up(b, -b.hv - 0.06, 0.0, 0.7));
+    Entrance {
+        floors,
+        posts: Vec::new(),
+    }
+}
+
+fn draw_entrance(o: &mut Out, b: &TownBuilding, l: &Look) {
+    let down = b.floor_y - b.ground_y + 0.3;
+    for f in building_entrance(b).floors {
+        o.cube(f.u0, f.u1, -down, f.top, f.v0, f.v1, f.mat, l.stone, false);
+    }
+}
+
+fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bool) {
+    let (hu, hv, l) = (b.hu, b.hv, &s.look);
+    let plinth_down = b.floor_y - b.ground_y + 0.3;
+    o.cube(
+        -hu - 0.06,
+        hu + 0.06,
+        -plinth_down,
+        plinth_top(b),
+        -hv - 0.06,
+        hv + 0.06,
+        BuildingMat::Rubble,
+        l.stone,
+        false,
+    );
+    if detail {
+        draw_entrance(o, b, l);
+    }
+    for (f, st) in s.storeys.iter().enumerate() {
+        let y = st.y0;
+        if f > 0 && st.front < s.storeys[f - 1].front {
+            let f0 = s.storeys[f - 1].front;
+            let front = st.front;
+            let back = if s.storeys[f - 1].timbered {
+                f0 - FRAME_D
+            } else {
+                f0 + 0.05
+            };
+            if detail {
+                let mut a = -hu + 0.3;
+                while a < hu - 0.1 {
+                    o.cube(
+                        a - 0.08,
+                        a + 0.08,
+                        y - 0.18,
+                        y,
+                        front,
+                        back,
+                        BuildingMat::Oak,
+                        l.timber,
+                        true,
+                    );
+                    a += 0.62;
+                }
+            }
+            // The jetty's underside.
+            o.quad(
+                [
+                    [-hu, y - 0.18, front],
+                    [hu, y - 0.18, front],
+                    [hu, y - 0.18, f0],
+                    [-hu, y - 0.18, f0],
+                ],
+                [0.0, -1.0, 0.0],
+                [[-hu, front], [hu, front], [hu, f0], [-hu, f0]],
+                BuildingMat::Oak,
+                l.timber,
+            );
+        }
+        let tn = if st.mat == BuildingMat::Plaster && !detail {
+            far_wall(st.tint, l, st.timbered)
+        } else {
+            st.tint
+        };
+        for w in &st.walls {
+            wall(
+                o,
+                w.a0,
+                w.b0,
+                w.a1,
+                w.b1,
+                st.y0,
+                st.y1,
+                &w.opens,
+                st.mat,
+                tn,
+                detail,
+                l,
+                st.timbered,
+                r,
+            );
+        }
+    }
+    let form = RoofForm {
+        along_u: b.ridge_along_u,
+        hip: b.roof == RoofKind::Hip,
+        attached: b.attached,
+    };
+    roof(o, b, &form, -hu, hu, s.front, s.back, s.top, l, detail);
+    if let Some(k) = chimney_stack(b, s) {
+        o.cube(
+            k.a - k.half,
+            k.a + k.half,
+            k.y0,
+            k.y1,
+            k.b - k.half,
+            k.b + k.half,
+            BuildingMat::Rubble,
+            l.stone,
+            false,
+        );
+        if detail {
+            o.cube(
+                k.a - 0.4,
+                k.a + 0.4,
+                k.y1,
+                k.y1 + 0.1,
+                k.b - 0.4,
+                k.b + 0.4,
+                BuildingMat::Ashlar,
+                l.stone,
+                true,
+            );
+        }
+    }
+}
+
+fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bool) {
+    let (hu, hv, l) = (b.hu, b.hv, &s.look);
+    let plinth_down = b.floor_y - b.ground_y + 0.3;
+    let stone = BuildingMat::Ashlar;
+    o.cube(
+        -hu - 0.15,
+        hu + 0.15,
+        -plinth_down,
+        0.25,
+        -hv - 0.15,
+        hv + 0.15,
+        BuildingMat::Rubble,
+        l.stone,
+        false,
+    );
+    let h = b.floor_h;
+    for w in &s.storeys[0].walls {
+        wall(
+            o, w.a0, w.b0, w.a1, w.b1, 0.0, h, &w.opens, stone, l.stone, detail, l, false, r,
+        );
+    }
+    roof(
+        o,
+        b,
+        &RoofForm {
+            along_u: false,
+            hip: true,
+            attached: false,
+        },
+        -hu,
+        hu,
+        -hv,
+        hv,
+        h,
+        l,
+        detail,
+    );
+    portico(o, b, l, detail);
+    // The sanctuary: a round drum rising out of the hall's middle, a ring of windows, a dome and a lantern.
+    let Some(sa) = b.sanctuary else { return };
+    let n = 16;
+    let rr = sa.r;
+    let ring = |rad: f64, k: usize| -> V2 {
+        let t = (k as f64 / n as f64) * std::f64::consts::TAU;
+        [t.cos() * rad, t.sin() * rad]
+    };
+    for k in 0..n {
+        let ([a0, b0], [a1, b1]) = (ring(rr, k), ring(rr, k + 1));
+        let len = (a1 - a0).hypot(b1 - b0);
+        let y0 = h - 0.6;
+        let opens = if k % 2 == 0 {
+            vec![WallOpening {
+                s0: len / 2.0 - 0.3,
+                s1: len / 2.0 + 0.3,
+                t0: sa.h - y0 - 2.3,
+                t1: sa.h - y0 - 0.9,
+                door: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        wall(
+            o, a0, b0, a1, b1, y0, sa.h, &opens, stone, l.stone, detail, l, false, r,
+        );
+    }
+    let cr = rr + 0.25;
+    if detail {
+        for k in 0..n {
+            let ([a0, b0], [a1, b1], [c0, d0], [c1, d1]) =
+                (ring(rr, k), ring(rr, k + 1), ring(cr, k), ring(cr, k + 1));
+            let (ma, mb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
+            let ml = ma.hypot(mb).max(1e-9);
+            let seg = (c1 - c0).hypot(d1 - d0);
+            o.quad(
+                [
+                    [c0, sa.h, d0],
+                    [c1, sa.h, d1],
+                    [c1, sa.h + 0.3, d1],
+                    [c0, sa.h + 0.3, d0],
+                ],
+                [ma / ml, 0.0, mb / ml],
+                [[0.0, 0.0], [seg, 0.0], [seg, 0.3], [0.0, 0.3]],
+                stone,
+                l.stone,
+            );
+            o.quad(
+                [
+                    [a0, sa.h + 0.3, b0],
+                    [a1, sa.h + 0.3, b1],
+                    [c1, sa.h + 0.3, d1],
+                    [c0, sa.h + 0.3, d0],
+                ],
+                [0.0, 1.0, 0.0],
+                [[0.0, 0.0], [seg, 0.0], [seg, 0.25], [0.0, 0.25]],
+                stone,
+                l.stone,
+            );
+        }
+    }
+    let bands = if detail { 5 } else { 3 };
+    let rise = rr * 0.9;
+    let y0 = sa.h + 0.3;
+    let lr = (rr * 0.2).max(0.7);
+    let dome = BuildingMat::Slate;
+    let at = |i: usize| -> V2 {
+        let t = (i as f64 / bands as f64) * (lr / rr).acos();
+        [t.cos() * rr, y0 + t.sin() * rise]
+    };
+    for i in 0..bands {
+        let ([r0, h0], [r1, h1]) = (at(i), at(i + 1));
+        let sl = (r0 - r1).hypot(h1 - h0);
+        for k in 0..n {
+            let ([a0, b0], [a1, b1]) = (ring(1.0, k), ring(1.0, k + 1));
+            let (ma, mb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
+            let ml = ma.hypot(mb);
+            let nrm = normalise([(ma / ml) * (h1 - h0), r0 - r1, (mb / ml) * (h1 - h0)]);
+            let seg = (a1 - a0).hypot(b1 - b0);
+            let (w0, w1) = (seg * r0, seg * r1);
+            let fi = i as f64;
+            o.quad(
+                [
+                    [a0 * r0, h0, b0 * r0],
+                    [a1 * r0, h0, b1 * r0],
+                    [a1 * r1, h1, b1 * r1],
+                    [a0 * r1, h1, b0 * r1],
+                ],
+                nrm,
+                [
+                    [0.0, fi * sl],
+                    [w0, fi * sl],
+                    [(w0 + w1) / 2.0, (fi + 1.0) * sl],
+                    [(w0 - w1) / 2.0, (fi + 1.0) * sl],
+                ],
+                dome,
+                DOME,
+            );
+        }
+    }
+    // The lantern: a small open drum of posts with a cap and a finial.
+    let ly = at(bands)[1];
+    let lh = 1.1 + rr * 0.08;
+    if detail {
+        for k in 0..6 {
+            let t = (k as f64 / 6.0) * std::f64::consts::TAU;
+            let (px, pz) = (t.cos() * (lr - 0.12), t.sin() * (lr - 0.12));
+            o.cube(
+                px - 0.1,
+                px + 0.1,
+                ly,
+                ly + lh,
+                pz - 0.1,
+                pz + 0.1,
+                stone,
+                l.stone,
+                false,
+            );
+        }
+    } else {
+        o.cube(
+            -lr * 0.8,
+            lr * 0.8,
+            ly,
+            ly + lh,
+            -lr * 0.8,
+            lr * 0.8,
+            stone,
+            l.stone,
+            false,
+        );
+    }
+    o.cube(
+        -lr - 0.1,
+        lr + 0.1,
+        ly + lh,
+        ly + lh + 0.25,
+        -lr - 0.1,
+        lr + 0.1,
+        stone,
+        l.stone,
+        true,
+    );
+    o.cube(
+        -lr * 0.55,
+        lr * 0.55,
+        ly + lh + 0.25,
+        ly + lh + 0.65,
+        -lr * 0.55,
+        lr * 0.55,
+        dome,
+        DOME,
+        false,
+    );
+    o.cube(
+        -0.12,
+        0.12,
+        ly + lh + 0.65,
+        ly + lh + 1.4,
+        -0.12,
+        0.12,
+        stone,
+        l.stone,
+        false,
+    );
+}
+
+/// The temple's porch: columns before the door under a low pediment.
+fn portico(o: &mut Out, b: &TownBuilding, l: &Look, detail: bool) {
+    let stone = BuildingMat::Ashlar;
+    let p = porch(b, detail);
+    let d = p.f1 - p.f0;
+    draw_entrance(o, b, l);
+    for &a in &p.cols {
+        o.cube(
+            a - 0.25,
+            a + 0.25,
+            0.25,
+            p.top,
+            p.f0 + 0.1,
+            p.f0 + 0.6,
+            stone,
+            l.stone,
+            false,
+        );
+    }
+    o.cube(
+        -p.w - 0.2,
+        p.w + 0.2,
+        p.top,
+        p.top + 0.55,
+        p.f0,
+        p.f1,
+        stone,
+        l.stone,
+        true,
+    );
+    let y = p.top + 0.55;
+    let rise = (p.w + 0.2) * 0.38;
+    let e = p.w + 0.3;
+    o.tri(
+        [
+            [-e, y, p.f0 - 0.05],
+            [e, y, p.f0 - 0.05],
+            [0.0, y + rise, p.f0 - 0.05],
+        ],
+        [0.0, 0.0, -1.0],
+        [[-e, 0.0], [e, 0.0], [0.0, rise]],
+        stone,
+        l.stone,
+    );
+    let sl = e.hypot(rise);
+    let m = if b.cover == RoofCover::Tile {
+        BuildingMat::Tile
+    } else {
+        BuildingMat::Slate
+    };
+    for side in [-1.0, 1.0] {
+        o.quad(
+            [
+                [side * e, y, p.f0 - 0.1],
+                [0.0, y + rise, p.f0 - 0.1],
+                [0.0, y + rise, p.f1 + 0.5],
+                [side * e, y, p.f1 + 0.5],
+            ],
+            normalise([side * rise, e, 0.0]),
+            [[0.0, 0.0], [sl, 0.0], [sl, d + 0.6], [0.0, d + 0.6]],
+            m,
+            WHITE,
+        );
+    }
+}
+
+/// What makes a great hall a seat of rule: corner towers with merlons and slate caps, banners by the door.
+fn seat_of_rule(o: &mut Out, b: &TownBuilding, s: &HouseShape, detail: bool) {
+    let stone = s.look.stone;
+    let down = b.floor_y - b.ground_y + 0.3;
+    let h = TOWER_HALF;
+    for (ta, tb, top) in ruler_towers(b) {
+        o.cube(
+            ta - h,
+            ta + h,
+            -down,
+            top,
+            tb - h,
+            tb + h,
+            BuildingMat::Ashlar,
+            stone,
+            false,
+        );
+        if detail {
+            for k in 0..4 {
+                for i in 0..3 {
+                    let sx = -h + 0.35 + i as f64 * 1.4;
+                    let w = 0.45;
+                    let (a0, a1, b0, b1) = match k {
+                        0 => (sx, sx + w * 2.0, -h, -h + 0.5),
+                        1 => (sx, sx + w * 2.0, h - 0.5, h),
+                        2 => (-h, -h + 0.5, sx, sx + w * 2.0),
+                        _ => (h - 0.5, h, sx, sx + w * 2.0),
+                    };
+                    o.cube(
+                        ta + a0,
+                        ta + a1,
+                        top,
+                        top + 0.9,
+                        tb + b0,
+                        tb + b1,
+                        BuildingMat::Ashlar,
+                        stone,
+                        false,
+                    );
+                }
+            }
+        }
+        let cap_h = 3.2;
+        let y = top;
+        let (i0, i1) = (h - 0.3, h - 0.3);
+        let apex = [ta, y + cap_h, tb];
+        let faces: [([V3; 3], V3); 4] = [
+            (
+                [[ta - i0, y, tb - i0], [ta + i1, y, tb - i0], apex],
+                [0.0, h, -cap_h],
+            ),
+            (
+                [[ta + i1, y, tb - i0], [ta + i1, y, tb + i1], apex],
+                [cap_h, h, 0.0],
+            ),
+            (
+                [[ta + i1, y, tb + i1], [ta - i0, y, tb + i1], apex],
+                [0.0, h, cap_h],
+            ),
+            (
+                [[ta - i0, y, tb + i1], [ta - i0, y, tb - i0], apex],
+                [-cap_h, h, 0.0],
+            ),
+        ];
+        for (p, n) in faces {
+            o.tri(
+                p,
+                n,
+                p.map(|q| [q[0] + q[2], q[1]]),
+                BuildingMat::Slate,
+                [96, 100, 112],
+            );
+        }
+        if detail {
+            let mut y0 = 3.0;
+            while y0 < top - 2.0 {
+                o.cube(
+                    ta - 0.12,
+                    ta + 0.12,
+                    y0,
+                    y0 + 1.1,
+                    tb - h - 0.02,
+                    tb - h + 0.05,
+                    BuildingMat::Slate,
+                    [34, 30, 28],
+                    false,
+                );
+                y0 += 3.4;
+            }
+        }
+    }
+    if detail {
+        for sd in [-1.0, 1.0] {
+            let a = sd * 2.6;
+            let y1 = b.floors as f64 * b.floor_h - 0.6;
+            let y0 = (y1 - 4.2).max(1.6);
+            let f = -b.hv - 0.08;
+            o.quad(
+                [
+                    [a - 0.55, y0, f],
+                    [a + 0.55, y0, f],
+                    [a + 0.55, y1, f],
+                    [a - 0.55, y1, f],
+                ],
+                [0.0, 0.0, -1.0],
+                [[0.0, 0.0], [1.1, 0.0], [1.1, y1 - y0], [0.0, y1 - y0]],
+                BuildingMat::Plaster,
+                [168, 40, 40],
+            );
+            o.quad(
+                [
+                    [a - 0.55, y1 - 0.9, f - 0.01],
+                    [a + 0.55, y1 - 0.9, f - 0.01],
+                    [a + 0.55, y1 - 0.6, f - 0.01],
+                    [a - 0.55, y1 - 0.6, f - 0.01],
+                ],
+                [0.0, 0.0, -1.0],
+                [[0.0, 0.0], [1.1, 0.0], [1.1, 0.3], [0.0, 0.3]],
+                BuildingMat::Plaster,
+                [222, 184, 92],
+            );
+            o.cube(
+                a - 0.7,
+                a + 0.7,
+                y1,
+                y1 + 0.08,
+                f - 0.08,
+                f + 0.02,
+                BuildingMat::Oak,
+                [84, 62, 48],
+                false,
+            );
+        }
+    }
+}
+
+/// A square beam `t` half thick from p0 to p1 (a, y, b), its sides turned along it.
+pub(crate) fn beam(o: &mut Out, p0: V3, p1: V3, t: f64, c: Rgb, mat: BuildingMat) {
+    let d = sub(p1, p0);
+    let l = dot(d, d).sqrt();
+    let u = [d[0] / l, d[1] / l, d[2] / l];
+    let mut s = [-u[2], 0.0, u[0]];
+    let sl = s[0].hypot(s[2]);
+    s = if sl > 1e-3 {
+        [s[0] / sl, 0.0, s[2] / sl]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let w = cross(u, s);
+    let p = |e: V3, i: f64, j: f64| {
+        [
+            e[0] + (s[0] * i + w[0] * j) * t,
+            e[1] + (s[1] * i + w[1] * j) * t,
+            e[2] + (s[2] * i + w[2] * j) * t,
+        ]
+    };
+    let corners = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+    for k in 0..4 {
+        let ([i0, j0], [i1, j1]) = (corners[k], corners[(k + 1) % 4]);
+        let m = [
+            s[0] * (i0 + i1) + w[0] * (j0 + j1),
+            s[1] * (i0 + i1) + w[1] * (j0 + j1),
+            s[2] * (i0 + i1) + w[2] * (j0 + j1),
+        ];
+        o.quad(
+            [p(p0, i0, j0), p(p0, i1, j1), p(p1, i1, j1), p(p1, i0, j0)],
+            normalise(m),
+            [[0.0, 0.0], [t * 2.0, 0.0], [t * 2.0, l], [0.0, l]],
+            mat,
+            c,
+        );
+    }
+}
+
+/// A building as a mesh, positions relative to `origin`. `detail` false gives
+/// the far version: the same shape without frames, beams, shutters and reveals.
+pub fn building_mesh(b: &TownBuilding, origin: [f64; 3], detail: bool) -> BuildingMesh {
+    let s = house_shape(b);
+    // The small things from a stream of their own: near and far draw different ones, the shape must not move.
+    let mut r = Rng::new(b.seed ^ 0x5eed);
+    let frame = Frame {
+        cx: b.cx,
+        cz: b.cz,
+        ux: b.angle.cos(),
+        uz: b.angle.sin(),
+        vx: b.vx,
+        vz: b.vz,
+        y: b.floor_y,
+        o: origin,
+    };
+    let mut o = Out {
+        t: frame,
+        m: BuildingMesh::default(),
+    };
+    if b.kind == BuildingKind::Temple {
+        temple(&mut o, b, &s, &mut r, detail);
+    } else {
+        house(&mut o, b, &s, &mut r, detail);
+    }
+    if b.trade == "ruler" {
+        seat_of_rule(&mut o, b, &s, detail);
+    }
+    o.m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settlement::town::{BuildingKind, RoofCover, RoofKind, Sanctuary, WallKind};
+    use serde_json::Value;
+
+    fn building(v: &Value) -> TownBuilding {
+        let f = |k: &str| v[k].as_f64().unwrap();
+        let kind = match v["kind"].as_str().unwrap() {
+            "house" => BuildingKind::House,
+            "cottage" => BuildingKind::Cottage,
+            "inn" => BuildingKind::Inn,
+            "smithy" => BuildingKind::Smithy,
+            "bakery" => BuildingKind::Bakery,
+            "workshop" => BuildingKind::Workshop,
+            "temple" => BuildingKind::Temple,
+            "hall" => BuildingKind::Hall,
+            "stable" => BuildingKind::Stable,
+            "mill" => BuildingKind::Mill,
+            "farmhouse" => BuildingKind::Farmhouse,
+            _ => BuildingKind::Barn,
+        };
+        let wall = match v["wall"].as_str().unwrap() {
+            "timber" => WallKind::Timber,
+            "stone" => WallKind::Stone,
+            _ => WallKind::Plaster,
+        };
+        let cover = match v["cover"].as_str().unwrap() {
+            "thatch" => RoofCover::Thatch,
+            "tile" => RoofCover::Tile,
+            "slate" => RoofCover::Slate,
+            _ => RoofCover::Shingle,
+        };
+        let door = v["door"].as_array().unwrap();
+        TownBuilding {
+            id: v["id"].as_u64().unwrap() as usize,
+            kind,
+            trade: v["trade"].as_str().unwrap().into(),
+            cx: f("cx"),
+            cz: f("cz"),
+            hu: f("hu"),
+            hv: f("hv"),
+            angle: f("angle"),
+            vx: f("vx"),
+            vz: f("vz"),
+            poly: v["poly"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect(),
+            floors: v["floors"].as_i64().unwrap(),
+            floor_h: f("floorH"),
+            wall,
+            roof: if v["roof"] == "hip" {
+                RoofKind::Hip
+            } else {
+                RoofKind::Gable
+            },
+            ridge_along_u: v["ridgeAlongU"].as_bool().unwrap(),
+            cover,
+            pitch: f("pitch"),
+            floor_y: f("floorY"),
+            ground_y: f("groundY"),
+            door_ground_y: f("doorGroundY"),
+            door_landing: v["doorLanding"].as_f64(),
+            attached: v["attached"].as_bool().unwrap(),
+            door: [
+                door[0].as_f64().unwrap(),
+                door[1].as_f64().unwrap(),
+                door[2].as_f64().unwrap(),
+            ],
+            household: v["household"].as_i64().unwrap(),
+            sanctuary: v
+                .get("sanctuary")
+                .filter(|s| s.is_object())
+                .map(|s| Sanctuary {
+                    cx: s["cx"].as_f64().unwrap(),
+                    cz: s["cz"].as_f64().unwrap(),
+                    r: s["r"].as_f64().unwrap(),
+                    h: s["h"].as_f64().unwrap(),
+                }),
+            seed: v["seed"].as_u64().unwrap() as u32,
+        }
+    }
+
+    /// The meshes match the TypeScript generator's: vertex and triangle
+    /// counts and materials exactly, positions and uvs to rounding.
+    #[test]
+    #[ignore = "full"]
+    fn meshes_match_typescript() {
+        let data: Value = serde_json::from_str(include_str!("testdata_meshes.json")).unwrap();
+        for case in data.as_array().unwrap() {
+            let b = building(&case["b"]);
+            let detail = case["detail"].as_bool().unwrap();
+            let m = building_mesh(&b, [b.cx, 0.0, b.cz], detail);
+            let label = format!("{:?} {} detail {detail}", b.kind, b.id);
+            assert_eq!(
+                m.position.len() as u64,
+                case["verts"].as_u64().unwrap(),
+                "{label} vertices"
+            );
+            assert_eq!(
+                m.triangle_count() as u64,
+                case["tris"].as_u64().unwrap(),
+                "{label} triangles"
+            );
+            let mut mats = [0u64; BUILDING_MAT_COUNT];
+            for k in &m.mat {
+                mats[*k as usize] += 1;
+            }
+            let want: Vec<u64> = case["mats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap())
+                .collect();
+            assert_eq!(mats.to_vec(), want, "{label} materials");
+            let mut sum = [0f64; 4];
+            for p in &m.position {
+                for i in 0..3 {
+                    sum[i] += p[i] as f64;
+                }
+            }
+            for uv in &m.uv {
+                sum[3] += (uv[0] + uv[1]) as f64;
+            }
+            for i in 0..4 {
+                let want = case["sum"][i].as_f64().unwrap();
+                assert!(
+                    (sum[i] - want).abs() < 0.05 + want.abs() * 1e-5,
+                    "{label} sum {i}: {} vs {want}",
+                    sum[i]
+                );
+            }
+        }
+    }
+}

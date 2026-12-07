@@ -54,6 +54,7 @@ members = [
     "examples/ui_skin",
     "examples/spell_fx",
     "examples/drystone_walls",
+    "examples/village",
 ]
 default-members = ["engine"]
 
@@ -67,6 +68,8 @@ warnings = "deny"
 
 [workspace.dependencies]
 engine = { path = "engine" }
+# Polygon booleans and offsets for settlement planning (pure Rust Clipper2).
+clipper2-rust = "1.3"
 bytemuck = { version = "1.22", features = ["derive"] }
 egui = "0.32.3"
 egui-wgpu = "0.32.3"
