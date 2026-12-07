@@ -7,9 +7,22 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.162 (2026-12-07)
+## 0.165 (2026-12-07)
 
 - Furnished insides: plank trestle tables and benches, turned jugs, tankards, plates and candles, herbs drying on the beams, iron lanterns (interior_lamps), temple banners, altar cloth, candle stands and an aisle runner
+
+## 0.164 (2026-12-07)
+
+- Small life: butterflies, songbird flocks that lift off when you come near, midges, fireflies after dusk and moths round lamps (engine::critters, examples/critters). Herds learn wild-animal manners: a run clip, alert and flee from a threat (Herds::alarm, alert), and take an animal out for a fight and put it back (take, put_back)
+
+## 0.163 (2026-12-07)
+
+- Ground seen through a portal is painted: roads, fields and texture sets show at a far view's end, not only near the camera
+
+## 0.162 (2026-12-07)
+
+- Farm animals gather along their paddock's trough, and paddocks are worn bare inside the gate and scuffed where the stock stands
+- A herd starts together round one spot (closer the more it flocks), not scattered over its whole pen
 
 ## 0.161 (2026-12-07)
 

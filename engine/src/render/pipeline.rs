@@ -2132,6 +2132,7 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 @group(2) @binding(12) var gp_near: texture_2d_array<f32>;
 @group(2) @binding(13) var gp_far: texture_2d_array<f32>;
 @group(2) @binding(14) var gp_map_sampler: sampler;
+@group(2) @binding(16) var gp_view: texture_2d_array<f32>;
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
 
 // Up to 16 layers' weights, four to a vec4.
@@ -2183,8 +2184,19 @@ fn gp_weights(xz: vec2<f32>) -> GpWeights {
             o.q[q] = textureSampleLevel(gp_near, gp_map_sampler, uv, q, 0.0) * near;
         }
     }
+    // Round a portal's far end: its own fine map (see GroundPaint.view).
+    var view = 0.0;
     if near < 1.0 {
-        let far = gp_inside(gp.far, xz, 200.0) * (1.0 - near);
+        view = gp_inside(gp.view, xz, 12.0) * (1.0 - near);
+        if view > 0.0 {
+            let uv = ((xz - gp.view.xy) / gp.view.z + 0.5) / gp.view.w;
+            for (var q = 0; q < quads; q++) {
+                o.q[q] += textureSampleLevel(gp_view, gp_map_sampler, uv, q, 0.0) * view;
+            }
+        }
+    }
+    if near + view < 1.0 {
+        let far = gp_inside(gp.far, xz, 200.0) * (1.0 - near - view);
         if far > 0.0 {
             let uv = ((xz - gp.far.xy) / gp.far.z + 0.5) / gp.far.w;
             for (var q = 0; q < quads; q++) {

@@ -56,8 +56,9 @@ impl World {
     }
 
     /// The paint weights of a streamed ground (see [`crate::ground_paint`]):
-    /// `[near, far]`, each `None` until it is built.
-    pub fn ground_paint(&self) -> &[Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 2] {
+    /// `[near, far, view]` (view: round the first far view, a portal's far
+    /// end), each `None` until it is built.
+    pub fn ground_paint(&self) -> &[Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 3] {
         &self.ground_paint
     }
 
