@@ -55,9 +55,100 @@ impl VoiceTarget {
     };
 }
 
+/// A sound made while it plays: the mixer asks it for its next samples as
+/// the device needs them. For music that is composed on the fly, a
+/// synthesizer, a voice chat stream, a radio.
+///
+/// It runs on the audio thread, so `fill` must be quick and must not wait
+/// (no locks the game holds for long, no file reads): take commands from
+/// the game through a channel and read it with `try_recv`.
+pub trait LiveSound: Send + 'static {
+    /// Samples per second it is made at. The mixer resamples to the
+    /// device's rate. Asked once, when the sound starts.
+    fn rate(&self) -> u32;
+
+    /// Write the next frames into `out` (interleaved stereo: left, right,
+    /// left, right; a mono source writes each sample twice). `out` is
+    /// zeroed first. Return `false` when the sound is over: these frames
+    /// are still played, then it ends like a one-shot.
+    fn fill(&mut self, out: &mut [f32]) -> bool;
+}
+
+/// Frames a live sound is asked for at a time (about 5 ms).
+const LIVE_BLOCK: usize = 256;
+
+/// A live sound in the mixer, read one source frame at a time.
+struct LiveFeed {
+    source: Box<dyn LiveSound>,
+    rate: u32,
+    block: Vec<f32>,
+    /// Next frame of `block` to hand out.
+    at: usize,
+    /// The two source frames the output lies between, and how far.
+    prev: (f32, f32),
+    cur: (f32, f32),
+    phase: f64,
+    /// The source said it was over; `block` holds its last frames.
+    last_block: bool,
+}
+
+impl LiveFeed {
+    fn new(source: Box<dyn LiveSound>) -> Self {
+        let rate = source.rate().max(1);
+        Self {
+            source,
+            rate,
+            block: vec![0.0; LIVE_BLOCK * 2],
+            at: LIVE_BLOCK,
+            prev: (0.0, 0.0),
+            cur: (0.0, 0.0),
+            phase: 0.0,
+            last_block: false,
+        }
+    }
+
+    /// The frame `step` source frames on (linear between two frames), or
+    /// `None` once the source is over and played out.
+    #[inline]
+    fn frame(&mut self, step: f64) -> Option<(f32, f32)> {
+        self.phase += step;
+        while self.phase >= 1.0 {
+            self.phase -= 1.0;
+            if self.at >= LIVE_BLOCK {
+                if self.last_block {
+                    return None;
+                }
+                self.block.fill(0.0);
+                self.last_block = !self.source.fill(&mut self.block);
+                for v in self.block.iter_mut() {
+                    // A source that makes NaN or infinity must not poison the mix.
+                    if !v.is_finite() {
+                        *v = 0.0;
+                    }
+                }
+                self.at = 0;
+            }
+            self.prev = self.cur;
+            self.cur = (self.block[2 * self.at], self.block[2 * self.at + 1]);
+            self.at += 1;
+        }
+        let t = self.phase as f32;
+        Some((
+            self.prev.0 + (self.cur.0 - self.prev.0) * t,
+            self.prev.1 + (self.cur.1 - self.prev.1) * t,
+        ))
+    }
+}
+
+/// What a voice plays.
+enum VoiceSource {
+    Clip(Arc<SoundData>),
+    Live(Box<LiveFeed>),
+}
+
 struct MixVoice {
     id: u64,
-    data: Arc<SoundData>,
+    source: VoiceSource,
     pos: f64,
     looped: bool,
     /// Downmix to mono (placed sounds); otherwise stereo stays stereo.
@@ -154,6 +245,43 @@ impl Mixer {
         target: VoiceTarget,
         fade_in: f32,
     ) {
+        self.start_source(
+            id,
+            VoiceSource::Clip(data),
+            looped,
+            spatial,
+            bus,
+            target,
+            fade_in,
+        );
+    }
+
+    /// Start a sound that is made while it plays; it ends when it says so
+    /// or when stopped.
+    pub fn start_live(
+        &mut self,
+        id: u64,
+        source: Box<dyn LiveSound>,
+        spatial: bool,
+        bus: Bus,
+        target: VoiceTarget,
+        fade_in: f32,
+    ) {
+        let feed = VoiceSource::Live(Box::new(LiveFeed::new(source)));
+        self.start_source(id, feed, false, spatial, bus, target, fade_in);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_source(
+        &mut self,
+        id: u64,
+        source: VoiceSource,
+        looped: bool,
+        spatial: bool,
+        bus: Bus,
+        target: VoiceTarget,
+        fade_in: f32,
+    ) {
         let fade_step = if fade_in > 0.0 {
             1.0 / (fade_in * self.rate as f32)
         } else {
@@ -161,7 +289,7 @@ impl Mixer {
         };
         self.voices.push(MixVoice {
             id,
-            data,
+            source,
             pos: 0.0,
             looped,
             spatial,
@@ -272,8 +400,11 @@ impl Mixer {
             if v.finished {
                 continue;
             }
-            let ratio = v.data.rate as f64 / rate as f64;
-            let n_frames = v.data.frames();
+            let (ratio, n_frames) = match &v.source {
+                VoiceSource::Clip(data) => (data.rate as f64 / rate as f64, data.frames()),
+                // A live sound has no length: it ends when it says so.
+                VoiceSource::Live(feed) => (feed.rate as f64 / rate as f64, usize::MAX),
+            };
             if n_frames == 0 {
                 v.finished = true;
                 continue;
@@ -293,20 +424,32 @@ impl Mixer {
                 let send = from.send + (to.send - from.send) * t;
                 let speed = from.speed + (to.speed - from.speed) * t;
                 let a = lp_from + (lp_a - lp_from) * t;
+                let step = speed.max(0.01) as f64 * ratio;
                 // Linear interpolation between source frames.
-                let p = v.pos;
-                let i0 = p as usize;
-                let frac = (p - i0 as f64) as f32;
-                let i1 = if i0 + 1 < n_frames {
-                    i0 + 1
-                } else if v.looped {
-                    0
-                } else {
-                    i0
+                let (mut l, mut r) = match &mut v.source {
+                    VoiceSource::Clip(data) => {
+                        let p = v.pos;
+                        let i0 = p as usize;
+                        let frac = (p - i0 as f64) as f32;
+                        let i1 = if i0 + 1 < n_frames {
+                            i0 + 1
+                        } else if v.looped {
+                            0
+                        } else {
+                            i0
+                        };
+                        let (l0, r0) = data.frame(i0);
+                        let (l1, r1) = data.frame(i1);
+                        (l0 + (l1 - l0) * frac, r0 + (r1 - r0) * frac)
+                    }
+                    VoiceSource::Live(feed) => match feed.frame(step) {
+                        Some(frame) => frame,
+                        None => {
+                            v.finished = true;
+                            break;
+                        }
+                    },
                 };
-                let (l0, r0) = v.data.frame(i0);
-                let (l1, r1) = v.data.frame(i1);
-                let (mut l, mut r) = (l0 + (l1 - l0) * frac, r0 + (r1 - r0) * frac);
                 if v.spatial {
                     let m = (l + r) * 0.5;
                     l = m;
@@ -335,7 +478,7 @@ impl Mixer {
                         break;
                     }
                 }
-                v.pos += speed.max(0.01) as f64 * ratio;
+                v.pos += step;
                 if v.pos >= n_frames as f64 {
                     if v.looped {
                         v.pos -= n_frames as f64;
@@ -463,6 +606,62 @@ mod tests {
             lowpass_hz: 20_000.0,
             speed: 1.0,
         }
+    }
+
+    /// A tone made as it plays, `frames` long.
+    struct LiveTone {
+        rate: u32,
+        hz: f32,
+        at: u32,
+        frames: u32,
+    }
+
+    impl LiveSound for LiveTone {
+        fn rate(&self) -> u32 {
+            self.rate
+        }
+        fn fill(&mut self, out: &mut [f32]) -> bool {
+            for frame in out.chunks_mut(2) {
+                if self.at >= self.frames {
+                    return false;
+                }
+                let phase = self.at as f32 * self.hz * std::f32::consts::TAU / self.rate as f32;
+                frame.fill(phase.sin() * 0.5);
+                self.at += 1;
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn a_live_sound_keeps_its_pitch_at_another_rate_and_ends_when_it_says() {
+        // Half a second of 440 Hz made at 32 kHz, played by a 48 kHz mixer.
+        let mut m = Mixer::new(48_000);
+        let tone = LiveTone {
+            rate: 32_000,
+            hz: 440.0,
+            at: 0,
+            frames: 16_000,
+        };
+        m.start_live(3, Box::new(tone), false, Bus::Ui, target(1.0, 1.0), 0.0);
+        let mut out = vec![0.0; 2 * 24_000];
+        m.render(&mut out);
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        let rising = left
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        assert!(
+            (218..=222).contains(&rising),
+            "{rising} periods in half a second"
+        );
+        assert!(energy(&out, 0) > 1000.0);
+        assert!(m.take_ended().is_empty(), "its last frames still play");
+        // The next block finds it over.
+        let mut rest = vec![0.0; 2 * 4800];
+        m.render(&mut rest);
+        assert_eq!(m.take_ended(), vec![3]);
+        assert!(energy(&rest[2 * 1200..], 0) < 1e-6);
     }
 
     #[test]

@@ -444,6 +444,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Lights at night | README "Lamps", `examples/lamps` |
 | Particles, fire, sparks | README "Particles", `examples/particles` |
 | Sound and music | README "Sound", `examples/audio` |
+| Sound made while it plays: generated music, a synthesizer, a stream (`LiveSound`, `world.play_live`) | README "Sound" (live sounds) |
 | Save and load | README "Save and load" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |

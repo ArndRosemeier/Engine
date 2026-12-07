@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.174 (2026-12-07)
+
+- Live sounds: a sound made while it plays (music composed on the fly, a synthesizer, a stream). Implement LiveSound (its rate, and fill for the next stereo frames) and start it with world.play_live; it is placed, faded and stopped like any sound, and the mixer resamples it to the device's rate.
+
 ## 0.173 (2026-12-07)
 
 - House cats in towns: they wander, sit and groom, loaf, nap, stalk and pounce, jump onto barrels, wells, benches and fence posts, visit a player who stands still and dart off when rushed (engine::cats, settlement::perches)
