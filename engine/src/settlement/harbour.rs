@@ -76,6 +76,11 @@ pub struct HarbourPlan {
     pub piers: Vec<Pier>,
     /// Berths.
     pub berths: Vec<Berth>,
+    /// The sea wall's middle line (x, z, ...), from one end of the quay out
+    /// past the piers and round; empty where the shore gives none.
+    pub mole: Vec<f64>,
+    /// The lighthouse on the sea wall's head.
+    pub light: Option<[f64; 2]>,
 }
 
 /// How deep inland the quay runs from the water, m.
@@ -277,6 +282,8 @@ pub fn plan_harbour(
             });
         }
     }
+    let mole = plan_mole(&edge, &out, &piers, water);
+    let light = (mole.len() >= 4).then(|| [mole[mole.len() - 2], mole[mole.len() - 1]]);
     Some(HarbourPlan {
         edge,
         out,
@@ -285,7 +292,95 @@ pub fn plan_harbour(
         quay_y,
         piers,
         berths,
+        mole,
+        light,
     })
+}
+
+/// The sea wall's half width on top, m.
+pub const MOLE_HALF: f64 = 3.0;
+/// The lighthouse's platform's radius, m.
+const LIGHT_BASE: f64 = 6.5;
+
+/// The sea wall: from the end of the quay with the shallower water, out past
+/// the pier heads, then round toward the quay's middle so it shelters the
+/// water inside; its middle line every 3 m (x, z, ...). Stops short of a pier
+/// or of dry land; empty where less than 30 m of it would stand.
+fn plan_mole(edge: &[f64], out: &[f64], piers: &[Pier], water: GroundFn) -> Vec<f64> {
+    let n = edge.len() / 2;
+    if n < 4 {
+        return Vec::new();
+    }
+    let depth_off = |i: usize| {
+        water(
+            edge[i * 2] + out[i * 2] * 30.0,
+            edge[i * 2 + 1] + out[i * 2 + 1] * 30.0,
+        )
+    };
+    let e = if depth_off(0) <= depth_off(n - 1) {
+        0
+    } else {
+        n - 1
+    };
+    let (dx, dz) = (out[e * 2], out[e * 2 + 1]);
+    let (sx, sz) = (edge[e * 2] - dx * 2.0, edge[e * 2 + 1] - dz * 2.0);
+    // Inward: toward the quay's middle, square to the way out.
+    let m = n / 2;
+    let (mut wx, mut wz) = (edge[m * 2] - edge[e * 2], edge[m * 2 + 1] - edge[e * 2 + 1]);
+    let k = wx * dx + wz * dz;
+    wx -= dx * k;
+    wz -= dz * k;
+    let l = wx.hypot(wz);
+    if l < 1e-6 {
+        return Vec::new();
+    }
+    let (wx, wz) = (wx / l, wz / l);
+    let mut quay_len = 0.0;
+    for i in 0..n - 1 {
+        quay_len += (edge[i * 2 + 2] - edge[i * 2]).hypot(edge[i * 2 + 3] - edge[i * 2 + 1]);
+    }
+    let longest = piers
+        .iter()
+        .map(|p| (p.x1 - p.x0).hypot(p.z1 - p.z0))
+        .fold(0.0, f64::max);
+    let reach = (longest + 14.0).clamp(30.0, 90.0);
+    let turn = 12.0;
+    let along = (quay_len * 0.35).clamp(18.0, 60.0);
+    let total = reach - turn + turn * std::f64::consts::FRAC_PI_2 + along;
+    let at = |t: f64| -> (f64, f64) {
+        let l1 = reach - turn;
+        let arc = turn * std::f64::consts::FRAC_PI_2;
+        if t <= l1 {
+            (sx + dx * t, sz + dz * t)
+        } else if t <= l1 + arc {
+            let th = (t - l1) / turn;
+            let (cx, cz) = (sx + dx * l1 + wx * turn, sz + dz * l1 + wz * turn);
+            (
+                cx - wx * turn * th.cos() + dx * turn * th.sin(),
+                cz - wz * turn * th.cos() + dz * turn * th.sin(),
+            )
+        } else {
+            let (ex, ez) = (sx + dx * reach + wx * turn, sz + dz * reach + wz * turn);
+            (ex + wx * (t - l1 - arc), ez + wz * (t - l1 - arc))
+        }
+    };
+    let mut line = Vec::new();
+    let mut t = 0.0;
+    while t <= total + 1e-6 {
+        let (x, z) = at(t);
+        // Clear of the piers (with room for a boat), and in the water once off the quay.
+        let near_pier = piers.iter().any(|p| pier_dist(p, x, z) < MOLE_HALF + 7.0);
+        let dry = t > 16.0 && water(x, z) < 0.5;
+        if t > 6.0 && (near_pier || dry) {
+            break;
+        }
+        line.extend([x, z]);
+        t += 3.0;
+    }
+    if (line.len() / 2) < 11 {
+        return Vec::new();
+    }
+    line
 }
 
 /// Distance (m) from (x, z) to a pier's deck (negative inside).
@@ -301,6 +396,8 @@ pub fn pier_dist(p: &Pier, x: f64, z: f64) -> f64 {
 
 /// Stone and timber of the harbour.
 const QUAY_STONE: Rgb = [178, 170, 156];
+/// Coping blocks: on the flagstone layer, which reads darker, so lighter.
+const COPING: Rgb = [226, 218, 202];
 const PAVING: Rgb = [196, 188, 172];
 const DECK: Rgb = [150, 122, 92];
 const PILE: Rgb = [78, 62, 50];
@@ -330,7 +427,11 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
             h.edge[i * 2 + 1] - h.out[i * 2 + 1] * inland,
         )
     };
-    let near_pier = |x: f64, z: f64, r: f64| h.piers.iter().any(|p| (p.x0 - x).hypot(p.z0 - z) < r);
+    // Near a pier's root, or the sea wall's.
+    let near_pier = |x: f64, z: f64, r: f64| {
+        h.piers.iter().any(|p| (p.x0 - x).hypot(p.z0 - z) < r)
+            || (h.mole.len() >= 2 && (h.mole[0] - x).hypot(h.mole[1] - z) < r + MOLE_HALF)
+    };
     // Coping: big blocks along the edge, a hand proud of the paving.
     for i in 0..n.saturating_sub(1) {
         let ((ax, az), (bx, bz)) = (pt(i, -0.04), pt(i + 1, -0.04));
@@ -342,7 +443,7 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
             let (t0, t1) = (j as f64 / k as f64, (j as f64 + 0.97) / k as f64);
             let lerp = |p: f64, q: f64, t: f64| p + (q - p) * t;
             let top = y + 0.14 + 0.02 * wobble((i * 7 + j) as u32, 0xc0be);
-            let c = shade(QUAY_STONE, 1.02 + 0.06 * wobble((i * 7 + j) as u32, 0x5707));
+            let c = shade(COPING, 1.0 + 0.06 * wobble((i * 7 + j) as u32, 0x5707));
             let a0 = [lerp(ax, bx, t0), top, lerp(az, bz, t0)];
             let a1 = [lerp(ax, bx, t1), top, lerp(az, bz, t1)];
             let d0 = [lerp(dx, cx, t0), top, lerp(dz, cz, t0)];
@@ -351,7 +452,7 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
                 [a0, a1, d1, d0],
                 [0.0, 1.0, 0.0],
                 [[0.0, 0.0], [1.3, 0.0], [1.3, 0.6], [0.0, 0.6]],
-                BuildingMat::Ashlar,
+                BuildingMat::Flags,
                 c,
             );
             let down = |p: [f64; 3], dy: f64| [p[0], dy, p[2]];
@@ -359,14 +460,14 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
                 [a0, a1, down(a1, y - 0.25), down(a0, y - 0.25)],
                 [fx, 0.0, fz],
                 [[0.0, top], [1.3, top], [1.3, y], [0.0, y]],
-                BuildingMat::Ashlar,
+                BuildingMat::Flags,
                 c,
             );
             o.quad(
                 [d0, d1, down(d1, y), down(d0, y)],
                 [-fx, 0.0, -fz],
                 [[0.0, top], [1.3, top], [1.3, y], [0.0, y]],
-                BuildingMat::Ashlar,
+                BuildingMat::Flags,
                 c,
             );
             for (p, q, side) in [(a0, d0, -1.0), (a1, d1, 1.0)] {
@@ -440,6 +541,41 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
                 BuildingMat::Iron,
                 IRON,
             );
+        }
+        i += 3;
+    }
+    // Mooring rings hanging from staples in the face, between the bollards.
+    let mut i = 2;
+    while i + 1 < n {
+        let (x, z) = pt(i, -0.1);
+        if !near_pier(x, z, 4.0) {
+            let (ox, oz) = (h.out[i * 2], h.out[i * 2 + 1]);
+            let (tx, tz) = (-oz, ox);
+            let (cy, r) = (y - 0.5, 0.15);
+            o.tube(
+                [x - ox * 0.06, cy + r + 0.05, z - oz * 0.06],
+                [x + ox * 0.02, cy + r + 0.05, z + oz * 0.02],
+                0.03,
+                4,
+                0.0,
+                i as u32,
+                BuildingMat::Iron,
+                IRON,
+            );
+            let at = |a: f64| {
+                [
+                    x + ox * 0.02 + tx * r * a.sin(),
+                    cy + r * a.cos(),
+                    z + oz * 0.02 + tz * r * a.sin(),
+                ]
+            };
+            for j in 0..8 {
+                let (a0, a1) = (
+                    j as f64 / 8.0 * std::f64::consts::TAU,
+                    (j + 1) as f64 / 8.0 * std::f64::consts::TAU,
+                );
+                o.tube(at(a0), at(a1), 0.022, 4, 0.0, j, BuildingMat::Iron, IRON);
+            }
         }
         i += 3;
     }
@@ -758,6 +894,371 @@ fn coil(o: &mut Out, c: [f64; 3], r: f64, seed: u32) {
     }
 }
 
+/// A round of stone: a frustum about (x, z) from `y0` (radius `r0`) to `y1`
+/// (radius `r1`), `sides` facets, smooth; `top` closes it.
+#[allow(clippy::too_many_arguments)]
+fn frustum(
+    o: &mut Out,
+    (x, z): (f64, f64),
+    (y0, r0): (f64, f64),
+    (y1, r1): (f64, f64),
+    sides: usize,
+    top: bool,
+    m: BuildingMat,
+    c: Rgb,
+) {
+    let h = y1 - y0;
+    let slope = if h.abs() < 1e-9 { 0.0 } else { (r0 - r1) / h };
+    let round = std::f64::consts::TAU * r0.max(r1);
+    for k in 0..sides {
+        let (a0, a1) = (
+            k as f64 / sides as f64 * std::f64::consts::TAU,
+            (k + 1) as f64 / sides as f64 * std::f64::consts::TAU,
+        );
+        let (c0, s0, c1, s1) = (a0.cos(), a0.sin(), a1.cos(), a1.sin());
+        let (u0, u1) = (
+            round * k as f64 / sides as f64,
+            round * (k + 1) as f64 / sides as f64,
+        );
+        o.quad_smooth(
+            [
+                [x + c0 * r0, y0, z + s0 * r0],
+                [x + c1 * r0, y0, z + s1 * r0],
+                [x + c1 * r1, y1, z + s1 * r1],
+                [x + c0 * r1, y1, z + s0 * r1],
+            ],
+            [
+                [c0, slope, s0],
+                [c1, slope, s1],
+                [c1, slope, s1],
+                [c0, slope, s0],
+            ],
+            [[u0, y0], [u1, y0], [u1, y1], [u0, y1]],
+            m,
+            c,
+        );
+        if top {
+            o.tri(
+                [
+                    [x, y1, z],
+                    [x + c0 * r1, y1, z + s0 * r1],
+                    [x + c1 * r1, y1, z + s1 * r1],
+                ],
+                [0.0, 1.0, 0.0],
+                [
+                    [x, z],
+                    [x + c0 * r1, z + s0 * r1],
+                    [x + c1 * r1, z + s1 * r1],
+                ],
+                m,
+                c,
+            );
+        }
+    }
+}
+
+const MOLE_TOP: Rgb = [176, 170, 158];
+const TOWER: Rgb = [226, 218, 202];
+const BAND: Rgb = [164, 62, 50];
+const LANTERN: Rgb = [255, 222, 160];
+const COPPER: Rgb = [92, 128, 116];
+
+/// The sea wall: a battered stone mole, dark and wet below the tide line, a
+/// parapet on its seaward side, and the lighthouse on a round platform at
+/// its head (see [`HarbourPlan::mole`]).
+fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
+    let n = h.mole.len() / 2;
+    if n < 2 {
+        return;
+    }
+    let p = |i: usize| (h.mole[i * 2], h.mole[i * 2 + 1]);
+    let yt = h.quay_y + 0.35;
+    let bed = |x: f64, z: f64| LOWEST.min(height(x, z) - SUNK).min(yt - 1.0);
+    // The way along at each point, and its left (the harbour's side: the mole turns that way).
+    let dir = |i: usize| {
+        let (a, b) = (p(i.saturating_sub(1)), p((i + 1).min(n - 1)));
+        let l = (b.0 - a.0).hypot(b.1 - a.1).max(1e-6);
+        ((b.0 - a.0) / l, (b.1 - a.1) / l)
+    };
+    let (d0, dl) = (dir(0), dir(n - 1));
+    let inner = if d0.0 * dl.1 - d0.1 * dl.0 >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let side = |i: usize, s: f64, off: f64| {
+        let (x, z) = p(i);
+        let (tx, tz) = dir(i);
+        (x - tz * s * inner * off, z + tx * s * inner * off)
+    };
+    let light = h.light.unwrap_or([f64::INFINITY; 2]);
+    let tide = if detail { TIDE.min(yt - 0.2) } else { yt };
+    let mut run = 0.0;
+    for i in 0..n - 1 {
+        let seg = (p(i + 1).0 - p(i).0).hypot(p(i + 1).1 - p(i).1);
+        let (r0, r1) = (run, run + seg);
+        run = r1;
+        // The top, from the parapet's foot (seaward) to the harbour's edge.
+        let (a0, a1) = (side(i, 1.0, MOLE_HALF), side(i + 1, 1.0, MOLE_HALF));
+        let (b0, b1) = (
+            side(i, -1.0, MOLE_HALF - 0.7),
+            side(i + 1, -1.0, MOLE_HALF - 0.7),
+        );
+        o.quad(
+            [
+                [a0.0, yt, a0.1],
+                [a1.0, yt, a1.1],
+                [b1.0, yt, b1.1],
+                [b0.0, yt, b0.1],
+            ],
+            [0.0, 1.0, 0.0],
+            [[a0.0, a0.1], [a1.0, a1.1], [b1.0, b1.1], [b0.0, b0.1]],
+            BuildingMat::Flags,
+            MOLE_TOP,
+        );
+        let parapet = (p(i + 1).0 - light[0]).hypot(p(i + 1).1 - light[1]) > LIGHT_BASE + 0.5;
+        let hi = if parapet { yt + 1.1 } else { yt };
+        // Both faces, battered: wider at the bed. Dry stone above the tide, wet below.
+        for (s, top) in [(1.0, yt), (-1.0, hi)] {
+            let (t0, t1) = (side(i, s, MOLE_HALF), side(i + 1, s, MOLE_HALF));
+            let (g0, g1) = (bed(t0.0, t0.1), bed(t1.0, t1.1));
+            let (f0, f1) = (
+                side(i, s, MOLE_HALF + (yt - g0) * 0.25),
+                side(i + 1, s, MOLE_HALF + (yt - g1) * 0.25),
+            );
+            let (nx, nz) = {
+                let (tx, tz) = dir(i);
+                (-tz * s * inner, tx * s * inner)
+            };
+            let at = |a: (f64, f64), f: (f64, f64), g: f64, y: f64| {
+                let k = ((top - y) / (top - g).max(1e-6)).clamp(0.0, 1.0);
+                [a.0 + (f.0 - a.0) * k, y, a.1 + (f.1 - a.1) * k]
+            };
+            let tide = tide.min(top - 0.05);
+            o.quad(
+                [
+                    [t0.0, top, t0.1],
+                    [t1.0, top, t1.1],
+                    at(t1, f1, g1, tide),
+                    at(t0, f0, g0, tide),
+                ],
+                [nx, 0.1, nz],
+                [[r0, top], [r1, top], [r1, tide], [r0, tide]],
+                BuildingMat::Ashlar,
+                QUAY_STONE,
+            );
+            o.quad(
+                [
+                    at(t0, f0, g0, tide),
+                    at(t1, f1, g1, tide),
+                    [f1.0, g1, f1.1],
+                    [f0.0, g0, f0.1],
+                ],
+                [nx, 0.1, nz],
+                [[r0, tide], [r1, tide], [r1, g1], [r0, g0]],
+                BuildingMat::Ashlar,
+                WET_STONE,
+            );
+        }
+        if parapet {
+            // The parapet's top and its face to the harbour.
+            let (c0, c1) = (side(i, -1.0, MOLE_HALF), side(i + 1, -1.0, MOLE_HALF));
+            o.quad(
+                [
+                    [b0.0, hi, b0.1],
+                    [b1.0, hi, b1.1],
+                    [c1.0, hi, c1.1],
+                    [c0.0, hi, c0.1],
+                ],
+                [0.0, 1.0, 0.0],
+                [[b0.0, b0.1], [b1.0, b1.1], [c1.0, c1.1], [c0.0, c0.1]],
+                BuildingMat::Flags,
+                QUAY_STONE,
+            );
+            let (tx, tz) = dir(i);
+            o.quad(
+                [
+                    [b0.0, yt, b0.1],
+                    [b1.0, yt, b1.1],
+                    [b1.0, hi, b1.1],
+                    [b0.0, hi, b0.1],
+                ],
+                [tz * inner, 0.0, -tx * inner],
+                [[r0, yt], [r1, yt], [r1, hi], [r0, hi]],
+                BuildingMat::Ashlar,
+                QUAY_STONE,
+            );
+        }
+    }
+    let Some([lx, lz]) = h.light else { return };
+    // The platform, the tower on it, a painted band, the gallery and the lantern.
+    let sides = if detail { 24 } else { 12 };
+    frustum(
+        o,
+        (lx, lz),
+        (bed(lx, lz), LIGHT_BASE + 1.2),
+        (yt, LIGHT_BASE),
+        sides,
+        true,
+        BuildingMat::Ashlar,
+        QUAY_STONE,
+    );
+    let t = yt + 14.0;
+    frustum(
+        o,
+        (lx, lz),
+        (yt, 2.8),
+        (yt + 1.2, 2.65),
+        sides,
+        true,
+        BuildingMat::Rubble,
+        [170, 164, 150],
+    );
+    frustum(
+        o,
+        (lx, lz),
+        (yt + 1.2, 2.5),
+        (t, 1.9),
+        sides,
+        false,
+        BuildingMat::Ashlar,
+        TOWER,
+    );
+    let k = |y: f64| 2.5 + (1.9 - 2.5) * (y - yt - 1.2) / (t - yt - 1.2);
+    let (q0, q1) = (yt + 8.4, yt + 10.2);
+    frustum(
+        o,
+        (lx, lz),
+        (q0, k(q0) + 0.02),
+        (q1, k(q1) + 0.02),
+        sides,
+        false,
+        BuildingMat::Plaster,
+        BAND,
+    );
+    // Corbels out to the gallery.
+    frustum(
+        o,
+        (lx, lz),
+        (t - 0.45, 1.9),
+        (t, 2.75),
+        sides,
+        true,
+        BuildingMat::Ashlar,
+        TOWER,
+    );
+    // The lantern: glass round, a copper cap and a finial.
+    frustum(
+        o,
+        (lx, lz),
+        (t, 1.35),
+        (t + 2.2, 1.35),
+        8,
+        false,
+        BuildingMat::Glass,
+        LANTERN,
+    );
+    frustum(
+        o,
+        (lx, lz),
+        (t + 2.2, 1.6),
+        (t + 2.4, 1.6),
+        8,
+        true,
+        BuildingMat::Iron,
+        COPPER,
+    );
+    frustum(
+        o,
+        (lx, lz),
+        (t + 2.4, 1.6),
+        (t + 3.5, 0.12),
+        8,
+        true,
+        BuildingMat::Iron,
+        COPPER,
+    );
+    if !detail {
+        return;
+    }
+    o.ball([lx, t + 3.62, lz], [0.16; 3], 4, BuildingMat::Iron, COPPER);
+    // Glazing bars and the gallery's railing.
+    for j in 0..8 {
+        let a = j as f64 / 8.0 * std::f64::consts::TAU;
+        let (c, s) = (a.cos() * 1.37, a.sin() * 1.37);
+        o.tube(
+            [lx + c, t, lz + s],
+            [lx + c, t + 2.2, lz + s],
+            0.04,
+            4,
+            0.0,
+            j,
+            BuildingMat::Iron,
+            IRON,
+        );
+    }
+    let rail = 2.62;
+    let posts = 16;
+    for j in 0..posts {
+        let (a0, a1) = (
+            j as f64 / posts as f64 * std::f64::consts::TAU,
+            (j + 1) as f64 / posts as f64 * std::f64::consts::TAU,
+        );
+        let (p0, p1) = (
+            [lx + a0.cos() * rail, t + 1.0, lz + a0.sin() * rail],
+            [lx + a1.cos() * rail, t + 1.0, lz + a1.sin() * rail],
+        );
+        o.tube(
+            [p0[0], t, p0[2]],
+            p0,
+            0.025,
+            4,
+            0.0,
+            j as u32,
+            BuildingMat::Iron,
+            IRON,
+        );
+        o.tube(p0, p1, 0.03, 4, 0.0, j as u32, BuildingMat::Iron, IRON);
+        o.tube(
+            [p0[0], t + 0.5, p0[2]],
+            [p1[0], t + 0.5, p1[2]],
+            0.02,
+            4,
+            0.0,
+            j as u32,
+            BuildingMat::Iron,
+            IRON,
+        );
+    }
+    // The door at its foot, toward the mole, and slit windows up the stair.
+    let (bx, bz) = p(n.saturating_sub(3));
+    let l = (bx - lx).hypot(bz - lz).max(1e-6);
+    let (ux, uz) = ((bx - lx) / l, (bz - lz) / l);
+    let opening = |o: &mut Out, a: f64, y0: f64, y1: f64, w: f64| {
+        let (ca, sa) = (a.cos(), a.sin());
+        let (cx, cz) = (ux * ca - uz * sa, uz * ca + ux * sa);
+        let r = k(((y0 + y1) / 2.0).max(yt + 1.2)) + 0.03;
+        let r = if y0 < yt + 1.2 { 2.68 } else { r };
+        let (px, pz) = (-cz, cx);
+        o.quad(
+            [
+                [lx + cx * r - px * w, y0, lz + cz * r - pz * w],
+                [lx + cx * r + px * w, y0, lz + cz * r + pz * w],
+                [lx + cx * r + px * w, y1, lz + cz * r + pz * w],
+                [lx + cx * r - px * w, y1, lz + cz * r - pz * w],
+            ],
+            [cx, 0.0, cz],
+            [[0.0, y0], [w * 2.0, y0], [w * 2.0, y1], [0.0, y1]],
+            BuildingMat::Oak,
+            [58, 46, 38],
+        );
+    };
+    opening(o, 0.0, yt, yt + 2.2, 0.5);
+    for (j, y) in [yt + 4.0, yt + 7.0, yt + 11.5].into_iter().enumerate() {
+        opening(o, 1.9 * (j as f64 + 1.0), y, y + 0.8, 0.14);
+    }
+}
+
 fn out_at(cx: f64, cz: f64, ux: f64, uz: f64, origin: [f64; 3]) -> Out {
     Out {
         t: Frame {
@@ -877,6 +1378,7 @@ pub fn harbour_mesh(
             QUAY_STONE,
         );
     }
+    mole_mesh(&mut o, h, height, detail);
     if detail {
         quay_dressing(&mut o, h);
     }
@@ -1008,6 +1510,22 @@ mod tests {
             .iter()
             .any(|b| b.kind == BuildingKind::Inn && b.trade == "innkeeper"));
         assert!(plan.fixtures.iter().any(|f| f.kind == FixtureKind::Crane));
+        // A sea wall out in the water with the lighthouse on its head; warehouses hoist from their gables.
+        let [lx, lz] = h.light.expect("a lighthouse");
+        assert!(depth(lx, lz) > 1.0, "lighthouse on dry land");
+        assert!(h.mole.len() >= 22);
+        for p in &h.piers {
+            for i in 0..h.mole.len() / 2 {
+                assert!(pier_dist(p, h.mole[i * 2], h.mole[i * 2 + 1]) > MOLE_HALF + 6.0);
+            }
+        }
+        let hoists: Vec<_> = plan.buildings.iter().filter(|b| b.style.hoist).collect();
+        assert!(!hoists.is_empty());
+        for b in hoists {
+            let s = crate::settlement::building::house_shape(b);
+            assert!(s.hoist.is_some() && s.storeys.len() >= 3);
+            assert!(s.storeys[1].walls[0].opens.iter().any(|q| q.door));
+        }
         let m = harbour_mesh(h, &height, [0.0, 0.0, 0.0], true);
 
         assert!(!m.index.is_empty());

@@ -2640,6 +2640,12 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
     st.street_life = culture.street_life;
     // A warehouse hauls its goods up its front, whoever built it.
     if b.trade == "warehouse" {
+        // Its gable to the quay, steep enough for the hoist beam under its peak.
+        b.ridge_along_u = false;
+        b.roof = RoofKind::Gable;
+        if !matches!(b.cover, RoofCover::Thatch | RoofCover::Turf) {
+            b.pitch = b.pitch.max(0.55);
+        }
         st.hoist = true;
         st.arcade = false;
         st.balcony = false;

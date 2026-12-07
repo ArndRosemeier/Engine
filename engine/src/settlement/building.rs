@@ -251,6 +251,8 @@ pub struct Hoist {
     pub y: f64,
     /// How high the load hangs (its bottom).
     pub load: f64,
+    /// The walls' top: a hatch opens in the gable between it and the beam where there is room.
+    pub eaves: f64,
 }
 
 /// A timber balcony before a storey's front, from `a0` to `a1` along u.
@@ -534,10 +536,17 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
     let hoist = (b.style.hoist && storeys.len() > 1).then(|| {
         let lo = storeys[0].y1 - 0.4;
         let hi = storeys[storeys.len() - 1].y0 + 0.2;
+        // Under the gable's peak where the ridge runs back from the front, else under the eaves.
+        let rise = if b.ridge_along_u {
+            0.0
+        } else {
+            roof_rise(b, front, back)
+        };
         Hoist {
             front,
-            y: y - 0.04,
+            y: y - 0.04 + rise * 0.5,
             load: lo + (hi - lo).max(0.0) * (0.5 + 0.5 * wobble(7, b.seed)),
+            eaves: y,
         }
     });
     HouseShape {
@@ -3216,6 +3225,43 @@ fn hoist(o: &mut Out, hs: &Hoist, l: &Look, seed: u32, detail: bool) {
         l.timber,
         true,
     );
+    // A hatch in the gable under the beam.
+    let (h0, h1) = (hs.eaves + 0.12, y - 0.32);
+    if h1 - h0 > 0.8 {
+        let (fm, ft) = door_face(l);
+        o.quad(
+            [
+                [-0.45, h0, f - 0.03],
+                [0.45, h0, f - 0.03],
+                [0.45, h1, f - 0.03],
+                [-0.45, h1, f - 0.03],
+            ],
+            [0.0, 0.0, -1.0],
+            [[-0.45, h0], [0.45, h0], [0.45, h1], [-0.45, h1]],
+            fm,
+            ft,
+        );
+        if detail {
+            for (a0, a1, y0, y1) in [
+                (-0.55, -0.45, h0, h1 + 0.1),
+                (0.45, 0.55, h0, h1 + 0.1),
+                (-0.55, 0.55, h1, h1 + 0.1),
+                (-0.6, 0.6, h0 - 0.08, h0),
+            ] {
+                o.cube(
+                    a0,
+                    a1,
+                    y0,
+                    y1,
+                    f - 0.06,
+                    f,
+                    BuildingMat::Oak,
+                    l.timber,
+                    false,
+                );
+            }
+        }
+    }
     if !detail {
         return;
     }
@@ -3276,7 +3322,7 @@ fn hoist(o: &mut Out, hs: &Hoist, l: &Look, seed: u32, detail: bool) {
     );
     // A sling over the load: four ropes to a hook.
     let hook = [0.0, top + 0.18, px - 0.1];
-    let crate_box = wobble(3, seed) > -0.2;
+    let crate_box = wobble(3, seed) > -0.6;
     let (hw, hd) = if crate_box { (0.34, 0.3) } else { (0.3, 0.42) };
     let mid = px - 0.1;
     for (da, db) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
