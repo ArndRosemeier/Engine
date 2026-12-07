@@ -188,8 +188,11 @@ fade into the air's own light, golden towards the sun and blue away from it.
 `distance_scale` thickens the air between the eye and the scene so a world of
 a few kilometres shows the depth of a real landscape, and `ground_albedo` sets
 the light thrown back up from the ground. The tables are computed on the CPU
-(about 40 ms in a release build) only when the sun moves by more than a
-twentieth of a degree; the GPU pays one lookup for the sky and a few
+(about 20 to 40 ms in a release build) only when the sun moves by more than a
+twentieth of a degree. In a running day (the hour set every frame) that work
+runs on a background thread and the new sky shows a frame or two later, so a
+moving sun costs no frame time; the first sky, a jump of the hour and verify
+runs work it out within the frame. The GPU pays one lookup for the sky and a few
 multiplications per pixel for the haze. Weather fog (`SkyWeather::fog`) is
 drawn on top as before.
 
