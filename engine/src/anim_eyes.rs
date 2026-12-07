@@ -896,8 +896,9 @@ fn fit_sphere(points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
         for row in 0..4 {
             if row != col {
                 let f = m[row][col] / m[col][col];
-                for k in col..5 {
-                    m[row][k] -= f * m[col][k];
+                let pivot_row = m[col];
+                for (x, p) in m[row].iter_mut().zip(pivot_row).skip(col) {
+                    *x -= f * p;
                 }
             }
         }
@@ -915,6 +916,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "full"]
     fn words_split_names() {
         assert_eq!(words("FACIAL_L_Eye"), ["facial", "l", "eye"]);
         assert_eq!(words("mixamorig:LeftEye"), ["mixamorig", "left", "eye"]);
@@ -934,6 +936,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_sphere_fit_finds_the_centre() {
         let c = Vec3::new(0.03, 1.6, 0.09);
         let pts = (0..40).map(|i| {
@@ -945,7 +948,121 @@ mod tests {
         assert!(got.distance(c) < 1e-4, "{got}");
     }
 
+    /// A head joint with two little eyeballs (8 points each) skinned to it,
+    /// 3 cm apart, and a blink morph.
+    fn two_eyes_on_a_head() -> AnimatedModel {
+        use crate::anim::MeshMorph;
+        let blink = MeshMorph {
+            target: 0,
+            vertices: vec![0],
+            positions: vec![Vec3::new(0.0, -0.001, 0.0)],
+            normals: vec![],
+        };
+        let mut m = crate::anim::tests::morph_model(vec![blink], &["eyeBlink"]);
+        m.skeleton.joint_names = vec!["head".into()];
+        let mesh = &mut m.meshes[0];
+        mesh.material = "eyes".into();
+        let (mut pos, mut idx) = (Vec::new(), Vec::new());
+        for side in [-0.03f32, 0.03] {
+            let base = pos.len() as u32;
+            let c = Vec3::new(side, 1.6, 0.1);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let y = if i % 2 == 0 { 0.006 } else { -0.006 };
+                pos.push(c + Vec3::new(a.cos() * 0.01, y, a.sin() * 0.01));
+            }
+            for i in 0..6 {
+                idx.extend_from_slice(&[base, base + i + 1, base + i + 2]);
+            }
+        }
+        let n = pos.len();
+        mesh.normals = vec![Vec3::Z; n];
+        mesh.colors = vec![glam::Vec4::ONE; n];
+        mesh.uvs = vec![[0.5, 0.5]; n];
+        mesh.joints = vec![[0; 4]; n];
+        mesh.weights = vec![[1.0, 0.0, 0.0, 0.0]; n];
+        mesh.positions = pos;
+        mesh.indices = idx;
+        m
+    }
+
     #[test]
+    fn rig_eyes_adds_joints_that_keep_the_eyes_in_place() {
+        let mut m = two_eyes_on_a_head();
+        let before = m.meshes[0].positions.clone();
+        assert_eq!(m.rig_eyes("eyes").unwrap(), 2);
+        assert_eq!(m.rig_eyes("eyes").unwrap(), 0, "a second call adds none");
+        assert_eq!(find_eye_joints(&m.skeleton).len(), 2);
+        let a = crate::anim::Animator::new(std::sync::Arc::new(m.clone())).unwrap();
+        let skin = a.joint_matrices();
+        let mesh = &m.meshes[0];
+        for (i, p) in before.iter().enumerate() {
+            let j = mesh.joints[i][0] as usize;
+            let moved = skin[j].transform_point3(mesh.positions[i]);
+            assert!(moved.distance(*p) < 1e-5, "vertex {i}: {moved} vs {p}");
+        }
+        // The left eye (+X) is eye_l, at its ball's middle.
+        let mut g = Vec::new();
+        globals_from_locals(&m.skeleton, &m.bind_local, &mut g);
+        let l = m.skeleton.joint_index("eye_l").unwrap();
+        assert!(g[l].w_axis.truncate().distance(Vec3::new(0.03, 1.6, 0.1)) < 1e-4);
+    }
+
+    #[test]
+    fn eyes_blink_dart_and_lay_the_blink_over_the_game_weights() {
+        let mut m = two_eyes_on_a_head();
+        m.rig_eyes("eyes").unwrap();
+        let model = std::sync::Arc::new(m);
+        let mut a = crate::anim::Animator::new(model.clone()).unwrap();
+        a.set_morph_weight(0, 0.2).unwrap();
+        let mut eyes = EyeState::new(&model, Eyes::new().blinks_per_minute(30.0), 7).unwrap();
+        assert_eq!(eyes.report().eye_joints, 2);
+        assert_eq!(eyes.report().blink_morphs, 1);
+        let mut closed = 0.0f32;
+        for _ in 0..600 {
+            eyes.tick(1.0 / 60.0, Mat4::IDENTITY, None);
+            closed = closed.max(eyes.lids);
+        }
+        let r = eyes.report();
+        assert!(r.blinks >= 2 && r.darts >= 3, "{r:?}");
+        assert!(closed > 0.95, "a blink shuts the lids: {closed}");
+        // The drawn weight is the larger of the game's and the blink's.
+        eyes.blink();
+        eyes.tick(0.07, Mat4::IDENTITY, None);
+        let lids = eyes.lids;
+        a.eyes = Some(Box::new(eyes));
+        assert!((a.shown_morph_weights()[0] - lids.max(0.2)).abs() < 1e-6);
+        assert_eq!(a.morph_weights()[0], 0.2, "the game's own weight stays");
+        // The eyes turn toward a point to the side.
+        let mut e = EyeState::new(
+            &model,
+            Eyes::new().darts(0.0).look_at(Vec3::new(1.0, 1.6, 1.0)),
+            1,
+        )
+        .unwrap();
+        for _ in 0..60 {
+            e.tick(1.0 / 60.0, Mat4::IDENTITY, None);
+        }
+        a.eyes = Some(Box::new(e));
+        let mut scratch = crate::anim::PoseScratch::default();
+        let mut out = Vec::new();
+        a.write_pose(&mut scratch, &mut out);
+        let l = model.skeleton.joint_index("eye_l").unwrap();
+        let look = scratch.global[l].transform_vector3(Vec3::Z).normalize();
+        let yaw = look.x.atan2(look.z).to_degrees();
+        assert!((yaw - 35.0).abs() < 1.0, "turned to the yaw limit: {yaw}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_model_without_eyes_is_refused() {
+        let m = crate::anim::tests::morph_model(Vec::new(), &[]);
+        assert!(EyeState::new(&m, Eyes::new(), 0).is_err());
+        assert!(Eyes::new().blinks_per_minute(-1.0).validate().is_err());
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn eye_joints_by_name() {
         let names = |s: &Skeleton, v: Vec<usize>| -> Vec<String> {
             v.into_iter().map(|i| s.joint_names[i].clone()).collect()
