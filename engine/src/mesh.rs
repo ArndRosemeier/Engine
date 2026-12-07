@@ -875,6 +875,11 @@ impl PreparedMesh {
     pub fn triangle_count(&self) -> usize {
         self.built.indices.len() / 3
     }
+
+    /// Vertices, as built: what a spawn uploads.
+    pub fn vertex_count(&self) -> usize {
+        self.built.positions.len()
+    }
 }
 
 /// Friendly alias — same type as [`Mesh`].
