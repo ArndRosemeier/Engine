@@ -605,6 +605,12 @@ fn shadow_view_of(slot: usize) -> usize {
     }
 }
 
+/// The lamp shadow layer a shadow view draws into; None for a sun cascade.
+/// Sun cascades come first, then lamp layers.
+fn lamp_layer_of(view: usize) -> Option<usize> {
+    view.checked_sub(shadow::CASCADE_COUNT)
+}
+
 /// How a sun cascade's map is drawn this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ShadowCacheUse {
@@ -1126,10 +1132,9 @@ impl ShadowBundleCtx<'_> {
                     multiview: None,
                 });
         let view = shadow_view_of(cascade);
-        let view_bind = if view < 3 {
-            &self.shadow.cascade_binds[view]
-        } else {
-            &self.shadow.lamps.layer_binds[view - 3]
+        let view_bind = match lamp_layer_of(view) {
+            None => &self.shadow.cascade_binds[view],
+            Some(layer) => &self.shadow.lamps.layer_binds[layer],
         };
         bundle.set_bind_group(0, view_bind, &[]);
         // Untextured casters first on the cheap depth-only pipeline, then the
@@ -1467,6 +1472,27 @@ fn create_depth(
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
+}
+
+#[cfg(test)]
+mod shadow_view_tests {
+    use super::*;
+
+    /// Every sun cascade, the far one included, draws into the sun maps;
+    /// lamp layers start right after them (0.118 drew lamp shadows one
+    /// layer off when the far cascade came).
+    #[test]
+    fn lamp_shadow_layers_start_after_every_sun_cascade() {
+        for c in 0..shadow::CASCADE_COUNT {
+            assert_eq!(lamp_layer_of(c), None);
+            assert_eq!(lamp_layer_of(shadow_view_of(STATIC_SHADOW_SLOT + c)), None);
+        }
+        assert_eq!(lamp_layer_of(shadow::CASCADE_COUNT), Some(0));
+        assert_eq!(
+            lamp_layer_of(shadow::CASCADE_COUNT + lights::SHADOW_LAYERS - 1),
+            Some(lights::SHADOW_LAYERS - 1)
+        );
+    }
 }
 
 #[cfg(test)]
