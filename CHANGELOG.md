@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.124 (2026-12-07)
+## 0.125 (2026-12-07)
 
 - Characters whose glTF primitives share one vertex buffer (three.js exports: body, face and hair over all the vertices) keep only each part's own vertices, so the body is no longer uploaded once per part.
+
+## 0.124 (2026-12-07)
+
+- Ruined masonry tops: Masonry::ruin drops a share of the top slabs and top course, so a skyline is ragged; holes and joints show grey shade, not black
 
 ## 0.123 (2026-12-07)
 
