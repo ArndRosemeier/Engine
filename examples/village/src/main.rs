@@ -51,7 +51,7 @@ use engine::settlement::{
     draw::{chimney_tops, spawn_camp, spawn_town_with, TownLook},
     geom2::point_in_poly,
     ground::{TownGround, TownGroundStyle},
-    interior::{enterable, plan_interior, InteriorFixtureKind, InteriorUse},
+    interior::{enterable, interior_lamps, plan_interior, InteriorFixtureKind, InteriorUse},
 };
 use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
 use std::sync::Arc;
@@ -670,13 +670,11 @@ fn main() -> EngineResult<()> {
                             .density(0.009)
                             .yaw(b.vx.atan2(b.vz).to_degrees() as f32),
                         )?;
-                        // Lanterns hung from the joists, one every five metres or so.
-                        let n = ((g.b1 - g.b0) / 5.0).ceil().max(1.0) as usize;
-                        for k in 0..n {
-                            let bb = g.b0 + (g.b1 - g.b0) * (k as f64 + 0.5) / n as f64;
+                        // A lamp in every lantern hung from the beams.
+                        for (k, l) in interior_lamps(&inside) {
                             world.add_lamp(
                                 Lamp::point(
-                                    at(0.0, g.y + g.height - 0.9, bb),
+                                    at(l[0], inside.storeys[k].y + l[1], l[2]),
                                     Color::rgb(255, 212, 170),
                                     3.5,
                                     9.0,

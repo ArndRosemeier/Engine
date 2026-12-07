@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.162 (2026-12-07)
+
+- Furnished insides: plank trestle tables and benches, turned jugs, tankards, plates and candles, herbs drying on the beams, iron lanterns (interior_lamps), temple banners, altar cloth, candle stands and an aisle runner
+
 ## 0.161 (2026-12-07)
 
 - Game-size houses (taller storeys, wider footprints, doors and windows to match) and walk-in interiors for inns, shops, temples and halls

@@ -19,8 +19,8 @@
 use std::f64::consts::PI;
 
 use super::building::{
-    house_shape, BuildingMat, BuildingMesh, ChimneyWall, Frame, HouseShape, HouseStorey, Out, Rgb,
-    V3, WALL_THICK,
+    house_shape, shade_rgb, BuildingMat, BuildingMesh, ChimneyWall, Frame, HouseShape, HouseStorey,
+    Out, Rgb, V3, WALL_THICK,
 };
 use super::rng::Rng;
 use super::town::{BuildingKind, TownBuilding, WallKind};
@@ -944,19 +944,33 @@ fn temple(p: &mut Planner) {
     let ab = (hb - 1.6).max(0.6);
     p.add(K::Basin, 0.0, ab, 1.0, 1.0, 0.95, 0.4);
     p.spot(InteriorSpotKind::Tend, 0.0, ab - 1.0, FACE_B);
+    // Columns of benches each side of a wide aisle, as many as the hall
+    // holds, a walkway between the columns.
     for side in [-1.0, 1.0] {
-        let mut b = -hb + 2.0;
-        while b <= ab - 1.6 {
-            let a = side * (ha - 0.9).min(2.4);
-            if p.add(K::Bench, a, b, 1.5, 0.35, 0.45, 0.1) {
-                p.spot(
-                    InteriorSpotKind::Pray,
-                    a - side * 0.5,
-                    b,
-                    (ab - b).atan2(side * 0.5 - a),
-                );
+        let mut c = 0;
+        loop {
+            let a = side * (1.6 + 0.95 + c as f64 * 2.6);
+            if c > 0 && a.abs() + 0.95 > ha - 1.2 {
+                break;
             }
-            b += 1.3;
+            let a = if c == 0 {
+                side * (1.6f64 + 0.95).min(ha - 1.0)
+            } else {
+                a
+            };
+            let mut b = -hb + 2.0;
+            while b <= ab - 1.6 {
+                if p.add(K::Bench, a, b, 1.9, 0.35, 0.45, 0.1) {
+                    p.spot(
+                        InteriorSpotKind::Pray,
+                        a - side * 0.5,
+                        b,
+                        (ab - b).atan2(side * 0.5 - a),
+                    );
+                }
+                b += 1.3;
+            }
+            c += 1;
         }
     }
     corner_bed(p, [-1.0, 1.0]);
@@ -1297,6 +1311,10 @@ const IRON: Rgb = [70, 70, 74];
 const STEEL: Rgb = [150, 152, 158];
 const SHIELD: Rgb = [150, 50, 36];
 const LINEN: Rgb = [214, 204, 180];
+const ALTAR_CLOTH: Rgb = [128, 34, 30];
+const BANNER: [Rgb; 3] = [[168, 44, 36], [52, 74, 140], [74, 108, 58]];
+const GOLD: Rgb = [230, 186, 90];
+const HERBS: [Rgb; 4] = [[92, 110, 58], [124, 116, 62], [150, 120, 70], [84, 92, 60]];
 const STONE: Rgb = [196, 188, 176];
 /// A blanket on a bed: madder, woad or undyed wool.
 const BLANKETS: [Rgb; 3] = [[150, 64, 48], [70, 86, 120], [176, 160, 132]];
@@ -1642,6 +1660,234 @@ fn bx(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, m: Buil
 }
 
 /// A fixture drawn from its storey's floor up (`ceiling`: the ceiling over it).
+/// A turned shape round the upright axis at (a, b): rings of (radius, height
+/// over `y`) from the foot up, smooth-shaded, open at both ends unless the
+/// first or last radius is 0.
+#[allow(clippy::too_many_arguments)]
+fn lathe(
+    o: &mut Out,
+    a: f64,
+    b: f64,
+    y: f64,
+    rings: &[(f64, f64)],
+    sides: usize,
+    m: BuildingMat,
+    c: Rgb,
+) {
+    for w in rings.windows(2) {
+        let ((r0, y0), (r1, y1)) = (w[0], w[1]);
+        // The wall's slope gives the normal's lean.
+        let lean = (r0 - r1).atan2(y1 - y0);
+        let (ny, nr) = (lean.sin(), lean.cos());
+        for i in 0..sides {
+            let t0 = i as f64 / sides as f64 * 2.0 * PI;
+            let t1 = (i + 1) as f64 / sides as f64 * 2.0 * PI;
+            let p = |t: f64, r: f64, yy: f64| [a + t.cos() * r, y + yy, b + t.sin() * r];
+            let n = |t: f64| [t.cos() * nr, ny, t.sin() * nr];
+            o.quad_smooth(
+                [p(t0, r0, y0), p(t1, r0, y0), p(t1, r1, y1), p(t0, r1, y1)],
+                [n(t0), n(t1), n(t1), n(t0)],
+                [[t0 * r0, y0], [t1 * r0, y0], [t1 * r1, y1], [t0 * r1, y1]],
+                m,
+                c,
+            );
+        }
+    }
+    // A lid on top (the rim's inside reads as the vessel's mouth).
+    if let Some(&(r, yy)) = rings.last() {
+        if r > 0.0 {
+            for i in 0..sides {
+                let t0 = i as f64 / sides as f64 * 2.0 * PI;
+                let t1 = (i + 1) as f64 / sides as f64 * 2.0 * PI;
+                o.tri(
+                    [
+                        [a, y + yy - 0.01, b],
+                        [a + t0.cos() * r, y + yy, b + t0.sin() * r],
+                        [a + t1.cos() * r, y + yy, b + t1.sin() * r],
+                    ],
+                    [0.0, 1.0, 0.0],
+                    [[0.0, 0.0], [r, 0.0], [0.0, r]],
+                    m,
+                    shade_rgb(c, 0.45),
+                );
+            }
+        }
+    }
+}
+
+/// What stands on a board: tankards, jugs, plates, bowls, a candle.
+#[derive(Clone, Copy)]
+enum Ware {
+    Tankard,
+    Jug,
+    Plate,
+    Bowl,
+    Candle,
+}
+
+const CLAY: Rgb = [168, 104, 70];
+const PEWTER: Rgb = [132, 130, 126];
+const WAX: Rgb = [238, 228, 198];
+
+fn ware(o: &mut Out, w: Ware, a: f64, b: f64, y: f64, c: Rgb) {
+    match w {
+        Ware::Tankard => {
+            lathe(
+                o,
+                a,
+                b,
+                y,
+                &[(0.0, 0.0), (0.048, 0.0), (0.044, 0.13), (0.047, 0.14)],
+                10,
+                BuildingMat::Slate,
+                c,
+            );
+            // The handle.
+            bx(
+                o,
+                a + 0.046,
+                a + 0.07,
+                y + 0.03,
+                y + 0.11,
+                b - 0.008,
+                b + 0.008,
+                BuildingMat::Slate,
+                c,
+            );
+        }
+        Ware::Jug => lathe(
+            o,
+            a,
+            b,
+            y,
+            &[
+                (0.0, 0.0),
+                (0.06, 0.0),
+                (0.08, 0.08),
+                (0.07, 0.16),
+                (0.04, 0.22),
+                (0.05, 0.26),
+            ],
+            12,
+            BuildingMat::Plaster,
+            c,
+        ),
+        Ware::Plate => lathe(
+            o,
+            a,
+            b,
+            y,
+            &[(0.0, 0.0), (0.08, 0.0), (0.12, 0.018)],
+            14,
+            BuildingMat::Slate,
+            c,
+        ),
+        Ware::Bowl => lathe(
+            o,
+            a,
+            b,
+            y,
+            &[(0.0, 0.0), (0.04, 0.0), (0.08, 0.05), (0.085, 0.06)],
+            12,
+            BuildingMat::Plaster,
+            c,
+        ),
+        Ware::Candle => {
+            lathe(
+                o,
+                a,
+                b,
+                y,
+                &[(0.0, 0.0), (0.05, 0.0), (0.05, 0.012), (0.012, 0.02)],
+                10,
+                BuildingMat::Slate,
+                IRON,
+            );
+            lathe(
+                o,
+                a,
+                b,
+                y + 0.02,
+                &[(0.016, 0.0), (0.015, 0.12), (0.0, 0.13)],
+                8,
+                BuildingMat::Plaster,
+                WAX,
+            );
+        }
+    }
+}
+
+/// A board of planks along its long side, with thin dark gaps between and
+/// each plank a little lighter or darker; `y0..y1` is its thickness.
+#[allow(clippy::too_many_arguments)]
+fn planks(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, seed: u32, c: Rgb) {
+    let along = a1 - a0 >= b1 - b0;
+    let span = if along { b1 - b0 } else { a1 - a0 };
+    let n = ((span / 0.2).round() as usize).clamp(1, 6);
+    let wd = span / n as f64;
+    for i in 0..n {
+        let k = 0.85 + 0.15 * (super::building::wobble(i as u32, seed) + 1.0) * 0.5 + 0.05;
+        let (g0, g1) = (i as f64 * wd + 0.004, (i + 1) as f64 * wd - 0.004);
+        let cc = shade_rgb(c, k);
+        if along {
+            o.cube(a0, a1, y0, y1, b0 + g0, b0 + g1, BuildingMat::Oak, cc, true);
+        } else {
+            o.cube(a0 + g0, a0 + g1, y0, y1, b0, b1, BuildingMat::Oak, cc, true);
+        }
+    }
+}
+
+/// A trestle under a board: an end slab with a foot at each end of the long
+/// side, a stretcher between them low down.
+#[allow(clippy::too_many_arguments)]
+fn trestles(o: &mut Out, a0: f64, a1: f64, top: f64, b0: f64, b1: f64, inset: f64, c: Rgb) {
+    let along = a1 - a0 >= b1 - b0;
+    let (l0, l1, s0, s1) = if along {
+        (a0, a1, b0, b1)
+    } else {
+        (b0, b1, a0, a1)
+    };
+    let (sm, sh) = ((s0 + s1) / 2.0, (s1 - s0) / 2.0);
+    let put = |o: &mut Out, p0: f64, p1: f64, y0: f64, y1: f64, q0: f64, q1: f64| {
+        if along {
+            bx(o, p0, p1, y0, y1, q0, q1, BuildingMat::Oak, c)
+        } else {
+            bx(o, q0, q1, y0, y1, p0, p1, BuildingMat::Oak, c)
+        }
+    };
+    for l in [l0 + inset, l1 - inset] {
+        // The slab, narrower than the board, and its foot across the floor.
+        put(
+            o,
+            l - 0.03,
+            l + 0.03,
+            0.06,
+            top,
+            sm - sh * 0.55,
+            sm + sh * 0.55,
+        );
+        put(
+            o,
+            l - 0.05,
+            l + 0.05,
+            0.0,
+            0.06,
+            sm - sh * 0.85,
+            sm + sh * 0.85,
+        );
+    }
+    let y = (top * 0.3).max(0.1);
+    put(
+        o,
+        l0 + inset,
+        l1 - inset,
+        y,
+        y + 0.05,
+        sm - 0.025,
+        sm + 0.025,
+    );
+}
+
 fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: bool) {
     use InteriorFixtureKind as K;
     let (a0, a1, b0, b1) = (
@@ -1667,40 +1913,54 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
         }
     };
     match f.kind {
-        K::Table | K::Bench | K::Workbench => {
-            o.cube(
+        K::Workbench => {
+            planks(o, a0, a1, f.h - 0.07, f.h, b0, b1, seed ^ 7, TIMBER);
+            legs(o, f.h - 0.07, 0.05, BuildingMat::Oak, DARK);
+        }
+        K::Table | K::Bench => {
+            let k = if f.kind == K::Table { 0.07 } else { 0.06 };
+            planks(
+                o,
                 a0,
                 a1,
-                f.h - 0.07,
+                f.h - k,
                 f.h,
                 b0,
                 b1,
-                BuildingMat::Oak,
+                seed ^ ((f.a * 13.0) as i32 as u32),
                 TIMBER,
-                true,
             );
-            legs(o, f.h - 0.07, 0.05, BuildingMat::Oak, DARK);
+            let inset = (f.w.max(f.d) * 0.12).clamp(0.08, 0.3);
+            trestles(o, a0, a1, f.h - k, b0, b1, inset, DARK);
             if dress && f.kind == K::Table {
-                // Tankards and a jug on the board.
-                let n = 2 + ((wob(1) + 1.0) * 1.5) as u32;
-                for i in 0..n {
+                // Tankards, a jug, plates and a candle on the board.
+                let n = 3 + ((wob(1) + 1.0) * 1.5) as u32;
+                let mut put: Vec<[f64; 2]> = vec![];
+                for i in 0..n + 3 {
+                    if put.len() as u32 >= n {
+                        break;
+                    }
                     let (ta, tb) = (
                         f.a + wob(10 + i) * (f.w / 2.0 - 0.15),
                         f.b + wob(20 + i) * (f.d / 2.0 - 0.15),
                     );
-                    let r = if i == 0 { 0.07 } else { 0.045 };
-                    let h = if i == 0 { 0.24 } else { 0.13 };
-                    let c = if i == 0 {
-                        [176, 112, 72]
-                    } else {
-                        [120, 116, 110]
+                    if put.iter().any(|p| (p[0] - ta).hypot(p[1] - tb) < 0.2) {
+                        continue;
+                    }
+                    let w = match put.len() {
+                        0 => Ware::Jug,
+                        1 if wob(50) > 0.0 => Ware::Candle,
+                        2 | 4 => Ware::Plate,
+                        5 => Ware::Bowl,
+                        _ => Ware::Tankard,
                     };
-                    let m = if i == 0 {
-                        BuildingMat::Plaster
-                    } else {
-                        BuildingMat::Slate
+                    let c = match w {
+                        Ware::Jug | Ware::Bowl => shade_rgb(CLAY, 0.9 + 0.1 * wob(60 + i)),
+                        Ware::Plate => [150, 122, 92],
+                        _ => PEWTER,
                     };
-                    bx(o, ta - r, ta + r, f.h, f.h + h, tb - r, tb + r, m, c);
+                    ware(o, w, ta, tb, f.h, c);
+                    put.push([ta, tb]);
                 }
             }
         }
@@ -1756,20 +2016,17 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 true,
             );
             if dress {
-                for i in 0..4 {
+                for i in 0..5 {
                     let ta = f.a + wob(30 + i) * (f.w / 2.0 - 0.2);
                     let tb = f.b + wob(40 + i) * 0.15;
-                    bx(
-                        o,
-                        ta - 0.045,
-                        ta + 0.045,
-                        f.h + 0.05,
-                        f.h + 0.18,
-                        tb - 0.045,
-                        tb + 0.045,
-                        BuildingMat::Slate,
-                        [120, 116, 110],
-                    );
+                    let (w, c) = if i == 0 {
+                        (Ware::Jug, CLAY)
+                    } else if i == 4 {
+                        (Ware::Candle, WAX)
+                    } else {
+                        (Ware::Tankard, PEWTER)
+                    };
+                    ware(o, w, ta, tb, f.h + 0.05, c);
                 }
             }
         }
@@ -2247,22 +2504,374 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 STONE,
             );
             if dress {
-                // Candles along the altar's back edge.
+                // A cloth over the altar hanging down its front, candles
+                // along its back edge, and a tall iron candle stand each side.
+                bx(
+                    o,
+                    a0 - 0.01,
+                    a1 + 0.01,
+                    f.h,
+                    f.h + 0.008,
+                    b0 - 0.01,
+                    b1 + 0.01,
+                    BuildingMat::Plaster,
+                    LINEN,
+                );
+                bx(
+                    o,
+                    f.a - 0.32,
+                    f.a + 0.32,
+                    f.h - 0.55,
+                    f.h + 0.008,
+                    b0 - 0.02,
+                    b0 - 0.01,
+                    BuildingMat::Plaster,
+                    ALTAR_CLOTH,
+                );
                 for i in 0..5 {
                     let t = -0.36 + i as f64 * 0.18;
-                    let hh = 0.12 + 0.08 * (wob(400 + i) + 1.0);
-                    bx(
+                    lathe(
                         o,
-                        f.a + t - 0.02,
-                        f.a + t + 0.02,
-                        f.h,
-                        f.h + hh,
+                        f.a + t,
                         f.b + 0.32,
-                        f.b + 0.36,
+                        f.h,
+                        &[
+                            (0.022, 0.0),
+                            (0.02, 0.12 + 0.08 * (wob(400 + i) + 1.0)),
+                            (0.0, 0.14 + 0.08 * (wob(400 + i) + 1.0)),
+                        ],
+                        8,
                         BuildingMat::Plaster,
-                        [240, 232, 206],
+                        WAX,
                     );
                 }
+                for s in [-1.0, 1.0] {
+                    let a = f.a + s * (f.w / 2.0 + 0.55);
+                    lathe(
+                        o,
+                        a,
+                        f.b,
+                        0.0,
+                        &[
+                            (0.0, 0.0),
+                            (0.2, 0.0),
+                            (0.16, 0.06),
+                            (0.03, 0.14),
+                            (0.025, 1.5),
+                            (0.18, 1.56),
+                            (0.18, 1.6),
+                        ],
+                        10,
+                        BuildingMat::Slate,
+                        IRON,
+                    );
+                    for i in 0..3 {
+                        let t = (i as f64 / 3.0 + 0.1) * 2.0 * PI;
+                        lathe(
+                            o,
+                            a + t.cos() * 0.1,
+                            f.b + t.sin() * 0.1,
+                            1.6,
+                            &[
+                                (0.025, 0.0),
+                                (0.023, 0.2 + 0.05 * i as f64),
+                                (0.0, 0.22 + 0.05 * i as f64),
+                            ],
+                            8,
+                            BuildingMat::Plaster,
+                            WAX,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where lanterns hang inside, for lamps: (storey, [a, y, b]) in the
+/// building's frame, y over that storey's floor (the lantern's middle).
+/// They hang from the heavy beam of every storey, one every five metres or
+/// so, clear of the stair wells; [`interior_mesh`] draws them (dressed).
+pub fn interior_lamps(plan: &InteriorPlan) -> Vec<(usize, [f64; 3])> {
+    let mut out = vec![];
+    for (k, st) in plan.storeys.iter().enumerate() {
+        let up = well_rects(plan, k + 1);
+        // A row under the heavy beam, and in deep halls more rows from the joists.
+        let deep = st.b1 - st.b0;
+        let rows = ((deep / 6.0).round() as usize).max(1);
+        let rows: Vec<f64> = if rows == 1 {
+            vec![(st.b0 + st.b1) / 2.0]
+        } else {
+            (0..rows)
+                .map(|r| st.b0 + deep * (r as f64 + 0.5) / rows as f64)
+                .collect()
+        };
+        let len = st.a1 - st.a0;
+        let n = (len / 5.0).ceil().max(1.0) as usize;
+        for (mid, i) in rows.iter().flat_map(|&m| (0..n).map(move |i| (m, i))) {
+            let a = st.a0 + len * (i as f64 + 0.5) / n as f64;
+            let near = |a: f64| {
+                up.iter().any(|q| {
+                    a > q.a0 - 0.4 && a < q.a1 + 0.4 && mid > q.b0 - 0.4 && mid < q.b1 + 0.4
+                })
+            };
+            // Slide along the beam off a stair well.
+            let Some(a) = [a, a + 0.8, a - 0.8, a + 1.6, a - 1.6]
+                .into_iter()
+                .find(|&x| !near(x) && x > st.a0 + 0.4 && x < st.a1 - 0.4)
+            else {
+                continue;
+            };
+            out.push((k, [a, st.height - BEAM_DROP - LANTERN_HANG, mid]));
+        }
+    }
+    out
+}
+
+/// How far the heavy beam's underside is under the ceiling.
+const BEAM_DROP: f64 = 0.32;
+/// How far a lantern's middle hangs under the heavy beam.
+const LANTERN_HANG: f64 = 0.55;
+/// A lit lantern's panes.
+const LAMPLIGHT: Rgb = [255, 220, 160];
+
+/// An iron lantern on a chain from the beam: a cage with a pointed cap, warm panes and a candle.
+fn lantern(o: &mut Out, a: f64, y: f64, b: f64, beam: f64) {
+    bx(
+        o,
+        a - 0.008,
+        a + 0.008,
+        y + 0.22,
+        beam,
+        b - 0.008,
+        b + 0.008,
+        BuildingMat::Slate,
+        IRON,
+    );
+    lathe(
+        o,
+        a,
+        b,
+        y + 0.14,
+        &[(0.0, -0.001), (0.13, 0.0), (0.02, 0.1), (0.015, 0.1)],
+        4,
+        BuildingMat::Slate,
+        IRON,
+    );
+    bx(
+        o,
+        a - 0.1,
+        a + 0.1,
+        y - 0.17,
+        y - 0.14,
+        b - 0.1,
+        b + 0.1,
+        BuildingMat::Slate,
+        IRON,
+    );
+    for [da, db] in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+        let (pa, pb) = (a + da * 0.085, b + db * 0.085);
+        bx(
+            o,
+            pa - 0.012,
+            pa + 0.012,
+            y - 0.14,
+            y + 0.14,
+            pb - 0.012,
+            pb + 0.012,
+            BuildingMat::Slate,
+            IRON,
+        );
+    }
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let e = 0.075;
+    for (n, p) in [
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [a - e, y - 0.14, b - e],
+                [a + e, y - 0.14, b - e],
+                [a + e, y + 0.14, b - e],
+                [a - e, y + 0.14, b - e],
+            ],
+        ),
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [a - e, y - 0.14, b + e],
+                [a + e, y - 0.14, b + e],
+                [a + e, y + 0.14, b + e],
+                [a - e, y + 0.14, b + e],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [a - e, y - 0.14, b - e],
+                [a - e, y - 0.14, b + e],
+                [a - e, y + 0.14, b + e],
+                [a - e, y + 0.14, b - e],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [a + e, y - 0.14, b - e],
+                [a + e, y - 0.14, b + e],
+                [a + e, y + 0.14, b + e],
+                [a + e, y + 0.14, b - e],
+            ],
+        ),
+    ] {
+        o.quad(p, n, uv, BuildingMat::Plaster, LAMPLIGHT);
+    }
+}
+
+/// Bundles of herbs hung upside down from the heavy beam on strings.
+fn herbs(
+    o: &mut Out,
+    plan: &InteriorPlan,
+    k: usize,
+    st: &InteriorStorey,
+    lamps: &[[f64; 3]],
+    seed: u32,
+) {
+    let up = well_rects(plan, k + 1);
+    let mid = (st.b0 + st.b1) / 2.0;
+    let beam = st.height - BEAM_DROP;
+    let mut a = st.a0 + 0.5;
+    let mut i = 0u32;
+    while a < st.a1 - 0.5 {
+        let ii = i;
+        let w = |j: u32| super::building::wobble(ii * 7 + j, seed);
+        let a_here = a + w(1) * 0.12;
+        a += 0.32 + 0.2 * (w(2) + 1.0);
+        i += 1;
+        if w(3) < -0.1
+            || lamps.iter().any(|l| (l[0] - a_here).abs() < 0.45)
+            || up.iter().any(|q| {
+                a_here > q.a0 - 0.3 && a_here < q.a1 + 0.3 && mid > q.b0 - 0.3 && mid < q.b1 + 0.3
+            })
+        {
+            continue;
+        }
+        let side = if w(4) > 0.0 { 0.1 } else { -0.1 };
+        let b = mid + side;
+        let string = 0.12 + 0.15 * (w(5) + 1.0);
+        let len = 0.25 + 0.12 * (w(6) + 1.0);
+        let top = beam - string;
+        bx(
+            o,
+            a_here - 0.004,
+            a_here + 0.004,
+            top,
+            beam,
+            b - 0.004,
+            b + 0.004,
+            BuildingMat::Plaster,
+            LINEN,
+        );
+        let c = HERBS[((w(7) + 1.0) * 1.99) as usize % 4];
+        let r = 0.06 + 0.025 * (w(8) + 1.0);
+        lathe(
+            o,
+            a_here,
+            b,
+            top - len,
+            &[
+                (0.0, -0.02),
+                (r * 0.8, 0.0),
+                (r, len * 0.35),
+                (r * 0.5, len * 0.8),
+                (0.015, len),
+            ],
+            7,
+            BuildingMat::Thatch,
+            c,
+        );
+    }
+}
+
+/// A temple's hangings: banners down the side walls under the windows, and
+/// a runner from the door up the aisle to the altar.
+fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: u32) {
+    let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let top = (st.height * 0.55).min(4.4);
+    let len = (top - 1.1).min(2.8);
+    let c = BANNER[(seed % 3) as usize];
+    for (x, n) in [(st.a0 + 0.04, 1.0), (st.a1 - 0.04, -1.0)] {
+        let mut b = st.b0 + 2.4;
+        while b < st.b1 - 2.0 {
+            let (b0, b1) = (b - 0.45, b + 0.45);
+            // The rod, the cloth, a gold band near the top and the bottom, and a point.
+            bx(
+                o,
+                x.min(x + n * 0.08),
+                x.max(x + n * 0.08),
+                top + 0.02,
+                top + 0.06,
+                b0 - 0.1,
+                b1 + 0.1,
+                BuildingMat::Slate,
+                IRON,
+            );
+            let q = |o: &mut Out, y0: f64, y1: f64, d: f64, c: Rgb| {
+                let xx = x + n * d;
+                o.quad(
+                    [[xx, y0, b0], [xx, y0, b1], [xx, y1, b1], [xx, y1, b0]],
+                    [n, 0.0, 0.0],
+                    uv,
+                    BuildingMat::Plaster,
+                    c,
+                );
+            };
+            q(o, top - len, top, 0.06, c);
+            q(o, top - 0.3, top - 0.2, 0.065, GOLD);
+            q(o, top - len + 0.15, top - len + 0.25, 0.065, GOLD);
+            let xx = x + n * 0.06;
+            o.tri(
+                [
+                    [xx, top - len, b0],
+                    [xx, top - len, b1],
+                    [xx, top - len - 0.35, b],
+                ],
+                [n, 0.0, 0.0],
+                [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]],
+                BuildingMat::Plaster,
+                c,
+            );
+            b += 3.4;
+        }
+    }
+    if let Some(alt) = plan
+        .fixtures
+        .iter()
+        .find(|f| f.kind == InteriorFixtureKind::Basin && f.storey == 0)
+    {
+        let (b0, b1) = (st.b0 + 0.6, alt.b - alt.d / 2.0 - 0.4);
+        if b1 > b0 {
+            let y = 0.008;
+            o.quad(
+                [[-0.6, y, b0], [0.6, y, b0], [0.6, y, b1], [-0.6, y, b1]],
+                [0.0, 1.0, 0.0],
+                uv,
+                BuildingMat::Plaster,
+                shade_rgb(ALTAR_CLOTH, 0.85),
+            );
+            for s in [-1.0, 1.0] {
+                let a = s * 0.52;
+                o.quad(
+                    [
+                        [a - 0.04, y + 0.001, b0],
+                        [a + 0.04, y + 0.001, b0],
+                        [a + 0.04, y + 0.001, b1],
+                        [a - 0.04, y + 0.001, b1],
+                    ],
+                    [0.0, 1.0, 0.0],
+                    uv,
+                    BuildingMat::Plaster,
+                    GOLD,
+                );
             }
         }
     }
@@ -2393,7 +3002,7 @@ pub fn interior_mesh(
             o.cube(
                 q.a0,
                 q.a1,
-                h - 0.32,
+                h - BEAM_DROP,
                 h - 0.2,
                 q.b0,
                 q.b1,
@@ -2462,6 +3071,23 @@ pub fn interior_mesh(
         }
         for f in plan.fixtures.iter().filter(|f| f.storey == k) {
             draw_fixture(&mut o, f, h, b.seed, dress);
+        }
+        let lamps: Vec<[f64; 3]> = interior_lamps(plan)
+            .into_iter()
+            .filter(|l| l.0 == k)
+            .map(|l| l.1)
+            .collect();
+        for l in &lamps {
+            lantern(&mut o, l[0], l[1], l[2], h - 0.2);
+        }
+        if dress {
+            if b.kind == BuildingKind::Temple {
+                if k == 0 {
+                    temple_hangings(&mut o, plan, st, b.seed);
+                }
+            } else if b.kind != BuildingKind::Smithy {
+                herbs(&mut o, plan, k, st, &lamps, b.seed ^ (k as u32 * 911));
+            }
         }
         daylight(&mut o.m, b, origin, st, sh, k == 0);
         all.append(&o.m);
