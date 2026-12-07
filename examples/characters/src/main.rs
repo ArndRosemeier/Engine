@@ -1,15 +1,19 @@
 //! Character animation: smooth blends between idle, walk and run, playback
 //! matched to the real speed, and feet that find the ground (foot IK) on
-//! stone steps.
+//! stone steps; sword swings on an animation layer while running.
 //!
-//! The character walks over the steps, runs back, rests, and starts again.
+//! The character walks over the steps, runs back swinging a sword, rests,
+//! and starts again.
 //! - I: foot IK on or off, to compare (without it, feet float and sink).
 //! - B: blending on or off (without it, clips jump).
+//! - L: swings on the upper-body layer (the legs keep running) or as a
+//!   whole-body clip (the old way: the run stops for the swing).
 //! - Right mouse + move: turn the camera.
 //!
 //! `ENGINE_CHARACTERS_VIEW=steps|side` picks a camera; `ENGINE_CHARACTERS_IK=0`
 //! starts with foot IK off; `ENGINE_CHARACTERS_AT=4.5` starts that many
-//! seconds into the round.
+//! seconds into the round; `ENGINE_CHARACTERS_SWING=clip|off` swings with a
+//! whole-body clip, or not at all (default: on the layer).
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -84,6 +88,16 @@ fn build_steps(world: &mut World) -> EngineResult<()> {
     Ok(())
 }
 
+/// Seconds into the run back at which the character swings.
+const SWINGS: [f32; 3] = [0.4, 2.0, 3.6];
+
+/// Seconds into the run back, if it is running back now.
+fn run_time(t: f32) -> Option<f32> {
+    let (walk_s, run_s, rest_s) = (18.0 / WALK, 18.0 / RUN, 2.5);
+    let t = t.rem_euclid(walk_s + run_s + rest_s) - walk_s;
+    (0.0..run_s).contains(&t).then_some(t)
+}
+
 /// Where the character is on its round, and how fast it should be going.
 fn route(t: f32) -> (f32, f32, f32) {
     // Walk from x = -5 to 13 (18 m), run back, rest 2.5 s.
@@ -108,6 +122,9 @@ fn main() -> EngineResult<()> {
         .and_then(|t| t.parse::<f32>().ok())
         .unwrap_or(0.0);
     let mut cam_yaw = if side { 90.0 } else { 55.0 };
+    let swing = setting("ENGINE_CHARACTERS_SWING");
+    let mut swing_on = swing.as_deref() != Some("off");
+    let mut swing_layer = swing.as_deref() != Some("clip");
 
     Engine::run("characters", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -142,6 +159,7 @@ fn main() -> EngineResult<()> {
                     .idle("idle")
                     .walk("walk")
                     .run("jog")
+                    .attack("sword attack")
                     .walk_speed(WALK)
                     .run_speed(RUN),
             )?;
@@ -150,6 +168,7 @@ fn main() -> EngineResult<()> {
             }
             hero = Some(id);
         }
+        let before = time;
         time += frame.dt;
         let Some(id) = hero else {
             return Ok(());
@@ -168,6 +187,24 @@ fn main() -> EngineResult<()> {
         };
         world.set_locomotion(id, state)?;
 
+        // Swings on the run back: on the upper-body layer the legs keep
+        // running; as a whole-body clip (the old way) the run stops.
+        if let (Some(a), Some(b)) = (run_time(before), run_time(time)) {
+            if swing_on && SWINGS.iter().any(|&s| a < s && s <= b) {
+                if swing_layer {
+                    world.play_layer(
+                        id,
+                        "upper",
+                        "sword attack",
+                        LayerPlay::once().upper_body(),
+                    )?;
+                } else {
+                    world.play_animation_action(id, engine::AnimationAction::Attack)?;
+                }
+            }
+        }
+        world.report("swing layer weight", world.layer_weight(id, "upper")?);
+
         let input = &frame.input;
         if input.pressed(Key::I) {
             ik_on = !ik_on;
@@ -180,6 +217,18 @@ fn main() -> EngineResult<()> {
             eprintln!(
                 "characters: blending {}",
                 if blend_on { "on" } else { "off" }
+            );
+        }
+        if input.pressed(Key::L) {
+            swing_layer = !swing_layer;
+            swing_on = true;
+            eprintln!(
+                "characters: swings {}",
+                if swing_layer {
+                    "on the upper-body layer"
+                } else {
+                    "as whole-body clips"
+                }
             );
         }
         if input.mouse_down(MouseButton::Right) {
