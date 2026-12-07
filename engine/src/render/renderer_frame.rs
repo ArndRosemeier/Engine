@@ -197,6 +197,25 @@ impl Renderer {
         } else {
             self.taa.reset();
         }
+        // Depth of field and motion blur on the finished frame.
+        let (dof, blur) = (world.depth_of_field(), world.motion_blur());
+        if dof.is_some() || blur.is_some() {
+            let camera = Self::main_scene_camera(world);
+            let vp = camera.view_projection(width as f32 / height as f32);
+            self.lens.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                self.postprocess.resolve_target(),
+                &self.depth_texture,
+                self.taa.motion_view(),
+                (vp, camera.eye()),
+                (dof, blur),
+                taa_on,
+            );
+        } else {
+            self.lens.idle();
+        }
         self.mark_gpu(&mut encoder, Mark::WorldDone);
         self.cpu_spans.mark("render.particles_fx", &mut t);
         self.queue.submit(

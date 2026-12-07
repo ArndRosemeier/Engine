@@ -77,6 +77,7 @@ pub mod input;
 pub mod labels;
 pub mod lamps;
 pub mod landscape;
+pub mod lens;
 pub mod limits;
 pub mod lod;
 pub mod masonry;
@@ -178,6 +179,7 @@ pub use input::{Input, Key, MouseButton};
 pub use labels::Label;
 pub use lamps::{Lamp, LampId, LampShape};
 pub use landscape::Landscape;
+pub use lens::{DepthOfField, MotionBlur};
 pub use limits::EngineLimits;
 pub use mesh::{
     AlbedoMap, BuiltMesh, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape, SurfaceLook,

@@ -18,7 +18,9 @@
 //! starts with foot IK off; `ENGINE_CHARACTERS_AT=4.5` starts that many
 //! seconds into the round; `ENGINE_CHARACTERS_SWING=clip|off` swings with a
 //! whole-body clip, or not at all (default: on the layer);
-//! `ENGINE_CHARACTERS_LOOK=off` starts without look-at and hand reach.
+//! `ENGINE_CHARACTERS_LOOK=off` starts without look-at and hand reach;
+//! `ENGINE_CHARACTERS_LENS=dof|blur|both` turns on depth of field (sharp on
+//! the character, auto focus), motion blur, or both.
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -166,6 +168,9 @@ fn main() -> EngineResult<()> {
     let mut swing_on = swing.as_deref() != Some("off");
     let mut swing_layer = swing.as_deref() != Some("clip");
     let mut look_on = setting("ENGINE_CHARACTERS_LOOK").as_deref() != Some("off");
+    let lens = setting("ENGINE_CHARACTERS_LENS");
+    let lens_dof = matches!(lens.as_deref(), Some("dof" | "both"));
+    let lens_blur = matches!(lens.as_deref(), Some("blur" | "both"));
 
     Engine::run("characters", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -174,6 +179,12 @@ fn main() -> EngineResult<()> {
             world.set_quality(Quality::High);
             world.set_view_distance(600.0)?;
             world.set_physical_sky(Some(PhysicalSky::at_hour(10.5)));
+            if lens_dof {
+                world.set_depth_of_field(Some(DepthOfField::auto().range(0.8).falloff(5.0)))?;
+            }
+            if lens_blur {
+                world.set_motion_blur(Some(MotionBlur::default()))?;
+            }
             world.set_physics_settings(PhysicsSettings {
                 ground: PhysicsGround::Plane(0.0),
                 ..Default::default()

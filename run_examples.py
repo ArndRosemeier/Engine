@@ -97,6 +97,8 @@ VARIANTS: list[Launch] = [
     Launch("characters: close, head follows the lantern", "characters", {"ENGINE_CHARACTERS_VIEW": "close"}),
     Launch("characters: close, without look-at and hand IK (compare)", "characters",
            {"ENGINE_CHARACTERS_VIEW": "close", "ENGINE_CHARACTERS_LOOK": "off"}),
+    Launch("characters: close, depth of field and motion blur", "characters",
+           {"ENGINE_CHARACTERS_VIEW": "close", "ENGINE_CHARACTERS_LENS": "both"}),
     Launch("navigation: walkable area shown", "navigation", {"ENGINE_NAV_OVERLAY": "1"}),
     Launch("navigation: stairs to the terrace", "navigation", {"ENGINE_NAV_VIEW": "terrace"}),
     Launch("physics: demo (a throw, dominoes, a blast)", "physics", {"ENGINE_PHYSICS_DEMO": "1"}),
