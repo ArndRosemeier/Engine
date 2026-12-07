@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.155 (2026-12-07)
+
+- Night under broken moons: a broken moon's debris is drawn as a broad band of shards and boulders instead of a thin bright line, MoonSpec::shine draws a moon's disc and debris brighter without lighting the land more, and cloud shadows no longer take moonlight a second time (only a faint moon shadow is left).
+
 ## 0.154 (2026-12-07)
 
 - Skinned UI polish: engraved brass (rivets, scrolls, leaves) round portraits, buttons and the ability arc, armillary bands turning slowly round big portraits, a star chart under the target astrolabe's glass, capped arc ends with moon-glass beads; skin knobs shape.filigree and shape.star_chart
