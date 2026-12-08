@@ -310,6 +310,39 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
             let g = 0.36 + mottle * 0.14 - lent * 0.1;
             [g, g * 0.98, g * 0.94 + 0.01, h]
         }
+        15 => {
+            // Cut wood (grow::END_GRAIN_STRIP): growth rings round the
+            // middle of each square, radial checks, greyed by the weather
+            // towards the rim. Laid out as discs (v 0..0.25 per square).
+            let vv = (v * 4.0).fract();
+            let (du, dv) = (u - 0.5, vv - 0.5);
+            let d = (du * du + dv * dv).sqrt() * 2.0;
+            let a = dv.atan2(du);
+            let wob = pfbm(141, u * 6.0, vv * 6.0, 6, 6, 3) * 0.08;
+            let rings = 0.5 + 0.5 * ((d + wob) * 70.0).sin();
+            let late = smooth(0.55, 0.95, rings);
+            let check = smooth(
+                0.985,
+                1.0,
+                (a * 3.0 + pfbm(142, u * 3.0, vv * 3.0, 3, 3, 2) * 2.0)
+                    .sin()
+                    .abs(),
+            ) * smooth(0.25, 0.6, d);
+            let grey = smooth(0.4, 1.0, d) * 0.5 + 0.2;
+            let wood = [
+                mix(0.62, 0.45, late),
+                mix(0.47, 0.32, late),
+                mix(0.3, 0.2, late),
+            ];
+            let aged = [0.42, 0.39, 0.34];
+            let k = 1.0 - check * 0.7;
+            [
+                mix(wood[0], aged[0], grey) * k,
+                mix(wood[1], aged[1], grey) * k,
+                mix(wood[2], aged[2], grey) * k,
+                0.55 - late * 0.15 - check * 0.4,
+            ]
+        }
         _ => {
             // Ginkgo / shrub: grey, fine furrows.
             let n = pfbm(81, u * 14.0, v * 7.0, 14, 7, 4);

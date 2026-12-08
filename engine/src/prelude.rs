@@ -112,8 +112,8 @@ pub use crate::ui_skin::{
     Portrait, SkinUi, SlotView, Target, Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
-    shrub_model, shrub_model_in_bloom, tree_model, tree_model_in_bloom, Bloom, Ivy, IvyGrowth,
-    IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
+    log_model, shrub_model, shrub_model_in_bloom, stump_model, tree_model, tree_model_in_bloom,
+    Bloom, Ivy, IvyGrowth, IvyModel, Ledge, LedgeGrowth, LedgeModel, TreeModel, TreeSpecies,
 };
 pub use crate::vfx::{Delivery, EffectHandle, EffectSpec, VfxPalette, VfxSystem, VisualKind};
 pub use crate::voxel_terrain::{flower_field, GroundCover, VoxelTerrain, FLOWER_COLORS};

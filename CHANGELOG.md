@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.210 (2026-12-08)
+
+- Stumps and fallen logs: stump_model and log_model grow deadwood in each tree species' own bark, with growth rings on the cut ends
+
 ## 0.209 (2026-12-08)
 
 - Hand IK finds a four-legged rig's front paws (fore_paw.L/R), so an animal can reach for a point

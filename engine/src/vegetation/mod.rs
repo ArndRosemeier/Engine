@@ -130,6 +130,36 @@ pub fn tree_model_in_bloom(
     )
 }
 
+/// A tree stump of `species`: its bark, flared at the foot, 0.35 to 0.9 m
+/// high, cut a little aslant with the growth rings showing. `variant`
+/// picks one of many. Place it on the ground like a tree; it is low enough
+/// to step past but makes a fine solid ([`TreeModel::trunk_solid`]).
+pub fn stump_model(species: TreeSpecies, variant: u32) -> EngineResult<TreeModel> {
+    deadwood(species, variant, false)
+}
+
+/// A fallen log of `species`: 2.8 to 6.5 m along +x (centred on the
+/// origin), lying on the ground, bowed a little, sawn ends showing their
+/// rings. Turn it with the place's yaw.
+pub fn log_model(species: TreeSpecies, variant: u32) -> EngineResult<TreeModel> {
+    deadwood(species, variant, true)
+}
+
+fn deadwood(species: TreeSpecies, variant: u32, log: bool) -> EngineResult<TreeModel> {
+    let ([near, mid, far], height, radius) =
+        grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
+    let empty = grow::Part::default();
+    let mesh = |p: &grow::Part| textured_mesh(p, &empty, 0, 0.0, None);
+    Ok(TreeModel {
+        near: mesh(&near)?,
+        mid: mesh(&mid)?,
+        far: mesh(&far)?,
+        height,
+        trunk_radius: radius,
+        crown_radius: radius,
+    })
+}
+
 /// [`shrub_model`] in `bloom`: a flowering bush.
 pub fn shrub_model_in_bloom(variant: u32, bloom: Bloom) -> EngineResult<TreeModel> {
     model(Kind::Shrub, variant % 64, false, Some(bloom))
@@ -347,6 +377,27 @@ mod tests {
         }
         let shrub = shrub_model(0).expect("shrub grows");
         assert!(shrub.height < 3.0);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn deadwood_lies_still_on_the_ground_in_its_trees_bark() {
+        for s in [TreeSpecies::Pine, TreeSpecies::Oak] {
+            let stump = stump_model(s, 1).expect("stump");
+            let log = log_model(s, 1).expect("log");
+            let (lo, hi) = stump.near.bounds().expect("stump bounds");
+            assert!(
+                lo.y < 0.0 && (0.2..1.2).contains(&hi.y),
+                "{s:?} stump {lo} {hi}"
+            );
+            let (lo, hi) = log.near.bounds().expect("log bounds");
+            assert!(
+                hi.x - lo.x > 2.0 && hi.y < 1.0,
+                "{s:?} log lies along x: {lo} {hi}"
+            );
+            assert!(stump.near.face_count() > stump.far.face_count());
+            assert!(log.near.albedo().is_some(), "the log wears bark");
+        }
     }
 
     #[test]
