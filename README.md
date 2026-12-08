@@ -449,6 +449,22 @@ with `world.look_follow_entity_up(player, up, forward, distance, height)`,
 `look_first_person_up(eye, forward, up)` or `look_at_up(eye, target, up)`
 (`Camera::with_up` for your own).
 
+**Swimming characters:** `Character::default().swims()` (or
+`.swim(Swim { float_depth, eye_height, rise_mps })`; `Swim::for_height(h)`
+sizes it to a body) lets a character float in water deeper than it can
+stand in. The water's surface comes from, in this order: the game's own
+`world.set_water_level(WaterLevel::new(|p: Vec3| -> Option<f32> ...))` (a
+sea, lakes, rivers; `WaterLevel::flat(y)` for one level), the water
+simulation, or the streamed world's `water_level`; `world.water_level_at(x,
+y, z)` reads it. Afloat, the character hangs with its chest at the surface
+(`float_depth` below the head), `walk` moves it across and the y of the
+walk velocity dives (negative) or rises (positive) at up to `rise_mps`;
+with no y it drifts back up to the float line. Falling in slows it in a
+splash, wading slows a fall, and at the shore it stands up again once its
+feet reach the bottom. `world.character(id)` gives `water_depth`,
+`swimming` and `head_under` (the eye below the surface) for the game's
+breath, clips and sounds; `jump` near the surface hops out.
+
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
 drawn as LOD instances carry no bodies, and a forest is too many things for
 a collider each. A `Solid` is a shape only: `Solid::post(foot, radius,
