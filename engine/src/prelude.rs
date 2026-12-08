@@ -67,7 +67,7 @@ pub use crate::particles::{
 pub use crate::physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, Character, CharacterState, CharacterUp,
     FieldBody, FieldProbe, GravityField, Impact, Joint, JointId, JointKind, PhysicsGround,
-    PhysicsSettings, PhysicsWorld, RayHit, SharedField, Trigger, TriggerEvent, TriggerShape,
+    PhysicsSettings, PhysicsWorld, RayHit, SharedField, Swim, Trigger, TriggerEvent, TriggerShape,
 };
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
 pub use crate::portal::{Portal, PortalId, PortalSettings, SpaceId};
@@ -125,6 +125,7 @@ pub use crate::world::AnimatedEntity;
 pub use crate::world::ColliderBox;
 pub use crate::world::FluidId;
 pub use crate::world::Loaded;
+pub use crate::world::WaterLevel;
 pub use crate::world::WorldScan;
 pub use crate::world::{
     AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,

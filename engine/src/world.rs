@@ -51,6 +51,7 @@ mod world_crowds;
 mod world_fluids;
 pub use world_fluids::FluidId;
 pub use world_physics::ColliderBox;
+pub use world_terrain::WaterLevel;
 #[path = "world_decals.rs"]
 mod world_decals;
 #[path = "world_effects.rs"]
@@ -1251,6 +1252,8 @@ pub struct World {
     ground_paint: [Option<std::sync::Arc<crate::ground_paint::PaintMap>>; 3],
     /// The world stream, if one is set (taken out while it updates).
     stream: Option<Box<crate::stream::WorldStream>>,
+    /// The game's own water surface (`set_water_level`).
+    water_level: Option<WaterLevel>,
     /// Volume revision when the voxel terrain was set: chunks changed after
     /// it were dug or built on, and go into saves.
     voxel_baseline_rev: u64,
@@ -1487,6 +1490,7 @@ impl Default for World {
             water_terrain_rev: 0,
             fluids: Default::default(),
             stream: None,
+            water_level: None,
             physics: crate::physics::Physics::new(),
             solids: crate::solids::Solids::default(),
             collider_box_solids: HashMap::new(),

@@ -4112,6 +4112,58 @@ mod characters_and_joints {
         );
     }
 
+    /// Swimming: a swimmer falls into deep water with a splash and floats
+    /// head out; it dives when asked and floats back up; where the water is
+    /// shallow it stands. A character that does not swim walks the bottom.
+    #[test]
+    fn a_swimmer_floats_dives_and_stands_in_the_shallows() {
+        let mut world = World::new();
+        let level = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(3f32.to_bits()));
+        let l = level.clone();
+        world.set_water_level(Some(crate::world::WaterLevel::new(move |_, _| {
+            Some(f32::from_bits(l.load(std::sync::atomic::Ordering::Relaxed)))
+        })));
+        let swimmer = world.spawn_pivot(Place::new(0.0, 6.0, 0.0));
+        world
+            .add_character(swimmer, Character::default().swims())
+            .unwrap();
+        let walker = person(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        run(&mut world, 240);
+        let s = world.character(swimmer).unwrap();
+        let float_y = 3.0 - Character::default().swims().swim.unwrap().float_depth;
+        assert!(s.swimming && !s.grounded && !s.head_under, "{s:?}");
+        assert!(
+            (feet(&world, swimmer).y - float_y).abs() < 0.1,
+            "{}",
+            feet(&world, swimmer)
+        );
+        assert!((s.water_depth - (3.0 - float_y)).abs() < 0.1, "{s:?}");
+        let w = world.character(walker).unwrap();
+        assert!(
+            w.grounded && !w.swimming && feet(&world, walker).y.abs() < 0.05,
+            "{w:?}"
+        );
+        // Swims along and dives to the bottom.
+        world.walk(swimmer, (1.5, -1.0, 0.0)).unwrap();
+        run(&mut world, 120);
+        let (s, f) = (world.character(swimmer).unwrap(), feet(&world, swimmer));
+        assert!(s.head_under && f.y < 0.3 && f.x > 2.0, "{s:?} at {f}");
+        // Lets go: floats back up, and never above the float line.
+        world.walk(swimmer, (0.0, 3.0, 0.0)).unwrap();
+        run(&mut world, 180);
+        let f = feet(&world, swimmer);
+        assert!((f.y - float_y).abs() < 0.1, "back up to {f}");
+        // The water drops to the waist: it stands on the bottom.
+        level.store(1.0f32.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        world.walk(swimmer, Vec3::ZERO).unwrap();
+        run(&mut world, 120);
+        let s = world.character(swimmer).unwrap();
+        assert!(
+            s.grounded && !s.swimming && feet(&world, swimmer).y.abs() < 0.05,
+            "{s:?}"
+        );
+    }
+
     #[test]
     fn a_character_shoves_crates_and_trips_triggers() {
         let mut world = World::new();

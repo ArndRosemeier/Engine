@@ -46,6 +46,40 @@ pub struct Character {
     pub collides_with: u32,
     /// Which way is up: always +y, or against the gravity field.
     pub up: CharacterUp,
+    /// Floats and swims in water deeper than its chest ([`Character::swims`]);
+    /// `None` walks along the bottom.
+    pub swim: Option<Swim>,
+}
+
+/// How a character swims. Water comes from the world: the game's own level
+/// ([`crate::world::World::set_water_level`]), the water simulation, or the
+/// streamed world's [`crate::stream::WorldGenerator::water_level`].
+///
+/// In water deeper than `float_depth` it floats with its feet that far under
+/// the surface: gravity is off, a `walk` with a y part dives (down) or rises
+/// (up, never above the float line), and with no y part it drifts back up
+/// to float at up to `rise_mps`. A jump at the surface lifts it out onto a
+/// ledge. Falling in slows quickly and makes a splash. Where the bottom comes
+/// up to its chest it stands and walks out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swim {
+    /// Feet this far under the surface when it floats (metres).
+    pub float_depth: f32,
+    /// Eyes this far above the feet: [`CharacterState::head_under`].
+    pub eye_height: f32,
+    /// Fastest drift back up to the float line (m/s).
+    pub rise_mps: f32,
+}
+
+impl Swim {
+    /// For a body `height` tall: head and shoulders out of the water.
+    pub fn for_height(height: f32) -> Self {
+        Self {
+            float_depth: height * 0.75,
+            eye_height: height * 0.92,
+            rise_mps: 1.2,
+        }
+    }
 }
 
 /// Which way a character stands.
@@ -90,6 +124,7 @@ impl Default for Character {
             layer: 0,
             collides_with: u32::MAX,
             up: CharacterUp::Y,
+            swim: None,
         }
     }
 }
@@ -126,6 +161,16 @@ impl Character {
         self.up = up;
         self
     }
+    /// Float and swim in deep water, sized for this height (set the size
+    /// first); see [`Swim`].
+    pub fn swims(mut self) -> Self {
+        self.swim = Some(Swim::for_height(self.height));
+        self
+    }
+    pub fn swim(mut self, swim: Swim) -> Self {
+        self.swim = Some(swim);
+        self
+    }
 
     pub fn validate(&self) -> EngineResult<()> {
         let bad = |what: &str| Err(EngineError::InvalidValue(format!("character {what}")));
@@ -146,6 +191,12 @@ impl Character {
         }
         if !(self.mass.is_finite() && self.mass > 0.0) || !self.gravity_scale.is_finite() {
             return bad("mass must be > 0 and gravity_scale finite");
+        }
+        if let Some(w) = self.swim {
+            let ok = |v: f32| v.is_finite() && v > 0.0;
+            if !(ok(w.float_depth) && ok(w.eye_height) && ok(w.rise_mps)) {
+                return bad("swim float_depth, eye_height and rise_mps must be > 0");
+            }
         }
         if self.layer > MAX_LAYER {
             return bad("layer is too high");
@@ -208,6 +259,12 @@ pub struct CharacterState {
     pub fall: Vec3,
     /// The gravity acting on it in the last step, m/s².
     pub gravity: Vec3,
+    /// How deep the feet are in water (surface minus feet, m; 0 when dry).
+    pub water_depth: f32,
+    /// Floating or swimming (a character that [`Character::swims`]).
+    pub swimming: bool,
+    /// The eyes are under the surface.
+    pub head_under: bool,
 }
 
 impl CharacterState {
@@ -261,6 +318,9 @@ pub(super) struct CharacterTracked {
     /// A piece of the flat floor under it, for its shape casts only.
     floor: Option<(ColliderHandle, Vec3)>,
 }
+
+/// Water surface height near a point (the character's feet), if any.
+pub(crate) type WaterLevelFn<'a> = &'a (dyn Fn(Vec3) -> Option<f32> + Sync);
 
 /// Half the side of a character's floor piece, and how far it walks
 /// before the piece is moved under it again.
@@ -413,8 +473,8 @@ impl Physics {
         Ok(())
     }
 
-    /// Start a jump at `speed` m/s upwards. Only from the ground; returns
-    /// whether it jumped.
+    /// Start a jump at `speed` m/s upwards. Only from the ground, or from
+    /// the surface while swimming (to climb out); returns whether it jumped.
     pub fn jump(&mut self, id: EntityId, speed: f32) -> EngineResult<bool> {
         if !(speed.is_finite() && speed > 0.0) {
             return Err(EngineError::InvalidValue(format!(
@@ -422,10 +482,15 @@ impl Physics {
             )));
         }
         let c = self.characters.get_mut(&id).ok_or_else(not_a_character)?;
-        if c.state.grounded {
+        let at_surface = c.state.swimming
+            && c.spec
+                .swim
+                .is_some_and(|w| c.state.water_depth < w.float_depth + 0.25);
+        let can = c.state.grounded || at_surface;
+        if can {
             c.jump = Some(speed);
         }
-        Ok(c.state.grounded)
+        Ok(can)
     }
 
     /// Follow the entity's place; `None` means it is gone. A place the
@@ -453,7 +518,12 @@ impl Physics {
     }
 
     /// One fixed step of every character, before the world steps.
-    pub(super) fn step_characters(&mut self, h: f32) {
+    pub(super) fn step_characters(
+        &mut self,
+        h: f32,
+        water_level: Option<WaterLevelFn>,
+        splashes: &mut Vec<super::Splash>,
+    ) {
         for id in self.character_ids() {
             let c = &self.characters[&id];
             let spec = c.spec;
@@ -485,6 +555,40 @@ impl Physics {
             let center = spec.center(c.cur, up);
             let rot = up_rotation(up);
             let mut fall = c.fall;
+            // Water: how deep the feet are, and whether it floats.
+            let level = match (spec.swim, water_level) {
+                (Some(_), Some(f)) if spec.up == CharacterUp::Y => f(c.cur),
+                _ => None,
+            };
+            let depth = level.map_or(0.0, |l| (l - c.cur.y).max(0.0));
+            let swim = spec.swim.filter(|w| {
+                let was = c.state.swimming;
+                // Once afloat it keeps swimming until the bottom is well
+                // up (no flicker where the shore shelves).
+                depth > w.float_depth - if was { 0.25 } else { 0.05 }
+            });
+            let swimming = swim.is_some() && c.jump.is_none();
+            if let (Some(w), Some(l), true) = (swim, level, swimming) {
+                if !c.state.swimming && fall.y < -3.0 {
+                    splashes.push(super::Splash {
+                        at: Vec3::new(c.cur.x, l, c.cur.z),
+                        speed: -fall.y,
+                    });
+                }
+                // Dive or rise as asked, never above the float line; with
+                // no wish, drift back up to it. Water slows everything else.
+                let float_y = l - w.float_depth;
+                let wish = c.walk.y;
+                let target = if wish.abs() > 0.01 {
+                    wish.min((float_y - c.cur.y) / h)
+                } else {
+                    ((float_y - c.cur.y) * 2.0).clamp(-w.rise_mps, w.rise_mps)
+                };
+                let k = 1.0 - (-6.0 * h).exp();
+                fall.y += (target - fall.y) * k;
+                fall.x -= fall.x * k;
+                fall.z -= fall.z * k;
+            }
             if let Some(speed) = c.jump {
                 // A jump replaces the motion along up and keeps the rest.
                 fall += up * (speed - fall.dot(up));
@@ -497,9 +601,15 @@ impl Physics {
                 && c.jump.is_none()
                 && fall.dot(up) <= 0.0
                 && !drifting
-                && !lifting;
+                && !lifting
+                && !swimming;
             fall = if standing {
                 Vec3::ZERO
+            } else if swimming {
+                fall
+            } else if depth > 0.3 && fall.y < 0.0 {
+                // Wading in or falling into water: it drags.
+                (fall + pull * h) * (-2.0 * h).exp()
             } else {
                 fall + pull * h
             };
@@ -515,7 +625,7 @@ impl Physics {
             let mut hits = Vec::new();
             let mut ctl = controller;
             ctl.up = up;
-            if jumping || drifting || lifting {
+            if jumping || drifting || lifting || swimming {
                 // Leave the ground instead of snapping back to it.
                 ctl.snap_to_ground = None;
             }
@@ -555,7 +665,7 @@ impl Physics {
                 }
             }
             let mut on_ground = moved.grounded;
-            if !on_ground && !jumping && !drifting && fall.dot(up) <= 0.0 {
+            if !on_ground && !jumping && !drifting && !swimming && fall.dot(up) <= 0.0 {
                 // Resting on an edge of a mesh (the ridge between two
                 // faces), the controller stops a skin above it without
                 // calling it ground: ask what is right under the feet.
@@ -574,11 +684,16 @@ impl Physics {
                     hit.normal1.dot(up) >= spec.max_slope_deg.to_radians().cos()
                 });
             }
-            let grounded = on_ground && !drifting;
+            let grounded = on_ground && !drifting && !swimming;
             if grounded && fall.dot(up) <= 0.0 {
                 fall = Vec3::ZERO;
             }
             let feet = self.characters[&id].cur + moved.translation;
+            let water_depth = level.map_or(0.0, |l| (l - feet.y).max(0.0));
+            let head_under = spec
+                .swim
+                .zip(level)
+                .is_some_and(|(w, l)| feet.y + w.eye_height < l);
             let c = self.characters.get_mut(&id).expect("character");
             c.jump = None;
             c.fall = fall;
@@ -592,6 +707,9 @@ impl Physics {
                 up,
                 fall,
                 gravity,
+                water_depth,
+                swimming,
+                head_under,
             };
             if let Some(b) = self.world.bodies.get_mut(c.handle) {
                 b.set_next_kinematic_position(pose(spec.center(feet, up), rot));
