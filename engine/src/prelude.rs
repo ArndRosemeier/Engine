@@ -26,7 +26,7 @@ pub use crate::contact::{ContactGrid, ContactSnapshot};
 pub use crate::critters::{
     CritterGround, CritterScene, CritterSettings, CritterStats, Critters, Habitat, Songbird,
 };
-pub use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
+pub use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 pub use crate::custom_material::{CustomMaterial, CustomMaterialId};
 pub use crate::debris::Shatter;
 pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};

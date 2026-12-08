@@ -55,6 +55,9 @@ pub struct CrowdProfile {
     /// A ready-made far model (Actors' "Crowd" level exported, say) with the
     /// same skeleton; replaces the automatic simplification.
     pub far_model: Option<Arc<AnimatedModel>>,
+    /// The automatic far model, simplified ahead of time
+    /// ([`FarModel::simplify`], on any thread) instead of in `add_crowd`.
+    pub far_simplified: Option<FarModel>,
     /// Extra clips an agent can hold instead of idle and walk (sitting,
     /// hands up, ...): see [`crate::world::World::set_crowd_agent_pose`].
     pub poses: Vec<String>,
@@ -73,6 +76,7 @@ impl CrowdProfile {
             blend_s: 0.2,
             far_detail: 0.05,
             far_model: None,
+            far_simplified: None,
             poses: Vec::new(),
         }
     }
@@ -96,6 +100,15 @@ impl CrowdProfile {
     /// simplified copy.
     pub fn far_model(mut self, model: Arc<AnimatedModel>) -> Self {
         self.far_model = Some(model);
+        self
+    }
+
+    /// Draw far agents with this simplification of the model, made ahead
+    /// of time ([`FarModel::simplify`]): simplifying takes tens of
+    /// milliseconds, too long for a frame of play, so make it on a loading
+    /// thread and add the crowd when it is needed.
+    pub fn far_simplified(mut self, far: FarModel) -> Self {
+        self.far_simplified = Some(far);
         self
     }
 
@@ -137,6 +150,14 @@ impl CrowdProfile {
         if let Some(far) = &self.far_model {
             if far.skeleton.joint_names != model.skeleton.joint_names {
                 return bad("crowd far model needs the same skeleton as the model".into());
+            }
+        }
+        if let Some(far) = &self.far_simplified {
+            let meshes = model.meshes.len();
+            if far.model.skeleton.joint_names != model.skeleton.joint_names
+                || far.source.iter().any(|&s| s >= meshes)
+            {
+                return bad("crowd far model was simplified from another model".into());
             }
         }
         if model.skeleton.joint_names.len() > MAX_JOINTS {
@@ -393,6 +414,32 @@ pub(crate) fn simplify_skin_mesh(
 /// A copy of `model` simplified for crowd distance (see
 /// [`simplify_skin_mesh`]), and for each of its meshes the index of the
 /// mesh of `model` it was made from (whose maps it is drawn with).
+/// A crowd's far model simplified ahead of time, on any thread: give it to
+/// [`CrowdProfile::far_simplified`]. Drawn with the maps of the model it was
+/// simplified from (it holds no copy of them).
+#[derive(Clone, Debug)]
+pub struct FarModel {
+    pub(crate) model: Arc<AnimatedModel>,
+    pub(crate) source: Vec<usize>,
+}
+
+impl FarModel {
+    /// Keeps `fraction` of `model`'s triangles (0.01..=1), as
+    /// [`CrowdProfile::far_detail`] does when the crowd is added.
+    pub fn simplify(model: &AnimatedModel, fraction: f32) -> Self {
+        let (far, source) = far_model(model, fraction.clamp(0.01, 1.0));
+        Self {
+            model: Arc::new(far),
+            source,
+        }
+    }
+
+    /// Triangles kept.
+    pub fn triangles(&self) -> usize {
+        self.model.meshes.iter().map(|m| m.indices.len() / 3).sum()
+    }
+}
+
 pub(crate) fn far_model(model: &AnimatedModel, fraction: f32) -> (AnimatedModel, Vec<usize>) {
     // Parts smaller than 6 cm (eyes, teeth, lashes) can't be seen from afar.
     let (meshes, source): (Vec<SkinMesh>, Vec<usize>) = model

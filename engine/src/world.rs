@@ -1279,7 +1279,7 @@ pub struct World {
     reflection_probes: crate::reflections::ReflectionProbes,
     decals: world_decals::DecalPool,
     grading: crate::grading::Grading,
-    crowds: Vec<Option<crate::crowd::Crowd>>,
+    pub(crate) crowds: Vec<Option<crate::crowd::Crowd>>,
     ssr: Option<crate::reflections::ScreenSpaceReflections>,
     entity_rooms: HashMap<EntityId, crate::rooms::RoomId>,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
