@@ -526,8 +526,97 @@ pub(crate) fn lower_thread_priority() {
     }
 }
 
+/// Values made on the [`background_pool`] the first time they are asked
+/// for, one per key: work a frame should not wait for (a model's vertex
+/// data, a crowd's baked clips). [`Beside::ready`] says whether the value
+/// is there yet; the caller draws without it until it is. In a verify run
+/// (and a screenshot run) the value is made at once, so the same program
+/// gives the same frames every time.
+pub(crate) struct Beside<K, T> {
+    slots: std::collections::HashMap<K, BesideSlot<T>>,
+}
+
+enum BesideSlot<T> {
+    // (In a mutex only so the renderer that holds it stays Sync.)
+    Making(std::sync::Mutex<std::sync::mpsc::Receiver<T>>),
+    Made(T),
+}
+
+impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            slots: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Whether the value for `key` is made; the first call starts `make`.
+    /// A `make` that panics stops the game with its message (the pool's
+    /// panic handler), so a value is never silently missing.
+    pub(crate) fn ready(&mut self, key: K, make: impl FnOnce() -> T + Send + 'static) -> bool {
+        let at_once =
+            crate::verify::steady_frames() || std::env::var_os("ENGINE_SCREENSHOT").is_some();
+        let slot = self.slots.entry(key).or_insert_with(|| {
+            if at_once {
+                return BesideSlot::Made(make());
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            background_pool().spawn(move || {
+                // (Whoever asked may be gone by now: then nobody wants it.)
+                let _ = tx.send(make());
+            });
+            BesideSlot::Making(std::sync::Mutex::new(rx))
+        });
+        if let BesideSlot::Making(rx) = slot {
+            let got = rx.get_mut().unwrap_or_else(|e| e.into_inner()).try_recv();
+            match got {
+                Ok(value) => *slot = BesideSlot::Made(value),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    panic!("a value made on a background thread was lost (its maker panicked)")
+                }
+            }
+        }
+        true
+    }
+
+    /// Takes a made value out (`None` while it is being made or unknown).
+    pub(crate) fn take(&mut self, key: &K) -> Option<T> {
+        if !matches!(self.slots.get(key)?, BesideSlot::Made(_)) {
+            return None;
+        }
+        match self.slots.remove(key)? {
+            BesideSlot::Made(value) => Some(value),
+            BesideSlot::Making(_) => unreachable!("checked above"),
+        }
+    }
+
+    /// Forgets the keys `keep` says no (made or still being made).
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.slots.retain(|k, _| keep(k));
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn a_value_made_beside_the_frame_arrives_and_is_taken_once() {
+        let mut beside: Beside<u32, Vec<u32>> = Beside::new();
+        let start = std::time::Instant::now();
+        while !beside.ready(7, || (0..1000).collect()) {
+            assert!(start.elapsed().as_secs() < 20, "never made");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Asking again does not make it again.
+        assert!(beside.ready(7, || panic!("made twice")));
+        assert_eq!(beside.take(&7).map(|v| v.len()), Some(1000));
+        assert!(beside.take(&7).is_none());
+        // Forgotten keys are dropped, made or not.
+        beside.ready(8, || vec![1]);
+        beside.retain(|k| *k != 8);
+        assert!(beside.take(&8).is_none());
+    }
+
     use super::*;
     use crate::error::EngineError;
 

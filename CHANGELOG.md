@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.194 (2026-12-08)
+
+- New characters and crowds no longer stop a frame when they first appear: their vertices, morph table, reach and baked clips are made on a background thread (they show a frame or two later)
+- `ENGINE_LAMP_SHADOWS=N`: at most N lamps cast shadows, to compare frame times (a town's fires and lamps each draw six shadow views every frame).
+
 ## 0.193 (2026-12-08)
 
 - Herd animals can come into a town without a long frame: Animal::prepare_far (and FarModel::simplify with CrowdProfile::far_simplified for any crowd) makes a crowd's simplified far model ahead of time, on any thread; adding the herd then only takes it (it took tens of milliseconds per kind in the frame of the first herd)
