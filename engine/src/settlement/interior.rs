@@ -2250,30 +2250,41 @@ fn grime(
     let (ux, uz) = (b.angle.cos(), b.angle.sin());
     for i in 0..m.position.len() {
         let plaster = m.mat[i] == BuildingMat::Plaster;
-        let ceiling = m.mat[i] == BuildingMat::Oak && m.normal[i][1] < -0.5;
+        let p = m.position[i];
+        let y = p[1] as f64 + origin[1] - b.floor_y - st.y;
+        // The boards, joists and beams overhead.
+        let ceiling = m.mat[i] == BuildingMat::Oak && y > st.height - BEAM_DROP - 0.05;
         if !plaster && !ceiling {
             continue;
         }
-        let p = m.position[i];
         let dx = p[0] as f64 + origin[0] - b.cx;
         let dz = p[2] as f64 + origin[2] - b.cz;
         let a = dx * ux + dz * uz;
         let bb = dx * b.vx + dz * b.vz;
-        let y = p[1] as f64 + origin[1] - b.floor_y - st.y;
         // Soot: densest straight above the fire, spreading under the ceiling.
         let mut soot: f64 = 0.0;
         for f in fires {
             let d = (a - f[0]).hypot(bb - f[1]);
             let up = ((y - f[2]) / (st.height - f[2]).max(0.5)).clamp(0.0, 1.0);
-            let reach = 1.2 + 2.6 * up;
+            let reach = 1.6 + 3.0 * up;
             soot = soot.max((-(d / reach).powi(2)).exp() * (0.25 + 0.75 * up));
         }
         let mut k = 1.0 - 0.5 * amount * soot;
+        if ceiling {
+            // Years of smoke and lamp soot darken the whole ceiling.
+            k *= 1.0 - 0.4 * amount;
+        }
         if plaster {
             let big = blotch([a * 0.55, y * 0.7, bb * 0.55], b.seed ^ 0x9a1e);
             let small = blotch([a * 1.9, y * 2.3, bb * 1.9], b.seed ^ 0x51c3);
-            k *= 1.0 - amount * (0.2 * big + 0.1 * small);
-            k *= 1.0 - 0.22 * amount * (1.0 - y / 0.6).clamp(0.0, 1.0);
+            // Patches, not a haze: the wash is worn through in places.
+            let patch = |v: f64, lo: f64, hi: f64| {
+                let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            k *= 1.0 - amount * (0.4 * patch(big, 0.35, 0.75) + 0.14 * patch(small, 0.3, 0.8));
+            // A dirty foot where boots and brooms reach, a damp line above it.
+            k *= 1.0 - 0.32 * amount * (1.0 - y / 0.9).clamp(0.0, 1.0).powf(0.7);
         }
         let c = super::building::shade_rgb(m.tint[i], k);
         // Soot is grey, not only dark: it takes the wash's warmth away.

@@ -61,6 +61,12 @@ pub struct TownLook {
     /// off when a game keeps live hens there instead
     /// ([`super::livestock`], [`crate::herd`]).
     pub hens: bool,
+    /// Windows with someone home behind them glow warm at night, from close
+    /// by and across the land: their panes are on
+    /// [`NIGHT_WINDOW_GLOW_CHANNEL`], which the game turns up as the day
+    /// goes (`world.set_glow_channel(NIGHT_WINDOW_GLOW_CHANNEL, 1.0 - daylight,
+    /// None)`). Off by default: a channel glows as authored until it is set.
+    pub lit_windows: bool,
 }
 
 impl Default for TownLook {
@@ -71,6 +77,7 @@ impl Default for TownLook {
             dress: true,
             interiors: false,
             hens: true,
+            lit_windows: false,
         }
     }
 }
@@ -589,6 +596,35 @@ pub const INSIDE_PANE_GLOW: f32 = 2.5;
 /// The glow channel of the panes seen from inside: dim it with the day
 /// ([`World::set_glow_channel`]) so the windows go dark at night.
 pub const DAYLIGHT_GLOW_CHANNEL: u8 = 14;
+/// The glow channel of the lit windows seen from outside
+/// ([`TownLook::lit_windows`]): 0 by day, 1 at night.
+pub const NIGHT_WINDOW_GLOW_CHANNEL: u8 = 13;
+/// How bright a lit window glows at night (its colour is the lamp light).
+pub const NIGHT_WINDOW_GLOW: f32 = 1.1;
+
+/// Gives a mesh's lit panes (tinted [`LIT_PANE`](super::building::LIT_PANE))
+/// their night glow. `m` is the [`BuildingMesh`] the mesh was made from.
+fn light_windows(mesh: &mut Mesh, m: &BuildingMesh) {
+    if !m.tint.contains(&super::building::LIT_PANE) {
+        return;
+    }
+    let lit = SurfaceMaterial {
+        emission: NIGHT_WINDOW_GLOW,
+        ..SurfaceMaterial::DEFAULT
+    }
+    .on_glow_channel(NIGHT_WINDOW_GLOW_CHANNEL);
+    let base = mesh.surface_material();
+    let overrides = (m.tint.iter())
+        .map(|t| {
+            if *t == super::building::LIT_PANE {
+                lit
+            } else {
+                base
+            }
+        })
+        .collect();
+    mesh.set_surface_overrides(overrides);
+}
 
 /// Spawns a planned town's buildings and fixtures: one LOD set per cell and
 /// material, with the [`TownLook::default`] look. Returns the sets.
@@ -688,12 +724,21 @@ fn prepared_sets(
                     .on_glow_channel(DAYLIGHT_GLOW_CHANNEL),
                 );
             }
+            // Lit windows outside glow at night.
+            let lit = look.lit_windows && !p.inside && p.mat == BuildingMat::Glass;
+            if lit {
+                light_windows(&mut near, &p.near);
+            }
             let levels = if p.inside {
                 // Insides: only near (seen through the door and the windows).
                 vec![(near.prepare(), INSIDE_NEAR)]
             } else {
                 let near = near.prepare();
-                let far = engine_mesh_grown(&p.far, p.mat, g)?.prepare();
+                let mut far = engine_mesh_grown(&p.far, p.mat, g)?;
+                if lit {
+                    light_windows(&mut far, &p.far);
+                }
+                let far = far.prepare();
                 vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
             };
             Ok(PreparedSet::new(levels, place(p.origin), pane))

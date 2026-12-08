@@ -907,6 +907,22 @@ impl BuildingMesh {
 pub(crate) type V3 = [f64; 3];
 pub(crate) type V2 = [f64; 2];
 const WHITE: Rgb = [255, 255, 255];
+/// The tint of a window pane with someone home behind it: it looks like
+/// any pane by day, and a town drawn with [`super::draw::TownLook::lit_windows`]
+/// glows there at night (the tint is the mark; see [`lit_window`]).
+pub(crate) const LIT_PANE: Rgb = [255, 254, 252];
+
+/// Whether the window at `at` (the building's frame) has a light behind it
+/// of an evening: three houses in four have someone home, and they light
+/// a little over half their windows. Rolled from where it is, so the
+/// building's own rolls (and meshes) stay as they were.
+pub(crate) fn lit_window(t: &Frame, at: V3) -> bool {
+    let q = |v: f64| (v * 20.0).round() as i64 as u32;
+    let house = q(t.cx).wrapping_mul(31) ^ q(t.cz).wrapping_mul(0x0100_0193);
+    let home = wobble(house, 0x11e7) > -0.5;
+    let window = q(at[0]) ^ q(at[1]).wrapping_mul(7919) ^ q(at[2]).wrapping_mul(104_729);
+    home && wobble(window, house) > -0.15
+}
 /// The dome's tint over slate: weathered copper green.
 const DOME: Rgb = [150, 200, 178];
 /// How far timber framing stands out of the plaster, m.
@@ -1792,7 +1808,13 @@ fn wall(
         } else if !o.open {
             // (Open: the window is a hole from outside; its pane is drawn
             // from inside, lit by the day, and lets the sun in.)
-            o.quad(pane, n, puv, BuildingMat::Glass, WHITE);
+            let mid = w.p((q.s0 + q.s1) / 2.0, (t0 + t1) / 2.0, d);
+            let tint = if lit_window(&o.t, mid) {
+                LIT_PANE
+            } else {
+                WHITE
+            };
+            o.quad(pane, n, puv, BuildingMat::Glass, tint);
         }
         if !detail {
             continue;

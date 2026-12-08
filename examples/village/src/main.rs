@@ -57,7 +57,10 @@ use engine::settlement::town::{
 };
 use engine::settlement::town_wall::{beacons, inside_wall, Rampart};
 use engine::settlement::{
-    draw::{chimney_tops, spawn_camp, spawn_town_solids, spawn_town_with, TownLook},
+    draw::{
+        chimney_tops, spawn_camp, spawn_town_solids, spawn_town_with, TownLook,
+        DAYLIGHT_GLOW_CHANNEL, NIGHT_WINDOW_GLOW_CHANNEL,
+    },
     geom2::point_in_poly,
     ground::{TownGround, TownGroundStyle},
     interior::{enterable, interior_lamps, plan_interior, InteriorFixtureKind, InteriorUse},
@@ -774,9 +777,19 @@ fn main() -> EngineResult<()> {
                     TownLook {
                         interiors,
                         hens: !live_hens,
+                        lit_windows: true,
                         ..TownLook::default()
                     },
                 )?;
+                // Lit windows come on at dusk; panes seen from inside dim.
+                let day =
+                    ((hour - 6.0) / 2.0).clamp(0.0, 1.0) * ((20.0 - hour) / 2.0).clamp(0.0, 1.0);
+                world.set_glow_channel(
+                    NIGHT_WINDOW_GLOW_CHANNEL,
+                    1.0 - day,
+                    Some(Color::rgb(255, 178, 102)),
+                )?;
+                world.set_glow_channel(DAYLIGHT_GLOW_CHANNEL, day.max(0.02), None)?;
                 if interiors {
                     let open: Vec<_> = plan
                         .buildings
