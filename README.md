@@ -1672,6 +1672,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_DRAW_COUNT=0` | GPU scene: draw every row (hidden ones with no instances) instead of letting the GPU count the visible ones, to compare |
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_LAMP_SHADOWS=N` | At most N lamps cast shadows (0 to 8), whatever the game set with `set_lamp_shadow_budget`, to compare frame times |
+| `ENGINE_SHADOW_STILL_SWAY_FROM=N` | From sun cascade N on (default 2, 4 = never), trees and bushes that sway are cached as still shadow casters, to compare frame times |
 | `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
 | `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
 | `ENGINE_CLOUD_SHADOWS=0` | Volumetric clouds cast no shadows on the land and air, to compare |

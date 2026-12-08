@@ -34,7 +34,9 @@ impl World {
     /// Cache the sun shadows of things that don't move (on by default).
     /// Each cascade keeps a second map holding only its static casters:
     /// meshes and instance batches unchanged for half a second that don't
-    /// sway in the wind, and voxel ground. While none of them changes and
+    /// sway in the wind (from the third cascade on, 40 m with the default
+    /// cascades, swaying trees count as still: their sway is smaller than a
+    /// texel there), and voxel ground. While none of them changes and
     /// the cascade stays put, that map is copied in and only moving things
     /// (characters, crowds, vehicles, swaying plants) are drawn on top. A
     /// caster that moves leaves the cache at once and comes back once it has
