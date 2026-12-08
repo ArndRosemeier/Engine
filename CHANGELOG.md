@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.214 (2026-12-08)
 
-- Characters that swim: they float in deep water, dive and rise, splash when they fall in and stand up in the shallows (Character::swims, World::set_water_level)
+- Maps on the UI skin: game textures and round windows, a brass dial and compass rose, vellum page edges and map pins (world map and minimap)
 
 ## 0.213 (2026-12-08)
 
