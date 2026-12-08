@@ -95,11 +95,13 @@ impl PortalSight {
 
     /// Take in the finished answers (waits only in verify runs).
     pub(super) fn collect(&mut self, device: &wgpu::Device) {
-        let mapping = self
+        // A slot can already be mapped when something else polled the
+        // device (the GPU profile waits for its own read-back each frame).
+        let busy = self
             .ring
             .iter()
-            .any(|s| s.state.load(Ordering::Acquire) == MAPPING);
-        if !mapping {
+            .any(|s| s.state.load(Ordering::Acquire) != IDLE);
+        if !busy {
             return;
         }
         let poll = if self.wait {
