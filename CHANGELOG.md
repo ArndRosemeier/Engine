@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.217 (2026-12-08)
+
+- Characters that climb: they take hold of walls and cliffs they walk into, climb up, down and sideways, pull themselves up onto ledges and boxes (Character::climbs, World::let_go)
+
 ## 0.216 (2026-12-08)
 
 - Ferns: fern_model(variant), knee-high bracken rosettes of arching fronds for forest floors

@@ -10,6 +10,11 @@ use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterCo
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::shape::Capsule;
 
+#[path = "physics_climb.rs"]
+mod climb;
+pub use climb::Climb;
+use climb::Hold;
+
 /// The gap the character controller keeps to everything around it.
 const SKIN: f32 = 0.02;
 /// How far under the skin a resting character still finds its ground.
@@ -49,6 +54,9 @@ pub struct Character {
     /// Floats and swims in water deeper than its chest ([`Character::swims`]);
     /// `None` walks along the bottom.
     pub swim: Option<Swim>,
+    /// Takes hold of walls it walks into and climbs them, and pulls itself
+    /// up onto ledges ([`Character::climbs`]); `None` never climbs.
+    pub climb: Option<Climb>,
 }
 
 /// How a character swims. Water comes from the world: the game's own level
@@ -125,6 +133,7 @@ impl Default for Character {
             collides_with: u32::MAX,
             up: CharacterUp::Y,
             swim: None,
+            climb: None,
         }
     }
 }
@@ -171,6 +180,15 @@ impl Character {
         self.swim = Some(swim);
         self
     }
+    /// Climbs walls and pulls itself up onto ledges ([`Climb::default`]).
+    pub fn climbs(mut self) -> Self {
+        self.climb = Some(Climb::default());
+        self
+    }
+    pub fn climb(mut self, climb: Climb) -> Self {
+        self.climb = Some(climb);
+        self
+    }
 
     pub fn validate(&self) -> EngineResult<()> {
         let bad = |what: &str| Err(EngineError::InvalidValue(format!("character {what}")));
@@ -197,6 +215,11 @@ impl Character {
             if !(ok(w.float_depth) && ok(w.eye_height) && ok(w.rise_mps)) {
                 return bad("swim float_depth, eye_height and rise_mps must be > 0");
             }
+        }
+        if self.climb.is_some_and(|c| !c.validate()) {
+            return bad(
+                "climb: min_steep_deg in 30..=90, grab_after_s >= 0, min_width and mantle_s > 0",
+            );
         }
         if self.layer > MAX_LAYER {
             return bad("layer is too high");
@@ -265,6 +288,13 @@ pub struct CharacterState {
     pub swimming: bool,
     /// The eyes are under the surface.
     pub head_under: bool,
+    /// Holding on to a wall ([`Climb`]).
+    pub climbing: bool,
+    /// Pulling itself up onto a ledge (a wall's top, a box).
+    pub mantling: bool,
+    /// While climbing or pulling up: the level direction out of the wall
+    /// (face `-wall_normal`). Zero otherwise.
+    pub wall_normal: Vec3,
 }
 
 impl CharacterState {
@@ -317,6 +347,10 @@ pub(super) struct CharacterTracked {
     written: Vec3,
     /// A piece of the flat floor under it, for its shape casts only.
     floor: Option<(ColliderHandle, Vec3)>,
+    /// On a wall or pulling up onto a ledge.
+    hold: Option<Hold>,
+    /// Seconds it has walked into a wall (a grab once long enough).
+    pressing_s: f32,
 }
 
 /// Water surface height near a point (the character's feet), if any.
@@ -375,6 +409,8 @@ impl Physics {
                 cur: feet,
                 written: feet,
                 floor: None,
+                hold: None,
+                pressing_s: 0.0,
             },
         );
         Ok(())
@@ -486,7 +522,8 @@ impl Physics {
             && c.spec
                 .swim
                 .is_some_and(|w| c.state.water_depth < w.float_depth + 0.25);
-        let can = c.state.grounded || at_surface;
+        let on_wall = matches!(c.hold, Some(Hold::Wall { .. }));
+        let can = c.state.grounded || at_surface || on_wall;
         if can {
             c.jump = Some(speed);
         }
@@ -510,6 +547,10 @@ impl Physics {
         c.prev = feet;
         c.cur = feet;
         c.fall = Vec3::ZERO;
+        c.hold = None;
+        c.state.climbing = false;
+        c.state.mantling = false;
+        c.state.wall_normal = Vec3::ZERO;
         c.state.feet = feet;
         let center = c.spec.center(feet, c.up);
         if let Some(b) = self.world.bodies.get_mut(c.handle) {
@@ -525,6 +566,9 @@ impl Physics {
         splashes: &mut Vec<super::Splash>,
     ) {
         for id in self.character_ids() {
+            if self.characters[&id].hold.is_some() && self.step_holding(id, h) {
+                continue;
+            }
             let c = &self.characters[&id];
             let spec = c.spec;
             let controller = spec.controller();
@@ -655,6 +699,7 @@ impl Physics {
                 );
                 ctl.solve_character_collision_impulses(h, &mut queries, &shape, spec.mass, &hits);
             }
+            let walls: Vec<Vec3> = hits.iter().map(|hit| hit.hit.normal1).collect();
             // Motion into whatever it hit is lost: a ceiling stops a jump,
             // a wall stops a drift.
             for hit in &hits {
@@ -710,10 +755,12 @@ impl Physics {
                 water_depth,
                 swimming,
                 head_under,
+                ..CharacterState::default()
             };
             if let Some(b) = self.world.bodies.get_mut(c.handle) {
                 b.set_next_kinematic_position(pose(spec.center(feet, up), rot));
             }
+            self.try_grab(id, h, &walls);
         }
     }
 

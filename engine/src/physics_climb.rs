@@ -1,0 +1,396 @@
+//! Climbing: a character that walks into a wall for a moment takes hold of
+//! it and climbs; at the top it pulls itself up onto the ledge; a box or a
+//! wall lower than its head it pulls itself straight up onto.
+//!
+//! Part of `physics_character`, split out by topic.
+
+use super::*;
+use rapier3d::prelude::QueryFilterFlags;
+
+/// How a character climbs ([`Character::climbs`]). Walk into a steep face
+/// (a wall, a cliff, a crate stack) for `grab_after_s` and the hands take
+/// it. Holding on, `walk` moves it over the face: towards the wall is up,
+/// away from it down, along it sideways (a `walk` y part climbs too).
+/// Gravity is off. At the top, or at a face lower than its head, it pulls
+/// itself up onto the ledge over `mantle_s`; at the bottom its feet find
+/// the ground and it lets go; [`crate::world::World::jump`] pushes off,
+/// and [`crate::world::World::let_go`] drops it.
+///
+/// Only faces wider than `min_width` count, so posts, trunks and thin
+/// railings are not walls; moving bodies (crates, doors, other
+/// characters) are never climbed. Characters that stand against the
+/// gravity field ([`CharacterUp::Field`]) do not climb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Climb {
+    /// Faces at least this steep (degrees from level) are walls.
+    pub min_steep_deg: f32,
+    /// Seconds of walking into a wall before the hands take it.
+    pub grab_after_s: f32,
+    /// The narrowest face it climbs, metres.
+    pub min_width: f32,
+    /// Seconds a pull-up onto a ledge takes.
+    pub mantle_s: f32,
+}
+
+impl Default for Climb {
+    fn default() -> Self {
+        Self {
+            min_steep_deg: 70.0,
+            grab_after_s: 0.25,
+            min_width: 0.7,
+            mantle_s: 1.0,
+        }
+    }
+}
+
+impl Climb {
+    pub(super) fn validate(&self) -> bool {
+        let pos = |v: f32| v.is_finite() && v > 0.0;
+        (self.min_steep_deg.is_finite() && (30.0..=90.0).contains(&self.min_steep_deg))
+            && self.grab_after_s.is_finite()
+            && self.grab_after_s >= 0.0
+            && pos(self.min_width)
+            && pos(self.mantle_s)
+    }
+}
+
+/// What a climbing character holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Hold {
+    /// On a wall, facing `-normal` (`normal` is level, out of the wall).
+    Wall { normal: Vec3 },
+    /// Pulling itself up from `from` onto `to`, `t` of the way (0..1).
+    Mantle { from: Vec3, to: Vec3, t: f32 },
+}
+
+/// How far in front of the capsule a wall is felt.
+const REACH: f32 = 0.45;
+/// The gap kept between the capsule and the wall while climbing.
+const HOLD_GAP: f32 = 0.06;
+/// Hands reach this far over the head for a ledge (share of the height).
+const HANDS_UP: f32 = 1.25;
+/// The share of a pull-up spent rising (the rest moves over the edge).
+const RISE_SHARE: f32 = 0.6;
+
+fn ease(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+impl Physics {
+    /// A ray for climbing: what stays put (fixed bodies, the ground,
+    /// colliders without a body), never moving bodies or characters.
+    fn climb_ray(
+        &self,
+        own: ColliderHandle,
+        from: Vec3,
+        dir: Vec3,
+        max: f32,
+    ) -> Option<(f32, Vec3)> {
+        let dir = dir.try_normalize()?;
+        let filter = QueryFilter::from(
+            QueryFilterFlags::EXCLUDE_SENSORS
+                | QueryFilterFlags::EXCLUDE_DYNAMIC
+                | QueryFilterFlags::EXCLUDE_KINEMATIC,
+        )
+        .exclude_collider(own);
+        let (_, hit) =
+            self.world
+                .cast_ray_and_get_normal(&Ray::new(from, dir), max, true, filter)?;
+        Some((hit.time_of_impact, hit.normal))
+    }
+
+    /// The wall in front of a character at `share` of its height, along
+    /// level `into`: steep enough and wide enough to climb. Returns its
+    /// distance from the capsule's axis and its level outward normal.
+    fn wall_ahead(
+        &self,
+        c: &CharacterTracked,
+        climb: &Climb,
+        feet: Vec3,
+        into: Vec3,
+        share: f32,
+    ) -> Option<(f32, Vec3)> {
+        let into = into.with_y(0.0).try_normalize()?;
+        let side = Vec3::Y.cross(into);
+        let at = feet + Vec3::Y * c.spec.height * share;
+        let steep = climb.min_steep_deg.to_radians().cos() + 1e-4;
+        let reach = c.spec.radius + REACH;
+        let probe = |p: Vec3| {
+            self.climb_ray(c.collider, p, into, reach)
+                .filter(|(_, n)| n.y.abs() < steep)
+        };
+        let (d, n) = probe(at)?;
+        let half = climb.min_width * 0.5;
+        probe(at + side * half)?;
+        probe(at - side * half)?;
+        Some((d, n.with_y(0.0).try_normalize()?))
+    }
+
+    /// Anything in front of the head (along level `into`)?
+    fn head_blocked(&self, c: &CharacterTracked, feet: Vec3, into: Vec3) -> bool {
+        let head = feet + Vec3::Y * c.spec.height * 0.95;
+        self.climb_ray(c.collider, head, into, c.spec.radius + REACH)
+            .is_some()
+    }
+
+    /// Where the feet go on top of a face `d` in front of the axis: level
+    /// enough ground within the hands' reach, with room for the body.
+    fn ledge_over(&self, c: &CharacterTracked, feet: Vec3, into: Vec3, d: f32) -> Option<Vec3> {
+        let spec = &c.spec;
+        let into = into.with_y(0.0).try_normalize()?;
+        let over = feet + into * (d + spec.radius + 0.1);
+        let top = feet.y + spec.height * HANDS_UP;
+        let start = Vec3::new(over.x, top, over.z);
+        let (t, n) = self.climb_ray(c.collider, start, -Vec3::Y, top - feet.y)?;
+        if t <= 0.0 || n.y < spec.max_slope_deg.to_radians().cos() {
+            return None; // inside something, or no place to stand
+        }
+        let g = start - Vec3::Y * t;
+        if g.y < feet.y + spec.step_height * 0.5 {
+            return None; // not a ledge, only the ground beyond
+        }
+        let shape = Capsule::new_y(spec.half_height(), spec.radius);
+        let filter = QueryFilter::default()
+            .exclude_sensors()
+            .exclude_collider(c.collider);
+        let center = spec.center(g, Vec3::Y) + Vec3::Y * 0.05;
+        let crowded = self
+            .world
+            .intersect_shape(pose(center, Quat::IDENTITY), &shape, filter)
+            .next()
+            .is_some();
+        (!crowded).then_some(g)
+    }
+
+    /// After a normal step: a character that has walked into a wall long
+    /// enough takes hold of it, or pulls itself onto a low one. `walls`
+    /// are the normals of what the step bumped into.
+    pub(super) fn try_grab(&mut self, id: EntityId, h: f32, walls: &[Vec3]) {
+        let c = &self.characters[&id];
+        let Some(climb) = c.spec.climb else { return };
+        if c.hold.is_some() || c.spec.up != CharacterUp::Y {
+            return;
+        }
+        let steep = climb.min_steep_deg.to_radians().cos() + 1e-4;
+        let walk = c.walk.with_y(0.0);
+        let into = walk.normalize_or_zero();
+        let pressing = walk.length() > 0.2
+            && walls
+                .iter()
+                .any(|n| n.y.abs() < steep && into.dot(-n.with_y(0.0).normalize_or_zero()) > 0.7);
+        let pressed_s = if pressing { c.pressing_s + h } else { 0.0 };
+        if pressed_s < climb.grab_after_s || !pressing {
+            self.characters.get_mut(&id).expect("character").pressing_s = pressed_s;
+            return;
+        }
+        let feet = c.cur;
+        let chest = self.wall_ahead(c, &climb, feet, into, 0.6);
+        let hold = match chest {
+            Some((d, normal)) => {
+                let tall = self.head_blocked(c, feet, -normal);
+                let ledge = (!tall)
+                    .then(|| self.ledge_over(c, feet, -normal, d))
+                    .flatten();
+                Some(match ledge {
+                    Some(to) => Hold::Mantle {
+                        from: feet,
+                        to,
+                        t: 0.0,
+                    },
+                    None => Hold::Wall { normal },
+                })
+            }
+            // Lower than the chest: a box, a wall top at the hips.
+            None => self
+                .wall_ahead(c, &climb, feet, into, 0.3)
+                .and_then(|(d, normal)| self.ledge_over(c, feet, -normal, d))
+                .map(|to| Hold::Mantle {
+                    from: feet,
+                    to,
+                    t: 0.0,
+                }),
+        };
+        let c = self.characters.get_mut(&id).expect("character");
+        c.pressing_s = 0.0;
+        if let Some(hold) = hold {
+            c.hold = Some(hold);
+            c.fall = Vec3::ZERO;
+            c.state.climbing = matches!(hold, Hold::Wall { .. });
+            c.state.mantling = matches!(hold, Hold::Mantle { .. });
+            c.state.grounded = false;
+            c.state.wall_normal = match hold {
+                Hold::Wall { normal } => normal,
+                Hold::Mantle { from, to, .. } => (from - to).with_y(0.0).normalize_or_zero(),
+            };
+        }
+    }
+
+    /// One step of a character that holds on (a wall or a pull-up).
+    /// Returns false when it let go by jumping: the normal step runs.
+    pub(super) fn step_holding(&mut self, id: EntityId, h: f32) -> bool {
+        let c = &self.characters[&id];
+        let (Some(hold), Some(climb)) = (c.hold, c.spec.climb) else {
+            self.characters.get_mut(&id).expect("character").hold = None;
+            return false;
+        };
+        let spec = c.spec;
+        let feet = c.cur;
+        let (feet, hold, grounded, velocity) = match hold {
+            Hold::Mantle { from, to, t } => {
+                let t = (t + h / climb.mantle_s).min(1.0);
+                let rise = ease(t / RISE_SHARE);
+                let over = ease((t - RISE_SHARE) / (1.0 - RISE_SHARE));
+                let xz = from.lerp(to, over);
+                let p = Vec3::new(xz.x, from.y + (to.y - from.y) * rise, xz.z);
+                let done = t >= 1.0;
+                let next = (!done).then_some(Hold::Mantle { from, to, t });
+                (p, next, done, (p - feet) / h)
+            }
+            Hold::Wall { normal } => {
+                if let Some(speed) = c.jump {
+                    // Push off the wall.
+                    let c = self.characters.get_mut(&id).expect("character");
+                    c.hold = None;
+                    c.jump = None;
+                    c.fall = normal * 2.5 + Vec3::Y * speed * 0.5;
+                    c.state.climbing = false;
+                    c.state.wall_normal = Vec3::ZERO;
+                    return false;
+                }
+                let into = -normal;
+                let walk = c.walk;
+                let flat = walk.with_y(0.0);
+                let climb_up = flat.dot(into) + walk.y;
+                let across = flat - normal * flat.dot(normal);
+                let mut v = across + Vec3::Y * climb_up;
+                // Keep a hand's breadth off the wall.
+                if let Some((d, _)) = self.climb_ray(
+                    c.collider,
+                    feet + Vec3::Y * spec.height * 0.6,
+                    into,
+                    spec.radius + REACH,
+                ) {
+                    v += into * ((d - spec.radius - HOLD_GAP) / h).clamp(-1.0, 1.0);
+                }
+                let shape = Capsule::new_y(spec.half_height(), spec.radius);
+                let ctl = KinematicCharacterController {
+                    offset: CharacterLength::Absolute(SKIN),
+                    autostep: None,
+                    max_slope_climb_angle: 89.9f32.to_radians(),
+                    min_slope_slide_angle: 89.9f32.to_radians(),
+                    snap_to_ground: None,
+                    ..KinematicCharacterController::default()
+                };
+                let own = c.collider;
+                let moved = {
+                    let filter = QueryFilter::default()
+                        .exclude_sensors()
+                        .exclude_collider(own);
+                    let queries = self.world.query_pipeline_with_filter(filter);
+                    ctl.move_shape(
+                        h,
+                        &queries,
+                        &shape,
+                        &pose(spec.center(feet, Vec3::Y), Quat::IDENTITY),
+                        v * h,
+                        |_| {},
+                    )
+                };
+                let next = feet + moved.translation;
+                let c = &self.characters[&id];
+                // Still on a wall? Follow its turns.
+                let wall = self.wall_ahead(c, &climb, next, into, 0.6);
+                let going_up = climb_up > 0.05;
+                let top = going_up && !self.head_blocked(c, next, into);
+                let ledge = |d: f32| self.ledge_over(c, next, into, d);
+                match wall {
+                    Some((d, n)) if top => match ledge(d) {
+                        Some(to) => (
+                            next,
+                            Some(Hold::Mantle {
+                                from: next,
+                                to,
+                                t: 0.0,
+                            }),
+                            false,
+                            moved.translation / h,
+                        ),
+                        None => (
+                            next,
+                            Some(Hold::Wall { normal: n }),
+                            false,
+                            moved.translation / h,
+                        ),
+                    },
+                    Some((_, n)) => {
+                        // At the bottom, climbing down: stand.
+                        let floor = climb_up < -0.05 && moved.grounded;
+                        let hold = (!floor).then_some(Hold::Wall {
+                            normal: normal.lerp(n, 0.3).normalize(),
+                        });
+                        (next, hold, floor, moved.translation / h)
+                    }
+                    // The wall ended (its top edge at the chest, or round a
+                    // corner): over the top if there is one, else let go.
+                    None => {
+                        let edge = self.climb_ray(
+                            c.collider,
+                            next + Vec3::Y * spec.height * 0.3,
+                            into,
+                            spec.radius + REACH,
+                        );
+                        let to = edge.and_then(|(d, _)| ledge(d));
+                        match to {
+                            Some(to) => (
+                                next,
+                                Some(Hold::Mantle {
+                                    from: next,
+                                    to,
+                                    t: 0.0,
+                                }),
+                                false,
+                                moved.translation / h,
+                            ),
+                            None => (next, None, moved.grounded, moved.translation / h),
+                        }
+                    }
+                }
+            }
+        };
+        let c = self.characters.get_mut(&id).expect("character");
+        c.hold = hold;
+        c.fall = Vec3::ZERO;
+        c.jump = None;
+        c.prev = c.cur;
+        c.cur = feet;
+        c.state.feet = feet;
+        c.state.velocity = velocity;
+        c.state.fall = Vec3::ZERO;
+        c.state.up = Vec3::Y;
+        c.state.grounded = grounded;
+        c.state.climbing = matches!(hold, Some(Hold::Wall { .. }));
+        c.state.mantling = matches!(hold, Some(Hold::Mantle { .. }));
+        c.state.wall_normal = match hold {
+            Some(Hold::Wall { normal }) => normal,
+            Some(Hold::Mantle { from, to, .. }) => (from - to).with_y(0.0).normalize_or_zero(),
+            None => Vec3::ZERO,
+        };
+        if let Some(b) = self.world.bodies.get_mut(c.handle) {
+            b.set_next_kinematic_position(pose(spec.center(feet, Vec3::Y), Quat::IDENTITY));
+        }
+        true
+    }
+
+    /// Let go of a wall (a pull-up already under way finishes).
+    pub fn let_go(&mut self, id: EntityId) -> EngineResult<()> {
+        let c = self.characters.get_mut(&id).ok_or_else(not_a_character)?;
+        if matches!(c.hold, Some(Hold::Wall { .. })) {
+            c.hold = None;
+            c.state.climbing = false;
+            c.state.wall_normal = Vec3::ZERO;
+        }
+        c.pressing_s = 0.0;
+        Ok(())
+    }
+}

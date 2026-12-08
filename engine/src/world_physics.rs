@@ -331,10 +331,17 @@ impl World {
         self.physics.walk(id, velocity.into())
     }
 
-    /// Jump at `speed` m/s (5 is a person's jump). Only from the ground:
+    /// Jump at `speed` m/s (5 is a person's jump). Only from the ground, at
+    /// a swimmer's surface, or off a wall it climbs (a push away from it):
     /// returns whether it jumped.
     pub fn jump(&mut self, id: EntityId, speed: f32) -> EngineResult<bool> {
         self.physics.jump(id, speed)
+    }
+
+    /// Let a climbing character go of its wall: it falls (a pull-up onto
+    /// a ledge already under way finishes). See [`Climb`].
+    pub fn let_go(&mut self, id: EntityId) -> EngineResult<()> {
+        self.physics.let_go(id)
     }
 
     /// Add to a character's own motion: a push off a wall while drifting,

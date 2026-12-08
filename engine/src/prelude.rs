@@ -66,7 +66,7 @@ pub use crate::particles::{
 };
 pub use crate::physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, Character, CharacterState, CharacterUp,
-    FieldBody, FieldProbe, GravityField, Impact, Joint, JointId, JointKind, PhysicsGround,
+    Climb, FieldBody, FieldProbe, GravityField, Impact, Joint, JointId, JointKind, PhysicsGround,
     PhysicsSettings, PhysicsWorld, RayHit, SharedField, Swim, Trigger, TriggerEvent, TriggerShape,
 };
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
