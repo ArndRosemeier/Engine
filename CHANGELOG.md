@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.197 (2026-12-08)
+
+- A townsfolk look can bring its far model made ahead of time (PersonLook::prepare_far), so adding a town's looks takes no frame
+
 ## 0.196 (2026-12-08)
 
 - Doorways hidden behind rock or walls no longer draw what lies beyond them: a dungeon mouth 150 m away through the hill cost 13 ms a frame. The GPU profile times doorway views on their own.

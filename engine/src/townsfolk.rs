@@ -31,7 +31,7 @@
 //! ```
 
 use crate::anim::AnimatedModel;
-use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
+use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
 use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife, Way};
@@ -56,6 +56,10 @@ pub struct PersonLook {
     pub near: (f32, usize),
     /// Drawn out to this far (m).
     pub far_m: f32,
+    /// Its far model, simplified ahead of time ([`PersonLook::prepare_far`]);
+    /// without it [`Townsfolk::add_look`] simplifies the model in that frame
+    /// (tens of milliseconds a look).
+    pub far_model: Option<FarModel>,
 }
 
 impl PersonLook {
@@ -72,6 +76,7 @@ impl PersonLook {
             poses: vec![],
             near: (24.0, 6),
             far_m: 350.0,
+            far_model: None,
         }
     }
 
@@ -94,6 +99,14 @@ impl PersonLook {
 
     pub fn far(mut self, metres: f32) -> Self {
         self.far_m = metres;
+        self
+    }
+
+    /// Simplifies the model for far away now, on this thread: call it where
+    /// the look is made (a loading thread), so adding it takes no time.
+    pub fn prepare_far(mut self) -> Self {
+        let detail = CrowdProfile::new("", "").far_detail;
+        self.far_model = Some(FarModel::simplify(&self.model, detail));
         self
     }
 }
@@ -192,11 +205,14 @@ impl Townsfolk {
                 clips.push(c.clone());
             }
         }
-        let profile = CrowdProfile::new(look.idle.clone(), look.walk.clone())
+        let mut profile = CrowdProfile::new(look.idle.clone(), look.walk.clone())
             .walk_speed(look.walk_mps)
             .poses(clips)
             .near(look.near.0, look.near.1)
             .far(look.far_m);
+        if let Some(far) = look.far_model.clone() {
+            profile = profile.far_simplified(far);
+        }
         let crowd = world.add_crowd(look.model.clone(), profile)?;
         let poses = (look.poses.iter())
             .filter(|(_, c)| c != &look.idle)
