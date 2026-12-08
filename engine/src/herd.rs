@@ -30,7 +30,7 @@
 //! ```
 
 use crate::anim::{globals_from_locals, sample_locals, AnimatedModel};
-use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
+use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
 use crate::world::World;
@@ -124,6 +124,9 @@ pub struct Animal {
     pub max_near: usize,
     /// Not drawn beyond this distance (m).
     pub far_m: f32,
+    /// Its far model, simplified ahead of time ([`Animal::prepare_far`]);
+    /// without it the first herd of the kind makes it, in that frame.
+    pub far: Option<FarModel>,
 }
 
 impl Animal {
@@ -154,7 +157,16 @@ impl Animal {
             near_m: 30.0,
             max_near: 10,
             far_m: 420.0,
+            far: None,
         }
+    }
+
+    /// Simplifies its far model now (about 700 triangles, whatever the
+    /// model): tens of milliseconds, so call it on a loading thread, not in
+    /// a frame of play.
+    pub fn prepare_far(mut self) -> Self {
+        self.far = Some(FarModel::simplify(&self.model, far_fraction(&self.model)));
+        self
     }
 
     /// The walk clip's own ground speed (m/s), instead of measuring it.
@@ -1028,22 +1040,29 @@ impl Herds {
             return Ok(c);
         }
         let a = &k.animal;
-        let tris: usize = a.model.meshes.iter().map(|m| m.indices.len() / 3).sum();
-        // About 700 triangles far away, whatever the model.
-        let far = (700.0 / tris.max(1) as f32).clamp(0.02, 1.0);
         let profile = CrowdProfile::new(a.idle.clone(), a.walk.clone())
             .walk_speed(k.walk_mps)
             .poses(a.poses())
             .near(a.near_m, a.max_near)
             .far(a.far_m)
             .shadows_within(a.near_m.max(60.0))
-            .far_detail(far);
-        let mut profile = profile;
+            .far_detail(far_fraction(&a.model));
+        let mut profile = match &a.far {
+            Some(f) => profile.far_simplified(f.clone()),
+            None => profile,
+        };
         profile.blend_s = 0.35;
         let c = world.add_crowd(a.model.clone(), profile)?;
         k.crowd = Some(c);
         Ok(c)
     }
+}
+
+/// The share of a model's triangles kept far away: about 700, whatever the
+/// model.
+fn far_fraction(model: &AnimatedModel) -> f32 {
+    let tris: usize = model.meshes.iter().map(|m| m.indices.len() / 3).sum();
+    (700.0 / tris.max(1) as f32).clamp(0.02, 1.0)
 }
 
 /// Chooses the next act when the last one ends.
@@ -1516,6 +1535,46 @@ mod tests {
             AnimatedModel::load_with(path, examples, &crate::limits::EngineLimits::default())
                 .unwrap(),
         )
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_far_model_made_ahead_is_the_one_drawn() {
+        // Made on another thread, as a game's loader would.
+        let animal = std::thread::spawn(|| {
+            Animal::new("deer", character(), "idle", "walk")
+                .walk_speed(1.2)
+                .prepare_far()
+        })
+        .join()
+        .unwrap();
+        let made = animal.far.clone().expect("prepared");
+        let full: usize = (animal.model.meshes.iter())
+            .map(|m| m.indices.len() / 3)
+            .sum();
+        assert!(
+            made.triangles() > 0 && made.triangles() < full,
+            "{} of {full}",
+            made.triangles()
+        );
+        let mut world = World::new();
+        let mut herds = Herds::new();
+        let kind = herds.add_animal(animal).unwrap();
+        let pen = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 20.0),
+            Vec2::new(0.0, 20.0),
+        ];
+        let flat = |_x: f32, _z: f32| 0.0;
+        herds
+            .add_herd(&mut world, Herd::new(pen).animals(kind, 3), &flat)
+            .unwrap();
+        let crowd = world.crowds.iter().flatten().next().expect("a crowd");
+        let far = crowd.far.as_ref().expect("a far model");
+        assert!(Arc::ptr_eq(far, &made.model));
+        assert_eq!(crowd.far_source, made.source);
+        assert!(crowd.profile.far_simplified.is_none());
     }
 
     #[test]
