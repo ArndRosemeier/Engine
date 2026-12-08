@@ -29,6 +29,11 @@ struct ParamsUniform {
     joints: [[f32; 4]; QUADS],
     /// The map round the first far view (a portal's far end), like `near`.
     view: [f32; 4],
+    /// Per layer: strata bed metres (0: none), strength, gentle-slope
+    /// amount, the set's mean linear luma.
+    strata: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Per layer, four bed colours (linear).
+    beds: [[f32; 4]; MAX_GROUND_LAYERS * 4],
 }
 
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
@@ -49,6 +54,11 @@ struct GroundPaint {
     joints: array<vec4<f32>, 4>,
     // The map round the first far view (a portal's far end), like near.
     view: vec4<f32>,
+    // Per layer: strata bed metres (0: none), strength, gentle-slope
+    // amount, the set's mean linear luma.
+    strata: array<vec4<f32>, 16>,
+    // Per layer, four bed colours (linear).
+    beds: array<vec4<f32>, 64>,
 };
 "#;
 
@@ -332,6 +342,16 @@ impl GroundPaintGpu {
                 p.joints[i / 4][i % 4] = j;
                 if j > 0.0 {
                     p.info[1] = 1.0;
+                }
+            }
+            for (i, st) in l.strata().iter().enumerate() {
+                if let Some(st) = st {
+                    let luma = l.strata_luma()[i];
+                    p.strata[i] = [st.bed_m, st.strength, st.on_slopes, luma.max(0.01)];
+                    for (k, c) in st.beds.iter().enumerate() {
+                        p.beds[i * 4 + k] = [c.r, c.g, c.b, 1.0];
+                    }
+                    p.info[2] = 1.0;
                 }
             }
             for (i, c) in l.crops().iter().enumerate() {

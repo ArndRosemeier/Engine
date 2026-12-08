@@ -35,6 +35,41 @@ pub struct GroundLayers {
     layers: Vec<Arc<TextureLayer>>,
     crops: [Option<Crop>; MAX_GROUND_LAYERS],
     joints: [f32; MAX_GROUND_LAYERS],
+    strata: [Option<Strata>; MAX_GROUND_LAYERS],
+    /// The mean linear luma of each strata layer's albedo.
+    strata_luma: [f32; MAX_GROUND_LAYERS],
+}
+
+/// Level beds of rock on a layer's steep faces: the red, ochre and cream
+/// bands of a mesa cliff or a canyon wall, each bed one colour along the
+/// whole face ([`GroundLayers::with_strata`]). The texture keeps its light
+/// and shade (cracks, grain, joints); the bed gives the colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strata {
+    /// Up to four bed colours, picked bed by bed with a seeded hash; repeat
+    /// a colour to make it commoner.
+    pub beds: [crate::color::Color; 4],
+    /// Mean thickness of a bed, metres (beds vary from about half to twice).
+    pub bed_m: f32,
+    /// How fully the beds colour the face, 0..1 (1: only the texture's
+    /// brightness shows through).
+    pub strength: f32,
+    /// How much the beds also show on gentle ground (talus, benches), 0..1;
+    /// cliffs always show them.
+    pub on_slopes: f32,
+}
+
+impl Strata {
+    /// Beds of the given colours, `bed_m` thick, at full strength, a little
+    /// on gentle slopes.
+    pub fn new(beds: [crate::color::Color; 4], bed_m: f32) -> Self {
+        Self {
+            beds,
+            bed_m,
+            strength: 0.85,
+            on_slopes: 0.35,
+        }
+    }
 }
 
 /// What stands on a layer and hides it from afar: grain on a field's soil,
@@ -66,6 +101,8 @@ impl GroundLayers {
             layers: layers.into_iter().map(Arc::new).collect(),
             crops: [None; MAX_GROUND_LAYERS],
             joints: [0.0; MAX_GROUND_LAYERS],
+            strata: [None; MAX_GROUND_LAYERS],
+            strata_luma: [0.0; MAX_GROUND_LAYERS],
         })
     }
 
@@ -107,6 +144,36 @@ impl GroundLayers {
         Ok(self)
     }
 
+    /// Layer `layer`'s steep faces show level beds of rock ([`Strata`]):
+    /// a mesa's cliffs, a canyon's walls. Paint the cliffs with that layer
+    /// (`WorldGenerator::paint`); where a face is steep the set is already
+    /// projected from the side, and the beds run level across it.
+    pub fn with_strata(mut self, layer: usize, strata: Strata) -> EngineResult<Self> {
+        let ok = strata.bed_m.is_finite()
+            && strata.bed_m > 0.05
+            && (0.0..=1.0).contains(&strata.strength)
+            && (0.0..=1.0).contains(&strata.on_slopes);
+        if layer >= self.layers.len() || !ok {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: strata on layer {layer} of {} (bed_m {} must be > 0.05, strength and on_slopes 0..1)",
+                self.layers.len(),
+                strata.bed_m
+            )));
+        }
+        self.strata[layer] = Some(strata);
+        self.strata_luma[layer] = mean_luma(&self.layers[layer]);
+        Ok(self)
+    }
+
+    pub fn strata(&self) -> &[Option<Strata>; MAX_GROUND_LAYERS] {
+        &self.strata
+    }
+
+    /// The mean linear luma of each strata layer's albedo (0 without).
+    pub fn strata_luma(&self) -> &[f32; MAX_GROUND_LAYERS] {
+        &self.strata_luma
+    }
+
     pub fn joints(&self) -> &[f32; MAX_GROUND_LAYERS] {
         &self.joints
     }
@@ -126,6 +193,31 @@ impl GroundLayers {
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
     }
+}
+
+/// The mean linear luma of a texture set's albedo (sampled), which the
+/// strata keep as the bed colour's brightness.
+fn mean_luma(t: &TextureLayer) -> f32 {
+    let px = t.albedo.len() / 4;
+    if px == 0 {
+        return 0.2;
+    }
+    let lin = |c: u8| {
+        let v = c as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let step = (px / 4096).max(1);
+    let (mut sum, mut n) = (0.0, 0);
+    for i in (0..px).step_by(step) {
+        let a = &t.albedo[i * 4..i * 4 + 3];
+        sum += 0.2126 * lin(a[0]) + 0.7152 * lin(a[1]) + 0.0722 * lin(a[2]);
+        n += 1;
+    }
+    sum / n as f32
 }
 
 /// The paint weights around the camera: `n` x `n` samples `cell` metres

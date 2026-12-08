@@ -319,6 +319,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var patches = 0.0;
     var grain = 0.0;
     var wild = 0.0;
+    var alive = 1.0;
     var joint = 0.0;
     var at = xz;
     // Clumps: blades gather round tuft centres (0.7 m apart), each tuft its
@@ -354,6 +355,8 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         wild = ground_wild_at(at) * (1.0 - grain);
         cover = max(max(g.y, g.z), wild) * smoothstep(0.66, 0.8, ground_n.y);
         patches = value_noise(at * 0.05, terrain.seed ^ 0x5151u);
+        // Wildflowers need living ground: none in a desert's dry grass.
+        alive = smoothstep(0.05, 0.35, g.y);
     } else {
         let hf = sample_field(xz);
         if hf.water > 0.5 {
@@ -417,7 +420,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     }
     // Within a drift they gather in small clusters, as wildflowers do.
     let cluster = smoothstep(0.45, 0.8, value_noise(at * 1.3, terrain.seed ^ 0x3579u) * 0.5 + 0.5);
-    let flower_p = select(0.0, grass.extra.x * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
+    let flower_p = select(0.0, grass.extra.x * alive * (0.02 + 0.4 * wild) * (0.25 + 0.75 * drift) * (0.2 + 1.3 * cluster), on_map);
     var kind = 0u;
     if r4 < flower_p {
         kind = 1u;

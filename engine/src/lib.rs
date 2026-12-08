@@ -81,6 +81,7 @@ pub mod hud;
 pub mod input;
 pub mod labels;
 pub mod lamps;
+pub mod landform;
 pub mod landscape;
 pub mod lens;
 pub mod limits;
