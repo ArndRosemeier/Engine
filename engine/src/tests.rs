@@ -5313,3 +5313,43 @@ fn a_loading_screen_is_up_from_show_until_hide() {
         Some(crate::loading_screen::LoadingRequest::Hide { fade_s }) if fade_s == 0.0
     ));
 }
+
+#[test]
+#[ignore = "full"]
+fn a_roof_is_overhead_only_under_what_stays_put() {
+    use crate::prelude::{Body, Shape, World};
+    let mut world = World::new();
+    world
+        .add_collider_box(Place::new(0.0, 3.0, 0.0), Vec3::new(4.0, 0.1, 4.0))
+        .unwrap();
+    // A crate hanging in the air beside it: it moves, so it is no roof.
+    let crate_box =
+        world.spawn(Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(150, 110, 70)).unwrap());
+    world
+        .set_place(crate_box, Place::new(20.0, 3.0, 0.0))
+        .unwrap();
+    world.add_body(crate_box, Body::kinematic()).unwrap();
+    // A fixed beam further on.
+    let beam =
+        world.spawn(Shape::box_at((0.0, 0.0, 0.0), (2.0, 0.3, 2.0), rgb(90, 90, 90)).unwrap());
+    world.set_place(beam, Place::new(40.0, 3.0, 0.0)).unwrap();
+    world.add_body(beam, Body::fixed()).unwrap();
+    world.tick_physics(1.0 / 60.0);
+    assert!(world.roof_over((0.0, 1.0, 0.0), 10.0), "under the slab");
+    assert!(world.roof_over((0.0, 3.0, 0.0), 10.0), "inside the slab");
+    assert!(
+        !world.roof_over((0.0, 1.0, 0.0), 1.5),
+        "the slab is out of reach"
+    );
+    assert!(!world.roof_over((0.0, 3.5, 0.0), 10.0), "over the slab");
+    assert!(!world.roof_over((8.0, 1.0, 0.0), 10.0), "beside the slab");
+    assert!(
+        !world.roof_over((20.0, 1.0, 0.0), 10.0),
+        "under a moving crate"
+    );
+    assert!(
+        world.roof_over((40.0, 1.0, 0.0), 10.0),
+        "under a fixed beam"
+    );
+    assert!(!world.roof_over((0.0, f32::NAN, 0.0), 10.0));
+}

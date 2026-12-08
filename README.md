@@ -863,7 +863,11 @@ By day butterflies (five species) flutter over meadows and settle on
 flowers, flocks of songbirds (sparrows in towns, starlings and finches out
 of town) peck in the grass, and midges dance in the light at wood edges and
 over water; after dusk fireflies glow low over the grass and moths circle
-every lit lamp. A flock lifts off when someone comes within
+every lit lamp under the open sky. All of it keeps out from under roofs:
+nothing is dealt, lands or flies to a spot with a ceiling, a roof or a cave
+over it (`world.roof_over(point, reach)`, which a game can use too: is
+something that stays put straight overhead?), so the lamps in a room draw no
+moths and no butterfly comes in through a wall. A flock lifts off when someone comes within
 `startle_m` (11 m), the nearest birds first, flies away from the threat in a
 loose bounding flock and lands 40 to 100 m on; it also moves on by itself
 now and then. Butterflies, moths and birds are instanced meshes with a few

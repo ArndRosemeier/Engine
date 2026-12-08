@@ -6,6 +6,9 @@
 //! there ([`Habitat`]), holds a few butterflies over a meadow, a flock of
 //! songbirds pecking in the grass, a swarm of midges at a wood edge or over
 //! water by day, fireflies at dusk and at night, and moths round the lamps.
+//! All of it lives under the open sky: nothing is dealt, lands or flies to
+//! a spot with a roof over it ([`World::roof_over`]), so a house, a cave or
+//! a hall keeps its air to itself, and the lamps inside draw no moths.
 //! Cells come alive as the focus nears them and are let go behind it, so the
 //! cost follows what is near, not the size of the world.
 //!
@@ -857,6 +860,7 @@ struct Cell {
 /// A flock of `n` birds of `species` on the ground round `centre`.
 fn make_flock(
     ground: &dyn CritterGround,
+    open: &dyn Fn(Vec3) -> bool,
     species: usize,
     centre: Vec3,
     n: u32,
@@ -876,8 +880,11 @@ fn make_flock(
     };
     for _ in 0..n {
         let (bx, bz) = rng.disc();
-        let x = centre.x + bx * 2.2;
-        let z = centre.z + bz * 2.2;
+        let (mut x, mut z) = (centre.x + bx * 2.2, centre.z + bz * 2.2);
+        // Not through a wall into the house beside the flock.
+        if !open(Vec3::new(x, ground.perch(x, z) + BIRD_EYE_M, z)) {
+            (x, z) = (centre.x + bx * 0.3, centre.z + bz * 0.3);
+        }
         let v = rng.range(0.85, 1.12);
         flock.birds.push(Bird {
             pos: Vec3::new(x, ground.perch(x, z), z),
@@ -893,6 +900,17 @@ fn make_flock(
         });
     }
     flock
+}
+
+/// Where a bird on the ground is tested for a roof: over its back (m).
+const BIRD_EYE_M: f32 = 0.5;
+
+/// How far up a roof is looked for (m): a hall's ceiling, a barn's ridge.
+const ROOF_M: f32 = 14.0;
+
+/// Whether `p` is indoors: under a roof, in a cave, inside a wall.
+fn roofed(world: &World, p: Vec3) -> bool {
+    world.roof_over(p, ROOF_M)
 }
 
 /// Kinds of songbird a flock can be.
@@ -918,6 +936,10 @@ pub struct Critters {
     flocks: Vec<Flock>,
     moths: Vec<Flutter>,
     moth_lamps: Vec<Vec3>,
+    /// Seconds until the lamps are looked over again.
+    moth_look: f32,
+    /// Whether moths were out when the lamps were last looked over.
+    moths_on: bool,
     takeoffs: u32,
     rng: Rng,
     /// Instanced entities: [species][frame].
@@ -945,6 +967,8 @@ impl Critters {
             flocks: Vec::new(),
             moths: Vec::new(),
             moth_lamps: Vec::new(),
+            moth_look: 0.0,
+            moths_on: false,
             takeoffs: 0,
             rng: Rng::new(seed ^ 0x5151),
             butterfly_ents: Vec::new(),
@@ -1006,8 +1030,15 @@ impl Critters {
         let cm = self.settings.cell_m;
         let home = ((at.x / cm).floor() as i32, (at.z / cm).floor() as i32);
         let seed = self.rng.next();
-        self.flocks
-            .push(make_flock(ground, species, at, count, home, seed));
+        self.flocks.push(make_flock(
+            ground,
+            &|_| true,
+            species,
+            at,
+            count,
+            home,
+            seed,
+        ));
         Ok(())
     }
 
@@ -1062,6 +1093,8 @@ impl Critters {
         self.flocks.clear();
         self.moths.clear();
         self.moth_lamps.clear();
+        self.moth_look = 0.0;
+        self.moths_on = false;
         if self.built {
             for list in &mut self.places {
                 list.clear();
@@ -1138,10 +1171,10 @@ impl Critters {
             }
         }
         self.cells_round(world, ground, scene.focus, day, dark)?;
-        self.moths_round(world, scene.focus, dark);
+        self.moths_round(world, scene.focus, dark, dt);
         let startles = std::mem::take(&mut self.startles);
-        self.step_flutters(ground, scene, &startles, dt);
-        self.step_flocks(ground, scene, &startles, dt);
+        self.step_flutters(world, ground, scene, &startles, dt);
+        self.step_flocks(world, ground, scene, &startles, dt);
         self.fill_places();
         self.draw(world)
     }
@@ -1217,7 +1250,7 @@ impl Critters {
             }
         }
         for k in deal {
-            self.deal_butterflies(ground, k);
+            self.deal_butterflies(world, ground, k);
         }
         Ok(())
     }
@@ -1244,7 +1277,7 @@ impl Critters {
     }
 
     /// Butterflies round a flower patch of a cell that came near.
-    fn deal_butterflies(&mut self, ground: &dyn CritterGround, key: (i32, i32)) {
+    fn deal_butterflies(&mut self, world: &World, ground: &dyn CritterGround, key: (i32, i32)) {
         let s = self.settings;
         let cm = s.cell_m;
         let Some(cell) = self.cells.get(&key) else {
@@ -1274,6 +1307,10 @@ impl Critters {
             let x = patch.x + dx * 3.0;
             let z = patch.z + dz * 3.0;
             let y = ground.height(x, z) + rng.range(0.3, 1.2);
+            // A patch that reaches into a house: fewer butterflies, none inside.
+            if roofed(world, Vec3::new(x, y, z)) {
+                continue;
+            }
             let f = Flutter {
                 pos: Vec3::new(x, y, z),
                 vel: Vec3::ZERO,
@@ -1367,14 +1404,24 @@ impl Critters {
                 let (fx, fz) = rng.disc();
                 let centre = Vec3::new(spot.x + fx * cm * 0.25, 0.0, spot.z + fz * cm * 0.25);
                 let seed = rng.next();
-                self.flocks
-                    .push(make_flock(ground, species, centre, n, home, seed));
+                let open = |p: Vec3| !roofed(world, p);
+                let at = Vec3::new(
+                    centre.x,
+                    ground.perch(centre.x, centre.z) + BIRD_EYE_M,
+                    centre.z,
+                );
+                if open(at) {
+                    self.flocks
+                        .push(make_flock(ground, &open, species, centre, n, home, seed));
+                }
             }
             // Midges dancing in the light at an edge or over water.
             if midges > 0.0 && rng.f() < s.midges * midges * amount.min(1.0) {
                 let at = spot + Vec3::new(0.0, rng.range(1.2, 2.2), 0.0);
+                let seed = rng.next() as u32;
+                let open_air = !roofed(world, at);
                 let e = ParticleEmitter::new(at)
-                    .with_seed(rng.next() as u32)
+                    .with_seed(seed)
                     .with_rate(26.0)
                     .with_lifetime(3.0)
                     .with_shape(ParticleShape::Sphere)
@@ -1395,13 +1442,29 @@ impl Critters {
                     .with_color(rgb(40, 36, 30))
                     .with_secondary_color(rgb(70, 64, 52))
                     .validate()?;
-                cell.midges = Some(world.particles_mut().start(e)?);
+                if open_air {
+                    cell.midges = Some(world.particles_mut().start(e)?);
+                }
             }
         }
         if dark && fireflies > 0.0 && s.fireflies > 0.0 {
             // Fireflies low over the grass: short glows at scattered spots.
             let rate = s.fireflies * fireflies * amount;
             let at = spot + Vec3::new(0.0, 0.7, 0.0);
+            // They glow all over the cell: none where a house stands in it
+            // (the middle and two rings of eight spots round it are tried).
+            let housed = (0..17).any(|i| {
+                let (dx, dz) = if i == 0 {
+                    (0.0, 0.0)
+                } else {
+                    let a = i as f32 * std::f32::consts::TAU / 8.0;
+                    let r = cm * if i > 8 { 0.5 } else { 0.25 };
+                    (a.cos() * r, a.sin() * r)
+                };
+                let (x, z) = (spot.x + dx, spot.z + dz);
+                roofed(world, Vec3::new(x, ground.height(x, z) + 0.7, z))
+            });
+
             let e = ParticleEmitter::new(at)
                 .with_seed(rng.next() as u32)
                 .with_rate(rate)
@@ -1421,15 +1484,26 @@ impl Critters {
                 .with_secondary_color(rgb(250, 230, 80))
                 .with_emissive_intensity(4.0)
                 .validate()?;
-            cell.fireflies = Some(world.particles_mut().start(e)?);
+            if !housed {
+                cell.fireflies = Some(world.particles_mut().start(e)?);
+            }
         }
         Ok(cell)
     }
 
-    fn moths_round(&mut self, world: &World, focus: Vec3, dark: bool) {
+    fn moths_round(&mut self, world: &World, focus: Vec3, dark: bool, dt: f32) {
         let n = self.settings.moths_per_lamp as usize;
+        let on = dark && n > 0 && self.settings.amount > 0.0;
+        // Which lamps have moths is looked at twice a second (a ray per
+        // lamp near the focus), and at once when night falls or ends.
+        self.moth_look -= dt;
+        if on == self.moths_on && self.moth_look > 0.0 {
+            return;
+        }
+        self.moths_on = on;
+        self.moth_look = 0.5;
         let r2 = self.settings.radius_m.powi(2);
-        let mut lamps: Vec<Vec3> = if dark && n > 0 && self.settings.amount > 0.0 {
+        let mut lamps: Vec<Vec3> = if on {
             world
                 .lamps()
                 .filter(|(_, l, _)| l.intensity > 0.0)
@@ -1444,7 +1518,18 @@ impl Critters {
                 .length_squared()
                 .total_cmp(&(*b - focus).length_squared())
         });
-        lamps.truncate(12);
+        // The nearest twelve under the open sky: a lamp in a room, a hall or
+        // a cave draws none.
+        let mut open = Vec::with_capacity(12);
+        for lamp in lamps {
+            if open.len() == 12 {
+                break;
+            }
+            if !roofed(world, lamp) {
+                open.push(lamp);
+            }
+        }
+        let lamps = open;
         // Keep moths whose lamp is still near; add moths at new lamps.
         self.moths.retain(|m| {
             m.lamp
@@ -1491,6 +1576,7 @@ impl Critters {
 
     fn step_flutters(
         &mut self,
+        world: &World,
         ground: &dyn CritterGround,
         scene: &CritterScene,
         startles: &[(Vec3, f32)],
@@ -1540,7 +1626,12 @@ impl Critters {
                         } else {
                             ground.height(x, z)
                         };
-                        f.aim = Vec3::new(x, base + rng.range(lo, hi), z);
+                        let aim = Vec3::new(x, base + rng.range(lo, hi), z);
+                        // A butterfly keeps its old aim rather than fly in
+                        // under a roof (a moth stays by its lamp anyway).
+                        if f.lamp.is_some() || !roofed(world, aim) {
+                            f.aim = aim;
+                        }
                     }
                     let mut want = (f.aim - f.pos).normalize_or_zero()
                         * if f.lamp.is_some() { 1.6 } else { 1.2 };
@@ -1557,8 +1648,16 @@ impl Critters {
                     );
                     f.vel += (want - f.vel) * (dt * 2.5).min(1.0)
                         + jitter * dt * if f.lamp.is_some() { 9.0 } else { 5.0 };
+                    let was = f.pos;
                     f.pos += f.vel * dt;
                     f.pos.y += (f.phase).sin() * 0.25 * dt;
+                    // A butterfly turns back at an eave or a wall, whatever
+                    // it was after or fleeing from.
+                    if f.lamp.is_none() && roofed(world, f.pos) {
+                        f.pos = was;
+                        f.vel = Vec3::new(-f.vel.x, f.vel.y, -f.vel.z);
+                        f.aim = was + f.vel.with_y(0.0).normalize_or_zero() * 2.0;
+                    }
                     if f.lamp.is_none() {
                         let g = ground.height(f.pos.x, f.pos.z);
                         let top = g + ground.cover(f.pos.x, f.pos.z) + 0.1;
@@ -1589,6 +1688,7 @@ impl Critters {
 
     fn step_flocks(
         &mut self,
+        world: &World,
         ground: &dyn CritterGround,
         scene: &CritterScene,
         startles: &[(Vec3, f32)],
@@ -1632,8 +1732,11 @@ impl Critters {
                     let d = flock.rng.range(40.0, 100.0);
                     let p = flock.centre + dir * d;
                     let h = ground.habitat(p.x, p.z);
-                    if matches!(h, Habitat::Meadow | Habitat::Town) {
-                        target = Some(Vec3::new(p.x, ground.perch(p.x, p.z), p.z));
+                    let at = Vec3::new(p.x, ground.perch(p.x, p.z), p.z);
+                    if matches!(h, Habitat::Meadow | Habitat::Town)
+                        && !roofed(world, at + Vec3::Y * BIRD_EYE_M)
+                    {
+                        target = Some(at);
                         break;
                     }
                 }
@@ -1670,10 +1773,14 @@ impl Critters {
                             let (dx, dz) = rng.disc();
                             let step = Vec3::new(dx, 0.0, dz) * 0.22
                                 + to.normalize_or_zero() * (to.length() * 0.06).min(0.15);
-                            b.pos += step;
-                            b.pos.y = ground.perch(b.pos.x, b.pos.z);
-                            if step.length_squared() > 1e-6 {
-                                b.yaw = step.x.atan2(step.z).to_degrees();
+                            let mut to = b.pos + step;
+                            to.y = ground.perch(to.x, to.z);
+                            // Not through a doorway or a wall into a house.
+                            if !roofed(world, to + Vec3::Y * BIRD_EYE_M) {
+                                b.pos = to;
+                                if step.length_squared() > 1e-6 {
+                                    b.yaw = step.x.atan2(step.z).to_degrees();
+                                }
                             }
                             b.hop = rng.range(0.3, 1.8);
                             if rng.f() < 0.5 {
@@ -1707,7 +1814,8 @@ impl Critters {
                         // Up to 4 to 9 m over open ground, over the canopy
                         // above trees, and down near the end.
                         let over = match ground.habitat(b.pos.x, b.pos.z) {
-                            Habitat::Wood | Habitat::WoodEdge => 16.0,
+                            // Over the canopy, and over a town's roofs.
+                            Habitat::Wood | Habitat::WoodEdge | Habitat::Town => 16.0,
                             _ => 8.0,
                         };
                         let cruise = g + (dist * 0.2).clamp(1.0, over);
@@ -1907,6 +2015,131 @@ mod tests {
         assert_eq!(frame_for(1.2), 0);
         assert_eq!(frame_for(0.0), 2);
         assert_eq!(frame_for(-1.0), 4);
+    }
+
+    /// A hall with no walls: a slab 60 m square, 4 m up, over the origin.
+    fn under_slab(p: Vec3) -> bool {
+        p.x.abs() < 30.0 && p.z.abs() < 30.0 && p.y < 4.0
+    }
+
+    fn world_with_a_hall() -> World {
+        let mut world = World::new();
+        world
+            .add_collider_box(Place::new(0.0, 4.0, 0.0), Vec3::new(30.0, 0.1, 30.0))
+            .unwrap();
+        // Rays see new solids after a physics step, and a step needs a body.
+        let post = world.spawn(
+            crate::mesh::Shape::box_at((0.0, 0.0, 0.0), (0.2, 1.0, 0.2), rgb(90, 90, 90)).unwrap(),
+        );
+        world
+            .set_place(post, Place::new(500.0, 0.5, 500.0))
+            .unwrap();
+        world.add_body(post, crate::physics::Body::fixed()).unwrap();
+        world.tick_physics(1.0 / 60.0);
+        assert!(world.roof_over((0.0, 1.0, 0.0), ROOF_M));
+        world
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn nothing_lives_under_a_roof_by_day() {
+        let mut world = world_with_a_hall();
+        let settings = CritterSettings {
+            flocks: 1.0,
+            butterflies: 6.0,
+            butterfly_m: 60.0,
+            midges: 1.0,
+            ..Default::default()
+        };
+        let mut c = Critters::new(settings, 11).unwrap();
+        // A wood edge: butterflies, flocks and midges all live there.
+        let ground = Flat(Habitat::WoodEdge);
+        let scene = CritterScene {
+            focus: Vec3::ZERO,
+            daylight: 1.0,
+            movers: &[],
+        };
+        let (mut butterflies, mut birds) = (0, 0);
+        for _ in 0..60 * 40 {
+            c.update(&mut world, &ground, &scene, 1.0 / 60.0).unwrap();
+            for p in c.butterfly_positions() {
+                assert!(!under_slab(p), "a butterfly under the roof at {p}");
+            }
+            butterflies = butterflies.max(c.stats().butterflies);
+            for f in &c.flocks {
+                for b in f.birds.iter().filter(|b| b.state == BirdState::Ground) {
+                    assert!(!under_slab(b.pos), "a bird under the roof at {}", b.pos);
+                    birds += 1;
+                }
+            }
+        }
+        assert!(
+            butterflies > 10 && birds > 0,
+            "{butterflies} butterflies, {birds} bird frames"
+        );
+        for cell in c.cells.values() {
+            let inside = cell.spot.x.abs() < 28.0 && cell.spot.z.abs() < 28.0;
+            assert!(
+                !(inside && cell.midges.is_some()),
+                "midges under the roof at {}",
+                cell.spot
+            );
+        }
+        assert!(
+            c.cells.values().any(|c| c.midges.is_some()),
+            "midges outside it"
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn indoor_lamps_draw_no_moths_and_no_fireflies_glow_in_the_hall() {
+        use crate::lamps::Lamp;
+        let mut world = world_with_a_hall();
+        let indoors = Vec3::new(3.0, 2.0, -4.0);
+        let outdoors = Vec3::new(40.0, 2.5, 5.0);
+        world.add_lamp(Lamp::fire(indoors)).unwrap();
+        world.add_lamp(Lamp::fire(outdoors)).unwrap();
+        let mut c = Critters::new(CritterSettings::default(), 5).unwrap();
+        let ground = Flat(Habitat::Meadow);
+        let night = CritterScene {
+            focus: Vec3::ZERO,
+            daylight: 0.0,
+            movers: &[],
+        };
+        for _ in 0..120 {
+            c.update(&mut world, &ground, &night, 1.0 / 60.0).unwrap();
+            assert_eq!(c.stats().butterflies, 0, "butterflies fly by day only");
+        }
+        assert_eq!(c.stats().moths, 6, "one lamp's moths");
+        for m in &c.moths {
+            assert_eq!(m.lamp, Some(outdoors));
+        }
+        for cell in c.cells.values() {
+            // Fireflies glow 11 m round a cell's spot: none where the hall
+            // reaches well into that.
+            let (dx, dz) = (
+                (cell.spot.x.abs() - 30.0).max(0.0),
+                (cell.spot.z.abs() - 30.0).max(0.0),
+            );
+            let touches = dx.hypot(dz) < 9.5;
+            assert!(
+                !(touches && cell.fireflies.is_some()),
+                "fireflies in the hall at {}",
+                cell.spot
+            );
+        }
+        assert!(
+            c.cells.values().any(|c| c.fireflies.is_some()),
+            "fireflies outside it"
+        );
+        // Day comes: the moths go.
+        let day = CritterScene {
+            daylight: 1.0,
+            ..night
+        };
+        c.update(&mut world, &ground, &day, 1.0 / 60.0).unwrap();
+        assert_eq!(c.stats().moths, 0);
     }
 
     #[test]

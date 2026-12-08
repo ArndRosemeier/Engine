@@ -196,6 +196,21 @@ impl World {
         }
     }
 
+    /// Is something that stays put straight overhead, within `reach`
+    /// metres of `point`: a ceiling, a roof, a bridge deck, a cave? Fixed
+    /// bodies, collider boxes and the ground count (also when `point` is
+    /// inside one); bodies that move and characters do not. For what
+    /// belongs under the open sky only: rain, small life, a camera that
+    /// comes close indoors.
+    pub fn roof_over(&self, point: impl Into<Vec3>, reach: f32) -> bool {
+        let p = point.into();
+        if !p.is_finite() || !reach.is_finite() || reach <= 0.0 {
+            return false;
+        }
+        self.physics.cast_ray_still(p, Vec3::Y, reach).is_some()
+            || self.ground_ray(p, Vec3::Y, reach).is_some()
+    }
+
     pub(super) fn ground_ray(
         &self,
         origin: Vec3,

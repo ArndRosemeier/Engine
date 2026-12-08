@@ -930,6 +930,29 @@ impl Physics {
         })
     }
 
+    /// A ray against what stays put: fixed bodies and solids without an
+    /// entity (collider boxes, a town's walls and ceilings). Bodies that
+    /// move, characters, ragdolls and the ground collider are passed
+    /// through. A ray that starts inside one hits at once (distance 0).
+    pub fn cast_ray_still(&self, origin: Vec3, dir: Vec3, max: f32) -> Option<f32> {
+        let dir = dir.try_normalize()?;
+        let ray = Ray::new(origin, dir);
+        let still = |_: ColliderHandle, c: &rapier3d::prelude::Collider| {
+            if c.user_data == GROUND_TAG {
+                return false;
+            }
+            let id = EntityId::from_raw(c.user_data as u64);
+            !self.characters.contains_key(&id)
+                && !self.ragdolls.contains_key(&id)
+                && self
+                    .bodies
+                    .get(&id)
+                    .is_none_or(|t| t.kind == BodyKind::Fixed)
+        };
+        let filter = QueryFilter::default().exclude_sensors().predicate(&still);
+        self.world.cast_ray(&ray, max, true, filter).map(|(_, t)| t)
+    }
+
     /// Bring ray queries up to date with bodies added or moved since the
     /// last step (navigation reads them before the first step).
     pub(crate) fn refresh_queries(&mut self) {
