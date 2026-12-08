@@ -100,6 +100,19 @@ impl World {
     pub fn whats_new_button(&self) -> bool {
         self.whats_new_button
     }
+
+    /// Give the "What's new" button the game's own changelog (its name and
+    /// the text of its `CHANGELOG.md`, usually `include_str!`): the button
+    /// then shows the game's version, and its window lists the game's
+    /// changes first and the engine's below them.
+    pub fn set_game_changelog(&mut self, name: &str, changelog: &'static str) {
+        self.game_changelog = Some((name.to_string(), changelog));
+    }
+
+    /// The game's changelog given to [`World::set_game_changelog`].
+    pub fn game_changelog(&self) -> Option<(&str, &'static str)> {
+        self.game_changelog.as_ref().map(|(n, t)| (n.as_str(), *t))
+    }
     pub(crate) fn note_shadow_contact(&mut self, snap: ContactSnapshot, epoch: u64) {
         if self.shadow_contact_epoch != epoch {
             self.shadow_contact_epoch = epoch;

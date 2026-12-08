@@ -1786,7 +1786,11 @@ reads that file at build time, so `engine::version()`, every window title
 ("starter - Engine 0.004 - 144 FPS") and the "What's new" button in the
 bottom right corner always match it. A game hides the button with
 `world.set_whats_new_button(false)` or places it itself with
-`engine::whats_new_ui(ctx)`.
+`engine::whats_new_ui(ctx)`. A game with its own changelog hands it over once,
+`world.set_game_changelog("My Game", include_str!("../CHANGELOG.md"))` (same
+`## <version> (<date>)` headings): the button then shows the game's version,
+and its window lists the game's changes first and the engine's below them,
+folded.
 
 Before merging a pull request:
 
