@@ -1562,6 +1562,195 @@ pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
 }
 
 // -------------------------------------------------------------------------
+// Reeds
+// -------------------------------------------------------------------------
+
+/// A clump of reeds for the edge of still water: tall tapering blades that
+/// lean out and bow at the tips, green below and straw at the ends, with a
+/// few brown seed heads (bulrush) on stiff stems. Plain coloured geometry
+/// (the far-hull look, no leaf texture), swaying in the wind; near, mid and
+/// far parts thin out the blades. Returns the parts, height and spread.
+pub(crate) fn build_reeds(variant: u32) -> ([Part; 3], f32, f32) {
+    let mut rng = Rng::from(&["reeds", "bulrush"], variant);
+    let size = rng.range(0.8, 1.2);
+    let blades = rng.int(48, 72);
+    let heads = rng.int(1, 4);
+    let mut parts = [Part::default(), Part::default(), Part::default()];
+    let mut top: f32 = 0.0;
+    let mut reach: f32 = 0.0;
+    let green = [0.30, 0.36, 0.13];
+    let dark = [0.14, 0.18, 0.07];
+    let straw = [0.52, 0.46, 0.25];
+    let brown = [0.17, 0.10, 0.05];
+    let mix3 = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    // One tapered ribbon (both faces) through `pts`, width `w` at the root.
+    let ribbon = |part: &mut Part, pts: &[Vec3], side: Vec3, w: f32, tip: [f32; 3], dry: f32| {
+        let n = pts.len();
+        let mut idx = Vec::with_capacity(n * 2);
+        for (k, &c) in pts.iter().enumerate() {
+            let t = k as f32 / (n - 1) as f32;
+            let fd = if k + 1 < n {
+                pts[k + 1] - c
+            } else {
+                c - pts[k - 1]
+            }
+            .normalize();
+            let nrm = side.cross(fd).normalize();
+            let half = w * (1.0 - t * 0.92);
+            let col = mix3(
+                mix3(dark, green, (t * 2.0).min(1.0)),
+                tip,
+                smoothstep(0.55, 1.0, t) * dry,
+            );
+            let wind = 0.15 + 0.7 * t * t;
+            idx.push(far_push(
+                part,
+                c - side * half,
+                nrm,
+                0.0,
+                0.0,
+                col,
+                col,
+                wind,
+            ));
+            idx.push(far_push(
+                part,
+                c + side * half,
+                nrm,
+                0.0,
+                0.0,
+                col,
+                col,
+                wind,
+            ));
+        }
+        for k in 0..n - 1 {
+            let (a, b, c, d) = (idx[k * 2], idx[k * 2 + 1], idx[k * 2 + 2], idx[k * 2 + 3]);
+            for [x, y, z] in [[a, c, b], [b, c, d]] {
+                part.tri(x, y, z);
+                part.tri(x, z, y);
+            }
+        }
+    };
+    for i in 0..blades {
+        // Roots in a loose tuft; blades lean outwards, more for the short ones.
+        let az = rng.range(0.0, TAU);
+        let r0 = rng.range(0.0, 0.22) * size;
+        let root = Vec3::new(az.cos() * r0, -0.05, az.sin() * r0);
+        let len = rng.range(0.9, 1.9) * size;
+        let lean = rng.range(4.0, 16.0) * DEG + (1.9 - len) * 0.12;
+        let out = Vec3::new(az.cos(), 0.0, az.sin());
+        let dir0 = (UP * lean.cos() + out * lean.sin()).normalize();
+        let bow = rng.range(0.1, 0.45);
+        let segs = 5;
+        let mut pts = Vec::with_capacity(segs + 1);
+        let mut c = root;
+        let mut fd = dir0;
+        for k in 0..=segs {
+            if k > 0 {
+                // Bows over in its top third.
+                let t = k as f32 / segs as f32;
+                fd = (fd + out * bow * t * t * 0.9 - UP * bow * t * t * 0.5).normalize();
+                c += fd * (len / segs as f32);
+            }
+            pts.push(c);
+            top = top.max(c.y);
+            reach = reach.max(Vec2::new(c.x, c.z).length());
+        }
+        // The flat of the blade faces round the clump, not all one way.
+        let side = Vec3::new(
+            -(az + rng.range(-0.6, 0.6)).sin(),
+            0.0,
+            (az + rng.range(-0.6, 0.6)).cos(),
+        )
+        .normalize();
+        let w = rng.range(0.016, 0.03) * size;
+        let dry = rng.range(0.3, 1.0);
+        ribbon(&mut parts[0], &pts, side, w, straw, dry);
+        if i % 2 == 0 {
+            ribbon(
+                &mut parts[1],
+                &[pts[0], pts[2], pts[4], pts[5]],
+                side,
+                w * 1.4,
+                straw,
+                dry,
+            );
+        }
+        if i % 5 == 0 {
+            ribbon(
+                &mut parts[2],
+                &[pts[0], pts[3], pts[5]],
+                side,
+                w * 2.2,
+                straw,
+                dry,
+            );
+        }
+    }
+    for _ in 0..heads {
+        // A stiff stem and a brown seed head two thirds of the way up.
+        let az = rng.range(0.0, TAU);
+        let r0 = rng.range(0.0, 0.15) * size;
+        let root = Vec3::new(az.cos() * r0, -0.05, az.sin() * r0);
+        let h = rng.range(1.3, 2.0) * size;
+        let lean = Vec3::new(az.cos(), 0.0, az.sin()) * rng.range(0.03, 0.1);
+        let tip = root + (UP + lean).normalize() * h;
+        let head_lo = root + (tip - root) * 0.76;
+        let head_hi = root + (tip - root) * 0.88;
+        let side = Vec3::new(-az.sin(), 0.0, az.cos());
+        for (p, (sw, hw)) in parts
+            .iter_mut()
+            .zip([(0.008, 0.02), (0.011, 0.024), (0.0, 0.03)])
+        {
+            if sw > 0.0 {
+                ribbon(p, &[root, head_lo, head_hi, tip], side, sw, green, 0.6);
+            }
+            // The head: a short square prism of brown, both ways round.
+            // Four faces round, so it reads round from every side.
+            for s in [0.0f32, 45.0, 90.0, 135.0].map(|a| Quat::from_rotation_y(a * DEG) * side) {
+                let r = hw * size;
+                let quad = [
+                    head_lo - s * r,
+                    head_lo + s * r,
+                    head_hi + s * r,
+                    head_hi - s * r,
+                ];
+                let n = s.cross(UP).normalize();
+                let idx: Vec<u32> = quad
+                    .iter()
+                    .enumerate()
+                    .map(|(k, q)| {
+                        far_push(
+                            p,
+                            *q,
+                            n,
+                            0.0,
+                            0.0,
+                            brown,
+                            brown,
+                            if k < 2 { 0.6 } else { 0.75 },
+                        )
+                    })
+                    .collect();
+                for [x, y, z] in [[0, 1, 2], [0, 2, 3]] {
+                    p.tri(idx[x], idx[y], idx[z]);
+                    p.tri(idx[x], idx[z], idx[y]);
+                }
+            }
+        }
+        top = top.max(tip.y);
+    }
+    (parts, top, reach)
+}
+
+// -------------------------------------------------------------------------
 // Deadwood: stumps and fallen logs
 // -------------------------------------------------------------------------
 
