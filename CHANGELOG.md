@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.202 (2026-12-08)
+
+- Small life keeps out from under roofs: lamps in a room draw no moths, no butterfly, bird, firefly or midge is dealt or goes indoors (World::roof_over)
+
 ## 0.201 (2026-12-08)
 
 - The sun's static shadow cache is off by default: it measured dearer than drawing every caster (in a forest 9 ms against 5.3 ms of shadow pass on an RTX 5070). World::set_shadow_cache(true) or ENGINE_SHADOW_CACHE=1 turns it on.
