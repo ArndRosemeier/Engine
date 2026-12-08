@@ -743,6 +743,13 @@ impl Renderer {
         self.postprocess.eye_stops()
     }
 
+    /// The custom materials compiled and drawn with.
+    pub fn compiled_materials(
+        &self,
+    ) -> impl Iterator<Item = crate::custom_material::CustomMaterialId> + '_ {
+        self.gpu_custom.keys().copied()
+    }
+
     pub fn take_gpu_stats(&mut self) -> GpuFrameStats {
         if self.cpu_spans.on {
             let s = &self.gpu_stats;

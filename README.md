@@ -594,6 +594,12 @@ like glass. The code is checked when it is added: a mistake is an error
 naming the line in your code and what is wrong. Up to 64 materials. See
 `examples/materials`.
 
+A new material compiles on a worker thread, and things wearing it are
+drawn from the frame it is done (tens of milliseconds on a real graphics
+card). A scene that must appear whole, such as a title screen or a cut,
+keeps a fade or loading screen up until `world.materials_ready()` (or
+`world.material_ready(id)`) is true.
+
 **Decals:** `world.spawn_decal(Decal::new(DecalKind::Scorch, hit.point,
 hit.normal, 1.5).on(hit.entity))?` paints a mark onto whatever is there:
 terrain, walls, moving bodies and animated characters (it sticks to the

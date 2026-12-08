@@ -86,4 +86,24 @@ impl World {
     pub fn custom_material_count(&self) -> usize {
         self.custom_materials.len()
     }
+
+    /// Whether the renderer draws with this material yet. A new material
+    /// compiles on a worker thread, and things wearing it are not drawn
+    /// until it is done: a scene that must appear whole (a title screen, a
+    /// cut) waits for this, behind a fade or a loading screen. True from
+    /// the frame after it was compiled; verify and screenshot runs wait for
+    /// the compile, so there it is true from the frame after `add_material`.
+    pub fn material_ready(&self, material: CustomMaterialId) -> bool {
+        self.materials_compiled.contains(&material)
+    }
+
+    /// Whether every custom material is ready to draw ([`World::material_ready`]).
+    pub fn materials_ready(&self) -> bool {
+        (self.custom_materials.keys()).all(|id| self.materials_compiled.contains(id))
+    }
+
+    pub(crate) fn set_materials_compiled(&mut self, ids: impl Iterator<Item = CustomMaterialId>) {
+        self.materials_compiled.clear();
+        self.materials_compiled.extend(ids);
+    }
 }
