@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
 
-/// The paint weights travel four to a texel: this many array layers per map.
+/// Per-layer numbers travel four to a vec4.
 const QUADS: usize = MAX_GROUND_LAYERS / 4;
 
 #[repr(C)]
@@ -44,22 +44,83 @@ struct GroundPaint {
     // origin x, origin z, cell metres, samples per side (0: no map).
     near: vec4<f32>,
     far: vec4<f32>,
-    // x: layer count (0: not painted), y: 1 when any layer has joints.
+    // x: layer count (0: not painted), y: 1 when any layer has joints,
+    // z: 1 when any layer has strata.
     info: vec4<f32>,
-    inv_tile: array<vec4<f32>, 4>,
-    normal_scale: array<vec4<f32>, 4>,
+    inv_tile: array<vec4<f32>, 16>,
+    normal_scale: array<vec4<f32>, 16>,
     // Per layer: crop colour (linear) and the distance it takes over at (0: none).
-    crop: array<vec4<f32>, 16>,
+    crop: array<vec4<f32>, 64>,
     // Per layer: grass in the joints (0..1).
-    joints: array<vec4<f32>, 4>,
+    joints: array<vec4<f32>, 16>,
     // The map round the first far view (a portal's far end), like near.
     view: vec4<f32>,
     // Per layer: strata bed metres (0: none), strength, gentle-slope
     // amount, the set's mean linear luma.
-    strata: array<vec4<f32>, 16>,
+    strata: array<vec4<f32>, 64>,
     // Per layer, four bed colours (linear).
-    beds: array<vec4<f32>, 64>,
+    beds: array<vec4<f32>, 256>,
 };
+
+// The sets present at a point (at most 8), from the paint maps' cells,
+// which each keep their 4 heaviest sets: array layer 0 the set ids, layer 1
+// their weights (0..255).
+struct GpWeights {
+    id: array<i32, 8>,
+    w: array<f32, 8>,
+    n: i32,
+};
+
+fn gp_add(o: ptr<function, GpWeights>, id: i32, w: f32) {
+    let n = (*o).n;
+    for (var k = 0; k < n; k++) {
+        if (*o).id[k] == id {
+            (*o).w[k] += w;
+            return;
+        }
+    }
+    if n < 8 {
+        (*o).id[n] = id;
+        (*o).w[n] = w;
+        (*o).n = n + 1;
+        return;
+    }
+    // Full: the new one takes the lightest's place if it outweighs it.
+    var lo = 0;
+    for (var k = 1; k < 8; k++) {
+        if (*o).w[k] < (*o).w[lo] {
+            lo = k;
+        }
+    }
+    if (*o).w[lo] < w {
+        (*o).id[lo] = id;
+        (*o).w[lo] = w;
+    }
+}
+
+// One paint map's sets at xz, bilinear over its cells, times k, added to o.
+// m: origin x, origin z, cell metres, samples per side. Ids from `count`
+// up are no set and left out.
+fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d_array<u32>, m: vec4<f32>, xz: vec2<f32>, k: f32, count: i32) {
+    let top = m.w - 1.0;
+    let f = clamp((xz - m.xy) / m.z, vec2<f32>(0.0), vec2<f32>(top));
+    let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
+    let t = f - vec2<f32>(i);
+    for (var c = 0; c < 4; c++) {
+        let d = vec2<i32>(c & 1, c >> 1u);
+        let b = select(1.0 - t.x, t.x, d.x == 1) * select(1.0 - t.y, t.y, d.y == 1) * k;
+        if b <= 0.0 {
+            continue;
+        }
+        let ids = textureLoad(map, i + d, 0, 0);
+        let ws = textureLoad(map, i + d, 1, 0);
+        for (var e = 0; e < 4; e++) {
+            if ws[e] > 0u && i32(ids[e]) < count {
+                gp_add(o, i32(ids[e]), f32(ws[e]) / 255.0 * b);
+            }
+        }
+    }
+}
 "#;
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -68,6 +129,17 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2Array,
+            multisampled: false,
+        },
+        count: None,
+    };
+    // The paint maps: set ids and weights, read whole (never filtered).
+    let map = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Uint,
             view_dimension: wgpu::TextureViewDimension::D2Array,
             multisampled: false,
         },
@@ -86,10 +158,10 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             tex(9),
             tex(10),
             sampler(11),
-            tex(12),
-            tex(13),
+            map(12),
+            map(13),
             sampler(14),
-            tex(16),
+            map(16),
             wgpu::BindGroupLayoutEntry {
                 binding: 15,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -119,12 +191,13 @@ impl MapTex {
             size: wgpu::Extent3d {
                 width: n,
                 height: n,
-                depth_or_array_layers: QUADS as u32,
+                // Layer 0 the set ids, layer 1 their weights.
+                depth_or_array_layers: 2,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: wgpu::TextureFormat::Rgba8Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -141,11 +214,11 @@ impl MapTex {
     }
 
     fn upload(&self, queue: &wgpu::Queue, map: &PaintMap) {
-        for quad in 0..QUADS {
+        for layer in 0..2 {
             let bytes: Vec<u8> = map
-                .weights
+                .cells
                 .iter()
-                .flat_map(|w| w[quad * 4..quad * 4 + 4].iter().copied())
+                .flat_map(|c| if layer == 0 { c.ids } else { c.weights })
                 .collect();
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -154,7 +227,7 @@ impl MapTex {
                     origin: wgpu::Origin3d {
                         x: 0,
                         y: 0,
-                        z: quad as u32,
+                        z: layer,
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
