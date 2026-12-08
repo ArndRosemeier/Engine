@@ -34,6 +34,26 @@ impl World {
         Ok(())
     }
 
+    /// Give the world a water surface of the game's own: height at (x, z),
+    /// `None` for dry land. Characters that swim ([`crate::physics::Swim`])
+    /// float on it. Without one they use the water simulation, then the
+    /// streamed world's [`crate::stream::WorldGenerator::water_level`].
+    pub fn set_water_level(&mut self, level: Option<WaterLevel>) {
+        self.water_level = level;
+    }
+
+    /// The water surface over (x, z) near height `y`, as swimming characters
+    /// see it: the game's level, else the water simulation's surface, else
+    /// the streamed world's water level. `None` where it is dry.
+    pub fn water_level_at(&self, x: f32, y: f32, z: f32) -> Option<f32> {
+        water_surface(
+            self.water_level.as_ref(),
+            self.water.as_ref(),
+            self.stream.as_deref(),
+            glam::Vec3::new(x, y, z),
+        )
+    }
+
     pub fn stream(&self) -> Option<&crate::stream::WorldStream> {
         self.stream.as_deref()
     }
@@ -324,4 +344,46 @@ impl World {
     pub fn debris_count(&self) -> usize {
         self.physics.temporary_count()
     }
+}
+
+/// A water surface the game gives the world: height at (x, z), `None` dry.
+#[derive(Clone)]
+pub struct WaterLevel(std::sync::Arc<dyn Fn(f32, f32) -> Option<f32> + Send + Sync>);
+
+impl WaterLevel {
+    pub fn new(level: impl Fn(f32, f32) -> Option<f32> + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(level))
+    }
+    /// Still water at one height everywhere (a pond test, a flooded level).
+    pub fn flat(y: f32) -> Self {
+        Self::new(move |_, _| Some(y))
+    }
+    pub fn at(&self, x: f32, z: f32) -> Option<f32> {
+        (self.0)(x, z)
+    }
+}
+
+impl std::fmt::Debug for WaterLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WaterLevel(..)")
+    }
+}
+
+/// See [`crate::world::World::water_level_at`].
+pub(crate) fn water_surface(
+    own: Option<&WaterLevel>,
+    sim: Option<&crate::water::Water>,
+    stream: Option<&crate::stream::WorldStream>,
+    p: glam::Vec3,
+) -> Option<f32> {
+    if let Some(f) = own {
+        return f.at(p.x, p.z);
+    }
+    if let Some(s) = sim
+        .and_then(|w| w.surface_at(p + glam::Vec3::Y * 2.0))
+        .filter(|s| *s > p.y - 3.0)
+    {
+        return Some(s);
+    }
+    stream.and_then(|s| s.generator().water_level(p.x, p.z))
 }

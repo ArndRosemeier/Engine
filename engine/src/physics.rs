@@ -67,7 +67,7 @@ mod physics_character;
 #[path = "physics_field.rs"]
 mod physics_field;
 use physics_character::CharacterTracked;
-pub use physics_character::{Character, CharacterState, CharacterUp};
+pub use physics_character::{Character, CharacterState, CharacterUp, Swim};
 pub use physics_field::{FieldBody, FieldProbe, GravityField, SharedField};
 pub use physics_gameplay::{Trigger, TriggerEvent, TriggerShape, MAX_LAYER};
 pub(crate) use physics_ragdoll::{JointDesc, LinkDesc, PartDesc, PartShape};
@@ -397,6 +397,8 @@ pub(crate) struct Surroundings<'a> {
     /// The world's cheap solids (trunks, posts, rocks): colliders are made
     /// for the ones near bodies and characters.
     pub solids: Option<&'a crate::solids::Solids>,
+    /// Water surface near a point, for characters that swim.
+    pub water_level: Option<physics_character::WaterLevelFn<'a>>,
 }
 
 impl Surroundings<'_> {
@@ -1089,7 +1091,7 @@ impl Physics {
             self.update_solids(around);
             self.apply_water(around, &mut out.splashes);
             self.apply_field();
-            self.step_characters(h);
+            self.step_characters(h, around.water_level, &mut out.splashes);
             for t in self.bodies.values_mut() {
                 t.prev = t.cur;
             }
@@ -2280,6 +2282,7 @@ impl PhysicsWorld {
             water: None,
             fluids: &[],
             solids: None,
+            water_level: None,
         };
         let transforms = &self.transforms;
         let before = self.inner.clock;
@@ -2406,6 +2409,7 @@ mod tests {
             water: None,
             fluids: &[],
             solids: None,
+            water_level: None,
         }
     }
 
