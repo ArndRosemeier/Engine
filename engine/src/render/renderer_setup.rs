@@ -445,6 +445,7 @@ impl Renderer {
         let ground_paint =
             ground_paint::GroundPaintGpu::new(&device, &queue, &pipelines.ground_paint_layout);
         let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
+        let portal_sight = portal_sight::PortalSight::new(&device);
         Ok(Self {
             ground_paint,
             pipeline_cache,
@@ -581,6 +582,7 @@ impl Renderer {
                 o
             },
             occlusion_auto: Default::default(),
+            portal_sight,
             occlusion_active: false,
             occlusion_view_proj: glam::Mat4::IDENTITY,
             prepass_done: false,
