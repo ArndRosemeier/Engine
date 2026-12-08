@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.195 (2026-12-08)
+
+- A townsfolk look can bring its far model made ahead of time (PersonLook::prepare_far), so adding a town's looks takes no frame
+
 ## 0.194 (2026-12-08)
 
 - New characters and crowds no longer stop a frame when they first appear: their vertices, morph table, reach and baked clips are made on a background thread (they show a frame or two later)
