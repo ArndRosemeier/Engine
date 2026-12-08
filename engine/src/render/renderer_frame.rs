@@ -1074,6 +1074,7 @@ impl Renderer {
                     draw_environment: world.space_draws_environment(live),
                     use_cull: true,
                 },
+                entry: None,
             },
             &main_cull,
             Some(main_uniform_slot),
