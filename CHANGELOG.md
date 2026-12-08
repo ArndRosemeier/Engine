@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.192 (2026-12-08)
+
+- Inns look used: the lime wash is worn through in patches, dirty at the foot and sooted over the fire, the ceiling darkened by years of smoke; windows have frames, mullions and transoms; sacks stand by the counter. Towns can light their windows at night (TownLook::lit_windows): a little over half the windows of three houses in four glow warm from dusk, close by and across the land.
+
 ## 0.191 (2026-12-07)
 
 - People who go into an open building are seen there: an inn's guests at its seats, the keeper serving and carrying, cooks at the range, a temple's visitors in the pews (TownLife::open_rooms, InteriorFloor); a town's people come out a few a frame and become full characters two a frame, so a town appearing never stalls one
