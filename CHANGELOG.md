@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.196 (2026-12-08)
+
+- Doorways hidden behind rock or walls no longer draw what lies beyond them: a dungeon mouth 150 m away through the hill cost 13 ms a frame. The GPU profile times doorway views on their own.
+
 ## 0.195 (2026-12-08)
 
 - Forests cost far less shadow drawing: from 40 m on, trees that sway are kept in the still-shadow cache (shadow pass 40% cheaper in the open world example)
