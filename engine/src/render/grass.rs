@@ -21,6 +21,16 @@ pub(crate) const FAR_STEP: f32 = 3.0;
 /// Vertices per blade: three quads tapering to a tip (a triangle strip).
 pub(crate) const BLADE_VERTICES: u32 = 7;
 
+/// Vertices per loose stone: an uneven six-sided double pyramid (twelve
+/// faces, a triangle list).
+pub(crate) const STONE_VERTICES: u32 = 36;
+
+/// Loose stones' grid spacing (m): at most one stone per cell.
+const STONE_SPACING: f32 = 0.3;
+
+/// Where loose stones end at full quality (m from the camera).
+const STONE_REACH: f32 = 18.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub(crate) struct GrassUniform {
@@ -47,7 +57,9 @@ pub(crate) struct GrassUniform {
     /// The dry ground's colour (linear); w is 1 when the blades grow on
     /// the ground map instead of the clipmap's formula.
     dry: [f32; 4],
-    /// x: how much the grass flowers (0..1, streamed ground); yzw unused.
+    /// x: how much the grass flowers (0..1, streamed ground); y: where
+    /// loose stones end (m, 0: none), z: their grid spacing, w: cells per
+    /// side of their grid.
     extra: [f32; 4],
 }
 
@@ -118,6 +130,21 @@ impl GrassUniform {
         self.map_n = n;
         self.dry = [dry[0], dry[1], dry[2], 1.0];
         self
+    }
+
+    /// Lay loose stones round the camera too (painted ground with
+    /// [`crate::ground_paint::Stones`]); `scale` is the grass's quality
+    /// scale. Returns the uniform and the stone count.
+    pub(crate) fn with_stones(mut self, scale: f32) -> (Self, u32) {
+        let reach = (STONE_REACH * scale.sqrt()).clamp(0.0, 30.0);
+        if reach < 2.0 {
+            return (self, 0);
+        }
+        let n = (2.0 * reach / STONE_SPACING).ceil() as u32 + 1;
+        self.extra[1] = reach;
+        self.extra[2] = STONE_SPACING;
+        self.extra[3] = n as f32;
+        (self, n * n)
     }
 }
 
@@ -739,6 +766,160 @@ fn fs_grass(in: GrassOut, @builtin(front_facing) front: bool) -> @location(0) ve
         + lamp_light(albedo, -n, v, in.world_p, 0.75, 0.0) * 0.6;
     return vec4<f32>(hdr_safe(lit), 1.0);
 }
+
+// ---------------------------------------------------------------- stones
+// Loose stones on the painted ground near the camera: one per grid cell at
+// most, kept by the amount the painted sets under it ask for, each an
+// uneven six-sided double pyramid sunk a little into the ground, lit flat
+// so its facets show.
+
+fn stone_corner(c: u32, cell: vec2<i32>, k: u32) -> vec3<f32> {
+    // Corners 0..5 ring round the middle, each at its own reach and a
+    // little up or down; 6 the top, 7 the bottom.
+    if c == 6u {
+        return vec3<f32>(0.35 * (hash21(cell.x, cell.y, k ^ 0x71u) - 0.5), 0.8, 0.35 * (hash21(cell.x, cell.y, k ^ 0x72u) - 0.5));
+    }
+    if c == 7u {
+        return vec3<f32>(0.0, -0.4, 0.0);
+    }
+    let a = (f32(c) + 0.7 * (hash21(cell.x, cell.y, k ^ (0x80u + c)) - 0.5)) * 1.0471976;
+    let reach = 0.65 + 0.55 * hash21(cell.x, cell.y, k ^ (0x90u + c));
+    let lift = 0.15 + 0.35 * hash21(cell.x, cell.y, k ^ (0xA0u + c));
+    return vec3<f32>(cos(a) * reach, lift, sin(a) * reach);
+}
+
+@vertex
+fn vs_stone(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> GrassOut {
+    let reach = grass.extra.y;
+    let sp = grass.extra.z;
+    let n = u32(grass.extra.w);
+    if reach <= 0.0 || n == 0u || gpg.info.x < 0.5 {
+        return grass_none();
+    }
+    let base_cell = vec2<i32>(floor((frame.eye.xz - vec2<f32>(reach)) / sp));
+    let cell = base_cell + vec2<i32>(i32(ii % n), i32(ii / n));
+    let k = terrain.seed ^ 0x5701u;
+    let r0 = hash21(cell.x, cell.y, k ^ 0x11u);
+    let r1 = hash21(cell.x, cell.y, k ^ 0x22u);
+    let r2 = hash21(cell.x, cell.y, k ^ 0x33u);
+    let r3 = hash21(cell.x, cell.y, k ^ 0x44u);
+    let xz = (vec2<f32>(cell) + vec2<f32>(0.15 + 0.7 * r0, 0.15 + 0.7 * r1)) * sp;
+    let dist = length(xz - frame.eye.xz);
+    if dist > reach {
+        return grass_none();
+    }
+    // The painted sets under it: how many stones they ask for, and of what
+    // colour and size.
+    let m = gpg.near;
+    if m.w < 2.0 {
+        return grass_none();
+    }
+    let span = m.z * (m.w - 1.0);
+    let dm = min(xz - m.xy, m.xy + vec2<f32>(span) - xz);
+    if min(dm.x, dm.y) <= 0.0 {
+        return grass_none();
+    }
+    var wt: GpWeights;
+    gp_map_add(&wt, gpg_near, m, xz, 1.0, i32(gpg.info.x));
+    var amount = 0.0;
+    var col = vec3<f32>(0.0);
+    var size = 0.0;
+    var sw = 0.0;
+    for (var j = 0; j < wt.n; j++) {
+        let i = wt.id[j];
+        let st = gpg.stones[i];
+        if st.w <= 0.0 {
+            continue;
+        }
+        let w = wt.w[j];
+        amount += w * st.w;
+        col += w * st.rgb;
+        size += w * gpg.stone_size[i / 4][i % 4];
+        sw += w;
+    }
+    // Stones gather in drifts and thin out in others.
+    let drift = 0.55 + 0.9 * (value_noise(xz * 0.35, k ^ 0x99u) * 0.5 + 0.5);
+    // Dithered out towards the reach, so no ring shows.
+    let fade = 1.0 - smoothstep(reach * 0.55, reach, dist);
+    if sw <= 0.0 || r2 > amount * drift || hash21(cell.x, cell.y, k ^ 0x55u) > fade {
+        return grass_none();
+    }
+    col /= sw;
+    size /= sw;
+    // Ground under it, and its slope.
+    let g = ground_map_at(xz);
+    if g.w < 0.5 {
+        return grass_none();
+    }
+    let e = grass.map_cell;
+    let gx = ground_map_at(xz + vec2<f32>(e, 0.0)).x;
+    let gz = ground_map_at(xz + vec2<f32>(0.0, e)).x;
+    let ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
+    // Many small stones, a few big ones.
+    let r = size * 0.5 * mix(0.25, 1.0, r3 * r3) * mix(1.0, 0.6, smoothstep(reach * 0.4, reach, dist));
+    let rs = vec2<f32>(hash21(cell.x, cell.y, k ^ 0x65u), hash21(cell.x, cell.y, k ^ 0x66u));
+    // Round pebbles to blocky stones: height over width.
+    let flat_y = 0.45 + 0.5 * hash21(cell.x, cell.y, k ^ 0x67u);
+    // Faces: six round the top, six round the bottom.
+    let face = vi / 3u;
+    let a = face % 6u;
+    let b = (face + 1u) % 6u;
+    var tri: array<u32, 3>;
+    if face < 6u {
+        tri = array<u32, 3>(a, 6u, b);
+    } else {
+        tri = array<u32, 3>(b, 7u, a);
+    }
+    let yaw = r0 * 6.2831853;
+    let cy = cos(yaw);
+    let sy = sin(yaw);
+    // Lie on the slope: the stone's up is between the ground's and the sky's.
+    let up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), ground_n, 0.7));
+    let side = normalize(cross(up, vec3<f32>(sy, 0.0, cy)));
+    let fwd = cross(side, up);
+    var pts: array<vec3<f32>, 3>;
+    for (var c = 0u; c < 3u; c++) {
+        let q = stone_corner(tri[c], cell, k) * vec3<f32>(1.0, flat_y, 1.0) * r;
+        pts[c] = vec3<f32>(xz.x, g.x + 0.03 - r * 0.1, xz.y) + side * q.x + up * q.y + fwd * q.z;
+    }
+    let p = pts[vi % 3u];
+    let centre = vec3<f32>(xz.x, g.x + 0.03 - r * 0.1, xz.y) + up * (r * flat_y * 0.2);
+    var nrm = normalize(cross(pts[1] - pts[0], pts[2] - pts[0]));
+    if dot(nrm, (pts[0] + pts[1] + pts[2]) / 3.0 - centre) < 0.0 {
+        nrm = -nrm;
+    }
+
+    var out: GrassOut;
+    out.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    out.world_p = p;
+    out.n = nrm;
+    // Each stone its own shade, a few warmer or greyer.
+    let tint = mix(vec3<f32>(1.06, 0.98, 0.9), vec3<f32>(0.92, 0.97, 1.04), rs.x);
+    out.color = col * tint * (0.65 + 0.6 * rs.y);
+    out.t = clamp((p.y - g.x) / max(r * 0.8, 1e-3) + 0.5, 0.0, 1.0);
+    out.head = vec4<f32>(0.0);
+    return out;
+}
+
+@fragment
+fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
+    let v = normalize(frame.eye - in.world_p);
+    let n = normalize(in.n);
+    let l = normalize(frame.light_dir);
+    let ndl = max(dot(n, l), 0.0);
+    let vis = sun_visibility(in.world_p, n, frame.eye);
+    let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
+    var light = frame_light();
+    light.ao = screen_ao(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w)
+        * mix(0.45, 1.0, in.t);
+    light.gi = gi_irradiance(in.world_p, n);
+    // Darker where it meets the ground.
+    let albedo = in.color * mix(0.55, 1.0, in.t);
+    var lit = pbr_shade(albedo, n, v, light, 0.85, 0.0, vis, sun_diffuse);
+    lit += albedo * torch_light(in.world_p, n);
+    lit += lamp_light(albedo, n, v, in.world_p, 0.85, 0.0);
+    return vec4<f32>(hdr_safe(lit), 1.0);
+}
 "#;
 
 #[cfg(test)]
@@ -756,6 +937,17 @@ mod tests {
         // Grids snap to their spacing: a small move keeps the origin.
         let (v, _) = GrassUniform::around(Vec3::new(10.01, 0.0, -5.0), &grass, 1.0, 0.0, 0.5);
         assert_eq!(u.origin1, v.origin1);
+    }
+
+    #[test]
+    fn stones_reach_with_quality_and_stop_when_low() {
+        let base = GrassUniform::default();
+        let (u, n) = base.with_stones(1.0);
+        assert!(n > 10_000 && n < 40_000, "{n} stones");
+        assert_eq!(u.extra[1], STONE_REACH);
+        // The grid reaches the stones' end.
+        assert!(u.extra[3] * u.extra[2] >= 2.0 * u.extra[1]);
+        assert_eq!(base.with_stones(0.0).1, 0);
     }
 
     #[test]

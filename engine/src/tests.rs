@@ -5353,3 +5353,30 @@ fn a_roof_is_overhead_only_under_what_stays_put() {
     );
     assert!(!world.roof_over((0.0, f32::NAN, 0.0), 10.0));
 }
+
+#[test]
+#[ignore = "full"]
+fn ground_stones_are_checked_and_found() {
+    use crate::ground_paint::{GroundLayers, Stones};
+    use crate::texgen::NaturalLayer;
+    let set = NaturalLayer::Sand.generate(16);
+    let layers = GroundLayers::new(vec![set.clone(), set]).expect("two sets");
+    assert!(!layers.has_stones());
+    let red = crate::color::rgb(184, 112, 74);
+    let stony = layers
+        .clone()
+        .with_stones(1, Stones::new(0.5, 0.3, red))
+        .expect("stones");
+    assert!(stony.has_stones() && stony.stones()[0].is_none());
+    assert!(layers
+        .clone()
+        .with_stones(2, Stones::new(0.5, 0.3, red))
+        .is_err());
+    assert!(layers
+        .clone()
+        .with_stones(0, Stones::new(1.5, 0.3, red))
+        .is_err());
+    assert!(layers
+        .with_stones(0, Stones::new(0.5, f32::NAN, red))
+        .is_err());
+}

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.211 (2026-12-08)
+
+- Loose stones on painted ground: GroundLayers::with_stones lays real little stones near the camera, made on the GPU like the grass
+
 ## 0.210 (2026-12-08)
 
 - Stumps and fallen logs: stump_model and log_model grow deadwood in each tree species' own bark, with growth rings on the cut ends

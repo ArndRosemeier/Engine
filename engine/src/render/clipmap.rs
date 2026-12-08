@@ -1,6 +1,6 @@
 //! GPU clipmap: static grids displaced by a WGSL height formula.
 
-use super::grass::{GrassUniform, BLADE_VERTICES};
+use super::grass::{GrassUniform, BLADE_VERTICES, STONE_VERTICES};
 use crate::proc_terrain::{ClipmapConfig, ProcTerrain, TerrainLayers, TerrainParamsUniform};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -28,6 +28,8 @@ pub struct GrassMap {
     pub n: u32,
     pub dry: [f32; 3],
     pub flowers: f32,
+    /// Whether any painted layer has loose stones.
+    pub stones: bool,
 }
 
 #[repr(C)]
@@ -622,6 +624,8 @@ pub struct ClipmapPipelines {
     water_pipeline_portal: wgpu::RenderPipeline,
     grass_pipeline: wgpu::RenderPipeline,
     grass_pipeline_portal: wgpu::RenderPipeline,
+    stone_pipeline: wgpu::RenderPipeline,
+    stone_pipeline_portal: wgpu::RenderPipeline,
     bind_layout: wgpu::BindGroupLayout,
     layer_layout: wgpu::BindGroupLayout,
     /// The grass's ground map (group 3, grass only).
@@ -633,6 +637,8 @@ pub struct ClipmapRenderer {
     grass_buf: wgpu::Buffer,
     /// Blades to draw this frame (0: no grass).
     grass_blades: u32,
+    /// Loose stones to draw this frame (0: none).
+    stones: u32,
     last_grass: Option<GrassUniform>,
     frame_buf: wgpu::Buffer,
     terrain_buf: wgpu::Buffer,
@@ -1143,19 +1149,19 @@ impl ClipmapPipelines {
             super::stencil::scene_depth_stencil_masked_write(false),
         );
 
-        let make_grass = |label: &str, depth_stencil: wgpu::DepthStencilState| {
+        let make_grass = |label: &str, depth_stencil: wgpu::DepthStencilState, stones: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&grass_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_grass"),
+                    entry_point: Some(if stones { "vs_stone" } else { "vs_grass" }),
                     buffers: &[],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_grass"),
+                    entry_point: Some(if stones { "fs_stone" } else { "fs_grass" }),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(wgpu::BlendState::REPLACE),
@@ -1164,7 +1170,11 @@ impl ClipmapPipelines {
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    topology: if stones {
+                        wgpu::PrimitiveTopology::TriangleList
+                    } else {
+                        wgpu::PrimitiveTopology::TriangleStrip
+                    },
                     cull_mode: None,
                     ..Default::default()
                 },
@@ -1177,11 +1187,24 @@ impl ClipmapPipelines {
         let grass_pipeline = make_grass(
             "clipmap-grass",
             super::stencil::scene_depth_stencil_unmasked(),
+            false,
         );
         // Grass seen through a portal: only inside its opening (stencil).
         let grass_pipeline_portal = make_grass(
             "clipmap-grass-portal",
             super::stencil::scene_depth_stencil_masked(),
+            false,
+        );
+        // Loose stones on the painted ground, drawn with the grass.
+        let stone_pipeline = make_grass(
+            "clipmap-stones",
+            super::stencil::scene_depth_stencil_unmasked(),
+            true,
+        );
+        let stone_pipeline_portal = make_grass(
+            "clipmap-stones-portal",
+            super::stencil::scene_depth_stencil_masked(),
+            true,
         );
         Self {
             land_pipeline,
@@ -1191,6 +1214,8 @@ impl ClipmapPipelines {
             water_pipeline_portal,
             grass_pipeline,
             grass_pipeline_portal,
+            stone_pipeline,
+            stone_pipeline_portal,
             bind_layout,
             layer_layout,
             ground_layout,
@@ -1245,6 +1270,7 @@ impl ClipmapRenderer {
             pipes,
             grass_buf,
             grass_blades: 0,
+            stones: 0,
             last_grass: None,
             frame_buf,
             terrain_buf,
@@ -1356,11 +1382,19 @@ impl ClipmapRenderer {
             (Some(g), true) => GrassUniform::around(eye, g, frame.scale, frame.time, frame.wind),
             _ => (GrassUniform::default(), 0),
         };
-        let grass_u = match frame.map {
-            Some(m) => grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers),
-            None => grass_u,
+        let (grass_u, stones) = match frame.map {
+            Some(m) => {
+                let g = grass_u.on_map(m.origin, m.cell, m.n, m.dry, m.flowers);
+                if m.stones && blades > 0 {
+                    g.with_stones(frame.scale)
+                } else {
+                    (g, 0)
+                }
+            }
+            None => (grass_u, 0),
         };
         self.grass_blades = blades;
+        self.stones = stones;
         if blades > 0 && self.last_grass != Some(grass_u) {
             queue.write_buffer(&self.grass_buf, 0, bytemuck::bytes_of(&grass_u));
             self.last_grass = Some(grass_u);
@@ -1614,6 +1648,14 @@ impl ClipmapRenderer {
         pass.set_bind_group(2, &self.layer_bind, &[]);
         pass.set_bind_group(3, ground_bind, &[]);
         pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
+        if self.stones > 0 {
+            pass.set_pipeline(if self.portal {
+                &self.pipes.stone_pipeline_portal
+            } else {
+                &self.pipes.stone_pipeline
+            });
+            pass.draw(0..STONE_VERTICES, 0..self.stones);
+        }
     }
 
     pub fn draw_water(
