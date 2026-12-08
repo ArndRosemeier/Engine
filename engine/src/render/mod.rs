@@ -139,6 +139,11 @@ pub struct GpuFrameStats {
     pub shadow_cascades_drawn: u32,
     /// Of those, how many reused their cached static casters.
     pub shadow_cache_hits: u32,
+    /// Of those, how many drew their static casters into the cache.
+    pub shadow_cache_fills: u32,
+    /// Of those, how many skipped the cache: their key changed since
+    /// their last draw.
+    pub shadow_cache_plain: u32,
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
     pub multi_draws: u32,
@@ -165,10 +170,12 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
+            self.shadow_cache_fills,
+            self.shadow_cache_plain,
             self.terrain_horizon_rebuilds,
             self.instance_submit,
             self.direct_inside_batches,
@@ -979,7 +986,7 @@ pub struct Renderer {
     static_caster_gen: [u64; shadow::CASCADE_COUNT],
     /// Each sun cascade's light matrix when it was last drawn (bits): the
     /// static cache is used only while a cascade holds still.
-    shadow_last_vp: [Option<[u32; 16]>; shadow::CASCADE_COUNT],
+    shadow_last_key: [Option<shadow::StaticShadowKey>; shadow::CASCADE_COUNT],
     /// Goes up whenever textures and materials are synced (their bind
     /// groups may be new).
     materials_synced: u64,
