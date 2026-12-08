@@ -112,7 +112,7 @@ pub use crate::ui_skin::{
     MapPin, Portrait, SkinUi, SlotView, Target, Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
-    fern_model, log_model, shrub_model, shrub_model_in_bloom, stump_model, tree_model,
+    fern_model, log_model, reed_model, shrub_model, shrub_model_in_bloom, stump_model, tree_model,
     tree_model_in_bloom, Bloom, Ivy, IvyGrowth, IvyModel, Ledge, LedgeGrowth, LedgeModel,
     TreeModel, TreeSpecies,
 };

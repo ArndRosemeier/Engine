@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.221 (2026-12-08)
+
+- Reeds: reed_model, bulrush clumps for the shallows of lakes and ponds
+
 ## 0.220 (2026-12-08)
 
 - Ponderosa pines: TreeSpecies::Ponderosa, a tall orange-plated stem bare below an open crown of needle tufts

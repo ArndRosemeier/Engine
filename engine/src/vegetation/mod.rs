@@ -161,6 +161,23 @@ pub fn fern_model(variant: u32) -> EngineResult<TreeModel> {
     })
 }
 
+/// Reeds (bulrushes): a clump of tall blades and a few brown seed heads,
+/// about 1 to 2 m, for the shallows and banks of still water; three detail
+/// levels, swaying in the wind, plain coloured (no leaf texture). Stand
+/// them where the water is 0 to 0.5 m deep. `height` is the tallest blade,
+/// `crown_radius` how far the blades lean out.
+pub fn reed_model(variant: u32) -> EngineResult<TreeModel> {
+    let ([near, mid, far], height, reach) = grow::build_reeds(variant % 64);
+    Ok(TreeModel {
+        near: far_mesh(&near)?,
+        mid: far_mesh(&mid)?,
+        far: far_mesh(&far)?,
+        height,
+        trunk_radius: 0.0,
+        crown_radius: reach,
+    })
+}
+
 fn deadwood(species: TreeSpecies, variant: u32, log: bool) -> EngineResult<TreeModel> {
     let ([near, mid, far], height, radius) =
         grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
@@ -413,6 +430,26 @@ mod tests {
                 f.near.face_count() > f.mid.face_count() && f.mid.face_count() > f.far.face_count()
             );
             assert!(f.near.albedo().is_some(), "fronds wear the leaf texture");
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn reeds_stand_tall_and_thin_out_with_distance() {
+        for v in 0..3 {
+            let r = reed_model(v).expect("reeds");
+            let (lo, hi) = r.near.bounds().expect("reed bounds");
+            assert!(
+                hi.y > 1.0 && hi.y < 2.6 && lo.y > -0.2,
+                "reeds {v}: {lo} {hi}"
+            );
+            assert!(
+                r.crown_radius > 0.2 && r.crown_radius < 1.5,
+                "reeds {v} spread {}",
+                r.crown_radius
+            );
+            let (n, m, f) = (r.near.face_count(), r.mid.face_count(), r.far.face_count());
+            assert!(n > m && m > f, "reeds {v}: {n} > {m} > {f}");
         }
     }
 

@@ -8,7 +8,8 @@
 //! turns the leaves, `ENGINE_SKY_HOUR=17.5` sets the time of day,
 //! `ENGINE_ROCKS_CLOSE=1` looks at the rocks up close, `ENGINE_VEG_NEW=1` at
 //! the newest species (spruce and fir) and `ENGINE_VEG_NEW=2` at the trees in bloom,
-//! `ENGINE_VEG_NEW=3` at a patch of ferns, `ENGINE_VEG_NEW=4` at the ponderosa pines.
+//! `ENGINE_VEG_NEW=3` at a patch of ferns, `ENGINE_VEG_NEW=4` at the ponderosa pines,
+//! `ENGINE_VEG_NEW=5` at a bed of reeds.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -82,6 +83,20 @@ fn main() -> EngineResult<()> {
                     .collect::<EngineResult<Vec<Place>>>()?;
                 let id = world.spawn_lod(fern_model(v)?.lod_levels())?;
                 world.set_lod_places(id, &ferns)?;
+            }
+            // Reeds: a bed of bulrush clumps (view ENGINE_VEG_NEW=5).
+            for v in 0..3u32 {
+                let reeds = (0..12)
+                    .map(|i| {
+                        let a = (i * 3 + v as usize) as f32 * 2.4;
+                        let r = 0.6 + ((i * 7 + v as usize * 5) % 11) as f32 * 0.3;
+                        Place::at(340.0 + a.cos() * r * 1.8, 0.0, 10.0 + a.sin() * r)?
+                            .yaw_deg(i as f32 * 53.0)?
+                            .scale(0.85 + (i % 4) as f32 * 0.1)
+                    })
+                    .collect::<EngineResult<Vec<Place>>>()?;
+                let id = world.spawn_lod(reed_model(v)?.lod_levels())?;
+                world.set_lod_places(id, &reeds)?;
             }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
@@ -175,7 +190,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "4" {
+            if which == "5" {
+                // Reeds from standing height.
+                world.look_first_person(Vec3::new(340.0, 1.6, 4.0), 0.0, -6.0);
+            } else if which == "4" {
                 // The ponderosa pines, whole.
                 world.look_first_person(Vec3::new(187.0, 2.0, 2.0), 0.0, 22.0);
             } else if which == "3" {
