@@ -337,15 +337,42 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var alive = 1.0;
     var joint = 0.0;
     var at = xz;
-    // Clumps: blades gather round tuft centres (0.7 m apart), each tuft its
-    // own height and shade, so the sward reads as tussocks, not a comb.
-    let tuft_cell = vec2<i32>(floor(xz / 0.7));
-    let tuft = (vec2<f32>(tuft_cell) + vec2<f32>(
-        hash21(tuft_cell.x, tuft_cell.y, k ^ 0x5555u),
-        hash21(tuft_cell.x, tuft_cell.y, k ^ 0x6666u),
-    )) * 0.7;
-    let tuft_h = hash21(tuft_cell.x, tuft_cell.y, k ^ 0x7777u);
-    let tuft_hue = hash21(tuft_cell.x, tuft_cell.y, k ^ 0x8888u);
+    // Clumps: blades gather round tuft centres (about 0.7 m apart), each
+    // tuft its own height and shade, so the sward reads as tussocks, not a
+    // comb. A blade joins the nearest centre (cells of irregular shape, not
+    // squares), found on a lattice turned off the world axes and bent by
+    // noise, so no rows or chequer show from afar. Both grids share the
+    // tufts.
+    let tk = terrain.seed ^ 0x7F7Fu;
+    let warp = vec2<f32>(
+        value_noise(xz * 0.9, tk ^ 0x1u),
+        value_noise(xz * 0.9, tk ^ 0x2u),
+    ) * 0.3;
+    let rot = mat2x2<f32>(0.8290, 0.5592, -0.5592, 0.8290);
+    let q = rot * (xz + warp) / 0.7;
+    let q0 = vec2<i32>(floor(q));
+    var best = 1e9;
+    var tuft_id = q0;
+    var tuft_q = q;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let c = q0 + vec2<i32>(dx, dy);
+            let centre = vec2<f32>(c) + vec2<f32>(
+                0.1 + 0.8 * hash21(c.x, c.y, tk ^ 0x5555u),
+                0.1 + 0.8 * hash21(c.x, c.y, tk ^ 0x6666u),
+            );
+            let d = dot(centre - q, centre - q);
+            if d < best {
+                best = d;
+                tuft_id = c;
+                tuft_q = centre;
+            }
+        }
+    }
+    // Back to the world (the lattice's turn undone, the bend kept small).
+    let tuft = transpose(rot) * tuft_q * 0.7 - warp;
+    let tuft_h = hash21(tuft_id.x, tuft_id.y, tk ^ 0x7777u);
+    let tuft_hue = hash21(tuft_id.x, tuft_id.y, tk ^ 0x8888u);
     let on_map = grass.dry.w > 0.5;
     if on_map {
         // Streamed ground: the generator's height and green.
@@ -354,7 +381,11 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
             return grass_none();
         }
         // Sown grain stands in even rows; grass gathers into its tufts.
-        at = mix(xz, tuft, 0.45 * (1.0 - g0.z));
+        // Some blades stand loose between the tufts, and tufts gather their
+        // blades more or less tightly, so the turf between them is not bare.
+        let loose = step(0.7, hash21(cell.x, cell.y, k ^ 0x10C5u));
+        let pull = (0.25 + 0.25 * hash21(tuft_id.x, tuft_id.y, tk ^ 0x9999u)) * (1.0 - loose);
+        at = mix(xz, tuft, pull * (1.0 - g0.z));
         let g = ground_map_at(at);
         if g.w < 0.5 {
             return grass_none();
