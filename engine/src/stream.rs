@@ -1902,6 +1902,7 @@ impl WorldStream {
             let gen = self.gen.clone();
             let tx = self.tx.clone();
             // No grass on the sand: it fades out over the beach's top 1.5 m.
+            // (Nor under a lake, a river or the sea: see below.)
             let beach = world.voxel_terrain().and_then(|t| t.beach());
             let off_beach = move |h: f32| {
                 beach.map_or(1.0, |top| {
@@ -1912,7 +1913,12 @@ impl WorldStream {
             self.pool.spawn(move || {
                 let map = crate::ground_map::GroundMap::build_with(c, half, cell, &|x, z| {
                     let h = gen.height(x, z);
-                    let beach = off_beach(h);
+                    // No grass under water: it stops at the waterline.
+                    let dry = gen.water_level(x, z).map_or(1.0, |level| {
+                        let t = ((h - level + 0.05) / 0.15).clamp(0.0, 1.0);
+                        t * t * (3.0 - 2.0 * t)
+                    });
+                    let beach = off_beach(h) * dry;
                     let green = match gen.ground_cover(x, z) {
                         Some(g) if h > g.snow_line => 0.0,
                         Some(g) => g.green,

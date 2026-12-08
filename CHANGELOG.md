@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.218 (2026-12-08)
+
+- Swimmers and waders leave a wake (bow wave, rings, foam) in simulated water; grass stops at the waterline; a climber no longer counts as swimming
+
 ## 0.217 (2026-12-08)
 
 - Characters that climb: they take hold of walls and cliffs they walk into, climb up, down and sideways, pull themselves up onto ledges and boxes (Character::climbs, World::let_go)
