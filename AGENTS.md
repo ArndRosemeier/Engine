@@ -434,6 +434,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | A finished small scene to copy from | `examples/starter` |
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
+| Mesas, buttes and canyon country: flat tops, sheer banded cliffs, talus (`landform::Mesas`, `GroundLayers::with_strata`) | README "Mesas and buttes" (after painted ground) |
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
 | A player that walks, jumps, climbs stairs | README "Characters you walk", `examples/gameplay` |

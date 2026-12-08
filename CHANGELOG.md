@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.203 (2026-12-08)
+
+- Mesas and buttes for streamed land: landform::Mesas gives flat tops, sheer cliffs, talus and tiers; GroundLayers::with_strata paints layered rock beds on cliffs, near and far; the foot of a cliff is no longer taken for a cave, and flowers keep off bare ground.
+
 ## 0.202 (2026-12-08)
 
 - Small life keeps out from under roofs: lamps in a room draw no moths, no butterfly, bird, firefly or midge is dealt or goes indoors (World::roof_over)

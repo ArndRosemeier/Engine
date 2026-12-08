@@ -2293,21 +2293,54 @@ fn gp_tri(i: i32, wp: vec3<f32>, geo: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -
     return out;
 }
 
+// Level beds of rock on a layer with strata (GroundLayers::with_strata):
+// each bed one colour along the whole face, the texture's own brightness
+// kept for its cracks and grain. Full on cliffs, a little on slopes.
+fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+    let st = gp.strata[i];
+    if st.x <= 0.0 {
+        return albedo;
+    }
+    let steep = 1.0 - smoothstep(0.35, 0.8, geo.y);
+    let gentle = (1.0 - smoothstep(0.9, 0.995, geo.y)) * st.z;
+    let amount = max(steep, gentle) * st.y;
+    if amount <= 0.0 {
+        return albedo;
+    }
+    // Beds undulate a little along the face and vary in thickness.
+    let wob = (fbm3_lod(vec3<f32>(wp.x * 0.004, 3.0, wp.z * 0.004), 0.5, 0.0) - 0.5) * st.x * 2.5;
+    var y = (wp.y + wob) / st.x;
+    y = y + 0.45 * sin(y * 0.61);
+    let band = floor(y);
+    let k = fract(y);
+    let s = f32(i) * 7.13;
+    let h1 = fract(sin(band * 12.9898 + s) * 43758.5453);
+    let h2 = fract(sin((band + 1.0) * 12.9898 + s) * 43758.5453);
+    let c1 = gp.beds[i * 4 + min(i32(h1 * 4.0), 3)].rgb;
+    let c2 = gp.beds[i * 4 + min(i32(h2 * 4.0), 3)].rgb;
+    let bed = mix(c1, c2, smoothstep(0.86, 1.0, k));
+    let luma = dot(albedo, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return mix(albedo, bed * (luma / st.w), amount);
+}
+
 // One layer, from above on gentle ground and from the side on steep.
 fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
     let side = 1.0 - smoothstep(0.55, 0.75, geo.y);
-    if side <= 0.0 {
-        return gp_flat(i, wp.xz, geo, far, dx, dy);
-    }
-    if side >= 1.0 {
-        return gp_tri(i, wp, geo, dx, dy);
-    }
-    let a = gp_flat(i, wp.xz, geo, far, dx, dy);
-    let b = gp_tri(i, wp, geo, dx, dy);
     var out: GpSample;
-    out.albedo = mix(a.albedo, b.albedo, side);
-    out.n = normalize(mix(a.n, b.n, side));
-    out.orh = mix(a.orh, b.orh, side);
+    if side <= 0.0 {
+        out = gp_flat(i, wp.xz, geo, far, dx, dy);
+    } else if side >= 1.0 {
+        out = gp_tri(i, wp, geo, dx, dy);
+    } else {
+        let a = gp_flat(i, wp.xz, geo, far, dx, dy);
+        let b = gp_tri(i, wp, geo, dx, dy);
+        out.albedo = mix(a.albedo, b.albedo, side);
+        out.n = normalize(mix(a.n, b.n, side));
+        out.orh = mix(a.orh, b.orh, side);
+    }
+    if gp.info.z > 0.5 {
+        out.albedo = gp_strata(i, wp, geo, out.albedo);
+    }
     return out;
 }
 

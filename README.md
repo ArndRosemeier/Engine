@@ -328,9 +328,24 @@ soil under its barley) can read as the crop from afar, where the blades
 end: `GroundLayers::new(..)?.with_crop(3, rgb(200, 165, 92), grass.distance)?`. A layer of
 flags or cobbles can grow weeds in its joints: `.with_joints(4, 0.7)?` (0..1; 0.3 a kept street,
 0.7 an old road) roots short grass and clover where the set's relief is low and lays moss
-and dark earth there in patches (needs the terrain's grass). Coordinates stay
-plain metres (fine for worlds tens of kilometres across). See
+and dark earth there in patches (needs the terrain's grass). A layer of rock can show level
+beds on its steep faces, each bed one colour along the whole cliff (a mesa's red, ochre and
+cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
+thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
+how much they show on talus and benches). The texture keeps its own light and shade.
+Coordinates stay plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
+
+**Mesas and buttes** (`engine::landform::Mesas`): flat tops, sheer cliffs and talus aprons,
+the profile a noise heightmap never makes. Pure maths for a generator's `height`:
+`Mesas::new(seed).scale(500.0).cover(0.4).height(48.0).tiers(2).cliff(0.62, 5.0).talus(32.0)`,
+then `mesas.sample(x, z).rise` added to the ground. The sample also says how much of the
+point is `cliff`, `talus` or `top` and how far the nearest cliff top is (`edge_m`): paint
+the cliffs with a strata layer, scatter fallen blocks on the talus. `sample_biased(x, z,
+|x, z| bias)` lowers the mass where it must stay open (roads run along canyon floors,
+towns stand in the flats). A cliff's foot is the land's own surface, not a cave: it keeps
+its painted ground (only points under the ground on every side within 8 m are bare cave
+rock).
 
 **Physics:** `world.add_body(id, Body::dynamic())?` and the entity falls,
 collides and comes to rest; `Body::fixed()` for walls and floors (exact mesh),

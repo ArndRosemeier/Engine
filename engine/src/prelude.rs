@@ -38,7 +38,7 @@ pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
 pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, FogVolume, FogVolumeId, VolumeFog};
-pub use crate::ground_paint::{Crop, GroundLayers};
+pub use crate::ground_paint::{Crop, GroundLayers, Strata};
 pub use crate::herd::{
     Animal, AnimalKind, AnimalSpec, AnimalState, AnimalView, Herd, HerdId, Herds, Rest,
 };
@@ -46,6 +46,7 @@ pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;
 pub use crate::lamps::{Lamp, LampId, LampShape};
+pub use crate::landform::{MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
 pub use crate::limits::EngineLimits;

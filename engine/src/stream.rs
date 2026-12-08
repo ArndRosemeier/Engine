@@ -575,16 +575,68 @@ impl VolumeSource for GenSource {
                 ground.push(self.gen.height(px, pz));
             }
         }
-        fill_with_ground(&*self.gen, origin, step, n, &ground, self.voxel, out);
+        let low = low_ground(&*self.gen, origin, step, n, &ground);
+        fill_with_ground(&*self.gen, origin, step, n, &ground, &low, self.voxel, out);
     }
 }
 
+/// The lowest ground within [`CLIFF_REACH_M`] of each of the `n` x `n`
+/// columns from `origin` (`ground` holds theirs; the generator is asked for
+/// the ring round them): a point under it is under the land on every side.
+/// A separable min filter.
+fn low_ground(
+    gen: &dyn WorldGenerator,
+    origin: Vec3,
+    step: f32,
+    n: usize,
+    ground: &[f32],
+) -> Vec<f32> {
+    let r = (CLIFF_REACH_M / step).ceil().max(1.0) as usize;
+    let m = n + 2 * r;
+    let mut wide = vec![0.0f32; m * m];
+    for z in 0..m {
+        for x in 0..m {
+            let (gx, gz) = (x as isize - r as isize, z as isize - r as isize);
+            wide[z * m + x] = if gx >= 0 && gz >= 0 && (gx as usize) < n && (gz as usize) < n {
+                ground[gz as usize * n + gx as usize]
+            } else {
+                let h = gen.height(origin.x + gx as f32 * step, origin.z + gz as f32 * step);
+                if h.is_finite() {
+                    h
+                } else {
+                    f32::INFINITY
+                }
+            };
+        }
+    }
+    let mut rows = vec![0.0f32; m * n];
+    for z in 0..m {
+        for x in 0..n {
+            rows[z * n + x] = wide[z * m + x..=z * m + x + 2 * r]
+                .iter()
+                .copied()
+                .fold(f32::INFINITY, f32::min);
+        }
+    }
+    let mut low = vec![0.0f32; n * n];
+    for z in 0..n {
+        for x in 0..n {
+            low[z * n + x] = (z..=z + 2 * r)
+                .map(|k| rows[k * n + x])
+                .fold(f32::INFINITY, f32::min);
+        }
+    }
+    low
+}
+
+#[allow(clippy::too_many_arguments)]
 fn fill_with_ground(
     gen: &dyn WorldGenerator,
     origin: Vec3,
     step: f32,
     n: usize,
     ground: &[f32],
+    low: &[f32],
     voxel: f32,
     out: &mut Vec<f32>,
 ) {
@@ -602,12 +654,21 @@ fn fill_with_ground(
                 let d = if d.is_finite() { d } else { -1.0 };
                 // Caves (surfaces well under the ground height) are bare
                 // rock and earth: no grass, no painted ground from above.
-                let cave = py < g - CAVE_BELOW_M;
+                // Under the ground on every side, that is: the foot of a
+                // cliff (a mesa's face) lies far under the ground of the
+                // column above it but level with the one beside it, and
+                // keeps the land's paint.
+                let cave = py < low[z * n + x] - CAVE_BELOW_M;
                 out.push(crate::volume::pack_material(d, u8::from(cave)));
             }
         }
     }
 }
+
+/// How far round a column the ground is searched for a lower neighbour
+/// before a point under it counts as a cave (m): the width of a cliff's
+/// face, whose foot lies under the ground of the columns above it.
+const CLIFF_REACH_M: f32 = 8.0;
 
 /// How far under the ground height a voxel surface counts as a cave's
 /// (bare rock and earth, see [`fill_with_ground`]).
@@ -653,9 +714,10 @@ fn build_block(
             let bottom = (lo - settings.voxel_below).min(carved);
             let y0 = ((bottom - 2.0 * vs) / cw).floor() as i32;
             let y1 = ((hi + settings.voxel_above + 2.0 * vs) / cw).floor() as i32;
+            let low = low_ground(gen, Vec3::new(ox, 0.0, oz), vs, n, &ground);
             for cy in y0..=y1 {
                 let origin = Vec3::new(ox, cy as f32 * cw, oz);
-                fill_with_ground(gen, origin, vs, n, &ground, vs, &mut samples);
+                fill_with_ground(gen, origin, vs, n, &ground, &low, vs, &mut samples);
                 let solid = samples.iter().any(|&d| d > 0.0);
                 let open = samples.iter().any(|&d| d <= 0.0);
                 if solid && open {
@@ -2780,6 +2842,37 @@ mod tests {
     /// Caves carved deep under the ground are bare (material 1); the land
     /// near its surface is natural, so grass and painted ground stay on top.
     #[test]
+    fn the_foot_of_a_cliff_is_not_a_cave() {
+        // A mesa: ground at 40 for x >= 3, at 0 below; a sheer face between.
+        struct Mesa;
+        impl WorldGenerator for Mesa {
+            fn height(&self, x: f32, _z: f32) -> f32 {
+                if x >= 3.0 {
+                    40.0
+                } else {
+                    0.0
+                }
+            }
+        }
+        let gen = Mesa;
+        let n = 8;
+        let origin = Vec3::new(0.0, 1.0, 0.0);
+        let ground: Vec<f32> = (0..n * n)
+            .map(|i| gen.height((i % n) as f32, 0.0))
+            .collect();
+        let low = low_ground(&gen, origin, 1.0, n, &ground);
+        let mut out = vec![];
+        fill_with_ground(&gen, origin, 1.0, n, &ground, &low, 1.0, &mut out);
+        // Every solid sample by the face (the mesa's first columns) is the
+        // land's own surface, not bare cave rock.
+        for y in 0..n {
+            for x in 3..6 {
+                assert_eq!(out[y * n * n + x].to_bits() & 3, 0, "face at x {x}, y {y}");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "full"]
     fn generated_caves_are_bare_and_the_surface_natural() {
         struct Cave;
@@ -2796,6 +2889,7 @@ mod tests {
         let gen: Arc<dyn WorldGenerator> = Arc::new(Cave);
         let n = 4;
         let ground = vec![20.0; n * n];
+        let low = low_ground(&*gen, Vec3::ZERO, 1.0, n, &ground);
         let mut out = vec![];
         fill_with_ground(
             &*gen,
@@ -2803,6 +2897,7 @@ mod tests {
             1.0,
             n,
             &ground,
+            &low,
             1.0,
             &mut out,
         );
@@ -2816,6 +2911,7 @@ mod tests {
             1.0,
             n,
             &ground,
+            &low,
             1.0,
             &mut out,
         );
