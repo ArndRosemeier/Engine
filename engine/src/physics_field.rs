@@ -330,6 +330,7 @@ mod tests {
             water: None,
             fluids: &[],
             solids: None,
+            water_level: None,
         };
         let mut feet = Vec3::new(0.0, 10.0, 0.0);
         for _ in 0..60 {
@@ -350,6 +351,7 @@ mod tests {
             water: None,
             fluids: &[],
             solids: None,
+            water_level: None,
         };
         for _ in 0..(seconds * 60.0).round() as usize {
             let f = *feet;
