@@ -185,6 +185,8 @@ pub struct CrowdId(pub u32);
 pub struct CrowdAgentId(pub u32);
 
 /// Which of the crowd's clips: 0 idle, 1 walk, then the poses.
+/// The most agents that become full characters in one frame, over all crowds.
+pub const NEAR_PER_TICK: usize = 2;
 pub(crate) const IDLE: usize = 0;
 pub(crate) const WALK: usize = 1;
 pub(crate) const POSES: usize = 2;

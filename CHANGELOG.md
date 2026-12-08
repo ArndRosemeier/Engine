@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.191 (2026-12-07)
+## 0.192 (2026-12-08)
 
 - Herd animals can come into a town without a long frame: Animal::prepare_far (and FarModel::simplify with CrowdProfile::far_simplified for any crowd) makes a crowd's simplified far model ahead of time, on any thread; adding the herd then only takes it (it took tens of milliseconds per kind in the frame of the first herd)
+
+## 0.191 (2026-12-07)
+
+- People who go into an open building are seen there: an inn's guests at its seats, the keeper serving and carrying, cooks at the range, a temple's visitors in the pews (TownLife::open_rooms, InteriorFloor); a town's people come out a few a frame and become full characters two a frame, so a town appearing never stalls one
 
 ## 0.190 (2026-12-07)
 

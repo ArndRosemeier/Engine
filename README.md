@@ -823,15 +823,30 @@ let look = folk.add_look(world, PersonLook::new(model, "idle", "walk")
     .pose("forge", "hammering").pose("sit", "sitting").near(24.0, 6))?;
 let town = folk.add_town(world, TownLife::new(&plan, seed, 0.25), looks)?; // one look per resident
 folk.tick(world, clock_hours, &ground)?;           // every frame
-for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside */ }
+for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside, p.building */ }
 ```
 Each look is one crowd (instanced far away, full characters near;
 `folk.stand_in(world, town, i)` gives a near one's entity for a face or a
 name). Where a person is follows from the clock alone, so the town is right
 after a jump in time and the same on every machine with the same clock;
-indoors they leave the crowd until they come out. The pose names are in
+indoors they leave the crowd until they come out. In a town drawn with its
+insides (`TownLook { interiors: true, .. }`) call `life.open_rooms(&plan)`
+before `add_town`: the people who go into an open building then walk in
+through its door, up its steps, to a place of their own and are seen there
+(`p.building`). An inn's guests take its seats in the order they come (the
+game table in twos, the tables from the fire outwards two at a time, the
+corner stool, the counter, the armchairs), its keeper stands behind the
+counter and carries to the tables along the plan's `Carry` routes until the
+last guest has gone, the others of the house cook at the range; a temple's
+visitors sit in its pews at dawn, the priest tends the altar, a shop's
+keeper stands at the counter. `life.walk_spots(&from, &to)` is that way
+(`Way`: the points, and how much of each end lies in a room, where nobody
+keeps to a side); `life.floor_at(x, z)` is the height of a room's floor, its
+landing and its steps; `interior::InteriorFloor` finds ways across any
+storey (`route`, in straight legs round the furniture). The pose names are in
 `settlement::life::pose` (a pose a look does not name plays its idle). See
-`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`).
+`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`; with
+`VILLAGE_VIEW=inn VILLAGE_HOUR=20` the inn of an evening).
 
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
