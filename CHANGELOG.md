@@ -10,6 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.191 (2026-12-08)
 
 - New characters and crowds no longer stop a frame when they first appear: their vertices, morph table, reach and baked clips are made on a background thread (they show a frame or two later)
+- `ENGINE_LAMP_SHADOWS=N`: at most N lamps cast shadows, to compare frame times (a town's fires and lamps each draw six shadow views every frame).
 
 ## 0.190 (2026-12-07)
 

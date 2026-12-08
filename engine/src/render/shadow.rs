@@ -2043,7 +2043,7 @@ impl ShadowGpu {
                 .map(|(id, lamp, _)| (id.0, *lamp)),
             eye,
             world.time(),
-            world.lamp_shadow_budget(),
+            lamp_shadow_budget_env().unwrap_or(world.lamp_shadow_budget()),
             // Wet surfaces ask the rain view whether they are under a roof.
             (world.wetness() > 0.0).then(|| super::lights::rain_view(world.camera().target())),
             |p, r| view.intersects_sphere(p, r),
@@ -2280,6 +2280,20 @@ impl ShadowGpu {
         queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
         (mats, draw)
     }
+}
+
+/// `ENGINE_LAMP_SHADOWS=N`: how many lamps cast shadows, whatever the game
+/// set (0 to compare frame times without lamp shadows).
+fn lamp_shadow_budget_env() -> Option<usize> {
+    static N: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let v = std::env::var("ENGINE_LAMP_SHADOWS").ok()?;
+        let n: usize = v
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("ENGINE_LAMP_SHADOWS={v}: give a number of lamps (0 to 8)"));
+        Some(n.min(crate::lamps::MAX_SHADOW_LAMPS))
+    })
 }
 
 #[cfg(test)]
