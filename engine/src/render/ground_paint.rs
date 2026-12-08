@@ -34,6 +34,29 @@ struct ParamsUniform {
     strata: [[f32; 4]; MAX_GROUND_LAYERS],
     /// Per layer, four bed colours (linear).
     beds: [[f32; 4]; MAX_GROUND_LAYERS * 4],
+    /// The sward (see [`Sward`]): the grass map and the coarse far map
+    /// (origin x, origin z, cell, samples per side; 0: none), the dry
+    /// colour and the noise seed (bits), and the grass's reach: where
+    /// blades start to thin, where they end, how strongly the ground takes
+    /// the sward's colour.
+    sward_near: [f32; 4],
+    sward_far: [f32; 4],
+    sward_dry: [f32; 4],
+    sward_band: [f32; 4],
+}
+
+/// The seed of the sward's colour noise, shared by the blades and the
+/// ground beyond them.
+pub(crate) const SWARD_SEED: u32 = 0x51A7_0D5E;
+
+/// What the ground needs to wear the grass's colour beyond the blades.
+pub(crate) struct Sward<'a> {
+    pub near: &'a Arc<crate::ground_map::GroundMap>,
+    pub far: Option<&'a Arc<crate::ground_map::GroundMap>>,
+    /// The dry ground's colour (linear).
+    pub dry: [f32; 3],
+    /// Where the grass ends (m from the camera).
+    pub outer: f32,
 }
 
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
@@ -59,7 +82,65 @@ struct GroundPaint {
     strata: array<vec4<f32>, 16>,
     // Per layer, four bed colours (linear).
     beds: array<vec4<f32>, 64>,
+    // The grass map and the coarse far map round the camera: origin x,
+    // origin z, cell metres, samples per side (0: none).
+    sward_near: vec4<f32>,
+    sward_far: vec4<f32>,
+    // The dry ground's colour (linear); w: the noise seed (bits).
+    sward_dry: vec4<f32>,
+    // x: where blades start to thin, y: where they end (m from the eye),
+    // z: how strongly the ground beyond takes the sward's colour (0: off),
+    // w: where it has given way to the painted ground again.
+    sward_band: vec4<f32>,
 };
+
+fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
+    var n = u32(ix) * 1597334677u + u32(iy) * 3812015801u + seed * 2747636419u;
+    n = n ^ (n >> 16u);
+    n = n * 2246822519u;
+    n = n ^ (n >> 13u);
+    return f32(n >> 8u) / 16777215.0;
+}
+
+fn sw_noise(p: vec2<f32>, seed: u32) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let ix = i32(i.x);
+    let iy = i32(i.y);
+    let a = sw_hash(ix, iy, seed);
+    let b = sw_hash(ix + 1, iy, seed);
+    let c = sw_hash(ix, iy + 1, seed);
+    let d = sw_hash(ix + 1, iy + 1, seed);
+    let v = a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
+    return v * 2.0 - 1.0;
+}
+
+// The sward's own colour at xz (linear): the green of living grass, drying
+// to the ground's dry colour where it is less green. The blades vary round
+// it one by one; the ground beyond them wears it, so the grass does not end
+// in a line.
+fn sward_green(at: vec2<f32>, cover: f32, leafy: f32, dry: vec3<f32>, seed: u32) -> vec3<f32> {
+    let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
+    let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
+    return mix(dry, green, smoothstep(0.0, 1.0, cover) * leafy);
+}
+
+// Straw gold of ripe grain at xz, paler towards the ears (t 0..1).
+fn sward_straw(at: vec2<f32>, t: f32, seed: u32) -> vec3<f32> {
+    let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
+    return mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad) * mix(0.85, 1.25, t);
+}
+
+// Broad light and dark patches in the sward (-1..1), as the blades show them.
+fn sward_patches(at: vec2<f32>, seed: u32) -> f32 {
+    return sw_noise(at * 0.05, seed ^ 0x5151u);
+}
+
+// Drier clumps of grass in the sward (0..1), as the blades show them.
+fn sward_clump(at: vec2<f32>, seed: u32) -> f32 {
+    return smoothstep(0.55, 0.9, sw_noise(at * 0.11, seed ^ 0x9191u) * 0.5 + 0.5);
+}
 "#;
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -79,6 +160,16 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     };
+    let ground_map = |binding: u32| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("ground-paint-layout"),
         entries: &[
@@ -90,6 +181,10 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             tex(13),
             sampler(14),
             tex(16),
+            // The sward's grass map and far map (height, green, grain,
+            // wild; read texel by texel).
+            ground_map(17),
+            ground_map(18),
             wgpu::BindGroupLayoutEntry {
                 binding: 15,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -174,8 +269,85 @@ impl MapTex {
     }
 }
 
+/// A ground map (crate::ground_map) as a texture: height, green, grain and
+/// wild per texel.
+struct SwardTex {
+    view: wgpu::TextureView,
+    texture: wgpu::Texture,
+    n: u32,
+    /// The map uploaded (Arc address), 0 for none.
+    for_map: usize,
+}
+
+impl SwardTex {
+    fn new(device: &wgpu::Device, n: u32) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ground-paint-sward"),
+            size: wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            view,
+            texture,
+            n,
+            for_map: 0,
+        }
+    }
+
+    /// Upload `map` if it is not the one held; true when the texture was
+    /// replaced (the bind group must be made again).
+    fn sync(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: &Arc<crate::ground_map::GroundMap>,
+    ) -> bool {
+        let key = Arc::as_ptr(map) as usize;
+        if key == self.for_map {
+            return false;
+        }
+        let replaced = self.n != map.n;
+        if replaced {
+            *self = Self::new(device, map.n);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&map.data),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(map.n * 16),
+                rows_per_image: Some(map.n),
+            },
+            wgpu::Extent3d {
+                width: map.n,
+                height: map.n,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.for_map = key;
+        replaced
+    }
+}
+
 pub(crate) struct GroundPaintGpu {
     bind: wgpu::BindGroup,
+    /// The sward's grass map and far map.
+    swards: [SwardTex; 2],
     arrays: [wgpu::TextureView; 3],
     layer_sampler: wgpu::Sampler,
     map_sampler: wgpu::Sampler,
@@ -208,17 +380,20 @@ impl GroundPaintGpu {
             contents: bytemuck::bytes_of(&ParamsUniform::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let swards = [SwardTex::new(device, 1), SwardTex::new(device, 1)];
         let bind = Self::make_bind(
             device,
             layout,
             &arrays,
             &layer_sampler,
             &maps,
+            &swards,
             &map_sampler,
             &params,
         );
         Self {
             bind,
+            swards,
             arrays,
             layer_sampler,
             map_sampler,
@@ -254,12 +429,14 @@ impl GroundPaintGpu {
         self.generation
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_bind(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         arrays: &[wgpu::TextureView; 3],
         layer_sampler: &wgpu::Sampler,
         maps: &[MapTex; 3],
+        swards: &[SwardTex; 2],
         map_sampler: &wgpu::Sampler,
         params: &wgpu::Buffer,
     ) -> wgpu::BindGroup {
@@ -283,6 +460,8 @@ impl GroundPaintGpu {
                 view(12, &maps[0].view),
                 view(13, &maps[1].view),
                 view(16, &maps[2].view),
+                view(17, &swards[0].view),
+                view(18, &swards[1].view),
                 wgpu::BindGroupEntry {
                     binding: 14,
                     resource: wgpu::BindingResource::Sampler(map_sampler),
@@ -307,8 +486,15 @@ impl GroundPaintGpu {
         layout: &wgpu::BindGroupLayout,
         layers: Option<&Arc<GroundLayers>>,
         paint: &[Option<Arc<PaintMap>>; 3],
+        sward: Option<Sward<'_>>,
     ) {
         let mut rebind = false;
+        if let Some(s) = &sward {
+            rebind |= self.swards[0].sync(device, queue, s.near);
+            if let Some(far) = s.far {
+                rebind |= self.swards[1].sync(device, queue, far);
+            }
+        }
         let layers_key = layers.map_or(0, |l| Arc::as_ptr(l) as usize);
         if layers_key != self.layers_for {
             let sets = layers.map_or(&[][..], |l| l.layers());
@@ -367,6 +553,21 @@ impl GroundPaintGpu {
             p.far = at(&paint[1]);
             p.view = at(&paint[2]);
         }
+        if let Some(s) = &sward {
+            let at =
+                |m: &crate::ground_map::GroundMap| [m.origin.x, m.origin.y, m.cell, m.n as f32];
+            p.sward_near = at(s.near);
+            p.sward_far = s.far.map_or([0.0; 4], |m| at(m));
+            p.sward_dry = [s.dry[0], s.dry[1], s.dry[2], f32::from_bits(SWARD_SEED)];
+            p.sward_band = [
+                s.outer * SWARD_THIN_FROM,
+                s.outer,
+                SWARD_STRENGTH,
+                s.outer * SWARD_GONE_AT,
+            ];
+        } else {
+            p.sward_dry[3] = f32::from_bits(SWARD_SEED);
+        }
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
         if rebind {
             self.generation += 1;
@@ -376,11 +577,20 @@ impl GroundPaintGpu {
                 &self.arrays,
                 &self.layer_sampler,
                 &self.maps,
+                &self.swards,
                 &self.map_sampler,
                 &self.params,
             );
         }
     }
 }
+
+/// Where the blades start to thin, as a share of the grass's reach.
+pub(crate) const SWARD_THIN_FROM: f32 = 0.45;
+/// Where the ground has given way to its painted colours again, as a
+/// multiple of the grass's reach (it starts at 1.5).
+pub(crate) const SWARD_GONE_AT: f32 = 4.0;
+/// How strongly the ground beyond the blades takes the sward's colour.
+const SWARD_STRENGTH: f32 = 0.85;
 
 use bytemuck::Zeroable;

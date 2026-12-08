@@ -536,9 +536,19 @@ const LAND_TOP_HALF: f32 = 512.0;
 const LAND_TOP_CELL: f32 = 4.0;
 const LAND_TOP_MOVE: f32 = 128.0;
 const GROUND_MAP_CELL: f32 = 0.5;
-/// How far past the grass the ground map reaches, and (three quarters of
-/// it) how far the focus moves before it is rebuilt.
-const GROUND_MAP_SLACK: f32 = 16.0;
+/// How far past the grass the ground map reaches. The map is made a little
+/// ahead of a moving focus (see `GROUND_MAP_LEAD_S`) and rebuilt when the
+/// focus has used up half of this margin on any side.
+const GROUND_MAP_SLACK: f32 = 24.0;
+/// Seconds of the focus's movement the grass map is centred ahead by: about
+/// how long one takes to make, so it is ready where the focus will be.
+const GROUND_MAP_LEAD_S: f32 = 1.5;
+/// The coarse map of the sward's cover beyond the grass: metres between
+/// samples, how far it reaches (at least), and how far the focus moves
+/// before it is made again.
+const GROUND_FAR_CELL: f32 = 4.0;
+const GROUND_FAR_HALF: f32 = 160.0;
+const GROUND_FAR_MOVE: f32 = 64.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum JobKey {
@@ -836,8 +846,12 @@ pub struct WorldStream {
     water_pending: Option<(IVec2, Box<crate::water::Water>)>,
     // The ground map for grass (see crate::ground_map).
     // [round the focus, round the first far view].
-    ground_centre: [Option<(Vec2, f32)>; 2],
-    ground_pending: [Option<crate::ground_map::GroundMap>; 2],
+    /// [round the focus, round the first far view, the far sward map].
+    ground_centre: [Option<(Vec2, f32)>; 3],
+    ground_pending: [Option<crate::ground_map::GroundMap>; 3],
+    /// The focus at the last update and its smoothed velocity (m/s), to
+    /// make the grass map ahead of it.
+    ground_motion: Option<(Vec2, f64, Vec2)>,
     /// Where the land's top was last made round (or is being made), and
     /// for which atlas size.
     land_top_centre: Option<(Vec2, u32)>,
@@ -906,8 +920,9 @@ impl WorldStream {
             ready_tiles: Vec::new(),
             water_centre: None,
             water_pending: None,
-            ground_centre: [None, None],
-            ground_pending: [None, None],
+            ground_centre: [None, None, None],
+            ground_pending: [None, None, None],
+            ground_motion: None,
             land_top_centre: None,
             land_top_pending: None,
             paint_centre: [None, None, None],
@@ -1033,7 +1048,9 @@ impl WorldStream {
         world.set_voxel_terrain(None);
         world.set_ground_map(None);
         world.set_ground_map_view(None);
-        self.ground_centre = [None, None];
+        world.set_ground_map_far(None);
+        self.ground_centre = [None, None, None];
+        self.ground_motion = None;
         world.set_land_top(None);
         self.land_top_centre = None;
         self.land_top_pending = None;
@@ -1782,10 +1799,12 @@ impl WorldStream {
 
     // -------------------------------------------------------------- water
 
-    /// Keep the ground maps for grass, one around the focus and one around
-    /// the first far view (the grass seen through a portal): rebuilt on a
+    /// Keep the ground maps for grass: one around the focus and one around
+    /// the first far view (the grass seen through a portal), rebuilt on a
     /// worker when its centre has moved a little, so the blades never run
-    /// out.
+    /// out; and a coarse one far round the focus, for the sward's colour on
+    /// the ground beyond the blades. The focus's map is made ahead of it
+    /// when it moves, so fast travel does not outrun it.
     fn update_ground(&mut self, world: &mut World, focus: Vec3) {
         let Some(grass) = world.voxel_terrain().and_then(|t| t.grass()) else {
             if world.ground_map().is_some() {
@@ -1794,23 +1813,61 @@ impl WorldStream {
             if world.ground_map_view().is_some() {
                 world.set_ground_map_view(None);
             }
-            self.ground_centre = [None, None];
+            if world.ground_map_far().is_some() {
+                world.set_ground_map_far(None);
+            }
+            self.ground_centre = [None, None, None];
+            self.ground_motion = None;
             return;
         };
-        let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
-        for level in 0..2 {
-            if let Some(map) = self.ground_pending[level].take() {
-                let map = Some(Arc::new(map));
-                if level == 0 {
-                    world.set_ground_map(map);
+        let here = Vec2::new(focus.x, focus.z);
+        // The focus's velocity, smoothed over about half a second; a jump
+        // (a teleport, a new start) resets it.
+        let now = world.time() as f64;
+        let velocity = match self.ground_motion {
+            Some((last, t, v)) if now > t => {
+                let dt = (now - t) as f32;
+                let step = (here - last) / dt;
+                if step.length() > 120.0 {
+                    Vec2::ZERO
                 } else {
-                    world.set_ground_map_view(map);
+                    v.lerp(step, (dt / 0.5).min(1.0))
                 }
             }
-            let c = match (level, view) {
-                (0, _) => Vec2::new(focus.x, focus.z),
-                (_, Some(v)) => v,
-                (_, None) => {
+            Some((_, _, v)) => v,
+            None => Vec2::ZERO,
+        };
+        self.ground_motion = Some((here, now, velocity));
+        let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
+        for level in 0..3 {
+            if let Some(map) = self.ground_pending[level].take() {
+                let map = Some(Arc::new(map));
+                match level {
+                    0 => world.set_ground_map(map),
+                    1 => world.set_ground_map_view(map),
+                    _ => world.set_ground_map_far(map),
+                }
+            }
+            let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
+            if reach < 2.0 {
+                continue;
+            }
+            // Where the map is wanted (its centre), how far it reaches, its
+            // cells, and when the one it has is stale.
+            let speed = velocity.length();
+            let (c, half, cell) = match (level, view) {
+                (0, _) => {
+                    let lead = velocity * GROUND_MAP_LEAD_S;
+                    let max_lead = GROUND_MAP_SLACK * 0.5;
+                    let lead = if speed * GROUND_MAP_LEAD_S > max_lead {
+                        lead * (max_lead / (speed * GROUND_MAP_LEAD_S))
+                    } else {
+                        lead
+                    };
+                    (here + lead, reach + GROUND_MAP_SLACK, GROUND_MAP_CELL)
+                }
+                (1, Some(v)) => (v, reach + GROUND_MAP_SLACK, GROUND_MAP_CELL),
+                (1, None) => {
                     // No far view: no map round one (a late build is dropped).
                     if world.ground_map_view().is_some() {
                         world.set_ground_map_view(None);
@@ -1818,14 +1875,24 @@ impl WorldStream {
                     self.ground_centre[1] = None;
                     continue;
                 }
+                _ => (
+                    here,
+                    GROUND_FAR_HALF.max(reach * crate::render::SWARD_GONE_AT) + GROUND_FAR_MOVE,
+                    GROUND_FAR_CELL,
+                ),
             };
-            let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
-            if reach < 2.0 {
-                continue;
-            }
-            let half = reach + GROUND_MAP_SLACK;
             let stale = self.ground_centre[level].is_none_or(|(old, h)| {
-                (old - c).length() > GROUND_MAP_SLACK * 0.75 || (h - half).abs() > 1.0
+                (h - half).abs() > 1.0
+                    || match level {
+                        // The map left past the grass on the nearest side is
+                        // less than the focus covers while one is made.
+                        0 => {
+                            let left = h - (old - here).abs().max_element() - reach;
+                            left < (speed * GROUND_MAP_LEAD_S).max(GROUND_MAP_SLACK * 0.25)
+                        }
+                        1 => (old - c).length() > GROUND_MAP_SLACK * 0.75,
+                        _ => (old - c).length() > GROUND_FAR_MOVE,
+                    }
             });
             if !stale || self.inflight.contains(&JobKey::Ground(level)) {
                 continue;
@@ -1843,23 +1910,21 @@ impl WorldStream {
                 })
             };
             self.pool.spawn(move || {
-                let map = crate::ground_map::GroundMap::build(
-                    c,
-                    half,
-                    GROUND_MAP_CELL,
-                    &|x, z| gen.height(x, z),
-                    &|x, z| {
-                        let h = gen.height(x, z);
-                        off_beach(h)
-                            * match gen.ground_cover(x, z) {
-                                Some(g) if h > g.snow_line => 0.0,
-                                Some(g) => g.green,
-                                None => 1.0,
-                            }
-                    },
-                    &|x, z| off_beach(gen.height(x, z)) * gen.grain(x, z),
-                    &|x, z| off_beach(gen.height(x, z)) * gen.wild(x, z),
-                );
+                let map = crate::ground_map::GroundMap::build_with(c, half, cell, &|x, z| {
+                    let h = gen.height(x, z);
+                    let beach = off_beach(h);
+                    let green = match gen.ground_cover(x, z) {
+                        Some(g) if h > g.snow_line => 0.0,
+                        Some(g) => g.green,
+                        None => 1.0,
+                    };
+                    [
+                        h,
+                        beach * green,
+                        beach * gen.grain(x, z),
+                        beach * gen.wild(x, z),
+                    ]
+                });
                 let _ = tx.send(JobOut::Ground { level, map });
             });
         }
@@ -2529,6 +2594,57 @@ mod tests {
         let s = world.stream().unwrap();
         assert!(!s.ground_ready_at(far));
         assert!(!s.tiles.contains_key(&tile));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_moving_camera_gets_its_grass_map_made_ahead_of_it() {
+        let mut world = World::new();
+        look(&mut world, 0.0, 0.0);
+        let stream = WorldStream::new(
+            TestWorld {
+                model: None,
+                water: false,
+            },
+            small(),
+        )
+        .with_terrain(|t| {
+            t.with_grass(Some(crate::proc_terrain::Grass {
+                height: 0.4,
+                density: 1.0,
+                distance: 40.0,
+            }))
+        });
+        world.set_stream(Some(stream)).unwrap();
+        pump(&mut world);
+        world.ground_map().cloned().expect("a grass map round the camera");
+        // Run along +x at 8 m/s, a tenth of a second a step, until a new map
+        // comes: it is centred ahead of the camera, and the grass round the
+        // camera never reaches the edge of the map it has.
+        let mut x = 0.0;
+        let mut ahead = None;
+        for step in 1..400 {
+            x += 0.8;
+            world.set_time(step as f32 * 0.1);
+            look(&mut world, x, 0.0);
+            world.tick_stream();
+            let map = world.ground_map().cloned().unwrap();
+            let end = map.end();
+            assert!(
+                map.origin.x <= x - 40.0 && end.x >= x + 40.0,
+                "the grass at {x} m is on the map ({} .. {})",
+                map.origin.x,
+                end.x
+            );
+            let centre = (map.origin.x + end.x) * 0.5;
+            if centre > x + 2.0 {
+                ahead = Some(centre - x);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let ahead = ahead.expect("a map made ahead of the camera");
+        assert!(ahead <= GROUND_MAP_SLACK * 0.5 + 1.0, "{ahead}");
     }
 
     #[test]

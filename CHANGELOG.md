@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.205 (2026-12-08)
+
+- Grass fades into the distance: blades thin out by lot, the ground under and beyond them wears the sward's colour, and the grass map is made ahead of a moving camera, so the grass no longer ends in a line or pops in as you move.
+
 ## 0.204 (2026-12-08)
 
 - Steppe grass: long grass on ground that is not green stands as straw instead of green, and wildflowers keep to green ground.

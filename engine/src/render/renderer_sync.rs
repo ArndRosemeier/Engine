@@ -62,12 +62,29 @@ impl Renderer {
         }
 
         self.sync_custom_materials(world);
+        // The sward: the ground beyond the grass blades wears their colour.
+        let sward = world
+            .voxel_terrain()
+            .filter(|_| world.proc_terrain().is_none())
+            .and_then(|t| t.grass().map(|g| (g, t.dry_ground())))
+            .zip(world.ground_map())
+            .map(|((g, dry), near)| {
+                let d = dry.to_vec4();
+                super::ground_paint::Sward {
+                    near,
+                    far: world.ground_map_far(),
+                    dry: [d.x, d.y, d.z],
+                    outer: (g.distance * world.grass_scale()).clamp(0.0, 400.0),
+                }
+            })
+            .filter(|s| s.outer >= 2.0);
         self.ground_paint.sync(
             &self.device,
             &self.queue,
             &self.pipelines.ground_paint_layout,
             world.voxel_terrain().and_then(|t| t.ground_layers()),
             world.ground_paint(),
+            sward,
         );
 
         // Grass on streamed ground grows through the clipmap's grass, on a

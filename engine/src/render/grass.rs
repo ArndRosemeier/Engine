@@ -306,8 +306,25 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         return grass_none();
     }
     let dist = length(rel);
-    let fade = 1.0 - smoothstep(grass.outer * 0.65, grass.outer, dist);
-    if r2 > keep || fade <= 0.0 {
+    // The far band: blades thin out (each by its own lot, so the edge is
+    // dithered, not a ring) and settle lower, while the ground under them
+    // takes the sward's colour (the voxel shader's sward), so the grass
+    // fades into the distance.
+    let thin_from = gpg.sward_band.x;
+    var fade = 1.0 - smoothstep(grass.outer * 0.65, grass.outer, dist);
+    var thin = 1.0 - smoothstep(select(grass.outer * 0.45, thin_from, thin_from > 0.0), grass.outer, dist);
+    // Near the edge of the ground map (it is made ahead of a moving camera,
+    // but may lag a fast one) the blades fade the same way.
+    if grass.dry.w > 0.5 {
+        let f = (xz - grass.map_origin) / grass.map_cell;
+        let top = f32(grass.map_n - 1u);
+        let inside = min(min(f.x, f.y), min(top - f.x, top - f.y)) * grass.map_cell;
+        let edge = smoothstep(0.0, 10.0, inside);
+        fade = min(fade, edge);
+        thin = min(thin, edge);
+    }
+    let lot = hash21(cell.x, cell.y, k ^ 0xD17Eu);
+    if r2 > keep || fade <= 0.0 || lot > thin * thin * (3.0 - 2.0 * thin) {
         return grass_none();
     }
 
@@ -358,7 +375,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         wild = ground_wild_at(at) * (1.0 - grain);
         cover = max(max(g.y, g.z), wild) * smoothstep(0.66, 0.8, ground_n.y);
         leafy = smoothstep(0.0, 0.6, g.y);
-        patches = value_noise(at * 0.05, terrain.seed ^ 0x5151u);
+        patches = sward_patches(at, bitcast<u32>(gpg.sward_dry.w));
         // Wildflowers need living ground: none in a desert's dry grass.
         alive = smoothstep(0.15, 0.4, g.y);
     } else {
@@ -554,12 +571,11 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var base = terrain.grass.rgb;
     if on_map {
         // The voxel ground's grass, drying to the ground's dry colour.
-        let broad = value_noise(at * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
-        let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
-        base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover) * leafy);
+        // (The same colour the ground beyond the blades wears: sward_green.)
+        let sw_seed = bitcast<u32>(gpg.sward_dry.w);
+        base = sward_green(at, cover, leafy, grass.dry.rgb, sw_seed);
         // Ripe grain: straw gold, paler towards the ears.
-        let straw = mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad);
-        base = mix(base, straw * mix(0.85, 1.25, t), grain);
+        base = mix(base, sward_straw(at, t, sw_seed), grain);
         // Joint weeds grow in the shade of the stones: a deeper green.
         base *= select(1.0, 0.75, jointed);
     } else {
@@ -576,7 +592,11 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     // Clumps of drier, yellower grass, and the odd straw-coloured blade;
     // wild grass is going to seed and paler.
     let dry = vec3<f32>(0.62, 0.56, 0.3) * dot(base, vec3<f32>(0.33)) * 2.4;
-    let clump = smoothstep(0.55, 0.9, value_noise(at * 0.11, terrain.seed ^ 0x9191u) * 0.5 + 0.5);
+    let clump = select(
+        smoothstep(0.55, 0.9, value_noise(at * 0.11, terrain.seed ^ 0x9191u) * 0.5 + 0.5),
+        sward_clump(at, bitcast<u32>(gpg.sward_dry.w)),
+        on_map,
+    );
     base = mix(base, dry, clamp(0.45 * clump + 0.3 * step(0.93, r3) + 0.1 * wild, 0.0, 0.8));
     if kind == 1u && seg >= 2u {
         base = flower_species(species) * (0.85 + 0.3 * r2);

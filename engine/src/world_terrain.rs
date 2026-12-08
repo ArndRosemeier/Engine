@@ -68,6 +68,20 @@ impl World {
         self.ground_map_view = map;
     }
 
+    /// A coarse ground map far round the camera (cells of a few metres):
+    /// where the voxel ground takes the colour of the sward beyond the
+    /// grass blades (see [`crate::ground_map`]).
+    pub fn ground_map_far(&self) -> Option<&std::sync::Arc<crate::ground_map::GroundMap>> {
+        self.ground_map_far.as_ref()
+    }
+
+    pub(crate) fn set_ground_map_far(
+        &mut self,
+        map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
+    ) {
+        self.ground_map_far = map;
+    }
+
     /// The top of the land round the camera in a streamed world with caves
     /// (see [`crate::ground_map::LandTop`]), if there is one: the lighting
     /// keeps the sun, the sky and the daylight haze out from under it.

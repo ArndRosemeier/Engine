@@ -1239,6 +1239,9 @@ pub struct World {
     /// Height and cover around the camera for grass on streamed ground.
     ground_map: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     ground_map_view: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
+    /// Coarse cover far round the camera: the ground beyond the grass
+    /// takes the sward's colour where grass grows.
+    ground_map_far: Option<std::sync::Arc<crate::ground_map::GroundMap>>,
     land_top: Option<std::sync::Arc<crate::ground_map::LandTop>>,
     land_top_epoch: u64,
     /// Paint weights of the streamed ground: fine near the camera, coarse far.
@@ -1471,6 +1474,7 @@ impl Default for World {
             voxel_terrain: None,
             ground_map: None,
             ground_map_view: None,
+            ground_map_far: None,
             land_top: None,
             land_top_epoch: 0,
             ground_paint: [None, None, None],

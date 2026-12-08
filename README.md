@@ -310,6 +310,16 @@ in drifts of mostly one kind and gathered in small clusters, and a few in the
 grazed grass too. Everywhere the blades gather into tufts of their own
 height and shade, and settle lower into the sward towards the end of the
 grass, so a far hillside does not bristle.
+The grass has no edge: from about half its distance the blades thin out,
+each by its own lot (a dither, not a ring), while the ground under them
+takes the sward's colour (the blades' own green and straw, drying with
+`green`, with their clumps and patches), and the ground beyond keeps that
+colour, giving way slowly to its painted colours again by four times the
+grass's distance. The stream keeps a second, coarse map (4 m cells) round
+the focus for this (`world.ground_map_far()`). The grass map is made ahead
+of a moving focus (about 1.5 s of its movement) and made again before the
+grass reaches its edge; if a fast camera outruns it anyway, the blades fade
+out towards the map's edge instead of stopping there.
 Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
 and the blades there grow as even, tall, thin golden stalks (give the
 field a low `green` so it reads golden from afar too). Painted ground: give
