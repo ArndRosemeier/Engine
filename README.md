@@ -1679,6 +1679,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
 | `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |
 | `ENGINE_SHADOW_REFRESH=1` | Draw every sun cascade every frame, whatever `world.set_shadow_cascade_refresh` says, to compare frame times |
+| `ENGINE_PORTAL_OCCLUSION=0` | Draw the far side of every doorway in view, also one that something hides (by default an occlusion query skips a doorway that showed no pixel in its last two answers), to compare |
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
 | `ENGINE_TAA=0` | Turn temporal anti-aliasing off (`world.set_taa(false)` in code) |

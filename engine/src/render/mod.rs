@@ -27,6 +27,7 @@ pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
 mod motion;
 pub(crate) mod pipeline_cache;
 mod portal;
+mod portal_sight;
 mod postprocess;
 mod reflect;
 mod ribbons_gpu;
@@ -130,6 +131,10 @@ pub struct GpuFrameStats {
     /// (from the newest answer read back, a frame or two old).
     pub occlusion_tested: u32,
     pub occlusion_hidden: u32,
+    /// Doorways in the main view, and how many of them did not draw their
+    /// far side because something hid them (see `portal_sight`).
+    pub portal_views: u32,
+    pub portal_views_hidden: u32,
     /// Sun cascades drawn anew this frame (0 to 3).
     pub shadow_cascades_drawn: u32,
     /// Of those, how many reused their cached static casters.
@@ -160,7 +165,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -173,6 +178,8 @@ impl GpuFrameStats {
             self.indirect_draws,
             self.occlusion_tested,
             self.occlusion_hidden,
+            self.portal_views,
+            self.portal_views_hidden,
             self.multi_draws,
         )
     }
@@ -1092,6 +1099,8 @@ pub struct Renderer {
     instance_cull: InstanceCull,
     /// Skips meshes hidden behind others (see `occlusion.rs`).
     occlusion: occlusion::Occlusion,
+    /// Which doorways the main view can see (occlusion queries).
+    portal_sight: portal_sight::PortalSight,
     /// Picks the frames `OcclusionMode::Auto` culls in.
     occlusion_auto: occlusion::OcclusionAuto,
     /// Whether this frame culls by occlusion (decided as it starts).

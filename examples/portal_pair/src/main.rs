@@ -25,6 +25,8 @@ fn portal_frame(center: Vec3, color: Color, world: &mut World) {
 fn main() -> EngineResult<()> {
     let mut pos = Vec3::new(0.0, 1.6, 0.0);
     let mut yaw = 180.0_f32;
+    let mut screen: Option<EntityId> = None;
+    let mut hidden_seen = false;
 
     Engine::run("portal_pair", move |world, frame| {
         // Uncapped so the title bar shows the real frame rate.
@@ -78,6 +80,35 @@ fn main() -> EngineResult<()> {
             world
                 .create_portal(a, b, PortalSettings::TELEPORTING)
                 .unwrap();
+            // A screen that hides doorway A from 2 s to 4 s: hidden, the
+            // doorway does not draw its far side (verify checks below).
+            screen = Some(world.spawn(box_at((0.0, 0.0, 0.0), (4.0, 3.0, 0.2), accent)));
+        }
+        if let Some(screen) = screen {
+            let y = if (2.0..4.0).contains(&frame.time) {
+                1.5
+            } else {
+                -20.0
+            };
+            world.set_place(screen, Place::new(0.0, y, -5.0))?;
+        }
+        let sight = world.occlusion_stats();
+        world.report("doorways", sight.doorways);
+        world.report("doorways_hidden", sight.doorways_hidden);
+        if (3.0..4.0).contains(&frame.time) && sight.doorways_hidden > 0 {
+            hidden_seen = true;
+        }
+        if frame.time > 4.0 {
+            world.check(
+                "a doorway behind the screen skips its far side",
+                hidden_seen,
+            );
+        }
+        if frame.time > 5.0 {
+            world.check(
+                "the doorway draws its far side again once the screen is gone",
+                sight.doorways >= 1 && sight.doorways_hidden == 0,
+            );
         }
 
         yaw += frame.input.axis(Key::D, Key::A) * 90.0 * frame.dt;

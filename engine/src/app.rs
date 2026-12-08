@@ -734,6 +734,8 @@ impl App {
                 .set_occlusion_stats(crate::world::OcclusionStats {
                     tested: gpu.occlusion_tested,
                     hidden: gpu.occlusion_hidden,
+                    doorways: gpu.portal_views,
+                    doorways_hidden: gpu.portal_views_hidden,
                 });
             let mut notes = self.world.take_hitch_spans();
             let loads = crate::cpu_trace::take_main_thread_loads();
