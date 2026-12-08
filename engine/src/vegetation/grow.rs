@@ -1448,6 +1448,109 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
     }
 }
 
+// -------------------------------------------------------------------------
+// Deadwood: stumps and fallen logs
+// -------------------------------------------------------------------------
+
+/// The bark atlas strip that holds cut wood (end grain with growth rings),
+/// mapped as a disc: u 0..1 across, v 0..0.25 down (the strip is four times
+/// as tall as it is wide).
+pub(crate) const END_GRAIN_STRIP: u32 = 15;
+
+/// A cut end: a disc of `radial` segments round `c`, facing `n`.
+fn end_grain(part: &mut Part, c: Vec3, n: Vec3, r: f32, radial: u32, seed: u32) {
+    let (fx, fy) = perp_basis(n);
+    let strip = END_GRAIN_STRIP as f32 * 16.0;
+    let tilt = (seed % 360) as f32 * DEG;
+    let uv = |a: f32, k: f32| {
+        let (sa, ca) = (a + tilt).sin_cos();
+        [strip + 0.5 + 0.48 * k * ca, (0.5 + 0.48 * k * sa) * 0.25]
+    };
+    let centre = part.vert(c, n, uv(0.0, 0.0), 0.0, 0.0, 0.0);
+    let first = part.verts.len() as u32;
+    for j in 0..=radial {
+        let a = j as f32 / radial as f32 * TAU;
+        let (sa, ca) = a.sin_cos();
+        part.vert(c + (fx * ca + fy * sa) * r, n, uv(a, 1.0), 0.0, 0.0, 0.0);
+    }
+    for j in 0..radial {
+        // Counter-clockwise seen from outside (along n).
+        let (a, b) = (first + j, first + j + 1);
+        let cross = (part.verts[a as usize].p - c).cross(part.verts[b as usize].p - c);
+        if cross.dot(n) >= 0.0 {
+            part.tri(centre, a, b);
+        } else {
+            part.tri(centre, b, a);
+        }
+    }
+}
+
+/// Wood of a stump or a fallen log of `kind`, at three levels of detail
+/// (radial segments 12, 7, 5), with its height and radius.
+pub(crate) fn grow_deadwood(kind: Kind, variant: u32, log: bool) -> ([Part; 3], f32, f32) {
+    let cfg = species_cfg(kind, variant);
+    let what = if log { "log" } else { "stump" };
+    let mut rng = Rng::from(&["deadwood", what], variant);
+    let r = (cfg.trunk_r.max(0.12) * rng.range(0.7, 1.1)).min(0.42);
+    let parts = [12u32, 7, 5].map(|radial| {
+        let mut part = Part::default();
+        let mut rng = Rng::from(&["deadwood", what], variant);
+        let _ = rng.range(0.7, 1.1);
+        if log {
+            // Lying along +x, sunk a little, bowed and a little thinner
+            // towards the top end.
+            let len = rng.range(2.8, 6.5);
+            let steps = 8;
+            let bow = rng.range(-0.25, 0.25);
+            let rise = rng.range(-0.05, 0.12);
+            let pts: Vec<Vec3> = (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32;
+                    let x = (t - 0.5) * len;
+                    let z = bow * (1.0 - (2.0 * t - 1.0).powi(2));
+                    Vec3::new(x, r * 0.8 + rise * t, z)
+                })
+                .collect();
+            let b = Branch::new(pts.clone(), r, r * 0.72, 0, 0.0, 1.0);
+            tube(&mut part, &b, radial, cfg.bark, len, None, None, variant);
+            let (a, z) = (pts[0], pts[steps]);
+            let d = (z - a).normalize();
+            end_grain(&mut part, a, -d, r, radial, variant);
+            end_grain(&mut part, z, d, r * 0.72, radial, variant + 1);
+        } else {
+            // Upright, flared at the foot like the living trunk, cut a
+            // little aslant.
+            let h = rng.range(0.35, 0.9);
+            let lean = Vec3::new(rng.range(-0.04, 0.04), 1.0, rng.range(-0.04, 0.04)).normalize();
+            let pts: Vec<Vec3> = (0..=4)
+                .map(|i| lean * (h * i as f32 / 4.0) - Vec3::Y * 0.15)
+                .collect();
+            let b = Branch::new(pts.clone(), r * 1.05, r, 0, 0.0, 1.0);
+            tube(
+                &mut part,
+                &b,
+                radial,
+                cfg.bark,
+                h,
+                None,
+                Some(&cfg),
+                variant,
+            );
+            let top = pts[4];
+            let cut =
+                (lean + Vec3::new(rng.range(-0.12, 0.12), 0.0, rng.range(-0.12, 0.12))).normalize();
+            end_grain(&mut part, top, cut, r, radial, variant);
+        }
+        // Dead wood stands still in the wind.
+        for v in &mut part.verts {
+            v.wind = 0.0;
+        }
+        part
+    });
+    let height = parts[0].max_y();
+    (parts, height, r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
