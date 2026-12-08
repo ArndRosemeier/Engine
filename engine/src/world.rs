@@ -1254,6 +1254,8 @@ pub struct World {
     stream: Option<Box<crate::stream::WorldStream>>,
     /// The game's own water surface (`set_water_level`).
     water_level: Option<WaterLevel>,
+    /// Seconds since swimmers last pushed the water aside (their wakes).
+    wake_s: f32,
     /// Volume revision when the voxel terrain was set: chunks changed after
     /// it were dug or built on, and go into saves.
     voxel_baseline_rev: u64,
@@ -1492,6 +1494,7 @@ impl Default for World {
             fluids: Default::default(),
             stream: None,
             water_level: None,
+            wake_s: 0.0,
             physics: crate::physics::Physics::new(),
             solids: crate::solids::Solids::default(),
             collider_box_solids: HashMap::new(),
