@@ -25,8 +25,13 @@ use crate::texgen::TextureLayer;
 /// cell ([`PaintMap::build`]).
 const COARSE_CELL: f32 = 3.0;
 
-/// How many texture sets one ground can blend.
-pub const MAX_GROUND_LAYERS: usize = 16;
+/// How many texture sets one ground can hold. Any point shows at most
+/// [`CELL_LAYERS`] of them at once (the heaviest), so a big palette costs
+/// texture memory for its sets but nothing more per pixel.
+pub const MAX_GROUND_LAYERS: usize = 64;
+
+/// How many sets a paint map keeps per cell: the heaviest there.
+pub const CELL_LAYERS: usize = 4;
 
 /// The texture sets a streamed ground is painted with, in the order of
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
@@ -220,15 +225,35 @@ fn mean_luma(t: &TextureLayer) -> f32 {
     sum / n as f32
 }
 
+/// One paint map cell: the [`CELL_LAYERS`] heaviest sets there (`ids`,
+/// heaviest first) and their weights, 0..255. Unused slots weigh 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PaintCell {
+    pub ids: [u8; CELL_LAYERS],
+    pub weights: [u8; CELL_LAYERS],
+}
+
+impl PaintCell {
+    /// The weight of set `layer` in this cell, 0..1.
+    pub fn weight(&self, layer: usize) -> f32 {
+        self.ids
+            .iter()
+            .zip(self.weights)
+            .filter(|(&id, w)| id as usize == layer && *w > 0)
+            .map(|(_, w)| w as f32 / 255.0)
+            .sum()
+    }
+}
+
 /// The paint weights around the camera: `n` x `n` samples `cell` metres
-/// apart, the first at `origin` (x, z), rows along z. Each sample holds the
-/// weight of every layer, 0..255.
+/// apart, the first at `origin` (x, z), rows along z. Each sample keeps its
+/// heaviest sets ([`PaintCell`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaintMap {
     pub origin: Vec2,
     pub cell: f32,
     pub n: u32,
-    pub weights: Vec<[u8; MAX_GROUND_LAYERS]>,
+    pub cells: Vec<PaintCell>,
 }
 
 impl PaintMap {
@@ -245,7 +270,7 @@ impl PaintMap {
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
         let n = ((span / cell).ceil() as u32 + 1).clamp(2, 2048);
-        let weights = (0..n * n)
+        let cells = (0..n * n)
             .into_par_iter()
             .map(|i| {
                 let x = origin.x + (i % n) as f32 * cell;
@@ -277,13 +302,14 @@ impl PaintMap {
             origin,
             cell,
             n,
-            weights,
+            cells,
         }
     }
 
     /// Weights as stored: each clamped to 0..1, scaled down together when
-    /// they add up to more than 1.
-    pub fn quantize(w: [f32; MAX_GROUND_LAYERS]) -> [u8; MAX_GROUND_LAYERS] {
+    /// they add up to more than 1; then the [`CELL_LAYERS`] heaviest keep
+    /// the whole cover between them.
+    pub fn quantize(w: [f32; MAX_GROUND_LAYERS]) -> PaintCell {
         let w = w.map(|v| {
             if v.is_finite() {
                 v.clamp(0.0, 1.0)
@@ -291,9 +317,21 @@ impl PaintMap {
                 0.0
             }
         });
-        let sum: f32 = w.iter().sum();
-        let k = if sum > 1.0 { 1.0 / sum } else { 1.0 };
-        w.map(|v| (v * k * 255.0).round() as u8)
+        let total = w.iter().sum::<f32>().min(1.0);
+        let mut order: Vec<usize> = (0..MAX_GROUND_LAYERS).filter(|&i| w[i] > 0.0).collect();
+        order.sort_by(|&a, &b| w[b].total_cmp(&w[a]).then(a.cmp(&b)));
+        order.truncate(CELL_LAYERS);
+        let kept: f32 = order.iter().map(|&i| w[i]).sum();
+        let mut out = PaintCell::default();
+        if kept <= 0.0 {
+            return out;
+        }
+        let k = total / kept;
+        for (slot, &i) in order.iter().enumerate() {
+            out.ids[slot] = i as u8;
+            out.weights[slot] = (w[i] * k * 255.0).round() as u8;
+        }
+        out
     }
 
     /// The far corner (x, z).
@@ -310,17 +348,18 @@ impl PaintMap {
         }
         let (ix, iz) = ((f.x as u32).min(self.n - 2), (f.y as u32).min(self.n - 2));
         let (tx, tz) = (f.x - ix as f32, f.y - iz as f32);
-        let at = |i: u32, j: u32| self.weights[(j * self.n + i) as usize];
-        let (a, b, c, d) = (
-            at(ix, iz),
-            at(ix + 1, iz),
-            at(ix, iz + 1),
-            at(ix + 1, iz + 1),
-        );
-        Some(std::array::from_fn(|k| {
-            let lo = a[k] as f32 + (b[k] as f32 - a[k] as f32) * tx;
-            let hi = c[k] as f32 + (d[k] as f32 - c[k] as f32) * tx;
-            (lo + (hi - lo) * tz) / 255.0
-        }))
+        let mut out = [0.0f32; MAX_GROUND_LAYERS];
+        for (i, j, b) in [
+            (ix, iz, (1.0 - tx) * (1.0 - tz)),
+            (ix + 1, iz, tx * (1.0 - tz)),
+            (ix, iz + 1, (1.0 - tx) * tz),
+            (ix + 1, iz + 1, tx * tz),
+        ] {
+            let c = self.cells[(j * self.n + i) as usize];
+            for (id, w) in c.ids.iter().zip(c.weights) {
+                out[*id as usize] += w as f32 / 255.0 * b;
+            }
+        }
+        Some(out)
     }
 }

@@ -323,8 +323,9 @@ out towards the map's edge instead of stopping there.
 Fields of barley or wheat: return 0..1 from the generator's `grain(x, z)`,
 and the blades there grow as even, tall, thin golden stalks (give the
 field a low `green` so it reads golden from afar too). Painted ground: give
-the terrain up to sixteen texture sets (only those painted at a pixel cost
-anything there),
+the terrain up to 64 texture sets (`MAX_GROUND_LAYERS`; each paint map cell
+keeps its 4 heaviest, so only those painted at a pixel cost anything there,
+and a big palette costs texture memory for its sets but nothing per pixel),
 `t.with_ground_layers(Some(GroundLayers::new(vec![turf, road, chalk])?))`
 (each a `TextureLayer::load(folder, tile_metres)` made from a photograph),
 and return from the generator's `paint(x, z)` how much of each covers a
@@ -602,6 +603,12 @@ material, so change only what you need. Return `color` (with alpha),
 like glass. The code is checked when it is added: a mistake is an error
 naming the line in your code and what is wrong. Up to 64 materials. See
 `examples/materials`.
+
+A new material compiles on a worker thread, and things wearing it are
+drawn from the frame it is done (tens of milliseconds on a real graphics
+card). A scene that must appear whole, such as a title screen or a cut,
+keeps a fade or loading screen up until `world.materials_ready()` (or
+`world.material_ready(id)`) is true.
 
 **Decals:** `world.spawn_decal(Decal::new(DecalKind::Scorch, hit.point,
 hit.normal, 1.5).on(hit.entity))?` paints a mark onto whatever is there:

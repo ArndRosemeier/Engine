@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.205 (2026-12-08)
+## 0.207 (2026-12-08)
 
 - Grass fades into the distance: blades thin out by lot, the ground under and beyond them wears the sward's colour, and the grass map is made ahead of a moving camera, so the grass no longer ends in a line or pops in as you move.
+
+## 0.206 (2026-12-08)
+
+- Up to 64 ground texture sets: each paint map cell keeps its 4 heaviest sets (id and weight), so a big palette costs texture memory for its sets but nothing more per pixel.
+
+## 0.205 (2026-12-08)
+
+- World::materials_ready / material_ready: whether custom materials have finished compiling, so a scene can wait behind a fade instead of popping in
 
 ## 0.204 (2026-12-08)
 

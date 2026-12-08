@@ -731,6 +731,8 @@ impl App {
             }
             self.world.set_eye_adaptation_stops(renderer.eye_stops());
             self.world
+                .set_materials_compiled(renderer.compiled_materials());
+            self.world
                 .set_occlusion_stats(crate::world::OcclusionStats {
                     tested: gpu.occlusion_tested,
                     hidden: gpu.occlusion_hidden,

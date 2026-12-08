@@ -2617,7 +2617,10 @@ mod tests {
         });
         world.set_stream(Some(stream)).unwrap();
         pump(&mut world);
-        world.ground_map().cloned().expect("a grass map round the camera");
+        world
+            .ground_map()
+            .cloned()
+            .expect("a grass map round the camera");
         // Run along +x at 8 m/s, a tenth of a second a step, until a new map
         // comes: it is centred ahead of the camera, and the grass round the
         // camera never reaches the edge of the map it has.

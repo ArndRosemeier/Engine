@@ -2141,10 +2141,10 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
 @group(2) @binding(10) var gp_orm: texture_2d_array<f32>;
 @group(2) @binding(11) var gp_sampler: sampler;
-@group(2) @binding(12) var gp_near: texture_2d_array<f32>;
-@group(2) @binding(13) var gp_far: texture_2d_array<f32>;
+@group(2) @binding(12) var gp_near: texture_2d_array<u32>;
+@group(2) @binding(13) var gp_far: texture_2d_array<u32>;
 @group(2) @binding(14) var gp_map_sampler: sampler;
-@group(2) @binding(16) var gp_view: texture_2d_array<f32>;
+@group(2) @binding(16) var gp_view: texture_2d_array<u32>;
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
 @group(2) @binding(17) var sward_near_map: texture_2d<f32>;
 @group(2) @binding(18) var sward_far_map: texture_2d<f32>;
@@ -2182,26 +2182,12 @@ fn sward_map(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(cover, smoothstep(0.0, 0.6, g.g), g.b, smoothstep(0.0, 4.0, inside));
 }
 
-// Up to 16 layers' weights, four to a vec4.
-struct GpWeights {
-    q: array<vec4<f32>, 4>,
-};
-
 struct GpSample {
     albedo: vec3<f32>,
     n: vec3<f32>,
     // x: occlusion, y: roughness, z: relief height (0 deepest).
     orh: vec3<f32>,
 };
-
-fn gp_w(w: GpWeights, i: i32) -> f32 {
-    return w.q[i / 4][i % 4];
-}
-
-// How many vec4s of weights the layers in use fill.
-fn gp_quads() -> i32 {
-    return (min(i32(gp.info.x), 16) + 3) / 4;
-}
 
 fn gp_tile(i: i32) -> f32 {
     return gp.inv_tile[i / 4][i % 4];
@@ -2223,32 +2209,23 @@ fn gp_inside(m: vec4<f32>, xz: vec2<f32>, fade: f32) -> f32 {
 
 fn gp_weights(xz: vec2<f32>) -> GpWeights {
     var o: GpWeights;
-    let quads = gp_quads();
+    let count = i32(gp.info.x);
     let near = gp_inside(gp.near, xz, 12.0);
     if near > 0.0 {
-        let uv = ((xz - gp.near.xy) / gp.near.z + 0.5) / gp.near.w;
-        for (var q = 0; q < quads; q++) {
-            o.q[q] = textureSampleLevel(gp_near, gp_map_sampler, uv, q, 0.0) * near;
-        }
+        gp_map_add(&o, gp_near, gp.near, xz, near, count);
     }
     // Round a portal's far end: its own fine map (see GroundPaint.view).
     var view = 0.0;
     if near < 1.0 {
         view = gp_inside(gp.view, xz, 12.0) * (1.0 - near);
         if view > 0.0 {
-            let uv = ((xz - gp.view.xy) / gp.view.z + 0.5) / gp.view.w;
-            for (var q = 0; q < quads; q++) {
-                o.q[q] += textureSampleLevel(gp_view, gp_map_sampler, uv, q, 0.0) * view;
-            }
+            gp_map_add(&o, gp_view, gp.view, xz, view, count);
         }
     }
     if near + view < 1.0 {
         let far = gp_inside(gp.far, xz, 200.0) * (1.0 - near - view);
         if far > 0.0 {
-            let uv = ((xz - gp.far.xy) / gp.far.z + 0.5) / gp.far.w;
-            for (var q = 0; q < quads; q++) {
-                o.q[q] += textureSampleLevel(gp_far, gp_map_sampler, uv, q, 0.0) * far;
-            }
+            gp_map_add(&o, gp_far, gp.far, xz, far, count);
         }
     }
     return o;
@@ -2391,19 +2368,15 @@ fn gp_relief(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>) -> f32 {
 // The painted surface: the relief of every present layer picks the one on
 // top, then only the layers that show through are sampled in full.
 fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
-    let count = min(i32(gp.info.x), 16);
-    var w: array<f32, 16>;
-    for (var i = 0; i < count; i++) {
-        w[i] = gp_w(wt, i);
-    }
+    let count = wt.n;
     let far = smoothstep(25.0, 90.0, distance(u.eye, wp));
-    var key: array<f32, 16>;
+    var key: array<f32, 8>;
     var best = 0.0;
-    for (var i = 0; i < count; i++) {
-        key[i] = -1.0;
-        if w[i] > 0.004 {
-            key[i] = w[i] + gp_relief(i, wp.xz, dx, dy) * 0.5;
-            best = max(best, key[i]);
+    for (var k = 0; k < count; k++) {
+        key[k] = -1.0;
+        if wt.w[k] > 0.004 {
+            key[k] = wt.w[k] + gp_relief(wt.id[k], wp.xz, dx, dy) * 0.5;
+            best = max(best, key[k]);
         }
     }
     var out: GpSample;
@@ -2411,10 +2384,10 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     out.n = vec3<f32>(0.0);
     out.orh = vec3<f32>(0.0);
     var total = 0.0;
-    for (var i = 0; i < count; i++) {
-        let b = key[i] - best + 0.18;
-        if w[i] > 0.004 && b > 0.0 {
-            let s = gp_layer(i, wp, geo, far, dx, dy);
+    for (var k = 0; k < count; k++) {
+        let b = key[k] - best + 0.18;
+        if wt.w[k] > 0.004 && b > 0.0 {
+            let s = gp_layer(wt.id[k], wp, geo, far, dx, dy);
             out.albedo += s.albedo * b;
             out.n += s.n * b;
             out.orh += s.orh * b;
@@ -2556,8 +2529,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         ) - 0.5;
         let wt = gp_weights(p.xz + warp * 1.4);
         var total = 0.0;
-        for (var q = 0; q < gp_quads(); q++) {
-            total += dot(wt.q[q], vec4<f32>(1.0));
+        for (var k = 0; k < wt.n; k++) {
+            total += wt.w[k];
         }
         if total > 0.004 {
             let s = gp_surface(p, n0, wt, dpx, dpy);
@@ -2568,10 +2541,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             // field), taking over where the grass blades end.
             let eye_d = distance(p.xz, u.eye.xz);
             var crop = vec4<f32>(0.0);
-            for (var i = 0; i < min(i32(gp.info.x), 16); i++) {
-                let c = gp.crop[i];
+            for (var k = 0; k < wt.n; k++) {
+                let c = gp.crop[wt.id[k]];
                 if c.w > 0.0 {
-                    let w = gp_w(wt, i) * smoothstep(c.w * 0.6, c.w, eye_d);
+                    let w = wt.w[k] * smoothstep(c.w * 0.6, c.w, eye_d);
                     crop += vec4<f32>(c.rgb * w, w);
                 }
             }
@@ -2583,8 +2556,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             // there, in patches, under the blades the grass roots in them.
             if gp.info.y > 0.5 {
                 var jw = 0.0;
-                for (var i = 0; i < min(i32(gp.info.x), 16); i++) {
-                    jw += gp_w(wt, i) * gp.joints[i / 4][i % 4];
+                for (var k = 0; k < wt.n; k++) {
+                    let i = wt.id[k];
+                    jw += wt.w[k] * gp.joints[i / 4][i % 4];
                 }
                 let low = 1.0 - smoothstep(0.08, 0.3, s.orh.z);
                 let patchy = smoothstep(0.4, 0.75, broad + 0.35 * fine);

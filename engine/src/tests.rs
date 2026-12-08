@@ -5182,7 +5182,7 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
     );
     assert_eq!(
         PaintMap::quantize([f32::NAN; MAX_GROUND_LAYERS]),
-        [0; MAX_GROUND_LAYERS]
+        crate::ground_paint::PaintCell::default()
     );
     assert_eq!(map.sample(map.end().x + 1.0, 0.0), None);
     // Sets must exist, be few enough and match in size.
@@ -5196,7 +5196,7 @@ fn paint_maps_sample_the_generator_and_refuse_bad_sets() {
     };
     assert!(GroundLayers::new(vec![]).is_err());
     assert!(GroundLayers::new(vec![set(4), set(8)]).is_err());
-    assert!(GroundLayers::new((0..17).map(|_| set(4)).collect()).is_err());
+    assert!(GroundLayers::new((0..MAX_GROUND_LAYERS + 1).map(|_| set(4)).collect()).is_err());
     assert_eq!(
         GroundLayers::new((0..16).map(|_| set(4)).collect())
             .unwrap()
