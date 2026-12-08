@@ -320,6 +320,11 @@ impl Skeleton {
                 "hand_left",
                 "lhand",
                 "wrist_l",
+                // Four-legged rigs: the front paw is the hand.
+                "fore_paw.l",
+                "fore_paw_l",
+                "front_paw.l",
+                "forepaw.l",
             ],
             Hand::Right => &[
                 "hand_r",
@@ -330,6 +335,10 @@ impl Skeleton {
                 "hand_right",
                 "rhand",
                 "wrist_r",
+                "fore_paw.r",
+                "fore_paw_r",
+                "front_paw.r",
+                "forepaw.r",
             ],
         };
         let hand = names.iter().find_map(|n| self.joint_index(n))?;
@@ -501,7 +510,7 @@ impl UpperIk {
         ik.validate()?;
         let arm = skeleton.find_arm(hand).ok_or_else(|| {
             EngineError::InvalidValue(format!(
-                "hand IK: no {hand:?} hand found (looked for hand_l/hand_r, LeftHand/RightHand, hand.L/hand.R)"
+                "hand IK: no {hand:?} hand found (looked for hand_l/hand_r, LeftHand/RightHand, hand.L/hand.R, fore_paw.L/fore_paw.R)"
             ))
         })?;
         let joint = match &ik.target {
