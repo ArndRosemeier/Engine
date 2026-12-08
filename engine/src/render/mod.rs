@@ -1418,9 +1418,14 @@ fn multi_draw_env() -> Option<bool> {
         .map(|v| v.trim() != "0")
 }
 
-fn shadow_cache_env() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_SHADOW_CACHE").map_or(true, |v| v.trim() != "0"))
+/// `ENGINE_SHADOW_CACHE=0|1`: overrides `World::set_shadow_cache`.
+fn shadow_cache_env() -> Option<bool> {
+    static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("ENGINE_SHADOW_CACHE")
+            .ok()
+            .map(|v| v.trim() != "0")
+    })
 }
 
 /// Which static casters a cache layer holds, and how they are drawn.
