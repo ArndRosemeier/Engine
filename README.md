@@ -477,6 +477,21 @@ feet reach the bottom. `world.character(id)` gives `water_depth`,
 `swimming` and `head_under` (the eye below the surface) for the game's
 breath, clips and sounds; `jump` near the surface hops out.
 
+**Climbing characters:** `Character::default().climbs()` (or `.climb(Climb
+{ min_steep_deg, grab_after_s, min_width, mantle_s })`) lets a character
+take hold of a wall it walks into for a moment (a quarter of a second by
+default): a fixed face steeper than 70 degrees and wider than 0.7 m (posts,
+trunks and moving bodies are not walls), the ground's cliffs included.
+Holding on, gravity is off and `walk` moves it over the face: towards the
+wall is up, away from it down, along it sideways, keeping a hand's breadth
+off the stone. At the top it pulls itself up onto the ledge over `mantle_s`
+(a box or a wall lower than its head it pulls itself straight onto), at
+the bottom its feet find the ground and it stands, `world.jump` pushes off
+the wall and `world.let_go(id)` drops it. `world.character(id)` gives
+`climbing`, `mantling` and `wall_normal` (face `-wall_normal`) for the
+game's clips and facing. Characters that stand against a gravity field do
+not climb.
+
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
 drawn as LOD instances carry no bodies, and a forest is too many things for
 a collider each. A `Solid` is a shape only: `Solid::post(foot, radius,

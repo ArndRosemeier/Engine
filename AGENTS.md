@@ -440,6 +440,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
 | A player that walks, jumps, climbs stairs | README "Characters you walk", `examples/gameplay` |
 | A player that swims, dives and wades out of water (`Character::swims`, `World::set_water_level`) | README "Swimming characters" (after "Characters you walk") |
+| A player that climbs walls and cliffs, pulls itself onto ledges and boxes, climbs down (`Character::climbs`, `World::let_go`) | README "Climbing characters" (after "Swimming characters") |
 | Trees, rocks and fences that stop the player and mobs (cheap solids on streamed land, `world.slide` for movers without physics) | README "Solid trees, rocks and fences", `examples/open_world`, and the recipe below |
 | Doors, ropes, hinges, sliders | README "Joints", `examples/gameplay` |
 | HUD text, health bars, menus, crosshair | README "Game UI (HUD)", `examples/gameplay` |

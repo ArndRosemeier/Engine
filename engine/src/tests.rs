@@ -4275,6 +4275,99 @@ mod characters_and_joints {
         );
     }
 
+    /// Climbing: walked into a wall, a climber takes hold, climbs it and
+    /// pulls itself up onto the top; a box lower than its head it pulls
+    /// itself straight onto; on a tall wall it climbs back down and stands.
+    /// A post is no wall, and a character that does not climb stays below.
+    #[test]
+    #[ignore = "full"]
+    fn a_climber_scales_walls_pulls_onto_ledges_and_climbs_down() {
+        let mut world = World::new();
+        // A 4 m wall (x from 3), a 1 m box (z = 10), a post (z = 20), an 8 m wall (z = 30).
+        wall(
+            &mut world,
+            Vec3::new(9.0, 2.0, 0.0),
+            Vec3::new(12.0, 4.0, 4.0),
+        );
+        wall(
+            &mut world,
+            Vec3::new(9.0, 0.5, 10.0),
+            Vec3::new(12.0, 1.0, 4.0),
+        );
+        wall(
+            &mut world,
+            Vec3::new(3.15, 2.0, 20.0),
+            Vec3::new(0.3, 4.0, 0.3),
+        );
+        wall(
+            &mut world,
+            Vec3::new(4.0, 4.0, 30.0),
+            Vec3::new(2.0, 8.0, 4.0),
+        );
+        let climber = |world: &mut World, z: f32| {
+            let id = world.spawn_pivot(Place::new(0.0, 0.0, z));
+            world
+                .add_character(id, Character::default().climbs())
+                .unwrap();
+            id
+        };
+        let (a, b, c, d) = (
+            climber(&mut world, 0.0),
+            climber(&mut world, 10.0),
+            climber(&mut world, 20.0),
+            climber(&mut world, 30.0),
+        );
+        let e = person(&mut world, Vec3::new(0.0, 0.0, -10.0));
+        wall(
+            &mut world,
+            Vec3::new(4.0, 2.0, -10.0),
+            Vec3::new(2.0, 4.0, 4.0),
+        );
+        run(&mut world, 10);
+        for id in [a, b, c, d, e] {
+            world.walk(id, (2.0, 0.0, 0.0)).unwrap();
+        }
+        let mut climbed = false;
+        let mut mantled = false;
+        for i in 0..300 {
+            run(&mut world, 1);
+            if i == 150 {
+                // Up the tall wall: now back down to the ground.
+                let (sd, fd) = (world.character(d).unwrap(), feet(&world, d));
+                assert!(
+                    sd.climbing && fd.y > 1.5 && fd.y < 7.0,
+                    "climbing: {fd} {sd:?}"
+                );
+                world.walk(d, (-1.5, 0.0, 0.0)).unwrap();
+            }
+            let s = world.character(a).unwrap();
+            climbed |= s.climbing && (s.wall_normal - Vec3::NEG_X).length() < 0.05;
+            mantled |= s.mantling;
+        }
+        let fa = feet(&world, a);
+        assert!(climbed && mantled, "took hold and pulled up");
+        assert!(
+            (fa.y - 4.0).abs() < 0.06 && fa.x > 3.2,
+            "on top of the wall: {fa}"
+        );
+        assert!(world.character(a).unwrap().grounded);
+        let fb = feet(&world, b);
+        assert!((fb.y - 1.0).abs() < 0.06 && fb.x > 3.2, "on the box: {fb}");
+        let fc = feet(&world, c);
+        assert!(fc.y.abs() < 0.06, "a post is no wall: {fc}");
+        let fe = feet(&world, e);
+        assert!(
+            fe.y.abs() < 0.06 && fe.x < 2.7,
+            "a walker stays below: {fe}"
+        );
+        run(&mut world, 240);
+        let (sd, fd) = (world.character(d).unwrap(), feet(&world, d));
+        assert!(
+            !sd.climbing && sd.grounded && fd.y.abs() < 0.06,
+            "down again: {fd} {sd:?}"
+        );
+    }
+
     #[test]
     fn a_character_shoves_crates_and_trips_triggers() {
         let mut world = World::new();
