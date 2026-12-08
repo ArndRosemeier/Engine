@@ -346,6 +346,7 @@ impl Renderer {
                 }
             }
         }
+        self.mark_scene(pass, stamp, SceneMark::Custom);
     }
 
     /// The see-through part of a space's scene: glass, see-through custom

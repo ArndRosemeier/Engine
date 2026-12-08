@@ -8,7 +8,8 @@
 //!
 //! Where the GPU can stamp inside render passes, a second line splits the
 //! scene pass: sky, land (clipmap), grass, voxel, meshes, batches (instanced
-//! and LOD), terrain, skinned, transparent, effects.
+//! and LOD), terrain, skinned, custom (solid custom materials), portals
+//! (the views through doorways), transparent, effects.
 //!
 //! `voxel` is voxel-terrain meshing, `gi` the voxel rebuild and probe update, `ao` the depth prepass plus
 //! the SSAO passes.
@@ -49,13 +50,15 @@ pub enum SceneMark {
     Batches = 6,
     Terrain = 7,
     Skinned = 8,
-    Transparent = 9,
-    End = 10,
+    Custom = 9,
+    Portals = 10,
+    Transparent = 11,
+    End = 12,
 }
 
-const SCENE_COUNT: u32 = 11;
+const SCENE_COUNT: u32 = 13;
 const SCENE_BYTES: u64 = SCENE_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const SCENE_PARTS: [&str; 10] = [
+const SCENE_PARTS: [&str; 12] = [
     "sky",
     "land",
     "grass",
@@ -64,6 +67,8 @@ const SCENE_PARTS: [&str; 10] = [
     "batches",
     "terrain",
     "skinned",
+    "custom",
+    "portals",
     "transparent",
     "effects",
 ];
@@ -72,7 +77,7 @@ struct SceneQueries {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
-    sums_ms: [f64; 10],
+    sums_ms: [f64; 12],
     /// Bit per [`SceneMark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
 }
@@ -134,7 +139,7 @@ impl GpuProfiler {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             }),
-            sums_ms: [0.0; 10],
+            sums_ms: [0.0; 12],
             written: std::sync::atomic::AtomicU32::new(0),
         });
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -258,7 +263,7 @@ impl GpuProfiler {
                     line.push_str(&format!(" {name}={:.3}ms", sum / n));
                 }
                 eprintln!("{line}");
-                scene.sums_ms = [0.0; 10];
+                scene.sums_ms = [0.0; 12];
             }
             self.sums_ms = [0.0; 9];
             self.frames = 0;

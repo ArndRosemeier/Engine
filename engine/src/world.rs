@@ -1837,6 +1837,10 @@ mod vsync_tests {
 pub struct OcclusionStats {
     pub tested: u32,
     pub hidden: u32,
+    /// Doorways (portals) in the main view, and how many did not draw
+    /// their far side because something hid the opening.
+    pub doorways: u32,
+    pub doorways_hidden: u32,
 }
 
 /// When occlusion culling runs ([`World::set_occlusion_mode`]).

@@ -177,6 +177,9 @@ impl Renderer {
         // inside the doorway. Without one (a GPU without Depth32FloatStencil8,
         // or ENGINE_DEPTH_FORMAT=d32) doorways show nothing beyond them.
         let looks_through = level < world.portal_recursion() && stencil::has_stencil();
+        // The main view asks the GPU which doorways show at all, and skips
+        // the far side of one that rock or a wall has hidden lately.
+        let main_view = level == 0 && use_cull;
         for visible in portals.into_iter().filter(|_| looks_through) {
             if !self.portal_in_frustum(world, visible.src, camera.eye()) {
                 continue;
@@ -191,7 +194,36 @@ impl Renderer {
                 clip_plane,
                 SceneUniformTarget::Portal,
             );
+            let query = if main_view {
+                self.portal_sight.ask(visible.src)
+            } else {
+                None
+            };
+            if let Some(index) = query {
+                pass.begin_occlusion_query(index);
+            }
             self.draw_portal_stencil_incr(pass, world, visible.src, level, stencil_uniform_slot);
+            if query.is_some() {
+                pass.end_occlusion_query();
+            }
+            if main_view {
+                self.gpu_stats.portal_views += 1;
+                let close =
+                    src_plane.signed_distance(camera.eye()) < crate::portal::PORTAL_CLOSE_VIEW_DIST;
+                if !self.portal_sight.shows(visible.src, close) {
+                    // Hidden: put the stencil back (and the opening's depth,
+                    // as after a drawn view) without drawing the far side.
+                    self.gpu_stats.portal_views_hidden += 1;
+                    self.draw_portal_stencil_decr(
+                        pass,
+                        world,
+                        visible.src,
+                        level + 1,
+                        stencil_uniform_slot,
+                    );
+                    continue;
+                }
+            }
             pass.set_pipeline(&self.portal.depth_clear);
             pass.set_stencil_reference(u32::from(level + 1));
             pass.draw(0..3, 0..1);
@@ -234,6 +266,13 @@ impl Renderer {
                 restore_uniform_slot,
             );
         }
+
+        // The views through this level's doorways, timed on their own.
+        self.mark_scene(
+            pass,
+            !scene.portal_mask && view.use_cull,
+            SceneMark::Portals,
+        );
 
         // See-through things last, over the views (a portal's rim, glass in
         // front of a doorway): drawn into them they were painted over. Each

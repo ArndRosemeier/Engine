@@ -41,6 +41,7 @@ impl Renderer {
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
         }
+        self.portal_sight.collect(&self.device);
         let taa_on = world.taa() && taa_env_enabled();
         let (width, height) = (self.config.width.max(1), self.config.height.max(1));
         // Jitter moves by a fraction of a scene pixel (smaller than a window
@@ -233,6 +234,7 @@ impl Renderer {
             self.last_acquire = None;
             self.acquire_interval = None;
             self.occlusion.after_submit(&self.device);
+            self.portal_sight.after_submit();
             if let Some(profiler) = self.gpu_profiler.as_ref() {
                 let mut encoder =
                     self.device
@@ -295,6 +297,7 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         self.postprocess.after_submit(&self.device);
         self.occlusion.after_submit(&self.device);
+        self.portal_sight.after_submit();
         self.cpu_spans.mark("render.submit", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {
             profiler.read_and_report(&self.device);
@@ -1027,6 +1030,8 @@ impl Renderer {
         };
 
         let clear = world.clear_color().to_vec3();
+        // Ask which doorways show (their far sides are skipped once hidden).
+        let portal_queries = self.portal_sight.begin_frame();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("world-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1053,7 +1058,7 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
             }),
-            occlusion_query_set: None,
+            occlusion_query_set: portal_queries.as_ref(),
             timestamp_writes: None,
         });
 
@@ -1074,6 +1079,7 @@ impl Renderer {
             Some(main_uniform_slot),
         );
         drop(pass);
+        self.portal_sight.finish(encoder);
         self.opaque_prepass.frame = None;
         self.opaque_world.frame = None;
         self.cpu_spans.mark("world.main_pass", &mut t);
