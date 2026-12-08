@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.211 (2026-12-08)
 
-- Loose stones on painted ground: GroundLayers::with_stones lays real little stones near the camera, made on the GPU like the grass
+- Doorways that work from both sides: two portals back to back look and walk through each from its own side (a view through one face no longer looks back through the other)
 
 ## 0.210 (2026-12-08)
 

@@ -359,6 +359,22 @@ impl World {
         look: Vec3,
         live: SpaceId,
     ) -> EngineResult<Vec<VisiblePortal>> {
+        self.visible_portals_past(eye, look, live, None)
+    }
+
+    /// [`Self::visible_portals`] for a view that came out of an opening
+    /// (`entry`: its centre and outward normal): nothing at or behind that
+    /// opening's plane shows in the view, so an opening there is left out.
+    /// That is the other face of a doorway that works from both sides (two
+    /// portals back to back): without this the view through the front
+    /// would look straight back through the far end's back face.
+    pub(crate) fn visible_portals_past(
+        &self,
+        eye: Vec3,
+        look: Vec3,
+        live: SpaceId,
+        entry: Option<(Vec3, Vec3)>,
+    ) -> EngineResult<Vec<VisiblePortal>> {
         let look = {
             if look.length_squared() <= 0.0 {
                 panic!("visible_portals look direction is zero");
@@ -392,6 +408,11 @@ impl World {
                     continue;
                 }
                 if look.dot(-src_plane.normal) <= 0.0 {
+                    continue;
+                }
+                if entry.is_some_and(|(at, out)| {
+                    (src_plane.center - at).dot(out) <= crate::portal::PORTAL_VISIBILITY_PLANE_EPS
+                }) {
                     continue;
                 }
                 let dist = eye.distance_squared(src_plane.center);
