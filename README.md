@@ -1289,6 +1289,19 @@ window by default; a game with its own pause menu calls
 `world.set_escape_quits(false)` and reads Escape itself (it still closes
 modals and releases a locked pointer first).
 
+Maps on the skin: `ui.texture(rect, tex, uv, clip, alpha)` draws a game's
+own texture (map tiles uploaded with `ctx.load_texture`) in design units, in
+order with the skin's shapes, so ink labels drawn after it sit on top;
+`ui.texture_disc(center, radius, tex, uv_center, uv_radius, turn_deg, alpha)`
+draws a round window of a texture (a minimap, turned with the player when
+wanted) and `ui.dial(id, center, radius, north_deg)` the brass ring round it
+(ticks, the four winds on studs, a glint of glass). `ui.compass_rose(..)` is
+the same dial round an inked eight-point star, for a map page;
+`ui.page_edges(rect, strength)` darkens a page's rim like old vellum over
+tiles drawn on it; `ui.map_pin(at, MapPin::You(deg), alpha)` (also `Friend`,
+`Foe`, `Quest`, `Spot`) marks things on either. Solvane's world map and
+minimap are built from these.
+
 **A loading screen that never stutters:** `world.show_loading(LoadingScreen::new(paint).skin(&skin))`
 hands the window to a thread of its own, which paints `paint(&UiFrame, &LoadingFrame)`
 (egui, `ui.skin(f.skin, f.time)` included) and presents it at the display's
@@ -1770,7 +1783,11 @@ reads that file at build time, so `engine::version()`, every window title
 ("starter - Engine 0.004 - 144 FPS") and the "What's new" button in the
 bottom right corner always match it. A game hides the button with
 `world.set_whats_new_button(false)` or places it itself with
-`engine::whats_new_ui(ctx)`.
+`engine::whats_new_ui(ctx)`. A game with its own changelog hands it over once,
+`world.set_game_changelog("My Game", include_str!("../CHANGELOG.md"))` (same
+`## <version> (<date>)` headings): the button then shows the game's version,
+and its window lists the game's changes first and the engine's below them,
+folded.
 
 Before merging a pull request:
 

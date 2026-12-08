@@ -109,7 +109,7 @@ pub use crate::townsfolk::{LifeTownId, LookId, PersonLook, PersonView, Townsfolk
 pub use crate::ui::{UiFrame, UiPanel};
 pub use crate::ui_skin::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, InkWords, LabelSide,
-    Portrait, SkinUi, SlotView, Target, Tooltip, UiSkin,
+    MapPin, Portrait, SkinUi, SlotView, Target, Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
     fern_model, log_model, shrub_model, shrub_model_in_bloom, stump_model, tree_model,

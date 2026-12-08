@@ -1308,6 +1308,7 @@ pub struct World {
     /// the renderer applies it at every present.
     vsync: bool,
     whats_new_button: bool,
+    game_changelog: Option<(String, &'static str)>,
     /// Resident contact grids, pushed by the chunk streamer when they change.
     shadow_contact: ContactSnapshot,
     shadow_contact_epoch: u64,
@@ -1516,6 +1517,7 @@ impl Default for World {
             entity_names: HashMap::new(),
             vsync: true,
             whats_new_button: true,
+            game_changelog: None,
             shadow_contact: ContactSnapshot::default(),
             shadow_contact_epoch: 0,
             hitch_spans: Vec::new(),
