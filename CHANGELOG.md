@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.192 (2026-12-08)
+## 0.193 (2026-12-08)
 
 - Herd animals can come into a town without a long frame: Animal::prepare_far (and FarModel::simplify with CrowdProfile::far_simplified for any crowd) makes a crowd's simplified far model ahead of time, on any thread; adding the herd then only takes it (it took tens of milliseconds per kind in the frame of the first herd)
+
+## 0.192 (2026-12-08)
+
+- Inns look used: the lime wash is worn through in patches, dirty at the foot and sooted over the fire, the ceiling darkened by years of smoke; windows have frames, mullions and transoms; sacks stand by the counter. Towns can light their windows at night (TownLook::lit_windows): a little over half the windows of three houses in four glow warm from dusk, close by and across the land.
 
 ## 0.191 (2026-12-07)
 
