@@ -521,7 +521,7 @@ impl App {
                     crate::version::set_whats_new_open(ui.ctx(), true);
                 }
                 if world.whats_new_button() && !screenshot_run && !world.pointer_lock() {
-                    crate::version::whats_new_ui(ui.ctx());
+                    crate::version::whats_new_ui_for(ui.ctx(), world.game_changelog());
                 }
                 ui.modal_was_open()
             });

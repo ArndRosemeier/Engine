@@ -51,6 +51,13 @@ pub fn format_build(build: u32) -> String {
     format!("{}.{:03}", build / 1000, build % 1000)
 }
 
+/// The releases of any changelog in the same form (`## <version> (<date>)`
+/// headings, newest first; text before the first heading is skipped): a
+/// game's own, for [`crate::World::set_game_changelog`].
+pub fn releases_of(text: &'static str) -> Vec<Release> {
+    parse(text)
+}
+
 fn parse(text: &'static str) -> Vec<Release> {
     let mut out = Vec::new();
     // Byte offsets of every "## " heading line.
@@ -83,36 +90,62 @@ fn parse(text: &'static str) -> Vec<Release> {
 /// unless [`crate::World::set_whats_new_button`] turned it off; call it
 /// yourself to show it in your own UI.
 pub fn whats_new_ui(ctx: &egui::Context) {
+    whats_new_ui_for(ctx, None);
+}
+
+/// The "What's new" button and window for a game: with `game` (its name
+/// and changelog) the button names the game's version and the window lists
+/// the game's changes first, the engine's below them, folded.
+pub fn whats_new_ui_for(ctx: &egui::Context, game: Option<(&str, &'static str)>) {
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id()).unwrap_or(false));
+    let game = game.map(|(name, text)| (name, releases_of(text)));
+    let title = match &game {
+        Some((name, rel)) => format!("{name} {}", rel.first().map_or("0.000", |r| r.version)),
+        None => format!("Engine {}", version()),
+    };
 
     egui::Area::new(egui::Id::new("engine_whats_new_button"))
         .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            let label = format!("Engine {}  ·  What's new", version());
+            let label = format!("{title}  ·  What's new");
             if ui.small_button(label).clicked() {
                 open = !open;
             }
         });
 
     if open {
-        egui::Window::new(format!("What's new in Engine {}", version()))
+        let list = |ui: &mut egui::Ui, rel: &[Release]| {
+            for release in rel {
+                ui.heading(format!("{}  ({})", release.version, release.date));
+                for line in note_lines(release.notes) {
+                    ui.label(line);
+                }
+                ui.add_space(8.0);
+            }
+        };
+        egui::Window::new(format!("What's new in {title}"))
             .id(egui::Id::new("engine_whats_new_window"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(460.0)
+            .default_width(480.0)
             .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -40.0])
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(420.0)
-                    .show(ui, |ui| {
-                        for release in releases() {
-                            ui.heading(format!("{}  ({})", release.version, release.date));
-                            for line in note_lines(release.notes) {
-                                ui.label(line);
-                            }
-                            ui.add_space(8.0);
+                    .max_height(460.0)
+                    .show(ui, |ui| match &game {
+                        Some((_, rel)) => {
+                            list(ui, rel);
+                            ui.separator();
+                            egui::CollapsingHeader::new(format!(
+                                "Engine {} (what it is built on)",
+                                version()
+                            ))
+                            .id_salt("engine_whats_new_engine")
+                            .default_open(false)
+                            .show(ui, |ui| list(ui, &releases()));
                         }
+                        None => list(ui, &releases()),
                     });
             });
     }
@@ -181,6 +214,14 @@ mod tests {
         }
         assert_eq!(releases.last().unwrap().version, "0.001");
         assert_eq!(version(), releases[0].version);
+    }
+
+    #[test]
+    fn a_game_changelog_skips_its_preamble() {
+        let rel = releases_of("# Changelog\n\nIntro.\n\n## 0.002 (2026-12-08)\n- two\n\n## 0.001 (2026-12-07)\n- one\n");
+        assert_eq!(rel.len(), 2);
+        assert_eq!(rel[0].version, "0.002");
+        assert_eq!(rel[1].date, "2026-12-07");
     }
 
     #[test]
