@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.201 (2026-12-08)
+
+- The sun's static shadow cache is off by default: it measured dearer than drawing every caster (in a forest 9 ms against 5.3 ms of shadow pass on an RTX 5070). World::set_shadow_cache(true) or ENGINE_SHADOW_CACHE=1 turns it on.
+
 ## 0.200 (2026-12-08)
 
 - The sun's shadow cache fills only when a cascade's casters held still for one draw; walking through woods it drew everything twice. The hitch log counts cache fills and plain draws.

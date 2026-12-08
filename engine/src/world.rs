@@ -1457,7 +1457,7 @@ impl Default for World {
             nav: Default::default(),
             shadows: Some(ShadowSettings::default()),
             shadow_cascade_refresh: DEFAULT_SHADOW_CASCADE_REFRESH,
-            shadow_cache: true,
+            shadow_cache: false,
             instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
             depth_of_field: None,

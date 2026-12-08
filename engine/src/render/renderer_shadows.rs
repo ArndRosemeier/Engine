@@ -272,7 +272,7 @@ impl Renderer {
         // Sun cascades with the static cache: static casters (not changed
         // lately, not swaying) go to their own selection, drawn into the
         // cache layer only when it is out of date.
-        let caching = sun && world.shadow_cache() && shadow_cache_env();
+        let caching = sun && shadow_cache_env().unwrap_or(world.shadow_cache());
         let mut uses = vec![ShadowCacheUse::Plain; slots.len()];
         let mut statics: Vec<(usize, ShadowCullSelection)> = Vec::new();
         if caching {

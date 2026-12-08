@@ -1448,11 +1448,14 @@ metres (0 turns them off). Compare with `ENGINE_FAR_SHADOWS=0`,
 `ENGINE_CONTACT_SHADOWS=0` and `ENGINE_SHADOW_MAP=1024`; see
 `examples/shadows`.
 
-**Cached static shadows** (on by default): each sun cascade keeps a second
+**Cached static shadows** (off by default): each sun cascade keeps a second
 map with only the casters that don't move (meshes and instance batches
 unchanged for half a second that don't sway in the wind, and voxel ground).
 While none of them changes and the cascade stays put, it is copied in and only
-moving things are drawn on top. `world.set_shadow_cache(false)` turns it off.
+moving things are drawn on top. `world.set_shadow_cache(true)` turns it on.
+It is off because it measured dearer than drawing everything: in a Solvane
+forest on an RTX 5070, frames that only hit the cache took 9 ms of shadow
+pass against 5.3 ms without it.
 
 **Far shadows on alternate frames** (on by default): the near sun cascade is
 drawn every frame, the middle and third ones take turns (the far cascade
@@ -1673,7 +1676,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_LAMP_SHADOWS=N` | At most N lamps cast shadows (0 to 8), whatever the game set with `set_lamp_shadow_budget`, to compare frame times |
 | `ENGINE_SHADOW_STILL_SWAY_FROM=N` | From sun cascade N on (default 2, 4 = never), trees and bushes that sway are cached as still shadow casters, to compare frame times |
-| `ENGINE_SHADOW_CACHE=0` | Draw every sun shadow caster every frame (no static cache), to compare frame times |
+| `ENGINE_SHADOW_CACHE=0\|1` | Turn the sun's static shadow cache off or on (off by default, `World::set_shadow_cache`), to compare frame times |
 | `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
 | `ENGINE_CLOUD_SHADOWS=0` | Volumetric clouds cast no shadows on the land and air, to compare |
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
