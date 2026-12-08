@@ -293,7 +293,7 @@ pub const TRI_TABLE: [[i8; 16]; 256] = [
     ],
 ];
 
-const CORNER_OFFSETS: [Vec3; 8] = [
+pub(crate) const CORNER_OFFSETS: [Vec3; 8] = [
     Vec3::new(0.0, 0.0, 0.0),
     Vec3::new(1.0, 0.0, 0.0),
     Vec3::new(1.0, 0.0, 1.0),
