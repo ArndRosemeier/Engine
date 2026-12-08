@@ -3,7 +3,8 @@
 use super::{EntityId, World};
 use crate::anim::{AnimatedModel, AnimationProfile, Locomotion};
 use crate::crowd::{
-    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdProfile, IDLE, POSES, WALK,
+    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdProfile, IDLE, NEAR_PER_TICK,
+    POSES, WALK,
 };
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
@@ -224,16 +225,20 @@ impl World {
     /// when driving the world by hand).
     pub fn tick_crowds(&mut self, dt: f32) {
         let eye = self.camera().eye();
+        // A full character is a model, its skin buffers and its animation
+        // set up: a few a frame, so a crowd coming into reach (a town's
+        // people put out near the camera) never stalls one.
+        let mut room = NEAR_PER_TICK;
         for ci in 0..self.crowds.len() {
             let Some(mut crowd) = self.crowds[ci].take() else {
                 continue;
             };
-            self.tick_crowd(&mut crowd, eye, dt);
+            self.tick_crowd(&mut crowd, eye, dt, &mut room);
             self.crowds[ci] = Some(crowd);
         }
     }
 
-    fn tick_crowd(&mut self, crowd: &mut Crowd, eye: glam::Vec3, dt: f32) {
+    fn tick_crowd(&mut self, crowd: &mut Crowd, eye: glam::Vec3, dt: f32, room: &mut usize) {
         let p = crowd.profile.clone();
         // The nearest within reach, a little stickier for those already near.
         let mut want: Vec<(f32, usize)> = crowd
@@ -289,8 +294,9 @@ impl World {
                 if alive {
                     self.despawn(e);
                 }
-            } else if wanted[i] {
+            } else if wanted[i] && *room > 0 {
                 // Out of the crowd as a full character with the same pose.
+                *room -= 1;
                 let want_clip = a.wanted_clip();
                 if want_clip != a.clip {
                     a.clip = want_clip;
