@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.208 (2026-12-08)
+
+- Hand IK finds a four-legged rig's front paws (fore_paw.L/R), so an animal can reach for a point
+
 ## 0.207 (2026-12-08)
 
 - Grass fades into the distance: blades thin out by lot, the ground under and beyond them wears the sward's colour, and the grass map is made ahead of a moving camera, so the grass no longer ends in a line or pops in as you move.
