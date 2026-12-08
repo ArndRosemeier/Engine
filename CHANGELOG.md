@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.213 (2026-12-08)
+
+- Characters that swim: they float in deep water, dive and rise, splash when they fall in and stand up in the shallows (Character::swims, World::set_water_level)
+
 ## 0.212 (2026-12-08)
 
 - Loose stones on painted ground: GroundLayers::with_stones lays real little stones near the camera, made on the GPU like the grass
