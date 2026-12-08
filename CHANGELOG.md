@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.214 (2026-12-08)
+
+- Maps on the UI skin: game textures and round windows, a brass dial and compass rose, vellum page edges and map pins (world map and minimap)
+
 ## 0.213 (2026-12-08)
 
 - A game's own changelog in the What's new button: World::set_game_changelog(name, text) shows the game's version on the button and lists the game's changes first, the engine's folded below
