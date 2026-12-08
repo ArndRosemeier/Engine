@@ -566,6 +566,11 @@ struct PortalLevel {
     /// Portal recursion depth.
     depth: u8,
     view: PortalLevelView,
+    /// The opening this view came out of (centre, outward normal): an
+    /// opening at or behind its plane is not looked through (the other
+    /// face of a doorway that works from both sides). `None` for the
+    /// camera's own view.
+    entry: Option<(glam::Vec3, glam::Vec3)>,
 }
 
 /// How a portal level's scene is viewed: clip plane, environment, culling.
