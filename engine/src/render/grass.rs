@@ -315,6 +315,9 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
     var ground_h = 0.0;
     var ground_n = vec3<f32>(0.0, 1.0, 0.0);
     var cover = 0.0;
+    // How green the ground's own grass is (the generator's green): long
+    // wild grass on ground that is not green stands as straw (a steppe).
+    var leafy = 1.0;
     var heathy = 0.0;
     var patches = 0.0;
     var grain = 0.0;
@@ -354,9 +357,10 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         grain = g.z;
         wild = ground_wild_at(at) * (1.0 - grain);
         cover = max(max(g.y, g.z), wild) * smoothstep(0.66, 0.8, ground_n.y);
+        leafy = smoothstep(0.0, 0.6, g.y);
         patches = value_noise(at * 0.05, terrain.seed ^ 0x5151u);
         // Wildflowers need living ground: none in a desert's dry grass.
-        alive = smoothstep(0.05, 0.35, g.y);
+        alive = smoothstep(0.15, 0.4, g.y);
     } else {
         let hf = sample_field(xz);
         if hf.water > 0.5 {
@@ -552,7 +556,7 @@ fn vs_grass(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) ->
         // The voxel ground's grass, drying to the ground's dry colour.
         let broad = value_noise(at * 0.11, terrain.seed ^ 0x7171u) * 0.5 + 0.5;
         let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
-        base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover));
+        base = mix(grass.dry.rgb, green, smoothstep(0.0, 1.0, cover) * leafy);
         // Ripe grain: straw gold, paler towards the ears.
         let straw = mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad);
         base = mix(base, straw * mix(0.85, 1.25, t), grain);
