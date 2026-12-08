@@ -43,6 +43,10 @@ struct ParamsUniform {
     sward_far: [f32; 4],
     sward_dry: [f32; 4],
     sward_band: [f32; 4],
+    /// Per layer: loose stones' colour (linear) and amount (0: none).
+    stones: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Per layer: the largest loose stones' size (m).
+    stone_size: [[f32; 4]; QUADS],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -93,6 +97,10 @@ struct GroundPaint {
     // z: how strongly the ground beyond takes the sward's colour (0: off),
     // w: where it has given way to the painted ground again.
     sward_band: vec4<f32>,
+    // Per layer: loose stones' colour (linear) and amount (0: none).
+    stones: array<vec4<f32>, 64>,
+    // Per layer: the largest loose stones' size (m).
+    stone_size: array<vec4<f32>, 16>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -611,6 +619,12 @@ impl GroundPaintGpu {
                         p.beds[i * 4 + k] = [c.r, c.g, c.b, 1.0];
                     }
                     p.info[2] = 1.0;
+                }
+            }
+            for (i, st) in l.stones().iter().enumerate() {
+                if let Some(st) = st {
+                    p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];
+                    p.stone_size[i / 4][i % 4] = st.size;
                 }
             }
             for (i, c) in l.crops().iter().enumerate() {
