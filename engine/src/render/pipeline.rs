@@ -2146,6 +2146,41 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 @group(2) @binding(14) var gp_map_sampler: sampler;
 @group(2) @binding(16) var gp_view: texture_2d_array<u32>;
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
+@group(2) @binding(17) var sward_near_map: texture_2d<f32>;
+@group(2) @binding(18) var sward_far_map: texture_2d<f32>;
+
+// How much brighter the blades read than flat ground of the same albedo.
+const SWARD_MATCH: f32 = 0.92;
+// The sward's floor under the blades: how dark, and how much of the ground.
+const SWARD_FLOOR: f32 = 0.6;
+// Blades lit through by the sun read a little warmer than flat ground.
+const SWARD_SUN: vec3<f32> = vec3<f32>(1.05, 1.0, 0.86);
+const SWARD_FLOOR_AMOUNT: f32 = 0.6;
+
+// Cover, leafiness and grain of the sward on a ground map (see
+// crate::ground_map) at xz, bilinear; w: how far inside the map (1 more
+// than four cells in, 0 outside), so the next map takes over smoothly.
+fn sward_map(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> vec4<f32> {
+    if m.w < 2.0 {
+        return vec4<f32>(0.0);
+    }
+    let f = (xz - m.xy) / m.z;
+    let top = m.w - 1.0;
+    let inside = min(min(f.x, f.y), min(top - f.x, top - f.y));
+    if inside <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
+    let t = f - vec2<f32>(i);
+    let a = textureLoad(tex, i, 0);
+    let b = textureLoad(tex, i + vec2<i32>(1, 0), 0);
+    let c = textureLoad(tex, i + vec2<i32>(0, 1), 0);
+    let d = textureLoad(tex, i + vec2<i32>(1, 1), 0);
+    let g = mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+    let wild = g.a * (1.0 - g.b);
+    let cover = max(max(g.g, g.b), wild);
+    return vec4<f32>(cover, smoothstep(0.0, 0.6, g.g), g.b, smoothstep(0.0, 4.0, inside));
+}
 
 struct GpSample {
     albedo: vec3<f32>,
@@ -2533,6 +2568,48 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             base = mix(base, painted, k);
             n = normalize(mix(n, s.n, k));
             roughness = mix(roughness, s.orh.y, k);
+        }
+    }
+
+    // The sward: where grass blades grow, the ground takes their colour as
+    // they thin out and beyond them, so the grass fades into the distance
+    // instead of ending in a line.
+    if gp.sward_band.z > 0.0 {
+        let eye_d = distance(p.xz, u.eye.xz);
+        // Under the blades the ground is the sward's dark floor; out where
+        // they thin it takes the sward's colour as the blades show it.
+        let band = smoothstep(gp.sward_band.x * 0.6, gp.sward_band.y * 0.95, eye_d);
+        {
+            let sw_seed = bitcast<u32>(gp.sward_dry.w);
+            let near = sward_map(sward_near_map, gp.sward_near, p.xz);
+            let far = sward_map(sward_far_map, gp.sward_far, p.xz);
+            // The grass map, then the coarse far map; the sward gives way to
+            // the painted ground again further out, slowly, where the land's
+            // own colours read better than one green.
+            var cover = far.x * far.w;
+            var leafy = far.y;
+            var sw_grain = far.z * far.w;
+            let w_near = near.w;
+            cover = mix(cover, near.x, w_near);
+            leafy = mix(leafy, near.y, w_near);
+            sw_grain = mix(sw_grain, near.z, w_near);
+            // Like the blades: none on steep faces.
+            cover *= smoothstep(0.66, 0.8, n0.y) * (1.0 - dug) * (1.0 - snow_w);
+            var sward = sward_green(p.xz, cover, leafy, gp.sward_dry.rgb, sw_seed);
+            sward = mix(sward, sward_straw(p.xz, 0.55, sw_seed), sw_grain);
+            let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
+            sward = mix(sward, dryish, 0.45 * sward_clump(p.xz, sw_seed) + 0.03);
+            sward *= 0.88 + 0.24 * (sward_patches(p.xz, sw_seed) * 0.5 + 0.5);
+            // The blades' own light (wrapped, lit through) over the ground's,
+            // and the dark floor of the sward under them.
+            // Tufts and the grain of the sward, where a pixel is small enough.
+            let tufts = sw_noise(p.xz * 0.7, sw_seed ^ 0x7E57u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.7))
+                + 0.6 * sw_noise(p.xz * 2.3, sw_seed ^ 0x3A11u) * (1.0 - smoothstep(0.2, 0.6, foot * 2.3));
+            sward *= mix(SWARD_FLOOR, SWARD_MATCH, band) * (0.85 + 0.2 * broad + 0.1 * fine) * (1.0 + 0.16 * tufts)
+                * mix(vec3<f32>(1.0), SWARD_SUN, band);
+            let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
+            let amount = mix(SWARD_FLOOR_AMOUNT, 1.0, band) * gp.sward_band.z * (1.0 - gone);
+            base = mix(base, sward, clamp(cover * 1.4, 0.0, 1.0) * amount);
         }
     }
 

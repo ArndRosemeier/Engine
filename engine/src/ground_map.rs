@@ -31,6 +31,20 @@ impl GroundMap {
         grain: &(dyn Fn(f32, f32) -> f32 + Sync),
         wild: &(dyn Fn(f32, f32) -> f32 + Sync),
     ) -> Self {
+        Self::build_with(center, half, cell, &|x, z| {
+            [height(x, z), green(x, z), grain(x, z), wild(x, z)]
+        })
+    }
+
+    /// Like [`Self::build`], with one call per sample giving `[height,
+    /// green, grain, wild]`, so a generator whose cover depends on its
+    /// height asks for the height once.
+    pub fn build_with(
+        center: Vec2,
+        half: f32,
+        cell: f32,
+        sample: &(dyn Fn(f32, f32) -> [f32; 4] + Sync),
+    ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
         // Snap to the grid so samples stay put in the world as it moves, and
@@ -43,7 +57,7 @@ impl GroundMap {
             .map(|i| {
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
-                let h = height(x, z);
+                let [h, green, grain, wild] = sample(x, z);
                 let unit = |v: f32| {
                     if v.is_finite() {
                         v.clamp(0.0, 1.0)
@@ -53,9 +67,9 @@ impl GroundMap {
                 };
                 [
                     if h.is_finite() { h } else { 0.0 },
-                    unit(green(x, z)),
-                    unit(grain(x, z)),
-                    unit(wild(x, z)),
+                    unit(green),
+                    unit(grain),
+                    unit(wild),
                 ]
             })
             .collect();
