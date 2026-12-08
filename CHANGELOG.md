@@ -7,10 +7,14 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.191 (2026-12-08)
+## 0.192 (2026-12-08)
 
 - New characters and crowds no longer stop a frame when they first appear: their vertices, morph table, reach and baked clips are made on a background thread (they show a frame or two later)
+
 - `ENGINE_LAMP_SHADOWS=N`: at most N lamps cast shadows, to compare frame times (a town's fires and lamps each draw six shadow views every frame).
+## 0.191 (2026-12-07)
+
+- People who go into an open building are seen there: an inn's guests at its seats, the keeper serving and carrying, cooks at the range, a temple's visitors in the pews (TownLife::open_rooms, InteriorFloor); a town's people come out a few a frame and become full characters two a frame, so a town appearing never stalls one
 
 ## 0.190 (2026-12-07)
 
