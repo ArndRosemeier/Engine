@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.204 (2026-12-08)
+
+- Steppe grass: long grass on ground that is not green stands as straw instead of green, and wildflowers keep to green ground.
+
 ## 0.203 (2026-12-08)
 
 - Mesas and buttes for streamed land: landform::Mesas gives flat tops, sheer cliffs, talus and tiers; GroundLayers::with_strata paints layered rock beds on cliffs, near and far; the foot of a cliff is no longer taken for a cave, and flowers keep off bare ground.
