@@ -698,7 +698,16 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             // The painted ground, for grass in its joints: relief, near
             // paint map, their samplers, the paint parameters.
             array(1),
-            array(2),
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
             sampler(3),
             sampler(4),
             wgpu::BindGroupLayoutEntry {

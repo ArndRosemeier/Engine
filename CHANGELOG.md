@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.205 (2026-12-08)
+
+- Up to 64 ground texture sets: each paint map cell keeps its 4 heaviest sets (id and weight), so a big palette costs texture memory for its sets but nothing more per pixel.
+
 ## 0.204 (2026-12-08)
 
 - Steppe grass: long grass on ground that is not green stands as straw instead of green, and wildflowers keep to green ground.

@@ -144,7 +144,7 @@ struct GrassParams {
 @group(3) @binding(0) var ground_map: texture_2d<f32>;
 // The painted ground (struct GroundPaint), for grass in the joints of a set.
 @group(3) @binding(1) var gpg_relief: texture_2d_array<f32>;
-@group(3) @binding(2) var gpg_near: texture_2d_array<f32>;
+@group(3) @binding(2) var gpg_near: texture_2d_array<u32>;
 @group(3) @binding(3) var gpg_layer_sampler: sampler;
 @group(3) @binding(4) var gpg_map_sampler: sampler;
 @group(3) @binding(5) var<uniform> gpg: GroundPaint;
@@ -162,24 +162,19 @@ fn joint_grass(xz: vec2<f32>) -> f32 {
     if min(d.x, d.y) <= 0.0 {
         return 0.0;
     }
-    let uv = ((xz - m.xy) / m.z + 0.5) / m.w;
-    let count = min(i32(gpg.info.x), 16);
+    var wt: GpWeights;
+    gp_map_add(&wt, gpg_near, m, xz, 1.0, i32(gpg.info.x));
     var out = 0.0;
-    for (var q = 0; q < (count + 3) / 4; q++) {
-        let jq = gpg.joints[q];
-        if max(max(jq.x, jq.y), max(jq.z, jq.w)) <= 0.0 {
+    for (var k = 0; k < wt.n; k++) {
+        let i = wt.id[k];
+        let j = gpg.joints[i / 4][i % 4];
+        let w = wt.w[k];
+        if j <= 0.0 || w < 0.25 {
             continue;
         }
-        let wq = textureSampleLevel(gpg_near, gpg_map_sampler, uv, q, 0.0);
-        for (var c = 0; c < 4; c++) {
-            let i = q * 4 + c;
-            if i >= count || jq[c] <= 0.0 || wq[c] < 0.25 {
-                continue;
-            }
-            let ruv = vec2<f32>(xz.x, -xz.y) * gpg.inv_tile[q][c];
-            let relief = textureSampleLevel(gpg_relief, gpg_layer_sampler, ruv, i, 0.0).a;
-            out = max(out, jq[c] * (1.0 - smoothstep(0.1, 0.28, relief)) * smoothstep(0.25, 0.6, wq[c]));
-        }
+        let ruv = vec2<f32>(xz.x, -xz.y) * gpg.inv_tile[i / 4][i % 4];
+        let relief = textureSampleLevel(gpg_relief, gpg_layer_sampler, ruv, i, 0.0).a;
+        out = max(out, j * (1.0 - smoothstep(0.1, 0.28, relief)) * smoothstep(0.25, 0.6, w));
     }
     return out;
 }
