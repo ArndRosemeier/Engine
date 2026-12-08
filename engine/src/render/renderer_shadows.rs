@@ -284,24 +284,11 @@ impl Renderer {
                 if slot >= CASCADES {
                     continue;
                 }
-                // A cascade that moved since it was last drawn cannot hit its
-                // cache, and filling the cache costs a second draw of every
-                // still caster: while the camera walks (every frame in a
-                // forest, measured 5.6 -> 10.4 ms of shadow pass on an RTX
-                // 5070) the cascade is drawn plain. The cache fills once it
-                // holds still for a frame.
-                let vp_bits = self.shadow_vp[slot].to_cols_array().map(f32::to_bits);
-                let steady = self.shadow_last_vp[slot] == Some(vp_bits);
-                self.shadow_last_vp[slot] = Some(vp_bits);
-                if !steady {
-                    continue;
-                }
                 // Far cascades cache swaying trees as still: their sway is
                 // smaller than a texel there, and a forest redrawn into every
                 // cascade every frame cost 8 ms of shadow pass (PyrionDesktop).
                 let still_sway = slot >= shadow_still_sway_from();
                 let (fixed, moving) = self.split_static_casters(&selections[i], still_sway);
-                selections[i] = moving;
                 let key = shadow::StaticShadowKey {
                     vp: self.shadow_vp[slot].to_cols_array().map(f32::to_bits),
                     epoch: self.static_shadow_epoch,
@@ -313,6 +300,16 @@ impl Renderer {
                     casters: caster_hash(&fixed, world.living_in())
                         ^ self.static_caster_gen[slot].wrapping_mul(0x9E37_79B9_7F4A_7C15),
                 };
+                // Filling the cache costs a second draw of every still
+                // caster, a clear and a copy. A cascade whose key changed
+                // since it was last drawn (the camera walked, streamed land
+                // came and went, a batch was rewritten) would throw that
+                // away at once: it is drawn plain, and the cache fills once
+                // the key held for one draw. Walking a forest, filling on
+                // every new key cost 9-10 ms of shadow pass against 5.5 ms
+                // plain (RTX 5070).
+                let steady = self.shadow_last_key[slot] == Some(key);
+                self.shadow_last_key[slot] = Some(key);
                 let cache = self
                     .shadow
                     .static_cache
@@ -321,11 +318,17 @@ impl Renderer {
                 let fresh = cache.keys[slot].is_some_and(|(k, at)| {
                     k == key && self.frame_no.saturating_sub(at) < STATIC_SHADOW_MAX_AGE
                 });
+                if !fresh && !steady {
+                    self.gpu_stats.shadow_cache_plain += 1;
+                    continue;
+                }
+                selections[i] = moving;
                 if fresh {
                     uses[i] = ShadowCacheUse::Hit;
                     self.gpu_stats.shadow_cache_hits += 1;
                 } else {
                     uses[i] = ShadowCacheUse::Miss;
+                    self.gpu_stats.shadow_cache_fills += 1;
                     cache.keys[slot] = Some((key, self.frame_no));
                     statics.push((i, fixed));
                 }

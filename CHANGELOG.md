@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.200 (2026-12-08)
+
+- The sun's shadow cache fills only when a cascade's casters held still for one draw; walking through woods it drew everything twice. The hitch log counts cache fills and plain draws.
+
 ## 0.199 (2026-12-08)
 
 - Walking through woods costs far less shadow drawing: a sun cascade that moved since it was last drawn is drawn plain instead of refilling its still-shadow cache every frame
