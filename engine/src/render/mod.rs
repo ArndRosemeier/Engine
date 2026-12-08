@@ -977,6 +977,9 @@ pub struct Renderer {
     /// Per sun cascade: goes up when a static caster in its view changes
     /// (the GPU shadow scene's part of the static cache key).
     static_caster_gen: [u64; shadow::CASCADE_COUNT],
+    /// Each sun cascade's light matrix when it was last drawn (bits): the
+    /// static cache is used only while a cascade holds still.
+    shadow_last_vp: [Option<[u32; 16]>; shadow::CASCADE_COUNT],
     /// Goes up whenever textures and materials are synced (their bind
     /// groups may be new).
     materials_synced: u64,

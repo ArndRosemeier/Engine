@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.199 (2026-12-08)
+
+- Walking through woods costs far less shadow drawing: a sun cascade that moved since it was last drawn is drawn plain instead of refilling its still-shadow cache every frame
+
 ## 0.198 (2026-12-08)
 
 - Hidden doorways are skipped also while the GPU profile runs (its wait mapped the answers before they were read)

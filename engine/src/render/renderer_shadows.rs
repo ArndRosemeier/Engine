@@ -284,6 +284,18 @@ impl Renderer {
                 if slot >= CASCADES {
                     continue;
                 }
+                // A cascade that moved since it was last drawn cannot hit its
+                // cache, and filling the cache costs a second draw of every
+                // still caster: while the camera walks (every frame in a
+                // forest, measured 5.6 -> 10.4 ms of shadow pass on an RTX
+                // 5070) the cascade is drawn plain. The cache fills once it
+                // holds still for a frame.
+                let vp_bits = self.shadow_vp[slot].to_cols_array().map(f32::to_bits);
+                let steady = self.shadow_last_vp[slot] == Some(vp_bits);
+                self.shadow_last_vp[slot] = Some(vp_bits);
+                if !steady {
+                    continue;
+                }
                 // Far cascades cache swaying trees as still: their sway is
                 // smaller than a texel there, and a forest redrawn into every
                 // cascade every frame cost 8 ms of shadow pass (PyrionDesktop).
