@@ -145,6 +145,22 @@ pub fn log_model(species: TreeSpecies, variant: u32) -> EngineResult<TreeModel> 
     deadwood(species, variant, true)
 }
 
+/// A fern (bracken): a rosette of arching fronds about knee high, for
+/// forest floors and shady banks; three detail levels like a shrub. Its
+/// `height` is the frond tops, `crown_radius` how far the fronds reach.
+pub fn fern_model(variant: u32) -> EngineResult<TreeModel> {
+    let ([near, mid, far], height, reach) = grow::build_fern(variant % 64);
+    let empty = grow::Part::default();
+    Ok(TreeModel {
+        near: textured_mesh(&empty, &near, 12, 0.85, None)?,
+        mid: textured_mesh(&empty, &mid, 12, 0.85, None)?,
+        far: far_mesh(&far)?,
+        height,
+        trunk_radius: 0.0,
+        crown_radius: reach,
+    })
+}
+
 fn deadwood(species: TreeSpecies, variant: u32, log: bool) -> EngineResult<TreeModel> {
     let ([near, mid, far], height, radius) =
         grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
@@ -377,6 +393,27 @@ mod tests {
         }
         let shrub = shrub_model(0).expect("shrub grows");
         assert!(shrub.height < 3.0);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn ferns_spread_low_and_wide() {
+        for v in 0..3 {
+            let f = fern_model(v).expect("fern");
+            let (lo, hi) = f.near.bounds().expect("fern bounds");
+            assert!(
+                hi.y < 1.2 && lo.y > -0.1,
+                "fern {v} stays knee high: {lo} {hi}"
+            );
+            assert!(
+                hi.x - lo.x > 0.8 && hi.z - lo.z > 0.8,
+                "fern {v} spreads: {lo} {hi}"
+            );
+            assert!(
+                f.near.face_count() > f.mid.face_count() && f.mid.face_count() > f.far.face_count()
+            );
+            assert!(f.near.albedo().is_some(), "fronds wear the leaf texture");
+        }
     }
 
     #[test]

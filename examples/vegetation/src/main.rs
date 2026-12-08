@@ -7,7 +7,8 @@
 //! `ENGINE_WIND=1.5` blows harder (0 calm .. 2 storm), `ENGINE_SEASON=0.8`
 //! turns the leaves, `ENGINE_SKY_HOUR=17.5` sets the time of day,
 //! `ENGINE_ROCKS_CLOSE=1` looks at the rocks up close, `ENGINE_VEG_NEW=1` at
-//! the newest species (spruce and fir) and `ENGINE_VEG_NEW=2` at the trees in bloom.
+//! the newest species (spruce and fir) and `ENGINE_VEG_NEW=2` at the trees in bloom,
+//! `ENGINE_VEG_NEW=3` at a patch of ferns.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -67,6 +68,20 @@ fn main() -> EngineResult<()> {
                 let mine: Vec<Place> = shrubs.iter().skip(v as usize).step_by(2).copied().collect();
                 let id = world.spawn_lod(shrub_model(v)?.lod_levels())?;
                 world.set_lod_places(id, &mine)?;
+            }
+            // Ferns: a patch of bracken under the spruces (view ENGINE_VEG_NEW=3).
+            for v in 0..3u32 {
+                let ferns = (0..14)
+                    .map(|i| {
+                        let a = (i * 3 + v as usize) as f32 * 2.4;
+                        let r = 0.8 + ((i * 7 + v as usize * 5) % 11) as f32 * 0.35;
+                        Place::at(300.0 + a.cos() * r * 1.6, 0.0, 10.0 + a.sin() * r)?
+                            .yaw_deg(i as f32 * 71.0)?
+                            .scale(0.8 + (i % 4) as f32 * 0.12)
+                    })
+                    .collect::<EngineResult<Vec<Place>>>()?;
+                let id = world.spawn_lod(fern_model(v)?.lod_levels())?;
+                world.set_lod_places(id, &ferns)?;
             }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
@@ -160,8 +175,13 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            let x = if which == "2" { 230.0 } else { 160.0 };
-            world.look_first_person(Vec3::new(x, 5.0, 2.0), 0.0, 4.0);
+            if which == "3" {
+                // Ferns from standing height.
+                world.look_first_person(Vec3::new(300.0, 1.7, 4.5), 0.0, -14.0);
+            } else {
+                let x = if which == "2" { 230.0 } else { 160.0 };
+                world.look_first_person(Vec3::new(x, 5.0, 2.0), 0.0, 4.0);
+            }
         } else if std::env::var_os("ENGINE_ROCKS_CLOSE").is_some() {
             world.look_first_person(Vec3::new(-44.0, 1.6, 6.5), 0.0, -12.0);
         } else if close {
