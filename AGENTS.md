@@ -485,6 +485,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Eyes that live up close: blinks, darts, a gaze leading the head, wet eyes with depth | `examples/eyes` |
 | A doorway to land kilometres away in a streamed world (portal far side loaded and drawn) | `examples/portal_world` |
 | Stumps and fallen logs among the trees, in each species' own bark (`stump_model`, `log_model`) | README "Engine modules" (`vegetation`), `examples/open_world` |
+| Ferns (bracken) on forest floors and shady banks (`fern_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=3`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Speed and quality settings | README "Quality and performance" |

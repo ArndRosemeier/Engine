@@ -9,7 +9,7 @@
 
 use super::rng::{noise2, noise3, smoothstep, Rng};
 use super::species::{species_cfg, CardMode, Kind, LenRef, SpeciesCfg};
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 const DEG: f32 = PI / 180.0;
@@ -1446,6 +1446,119 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
         mid_wood,
         mid_leaves,
     }
+}
+
+// -------------------------------------------------------------------------
+// Fern
+// -------------------------------------------------------------------------
+
+/// A fern: a rosette of arching fronds from the ground (the palm's frond
+/// leaf cell, small), near/mid parts and a far hull; height and spread.
+pub(crate) fn build_fern(variant: u32) -> ([Part; 3], f32, f32) {
+    let mut rng = Rng::from(&["fern", "bracken"], variant);
+    let size = rng.range(0.75, 1.25);
+    let n = rng.int(12, 18);
+    let mut leaves = Part::default();
+    let mut mid = Part::default();
+    let mut far = Part::default();
+    let mut az = rng.range(0.0, TAU);
+    let mut top: f32 = 0.0;
+    let mut reach: f32 = 0.0;
+    let green = [0.16, 0.26, 0.08];
+    for i in 0..n {
+        let elev = rng.range(30.0, 58.0) * DEG;
+        let len = rng.range(0.6, 1.05) * size;
+        let dir0 = Vec3::new(az.cos() * elev.cos(), elev.sin(), az.sin() * elev.cos());
+        let fs = 7;
+        let sl = len / fs as f32;
+        let mut fd = dir0;
+        let mut c = Vec3::new(0.0, 0.02, 0.0) + dir0 * 0.04;
+        let half_w = 0.26 * len;
+        let tint = rng.float();
+        let mut ring = Vec::with_capacity(fs + 1);
+        for k in 0..=fs {
+            let t = k as f32 / fs as f32;
+            if k > 0 {
+                // Arching: rises, then bows over towards the tip.
+                fd = (fd + UP * (-(0.15 + 0.7 * t) * sl * 2.6)).normalize();
+                c += fd * sl;
+            }
+            let mut side = fd.cross(UP);
+            if side.length_squared() < 1e-4 {
+                side = Vec3::new(az.sin(), 0.0, -az.cos());
+            }
+            let side = side.normalize();
+            let up_p = side.cross(fd).normalize();
+            // Widest a third of the way out, a point at the tip.
+            let w = half_w
+                * (1.0 - (t - 0.35).abs() * 1.1).clamp(0.25, 1.0)
+                * if k == fs { 0.2 } else { 1.0 };
+            ring.push((c, side, up_p, w, t));
+            top = top.max(c.y);
+            reach = reach.max(Vec2::new(c.x, c.z).length());
+        }
+        let add = |part: &mut Part| {
+            let base = part.verts.len() as u32;
+            for &(c, side, up_p, w, t) in &ring {
+                let n_l = (up_p * 0.6 + UP * 0.4).normalize();
+                let wind = 0.25 + 0.45 * t;
+                let occ = 0.45 * (1.0 - t);
+                let [u0, v_l] = cell_uv(12, t, 1.0, 2.0);
+                let [_, v_c] = cell_uv(12, t, 0.5, 2.0);
+                let [_, v_r] = cell_uv(12, t, 0.0, 2.0);
+                part.vert(
+                    c - side * w + up_p * (w * 0.3),
+                    n_l,
+                    [u0, v_l],
+                    wind,
+                    tint,
+                    occ,
+                );
+                part.vert(c - up_p * 0.01, n_l, [u0, v_c], wind, tint, occ);
+                part.vert(
+                    c + side * w + up_p * (w * 0.3),
+                    n_l,
+                    [u0, v_r],
+                    wind,
+                    tint,
+                    occ,
+                );
+            }
+            for k in 0..fs as u32 {
+                let a = base + k * 3;
+                let b = a + 3;
+                for [x, y, z] in [
+                    [a, b, a + 1],
+                    [a + 1, b, b + 1],
+                    [a + 1, b + 1, a + 2],
+                    [a + 2, b + 1, b + 2],
+                ] {
+                    part.tri(x, y, z);
+                    part.tri(x, z, y);
+                }
+            }
+        };
+        add(&mut leaves);
+        if i % 2 == 0 {
+            add(&mut mid);
+        }
+        // Far: one flat ribbon per frond, every other frond.
+        if i % 2 == 0 {
+            let (c0, ..) = ring[0];
+            let (cm, sm, _, wm, _) = ring[fs / 2];
+            let (ct, ..) = ring[fs];
+            let idx: Vec<u32> = [c0, cm + sm * wm, ct, cm - sm * wm]
+                .iter()
+                .map(|p| far_push(&mut far, *p, UP, 1.0, 0.0, green, green, 0.4))
+                .collect();
+            for [x, y, z] in [[0, 1, 3], [1, 2, 3]] {
+                far.tri(idx[x], idx[y], idx[z]);
+                far.tri(idx[x], idx[z], idx[y]);
+            }
+        }
+        az += 137.5 * DEG + rng.range(-0.2, 0.2);
+    }
+    ([leaves, mid, far], top, reach)
 }
 
 // -------------------------------------------------------------------------
