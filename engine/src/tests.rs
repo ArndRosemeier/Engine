@@ -1213,6 +1213,117 @@ fn disabled_portal_openings_remain_stencil_only() {
         .unwrap()
         .is_empty());
 }
+/// A doorway that works from both sides: two portals back to back.
+fn two_sided_doorway(world: &mut crate::World) -> [crate::EntityId; 4] {
+    let far = Vec3::new(2000.0, 1.1, 0.0);
+    let mut open = |at: Vec3, yaw: f32| {
+        world
+            .place(
+                Mesh::opening(1.2, 2.2).unwrap(),
+                Place::new(at.x, at.y, at.z).with_yaw_deg(yaw),
+            )
+            .unwrap()
+    };
+    // Fronts: the near end faces +Z, the far end -Z; backs the other way.
+    let a = open(Vec3::new(0.0, 1.1, 0.0), 0.0);
+    let b = open(far, 180.0);
+    let a_back = open(Vec3::new(0.0, 1.1, 0.0), 180.0);
+    let b_back = open(far, 0.0);
+    world
+        .create_portal(a, b, crate::PortalSettings::TELEPORTING)
+        .unwrap();
+    world
+        .create_portal(a_back, b_back, crate::PortalSettings::TELEPORTING)
+        .unwrap();
+    [a, b, a_back, b_back]
+}
+
+#[test]
+fn a_two_sided_doorway_shows_one_face_from_each_side() {
+    let mut world = crate::World::default();
+    let [a, b, a_back, b_back] = two_sided_doorway(&mut world);
+    let space = crate::SpaceId::DEFAULT;
+    // From the front only the front face is looked through, from behind
+    // only the back face.
+    let eye = Vec3::new(0.0, 1.6, 5.0);
+    // (The list is of openings faced, nearest first: the far end, 2 km to
+    // the side, may be in it too; the renderer's frustum drops that one.)
+    let front = world.visible_portals(eye, -Vec3::Z, space).unwrap();
+    assert_eq!((front[0].src, front[0].dst), (a, b));
+    assert!(front.iter().all(|p| p.src != a_back));
+    let behind = world
+        .visible_portals(Vec3::new(0.0, 1.6, -5.0), Vec3::Z, space)
+        .unwrap();
+    assert_eq!((behind[0].src, behind[0].dst), (a_back, b_back));
+    assert!(behind.iter().all(|p| p.src != a));
+    // The view through the front comes out of the far end's front. The far
+    // end's back face lies in that same plane, facing the view's eye: it
+    // must not be looked through (it would show the near side again).
+    let through = crate::portal::portal_matrix(front[0].src_transform, front[0].dst_transform);
+    let (eye2, look2) = (
+        through.transform_point3(eye),
+        through.transform_vector3(-Vec3::Z),
+    );
+    let unfiltered = world.visible_portals(eye2, look2, space).unwrap();
+    assert!(unfiltered.iter().any(|p| p.src == b_back));
+    let entry = Some((front[0].dst_center, front[0].dst_normal));
+    let past = world
+        .visible_portals_past(eye2, look2, space, entry)
+        .unwrap();
+    assert!(past.iter().all(|p| p.src != b_back && p.src != b));
+    // An opening well in front of the plane the view came out of still shows.
+    let beyond = world
+        .place(
+            Mesh::opening(1.2, 2.2).unwrap(),
+            Place::new(2000.0, 1.1, -8.0).with_yaw_deg(0.0),
+        )
+        .unwrap();
+    let elsewhere = world
+        .place(
+            Mesh::opening(1.2, 2.2).unwrap(),
+            Place::new(-500.0, 1.1, 0.0),
+        )
+        .unwrap();
+    world
+        .create_portal(beyond, elsewhere, crate::PortalSettings::TELEPORTING)
+        .unwrap();
+    let seen = world
+        .visible_portals_past(eye2, look2, space, entry)
+        .unwrap();
+    assert!(seen.iter().any(|p| p.src == beyond));
+}
+
+#[test]
+fn a_two_sided_doorway_is_walked_through_from_both_sides() {
+    // From the front: out of the far end's front, walking on.
+    let mut world = crate::World::default();
+    two_sided_doorway(&mut world);
+    let mut pos = Vec3::new(0.2, 1.6, 1.0);
+    let mut yaw = 180.0_f32;
+    assert!(world.travel(&mut pos, &mut yaw).is_none());
+    pos.z = -0.1;
+    assert!(world.travel(&mut pos, &mut yaw).is_some());
+    // The far end's front faces -Z.
+    assert!((pos.x - 2000.2).abs() < 1e-2 && pos.z < 0.0, "at {pos}");
+    assert!((yaw.rem_euclid(360.0) - 180.0).abs() < 1e-2);
+    // Walking on does not fall back through the far end's back face.
+    pos.z -= 0.5;
+    assert!(world.travel(&mut pos, &mut yaw).is_none());
+
+    // From behind: out of the far end's back, walking on.
+    let mut world = crate::World::default();
+    two_sided_doorway(&mut world);
+    let mut pos = Vec3::new(0.2, 1.6, -1.0);
+    let mut yaw = 0.0_f32;
+    assert!(world.travel(&mut pos, &mut yaw).is_none());
+    pos.z = 0.1;
+    assert!(world.travel(&mut pos, &mut yaw).is_some());
+    assert!((pos.x - 2000.2).abs() < 1e-2 && pos.z > 0.0, "at {pos}");
+    assert!(yaw.rem_euclid(360.0).abs() < 1e-2 || (yaw.rem_euclid(360.0) - 360.0).abs() < 1e-2);
+    pos.z += 0.5;
+    assert!(world.travel(&mut pos, &mut yaw).is_none());
+}
+
 #[test]
 fn destroy_portal_stops_crossing() {
     let mut world = crate::World::default();
@@ -5404,4 +5515,31 @@ fn a_roof_is_overhead_only_under_what_stays_put() {
         "under a fixed beam"
     );
     assert!(!world.roof_over((0.0, f32::NAN, 0.0), 10.0));
+}
+
+#[test]
+#[ignore = "full"]
+fn ground_stones_are_checked_and_found() {
+    use crate::ground_paint::{GroundLayers, Stones};
+    use crate::texgen::NaturalLayer;
+    let set = NaturalLayer::Sand.generate(16);
+    let layers = GroundLayers::new(vec![set.clone(), set]).expect("two sets");
+    assert!(!layers.has_stones());
+    let red = crate::color::rgb(184, 112, 74);
+    let stony = layers
+        .clone()
+        .with_stones(1, Stones::new(0.5, 0.3, red))
+        .expect("stones");
+    assert!(stony.has_stones() && stony.stones()[0].is_none());
+    assert!(layers
+        .clone()
+        .with_stones(2, Stones::new(0.5, 0.3, red))
+        .is_err());
+    assert!(layers
+        .clone()
+        .with_stones(0, Stones::new(1.5, 0.3, red))
+        .is_err());
+    assert!(layers
+        .with_stones(0, Stones::new(0.5, f32::NAN, red))
+        .is_err());
 }

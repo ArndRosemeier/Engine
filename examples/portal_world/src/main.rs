@@ -9,8 +9,13 @@
 //! `World::set_far_views` loads a destination before its portal exists (a
 //! spell's cast); this example uses it for the first frame.
 //!
+//! The doorway works from both sides: a portal has one face (an opening
+//! shows the other place to who stands in front of it and nothing from
+//! behind), so a free-standing doorway is two portals back to back.
+//!
 //! Controls: W/S walk, A/D turn, Esc quits. `PORTAL_WORLD_VIEW=look` stands
-//! still in front of the portal; the default walks through it after 3 s.
+//! still in front of the portal, `behind` behind it; the default walks
+//! through it after 3 s.
 use engine::prelude::*;
 use engine::stream::{StreamSettings, Tile, WorldGenerator, WorldStream};
 
@@ -113,7 +118,9 @@ fn main() -> EngineResult<()> {
     // `there` stands where the view through the portal looks from, at the
     // far end, for comparing the two pictures.
     let there = view == "there";
-    let look_only = view == "look" || there;
+    // `behind` looks through the doorway's back face.
+    let behind = view == "behind";
+    let look_only = view == "look" || there || behind;
     let dist: f32 = std::env::var("PORTAL_WORLD_DIST")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -169,8 +176,23 @@ fn main() -> EngineResult<()> {
                 Place::new(far.x, far.y + OPEN_H * 0.5, far.z).with_yaw_deg(180.0),
             )?;
             world.create_portal(a, b, PortalSettings::TELEPORTING)?;
+            // The back faces: the same openings turned round, linked to
+            // each other. Walking in from behind comes out behind the far end.
+            let a_back = world.place(
+                Mesh::opening(OPEN_W, OPEN_H)?,
+                Place::new(near.x, near.y + OPEN_H * 0.5, near.z).with_yaw_deg(180.0),
+            )?;
+            let b_back = world.place(
+                Mesh::opening(OPEN_W, OPEN_H)?,
+                Place::new(far.x, far.y + OPEN_H * 0.5, far.z),
+            )?;
+            world.create_portal(a_back, b_back, PortalSettings::TELEPORTING)?;
 
             pos = Vec3::new(near.x + 0.6, near.y + 1.7, near.z + dist);
+            if behind {
+                pos = Vec3::new(near.x + 0.6, near.y + 1.7, near.z - dist);
+                yaw = 0.0;
+            }
             if there {
                 pos = Vec3::new(far.x + 0.6, far.y + 1.7, far.z + dist);
             }

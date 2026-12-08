@@ -43,6 +43,34 @@ pub struct GroundLayers {
     strata: [Option<Strata>; MAX_GROUND_LAYERS],
     /// The mean linear luma of each strata layer's albedo.
     strata_luma: [f32; MAX_GROUND_LAYERS],
+    stones: [Option<Stones>; MAX_GROUND_LAYERS],
+}
+
+/// Loose stones lying on a layer near the camera: pebbles, grit and fist
+/// to head sized stones on a desert floor, a scree, a forest track
+/// ([`GroundLayers::with_stones`]). Made on the GPU round the camera like
+/// the grass blades, so they cost no memory, and drawn with the grass (the
+/// terrain needs its grass on).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stones {
+    /// How many: about stones per 0.1 m² close by where the layer covers the
+    /// ground, 0..1 (0.15 a scatter, 0.5 a stony floor, 1 a scree).
+    pub amount: f32,
+    /// The largest stones' size across, metres (most are much smaller).
+    pub size: f32,
+    /// Their colour (sRGB, varied stone by stone).
+    pub color: crate::color::Color,
+}
+
+impl Stones {
+    /// `amount` stones up to `size` metres across, in `color`.
+    pub fn new(amount: f32, size: f32, color: crate::color::Color) -> Self {
+        Self {
+            amount,
+            size,
+            color,
+        }
+    }
 }
 
 /// Level beds of rock on a layer's steep faces: the red, ochre and cream
@@ -108,6 +136,7 @@ impl GroundLayers {
             joints: [0.0; MAX_GROUND_LAYERS],
             strata: [None; MAX_GROUND_LAYERS],
             strata_luma: [0.0; MAX_GROUND_LAYERS],
+            stones: [None; MAX_GROUND_LAYERS],
         })
     }
 
@@ -168,6 +197,34 @@ impl GroundLayers {
         self.strata[layer] = Some(strata);
         self.strata_luma[layer] = mean_luma(&self.layers[layer]);
         Ok(self)
+    }
+
+    /// Loose stones lie on layer `layer` near the camera ([`Stones`]).
+    pub fn with_stones(mut self, layer: usize, stones: Stones) -> EngineResult<Self> {
+        let ok = (0.0..=1.0).contains(&stones.amount)
+            && stones.size.is_finite()
+            && (0.01..=2.0).contains(&stones.size);
+        if layer >= self.layers.len() || !ok {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: stones on layer {layer} of {} (amount {} must be 0..1, size {} 0.01..2 m)",
+                self.layers.len(),
+                stones.amount,
+                stones.size
+            )));
+        }
+        self.stones[layer] = Some(stones);
+        Ok(self)
+    }
+
+    pub fn stones(&self) -> &[Option<Stones>; MAX_GROUND_LAYERS] {
+        &self.stones
+    }
+
+    /// Whether any layer has loose stones.
+    pub fn has_stones(&self) -> bool {
+        self.stones
+            .iter()
+            .any(|s| s.is_some_and(|s| s.amount > 0.0))
     }
 
     pub fn strata(&self) -> &[Option<Strata>; MAX_GROUND_LAYERS] {

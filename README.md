@@ -282,6 +282,12 @@ show through a doorway to land past the far map, and grass grows there too
 portal each frame has grass). Sun shadows fall there too: a fifth
 cascade, 120 m round the first far view, drawn every other frame while there
 is one. Not yet on the far side: GI.
+An opening has one face: from behind it shows nothing (right for a door in
+a wall). A free-standing doorway that works from both sides is two portals
+back to back: a second pair of openings in the same places turned by 180°,
+linked to each other. Each side then looks and walks through its own face
+(in from behind comes out behind the far end), and a view through one face
+never looks back through the other (`PORTAL_WORLD_VIEW=behind`).
 
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
@@ -344,6 +350,12 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+A layer can carry loose stones near the camera, real little stones lying on it, not
+painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
+0.15 a scatter, 0.5 a stony floor, 1 a scree; the largest stones' size in metres, most are
+much smaller; their colour). They are made on the GPU round the camera like the grass
+blades (out to about 18 m, fading out), cost no memory, gather in drifts and take the
+mix of the sets under them, and need the terrain's grass on.
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world`.
 

@@ -108,6 +108,7 @@ impl Renderer {
                     draw_environment,
                     use_cull,
                 },
+            entry,
         } = level;
         let level = depth;
         let look = camera.target() - camera.eye();
@@ -115,7 +116,7 @@ impl Renderer {
             return;
         }
         let portals = world
-            .visible_portals(camera.eye(), look, space)
+            .visible_portals_past(camera.eye(), look, space, entry)
             .expect("portal visibility invariants must hold while rendering");
         // The live view reuses the main uniform slot, which the depth prepass
         // and the terrain bundle were drawn with: their depths must match.
@@ -251,6 +252,7 @@ impl Renderer {
                         draw_environment: dest_env,
                         use_cull: false,
                     },
+                    entry: Some((visible.dst_center, visible.dst_normal)),
                 },
                 main_cull,
                 None,

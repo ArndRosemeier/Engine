@@ -147,6 +147,10 @@ impl Renderer {
                             n: map.n,
                             dry: [d.x, d.y, d.z],
                             flowers: *flowers,
+                            stones: world
+                                .voxel_terrain()
+                                .and_then(|t| t.ground_layers())
+                                .is_some_and(|l| l.has_stones()),
                         })
                     }
                     None => None,
@@ -224,6 +228,10 @@ impl Renderer {
                             n: map.n,
                             dry: [d.x, d.y, d.z],
                             flowers,
+                            stones: world
+                                .voxel_terrain()
+                                .and_then(|t| t.ground_layers())
+                                .is_some_and(|l| l.has_stones()),
                         }),
                     },
                 ));
