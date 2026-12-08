@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.208 (2026-12-08)
+## 0.209 (2026-12-08)
 
 - Hand IK finds a four-legged rig's front paws (fore_paw.L/R), so an animal can reach for a point
+
+## 0.208 (2026-12-08)
+
+- Grass tufts no longer sit on a chess grid: each blade joins the nearest tuft on a turned, noise-bent lattice, some blades stand loose between tufts, and both grass grids share the tufts.
 
 ## 0.207 (2026-12-08)
 
