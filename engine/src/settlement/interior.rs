@@ -297,6 +297,7 @@ struct Spot {
 }
 
 /// The floor a person can walk to, on a 0.2 m grid.
+#[derive(Clone, Debug)]
 struct Reach {
     a0: f64,
     b0: f64,
@@ -5216,6 +5217,91 @@ pub fn interior_blocked(
             && (a - f.a).abs() < f.w / 2.0 + r
             && (b - f.b).abs() < f.d / 2.0 + r
     })
+}
+
+/// One storey's floor as someone on foot finds it: where a body can stand,
+/// and the ways across it between any two places (a seat, the counter's
+/// back, the door).
+#[derive(Clone, Debug)]
+pub struct InteriorFloor {
+    reach: Reach,
+}
+
+impl InteriorFloor {
+    /// The floor of `storey` that can be walked to from where one first
+    /// stands on it (inside the door, off the top of the stairs).
+    pub fn new(plan: &InteriorPlan, storey: usize) -> InteriorFloor {
+        let s = &plan.storeys[storey];
+        // From the threshold in: the doorway's own floor is walked too.
+        let reach = reach_grid(s.a0, s.a1, s.b0 - 0.4, s.b1, s.entry, |a, b, r| {
+            interior_blocked(plan, a, b, r, storey, true)
+        });
+        InteriorFloor { reach }
+    }
+
+    /// Whether a body can stand at (a, b).
+    pub fn free(&self, a: f64, b: f64) -> bool {
+        self.reach.at(a, b)
+    }
+
+    /// The free place nearest to (a, b), within `within` metres.
+    pub fn nearest_free(&self, a: f64, b: f64, within: f64) -> Option<[f64; 2]> {
+        if self.free(a, b) {
+            return Some([a, b]);
+        }
+        let mut d = 0.2;
+        while d <= within + 1e-9 {
+            let n = ((2.0 * PI * d / 0.2).ceil() as usize).max(8);
+            let hit = (0..n)
+                .map(|k| {
+                    let t = k as f64 * 2.0 * PI / n as f64;
+                    [a + d * t.cos(), b + d * t.sin()]
+                })
+                .find(|p| self.free(p[0], p[1]));
+            if hit.is_some() {
+                return hit;
+            }
+            d += 0.2;
+        }
+        None
+    }
+
+    fn clear(&self, p: [f64; 2], q: [f64; 2]) -> bool {
+        let len = (q[0] - p[0]).hypot(q[1] - p[1]);
+        let n = (len / 0.1).ceil().max(1.0) as usize;
+        (0..=n).all(|k| {
+            let t = k as f64 / n as f64;
+            self.free(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+        })
+    }
+
+    /// The way from `from` to `to` over free floor, in straight legs. The
+    /// ends may be places one cannot stand on but reaches from beside them
+    /// (a stool, a bench): the way starts and ends with the step onto them.
+    /// None when no free floor lies within 1.4 m of an end, or none joins them.
+    pub fn route(&self, from: [f64; 2], to: [f64; 2]) -> Option<Vec<[f64; 2]>> {
+        let s = self.nearest_free(from[0], from[1], 1.4)?;
+        let e = self.nearest_free(to[0], to[1], 1.4)?;
+        let cells = self.reach.route(s, e, 0.15)?;
+        // Straight legs: from each point to the farthest one in clear sight.
+        let mut pts = vec![s];
+        pts.extend(cells.into_iter().skip(1));
+        pts.push(e);
+        let mut out = vec![from];
+        let mut i = 0;
+        while i + 1 < pts.len() {
+            let j = (i + 1..pts.len())
+                .rev()
+                .find(|&j| j == i + 1 || self.clear(pts[i], pts[j]))
+                .expect("the next point is always taken");
+            out.push(pts[i]);
+            i = j;
+        }
+        out.push(pts[pts.len() - 1]);
+        out.push(to);
+        out.dedup_by(|x, y| (x[0] - y[0]).hypot(x[1] - y[1]) < 1e-6);
+        Some(out)
+    }
 }
 
 #[cfg(test)]

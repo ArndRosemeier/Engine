@@ -12,10 +12,13 @@ use std::sync::Arc;
 pub const HOUR_S: f64 = 60.0;
 
 /// Puts the town's people down; `share` of each household walks about.
+/// `interiors`: the town is drawn with its open buildings' insides, so the
+/// people who go into one are seen at their places in it.
 pub fn plant(
     world: &mut World,
     plan: &TownPlan,
     share: f64,
+    interiors: bool,
 ) -> EngineResult<(Townsfolk, LifeTownId)> {
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = here.join("../model_viewer/assets");
@@ -31,7 +34,10 @@ pub fn plant(
             .walk_speed(1.3)
             .near(30.0, 24),
     )?;
-    let life = TownLife::new(plan, plan.seed, share);
+    let mut life = TownLife::new(plan, plan.seed, share);
+    if interiors {
+        life.open_rooms(plan);
+    }
     let looks = vec![look; life.residents.len()];
     let town = folk.add_town(world, life, looks)?;
     Ok((folk, town))

@@ -18,6 +18,11 @@ impl World {
     /// box's middle and turn (its stretch and scale are ignored); `half` its
     /// half extents. Rays and sphere sweeps hit it ([`Self::cast_ray`],
     /// [`Self::cast_sphere`], a follow camera's pull-in), with no entity.
+    /// [`Self::slide`] knows it too (unless it is tilted: a ramp, a stair).
+    ///
+    /// Its collider is there from the start and stays. For the many small
+    /// things of a land (trunks, posts, rocks) use [`Self::add_solids`]:
+    /// those get a collider only while a body is near.
     pub fn add_collider_box(&mut self, place: Place, half: Vec3) -> EngineResult<ColliderBox> {
         if !(half.is_finite() && half.min_element() > 0.0) {
             return Err(EngineError::InvalidValue(format!(
@@ -29,12 +34,14 @@ impl World {
         self.next_id += 1;
         self.physics
             .add_solid_box(COLLIDER_BOX_OWNER, id, pos, rot, half);
+        self.index_collider_box(id, &place, pos, half);
         Ok(ColliderBox(id))
     }
 
     /// Take a collider box away (whatever rested on it wakes and falls).
     pub fn remove_collider_box(&mut self, id: ColliderBox) {
         self.physics.remove_static(COLLIDER_BOX_OWNER, id.0);
+        self.unindex_collider_box(id.0);
     }
 
     /// Give an entity a rigid body: from now on physics moves it (or, for
@@ -538,6 +545,7 @@ impl World {
             heights: field.map(|f| (f as *const _ as usize, &height as crate::physics::HeightFn)),
             water: self.water.as_ref(),
             fluids: &self.fluids.list,
+            solids: Some(&self.solids),
         };
         let entities = &self.entities;
         let impacts_before = self.physics.pending_impacts().len();

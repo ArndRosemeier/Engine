@@ -957,7 +957,7 @@ fn main() -> EngineResult<()> {
                     }
                 }
                 if std::env::var("VILLAGE_PEOPLE").is_ok_and(|v| v != "0") {
-                    let (folk, town) = people::plant(world, &plan, 0.25)?;
+                    let (folk, town) = people::plant(world, &plan, 0.25, interiors)?;
                     world.report(
                         "townsfolk",
                         folk.life(town).map_or(0, |l| l.residents.len()),
@@ -1387,6 +1387,11 @@ fn main() -> EngineResult<()> {
             let (all, out, walking) = folk.counts();
             world.report("townsfolk outdoors", out);
             world.report("townsfolk walking", walking);
+            // In rooms that stand open: at their seats, behind the counter.
+            let indoors = (folk.people(*town))
+                .filter(|p| p.building.is_some() && !p.inside)
+                .count();
+            world.report("townsfolk seen indoors", indoors);
             world.check(
                 "townsfolk stand on the ground",
                 folk.people(*town).all(|p| p.at.y.is_finite()),

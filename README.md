@@ -423,6 +423,34 @@ with `world.look_follow_entity_up(player, up, forward, distance, height)`,
 `look_first_person_up(eye, forward, up)` or `look_at_up(eye, target, up)`
 (`Camera::with_up` for your own).
 
+**Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
+drawn as LOD instances carry no bodies, and a forest is too many things for
+a collider each. A `Solid` is a shape only: `Solid::post(foot, radius,
+height)` (a trunk, a post, a boulder) or `Solid::cuboid(center, half,
+yaw_deg)` (a stretch of fence, a slab). `world.add_solids(vec![...])?` adds
+a set (`remove_solids(id)` takes it away); on streamed land
+`tile.add_solid(...)` in `populate`, and the solids come and go with their
+tile: `tile.place(oak_id, place); tile.add_solid(oak.trunk_solid(&place));`
+(`TreeModel::trunk_solid`, `RockModel::solid`, or `Solid::trunk(&place,
+radius, height)` for your own models). Adding thousands costs a few pushes
+into an index and no physics call. Bodies and characters bump into them:
+physics makes a collider only for the solids within 2 m of a dynamic body
+and 12 m of a character, and drops it 3 s after the last one left, so the
+cost follows the bodies, not the trees (`world.solid_count()` gives both
+numbers). Rays and a follow camera's pull-in find those near colliders;
+solids far from every body are not seen by rays. Things the game moves
+itself (mobs, herds, anything placed with `set_place`) ask the index:
+`let next = world.slide(feet, feet + step, 0.4);` walks a circle of that
+radius towards the new place, sliding round trunks, along fences and along
+`add_collider_box` boxes (a town's walls; tilted boxes are stairs and stay
+out); `world.solid_blocks(feet, radius)`, `world.free_place(feet, radius)`
+(where to put someone who would arrive inside a trunk) and
+`world.solids_near(center, radius)` answer the rest. A solid stops feet when it stands between a step
+(0.35 m) and a head (1.6 m) above them. A town's paddock fences and
+haystacks are in `settlement::solids::town_solids`, and
+`draw::spawn_town_solids_on(world, &plan, interiors, &height)` adds the
+fences or hedges round the back yards too.
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,
@@ -795,15 +823,30 @@ let look = folk.add_look(world, PersonLook::new(model, "idle", "walk")
     .pose("forge", "hammering").pose("sit", "sitting").near(24.0, 6))?;
 let town = folk.add_town(world, TownLife::new(&plan, seed, 0.25), looks)?; // one look per resident
 folk.tick(world, clock_hours, &ground)?;           // every frame
-for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside */ }
+for p in folk.people(town) { /* p.at, p.doing, p.walking, p.inside, p.building */ }
 ```
 Each look is one crowd (instanced far away, full characters near;
 `folk.stand_in(world, town, i)` gives a near one's entity for a face or a
 name). Where a person is follows from the clock alone, so the town is right
 after a jump in time and the same on every machine with the same clock;
-indoors they leave the crowd until they come out. The pose names are in
+indoors they leave the crowd until they come out. In a town drawn with its
+insides (`TownLook { interiors: true, .. }`) call `life.open_rooms(&plan)`
+before `add_town`: the people who go into an open building then walk in
+through its door, up its steps, to a place of their own and are seen there
+(`p.building`). An inn's guests take its seats in the order they come (the
+game table in twos, the tables from the fire outwards two at a time, the
+corner stool, the counter, the armchairs), its keeper stands behind the
+counter and carries to the tables along the plan's `Carry` routes until the
+last guest has gone, the others of the house cook at the range; a temple's
+visitors sit in its pews at dawn, the priest tends the altar, a shop's
+keeper stands at the counter. `life.walk_spots(&from, &to)` is that way
+(`Way`: the points, and how much of each end lies in a room, where nobody
+keeps to a side); `life.floor_at(x, z)` is the height of a room's floor, its
+landing and its steps; `interior::InteriorFloor` finds ways across any
+storey (`route`, in straight legs round the furniture). The pose names are in
 `settlement::life::pose` (a pose a look does not name plays its idle). See
-`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`).
+`examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`; with
+`VILLAGE_VIEW=inn VILLAGE_HOUR=20` the inn of an evening).
 
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the

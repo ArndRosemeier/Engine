@@ -263,6 +263,19 @@ fn setup_door_and_crate(world: &mut World) -> EngineResult<()> {
     Ok(())
 }
 
+/// Trees one cannot walk through: a model placed on a streamed tile is
+/// drawn only, so give it a solid (a shape, no body; cheap by the thousand).
+fn plant(tile: &mut engine::stream::Tile, oak: LodId, model: &TreeModel, place: Place) {
+    tile.place(oak, place);
+    tile.add_solid(model.trunk_solid(&place));
+}
+/// A mob the game moves itself walks round those trunks, fences and walls.
+fn step_mob(world: &mut World, mob: EntityId, feet: Vec3, step: Vec3) -> EngineResult<Vec3> {
+    let next = world.slide(feet, feet + step, 0.4); // then put next.y on the ground
+    world.set_place(mob, Place::new(next.x, next.y, next.z))?;
+    Ok(next)
+}
+
 /// A sound where something happened.
 fn bang(world: &mut World, at: Vec3) {
     world.play_sound(&Sound::stock(Stock::Explosion, 0), PlaySound::at(at));
@@ -424,6 +437,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
 | A player that walks, jumps, climbs stairs | README "Characters you walk", `examples/gameplay` |
+| Trees, rocks and fences that stop the player and mobs (cheap solids on streamed land, `world.slide` for movers without physics) | README "Solid trees, rocks and fences", `examples/open_world`, and the recipe below |
 | Doors, ropes, hinges, sliders | README "Joints", `examples/gameplay` |
 | HUD text, health bars, menus, crosshair | README "Game UI (HUD)", `examples/gameplay` |
 | Names over things, damage numbers | README "Text in the world", `examples/gameplay` |

@@ -1,11 +1,15 @@
 //! What a town walls a walker in by, as boxes for physics: every building
 //! (closed ones as their whole footprint up to the eaves; with insides,
 //! [`enterable`] ones as their walls, floors, stairs, hearths and
-//! furniture, open at the door), the yard and street fixtures, and the town
-//! wall with its towers, open at the gates. Pure: the same plan gives the
+//! furniture, open at the door), the yard and street fixtures, the town
+//! wall with its towers, open at the gates, the farms' paddock fences and
+//! haystacks, and ([`yard_fence_solids`]) the fences or hedges round the
+//! back yards. Pure: the same plan gives the
 //! same boxes; [`super::draw::spawn_town_solids`] adds them to a world.
 
 use super::building::building_entrance;
+use super::dress::{yard_fence_spans, FENCE_POST_TOP};
+use super::farmland::{TownProp, RAIL_SPAN};
 use super::fixtures::fixture_solid;
 use super::interior::{
     enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorUse,
@@ -76,7 +80,82 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
     if let Some(w) = &plan.wall {
         wall_boxes(w, &mut out);
     }
+    // The farms' paddock fences (a box from post to post, open at the gate)
+    // and the stacks of hay.
+    for p in &plan.farmland.props {
+        match p {
+            TownProp::Fence { posts, .. } => {
+                for w in posts.chunks_exact(3).collect::<Vec<_>>().windows(2) {
+                    let (a, b) = ([w[0][0], w[0][1], w[0][2]], [w[1][0], w[1][1], w[1][2]]);
+                    if (b[0] - a[0]).hypot(b[2] - a[2]) <= RAIL_SPAN {
+                        out.extend(span_box(a, b, 1.15, 0.08));
+                    }
+                }
+            }
+            TownProp::Haystack { x, y, z, r, h, .. } => out.push(SolidBox {
+                center: [*x, y + h * 0.4 - 0.25, *z],
+                half: [r * 0.7, h * 0.4 + 0.25, r * 0.7],
+                yaw_deg: 0.0,
+                pitch_deg: 0.0,
+            }),
+        }
+    }
     out
+}
+
+/// [`town_solids`] and what needs the ground to place it
+/// ([`yard_fence_solids`]): everything that stops a walker in a town drawn
+/// dressed on `height`.
+pub fn town_solids_on(
+    plan: &TownPlan,
+    interiors: bool,
+    height: &dyn Fn(f64, f64) -> f64,
+) -> Vec<SolidBox> {
+    let mut out = town_solids(plan, interiors);
+    out.extend(yard_fence_solids(plan, height));
+    out
+}
+
+/// The fences or hedges round the back yards as boxes, on the ground
+/// `height` gives (the plan does not know it between the houses): what
+/// [`super::dress::yard_fences`] draws. Add them to [`town_solids`] for a
+/// town drawn with `TownLook { dress: true, .. }`.
+pub fn yard_fence_solids(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Vec<SolidBox> {
+    // A hedge is a loaf of leaves a man's height or less; a fence two rails.
+    let (top, half) = if plan.culture.hedges {
+        (1.15, 0.4)
+    } else {
+        (FENCE_POST_TOP, 0.07)
+    };
+    yard_fence_spans(plan, &|_, _| true)
+        .into_iter()
+        .filter_map(|[x0, z0, x1, z1]| {
+            span_box(
+                [x0, height(x0, z0), z0],
+                [x1, height(x1, z1), z1],
+                top,
+                half,
+            )
+        })
+        .collect()
+}
+
+/// A stretch of fence between two points on the ground as an upright box:
+/// `top` above the higher end, a foot into the ground under the lower one.
+fn span_box(a: [f64; 3], b: [f64; 3], top: f64, half_thick: f64) -> Option<SolidBox> {
+    let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
+    let len = dx.hypot(dz);
+    if len < 1e-3 {
+        return None;
+    }
+    let (y0, y1) = (a[1].min(b[1]) - 0.3, a[1].max(b[1]) + top);
+    Some(SolidBox {
+        center: [(a[0] + b[0]) / 2.0, (y0 + y1) / 2.0, (a[2] + b[2]) / 2.0],
+        // Its own Z runs along the fence.
+        half: [half_thick, (y1 - y0) / 2.0, len / 2.0 + half_thick],
+        yaw_deg: dx.atan2(dz).to_degrees(),
+        pitch_deg: 0.0,
+    })
 }
 
 /// The ground near (x, z) when nothing else says: the lowest floor round about.
@@ -359,6 +438,67 @@ mod tests {
         assert!(
             !hit(at(inn, a, g.y + 1.0, bb)),
             "where one can stand is open"
+        );
+    }
+
+    /// The paddock fences and yard fences were drawn only: the player
+    /// walked through them (Arnd, 2026-12-07).
+    #[test]
+    #[ignore = "full"]
+    fn paddock_and_yard_fences_are_solid_and_the_gate_is_open() {
+        let flat = |_: f64, _: f64| 0.0;
+        let mut site = TownSite::new(7, 0.0, 0.0, 2.0, &flat);
+        site.farmland = true;
+        let plan = plan_town(&site);
+        let solids = town_solids(&plan, false);
+        let hit = |p: [f64; 3]| solids.iter().any(|s| inside(s, p));
+        let fence = plan
+            .farmland
+            .props
+            .iter()
+            .find_map(|p| match p {
+                TownProp::Fence { posts, .. } => Some(posts.clone()),
+                _ => None,
+            })
+            .expect("a paddock fence");
+        let mut railed = 0;
+        for w in fence.chunks_exact(3).collect::<Vec<_>>().windows(2) {
+            let mid = [
+                (w[0][0] + w[1][0]) / 2.0,
+                (w[0][1] + w[1][1]) / 2.0 + 0.6,
+                (w[0][2] + w[1][2]) / 2.0,
+            ];
+            assert!(hit(mid), "the fence is solid at {mid:?}");
+            railed += 1;
+        }
+        assert!(railed > 10, "{railed} railed stretches");
+        // The gate (between the fence's last post and its first) is open.
+        for p in &plan.farmland.paddocks {
+            let g = p.gate;
+            assert!(!hit([g[0], 0.6, g[1]]), "the gate is open at {g:?}");
+        }
+        let stack = plan.farmland.props.iter().find_map(|p| match p {
+            TownProp::Haystack { x, y, z, .. } => Some([*x, y + 0.8, *z]),
+            _ => None,
+        });
+        assert!(stack.is_some_and(hit), "a haystack is solid");
+
+        let yards = yard_fence_solids(&plan, &flat);
+        let spans = yard_fence_spans(&plan, &|_, _| true);
+        assert!(!spans.is_empty() && yards.len() == spans.len());
+        let [x0, z0, x1, z1] = spans[0];
+        let mid = [(x0 + x1) / 2.0, 0.6, (z0 + z1) / 2.0];
+        assert!(
+            yards.iter().any(|s| inside(s, mid)),
+            "a yard fence is solid"
+        );
+        // Half a metre beside it one stands free.
+        let (nx, nz) = (-(z1 - z0), x1 - x0);
+        let l = nx.hypot(nz);
+        let beside = [mid[0] + nx / l * 0.6, 0.6, mid[2] + nz / l * 0.6];
+        assert!(
+            !yards.iter().any(|s| inside(s, beside)),
+            "beside it is free"
         );
     }
 

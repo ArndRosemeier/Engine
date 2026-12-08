@@ -45,6 +45,11 @@ const HEIGHT_TILE_M: f32 = 16.0;
 const HEIGHT_TILE_SAMPLES: usize = 33;
 /// Seconds an unused ground tile is kept before it is dropped.
 const TILE_KEEP_S: f32 = 3.0;
+/// Cheap solids get a collider within this distance of a dynamic body (m).
+const SOLID_BODY_REACH_M: f32 = 2.0;
+/// ... and of a character: further, so the rays and the camera sweep of the
+/// one who walks there find the trunks round them.
+const SOLID_CHARACTER_REACH_M: f32 = 12.0;
 /// Rubble sinks into the ground for this long before it vanishes.
 const SINK_SECONDS: f32 = 2.0;
 
@@ -389,6 +394,9 @@ pub(crate) struct Surroundings<'a> {
     pub water: Option<&'a crate::water::Water>,
     /// Three-dimensional water boxes.
     pub fluids: &'a [crate::fluid::Fluid],
+    /// The world's cheap solids (trunks, posts, rocks): colliders are made
+    /// for the ones near bodies and characters.
+    pub solids: Option<&'a crate::solids::Solids>,
 }
 
 impl Surroundings<'_> {
@@ -502,6 +510,9 @@ pub(crate) struct Physics {
     characters: HashMap<EntityId, CharacterTracked>,
     /// Gravity from the game, per body; `None` uses `settings.gravity`.
     field: Option<SharedField>,
+    /// Colliders of the cheap solids near bodies and characters, and when
+    /// each was last near one.
+    solid_colliders: HashMap<crate::solids::SolidKey, Tile>,
 }
 
 impl std::fmt::Debug for Physics {
@@ -602,6 +613,7 @@ impl Physics {
             next_joint: 0,
             characters: HashMap::new(),
             field: None,
+            solid_colliders: HashMap::new(),
         }
     }
 
@@ -1051,6 +1063,7 @@ impl Physics {
             steps += 1;
             self.clock += h;
             self.update_ground(around);
+            self.update_solids(around);
             self.apply_water(around, &mut out.splashes);
             self.apply_field();
             self.step_characters(h);
@@ -1423,6 +1436,140 @@ impl Physics {
                 }
             }
         }
+    }
+
+    /// Colliders for the cheap solids ([`crate::solids`]) near every dynamic
+    /// body, ragdoll part and character; one nobody was near for a while is
+    /// dropped. The work follows the bodies, not the number of solids.
+    fn update_solids(&mut self, around: &Surroundings) {
+        let Some(solids) = around.solids.filter(|s| !s.is_empty()) else {
+            if !self.solid_colliders.is_empty() {
+                let keys: Vec<_> = self.solid_colliders.keys().copied().collect();
+                self.drop_solid_colliders(keys);
+            }
+            return;
+        };
+        let h = 1.0 / self.settings.steps_per_second;
+        let near = |handles: Vec<RigidBodyHandle>, reach: f32| {
+            handles.into_iter().map(move |handle| (handle, reach))
+        };
+        let dynamic: Vec<RigidBodyHandle> = self
+            .bodies
+            .values()
+            .filter(|t| t.kind == BodyKind::Dynamic)
+            .map(|t| t.handle)
+            .collect();
+        let handles = near(dynamic, SOLID_BODY_REACH_M)
+            .chain(near(self.ragdoll_handles(), SOLID_BODY_REACH_M))
+            .chain(near(self.character_handles(), SOLID_CHARACTER_REACH_M));
+        let mut needed: Vec<crate::solids::SolidKey> = Vec::new();
+        for (handle, reach) in handles {
+            let Some(b) = self.world.bodies.get(handle) else {
+                continue;
+            };
+            let Some(c) = b
+                .colliders()
+                .first()
+                .and_then(|c| self.world.colliders.get(*c))
+            else {
+                continue;
+            };
+            let aabb = c.compute_aabb();
+            let reach = Vec3::splat(reach) + b.linvel().abs() * h * 2.0;
+            let (lo, hi) = (aabb.mins - reach, aabb.maxs + reach);
+            solids.each_in(Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z), |key, s| {
+                let (y0, y1) = s.y_range();
+                let (b0, b1) = s.bounds_xz();
+                let near = b1.x >= lo.x && b0.x <= hi.x && b1.y >= lo.z && b0.y <= hi.z;
+                if near && y1 >= lo.y && y0 <= hi.y && solids.wants_collider(key) {
+                    needed.push(key);
+                }
+            });
+        }
+        // In key order, so the same world makes the same colliders.
+        needed.sort_unstable();
+        needed.dedup();
+        let now = self.clock;
+        for key in needed {
+            if let Some(t) = self.solid_colliders.get_mut(&key) {
+                t.last_needed = now;
+                continue;
+            }
+            let Some(s) = solids.get(key) else {
+                continue;
+            };
+            let builder = match *s {
+                crate::solids::Solid::Post {
+                    foot,
+                    radius,
+                    height,
+                } => ColliderBuilder::cylinder(height * 0.5, radius)
+                    .translation(foot + Vec3::Y * height * 0.5),
+                crate::solids::Solid::Box {
+                    center,
+                    half,
+                    yaw_deg,
+                } => ColliderBuilder::cuboid(half.x, half.y, half.z)
+                    .position(pose(center, Quat::from_rotation_y(yaw_deg.to_radians()))),
+            };
+            // Tagged as a thing (not ground), so rays and a camera's sweep stop at it.
+            let c = builder
+                .friction(0.7)
+                .user_data(SOLID_TAG)
+                .collision_groups(ground_groups());
+            let handle = self.world.insert_collider(c, None);
+            self.solid_colliders.insert(
+                key,
+                Tile {
+                    collider: Some(handle),
+                    last_needed: now,
+                },
+            );
+        }
+        let gone: Vec<_> = self
+            .solid_colliders
+            .iter()
+            .filter(|(k, t)| now - t.last_needed > TILE_KEEP_S || solids.get(**k).is_none())
+            .map(|(k, _)| *k)
+            .collect();
+        if !gone.is_empty() {
+            self.drop_solid_colliders(gone);
+        }
+    }
+
+    /// Takes the colliders of these solids away and wakes what rested on them.
+    fn drop_solid_colliders(&mut self, mut keys: Vec<crate::solids::SolidKey>) {
+        keys.sort_unstable();
+        for key in keys {
+            let Some(h) = self.solid_colliders.remove(&key).and_then(|t| t.collider) else {
+                continue;
+            };
+            if let Some(c) = self.world.colliders.get(h) {
+                let aabb = c.compute_aabb();
+                let (lo, hi) = (aabb.mins - Vec3::splat(0.5), aabb.maxs + Vec3::splat(0.5));
+                self.world.remove_collider(h);
+                self.wake_in(lo, hi);
+            }
+        }
+    }
+
+    /// A set of solids was taken out of the world: its colliders go now
+    /// (rays must not find a tree that is gone).
+    pub fn forget_solids(&mut self, set: crate::solids::SolidsId) {
+        let keys: Vec<_> = self
+            .solid_colliders
+            .keys()
+            .filter(|k| k.0 == set.0)
+            .copied()
+            .collect();
+        if !keys.is_empty() {
+            self.drop_solid_colliders(keys);
+        }
+    }
+
+    /// How many cheap solids have a collider now.
+    pub fn solid_collider_count(&self) -> usize {
+        self.solid_colliders.len()
     }
 
     /// Tile keys overlapping each dynamic body's reach for the next step.
@@ -2109,6 +2256,7 @@ impl PhysicsWorld {
             }),
             water: None,
             fluids: &[],
+            solids: None,
         };
         let transforms = &self.transforms;
         let before = self.inner.clock;
@@ -2234,6 +2382,7 @@ mod tests {
             heights: None,
             water: None,
             fluids: &[],
+            solids: None,
         }
     }
 
