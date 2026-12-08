@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.214 (2026-12-08)
+
+- Characters that swim: they float in deep water, dive and rise, splash when they fall in and stand up in the shallows (Character::swims, World::set_water_level)
+
 ## 0.213 (2026-12-08)
 
 - A game's own changelog in the What's new button: World::set_game_changelog(name, text) shows the game's version on the button and lists the game's changes first, the engine's folded below
