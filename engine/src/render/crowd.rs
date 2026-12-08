@@ -361,8 +361,34 @@ pub struct CrowdViews {
     pub eye: Vec3,
 }
 
+/// A crowd's model, the model it is drawn with, and its clips.
+type CrowdKey = (usize, usize, Vec<usize>);
+
+/// What a crowd's drawing needs that is only arithmetic (see
+/// [`crate::parallel::Beside`]): the clips baked for the GPU and the drawn
+/// meshes' vertices; the maps' hashes are made with them.
+struct CrowdPrep {
+    bake: Bake,
+    vertices: Vec<Vec<SkinnedVertex>>,
+}
+
+impl CrowdPrep {
+    fn of(model: &AnimatedModel, drawn: &AnimatedModel, clips: &[usize]) -> Self {
+        model.prepare();
+        drawn.prepare();
+        Self {
+            bake: bake(model, clips),
+            vertices: drawn
+                .meshes
+                .iter()
+                .map(|m| super::skinned::skinned_vertices(m, None))
+                .collect(),
+        }
+    }
+}
+
 struct CrowdDraw {
-    key: (usize, usize, Vec<usize>),
+    key: CrowdKey,
     meshes: Vec<GpuSkinnedMesh>,
     bake: Bake,
     _anim: wgpu::Texture,
@@ -387,6 +413,9 @@ pub(crate) struct CrowdGpu {
     /// Writes the far agents' motion vectors (none under MSAA).
     velocity: Option<wgpu::RenderPipeline>,
     draws: HashMap<u32, CrowdDraw>,
+    /// A crowd's baked clips and vertices, made on a background thread the
+    /// first time a crowd (or a new model or clip list for it) is met.
+    preps: crate::parallel::Beside<CrowdKey, CrowdPrep>,
     scratch: Vec<CrowdInstanceRaw>,
     motion_scratch: Vec<CrowdMotionRaw>,
 }
@@ -581,6 +610,7 @@ impl CrowdGpu {
             shadow,
             velocity,
             draws: HashMap::new(),
+            preps: crate::parallel::Beside::new(),
             scratch: Vec::new(),
             motion_scratch: Vec::new(),
         }
@@ -594,7 +624,7 @@ impl CrowdGpu {
         queue: &wgpu::Queue,
         world: &World,
         views: &CrowdViews,
-        mut upload: impl FnMut(&SkinMesh, &SkinMesh) -> GpuSkinnedMesh,
+        mut upload: impl FnMut(&SkinMesh, &SkinMesh, &[SkinnedVertex]) -> GpuSkinnedMesh,
     ) {
         let CrowdViews {
             frustum,
@@ -603,6 +633,18 @@ impl CrowdGpu {
         } = *views;
         let live: Vec<u32> = world.crowds().map(|(id, _)| id.0).collect();
         self.draws.retain(|id, _| live.contains(id));
+        let keys: Vec<CrowdKey> = world
+            .crowds()
+            .map(|(_, crowd)| {
+                let drawn = crowd.far.as_ref().unwrap_or(&crowd.model);
+                (
+                    Arc::as_ptr(&crowd.model) as usize,
+                    Arc::as_ptr(drawn) as usize,
+                    crowd.clips.clone(),
+                )
+            })
+            .collect();
+        self.preps.retain(|k| keys.contains(k));
         for (id, crowd) in world.crowds() {
             let drawn: &Arc<AnimatedModel> = crowd.far.as_ref().unwrap_or(&crowd.model);
             let models = (
@@ -612,7 +654,24 @@ impl CrowdGpu {
             let same = |d: &CrowdDraw| (d.key.0, d.key.1) == models && d.key.2 == crowd.clips;
             if !self.draws.get(&id.0).is_some_and(same) {
                 let key = (models.0, models.1, crowd.clips.clone());
-                let bake = bake(&crowd.model, &crowd.clips);
+                let (model, far, clips) = (
+                    Arc::clone(&crowd.model),
+                    Arc::clone(drawn),
+                    crowd.clips.clone(),
+                );
+                if !self
+                    .preps
+                    .ready(key.clone(), move || CrowdPrep::of(&model, &far, &clips))
+                {
+                    // Not made yet: the crowd's far agents show from the
+                    // frame it is (an older look is not drawn meanwhile).
+                    if let Some(old) = self.draws.get_mut(&id.0) {
+                        old.visible = 0;
+                        old.shadow = [0; 3];
+                    }
+                    continue;
+                }
+                let CrowdPrep { bake, vertices } = self.preps.take(&key).expect("ready");
                 let height = (bake.rows.len() / bake.width as usize).max(1) as u32;
                 let anim = device.create_texture_with_data(
                     queue,
@@ -654,14 +713,15 @@ impl CrowdGpu {
                             .meshes
                             .iter()
                             .enumerate()
-                            .map(|(i, m)| {
+                            .zip(&vertices)
+                            .map(|((i, m), vertices)| {
                                 let material = crowd
                                     .far_source
                                     .get(i)
                                     .and_then(|&s| crowd.model.meshes.get(s))
                                     .filter(|_| crowd.far.is_some())
                                     .unwrap_or(m);
-                                upload(m, material)
+                                upload(m, material, vertices)
                             })
                             .collect(),
                         bake,

@@ -106,6 +106,9 @@ pub struct GpuFrameStats {
     pub batch_partial_writes: u32,
     pub skinned_new: u32,
     pub skinned_model_uploads: u32,
+    /// Characters not drawn yet: their model is being prepared on a
+    /// background thread.
+    pub skinned_waiting: u32,
     pub skinned_pose_writes: u32,
     pub shadow_atlas: bool,
     /// Terrain horizon-map rebuilds this frame (0 or 1).
@@ -139,7 +142,7 @@ pub struct GpuFrameStats {
 impl GpuFrameStats {
     pub fn sync_line(&self) -> String {
         format!(
-            "mesh_new={} rebuild={} inst={} batches={} batch_rewrites={} batch_partial={} skinned_new={} skinned_model={} pose={} entities={} animated={}",
+            "mesh_new={} rebuild={} inst={} batches={} batch_rewrites={} batch_partial={} skinned_new={} skinned_model={} skinned_waiting={} pose={} entities={} animated={}",
             self.mesh_new,
             self.mesh_rebuild,
             self.instance_rewrites,
@@ -148,6 +151,7 @@ impl GpuFrameStats {
             self.batch_partial_writes,
             self.skinned_new,
             self.skinned_model_uploads,
+            self.skinned_waiting,
             self.skinned_pose_writes,
             self.entities,
             self.animated
@@ -985,6 +989,8 @@ pub struct Renderer {
     gpu_skinned_meshes: HashMap<usize, (Vec<GpuSkinnedMesh>, wgpu::Buffer)>,
     /// Per model (same key): how far its skin reaches from its joints.
     skinned_reach: HashMap<usize, Arc<skinned::SkinReach>>,
+    /// Models met for the first time, prepared on a background thread.
+    skin_prep: crate::parallel::Beside<usize, skinned::SkinPrep>,
     /// Characters' maps, one GPU copy per content (see [`material::MapCache`]).
     skinned_maps: material::MapCache,
     /// Keeps the GPU mip generator registered for this device.

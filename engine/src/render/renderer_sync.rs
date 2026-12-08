@@ -302,6 +302,7 @@ impl Renderer {
         self.gpu_skinned_meshes
             .retain(|k, _| live_models.contains(k));
         self.skinned_reach.retain(|k, _| live_models.contains(k));
+        self.skin_prep.retain(|k| live_models.contains(k));
 
         // Every pose first, on the frame's threads when there are several
         // (each reads only its own animator), then the uploads in order.
@@ -323,20 +324,56 @@ impl Renderer {
             }
         }
         self.cpu_spans.mark("sync.poses", &mut t);
-        // Morph table, meshes with their maps, reach: see the spans below.
-        let mut new_model_ms = [0.0_f32; 3];
+        // A model's first drawing: its vertices, morph table, reach and
+        // map hashes are made on a background thread (SkinPrep); here only
+        // the buffers and maps go up (see the spans below).
+        let mut new_model_ms = 0.0_f32;
         for (i, (id, anim)) in animated.into_iter().enumerate() {
             let joints = std::mem::take(&mut self.poses[i]);
             let key = Arc::as_ptr(anim.animator.model()) as usize;
+            if !self.gpu_skinned_meshes.contains_key(&key) {
+                let model = Arc::clone(anim.animator.model());
+                if !self
+                    .skin_prep
+                    .ready(key, move || skinned::SkinPrep::of(&model))
+                {
+                    // Not made yet: the character shows from the frame it
+                    // is (after an outfit change it keeps the old look).
+                    self.gpu_stats.skinned_waiting += 1;
+                    self.poses[i] = joints;
+                    continue;
+                }
+                let prep = self.skin_prep.take(&key).expect("ready");
+                let t = std::time::Instant::now();
+                let model = anim.animator.model();
+                let uploaded: Vec<GpuSkinnedMesh> = model
+                    .meshes
+                    .iter()
+                    .zip(&prep.vertices)
+                    .map(|(m, vertices)| {
+                        GpuSkinnedMesh::upload(
+                            &self.device,
+                            &self.queue,
+                            &self.pipelines.albedo_layout,
+                            &self.pipelines.material_sampler,
+                            &self.pipelines.neutral_maps,
+                            &mut self.skinned_maps,
+                            m,
+                            m,
+                            vertices,
+                        )
+                    })
+                    .collect();
+                let table = skinned::upload_morph_table(&self.device, &prep.morph_table);
+                new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
+                self.gpu_skinned_meshes.insert(key, (uploaded, table));
+                self.skinned_reach.insert(key, prep.reach);
+                self.gpu_stats.skinned_model_uploads += 1;
+            }
             let bounds = self
                 .skinned_reach
-                .entry(key)
-                .or_insert_with(|| {
-                    let t = std::time::Instant::now();
-                    let reach = Arc::new(skinned::SkinReach::of(anim.animator.model()));
-                    new_model_ms[2] += t.elapsed().as_secs_f32() * 1000.0;
-                    reach
-                })
+                .get(&key)
+                .expect("a model's reach comes with its meshes")
                 .bounds(&joints, anim.transform);
             // A new model on the same character (an outfit change): new buffers.
             if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
@@ -354,40 +391,11 @@ impl Renderer {
                     self.gpu_stats.skinned_pose_writes += 1;
                 }
                 None => {
-                    let (meshes, morphs) = if let Some(shared) = self.gpu_skinned_meshes.get(&key) {
-                        shared.clone()
-                    } else {
-                        // A model's first drawing: what it costs goes into
-                        // the trace by part (it is work on the main thread).
-                        let t = std::time::Instant::now();
-                        let model = anim.animator.model();
-                        let (rows, table) = skinned::morph_table(model);
-                        new_model_ms[0] += t.elapsed().as_secs_f32() * 1000.0;
-                        let t = std::time::Instant::now();
-                        let uploaded: Vec<GpuSkinnedMesh> = model
-                            .meshes
-                            .iter()
-                            .zip(&rows)
-                            .map(|(m, rows)| {
-                                GpuSkinnedMesh::upload(
-                                    &self.device,
-                                    &self.queue,
-                                    &self.pipelines.albedo_layout,
-                                    &self.pipelines.material_sampler,
-                                    &self.pipelines.neutral_maps,
-                                    &mut self.skinned_maps,
-                                    m,
-                                    m,
-                                    Some(rows),
-                                )
-                            })
-                            .collect();
-                        let shared = (uploaded, skinned::upload_morph_table(&self.device, &table));
-                        new_model_ms[1] += t.elapsed().as_secs_f32() * 1000.0;
-                        self.gpu_skinned_meshes.insert(key, shared.clone());
-                        self.gpu_stats.skinned_model_uploads += 1;
-                        shared
-                    };
+                    let (meshes, morphs) = self
+                        .gpu_skinned_meshes
+                        .get(&key)
+                        .expect("uploaded above")
+                        .clone();
                     self.gpu_stats.skinned_new += 1;
                     let mut gpu = GpuSkinnedEntity::from_shared_meshes(
                         &self.device,
@@ -413,11 +421,9 @@ impl Renderer {
             std::mem::take(&mut maps.upload_ms),
         );
         let parts = [
-            ("skinned.morph_table", new_model_ms[0]),
-            ("skinned.meshes", new_model_ms[1] - hash_ms - upload_ms),
+            ("skinned.meshes", new_model_ms - hash_ms - upload_ms),
             ("skinned.map_hashes", hash_ms),
             ("skinned.map_uploads", upload_ms),
-            ("skinned.reach", new_model_ms[2]),
         ];
         for (name, ms) in parts {
             if ms >= 0.2 {

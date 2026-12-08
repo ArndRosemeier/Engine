@@ -791,7 +791,7 @@ impl Renderer {
                     cascades: [0, 1, 2].map(|c| Frustum::from_view_projection(self.shadow_vp[c])),
                     eye: scene_camera.eye(),
                 },
-                |m, material| {
+                |m, material, vertices| {
                     GpuSkinnedMesh::upload(
                         device,
                         queue,
@@ -801,7 +801,7 @@ impl Renderer {
                         maps,
                         m,
                         material,
-                        None,
+                        vertices,
                     )
                 },
             );

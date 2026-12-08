@@ -764,27 +764,11 @@ impl GpuSkinnedMesh {
         cache: &mut MapCache,
         mesh: &SkinMesh,
         material: &SkinMesh,
-        morph_rows: Option<&[u32]>,
+        vertices: &[SkinnedVertex],
     ) -> Self {
-        let normals = mesh.sound_normals();
-        let mut vertices = Vec::with_capacity(mesh.positions.len());
-        for i in 0..mesh.positions.len() {
-            vertices.push(SkinnedVertex {
-                position: mesh.positions[i].into(),
-                normal: normals[i].into(),
-                color: mesh.colors[i].into(),
-                uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
-                joints: mesh.joints[i],
-                weights: mesh.weights[i],
-                morph: morph_rows
-                    .and_then(|r| r.get(i))
-                    .copied()
-                    .unwrap_or(NO_MORPH),
-            });
-        }
         let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-vertices"),
-            contents: bytemuck::cast_slice(&vertices),
+            contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -814,6 +798,55 @@ impl GpuSkinnedMesh {
     /// Video memory of the vertex and index buffers (bytes).
     pub fn buffer_bytes(&self) -> u64 {
         self.vertex_buf.size() + self.index_buf.size()
+    }
+}
+
+/// A mesh's vertices as the skinned pipelines read them (arithmetic only:
+/// made off the main thread, see [`SkinPrep`]).
+pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<SkinnedVertex> {
+    let normals = mesh.sound_normals();
+    (0..mesh.positions.len())
+        .map(|i| SkinnedVertex {
+            position: mesh.positions[i].into(),
+            normal: normals[i].into(),
+            color: mesh.colors[i].into(),
+            uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+            joints: mesh.joints[i],
+            weights: mesh.weights[i],
+            morph: morph_rows
+                .and_then(|r| r.get(i))
+                .copied()
+                .unwrap_or(NO_MORPH),
+        })
+        .collect()
+}
+
+/// Everything a model's first drawing needs that is only arithmetic: its
+/// vertices, morph table and reach, and its maps' hashes. Made on a
+/// background thread when the renderer first meets the model (30 to 360 ms
+/// for a dressed townsperson, a whole hitch on the main thread); the
+/// character is drawn from the frame it is ready, a frame or two later.
+pub struct SkinPrep {
+    pub vertices: Vec<Vec<SkinnedVertex>>,
+    pub morph_table: Vec<[u32; 4]>,
+    pub reach: Arc<SkinReach>,
+}
+
+impl SkinPrep {
+    pub fn of(model: &AnimatedModel) -> Self {
+        model.prepare();
+        let (rows, morph_table) = morph_table(model);
+        let vertices = model
+            .meshes
+            .iter()
+            .zip(&rows)
+            .map(|(m, rows)| skinned_vertices(m, Some(rows)))
+            .collect();
+        Self {
+            vertices,
+            morph_table,
+            reach: Arc::new(SkinReach::of(model)),
+        }
     }
 }
 
