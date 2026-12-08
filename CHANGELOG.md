@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.195 (2026-12-08)
+
+- Forests cost far less shadow drawing: from 40 m on, trees that sway are kept in the still-shadow cache (shadow pass 40% cheaper in the open world example)
+
 ## 0.194 (2026-12-08)
 
 - New characters and crowds no longer stop a frame when they first appear: their vertices, morph table, reach and baked clips are made on a background thread (they show a frame or two later)

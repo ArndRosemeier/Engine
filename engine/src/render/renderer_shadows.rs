@@ -4,6 +4,20 @@
 
 use super::*;
 
+/// The first sun cascade whose swaying casters (trees, bushes) go into
+/// the static shadow cache as still: 2 by default (from 40 m on with the
+/// default cascades), `ENGINE_SHADOW_STILL_SWAY_FROM=N` to compare (0 to 3;
+/// 4 = never, the old way).
+fn shadow_still_sway_from() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| match std::env::var("ENGINE_SHADOW_STILL_SWAY_FROM") {
+        Ok(v) => v.trim().parse().unwrap_or_else(|_| {
+            panic!("ENGINE_SHADOW_STILL_SWAY_FROM={v}: give a cascade number (0 to 4)")
+        }),
+        Err(_) => 2,
+    })
+}
+
 impl Renderer {
     /// Record the shadow bundles whose casters changed, all at once on the
     /// frame's threads. A view's meshes are bundled per source group and
@@ -270,7 +284,11 @@ impl Renderer {
                 if slot >= CASCADES {
                     continue;
                 }
-                let (fixed, moving) = self.split_static_casters(&selections[i]);
+                // Far cascades cache swaying trees as still: their sway is
+                // smaller than a texel there, and a forest redrawn into every
+                // cascade every frame cost 8 ms of shadow pass (PyrionDesktop).
+                let still_sway = slot >= shadow_still_sway_from();
+                let (fixed, moving) = self.split_static_casters(&selections[i], still_sway);
                 selections[i] = moving;
                 let key = shadow::StaticShadowKey {
                     vp: self.shadow_vp[slot].to_cols_array().map(f32::to_bits),
@@ -559,20 +577,26 @@ impl Renderer {
     pub(super) fn split_static_casters(
         &self,
         selection: &ShadowCullSelection,
+        still_sway: bool,
     ) -> (ShadowCullSelection, ShadowCullSelection) {
         let settled = |id: &EntityId| {
             self.moved_at
                 .get(id)
                 .is_none_or(|&at| self.frame_no.saturating_sub(at) > STATIC_SHADOW_SETTLE)
         };
-        let mesh_static =
-            |d: &ShadowDraw| settled(&d.id) && self.gpu_meshes.get(&d.id).is_some_and(|g| !g.sways);
+        let mesh_static = |d: &ShadowDraw| {
+            settled(&d.id)
+                && self
+                    .gpu_meshes
+                    .get(&d.id)
+                    .is_some_and(|g| still_sway || !g.sways)
+        };
         let batch_static = |id: &EntityId| {
             settled(id)
                 && self
                     .gpu_instance_batches
                     .get(id)
-                    .is_some_and(|b| !b.gpu.sways)
+                    .is_some_and(|b| still_sway || !b.gpu.sways)
         };
         let empty = || ShadowCullSelection {
             draws: Vec::new(),
