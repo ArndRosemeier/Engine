@@ -8,7 +8,7 @@
 //! turns the leaves, `ENGINE_SKY_HOUR=17.5` sets the time of day,
 //! `ENGINE_ROCKS_CLOSE=1` looks at the rocks up close, `ENGINE_VEG_NEW=1` at
 //! the newest species (spruce and fir) and `ENGINE_VEG_NEW=2` at the trees in bloom,
-//! `ENGINE_VEG_NEW=3` at a patch of ferns.
+//! `ENGINE_VEG_NEW=3` at a patch of ferns, `ENGINE_VEG_NEW=4` at the ponderosa pines.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -175,7 +175,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "3" {
+            if which == "4" {
+                // The ponderosa pines, whole.
+                world.look_first_person(Vec3::new(187.0, 2.0, 2.0), 0.0, 22.0);
+            } else if which == "3" {
                 // Ferns from standing height.
                 world.look_first_person(Vec3::new(300.0, 1.7, 4.5), 0.0, -14.0);
             } else {

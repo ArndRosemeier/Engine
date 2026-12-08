@@ -30,10 +30,14 @@ pub enum TreeSpecies {
     /// Silver fir: tiers of flat, level sprays round a straight stem, the
     /// crown blunter with age; smooth grey bark with resin blisters.
     Fir,
+    /// Ponderosa pine: a tall straight stem in orange-plated bark, bare
+    /// for half its height, under an open, clumpy crown of drooping limbs
+    /// that turn up at the tips into tufts of long needles.
+    Ponderosa,
 }
 
 impl TreeSpecies {
-    pub const ALL: [TreeSpecies; 16] = [
+    pub const ALL: [TreeSpecies; 17] = [
         TreeSpecies::Plane,
         TreeSpecies::Linden,
         TreeSpecies::Maple,
@@ -50,6 +54,7 @@ impl TreeSpecies {
         TreeSpecies::Baobab,
         TreeSpecies::Spruce,
         TreeSpecies::Fir,
+        TreeSpecies::Ponderosa,
     ];
 
     pub fn name(self) -> &'static str {
@@ -70,6 +75,7 @@ impl TreeSpecies {
             TreeSpecies::Baobab => "baobab",
             TreeSpecies::Spruce => "spruce",
             TreeSpecies::Fir => "fir",
+            TreeSpecies::Ponderosa => "ponderosa",
         }
     }
 
@@ -82,6 +88,7 @@ impl TreeSpecies {
                 | TreeSpecies::Juniper
                 | TreeSpecies::Spruce
                 | TreeSpecies::Fir
+                | TreeSpecies::Ponderosa
         )
     }
 }
@@ -617,6 +624,63 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             far_color: [0.13, 0.25, 0.14],
             autumn: [0.13, 0.25, 0.14],
             evergreen: true,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::Ponderosa) => SpeciesCfg {
+            // Tall, bare below, an open ragged crown above; limbs droop and
+            // turn up at their ends into needle tufts (the stone pine's cells).
+            height: (20.0, 27.0),
+            trunk_r: 0.4,
+            bark: 4,
+            leaf_cell: 8,
+            cards: Some(3200),
+            leaf_size: 0.75,
+            density: 4.0,
+            leaf_start: 0.4,
+            card_mode: CardMode::Tuft,
+            width: 3.8,
+            crown_base: 0.45,
+            prof: |t| (PI * t.powf(0.8)).sin().max(0.0).powf(0.55),
+            trunk_top: 1.0,
+            trunk_up: 0.02,
+            trunk_curve: 0.04,
+            lean: 0.02,
+            flare: 0.3,
+            lobes: 0.15,
+            levels: vec![
+                Level {
+                    phyllo: 137.5,
+                    start: 0.42,
+                    end: 0.97,
+                    angle: 76.0,
+                    angle_var: 16.0,
+                    len: 0.75,
+                    len_ref: LenRef::Width,
+                    rr: 0.34,
+                    segs: 4,
+                    radial: 4,
+                    up: -0.16,
+                    curve: 0.4,
+                    ..lv((24, 30))
+                },
+                Level {
+                    start: 0.45,
+                    end: 1.0,
+                    angle: 38.0,
+                    angle_var: 14.0,
+                    len: 0.3,
+                    rr: 0.5,
+                    segs: 2,
+                    radial: 3,
+                    up: 0.18,
+                    curve: 0.2,
+                    ..lv((5, 8))
+                },
+            ],
+            far_color: [0.15, 0.27, 0.13],
+            autumn: [0.15, 0.27, 0.13],
+            evergreen: true,
+            cross: 2,
             ..base
         },
         Kind::Tree(TreeSpecies::Spruce) => SpeciesCfg {
