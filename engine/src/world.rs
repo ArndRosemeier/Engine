@@ -1233,6 +1233,9 @@ pub struct World {
     eye_adaptation_epoch: u64,
     /// The renderer's correction last frame, in stops.
     eye_adaptation_stops: f32,
+    /// Custom materials the renderer has compiled and draws with (see
+    /// [`World::materials_ready`]).
+    materials_compiled: std::collections::HashSet<crate::custom_material::CustomMaterialId>,
     global_illumination: Option<GlobalIllumination>,
     /// Smooth destructible terrain, meshed by the renderer on the GPU.
     voxel_terrain: Option<crate::voxel_terrain::VoxelTerrain>,
@@ -1467,6 +1470,7 @@ impl Default for World {
             eye_adaptation: None,
             eye_adaptation_epoch: 0,
             eye_adaptation_stops: 0.0,
+            materials_compiled: Default::default(),
             global_illumination: Some(GlobalIllumination::default()),
             voxel_terrain: None,
             ground_map: None,
