@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.218 (2026-12-08)
+## 0.220 (2026-12-08)
 
 - Ponderosa pines: TreeSpecies::Ponderosa, a tall orange-plated stem bare below an open crown of needle tufts
+
+## 0.219 (2026-12-08)
+
+- Gentler wakes: a swimmer pushes the water aside in small strokes, not a churned pool
+
+## 0.218 (2026-12-08)
+
+- Swimmers and waders leave a wake (bow wave, rings, foam) in simulated water; grass stops at the waterline; a climber no longer counts as swimming
 
 ## 0.217 (2026-12-08)
 

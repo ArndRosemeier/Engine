@@ -475,7 +475,10 @@ with no y it drifts back up to the float line. Falling in slows it in a
 splash, wading slows a fall, and at the shore it stands up again once its
 feet reach the bottom. `world.character(id)` gives `water_depth`,
 `swimming` and `head_under` (the eye below the surface) for the game's
-breath, clips and sounds; `jump` near the surface hops out.
+breath, clips and sounds; `jump` near the surface hops out. In the
+simulated water (`World::water`, a streamed world's water window) a
+character that swims or wades on pushes the water aside: a bow wave, rings
+and foam behind it. Grass on streamed ground stops at the waterline.
 
 **Climbing characters:** `Character::default().climbs()` (or `.climb(Climb
 { min_steep_deg, grab_after_s, min_width, mantle_s })`) lets a character

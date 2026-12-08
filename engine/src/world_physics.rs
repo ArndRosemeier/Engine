@@ -4,6 +4,15 @@
 
 use super::*;
 
+/// A character in water deeper than this (m), moving faster than this
+/// (m/s), leaves a wake of this radius.
+const WAKE_DEPTH_M: f32 = 0.35;
+const WAKE_MPS: f32 = 0.3;
+const WAKE_RADIUS_M: f32 = 0.8;
+/// How often a wake push comes, and its strongest outward flow (m/s).
+const WAKE_EVERY_S: f32 = 0.4;
+const WAKE_MAX_MPS: f32 = 0.35;
+
 /// A fixed box collider with no mesh, from [`World::add_collider_box`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ColliderBox(u32);
@@ -584,6 +593,31 @@ impl World {
         if let Some(water) = self.water.as_mut() {
             for s in &result.splashes {
                 water.disturb(s.at, 1.5, (s.speed * 0.3).min(4.0));
+            }
+            // Swimmers and waders push the water aside as they go: a small
+            // push now and then (each stroke, as it were), so the wake is
+            // rings and a little foam, not a churned pool.
+            self.wake_s += dt;
+            if self.wake_s >= WAKE_EVERY_S {
+                self.wake_s = 0.0;
+                for id in self.physics.character_ids() {
+                    let Some(c) = self.physics.character_state(id) else {
+                        continue;
+                    };
+                    let flat = Vec3::new(c.velocity.x, 0.0, c.velocity.z);
+                    let speed = flat.length();
+                    if c.water_depth < WAKE_DEPTH_M || speed < WAKE_MPS || c.climbing || c.mantling
+                    {
+                        continue;
+                    }
+                    let ahead = flat / speed * 0.4;
+                    let surface = c.feet.y + c.water_depth;
+                    water.disturb(
+                        Vec3::new(c.feet.x + ahead.x, surface - 0.2, c.feet.z + ahead.z),
+                        WAKE_RADIUS_M,
+                        (speed * 0.12).min(WAKE_MAX_MPS),
+                    );
+                }
             }
         }
         if self.audio.auto_sounds {
