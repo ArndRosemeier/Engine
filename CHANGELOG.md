@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.205 (2026-12-08)
+
+- World::materials_ready / material_ready: whether custom materials have finished compiling, so a scene can wait behind a fade instead of popping in
+
 ## 0.204 (2026-12-08)
 
 - Steppe grass: long grass on ground that is not green stands as straw instead of green, and wildflowers keep to green ground.
