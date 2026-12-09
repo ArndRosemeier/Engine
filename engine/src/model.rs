@@ -41,10 +41,43 @@ impl Model {
         Self::load_with(path, PathBuf::from("."), &EngineLimits::default())
     }
 
+    /// Load a self-contained glTF/GLB buffer from memory into a [`Mesh`].
+    ///
+    /// Embedded GLB chunks and `data:` URIs are supported; external file URIs
+    /// are rejected.
+    pub fn load_bytes(bytes: &[u8]) -> EngineResult<Mesh> {
+        Self::load_bytes_with(bytes, &EngineLimits::default())
+    }
+
+    /// Load a self-contained glTF/GLB buffer from memory into a [`Mesh`] with
+    /// explicit [`EngineLimits`].
+    pub fn load_bytes_with(bytes: &[u8], limits: &EngineLimits) -> EngineResult<Mesh> {
+        let _watch = crate::cpu_trace::load_watch("model", Path::new("<memory>"));
+        let (document, buffers, images) = import_bytes_limited(bytes, limits)?;
+        build_model_mesh(&document, &buffers, &images, limits)
+    }
+
     /// Load a glTF/GLB file as one mesh per material, with full PBR maps
     /// (base colour, normal, metallic-roughness, occlusion, emissive).
     pub fn load_scene(path: impl AsRef<Path>) -> EngineResult<ModelScene> {
         Self::load_scene_with(path, PathBuf::from("."), &EngineLimits::default())
+    }
+
+    /// Load a self-contained glTF/GLB buffer from memory as one mesh per
+    /// material, with full PBR maps.
+    ///
+    /// Embedded GLB chunks and `data:` URIs are supported; external file URIs
+    /// are rejected.
+    pub fn load_scene_bytes(bytes: &[u8]) -> EngineResult<ModelScene> {
+        Self::load_scene_bytes_with(bytes, &EngineLimits::default())
+    }
+
+    /// Load a self-contained glTF/GLB buffer from memory as a [`ModelScene`]
+    /// with explicit [`EngineLimits`].
+    pub fn load_scene_bytes_with(bytes: &[u8], limits: &EngineLimits) -> EngineResult<ModelScene> {
+        let _watch = crate::cpu_trace::load_watch("model", Path::new("<memory>"));
+        let (document, buffers, images) = import_bytes_limited(bytes, limits)?;
+        load_scene_document(&document, &buffers, &images, limits)
     }
 
     pub fn load_scene_with(
@@ -62,35 +95,25 @@ impl Model {
         base_dir: impl AsRef<Path>,
         limits: &EngineLimits,
     ) -> EngineResult<Mesh> {
-        let path = resolve_allowed_path(path.as_ref(), base_dir.as_ref())?;
-        let _watch = crate::cpu_trace::load_watch("model", &path);
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF file is {} bytes (limit {})",
-                meta.len(),
-                limits.max_gltf_buffer_bytes
-            )));
-        }
-
-        let (document, buffers, images) = import_gltf(&path)?;
-
-        let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
-        if total_buf > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF buffers are {total_buf} bytes (limit {})",
-                limits.max_gltf_buffer_bytes
-            )));
-        }
-
-        let built = load_gltf_document(&document, &buffers, &images, limits)?;
-        let mut mesh = built_to_mesh(&built)?;
-        if let Some(map) = first_base_color_albedo(&document, &images)? {
-            mesh.set_albedo_rgba(map.width, map.height, map.rgba.into_vec())?;
-        }
-        mesh.set_surface_overrides(built.surface_overrides);
-        Ok(mesh)
+        let _watch = crate::cpu_trace::load_watch("model", path.as_ref());
+        let (document, buffers, images) = import_limited(path.as_ref(), base_dir.as_ref(), limits)?;
+        build_model_mesh(&document, &buffers, &images, limits)
     }
+}
+
+fn build_model_mesh(
+    document: &gltf::Document,
+    buffers: &[gltf::buffer::Data],
+    images: &[gltf::image::Data],
+    limits: &EngineLimits,
+) -> EngineResult<Mesh> {
+    let built = load_gltf_document(document, buffers, images, limits)?;
+    let mut mesh = built_to_mesh(&built)?;
+    if let Some(map) = first_base_color_albedo(document, images)? {
+        mesh.set_albedo_rgba(map.width, map.height, map.rgba.into_vec())?;
+    }
+    mesh.set_surface_overrides(built.surface_overrides);
+    Ok(mesh)
 }
 
 pub(crate) fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
@@ -532,13 +555,21 @@ pub(crate) fn test_glb_with_bin_space_fourcc() -> Vec<u8> {
 }
 
 #[cfg(test)]
-fn write_rgb_png(path: &Path) {
+pub(crate) fn rgb_png_bytes() -> Vec<u8> {
     let img = image::RgbImage::from_pixel(1, 1, image::Rgb([180, 90, 40]));
-    img.save(path).expect("write RGB PNG");
+    let mut out = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .expect("encode RGB PNG");
+    out
 }
 
 #[cfg(test)]
-fn write_triangle_bin(path: &Path, skinned: bool) {
+fn write_rgb_png(path: &Path) {
+    std::fs::write(path, rgb_png_bytes()).expect("write RGB PNG");
+}
+
+#[cfg(test)]
+pub(crate) fn triangle_bin(skinned: bool) -> Vec<u8> {
     let mut bin = Vec::new();
     for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
         for c in p {
@@ -559,7 +590,38 @@ fn write_triangle_bin(path: &Path, skinned: bool) {
             }
         }
     }
-    std::fs::write(path, bin).expect("write mesh.bin");
+    bin
+}
+
+#[cfg(test)]
+fn write_triangle_bin(path: &Path, skinned: bool) {
+    std::fs::write(path, triangle_bin(skinned)).expect("write mesh.bin");
+}
+
+#[cfg(test)]
+pub(crate) fn pack_glb(json: &str, bin: &[u8]) -> Vec<u8> {
+    let json_bytes = json.as_bytes();
+    let json_len = (json_bytes.len() + 3) & !3;
+    let json_pad = json_len - json_bytes.len();
+    let bin_len = (bin.len() + 3) & !3;
+    let bin_pad = bin_len - bin.len();
+    let has_bin = !bin.is_empty();
+    let total = 12 + 8 + json_len + if has_bin { 8 + bin_len } else { 0 };
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(json_len as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(json_bytes);
+    out.extend(std::iter::repeat_n(b' ', json_pad));
+    if has_bin {
+        out.extend_from_slice(&(bin_len as u32).to_le_bytes());
+        out.extend_from_slice(b"BIN\0");
+        out.extend_from_slice(bin);
+        out.extend(std::iter::repeat_n(0u8, bin_pad));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -645,21 +707,20 @@ pub(crate) fn write_minimal_skinned_gltf(dir: &Path, alpha_mode: &str, with_rgb_
     std::fs::write(dir.join("model.gltf"), json).expect("write gltf");
 }
 
-/// `gltf::import`, but it also reads accessors that have neither a buffer
+type ImportedGltf = (
+    gltf::Document,
+    Vec<gltf::buffer::Data>,
+    Vec<gltf::image::Data>,
+);
+
+/// Parse glTF/GLB bytes, also accepting accessors that have neither a buffer
 /// view nor sparse data. glTF says such an accessor is all zeros (exporters
 /// write empty morph targets that way); the `gltf` crate's validation
 /// rejects them, so a file whose only complaints are those is read without
 /// it, and the readers hand back no data for them (zeros).
-pub(crate) fn import_gltf(
-    path: &Path,
-) -> EngineResult<(
-    gltf::Document,
-    Vec<gltf::buffer::Data>,
-    Vec<gltf::image::Data>,
-)> {
-    let bytes = std::fs::read(path)?;
-    let gltf = match gltf::Gltf::from_slice(&bytes) {
-        Ok(g) => g,
+fn parse_gltf_slice(bytes: &[u8]) -> EngineResult<gltf::Gltf> {
+    match gltf::Gltf::from_slice(bytes) {
+        Ok(g) => Ok(g),
         Err(gltf::Error::Validation(errors))
             if !errors.is_empty()
                 && errors.iter().all(|(at, e)| {
@@ -668,18 +729,99 @@ pub(crate) fn import_gltf(
                         && at.as_str().ends_with("].bufferView")
                 }) =>
         {
-            gltf::Gltf::from_slice_without_validation(&bytes)
-                .map_err(|e| EngineError::Model(e.to_string()))?
+            gltf::Gltf::from_slice_without_validation(bytes)
+                .map_err(|e| EngineError::Model(e.to_string()))
         }
-        Err(e) => return Err(EngineError::Model(e.to_string())),
-    };
-    let base = path.parent().unwrap_or_else(|| Path::new("./"));
-    let gltf::Gltf { document, blob } = gltf;
-    let buffers = gltf::import_buffers(&document, Some(base), blob)
+        Err(e) => Err(EngineError::Model(e.to_string())),
+    }
+}
+
+fn import_images(
+    document: &gltf::Document,
+    base: Option<&Path>,
+    buffers: &[gltf::buffer::Data],
+) -> EngineResult<Vec<gltf::image::Data>> {
+    if base.is_some() {
+        return gltf::import_images(document, base, buffers)
+            .map_err(|e| EngineError::Model(e.to_string()));
+    }
+    let mut images = Vec::new();
+    for image in document.images() {
+        let data = match image.source() {
+            gltf::image::Source::View { .. } => {
+                gltf::image::Data::from_source(image.source(), None, buffers)
+            }
+            gltf::image::Source::Uri { uri, .. } if uri.starts_with("data:") => {
+                // `gltf` 1.4 gates `Source::Uri` (including `data:` URIs) on
+                // `base.is_some()`. For `data:` URIs it only base64-decodes the
+                // URI and never reads the filesystem.
+                gltf::image::Data::from_source(image.source(), Some(Path::new("")), buffers)
+            }
+            gltf::image::Source::Uri { uri, .. } => {
+                return Err(EngineError::Model(format!(
+                    "in-memory glTF cannot load external image URI '{uri}'"
+                )));
+            }
+        }
         .map_err(|e| EngineError::Model(e.to_string()))?;
-    let images = gltf::import_images(&document, Some(base), &buffers)
+        images.push(data);
+    }
+    Ok(images)
+}
+
+fn import_slice_limited(
+    bytes: &[u8],
+    base: Option<&Path>,
+    limits: &EngineLimits,
+) -> EngineResult<ImportedGltf> {
+    if bytes.len() as u64 > limits.max_gltf_buffer_bytes {
+        return Err(EngineError::ResourceLimit(format!(
+            "glTF data is {} bytes (limit {})",
+            bytes.len(),
+            limits.max_gltf_buffer_bytes
+        )));
+    }
+    let gltf::Gltf { document, blob } = parse_gltf_slice(bytes)?;
+    if base.is_none() {
+        for buffer in document.buffers() {
+            if let gltf::buffer::Source::Uri(uri) = buffer.source() {
+                if !uri.starts_with("data:") {
+                    return Err(EngineError::Model(format!(
+                        "in-memory glTF cannot load external buffer URI '{uri}'"
+                    )));
+                }
+            }
+        }
+    }
+    let declared_buf: u64 = document
+        .buffers()
+        .fold(0u64, |acc, b| acc.saturating_add(b.length() as u64));
+    if declared_buf > limits.max_gltf_buffer_bytes {
+        return Err(EngineError::ResourceLimit(format!(
+            "glTF buffers are {declared_buf} bytes (limit {})",
+            limits.max_gltf_buffer_bytes
+        )));
+    }
+    let buffers = gltf::import_buffers(&document, base, blob)
         .map_err(|e| EngineError::Model(e.to_string()))?;
+    let total_buf: u64 = buffers
+        .iter()
+        .fold(0u64, |acc, b| acc.saturating_add(b.0.len() as u64));
+    if total_buf > limits.max_gltf_buffer_bytes {
+        return Err(EngineError::ResourceLimit(format!(
+            "glTF buffers are {total_buf} bytes (limit {})",
+            limits.max_gltf_buffer_bytes
+        )));
+    }
+    let images = import_images(&document, base, &buffers)?;
     Ok((document, buffers, images))
+}
+
+#[cfg(test)]
+pub(crate) fn import_gltf(path: &Path) -> EngineResult<ImportedGltf> {
+    let bytes = std::fs::read(path)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("./"));
+    import_slice_limited(&bytes, Some(base), &EngineLimits::permissive())
 }
 
 /// `gltf::import` inside the sandbox root and the size limits.
@@ -687,11 +829,7 @@ pub(crate) fn import_limited(
     path: &Path,
     base_dir: &Path,
     limits: &EngineLimits,
-) -> EngineResult<(
-    gltf::Document,
-    Vec<gltf::buffer::Data>,
-    Vec<gltf::image::Data>,
-)> {
+) -> EngineResult<ImportedGltf> {
     let path = resolve_allowed_path(path, base_dir)?;
     let meta = std::fs::metadata(&path)?;
     if meta.len() > limits.max_gltf_buffer_bytes {
@@ -701,15 +839,17 @@ pub(crate) fn import_limited(
             limits.max_gltf_buffer_bytes
         )));
     }
-    let (document, buffers, images) = import_gltf(&path)?;
-    let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
-    if total_buf > limits.max_gltf_buffer_bytes {
-        return Err(EngineError::ResourceLimit(format!(
-            "glTF buffers are {total_buf} bytes (limit {})",
-            limits.max_gltf_buffer_bytes
-        )));
-    }
-    Ok((document, buffers, images))
+    let bytes = std::fs::read(&path)?;
+    let base = path.parent().unwrap_or_else(|| Path::new("./"));
+    import_slice_limited(&bytes, Some(base), limits)
+}
+
+/// `gltf::import_slice` inside the size limits, refusing external file URIs.
+pub(crate) fn import_bytes_limited(
+    bytes: &[u8],
+    limits: &EngineLimits,
+) -> EngineResult<ImportedGltf> {
+    import_slice_limited(bytes, None, limits)
 }
 
 /// One material's geometry, gathered from every primitive that uses it.
@@ -1239,5 +1379,193 @@ mod scene_tests {
             "authored normals kept"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn base64_encode(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+            let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+            out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((triple >> 6) & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(triple & 0x3f) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    fn minimal_static_glb() -> Vec<u8> {
+        let mut bin = triangle_bin(false); // 42 bytes
+        bin.extend_from_slice(&[0, 0]); // align to 44
+        let png = rgb_png_bytes();
+        let png_offset = bin.len();
+        bin.extend_from_slice(&png);
+        let json = format!(
+            r#"{{
+  "asset":{{"version":"2.0"}},
+  "scene":0,
+  "scenes":[{{"nodes":[0]}}],
+  "nodes":[{{"mesh":0}}],
+  "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}}],
+  "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+  "textures":[{{"source":0}}],
+  "images":[{{"bufferView":2,"mimeType":"image/png"}}],
+  "accessors":[
+    {{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}},
+    {{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}
+  ],
+  "bufferViews":[
+    {{"buffer":0,"byteOffset":0,"byteLength":36}},
+    {{"buffer":0,"byteOffset":36,"byteLength":6}},
+    {{"buffer":0,"byteOffset":{png_offset},"byteLength":{}}}
+  ],
+  "buffers":[{{"byteLength":{}}}]
+}}"#,
+            png.len(),
+            bin.len()
+        );
+        pack_glb(&json, &bin)
+    }
+
+    #[test]
+    fn load_bytes_matches_file_for_static_glb() {
+        let glb = minimal_static_glb();
+        let dir = std::env::temp_dir().join(format!("engine-static-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("model.glb");
+        std::fs::write(&path, &glb).expect("write glb");
+
+        let from_file = Model::load_with(&path, &dir, &EngineLimits::default()).expect("load file");
+        let from_bytes = Model::load_bytes(&glb).expect("load bytes");
+        assert_eq!(from_bytes.point_count(), from_file.point_count());
+        assert_eq!(from_bytes.face_count(), from_file.face_count());
+        assert_eq!(from_bytes.bounds(), from_file.bounds());
+        assert_eq!(
+            from_bytes
+                .albedo()
+                .map(|a| (a.width, a.height, a.rgba.as_ref())),
+            from_file
+                .albedo()
+                .map(|a| (a.width, a.height, a.rgba.as_ref()))
+        );
+
+        let scene_file =
+            Model::load_scene_with(&path, &dir, &EngineLimits::default()).expect("load scene file");
+        let scene_bytes = Model::load_scene_bytes(&glb).expect("load scene bytes");
+        assert_eq!(scene_bytes.parts.len(), scene_file.parts.len());
+        assert_eq!(scene_bytes.triangle_count(), scene_file.triangle_count());
+        assert_eq!(scene_bytes.bounds(), scene_file.bounds());
+        assert_eq!(
+            scene_bytes.parts[0]
+                .albedo()
+                .map(|a| (a.width, a.height, a.rgba.as_ref())),
+            scene_file.parts[0]
+                .albedo()
+                .map(|a| (a.width, a.height, a.rgba.as_ref()))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_bytes_supports_data_uris_and_rejects_external_uris() {
+        let bin = triangle_bin(false);
+        let bin_b64 = base64_encode(&bin);
+        let png_b64 = base64_encode(&rgb_png_bytes());
+        let embedded = format!(
+            r#"{{
+  "asset":{{"version":"2.0"}},
+  "scene":0,
+  "scenes":[{{"nodes":[0]}}],
+  "nodes":[{{"mesh":0}}],
+  "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}}],
+  "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+  "textures":[{{"source":0}}],
+  "images":[{{"uri":"data:image/png;base64,{png_b64}"}}],
+  "accessors":[
+    {{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}},
+    {{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}
+  ],
+  "bufferViews":[
+    {{"buffer":0,"byteOffset":0,"byteLength":36}},
+    {{"buffer":0,"byteOffset":36,"byteLength":6}}
+  ],
+  "buffers":[{{"byteLength":{},"uri":"data:application/octet-stream;base64,{bin_b64}"}}]
+}}"#,
+            bin.len()
+        );
+        let mesh = Model::load_bytes(embedded.as_bytes()).expect("data URIs load");
+        assert_eq!(mesh.face_count(), 1);
+        let albedo = mesh.albedo().expect("embedded data URI image decoded");
+        assert_eq!((albedo.width, albedo.height), (1, 1));
+        assert_eq!(&albedo.rgba[..4], &[180, 90, 40, 255]);
+
+        let scene = Model::load_scene_bytes(embedded.as_bytes()).expect("data URI scene loads");
+        assert_eq!(scene.parts.len(), 1);
+
+        let ext_buf = embedded.replace(
+            &format!("data:application/octet-stream;base64,{bin_b64}"),
+            "mesh.bin",
+        );
+        let err = Model::load_bytes(ext_buf.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, EngineError::Model(ref msg) if msg.contains("mesh.bin")),
+            "expected clear external buffer URI error, got {err:?}"
+        );
+
+        let ext_img = embedded.replace(&format!("data:image/png;base64,{png_b64}"), "albedo.png");
+        let err = Model::load_bytes(ext_img.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, EngineError::Model(ref msg) if msg.contains("albedo.png")),
+            "expected clear external image URI error, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn load_bytes_enforces_limits_and_rejects_invalid_bytes() {
+        assert!(matches!(
+            Model::load_bytes(b"not a glb"),
+            Err(EngineError::Model(_))
+        ));
+        assert!(matches!(Model::load_bytes(&[]), Err(EngineError::Model(_))));
+
+        let glb = minimal_static_glb();
+        let tiny_buf = EngineLimits {
+            max_gltf_buffer_bytes: 16,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            Model::load_bytes_with(&glb, &tiny_buf),
+            Err(EngineError::ResourceLimit(_))
+        ));
+        assert!(matches!(
+            Model::load_scene_bytes_with(&glb, &tiny_buf),
+            Err(EngineError::ResourceLimit(_))
+        ));
+
+        let no_tris = EngineLimits {
+            max_model_triangles: 0,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            Model::load_bytes_with(&glb, &no_tris),
+            Err(EngineError::ResourceLimit(_))
+        ));
+        assert!(matches!(
+            Model::load_scene_bytes_with(&glb, &no_tris),
+            Err(EngineError::ResourceLimit(_))
+        ));
     }
 }

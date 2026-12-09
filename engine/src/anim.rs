@@ -208,27 +208,27 @@ impl AnimatedModel {
         base_dir: impl AsRef<Path>,
         limits: &EngineLimits,
     ) -> EngineResult<Self> {
-        let path = resolve_allowed_path(path.as_ref(), base_dir.as_ref())?;
-        let _watch = crate::cpu_trace::load_watch("animated model", &path);
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF file is {} bytes (limit {})",
-                meta.len(),
-                limits.max_gltf_buffer_bytes
-            )));
-        }
+        let _watch = crate::cpu_trace::load_watch("animated model", path.as_ref());
+        let (document, buffers, images) =
+            crate::model::import_limited(path.as_ref(), base_dir.as_ref(), limits)?;
+        let model = load_animated_document(&document, &buffers, &images, limits)?;
+        model.prepare();
+        Ok(model)
+    }
 
-        let (document, buffers, images) = crate::model::import_gltf(&path)?;
+    /// Load a self-contained skinned glTF/GLB buffer from memory.
+    ///
+    /// Embedded GLB chunks and `data:` URIs are supported; external file URIs
+    /// are rejected.
+    pub fn load_bytes(bytes: &[u8]) -> EngineResult<Self> {
+        Self::load_bytes_with(bytes, &EngineLimits::default())
+    }
 
-        let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
-        if total_buf > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF buffers are {total_buf} bytes (limit {})",
-                limits.max_gltf_buffer_bytes
-            )));
-        }
-
+    /// Load a self-contained skinned glTF/GLB buffer from memory with explicit
+    /// [`EngineLimits`].
+    pub fn load_bytes_with(bytes: &[u8], limits: &EngineLimits) -> EngineResult<Self> {
+        let _watch = crate::cpu_trace::load_watch("animated model", Path::new("<memory>"));
+        let (document, buffers, images) = crate::model::import_bytes_limited(bytes, limits)?;
         let model = load_animated_document(&document, &buffers, &images, limits)?;
         model.prepare();
         Ok(model)
@@ -1556,37 +1556,6 @@ fn sample_quat(track: &QuatTrack, time: f32) -> Quat {
     track.values[i].slerp(track.values[i + 1], u).normalize()
 }
 
-fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
-    let base = std::fs::canonicalize(base_dir).map_err(|error| {
-        EngineError::Io(std::io::Error::new(
-            error.kind(),
-            format!(
-                "failed to canonicalize animation sandbox root {}: {error}",
-                base_dir.display()
-            ),
-        ))
-    })?;
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    };
-    let canonical = std::fs::canonicalize(&candidate).map_err(|e| {
-        EngineError::Io(std::io::Error::new(
-            e.kind(),
-            format!("{} ({})", e, candidate.display()),
-        ))
-    })?;
-    if !canonical.starts_with(&base) {
-        return Err(EngineError::PathNotAllowed(format!(
-            "{} is outside allowed root {}",
-            canonical.display(),
-            base.display()
-        )));
-    }
-    Ok(canonical)
-}
-
 fn nearest_joint(
     mut node: usize,
     node_parent: &HashMap<usize, usize>,
@@ -2774,5 +2743,117 @@ pub(crate) mod tests {
         // The shape itself is not moved (live weights start at 0).
         assert_eq!(model.meshes[1].positions[1], Vec3::new(4.0, 0.0, 0.0));
         validate_morphs(&model).unwrap();
+    }
+
+    fn minimal_skinned_glb() -> Vec<u8> {
+        let mut bin = crate::model::triangle_bin(true); // 104 bytes (4-byte aligned)
+        let png = crate::model::rgb_png_bytes();
+        let png_offset = bin.len();
+        bin.extend_from_slice(&png);
+        let json = format!(
+            r#"{{
+  "asset":{{"version":"2.0"}},
+  "scene":0,
+  "scenes":[{{"nodes":[0]}}],
+  "nodes":[{{"mesh":0,"skin":0,"children":[1]}},{{"name":"joint"}}],
+  "skins":[{{"joints":[1]}}],
+  "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":2,"WEIGHTS_0":3}},"indices":1,"material":0}}]}}],
+  "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+  "textures":[{{"source":0}}],
+  "images":[{{"bufferView":4,"mimeType":"image/png"}}],
+  "accessors":[
+    {{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}},
+    {{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}},
+    {{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"}},
+    {{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"}}
+  ],
+  "bufferViews":[
+    {{"buffer":0,"byteOffset":0,"byteLength":36}},
+    {{"buffer":0,"byteOffset":36,"byteLength":6}},
+    {{"buffer":0,"byteOffset":44,"byteLength":12}},
+    {{"buffer":0,"byteOffset":56,"byteLength":48}},
+    {{"buffer":0,"byteOffset":{png_offset},"byteLength":{}}}
+  ],
+  "buffers":[{{"byteLength":{}}}]
+}}"#,
+            png.len(),
+            bin.len()
+        );
+        crate::model::pack_glb(&json, &bin)
+    }
+
+    #[test]
+    fn load_bytes_matches_file_for_skinned_glb() {
+        let glb = minimal_skinned_glb();
+        let dir = std::env::temp_dir().join(format!("engine-anim-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("model.glb");
+        std::fs::write(&path, &glb).expect("write glb");
+
+        let from_file =
+            AnimatedModel::load_with(&path, &dir, &EngineLimits::default()).expect("load file");
+        let from_bytes = AnimatedModel::load_bytes(&glb).expect("load bytes");
+
+        assert_eq!(
+            from_bytes.skeleton.joint_names,
+            from_file.skeleton.joint_names
+        );
+        assert_eq!(from_bytes.skeleton.parents, from_file.skeleton.parents);
+        assert_eq!(from_bytes.bind_local, from_file.bind_local);
+        assert_eq!(from_bytes.meshes.len(), from_file.meshes.len());
+        assert_eq!(
+            from_bytes.meshes[0].positions,
+            from_file.meshes[0].positions
+        );
+        assert_eq!(from_bytes.meshes[0].joints, from_file.meshes[0].joints);
+        assert_eq!(from_bytes.meshes[0].weights, from_file.meshes[0].weights);
+        assert_eq!(from_bytes.meshes[0].indices, from_file.meshes[0].indices);
+        assert_eq!(
+            from_bytes.meshes[0]
+                .albedo
+                .as_ref()
+                .map(|a| (a.width, a.height, a.rgba.as_ref())),
+            from_file.meshes[0]
+                .albedo
+                .as_ref()
+                .map(|a| (a.width, a.height, a.rgba.as_ref()))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_bytes_enforces_limits_and_rejects_bad_input() {
+        assert!(matches!(
+            AnimatedModel::load_bytes(b"not a glb"),
+            Err(EngineError::Model(_))
+        ));
+
+        let glb = minimal_skinned_glb();
+        let tiny_buf = EngineLimits {
+            max_gltf_buffer_bytes: 32,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            AnimatedModel::load_bytes_with(&glb, &tiny_buf),
+            Err(EngineError::ResourceLimit(_))
+        ));
+
+        let no_tris = EngineLimits {
+            max_model_triangles: 0,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            AnimatedModel::load_bytes_with(&glb, &no_tris),
+            Err(EngineError::ResourceLimit(_))
+        ));
+
+        let ext_gltf =
+            br#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"skin.bin"}]}"#;
+        let err = AnimatedModel::load_bytes(ext_gltf).unwrap_err();
+        assert!(
+            matches!(err, EngineError::Model(ref msg) if msg.contains("skin.bin")),
+            "expected clear external buffer URI error, got {err:?}"
+        );
     }
 }

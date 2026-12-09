@@ -139,7 +139,10 @@ for (tree, mine) in oaks.iter().zip(Scatter::split(&places, 4, 1)) {
 spawns a glTF/GLB with all its materials (`Model::load` merges it into one
 `Mesh` instead). Paths must lie under the working directory; `load_scene_with`
 takes another root. Animated characters: `AnimatedModel::load`, then
-`world.spawn_animated(model, place)` and `play_animation(id, "Walk")`.
+`world.spawn_animated(model, place)` and `play_animation(id, "Walk")`. To load a
+self-contained GLB/glTF buffer directly from memory (embedded chunks or `data:`
+URIs, no external files), use `Model::load_bytes`, `Model::load_scene_bytes`,
+`AnimatedModel::load_bytes`, or their `*_with` forms with custom `EngineLimits`.
 Faces and other shape changes are morph targets: a glTF's named targets
 (`extras.targetNames` on the mesh, as Blender, three.js and Actors write them)
 load as live ones at weight 0, or fill `AnimatedModel::morph_targets` and each
