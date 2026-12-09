@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.225 (2026-12-09)
+
+- Clothes that never tear: dressing blends or restores the weights where cloth would tear (a hem between the legs, mail by the arms); dress::tears and dress::stretch measure it
+
 ## 0.224 (2026-12-09)
 
 - Clothes that never clip: `AnimatedModel::dress` makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; `dress::clipping` measures it; `Dresser` keeps its work per garment and pair, so later outfits of a body are quick.
