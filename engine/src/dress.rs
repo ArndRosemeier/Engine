@@ -218,6 +218,26 @@ impl Dresser {
         // Each garment on, following the skin; which meshes are whose.
         let mut groups: Vec<(String, f32, Vec<usize>)> =
             vec![(String::new(), 0.0, self.skin_meshes.clone())];
+        // The body's checked clips posed (a few times each), for tears.
+        let mut poses: Vec<Vec<Mat4>> = vec![];
+        if garments
+            .iter()
+            .any(|(k, _, _)| !self.followed.contains_key(*k))
+        {
+            for (clip, steps) in &self.style.check_clips {
+                if let Some(c) = self.body.clips.iter().position(|c| c.name == *clip) {
+                    let len = self.body.clips[c].duration;
+                    let n = (*steps).max(1);
+                    for k in 0..n {
+                        poses.push(sample_joint_matrices(
+                            &self.body,
+                            c,
+                            len * k as f32 / n as f32,
+                        ));
+                    }
+                }
+            }
+        }
         for g in order {
             let (key, part, layer) = garments[g];
             if layer <= 0.0 || !layer.is_finite() {
@@ -237,6 +257,15 @@ impl Dresser {
                             m.material
                         ))
                     })?;
+                    if !poses.is_empty() {
+                        untear(
+                            &mut m,
+                            &model.meshes[i],
+                            &poses,
+                            &self.field,
+                            self.style.follow_within,
+                        );
+                    }
                     weights.push(
                         m.joints
                             .iter()
@@ -495,6 +524,157 @@ pub fn clipping_in(
     clipping_within(model, layers, clips, WATCH_REACH, 0.0, false)
 }
 
+/// How far a garment's cloth stretches in poses: what [`clipping`] cannot see
+/// (a hem torn into a spike where one vertex follows the leg and its
+/// neighbours do not).
+#[derive(Debug, Clone, Default)]
+pub struct Stretch {
+    /// The largest posed / rest length of any garment edge.
+    pub worst: f32,
+    /// Garment edges that stretched past [`Stretch::LIMIT`] at some time,
+    /// per mesh index.
+    pub torn: Vec<(usize, usize)>,
+    /// Where the worst one is (mesh, vertex, vertex).
+    pub at: Option<(usize, u32, u32)>,
+}
+
+impl Stretch {
+    /// Posed / rest edge length past which cloth reads as torn.
+    pub const LIMIT: f32 = 1.6;
+
+    /// Edges past the limit, over all meshes.
+    pub fn total(&self) -> usize {
+        self.torn.iter().map(|t| t.1).sum()
+    }
+}
+
+/// Measures [`Stretch`] of every garment layer (layer above 0) in `clips` at
+/// the given times. Edges shorter than 2 mm at rest are left out.
+pub fn stretch(
+    model: &AnimatedModel,
+    layers: &[Layered],
+    clips: &[(&str, &[f32])],
+) -> EngineResult<Stretch> {
+    let mut out = Stretch::default();
+    let edges: Vec<(usize, Vec<Edge>)> = layers
+        .iter()
+        .filter(|l| l.layer > 0.0)
+        .map(|l| (l.mesh, garment_edges(&model.meshes[l.mesh])))
+        .collect();
+    let mut torn = vec![0usize; edges.len()];
+    for (clip, times) in clips {
+        let c = model
+            .clips
+            .iter()
+            .position(|c| c.name == *clip)
+            .ok_or_else(|| EngineError::InvalidValue(format!("stretch: no clip `{clip}`")))?;
+        for &t in *times {
+            let mats = sample_joint_matrices(model, c, t);
+            for (k, (mi, list)) in edges.iter().enumerate() {
+                let m = &model.meshes[*mi];
+                let mut cache: HashMap<u32, Vec3> = HashMap::new();
+                let mut pos = |v: u32| {
+                    *cache
+                        .entry(v)
+                        .or_insert_with(|| skin_vertex(m, v as usize, &mats).0)
+                };
+                let mut bad = 0;
+                for &(a, b, rest) in list {
+                    let r = pos(a).distance(pos(b)) / rest;
+                    if r > Stretch::LIMIT {
+                        bad += 1;
+                    }
+                    if r > out.worst {
+                        out.worst = r;
+                        out.at = Some((*mi, a, b));
+                    }
+                }
+                torn[k] = torn[k].max(bad);
+            }
+        }
+    }
+    out.torn = edges
+        .iter()
+        .zip(torn)
+        .filter(|(_, n)| *n > 0)
+        .map(|((m, _), n)| (*m, n))
+        .collect();
+    Ok(out)
+}
+
+/// Garment edges `dressed` tears that the garments' own weights do not: the
+/// edges that stretch past [`Stretch::LIMIT`] and past 1.25 times what they
+/// stretch in `plain` (the same meshes, in the same order, with the weights
+/// the garments came with) in `clips` at the given times. [`Stretch::worst`]
+/// is the largest such ratio, dressed over allowed.
+pub fn tears(
+    dressed: &AnimatedModel,
+    plain: &AnimatedModel,
+    layers: &[Layered],
+    clips: &[(&str, &[f32])],
+) -> EngineResult<Stretch> {
+    let mut poses: Vec<Vec<Mat4>> = vec![];
+    for (clip, times) in clips {
+        let c = dressed
+            .clips
+            .iter()
+            .position(|c| c.name == *clip)
+            .ok_or_else(|| EngineError::InvalidValue(format!("tears: no clip `{clip}`")))?;
+        poses.extend(times.iter().map(|&t| sample_joint_matrices(dressed, c, t)));
+    }
+    let skin_meshes: Vec<usize> = layers
+        .iter()
+        .filter(|l| l.layer <= 0.0)
+        .map(|l| l.mesh)
+        .collect();
+    let skin = SkinField::with(
+        &plain.meshes,
+        &skin_meshes,
+        plain.skeleton.joint_names.len(),
+        true,
+    );
+    let on_skin = DressStyle::skin(&[]).follow_within;
+    let mut out = Stretch::default();
+    for l in layers.iter().filter(|l| l.layer > 0.0) {
+        let (d, p) = (&dressed.meshes[l.mesh], plain.meshes.get(l.mesh));
+        let Some(p) = p.filter(|p| p.positions.len() == d.positions.len()) else {
+            return Err(EngineError::InvalidValue(format!(
+                "tears: mesh {} (`{}`) differs between the dressed and the plain model",
+                l.mesh, d.material
+            )));
+        };
+        let edges = garment_edges(d);
+        let allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
+        let mut dw = vec![0.0f32; edges.len()];
+        for mats in &poses {
+            let mut cache: HashMap<u32, Vec3> = HashMap::new();
+            for (e, &(a, b, rest)) in edges.iter().enumerate() {
+                let pa = *cache
+                    .entry(a)
+                    .or_insert_with(|| skin_vertex(d, a as usize, mats).0);
+                let pb = *cache
+                    .entry(b)
+                    .or_insert_with(|| skin_vertex(d, b as usize, mats).0);
+                dw[e] = dw[e].max(pa.distance(pb) / rest);
+            }
+        }
+        let mut n = 0;
+        for e in 0..edges.len() {
+            if dw[e] > allowed[e] {
+                n += 1;
+                if dw[e] / allowed[e] > out.worst {
+                    out.worst = dw[e] / allowed[e];
+                    out.at = Some((l.mesh, edges[e].0, edges[e].1));
+                }
+            }
+        }
+        if n > 0 {
+            out.torn.push((l.mesh, n));
+        }
+    }
+    Ok(out)
+}
+
 /// [`clipping_in`], watching inner vertices covered within `watch_reach`
 /// metres; with `near` above 0 a vertex that comes within `near` of the
 /// outer layer counts too (a close call at one sampled time is a crossing a
@@ -691,6 +871,92 @@ fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
     )
 }
 
+/// A skin point of a [`SkinField`] in a pose.
+fn skin_point(f: &SkinField, i: u32, mats: &[Mat4]) -> Vec3 {
+    let mut s = Mat4::ZERO;
+    let mut sum = 0.0;
+    for &(j, w) in &f.w[i as usize] {
+        if w > 0.0 {
+            s += mats.get(j as usize).copied().unwrap_or(Mat4::IDENTITY) * w;
+            sum += w;
+        }
+    }
+    if sum <= 0.0 {
+        return f.p[i as usize];
+    }
+    (s * (1.0 / sum)).transform_point3(f.p[i as usize])
+}
+
+/// An edge: its two vertices and its length at rest.
+type Edge = (u32, u32, f32);
+
+/// A garment's edges longer than 2 mm at rest.
+fn garment_edges(m: &SkinMesh) -> Vec<Edge> {
+    let mut set = std::collections::BTreeSet::new();
+    for t in m.indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if a != b {
+                set.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+    set.into_iter()
+        .filter_map(|(a, b)| {
+            let d = m.positions[a as usize].distance(m.positions[b as usize]);
+            (d > 0.002).then_some((a, b, d))
+        })
+        .collect()
+}
+
+/// How far each edge of a garment may stretch in `poses` before it reads as
+/// torn: 1.25 times what the garment's own weights (`own`) stretch it, or
+/// what the skin under it stretches where both ends lie on the skin (within
+/// `on_skin`), and at least [`Stretch::LIMIT`].
+fn allowed_stretch(
+    own: &SkinMesh,
+    edges: &[(u32, u32, f32)],
+    poses: &[Vec<Mat4>],
+    skin: &SkinField,
+    on_skin: f32,
+) -> Vec<f32> {
+    let mut near = vec![];
+    let mut under: HashMap<u32, Option<u32>> = HashMap::new();
+    let mut at = |v: u32| -> Option<u32> {
+        *under.entry(v).or_insert_with(|| {
+            skin.nearest(own.positions[v as usize], 1, on_skin, &mut near);
+            near.first().filter(|x| x.0 <= on_skin).map(|x| x.1)
+        })
+    };
+    let pairs: Vec<Option<(u32, u32, f32)>> = edges
+        .iter()
+        .map(|&(a, b, _)| {
+            let (sa, sb) = (at(a)?, at(b)?);
+            let d = skin.p[sa as usize].distance(skin.p[sb as usize]);
+            (d > 1e-4).then_some((sa, sb, d))
+        })
+        .collect();
+    let mut out = vec![0.0f32; edges.len()];
+    for mats in poses {
+        let mut cache: HashMap<u32, Vec3> = HashMap::new();
+        for (e, &(a, b, rest)) in edges.iter().enumerate() {
+            let pa = *cache
+                .entry(a)
+                .or_insert_with(|| skin_vertex(own, a as usize, mats).0);
+            let pb = *cache
+                .entry(b)
+                .or_insert_with(|| skin_vertex(own, b as usize, mats).0);
+            let mut r = pa.distance(pb) / rest;
+            if let Some((sa, sb, d)) = pairs[e] {
+                r = r.max(skin_point(skin, sa, mats).distance(skin_point(skin, sb, mats)) / d);
+            }
+            out[e] = out[e].max(r);
+        }
+    }
+    out.into_iter()
+        .map(|r| (r * 1.25).max(Stretch::LIMIT))
+        .collect()
+}
+
 /// A mesh's vertices in one pose and the triangles drawn.
 struct Posed {
     p: Vec<Vec3>,
@@ -845,6 +1111,11 @@ struct SkinField {
 
 impl SkinField {
     fn new(meshes: &[SkinMesh], skin: &[usize], joints: usize) -> Self {
+        Self::with(meshes, skin, joints, false)
+    }
+
+    /// `every`: all vertices, also those no triangle draws (skin a cover cut away).
+    fn with(meshes: &[SkinMesh], skin: &[usize], joints: usize, every: bool) -> Self {
         let cell = 0.02;
         let mut f = SkinField {
             p: vec![],
@@ -855,7 +1126,7 @@ impl SkinField {
         };
         for &mi in skin {
             let m = &meshes[mi];
-            let mut used = vec![false; m.positions.len()];
+            let mut used = vec![every; m.positions.len()];
             for &i in &m.indices {
                 used[i as usize] = true;
             }
@@ -923,6 +1194,133 @@ const MAX_REACH: f32 = 0.3;
 
 /// Gives a garment mesh the skin's weights: copied where it lies on the skin,
 /// blended smoothly between those parts where it hangs loose.
+/// Cloth that follows the skin can tear where neighbours follow different
+/// bones (a hem between the legs, mail where the arms hang by the waist).
+/// Every edge that, in `poses`, stretches past [`Stretch::LIMIT`] and more
+/// than the garment's own weights (`own`) stretch it, has its two ends'
+/// weights blended with their neighbours', ring by ring, until it holds.
+fn untear(
+    mesh: &mut SkinMesh,
+    own: &SkinMesh,
+    poses: &[Vec<Mat4>],
+    skin: &SkinField,
+    on_skin: f32,
+) {
+    let nv = mesh.positions.len();
+    if nv == 0 || poses.is_empty() {
+        return;
+    }
+    let edges = garment_edges(mesh);
+    let mut nbrs: Vec<Vec<u32>> = vec![vec![]; nv];
+    for &(a, b, _) in &edges {
+        nbrs[a as usize].push(b);
+        nbrs[b as usize].push(a);
+    }
+    // The most each edge stretches with given weights, over the poses.
+    let worst = |m: &SkinMesh, only: Option<&[usize]>| -> Vec<f32> {
+        let list: Vec<usize> = only.map_or_else(|| (0..edges.len()).collect(), |o| o.to_vec());
+        let mut out = vec![0.0f32; edges.len()];
+        for mats in poses {
+            let mut cache: HashMap<u32, Vec3> = HashMap::new();
+            for &e in &list {
+                let (a, b, rest) = edges[e];
+                let pa = *cache
+                    .entry(a)
+                    .or_insert_with(|| skin_vertex(m, a as usize, mats).0);
+                let pb = *cache
+                    .entry(b)
+                    .or_insert_with(|| skin_vertex(m, b as usize, mats).0);
+                out[e] = out[e].max(pa.distance(pb) / rest);
+            }
+        }
+        out
+    };
+    // A margin under what the meter allows: the poses here are samples.
+    let allowed: Vec<f32> = allowed_stretch(own, &edges, poses, skin, on_skin)
+        .into_iter()
+        .map(|r| r * 0.85)
+        .collect();
+    let mut now = worst(mesh, None);
+    for round in 0..60 {
+        let bad: Vec<usize> = (0..edges.len()).filter(|&e| now[e] > allowed[e]).collect();
+        if bad.is_empty() {
+            break;
+        }
+        let mut touch: Vec<u32> = bad.iter().flat_map(|&e| [edges[e].0, edges[e].1]).collect();
+        touch.sort_unstable();
+        touch.dedup();
+        // Later rounds: what blending did not hold goes back to the garment's
+        // own weights (which tear no more than allowed), spot and ring.
+        if round >= 10 {
+            let mut grow = touch.clone();
+            for &v in &touch {
+                grow.extend(nbrs[v as usize].iter().copied());
+            }
+            grow.sort_unstable();
+            grow.dedup();
+            for &v in &grow {
+                mesh.joints[v as usize] = own.joints[v as usize];
+                mesh.weights[v as usize] = own.weights[v as usize];
+            }
+            let near: Vec<usize> = (0..edges.len())
+                .filter(|&e| {
+                    grow.binary_search(&edges[e].0).is_ok()
+                        || grow.binary_search(&edges[e].1).is_ok()
+                })
+                .collect();
+            let again = worst(mesh, Some(&near));
+            for e in near {
+                now[e] = again[e];
+            }
+            continue;
+        }
+        // Each end takes the mean of itself and its neighbours (as they are now).
+        let blended: Vec<(u32, [u16; 4], [f32; 4])> = touch
+            .iter()
+            .map(|&v| {
+                let mut w: HashMap<u16, f32> = HashMap::new();
+                let ring = std::iter::once(v).chain(nbrs[v as usize].iter().copied());
+                let mut n = 0.0;
+                for u in ring {
+                    for c in 0..4 {
+                        let x = mesh.weights[u as usize][c];
+                        if x > 0.0 {
+                            *w.entry(mesh.joints[u as usize][c]).or_default() += x;
+                        }
+                    }
+                    n += 1.0;
+                }
+                let mut best: Vec<(f32, u16)> = w.into_iter().map(|(j, x)| (x / n, j)).collect();
+                best.sort_by(|a, b| b.0.total_cmp(&a.0));
+                best.truncate(4);
+                let sum: f32 = best.iter().map(|b| b.0).sum::<f32>().max(1e-6);
+                let mut j = [0u16; 4];
+                let mut x = [0.0f32; 4];
+                for (c, (bw, bj)) in best.iter().enumerate() {
+                    j[c] = *bj;
+                    x[c] = bw / sum;
+                }
+                (v, j, x)
+            })
+            .collect();
+        for (v, j, x) in blended {
+            mesh.joints[v as usize] = j;
+            mesh.weights[v as usize] = x;
+        }
+        // Edges near what changed, measured again.
+        let mut near: Vec<usize> = (0..edges.len())
+            .filter(|&e| {
+                touch.binary_search(&edges[e].0).is_ok() || touch.binary_search(&edges[e].1).is_ok()
+            })
+            .collect();
+        near.sort_unstable();
+        let again = worst(mesh, Some(&near));
+        for e in near {
+            now[e] = again[e];
+        }
+    }
+}
+
 fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Result<(), String> {
     let nv = mesh.positions.len();
     if nv == 0 {
@@ -1025,7 +1423,9 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     }
     let fixed: Vec<bool> = wd.iter().map(|d| *d <= style.follow_within).collect();
     // A loose part with no vertex on the skin (a helmet's brim held off the
-    // head) keeps the copied weights: there is nothing to blend between.
+    // head, a ring of mail) keeps the garment's own weights: there is nothing
+    // to blend between, and the nearest skin of each vertex on its own would
+    // pull neighbours to different bones (a hip and a hand) and tear it.
     let mut grounded = vec![false; nw];
     let mut stack: Vec<usize> = (0..nw).filter(|r| fixed[*r]).collect();
     for r in &stack {
@@ -1060,6 +1460,9 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     }
     // 4. The four strongest joints of each vertex.
     for v in 0..nv {
+        if !grounded[weld[v]] {
+            continue;
+        }
         let row = &x[weld[v] * nc..weld[v] * nc + nc];
         let mut best: Vec<(f32, u16)> = row
             .iter()

@@ -1222,6 +1222,11 @@ Dressing takes a few hundred milliseconds: do it on a thread. A `Dresser`
 (`Dresser::new(Arc::new(body), style)?`, then `dresser.dress(&[("tunic", &tunic, 2.6)])?`)
 keeps what it worked out per garment and per pair of layers, so the next
 outfit of known garments on that body takes tens of milliseconds.
+Cloth that would tear (neighbours following different bones: a hem between
+the legs, mail by the hanging arms) is blended, or goes back to the
+garment's own weights where blending does not hold; `dress::tears(&dressed,
+&plain, &layers, clips)` counts edges stretched past what the garment's own
+weights or the skin under it stretch them, for the same kind of gate.
 
 **Navigation (AI walking):** `world.build_nav(min, max, NavSettings::default())?`
 works out where characters can walk: ground, floors, steps and bridges made of
