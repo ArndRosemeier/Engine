@@ -2061,7 +2061,12 @@ impl WorldStream {
     /// the ground beyond the blades. The focus's map is made ahead of it
     /// when it moves, so fast travel does not outrun it.
     fn update_ground(&mut self, world: &mut World, focus: Vec3) {
-        let Some(grass) = world.voxel_terrain().and_then(|t| t.grass()) else {
+        let grass = world.voxel_terrain().and_then(|t| t.grass());
+        let scatter_reach = world
+            .voxel_terrain()
+            .and_then(|t| t.ground_layers())
+            .map_or(0.0, |l| l.max_scatter_reach());
+        if grass.is_none() && scatter_reach < 1.0 {
             if world.ground_map().is_some() {
                 world.set_ground_map(None);
             }
@@ -2074,7 +2079,7 @@ impl WorldStream {
             self.ground_centre = [None, None, None];
             self.ground_motion = None;
             return;
-        };
+        }
         let here = Vec2::new(focus.x, focus.z);
         // The focus's velocity, smoothed over about half a second; a jump
         // (a teleport, a new start) resets it.
@@ -2103,7 +2108,13 @@ impl WorldStream {
                     _ => world.set_ground_map_far(map),
                 }
             }
-            let reach = (grass.distance * world.grass_scale()).clamp(0.0, 400.0);
+            if level == 2 && grass.is_none() {
+                continue;
+            }
+            let scale = world.grass_scale();
+            let grass_reach = grass.map_or(0.0, |g| (g.distance * scale).clamp(0.0, 400.0));
+            let eff_scatter_reach = (scatter_reach * scale.max(0.0).sqrt()).clamp(0.0, 160.0);
+            let reach = grass_reach.max(eff_scatter_reach);
             if reach < 2.0 {
                 continue;
             }

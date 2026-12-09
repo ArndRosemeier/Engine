@@ -87,12 +87,23 @@ impl Renderer {
             sward,
         );
 
-        // Grass on streamed ground grows through the clipmap's grass, on a
-        // clipmap that draws no land of its own.
+        // Grass and GPU biome scatter on streamed ground run through the
+        // clipmap renderer (with no land of its own).
+        let ground_layers = world.voxel_terrain().and_then(|t| t.ground_layers());
+        let has_scatter = ground_layers.is_some_and(|l| l.has_scatter());
         let streamed_grass = if world.proc_terrain().is_none() {
             world
                 .voxel_terrain()
-                .and_then(|t| t.grass().map(|g| (g, (t.dry_ground(), t.flowers()))))
+                .and_then(|t| {
+                    let g = t.grass().or_else(|| {
+                        has_scatter.then_some(crate::proc_terrain::Grass {
+                            height: 0.0,
+                            density: 0.0,
+                            distance: 0.0,
+                        })
+                    })?;
+                    Some((g, (t.dry_ground(), t.flowers())))
+                })
                 .zip(world.ground_map().cloned())
         } else {
             None
@@ -147,15 +158,13 @@ impl Renderer {
                             n: map.n,
                             dry: [d.x, d.y, d.z],
                             flowers: *flowers,
-                            stones: world
-                                .voxel_terrain()
-                                .and_then(|t| t.ground_layers())
-                                .is_some_and(|l| l.has_stones()),
+                            stones: ground_layers.is_some_and(|l| l.has_stones()),
                         })
                     }
                     None => None,
                 };
                 clip.ensure_ground_bind(&self.device, &self.ground_paint);
+                clip.sync_scatter(&self.queue, ground_layers);
                 let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
                 let vp = taa::jittered(world.camera().view_projection(aspect), self.taa_jitter);
                 let light_dir = world.light().direction.normalize_or_zero();

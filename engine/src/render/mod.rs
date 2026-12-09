@@ -35,6 +35,7 @@ mod portal_sight;
 mod postprocess;
 mod reflect;
 mod ribbons_gpu;
+mod scatter;
 mod shadow;
 mod shadow_scene;
 mod skinned;

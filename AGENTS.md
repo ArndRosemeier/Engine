@@ -435,6 +435,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |
+| GPU-driven biome ground clutter (pebbles, twigs, leaves, mushrooms, ferns, reeds) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
 | Mesas, buttes and canyon country: flat tops, sheer banded cliffs, talus (`landform::Mesas`, `GroundLayers::with_strata`) | README "Mesas and buttes" (after painted ground) |
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
