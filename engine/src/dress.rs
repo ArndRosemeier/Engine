@@ -248,10 +248,9 @@ impl Dresser {
                 }
             }
         }
-        let caps: Vec<Caps> = poses
-            .iter()
-            .map(|m| posed_colliders(&self.colliders, m))
-            .collect();
+        // Untearing measures the cloth as skinned (the cloth simulation
+        // keeps loose cloth out of the limbs).
+        let no_caps: Vec<Caps> = vec![vec![]; poses.len()];
         for g in order {
             let (key, part, layer) = garments[g];
             if layer <= 0.0 || !layer.is_finite() {
@@ -272,7 +271,7 @@ impl Dresser {
                             m.material
                         ))
                     })?;
-                    m.push = give_way(&m, &self.field, self.style.follow_within, layer);
+                    let following = (m.joints.clone(), m.weights.clone());
                     if !poses.is_empty() {
                         untear(
                             &mut m,
@@ -280,8 +279,16 @@ impl Dresser {
                             &poses,
                             &self.field,
                             self.style.follow_within,
-                            &caps,
+                            &no_caps,
                         );
+                    }
+                    // Loose: off the skin, or (where following the skin
+                    // would tear it) no longer moving with the skin.
+                    m.push = give_way(&m, &self.field, self.style.follow_within, layer);
+                    for (v, p) in m.push.iter_mut().enumerate() {
+                        if m.joints[v] != following.0[v] || m.weights[v] != following.1[v] {
+                            p[0] = 1.0;
+                        }
                     }
                     pushes.push(m.push.clone());
                     weights.push(
@@ -767,6 +774,9 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
+                        // Under loose cloth (simulated, see `cloth`) nothing is
+                        // left out: that cloth moves on its own.
+                        .filter(|(_, f)| !any_face || !loose_face(&model.meshes[outer.mesh], &rest[o], *f))
                         .map(|(gap, _)| (v, gap))
                 })
                 .collect();
@@ -921,7 +931,7 @@ fn pushed_vertex(m: &SkinMesh, k: usize, mats: &[Mat4], caps: &[(Vec3, Vec3, f32
     push_out(p, m.push.get(k).copied().unwrap_or([0.0, 0.0]), caps)
 }
 
-fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
+pub(crate) fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
     let (j, w) = (m.joints[k], m.weights[k]);
     let mut s = Mat4::ZERO;
     let mut sum = 0.0;
@@ -1490,7 +1500,7 @@ fn neighbours(mesh: &SkinMesh, groups: &[Vec<u32>]) -> Vec<Vec<u32>> {
 
 /// How far (metres) beyond the limb's capsule a garment is pushed, per unit
 /// of its layer.
-const GIVE_WAY_STEP: f32 = 0.006;
+const GIVE_WAY_STEP: f32 = 0.003;
 
 /// How each vertex of a garment gives way to the colliders: not at all on
 /// the skin (within `on_skin`, it moves with the skin), fully from twice
@@ -1786,6 +1796,14 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     Ok(())
 }
 
+/// Whether a face of a garment has loose cloth ([`SkinMesh::push`]): cloth
+/// the cloth simulation moves.
+fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
+    posed.tris[f]
+        .iter()
+        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > 0.0))
+}
+
 /// Which vertices of each layer (skin, inner garments) an outer garment
 /// covers in the rest pose, away from its openings.
 fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Vec<Vec<bool>> {
@@ -1809,8 +1827,10 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
                 let Some((_, face)) = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach) else {
                     continue;
                 };
-                // Under it (its inside faces us) and away from where one sees in.
-                let under = rest[o].face_normal(face).dot(n) > 0.0;
+                // Under it (its inside faces us) and away from where one sees
+                // in, and not loose cloth (that moves on its own).
+                let under = rest[o].face_normal(face).dot(n) > 0.0
+                    && !loose_face(&meshes[outer.mesh], &rest[o], face);
                 if under && openings.further_than(p, style.opening_margin) {
                     hidden[i][v as usize] = true;
                 }
