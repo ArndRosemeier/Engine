@@ -102,7 +102,11 @@ fn motion_target(device: &wgpu::Device, depth: &wgpu::Texture) -> wgpu::TextureV
 }
 
 pub struct Taa {
-    pipeline: wgpu::RenderPipeline,
+    /// The plain resolve (scene as big as the window), as a compute pass.
+    resolve: wgpu::ComputePipeline,
+    compute_layout: wgpu::BindGroupLayout,
+    /// Compute bind groups reading history `i` and writing `1 - i`.
+    compute_binds: Option<[wgpu::BindGroup; 2]>,
     /// The upscaling resolve, used when the scene is smaller than the window.
     upscale: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -145,9 +149,10 @@ impl Taa {
             label: Some("taa-shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER.replace("DEPTH_TYPE", depth_type).into()),
         });
+        let stages = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: stages,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -155,40 +160,71 @@ impl Taa {
             },
             count: None,
         };
+        let entries = [
+            tex(0),
+            tex(1),
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: stages,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: stages,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: stages,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            tex(5),
+            tex(6),
+        ];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("taa-layout"),
-            entries: &[
-                tex(0),
-                tex(1),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                tex(5),
-                tex(6),
-            ],
+            entries: &entries,
+        });
+        // The compute resolve also writes the new history.
+        let mut compute_entries = entries.to_vec();
+        compute_entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 7,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: HDR_FORMAT,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        });
+        let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("taa-compute-layout"),
+            entries: &compute_entries,
+        });
+        let resolve = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("taa-resolve-compute"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("taa-compute-pipeline-layout"),
+                    bind_group_layouts: &[&compute_layout],
+                    push_constant_ranges: &[],
+                }),
+            ),
+            module: &shader,
+            entry_point: Some("cs_taa"),
+            compilation_options: Default::default(),
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("taa-pipeline-layout"),
@@ -222,7 +258,6 @@ impl Taa {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
-        let pipeline = make("taa-resolve", "fs_taa");
         let upscale = make("taa-upscale", "fs_taau");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("taa-sampler"),
@@ -238,7 +273,9 @@ impl Taa {
         });
         let upscaling = depth.width() != width.max(1) || depth.height() != height.max(1);
         Self {
-            pipeline,
+            resolve,
+            compute_layout,
+            compute_binds: None,
             upscale,
             layout,
             sampler,
@@ -281,6 +318,7 @@ impl Taa {
             history(device, width, height),
         ];
         self.binds = None;
+        self.compute_binds = None;
         self.valid = false;
         self.width = width;
         self.height = height;
@@ -327,44 +365,60 @@ impl Taa {
         jitter_ndc: Vec2,
         temporal: bool,
     ) {
-        if self.binds.is_none() {
+        if self.binds.is_none() || self.compute_binds.is_none() {
+            let entries = |read: usize| {
+                vec![
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(scene_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.history[read].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&self.reactive.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(&self.motion_view),
+                    },
+                ]
+            };
             let make = |read: usize| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("taa-bind"),
                     layout: &self.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(scene_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(&self.history[read].view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::TextureView(&self.depth_view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: self.uniform.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 5,
-                            resource: wgpu::BindingResource::TextureView(&self.reactive.view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 6,
-                            resource: wgpu::BindingResource::TextureView(&self.motion_view),
-                        },
-                    ],
+                    entries: &entries(read),
+                })
+            };
+            let make_compute = |read: usize| {
+                let mut list = entries(read);
+                list.push(wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.history[1 - read].view),
+                });
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("taa-compute-bind"),
+                    layout: &self.compute_layout,
+                    entries: &list,
                 })
             };
             self.binds = Some([make(0), make(1)]);
+            self.compute_binds = Some([make_compute(0), make_compute(1)]);
         }
         let prev_vp = self.prev_vp.unwrap_or(vp);
         let reset = !temporal || !self.valid || !mat_finite(vp) || !mat_finite(vp.inverse());
@@ -378,7 +432,16 @@ impl Taa {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         let read = self.current;
         let write = 1 - read;
-        {
+        if !self.upscaling {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("taa-resolve-compute"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.resolve);
+            let binds = self.compute_binds.as_ref().expect("taa compute binds");
+            pass.set_bind_group(0, &binds[read], &[]);
+            pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
+        } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("taa-resolve-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -393,11 +456,7 @@ impl Taa {
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
-            pass.set_pipeline(if self.upscaling {
-                &self.upscale
-            } else {
-                &self.pipeline
-            });
+            pass.set_pipeline(&self.upscale);
             let binds = self.binds.as_ref().expect("taa binds");
             pass.set_bind_group(0, &binds[read], &[]);
             pass.draw(0..3, 0..1);
@@ -480,6 +539,7 @@ fn history(device: &wgpu::Device, width: u32, height: u32) -> History {
         format: HDR_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
@@ -587,31 +647,51 @@ fn sample_history(uv: vec2<f32>) -> vec3<f32> {
     return max(clean(c / wsum), vec3<f32>(0.0));
 }
 
-@fragment
-fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
+// The resolve (scene as big as the window), as a compute pass: each 16x16 tile reads its
+// 18x18 neighbourhood of colour and depth into workgroup memory once,
+// instead of every pixel loading its nine neighbours twice over.
+const TILE: i32 = 16;
+const APRON: u32 = 18u;
+var<workgroup> s_col: array<vec3<f32>, 324>;
+var<workgroup> s_dep: array<f32, 324>;
+@group(0) @binding(7) var out_tex: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(16, 16)
+fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let size = vec2<i32>(textureDimensions(cur_tex));
-    let px = vec2<i32>(i.clip.xy);
-    let cur = clean(textureLoad(cur_tex, px, 0).rgb);
-    if t.reset > 0.5 {
-        return vec4(cur, 1.0);
+    let origin = vec2<i32>(wg.xy) * TILE - vec2<i32>(1);
+    for (var k = li; k < APRON * APRON; k += 256u) {
+        let q = clamp(origin + vec2<i32>(i32(k % APRON), i32(k / APRON)), vec2<i32>(0), size - 1);
+        s_col[k] = clean(textureLoad(cur_tex, q, 0).rgb);
+        s_dep[k] = textureLoad(depth_tex, q, 0);
     }
-    // Colour range of the 3x3 neighbourhood (mean +- 1.25 sigma), and the
-    // nearest depth in it, so edges reproject with the foreground.
+    workgroupBarrier();
+    let local = vec2<i32>(i32(li % 16u), i32(li / 16u));
+    let px = vec2<i32>(wg.xy) * TILE + local;
+    if any(px >= size) {
+        return;
+    }
+    let centre = u32(local.y + 1) * APRON + u32(local.x + 1);
+    let cur = s_col[centre];
+    if t.reset > 0.5 {
+        textureStore(out_tex, px, vec4(cur, 1.0));
+        return;
+    }
     var m1 = vec3<f32>(0.0);
     var m2 = vec3<f32>(0.0);
     var depth = -1.0;
     var near_q = px;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
-            let q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), size - 1);
-            let c = squash(clean(textureLoad(cur_tex, q, 0).rgb));
+            let k = u32(local.y + 1 + y) * APRON + u32(local.x + 1 + x);
+            let c = squash(s_col[k]);
             m1 += c;
             m2 += c * c;
             // Reversed Z: larger is nearer.
-            let d = textureLoad(depth_tex, q, 0);
+            let d = s_dep[k];
             if d > depth {
                 depth = d;
-                near_q = q;
+                near_q = clamp(px + vec2<i32>(x, y), vec2<i32>(0), size - 1);
             }
         }
     }
@@ -620,16 +700,18 @@ fn fs_taa(i: VOut) -> @location(0) vec4<f32> {
     let lo = mean - sigma * 1.25;
     let hi = mean + sigma * 1.25;
 
-    let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0) - t.jitter;
+    let uv = (vec2<f32>(px) + 0.5) / vec2<f32>(size);
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - t.jitter;
     let found = history_uv(ndc, near_q, depth);
     let prev_uv = found.xy;
     if found.z < 0.5 || any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0)) {
-        return vec4(cur, 1.0);
+        textureStore(out_tex, px, vec4(cur, 1.0));
+        return;
     }
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
     let react = textureLoad(reactive_tex, px, 0).r;
     let out = mix(hist, squash(cur), mix(t.blend, 0.85, react));
-    return vec4(unsquash(out), 1.0);
+    textureStore(out_tex, px, vec4(unsquash(out), 1.0));
 }
 
 // Upscaling resolve: the scene is smaller than the window (and history).
