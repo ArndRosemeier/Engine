@@ -421,39 +421,17 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(sum / weight * (fade / max(alpha, 1e-4)), alpha);
 }
 
-// Ambient occlusion where `clip` lands on screen; `strength` 0 switches it
-// off for views the occlusion was not computed from.
-fn screen_ao(clip: vec4<f32>, strength: f32) -> f32 {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return 1.0;
+// Screen-space ambient occlusion (x), outside-edge measure (y) and contact
+// shadow visibility (z) at fragment pixel `frag_xy` (@builtin(position).xy),
+// fetched in one tap without re-projecting `world_p`. Returns (1, 0, 1) when
+// disabled or for views the occlusion pass was not computed from.
+fn screen_ao_sample(frag_xy: vec2<f32>, strength: f32) -> vec3<f32> {
+    if !SCENE_AO || strength <= 0.0 {
+        return vec3<f32>(1.0, 0.0, 1.0);
     }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    let ao = textureSampleLevel(ao_tex, ao_samp, uv, 0.0).r;
-    return mix(1.0, ao, strength);
-}
-
-// Sun visibility from contact shadows (small casters close by, found in
-// the depth buffer) where `clip` lands on screen; 1 for other views.
-fn screen_contact(clip: vec4<f32>, strength: f32) -> f32 {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return 1.0;
-    }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    return textureSampleLevel(ao_tex, ao_samp, uv, 0.0).a;
-}
-
-// Occlusion (x) and outside-edge measure (y, 0..1) where `clip` lands on
-// screen, for weathering; (1, 0) for views they were not computed from.
-fn screen_weathering(clip: vec4<f32>, strength: f32) -> vec2<f32> {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return vec2<f32>(1.0, 0.0);
-    }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let uv = frag_xy * shadow.cloud2.zw;
     let t = textureSampleLevel(ao_tex, ao_samp, uv, 0.0);
-    return vec2<f32>(t.r, t.b);
+    return vec3<f32>(t.r, t.b, t.a);
 }
 
 fn horizon_at(texel: vec2<i32>, dims: vec2<i32>) -> f32 {
@@ -600,6 +578,50 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
         vis = min(vis, view_visibility(world_p, n, soft));
         if vis <= 0.0 {
             return 0.0;
+        }
+    }
+    if (shadow.flags & 8u) != 0u {
+        vis = min(vis, height_visibility(world_p));
+    }
+    return vis * cloud;
+}
+
+// Single-tap sun visibility for GI probe ray hits (matching `lamp_visibility_tap`):
+// probes average many rays over time, so a 3x3 PCF filter per ray hit is wasted.
+fn cascade_visibility_tap(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
+    let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
+    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
+    let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(shadow_map, shadow_samp, uv, layer, ndc.z);
+}
+
+fn sun_visibility_tap(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let cloud = cloud_light(world_p);
+    if cloud < 0.003 {
+        return cloud;
+    }
+    var vis = 1.0;
+    if (shadow.flags & 1u) != 0u {
+        let d = distance(world_p, eye);
+        let ends = shadow.cascade_end;
+        let last = select(2, 3, ends.w > ends.z);
+        if d < ends[last] {
+            var layer = last;
+            if d < ends.x {
+                layer = 0;
+            } else if d < ends.y {
+                layer = 1;
+            } else if d < ends.z {
+                layer = 2;
+            }
+            vis = cascade_visibility_tap(layer, world_p, n);
+            if vis <= 0.0 {
+                return 0.0;
+            }
         }
     }
     if (shadow.flags & 8u) != 0u {
@@ -1231,7 +1253,7 @@ pub struct ShadowGpu {
     /// One bit per breakable element, set when it is gone.
     pub element_states: wgpu::Buffer,
     pub resource_layout: wgpu::BindGroupLayout,
-    pub resource_bind: wgpu::BindGroup,
+    resource_binds: [wgpu::BindGroup; 2],
     #[allow(dead_code)]
     pub cascade_layout: wgpu::BindGroupLayout,
     pub cascade_binds: [wgpu::BindGroup; CASCADE_COUNT],
@@ -1264,7 +1286,9 @@ pub struct ShadowGpu {
     /// Shared 64^3 value-noise lattice texture and repeating linear sampler
     /// bound in scene group 0 (bindings 25 & 26).
     noise: (wgpu::TextureView, wgpu::Sampler),
-    gi_views: [wgpu::TextureView; 3],
+    /// Ping-pong GI probe view sets (0 and 1); `gi_phase` selects the active one.
+    gi_views: [[wgpu::TextureView; 3]; 2],
+    gi_phase: usize,
     pub reflect: ReflectResources,
     pub decals: super::decals::DecalGpu,
     pub lamps: super::lights::LampResources,
@@ -1591,7 +1615,7 @@ impl ShadowGpu {
         });
 
         // No probes until the renderer hands over the GI volume.
-        let gi_views: [wgpu::TextureView; 3] = std::array::from_fn(|_| {
+        let gi_views_0: [wgpu::TextureView; 3] = std::array::from_fn(|_| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("gi-none"),
@@ -1609,6 +1633,7 @@ impl ShadowGpu {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         });
+        let gi_views = [gi_views_0.clone(), gi_views_0];
 
         let element_states = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("element-states"),
@@ -1641,25 +1666,27 @@ impl ShadowGpu {
         });
         let reflect = ReflectResources::placeholder(device, queue);
         let decals = super::decals::DecalGpu::new(device, queue);
-        let resource_bind = create_resource_bind(
-            device,
-            &resource_layout,
-            ResourceViews {
-                reflect: &reflect,
-                decals: &decals,
-                uniform: &uniform_buf,
-                map: &map_array_view,
-                comparison: &comparison_sampler,
-                atlas: atlas_view,
-                atlas_sampler: &atlas_sampler,
-                ao: &ao_view,
-                ao_sampler: &ao_sampler,
-                gi: &gi_views,
-                lamps: &lamps,
-                elements: &element_states,
-                cloud: &cloud_view,
-            },
-        );
+        let resource_binds = std::array::from_fn(|phase| {
+            create_resource_bind(
+                device,
+                &resource_layout,
+                ResourceViews {
+                    reflect: &reflect,
+                    decals: &decals,
+                    uniform: &uniform_buf,
+                    map: &map_array_view,
+                    comparison: &comparison_sampler,
+                    atlas: atlas_view,
+                    atlas_sampler: &atlas_sampler,
+                    ao: &ao_view,
+                    ao_sampler: &ao_sampler,
+                    gi: &gi_views[phase],
+                    lamps: &lamps,
+                    elements: &element_states,
+                    cloud: &cloud_view,
+                },
+            )
+        });
 
         let ident = cascade_bytes(Mat4::IDENTITY, [0.0; 4]);
         let cascade_bufs = std::array::from_fn(|i| {
@@ -1814,7 +1841,7 @@ impl ShadowGpu {
             uniform_buf,
             element_states,
             resource_layout,
-            resource_bind,
+            resource_binds,
             cascade_layout,
             cascade_binds,
             mesh_pipeline,
@@ -1837,6 +1864,7 @@ impl ShadowGpu {
             cloud_view,
             noise,
             gi_views,
+            gi_phase: 0,
             reflect,
             decals,
             lamps,
@@ -1906,11 +1934,22 @@ impl ShadowGpu {
         self.rebuild_resource_bind(device);
     }
 
-    /// Point the lit shaders at the GI probe textures. Bind groups made from
-    /// [`Self::scene_bind_entries`] must be rebuilt afterwards.
-    pub fn set_gi_views(&mut self, device: &wgpu::Device, views: [wgpu::TextureView; 3]) {
+    /// Current shadow/GI resource bind group for the active GI ping-pong phase.
+    pub fn resource_bind(&self) -> &wgpu::BindGroup {
+        &self.resource_binds[self.gi_phase]
+    }
+
+    /// Point the lit shaders at both ping-pong GI probe texture sets. Bind
+    /// groups made from [`Self::scene_bind_entries_for_phase`] must be rebuilt
+    /// afterwards.
+    pub fn set_gi_views(&mut self, device: &wgpu::Device, views: [[wgpu::TextureView; 3]; 2]) {
         self.gi_views = views;
         self.rebuild_resource_bind(device);
+    }
+
+    /// Select which GI probe ping-pong set (`0` or `1`) shaders read from.
+    pub fn set_gi_phase(&mut self, phase: usize) {
+        self.gi_phase = phase & 1;
     }
 
     /// This frame's probe box, or None when GI is off.
@@ -1919,31 +1958,35 @@ impl ShadowGpu {
     }
 
     fn rebuild_resource_bind(&mut self, device: &wgpu::Device) {
-        self.resource_bind = create_resource_bind(
-            device,
-            &self.resource_layout,
-            ResourceViews {
-                uniform: &self.uniform_buf,
-                map: &self.map_array_view,
-                comparison: &self.comparison_sampler,
-                atlas: &self.horizon.view,
-                atlas_sampler: &self.atlas_sampler,
-                ao: &self.ao_view,
-                ao_sampler: &self.ao_sampler,
-                gi: &self.gi_views,
-                lamps: &self.lamps,
-                elements: &self.element_states,
-                reflect: &self.reflect,
-                decals: &self.decals,
-                cloud: &self.cloud_view,
-            },
-        );
+        self.resource_binds = std::array::from_fn(|phase| {
+            create_resource_bind(
+                device,
+                &self.resource_layout,
+                ResourceViews {
+                    uniform: &self.uniform_buf,
+                    map: &self.map_array_view,
+                    comparison: &self.comparison_sampler,
+                    atlas: &self.horizon.view,
+                    atlas_sampler: &self.atlas_sampler,
+                    ao: &self.ao_view,
+                    ao_sampler: &self.ao_sampler,
+                    gi: &self.gi_views[phase],
+                    lamps: &self.lamps,
+                    elements: &self.element_states,
+                    reflect: &self.reflect,
+                    decals: &self.decals,
+                    cloud: &self.cloud_view,
+                },
+            )
+        });
     }
 
-    pub fn scene_bind_entries<'a>(
+    pub fn scene_bind_entries_for_phase<'a>(
         &'a self,
         scene_uniforms: wgpu::BindingResource<'a>,
+        gi_phase: usize,
     ) -> Vec<wgpu::BindGroupEntry<'a>> {
+        let gi = &self.gi_views[gi_phase & 1];
         let mut out = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -1979,15 +2022,15 @@ impl ShadowGpu {
             },
             wgpu::BindGroupEntry {
                 binding: 8,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[0]),
+                resource: wgpu::BindingResource::TextureView(&gi[0]),
             },
             wgpu::BindGroupEntry {
                 binding: 9,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[1]),
+                resource: wgpu::BindingResource::TextureView(&gi[1]),
             },
             wgpu::BindGroupEntry {
                 binding: 10,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[2]),
+                resource: wgpu::BindingResource::TextureView(&gi[2]),
             },
             wgpu::BindGroupEntry {
                 binding: 11,
@@ -2095,6 +2138,7 @@ impl ShadowGpu {
         world: &World,
         eye: Vec3,
         view: &super::frustum::Frustum,
+        scene_size: [u32; 2],
     ) -> ([Mat4; CASCADE_COUNT], [bool; CASCADE_COUNT]) {
         let wind = [world.time(), world.wind(), 0.0, 0.0];
         self.atlas_wrote = false;
@@ -2124,6 +2168,8 @@ impl ShadowGpu {
         (uniforms.cloud, uniforms.cloud2) = super::cloud_shadow::shadow_uniforms(
             super::cloud_shadow::placement(world, eye).as_ref(),
         );
+        uniforms.cloud2[2] = 1.0 / scene_size[0].max(1) as f32;
+        uniforms.cloud2[3] = 1.0 / scene_size[1].max(1) as f32;
         if let Some(gi) = self.gi {
             uniforms.flags |= FLAG_GI;
             uniforms.gi_origin = gi.origin.into();

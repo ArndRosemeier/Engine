@@ -250,6 +250,7 @@ pub struct SkyPipelines {
     pub sky_view_version: Option<u64>,
     bind_layout: wgpu::BindGroupLayout,
     sky_view_view: wgpu::TextureView,
+    sky_view_sampler: wgpu::Sampler,
     cloud_sampler: wgpu::Sampler,
     /// Whether the volumetric clouds' noise volume has been made.
     cloud_noise_ready: bool,
@@ -274,6 +275,7 @@ fn cloud_noise_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sky_bind_groups(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -282,6 +284,7 @@ fn sky_bind_groups(
     cloud_view: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     cloud_shadow: &wgpu::TextureView,
+    sky_view_sampler: &wgpu::Sampler,
 ) -> [wgpu::BindGroup; super::pipeline::SCENE_UNIFORM_SLOTS] {
     std::array::from_fn(|slot| {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -308,9 +311,50 @@ fn sky_bind_groups(
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(cloud_shadow),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(sky_view_sampler),
+                },
             ],
         })
     })
+}
+
+/// Convert `f32` to IEEE-754 half-precision (`f16`) bits, clamping finite overflow
+/// to the largest finite half-float (`65504.0`) and NaN to `0.0`.
+fn f32_to_f16(v: f32) -> u16 {
+    if v.is_nan() {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32;
+    let mant = bits & 0x7f_ffff;
+    if exp == 255 {
+        return sign | 0x7bff;
+    }
+    let unbiased = exp - 127;
+    if unbiased > 15 {
+        return sign | 0x7bff;
+    }
+    if unbiased >= -14 {
+        let mut h_exp = (unbiased + 15) as u32;
+        let mut h_mant = (mant + 0x1000) >> 13;
+        if h_mant >= 0x400 {
+            h_mant = 0;
+            h_exp += 1;
+            if h_exp >= 31 {
+                return sign | 0x7bff;
+            }
+        }
+        return sign | ((h_exp << 10) | h_mant) as u16;
+    }
+    if unbiased >= -24 {
+        let shift = (-14 - unbiased) as u32;
+        let h_mant = ((mant | 0x80_0000) + (1 << (12 + shift))) >> (13 + shift);
+        return sign | h_mant as u16;
+    }
+    sign
 }
 
 impl SkyPipelines {
@@ -355,6 +399,7 @@ impl SkyPipelines {
             &view,
             &self.cloud_sampler,
             cloud_shadow,
+            &self.sky_view_sampler,
         );
         self.cloud_noise = Some(view);
         self.cloud_noise_ready = true;
@@ -376,6 +421,18 @@ impl SkyPipelines {
         }
         let w = crate::atmosphere::SKY_VIEW_W as u32;
         let h = crate::atmosphere::SKY_VIEW_H as u32;
+        let packed: Vec<[u16; 4]> = light
+            .sky_view
+            .iter()
+            .map(|c| {
+                [
+                    f32_to_f16(c[0]),
+                    f32_to_f16(c[1]),
+                    f32_to_f16(c[2]),
+                    f32_to_f16(c[3]),
+                ]
+            })
+            .collect();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.sky_view,
@@ -383,10 +440,10 @@ impl SkyPipelines {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&light.sky_view),
+            bytemuck::cast_slice(&packed),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(w * 16),
+                bytes_per_row: Some(w * 8),
                 rows_per_image: Some(h),
             },
             wgpu::Extent3d {
@@ -455,6 +512,7 @@ struct SkyUniforms {
 @group(0) @binding(2) var cloud_tex: texture_3d<f32>;
 @group(0) @binding(3) var cloud_smp: sampler;
 @group(0) @binding(4) var cloud_shadow_tex: texture_2d<f32>;
+@group(0) @binding(5) var sky_view_smp: sampler;
 
 // The air below the clouds lies dark where a cloud shades it: the share of
 // the sky's light, from the eye up to the cloud bases, that still gets
@@ -540,6 +598,7 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
     }
     let steps = i32(s.vclouds2.y);
     let ds = (t1 - t0) / f32(steps);
+    let inv_thick = 1.0 / (top - bottom);
     let sigma_max = cloud_sigma_max(s.cloud.x);
     let cos_t = dot(direction, sun);
     // Forward glow round the sun and a little light thrown back.
@@ -550,12 +609,10 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
     var trans = 1.0;
     var lit = vec3<f32>(0.0);
     var t = t0 + ds * fract(seed);
-    var dist_sum = 0.0;
-    var weight = 0.0;
     for (var i = 0; i < steps; i++) {
         let p = direction * t;
         let h = length(vec3<f32>(p.x, p.y + CLOUD_EARTH_R + alt, p.z)) - CLOUD_EARTH_R;
-        let hf = (h - bottom) / (top - bottom);
+        let hf = (h - bottom) * inv_thick;
         let pw = vec3<f32>(p.x + s.cloud_origin.x, h, p.z + s.cloud_origin.z);
         let d = cloud_density(pw, hf, true);
         if d > 0.002 {
@@ -565,7 +622,7 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
             for (var k = 0; k < 5; k++) {
                 let along = light_step * (f32(k) + 0.5) * (1.0 + f32(k) * 0.6);
                 let q = pw + sun * along;
-                let qf = (q.y - bottom) / (top - bottom);
+                let qf = (q.y - bottom) * inv_thick;
                 if qf > 1.0 {
                     break;
                 }
@@ -574,14 +631,15 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
             // Multiple scattering in three octaves (Wrenninge), and the
             // powder darkening of thin, sun-facing edges.
             let powder = 1.0 - exp(-sigma * 600.0);
-            let sun_part = (phase * exp(-od) + 0.5 * phase2 * exp(-od * 0.5) + 0.25 * phase3 * exp(-od * 0.25))
+            let e4 = exp(-od * 0.25);
+            let e2 = e4 * e4;
+            let e1 = e2 * e2;
+            let sun_part = (phase * e1 + 0.5 * phase2 * e2 + 0.25 * phase3 * e4)
                 * mix(0.6, 1.0, powder) * 12.566370614;
             let amb = sky_rgb * mix(0.45, 1.15, clamp(hf, 0.0, 1.0));
             let src = sun_rgb * sun_part + amb;
             let step_t = exp(-sigma * ds);
             lit += trans * src * (1.0 - step_t);
-            dist_sum += t * trans * (1.0 - step_t);
-            weight += trans * (1.0 - step_t);
             trans *= step_t;
             if trans < 0.01 {
                 break;
@@ -621,13 +679,8 @@ fn atmo_sky(direction: vec3<f32>) -> vec3<f32> {
     let el = asin(clamp(direction.y, -1.0, 1.0));
     let c = clamp(el / (pi * 0.5), -1.0, 1.0);
     let v = 0.5 + 0.5 * sign(c) * sqrt(abs(c));
-    let xy = vec2<f32>(clamp(az / pi, 0.0, 1.0), v) * (dims - vec2<f32>(1.0));
-    let i0 = vec2<i32>(floor(xy));
-    let i1 = min(i0 + vec2<i32>(1), vec2<i32>(dims) - vec2<i32>(1));
-    let t = xy - floor(xy);
-    let a = mix(textureLoad(sky_view, i0, 0).rgb, textureLoad(sky_view, vec2<i32>(i1.x, i0.y), 0).rgb, t.x);
-    let b = mix(textureLoad(sky_view, vec2<i32>(i0.x, i1.y), 0).rgb, textureLoad(sky_view, i1, 0).rgb, t.x);
-    return mix(a, b, t.y);
+    let uv = (vec2<f32>(clamp(az / pi, 0.0, 1.0), clamp(v, 0.0, 1.0)) * (dims - vec2<f32>(1.0)) + vec2<f32>(0.5)) / dims;
+    return textureSampleLevel(sky_view, sky_view_smp, uv, 0.0).rgb;
 }
 
 struct VsOut {
@@ -1007,53 +1060,20 @@ fn star_field(direction: vec3<f32>) -> vec3<f32> {
 fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     let pi = 3.141592653589793;
     let sun = normalize(s.sun_dir);
-    // Preetham: per-frame constants, cheap enough per pixel.
-    let total_rayleigh = vec3<f32>(5.804542996261093e-6, 1.3562911419845635e-5, 3.0265902468824876e-5);
-    let mie_const = vec3<f32>(1.8399918514433978e14, 2.7798023919660528e14, 4.0790479543861094e14);
-    let turbidity = 4.0;
-    let rayleigh = 1.4;
-    let mie_coefficient = 0.004;
-    let mie_g = 0.8;
-    let zenith_cos = clamp(sun.y, -1.0, 1.0);
-    let sun_e = 1000.0 * max(0.0, 1.0 - exp(-((1.6110731556870734 - acos(zenith_cos)) / 1.5)));
-    let beta_r = total_rayleigh * rayleigh;
-    let beta_m = 0.434 * (0.2 * turbidity * 10e-18) * mie_const * mie_coefficient;
-
-    let zenith_angle = acos(max(0.0, direction.y));
-    let inv = 1.0 / (cos(zenith_angle) + 0.15 * pow(max(93.885 - zenith_angle * 180.0 / pi, 1e-3), -1.253));
-    let fex = exp(-(beta_r * 8.4e3 * inv + beta_m * 1.25e3 * inv));
     let cos_theta = dot(direction, sun);
-    let cc = cos_theta * 0.5 + 0.5;
-    let r_phase = 0.05968310365946075 * (1.0 + cc * cc);
-    let g2 = mie_g * mie_g;
-    let m_phase = 0.07957747154594767 * (1.0 - g2) / pow(max(1.0 - 2.0 * mie_g * cos_theta + g2, 1e-6), 1.5);
-    let scatter = (beta_r * r_phase + beta_m * m_phase) / (beta_r + beta_m);
-    var lin = pow(sun_e * scatter * (1.0 - fex), vec3<f32>(1.5));
-    lin *= mix(vec3<f32>(1.0), pow(sun_e * scatter * fex, vec3<f32>(0.5)), clamp(pow(1.0 - sun.y, 5.0), 0.0, 1.0));
-    let l0 = vec3<f32>(0.1) * fex;
-
-    // Sun disc, bright but keeping its colour.
     let disc = smoothstep(s.sun_cos - 0.00002, s.sun_cos + 0.00002, cos_theta);
-    let disc_color = fex / max(max(fex.r, fex.g), max(fex.b, 1e-4)) * disc * (1.0 - s.overcast)
-        * mix(9.0, 30.0, smoothstep(0.0, 0.35, sun.y)) * smoothstep(0.0, 0.05, sun_e / 1000.0);
-
-    // Glare round a low sun, compressed above a soft knee.
-    var sky_c = (lin + l0) * 0.04;
-    let sky_l = max(max(sky_c.r, sky_c.g), sky_c.b);
-    if sky_l > 1.0 {
-        sky_c = sky_c * (1.0 + log(sky_l)) / sky_l;
-    }
-    var color = sky_c + vec3<f32>(0.0, 0.0003, 0.00075);
-    // The sun's disc and glare, kept apart so clouds in front can hide them.
-    var sun_glow = disc_color;
     let cz = max(cos_theta, 0.0);
-    var glare = min(sun_e * fex, vec3<f32>(80.0));
+
+    var color: vec3<f32>;
+    // The sun's disc and glare, kept apart so clouds in front can hide them.
+    var sun_glow: vec3<f32>;
+    var glare: vec3<f32>;
     // Cloud light: the sun's and the sky's, and how the air between fades
     // the clouds (Preetham's numbers, or the atmosphere's).
-    var cloud_sun = sun_e * fex * 0.22 * 0.04;
-    var cloud_sky = lin * 0.04 + vec3<f32>(0.0, 0.0003, 0.00075);
-    var cloud_air = fex;
-    var cloud_floor = l0;
+    var cloud_sun: vec3<f32>;
+    var cloud_sky: vec3<f32>;
+    var cloud_air: vec3<f32>;
+    var cloud_floor: vec3<f32>;
     if s.atmo.x > 0.5 {
         let sun_rgb = s.atmo_sun.rgb;
         let sun_max = max(max(sun_rgb.r, sun_rgb.g), max(sun_rgb.b, 1e-5));
@@ -1067,14 +1087,62 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         cloud_air = exp(-(s.atmo_beta.rgb * 8000.0 + vec3<f32>(s.atmo_beta.w * 1200.0))
             / max(direction.y, 0.035));
         cloud_floor = vec3<f32>(0.0);
+    } else {
+        // Preetham: per-frame constants, cheap enough per pixel.
+        let total_rayleigh = vec3<f32>(5.804542996261093e-6, 1.3562911419845635e-5, 3.0265902468824876e-5);
+        let mie_const = vec3<f32>(1.8399918514433978e14, 2.7798023919660528e14, 4.0790479543861094e14);
+        let turbidity = 4.0;
+        let rayleigh = 1.4;
+        let mie_coefficient = 0.004;
+        let mie_g = 0.8;
+        let zenith_cos = clamp(sun.y, -1.0, 1.0);
+        let sun_e = 1000.0 * max(0.0, 1.0 - exp(-((1.6110731556870734 - acos(zenith_cos)) / 1.5)));
+        let beta_r = total_rayleigh * rayleigh;
+        let beta_m = 0.434 * (0.2 * turbidity * 10e-18) * mie_const * mie_coefficient;
+
+        let zenith_angle = acos(max(0.0, direction.y));
+        let inv = 1.0 / (cos(zenith_angle) + 0.15 * pow(max(93.885 - zenith_angle * 180.0 / pi, 1e-3), -1.253));
+        let fex = exp(-(beta_r * 8.4e3 * inv + beta_m * 1.25e3 * inv));
+        let cc = cos_theta * 0.5 + 0.5;
+        let r_phase = 0.05968310365946075 * (1.0 + cc * cc);
+        let g2 = mie_g * mie_g;
+        let m_phase = 0.07957747154594767 * (1.0 - g2) / pow(max(1.0 - 2.0 * mie_g * cos_theta + g2, 1e-6), 1.5);
+        let scatter = (beta_r * r_phase + beta_m * m_phase) / (beta_r + beta_m);
+        var lin = pow(sun_e * scatter * (1.0 - fex), vec3<f32>(1.5));
+        lin *= mix(vec3<f32>(1.0), pow(sun_e * scatter * fex, vec3<f32>(0.5)), clamp(pow(1.0 - sun.y, 5.0), 0.0, 1.0));
+        let l0 = vec3<f32>(0.1) * fex;
+
+        // Sun disc, bright but keeping its colour.
+        let disc_color = fex / max(max(fex.r, fex.g), max(fex.b, 1e-4)) * disc * (1.0 - s.overcast)
+            * mix(9.0, 30.0, smoothstep(0.0, 0.35, sun.y)) * smoothstep(0.0, 0.05, sun_e / 1000.0);
+
+        // Glare round a low sun, compressed above a soft knee.
+        var sky_c = (lin + l0) * 0.04;
+        let sky_l = max(max(sky_c.r, sky_c.g), sky_c.b);
+        if sky_l > 1.0 {
+            sky_c = sky_c * (1.0 + log(sky_l)) / sky_l;
+        }
+        color = sky_c + vec3<f32>(0.0, 0.0003, 0.00075);
+        sun_glow = disc_color;
+        glare = min(sun_e * fex, vec3<f32>(80.0));
+        cloud_sun = sun_e * fex * 0.22 * 0.04;
+        cloud_sky = lin * 0.04 + vec3<f32>(0.0, 0.0003, 0.00075);
+        cloud_air = fex;
+        cloud_floor = l0;
     }
     sun_glow += glare * (0.05 * pow(cz, 6000.0) + 0.003 * pow(cz, 400.0))
         * (1.0 - s.overcast) * smoothstep(-0.05, 0.02, direction.y);
 
-    let twi = twilight(direction, sun);
-    color += twi * (1.0 - s.overcast * 0.6);
-    let night = night_sky(direction, sun);
-    color += night * (1.0 - s.overcast * 0.5);
+    var twi = vec3<f32>(0.0);
+    if sun.y > -0.18 && sun.y < 0.1 {
+        twi = twilight(direction, sun);
+        color += twi * (1.0 - s.overcast * 0.6);
+    }
+    var night = vec3<f32>(0.0);
+    if sun.y < -0.06 {
+        night = night_sky(direction, sun);
+        color += night * (1.0 - s.overcast * 0.5);
+    }
 
     // Stars, hidden behind the moons' discs.
     if s.stars > 0.0 && !behind_moon(direction) {
@@ -1124,7 +1192,9 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         var cloud_color = sky_ambient + sun_color * shade;
         cloud_color += sun_color * silver * edge * 0.6;
         cloud_color *= max(day_factor, 0.03);
-        cloud_color += twi * 0.6 + twilight(normalize(vec3<f32>(direction.x, 0.0, direction.z) + vec3<f32>(1e-5, 0.0, 0.0)), sun) * 0.5;
+        if sun.y > -0.18 && sun.y < 0.1 {
+            cloud_color += twi * 0.6 + twilight(normalize(vec3<f32>(direction.x, 0.0, direction.z) + vec3<f32>(1e-5, 0.0, 0.0)), sun) * 0.5;
+        }
         cloud_color += night * 0.8;
         cloud_color += moonlit_cloud(direction, shade, edge) * (1.0 - day_factor);
         cloud_color *= 1.0 - s.cloud.y * 0.72;
@@ -1274,7 +1344,7 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
@@ -1306,10 +1376,16 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
         ],
     });
-    // The atmosphere's sky-view table (crate::atmosphere), filled when one
-    // is on; read with textureLoad, so 32-bit floats need no filtering.
+    // The atmosphere's sky-view table (crate::atmosphere), stored as filterable
+    // Rgba16Float for single-tap hardware bilinear lookups.
     let sky_view = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sky-view-lut"),
         size: wgpu::Extent3d {
@@ -1320,11 +1396,21 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba32Float,
+        format: wgpu::TextureFormat::Rgba16Float,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let sky_view_view = sky_view.create_view(&wgpu::TextureViewDescriptor::default());
+    let sky_view_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("sky-view-sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::FilterMode::Nearest,
+        ..Default::default()
+    });
     // The cloud noise is made the first time a world asks for volumetric
     // clouds (a fraction of a second); until then one texel stands in.
     let cloud_view = cloud_noise_texture(device, 1).create_view(&Default::default());
@@ -1371,6 +1457,7 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         &cloud_view,
         &cloud_sampler,
         &shadow_stand_in,
+        &sky_view_sampler,
     );
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1427,6 +1514,7 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         sky_view_version: None,
         bind_layout,
         sky_view_view,
+        sky_view_sampler,
         cloud_sampler,
         cloud_noise_ready: false,
         cloud_noise: None,
@@ -1435,7 +1523,17 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
 
 #[cfg(test)]
 mod tests {
-    use super::{sky_shader, SHADER};
+    use super::{f32_to_f16, sky_shader, SHADER};
+
+    #[test]
+    fn f32_to_f16_encodes_expected_values() {
+        assert_eq!(f32_to_f16(0.0), 0x0000);
+        assert_eq!(f32_to_f16(1.0), 0x3c00);
+        assert_eq!(f32_to_f16(-2.0), 0xc000);
+        assert_eq!(f32_to_f16(0.5), 0x3800);
+        assert_eq!(f32_to_f16(1e9), 0x7bff);
+        assert_eq!(f32_to_f16(f32::NAN), 0x0000);
+    }
 
     #[test]
     fn gradient_normalization_never_divides_by_zero() {

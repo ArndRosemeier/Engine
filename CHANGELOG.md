@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.237 (2026-12-09)
+
+- Faster TAA, post-processing, SSAO, sky, GI and water without changing visual quality: zero-copy TAA/lens/post ping-pong, LDS compute TAAU with fused RCAS, parallel compute eye adaptation, Rg11b10Ufloat bloom, single-fetch screen AO, late sky and Rgba16Float hardware-filtered sky-view LUT, ping-pong GI probes with 1-tap sun visibility, and frustum early-out for water
+
 ## 0.236 (2026-12-09)
 
 - Faster animation, foot IK, streaming, physics solids, crowds, LODs, and per-frame CPU updates

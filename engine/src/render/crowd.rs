@@ -286,7 +286,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, mat.roughness * orm.y,
-            mat.metallic * orm.z, vis, sun_diffuse, orm.x)
+            mat.metallic * orm.z, vis, sun_diffuse, orm.x, in.clip.xy)
         + base.rgb * torch_light(in.world_p, n)
         + material_emission_grad(in.uv, duv_x_lod, duv_y_lod);
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);

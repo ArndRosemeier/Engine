@@ -552,7 +552,7 @@ impl Renderer {
             // into the pyramid with the meshes seen lately.
             if world.space_draws_environment(space) {
                 if let Some(clip) = self.clipmap.as_ref() {
-                    clip.draw_land_depth(&mut pass, &self.shadow.resource_bind);
+                    clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                     pass.set_bind_group(0, scene_bind, &[]);
                 }
             }
@@ -590,7 +590,7 @@ impl Renderer {
         }
         if world.space_draws_environment(space) {
             if let Some(clip) = self.clipmap.as_ref() {
-                clip.draw_land_depth(&mut pass, &self.shadow.resource_bind);
+                clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                 pass.set_bind_group(0, scene_bind, &[]);
             }
         }

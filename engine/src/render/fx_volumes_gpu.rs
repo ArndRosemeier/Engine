@@ -530,9 +530,9 @@ impl FxVolumeGpu {
         scene: &wgpu::BindGroup,
         view_proj: Mat4,
         eye: Vec3,
-    ) {
+    ) -> bool {
         if !self.active() {
-            return;
+            return false;
         }
         self.frame = self.frame.wrapping_add(1);
         let size = self.prepare(device, queue, encoder, scene_texture, view_proj, eye);
@@ -596,6 +596,7 @@ impl FxVolumeGpu {
             pass.set_pipeline(&self.volume_pipeline);
             pass.draw(0..36, fog_end..shimmer_start);
         }
+        true
     }
 
     /// Draw body looks (frost, char, veins, holy light) as shells over
@@ -983,7 +984,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let crystal = smoothstep(0.55, 0.95, cells.a) * 0.6 + smoothstep(0.3, 0.9, fine.g) * 0.4;
         let albedo = mix(vec3<f32>(0.42, 0.56, 0.72), vec3<f32>(0.92, 0.96, 1.0), crystal);
         let ndl = max(dot(facet, l), 0.0);
-        let lit = shade_surface(albedo, facet, in.world_p, mix(0.12, 0.45, crystal), 0.0, vis, ndl);
+        let lit = shade_surface(albedo, facet, in.world_p, mix(0.12, 0.45, crystal), 0.0, vis, ndl, in.clip.xy);
         // Glints: a few tiny facets mirror the sun.
         let r = reflect(-v, facet);
         let glint = step(0.8, fine.b) * pow(max(dot(r, l), 0.0), 60.0) * vis;
@@ -1005,7 +1006,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let fresh = 1.0 - smoothstep(edge + 0.05, edge + 0.4, field) * 0.6;
         let albedo = vec3<f32>(0.028, 0.022, 0.02) * (0.5 + fine.r * 1.0);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, ndl);
+        let lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, ndl, in.clip.xy);
         let flick = 0.7 + 0.3 * sin(t * 5.0 + cr.r * 20.0) * sin(t * 2.3 + fine.g * 9.0);
         let heat = clamp(crack * flick * fresh, 0.0, 1.0);
         let emit = body_fire(heat) * tint * glow * heat * cover;
@@ -1026,7 +1027,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         if (alpha < 0.01) { discard; }
         let albedo = vec3<f32>(0.035, 0.012, 0.045);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface(albedo, n, in.world_p, 0.6, 0.0, vis, ndl);
+        let lit = shade_surface(albedo, n, in.world_p, 0.6, 0.0, vis, ndl, in.clip.xy);
         let pulse = pow(0.5 + 0.5 * sin(t * 3.5 - reach * 14.0), 4.0);
         let emit = tint * glow * line * (0.08 + pulse * 0.8);
         return vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha);
@@ -1589,6 +1590,7 @@ fn fog_distance(col: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
 // Light from all round at `p`: the probes' (up and down) where they reach,
 // otherwise the sky's.
 fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+  if (u.gi_strength <= 0.0) { return sky; }
   let up = gi_irradiance(p, vec3<f32>(0.0, 1.0, 0.0));
   if (up.a <= 0.0) { return sky; }
   let down = gi_irradiance(p, vec3<f32>(0.0, -1.0, 0.0));

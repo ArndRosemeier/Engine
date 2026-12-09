@@ -230,7 +230,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         vis = sun_visibility(in.world_p, n, u.eye);
     }
     // Rough, non-metal ground: the sky dome supplies the shade colour.
-    var lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, wrap * wrap);
+    var lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, wrap * wrap, in.clip.xy);
 
     // Snow is its own material. Mixing a grey into dark rock and lighting the
     // result as dirt is why caps read as ash; light a bright, sky-filled

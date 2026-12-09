@@ -751,8 +751,8 @@ fn fs_grass(in: GrassOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let vis = sun_visibility(in.world_p, n, frame.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
-    light.ao = screen_ao(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w)
-        * mix(0.5, 1.0, in.t);
+    let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
+    light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.5, 1.0, in.t);
     light.gi = gi_irradiance(in.world_p, n);
     // Darker in the dense lower part of the sward.
     let albedo = colour * mix(0.6, 1.35, in.t * in.t);
@@ -910,8 +910,8 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
     let vis = sun_visibility(in.world_p, n, frame.eye);
     let sun_diffuse = ndl / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
-    light.ao = screen_ao(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w)
-        * mix(0.45, 1.0, in.t);
+    let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
+    light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.t);
     light.gi = gi_irradiance(in.world_p, n);
     // Darker where it meets the ground.
     let albedo = in.color * mix(0.55, 1.0, in.t);

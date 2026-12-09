@@ -49,7 +49,7 @@ fn cloud_shape(p: vec3<f32>, hf: f32, detail: bool, size: f32, drift: vec2<f32>,
     // Cumulus: flat bases, rounded towers that narrow towards the top.
     let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
     var d = cloud_remap(base * grad, 1.0 - cover, 1.0) * cover;
-    if detail && d > 0.0 {
+    if detail && d > 0.002 {
         let w = textureSampleLevel(cloud_tex, cloud_smp, uvw * 4.7, 0.0).gba;
         let fbm = w.x * 0.625 + w.y * 0.25 + w.z * 0.125;
         // Wisps at the bases, billows above.

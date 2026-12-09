@@ -220,9 +220,9 @@ impl FxLinesGpu {
         view_proj: Mat4,
         projection: Mat4,
         eye: Vec3,
-    ) {
+    ) -> bool {
         if self.rows.is_empty() {
-            return;
+            return false;
         }
         queue.write_buffer(&self.segments, 0, bytemuck::cast_slice(&self.rows));
         queue.write_buffer(
@@ -286,6 +286,7 @@ impl FxLinesGpu {
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, self.bind.as_ref().expect("bind made"), &[]);
         pass.draw(0..6, 0..self.rows.len() as u32);
+        true
     }
 }
 

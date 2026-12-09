@@ -935,7 +935,7 @@ impl Renderer {
             *view = ShadowViewBundles::default();
         }
         self.terrain_bundle_ids.clear();
-        self.terrain_bundle = None;
+        self.terrain_bundle = [None, None];
     }
 
     /// As [`Self::drop_shadow_bundles`], and the static shadow layers are

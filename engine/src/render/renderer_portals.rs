@@ -64,11 +64,6 @@ impl Renderer {
                     occlusion_query_set: None,
                     timestamp_writes: None,
                 });
-                if world.sky().is_some() {
-                    pass.set_pipeline(&self.sky.pipeline);
-                    pass.set_bind_group(0, self.sky.bind_group(slot), &[]);
-                    pass.draw(0..3, 0..1);
-                }
                 let view = PortalLevelView {
                     clip_plane: None,
                     draw_environment: false,
@@ -79,6 +74,11 @@ impl Renderer {
                     uniform_slot: slot,
                 };
                 self.draw_space_scene(&mut pass, world, live, &no_cull, view, scene);
+                if world.sky().is_some() {
+                    pass.set_pipeline(&self.sky.pipeline);
+                    pass.set_bind_group(0, self.sky.bind_group(slot), &[]);
+                    pass.draw(0..3, 0..1);
+                }
                 self.draw_space_see_through(&mut pass, world, live, &no_cull, view, scene);
             }
             self.reflect.store_face(&self.device, encoder, job);
@@ -279,6 +279,7 @@ impl Renderer {
         // See-through things last, over the views (a portal's rim, glass in
         // front of a doorway): drawn into them they were painted over. Each
         // view above put this level's draw lists back when it was done.
+        pass.set_stencil_reference(u32::from(level));
         self.draw_space_see_through(pass, world, space, main_cull, view, scene);
     }
 
@@ -379,10 +380,12 @@ impl Renderer {
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(self.voxel.epoch());
         if self.gi.prepare(&self.queue, &frame, epoch) {
-            self.gi.encode_fill(encoder, &self.shadow.resource_bind);
+            self.gi.encode_fill(encoder, self.shadow.resource_bind());
             self.voxelize_scene(encoder, world, placement);
         }
-        self.gi.encode_update(encoder, &self.shadow.resource_bind);
+        let next_phase = self.gi.encode_update(encoder, self.shadow.resource_bind());
+        self.shadow.set_gi_phase(next_phase);
+        self.pipelines.set_gi_phase(next_phase);
     }
 
     /// Rasterise every opaque mesh inside the GI box into its voxels, once
