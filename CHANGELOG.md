@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.223 (2026-12-09)
+
+- Lamp shadows take turns: each face of a lamp's shadow is drawn every third frame (World::set_lamp_shadow_refresh), so four shadowed lamps no longer redraw 24 faces of a town every frame
+
 ## 0.222 (2026-12-09)
 
 - Cliff faces: gorges, road cuts and cliffs stand in rock beds and jointed blocks near the camera instead of smooth walls (WorldGenerator::cliff_face, landform::CliffFace, examples/cliff_faces)

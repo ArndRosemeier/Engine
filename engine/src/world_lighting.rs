@@ -59,6 +59,25 @@ impl World {
         self.shadow_cascade_refresh
     }
 
+    /// Every how many frames each face of a lamp's shadow is drawn anew
+    /// (a point lamp has six, a spot one). Between redraws a face keeps its
+    /// map, so a shadow there is up to `n - 1` frames old; the faces of one
+    /// lamp take turns, so each frame draws a share of them. A face is drawn
+    /// at once when its layer held another view (a lamp came, went or
+    /// moved). The default 3 draws a third of the faces each frame: four
+    /// shadowed lamps in a town square drew 24 faces of the town every
+    /// frame, 5 ms of a 28 ms frame on an RTX 5070 at 4K (Solvane, Engine
+    /// 0.221). 1 draws every face every frame; `ENGINE_SHADOW_REFRESH=1`
+    /// forces that for comparisons. Clamped to 1..=8.
+    pub fn set_lamp_shadow_refresh(&mut self, every: u32) {
+        self.lamp_shadow_refresh = every.clamp(1, 8);
+    }
+
+    /// See [`World::set_lamp_shadow_refresh`].
+    pub fn lamp_shadow_refresh(&self) -> u32 {
+        self.lamp_shadow_refresh
+    }
+
     /// Choose the instanced submit path. Both are first-class; neither falls back.
     pub fn set_instance_submit(&mut self, submit: InstanceSubmit) {
         if self.instance_submit == submit {

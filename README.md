@@ -983,7 +983,9 @@ add `.shadows(true)` and `.flicker(0.4)`. Move a carried lantern with
 `set_lamp_position`, change anything with `set_lamp`, `remove_lamp` when done.
 Hundreds of lamps are fine (each pixel only looks at the lamps that reach it);
 shadows go to the lamps that matter most this frame, 4 by default
-(`set_lamp_shadow_budget`, up to 8). Give bulbs and windows an emissive
+(`set_lamp_shadow_budget`, up to 8). Each face of a lamp's shadow is drawn
+every third frame, the faces taking turns (`set_lamp_shadow_refresh`; 1 for
+every frame). Give bulbs and windows an emissive
 `SurfaceMaterial` so they glow. See `examples/lamps`.
 
 **Lamplight bounces** (global illumination, on from `Quality::High`): the
@@ -1789,7 +1791,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |
 | `ENGINE_CONTACT_SHADOWS=0` | No contact shadows (the short screen-space march toward the sun), to compare |
 | `ENGINE_SHADOW_MAP=1024` | Draw the sun cascades at that size (256 .. 8192; default 2048), to compare sharpness and cost |
-| `ENGINE_SHADOW_REFRESH=1` | Draw every sun cascade every frame, whatever `world.set_shadow_cascade_refresh` says, to compare frame times |
+| `ENGINE_SHADOW_REFRESH=1` | Draw every sun cascade and every lamp shadow face every frame, whatever `world.set_shadow_cascade_refresh` and `world.set_lamp_shadow_refresh` say, to compare frame times |
 | `ENGINE_PORTAL_OCCLUSION=0` | Draw the far side of every doorway in view, also one that something hides (by default an occlusion query skips a doorway that showed no pixel in its last two answers), to compare |
 | `ENGINE_OCCLUSION_CHECK=1` | Read every frame's occlusion answers back and compare them with the CPU copy of the test; prints mismatches (slow, for driver trouble) |
 | `ENGINE_INSTANCE_SUBMIT=cpu` | Draw every instance from the CPU instead of culling instances per view and shadow cascade on the GPU (default `gpu`) |
