@@ -36,7 +36,9 @@
 //! # Ok(()) }
 //! ```
 
-use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
+use crate::anim::{
+    posed_colliders, push_out, sample_joint_matrices, AnimatedModel, Collider, SkinMesh,
+};
 use crate::error::{EngineError, EngineResult};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
@@ -147,8 +149,12 @@ pub struct Dresser {
     style: DressStyle,
     skin_meshes: Vec<usize>,
     field: SkinField,
+    /// Capsules round the body's limbs that push loose cloth out.
+    colliders: Vec<Collider>,
     /// Per garment key: each mesh's joints and weights once it follows the skin.
     followed: HashMap<String, Vec<Vec<Influences>>>,
+    /// Per garment key: how far each vertex of each mesh gives way to the colliders.
+    pushes: HashMap<String, Vec<Vec<[f32; 2]>>>,
     /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
     pairs: HashMap<(String, String), PairCut>,
 }
@@ -187,12 +193,15 @@ impl Dresser {
             }
         }
         let field = SkinField::new(&body.meshes, &skin_meshes, body.skeleton.joint_names.len());
+        let colliders = fit_colliders(&body, &skin_meshes);
         Ok(Dresser {
             body,
             style,
             skin_meshes,
             field,
+            colliders,
             followed: HashMap::new(),
+            pushes: HashMap::new(),
             pairs: HashMap::new(),
         })
     }
@@ -204,6 +213,7 @@ impl Dresser {
         garments: &[(&str, &AnimatedModel, f32)],
     ) -> EngineResult<(AnimatedModel, Vec<Layered>)> {
         let mut model = (*self.body).clone();
+        model.colliders = self.colliders.clone();
         let mut layers: Vec<Layered> = self
             .skin_meshes
             .iter()
@@ -238,6 +248,10 @@ impl Dresser {
                 }
             }
         }
+        let caps: Vec<Caps> = poses
+            .iter()
+            .map(|m| posed_colliders(&self.colliders, m))
+            .collect();
         for g in order {
             let (key, part, layer) = garments[g];
             if layer <= 0.0 || !layer.is_finite() {
@@ -249,6 +263,7 @@ impl Dresser {
             model.attach_meshes(part)?;
             if !self.followed.contains_key(key) {
                 let mut weights = vec![];
+                let mut pushes = vec![];
                 for i in first..model.meshes.len() {
                     let mut m = model.meshes[i].clone();
                     follow_skin(&mut m, &self.field, &self.style).map_err(|e| {
@@ -257,6 +272,7 @@ impl Dresser {
                             m.material
                         ))
                     })?;
+                    m.push = give_way(&m, &self.field, self.style.follow_within, layer);
                     if !poses.is_empty() {
                         untear(
                             &mut m,
@@ -264,8 +280,10 @@ impl Dresser {
                             &poses,
                             &self.field,
                             self.style.follow_within,
+                            &caps,
                         );
                     }
+                    pushes.push(m.push.clone());
                     weights.push(
                         m.joints
                             .iter()
@@ -275,6 +293,7 @@ impl Dresser {
                     );
                 }
                 self.followed.insert(key.to_string(), weights);
+                self.pushes.insert(key.to_string(), pushes);
             }
             let weights = &self.followed[key];
             if weights.len() != model.meshes.len() - first {
@@ -293,6 +312,7 @@ impl Dresser {
                     m.joints[v] = *j;
                     m.weights[v] = *w;
                 }
+                m.push = self.pushes[key][k].clone();
                 layers.push(Layered {
                     mesh: i,
                     layer,
@@ -403,6 +423,7 @@ impl Dresser {
                 .collect(),
             bind_local: model.bind_local.clone(),
             morph_targets: vec![],
+            colliders: model.colliders.clone(),
         };
         let mut checks: Vec<(&str, Vec<f32>)> = vec![];
         for (clip, steps) in &self.style.check_clips {
@@ -570,13 +591,14 @@ pub fn stretch(
             .ok_or_else(|| EngineError::InvalidValue(format!("stretch: no clip `{clip}`")))?;
         for &t in *times {
             let mats = sample_joint_matrices(model, c, t);
+            let caps = posed_colliders(&model.colliders, &mats);
             for (k, (mi, list)) in edges.iter().enumerate() {
                 let m = &model.meshes[*mi];
                 let mut cache: HashMap<u32, Vec3> = HashMap::new();
                 let mut pos = |v: u32| {
                     *cache
                         .entry(v)
-                        .or_insert_with(|| skin_vertex(m, v as usize, &mats).0)
+                        .or_insert_with(|| pushed_vertex(m, v as usize, &mats, &caps))
                 };
                 let mut bad = 0;
                 for &(a, b, rest) in list {
@@ -602,6 +624,9 @@ pub fn stretch(
     Ok(out)
 }
 
+/// How far (metres) a seam may open in a pose before it reads as torn.
+const SEAM_GAP: f32 = 0.003;
+
 /// Garment edges `dressed` tears that the garments' own weights do not: the
 /// edges that stretch past [`Stretch::LIMIT`] and past 1.25 times what they
 /// stretch in `plain` (the same meshes, in the same order, with the weights
@@ -622,6 +647,10 @@ pub fn tears(
             .ok_or_else(|| EngineError::InvalidValue(format!("tears: no clip `{clip}`")))?;
         poses.extend(times.iter().map(|&t| sample_joint_matrices(dressed, c, t)));
     }
+    let caps: Vec<Caps> = poses
+        .iter()
+        .map(|m| posed_colliders(&dressed.colliders, m))
+        .collect();
     let skin_meshes: Vec<usize> = layers
         .iter()
         .filter(|l| l.layer <= 0.0)
@@ -646,19 +675,40 @@ pub fn tears(
         let edges = garment_edges(d);
         let allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
         let mut dw = vec![0.0f32; edges.len()];
-        for mats in &poses {
+        for (mats, caps) in poses.iter().zip(&caps) {
             let mut cache: HashMap<u32, Vec3> = HashMap::new();
             for (e, &(a, b, rest)) in edges.iter().enumerate() {
                 let pa = *cache
                     .entry(a)
-                    .or_insert_with(|| skin_vertex(d, a as usize, mats).0);
+                    .or_insert_with(|| pushed_vertex(d, a as usize, mats, caps));
                 let pb = *cache
                     .entry(b)
-                    .or_insert_with(|| skin_vertex(d, b as usize, mats).0);
+                    .or_insert_with(|| pushed_vertex(d, b as usize, mats, caps));
                 dw[e] = dw[e].max(pa.distance(pb) / rest);
             }
         }
+        // Seams (vertices on one point) that come apart more than the
+        // garment's own weights part them.
         let mut n = 0;
+        for g in twins(d) {
+            let (mut dg, mut pg) = (0.0f32, 0.0f32);
+            for (mats, caps) in poses.iter().zip(&caps) {
+                let first = pushed_vertex(d, g[0] as usize, mats, caps);
+                let pfirst = skin_vertex(p, g[0] as usize, mats).0;
+                for &v in &g[1..] {
+                    dg = dg.max(pushed_vertex(d, v as usize, mats, caps).distance(first));
+                    pg = pg.max(skin_vertex(p, v as usize, mats).0.distance(pfirst));
+                }
+            }
+            let allow = (pg * 1.25).max(SEAM_GAP);
+            if dg > allow {
+                n += 1;
+                if dg / allow > out.worst {
+                    out.worst = dg / allow;
+                    out.at = Some((l.mesh, g[0], g[1]));
+                }
+            }
+        }
         for e in 0..edges.len() {
             if dw[e] > allowed[e] {
                 n += 1;
@@ -745,11 +795,12 @@ fn clipping_within(
     }
     let measure = |(c, t): (usize, f32)| -> Vec<(usize, u32, f32)> {
         let mats = sample_joint_matrices(model, c, t);
+        let caps = posed_colliders(&model.colliders, &mats);
         let mut found = vec![];
         let posed: HashMap<usize, (Posed, TriGrid)> = outers
             .iter()
             .map(|&o| {
-                let p = Posed::skinned(&model.meshes[layers[o].mesh], &mats);
+                let p = Posed::skinned(&model.meshes[layers[o].mesh], &mats, &caps);
                 let g = TriGrid::new(&p, THROUGH_REACH);
                 (o, (p, g))
             })
@@ -761,7 +812,17 @@ fn clipping_within(
                 (
                     *i,
                     list.iter()
-                        .map(|v| skin_vertex(m, *v as usize, &mats))
+                        .map(|v| {
+                            let (p, n) = skin_vertex(m, *v as usize, &mats);
+                            (
+                                push_out(
+                                    p,
+                                    m.push.get(*v as usize).copied().unwrap_or([0.0, 0.0]),
+                                    &caps,
+                                ),
+                                n,
+                            )
+                        })
                         .collect(),
                 )
             })
@@ -850,6 +911,16 @@ fn clipping_within(
 }
 
 /// One vertex of `m` skinned by `mats`: position and unit normal.
+/// Posed colliders (see [`posed_colliders`]).
+type Caps = Vec<(Vec3, Vec3, f32)>;
+
+/// A vertex skinned and pushed out of the posed colliders as far as its
+/// [`SkinMesh::push`] says, as it is drawn.
+fn pushed_vertex(m: &SkinMesh, k: usize, mats: &[Mat4], caps: &[(Vec3, Vec3, f32)]) -> Vec3 {
+    let p = skin_vertex(m, k, mats).0;
+    push_out(p, m.push.get(k).copied().unwrap_or([0.0, 0.0]), caps)
+}
+
 fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
     let (j, w) = (m.joints[k], m.weights[k]);
     let mut s = Mat4::ZERO;
@@ -970,9 +1041,15 @@ impl Posed {
         Self::with(m, m.positions.clone(), m.normals.clone())
     }
 
-    fn skinned(m: &SkinMesh, mats: &[Mat4]) -> Self {
+    fn skinned(m: &SkinMesh, mats: &[Mat4], caps: &[(Vec3, Vec3, f32)]) -> Self {
         let (p, n) = (0..m.positions.len())
-            .map(|k| skin_vertex(m, k, mats))
+            .map(|k| {
+                let (p, n) = skin_vertex(m, k, mats);
+                (
+                    push_out(p, m.push.get(k).copied().unwrap_or([0.0, 0.0]), caps),
+                    n,
+                )
+            })
             .unzip();
         Self::with(m, p, n)
     }
@@ -1205,31 +1282,48 @@ fn untear(
     poses: &[Vec<Mat4>],
     skin: &SkinField,
     on_skin: f32,
+    caps: &[Caps],
 ) {
     let nv = mesh.positions.len();
     if nv == 0 || poses.is_empty() {
         return;
     }
     let edges = garment_edges(mesh);
-    let mut nbrs: Vec<Vec<u32>> = vec![vec![]; nv];
-    for &(a, b, _) in &edges {
-        nbrs[a as usize].push(b);
-        nbrs[b as usize].push(a);
+    let groups = twins(mesh);
+    let nbrs = neighbours(mesh, &groups);
+    let mut group_of: HashMap<u32, usize> = HashMap::new();
+    for (k, g) in groups.iter().enumerate() {
+        for &v in g {
+            group_of.insert(v, k);
+        }
     }
+    // A list of vertices with every seam twin of each, sorted.
+    let with_twins = |list: &[u32]| -> Vec<u32> {
+        let mut out = list.to_vec();
+        for v in list {
+            if let Some(&k) = group_of.get(v) {
+                out.extend(groups[k].iter().copied());
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    join_twins(mesh, &groups);
     // The most each edge stretches with given weights, over the poses.
     let worst = |m: &SkinMesh, only: Option<&[usize]>| -> Vec<f32> {
         let list: Vec<usize> = only.map_or_else(|| (0..edges.len()).collect(), |o| o.to_vec());
         let mut out = vec![0.0f32; edges.len()];
-        for mats in poses {
+        for (mats, caps) in poses.iter().zip(caps) {
             let mut cache: HashMap<u32, Vec3> = HashMap::new();
             for &e in &list {
                 let (a, b, rest) = edges[e];
                 let pa = *cache
                     .entry(a)
-                    .or_insert_with(|| skin_vertex(m, a as usize, mats).0);
+                    .or_insert_with(|| pushed_vertex(m, a as usize, mats, caps));
                 let pb = *cache
                     .entry(b)
-                    .or_insert_with(|| skin_vertex(m, b as usize, mats).0);
+                    .or_insert_with(|| pushed_vertex(m, b as usize, mats, caps));
                 out[e] = out[e].max(pa.distance(pb) / rest);
             }
         }
@@ -1256,12 +1350,12 @@ fn untear(
             for &v in &touch {
                 grow.extend(nbrs[v as usize].iter().copied());
             }
-            grow.sort_unstable();
-            grow.dedup();
+            let grow = with_twins(&grow);
             for &v in &grow {
                 mesh.joints[v as usize] = own.joints[v as usize];
                 mesh.weights[v as usize] = own.weights[v as usize];
             }
+            join_twins(mesh, &groups);
             let near: Vec<usize> = (0..edges.len())
                 .filter(|&e| {
                     grow.binary_search(&edges[e].0).is_ok()
@@ -1307,6 +1401,8 @@ fn untear(
             mesh.joints[v as usize] = j;
             mesh.weights[v as usize] = x;
         }
+        join_twins(mesh, &groups);
+        let touch = with_twins(&touch);
         // Edges near what changed, measured again.
         let mut near: Vec<usize> = (0..edges.len())
             .filter(|&e| {
@@ -1319,6 +1415,208 @@ fn untear(
             now[e] = again[e];
         }
     }
+}
+
+/// Vertices of a mesh that share one place (a seam: same point, other uv),
+/// in groups of two or more.
+fn twins(m: &SkinMesh) -> Vec<Vec<u32>> {
+    let mut at: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
+    for (v, p) in m.positions.iter().enumerate() {
+        let k = (
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+        );
+        at.entry(k).or_default().push(v as u32);
+    }
+    let mut out: Vec<Vec<u32>> = at.into_values().filter(|g| g.len() > 1).collect();
+    out.sort_unstable();
+    out
+}
+
+/// Gives the vertices of each seam group the same weights (their mean), so
+/// a seam never opens.
+fn join_twins(mesh: &mut SkinMesh, groups: &[Vec<u32>]) {
+    for g in groups {
+        let mut acc: HashMap<u16, f32> = HashMap::new();
+        for &v in g {
+            for c in 0..4 {
+                let x = mesh.weights[v as usize][c];
+                if x > 0.0 {
+                    *acc.entry(mesh.joints[v as usize][c]).or_default() += x;
+                }
+            }
+        }
+        let mut best: Vec<(f32, u16)> = acc.into_iter().map(|(j, x)| (x, j)).collect();
+        best.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        best.truncate(4);
+        let sum: f32 = best.iter().map(|b| b.0).sum::<f32>().max(1e-6);
+        let (mut j, mut w) = ([0u16; 4], [0.0f32; 4]);
+        for (c, (x, jj)) in best.iter().enumerate() {
+            j[c] = *jj;
+            w[c] = x / sum;
+        }
+        for &v in g {
+            mesh.joints[v as usize] = j;
+            mesh.weights[v as usize] = w;
+        }
+    }
+}
+
+/// Each vertex's neighbours along the mesh's edges, across seams.
+fn neighbours(mesh: &SkinMesh, groups: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    let nv = mesh.positions.len();
+    let mut nbrs: Vec<Vec<u32>> = vec![vec![]; nv];
+    for t in mesh.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            nbrs[a as usize].push(b);
+            nbrs[b as usize].push(a);
+        }
+    }
+    for g in groups {
+        let mut all: Vec<u32> = g.iter().flat_map(|&v| nbrs[v as usize].clone()).collect();
+        all.extend(g.iter().copied());
+        for &v in g {
+            nbrs[v as usize].extend(all.iter().copied().filter(|&u| u != v));
+        }
+    }
+    for l in &mut nbrs {
+        l.sort_unstable();
+        l.dedup();
+    }
+    nbrs
+}
+
+/// How far (metres) beyond the limb's capsule a garment is pushed, per unit
+/// of its layer.
+const GIVE_WAY_STEP: f32 = 0.006;
+
+/// How each vertex of a garment gives way to the colliders: not at all on
+/// the skin (within `on_skin`, it moves with the skin), fully from twice
+/// that out; `layer` is the garment's layer.
+fn give_way(mesh: &SkinMesh, skin: &SkinField, on_skin: f32, layer: f32) -> Vec<[f32; 2]> {
+    // Each layer further out a little further from the limb, so the layers
+    // keep their order where the limb pushes them.
+    let beyond = GIVE_WAY_STEP * layer;
+    let mut near = vec![];
+    mesh.positions
+        .iter()
+        .map(|&p| {
+            skin.nearest(p, 1, MAX_REACH, &mut near);
+            let d = near.first().map_or(MAX_REACH, |n| n.0);
+            // 0 on the skin, 1 from twice that out, smooth between.
+            let t = ((d - on_skin) / on_skin).clamp(0.0, 1.0);
+            [t * t * (3.0 - 2.0 * t), beyond]
+        })
+        .collect()
+}
+
+/// Capsules round the body's limbs, from the skeleton: each bone from a joint
+/// to its furthest child (thigh to knee, knee to ankle, shoulder to elbow,
+/// elbow to wrist) at least 15 cm long, with the skin that joint and its
+/// side joints (twist bones) move; two capsules per bone, one per half, each
+/// as thick as the skin round it reaches. Bones thicker than long (a torso)
+/// get none. The [`crate::anim::MAX_COLLIDERS`] biggest.
+fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
+    let sk = &body.skeleton;
+    let n = sk.joint_names.len();
+    let at: Vec<Vec3> = (0..n)
+        .map(|j| sk.inverse_bind[j].inverse().w_axis.truncate())
+        .collect();
+    let mut children: Vec<Vec<usize>> = vec![vec![]; n];
+    for (j, p) in sk.parents.iter().enumerate() {
+        if let Some(p) = p {
+            children[*p].push(j);
+        }
+    }
+    // Each joint's bone: to the child furthest away.
+    let main: Vec<Option<usize>> = (0..n)
+        .map(|j| {
+            children[j]
+                .iter()
+                .copied()
+                .max_by(|a, b| at[j].distance(at[*a]).total_cmp(&at[j].distance(at[*b])))
+        })
+        .collect();
+    // Which bone each joint's skin belongs to: its own, or for a leaf joint
+    // beside a bone (a twist joint) its parent's.
+    let owner: Vec<usize> = (0..n)
+        .map(|j| match sk.parents[j] {
+            Some(p) if children[j].is_empty() && main[p] != Some(j) => p,
+            _ => j,
+        })
+        .collect();
+    let mut by_bone: HashMap<usize, Vec<Vec3>> = HashMap::new();
+    for &mi in skin {
+        let m = &body.meshes[mi];
+        let mut used = vec![false; m.positions.len()];
+        for &i in &m.indices {
+            used[i as usize] = true;
+        }
+        for (v, &u) in used.iter().enumerate() {
+            if !u {
+                continue;
+            }
+            let (j, w) = (m.joints[v], m.weights[v]);
+            let sum: f32 = w.iter().sum();
+            for c in 0..4 {
+                if sum > 0.0 && w[c] / sum > 0.5 && (j[c] as usize) < n {
+                    by_bone
+                        .entry(owner[j[c] as usize])
+                        .or_default()
+                        .push(m.positions[v]);
+                }
+            }
+        }
+    }
+    let mut out: Vec<(usize, Collider)> = vec![];
+    let mut bones: Vec<usize> = by_bone.keys().copied().collect();
+    bones.sort_unstable();
+    for j in bones {
+        let Some(c) = main[j] else { continue };
+        let (start, end) = (at[j], at[c]);
+        let length = start.distance(end);
+        if length < 0.15 {
+            continue;
+        }
+        let axis = (end - start) / length;
+        let pts = &by_bone[&j];
+        for half in 0..2 {
+            let (a, b) = (length * 0.5 * half as f32, length * 0.5 * (half + 1) as f32);
+            let mut r: Vec<f32> = pts
+                .iter()
+                .filter_map(|&p| {
+                    let d = p - start;
+                    let s = d.dot(axis);
+                    (s >= a && s <= b).then(|| (d - axis * s).length())
+                })
+                .collect();
+            if r.len() < 20 {
+                continue;
+            }
+            r.sort_by(f32::total_cmp);
+            // As thick as the skin round it reaches (a limb's front and back
+            // included), so cloth pushed to it clears the skin.
+            let radius = r[(r.len() - 1) * 95 / 100];
+            // Thicker than long: a torso, not a limb.
+            if radius > 0.45 * length {
+                continue;
+            }
+            out.push((
+                r.len(),
+                Collider {
+                    joint: j as u16,
+                    a: start + axis * a,
+                    b: start + axis * b,
+                    radius,
+                },
+            ));
+        }
+    }
+    out.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.joint.cmp(&y.1.joint)));
+    out.truncate(crate::anim::MAX_COLLIDERS);
+    out.into_iter().map(|(_, c)| c).collect()
 }
 
 fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Result<(), String> {
@@ -1669,6 +1967,7 @@ mod tests {
             maps: MaterialMaps::default(),
             morphs: vec![],
             material: material.into(),
+            push: vec![],
         };
         for r in 0..=rings {
             let y = y0 + (y1 - y0) * r as f32 / rings as f32;
@@ -1722,6 +2021,7 @@ mod tests {
                 (Vec3::Y, Quat::IDENTITY, Vec3::ONE),
             ],
             morph_targets: vec![],
+            colliders: vec![],
         }
     }
 

@@ -555,11 +555,13 @@ mod tests {
                 maps: Default::default(),
                 morphs: Vec::new(),
                 material: String::new(),
+                push: vec![],
             }],
             // "run" turns every joint to +1 rad by 1 s, "swing" to -1 rad.
             clips: vec![spin("run", 1.0), spin("swing", -1.0)],
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE); n],
             morph_targets: Vec::new(),
+            colliders: vec![],
         }
     }
 

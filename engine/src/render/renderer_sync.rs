@@ -404,6 +404,7 @@ impl Renderer {
             if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
                 self.gpu_skinned.remove(id);
             }
+            let colliders = crate::anim::posed_colliders(&anim.animator.model().colliders, &joints);
             match self.gpu_skinned.get_mut(id) {
                 Some(gpu) => {
                     gpu.bounds = bounds;
@@ -412,6 +413,7 @@ impl Renderer {
                         anim.transform,
                         &joints,
                         &anim.animator.shown_morph_weights(),
+                        &colliders,
                     );
                     self.gpu_stats.skinned_pose_writes += 1;
                 }
@@ -430,6 +432,7 @@ impl Renderer {
                         anim.transform,
                         &joints,
                         &anim.animator.shown_morph_weights(),
+                        &colliders,
                     );
                     gpu.bounds = bounds;
                     gpu.model_key = key;

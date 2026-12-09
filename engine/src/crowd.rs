@@ -408,6 +408,7 @@ pub(crate) fn simplify_skin_mesh(
         },
         // Too far to see a face move.
         morphs: Vec::new(),
+        push: vec![],
     })
 }
 
@@ -454,6 +455,7 @@ pub(crate) fn far_model(model: &AnimatedModel, fraction: f32) -> (AnimatedModel,
         clips: Vec::new(),
         bind_local: model.bind_local.clone(),
         morph_targets: Vec::new(),
+        colliders: vec![],
     };
     (far, source)
 }
