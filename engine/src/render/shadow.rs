@@ -736,7 +736,7 @@ struct VsIn {
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(14) push: vec2<f32>,
+    @location(14) cloth: u32,
     @location(15) morph: u32,
 };
 
@@ -754,7 +754,7 @@ fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     skin += bones.m[v.joints.z] * v.weights.z;
     skin += bones.m[v.joints.w] * v.weights.w;
     let bind = morph_vertex(v.morph, v.position, v.normal);
-    let world = model * vec4<f32>(push_out((skin * vec4<f32>(bind.p, 1.0)).xyz, v.push), 1.0);
+    let world = model * vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
     return cascade * world;
 }
 "#;
@@ -2299,6 +2299,15 @@ fn lamp_shadow_budget_env() -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn the_skinned_shadow_shader_is_valid_wgsl() {
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{SKINNED_DEPTH_WGSL}",
+            crate::render::skinned::SKIN_WGSL
+        ));
+    }
+
     use super::*;
 
     #[test]

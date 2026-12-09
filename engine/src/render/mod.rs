@@ -1007,6 +1007,11 @@ pub struct Renderer {
     gpu_batch_sources_stale: bool,
     gpu_batch_source_scratch: Vec<BatchSourceState>,
     gpu_skinned: HashMap<EntityId, GpuSkinnedEntity>,
+    /// Each dressed character's loose cloth in motion, with the model it
+    /// belongs to (`Arc::as_ptr`), stepped as it is drawn.
+    cloths: HashMap<EntityId, (usize, crate::cloth::Cloth)>,
+    /// Scratch: one character's cloth places for the GPU.
+    cloth_places: Vec<[f32; 4]>,
     /// Vertex/index buffers keyed by `Arc::as_ptr` of the shared [`AnimatedModel`].
     /// Per model: its uploaded meshes and morph table, shared by every entity of it.
     gpu_skinned_meshes: HashMap<usize, (Vec<GpuSkinnedMesh>, wgpu::Buffer)>,

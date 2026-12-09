@@ -69,10 +69,11 @@ pub struct SkinMesh {
     /// The glTF material's name (empty if it has none), for
     /// [`AnimatedModel::set_look`].
     pub material: String,
-    /// How each vertex gives way to the model's [`Collider`]s: how far (0
-    /// not at all, 1 fully) and how far beyond the capsule (metres; outer
-    /// layers further): loose cloth the limbs push out of their way. Empty
-    /// for a mesh nothing pushes. Set by dressing ([`crate::dress`]).
+    /// How each vertex moves as loose cloth ([`crate::cloth`]): how free
+    /// (0 held to its skinned place, 1 fully free) and how far (metres) it
+    /// stays beyond the limbs and the layers under it (outer layers
+    /// further). Empty for a mesh that is not loose cloth. Set by dressing
+    /// ([`crate::dress`]).
     pub push: Vec<[f32; 2]>,
 }
 
@@ -176,10 +177,13 @@ pub struct AnimatedModel {
     /// [`SkinMesh::morphs`] refer to. Their weights are set per entity with
     /// `World::set_morph_weight`; all start at 0.
     pub morph_targets: Vec<String>,
-    /// Capsules round the limbs that push loose cloth (vertices with
-    /// [`SkinMesh::push`]) out of their way as it is drawn; at most
-    /// [`MAX_COLLIDERS`]. Empty for most models; dressing sets them.
+    /// Capsules round the limbs that loose cloth (vertices with
+    /// [`SkinMesh::push`]) stays out of; at most [`MAX_COLLIDERS`]. Empty
+    /// for most models; dressing sets them.
     pub colliders: Vec<Collider>,
+    /// The model's loose cloth, simulated per character as it is drawn
+    /// ([`crate::cloth`]). None for most models; dressing sets it.
+    pub cloth: Option<std::sync::Arc<crate::cloth::ClothRig>>,
 }
 
 /// How many [`Collider`]s a model may have.
@@ -210,27 +214,6 @@ pub fn posed_colliders(colliders: &[Collider], mats: &[Mat4]) -> Vec<(Vec3, Vec3
             (m.transform_point3(c.a), m.transform_point3(c.b), c.radius)
         })
         .collect()
-}
-
-/// A skinned point pushed out of posed colliders as [`SkinMesh::push`]
-/// says (how far 0..1, metres beyond the capsule), as the skinned shaders do
-/// it: out along the nearest way to each capsule's surface, one capsule
-/// after the other.
-pub fn push_out(mut p: Vec3, push: [f32; 2], posed: &[(Vec3, Vec3, f32)]) -> Vec3 {
-    if push[0] <= 0.0 {
-        return p;
-    }
-    for &(a, b, r) in posed {
-        let r = r + push[1];
-        let ab = b - a;
-        let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
-        let d = p - (a + ab * t);
-        let len = d.length();
-        if len < r && len > 1e-6 {
-            p += d / len * (r - len) * push[0];
-        }
-    }
-    p
 }
 
 impl AnimatedModel {
@@ -2344,6 +2327,7 @@ fn load_animated_document(
         bind_local,
         morph_targets,
         colliders: vec![],
+        cloth: None,
     })
 }
 
@@ -2638,6 +2622,7 @@ pub(crate) mod tests {
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)],
             morph_targets: targets.iter().map(|t| t.to_string()).collect(),
             colliders: vec![],
+            cloth: None,
         }
     }
 

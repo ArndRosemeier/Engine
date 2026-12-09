@@ -40,13 +40,19 @@ pub struct ClothStyle {
 impl Default for ClothStyle {
     fn default() -> Self {
         ClothStyle {
-            iterations: 8,
+            iterations: std::env::var("CLOTH_IT")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(8),
             damping: 0.94,
             gravity: 9.81,
-            reach: 0.12,
+            reach: 0.3,
             bend: 0.1,
-            max_step: 1.0 / 60.0,
-            shape: 0.03,
+            max_step: 1.0 / 120.0,
+            shape: std::env::var("CLOTH_SHAPE")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.03),
         }
     }
 }
@@ -55,6 +61,21 @@ impl Default for ClothStyle {
 /// layer's own gap: a triangle between two particles must clear them too.
 const KEEP_OUT: f32 = 0.006;
 
+/// How far (metres) beyond a limb's capsule cloth counts as near it for a
+/// step.
+const NEAR_LIMB: f32 = 0.1;
+
+/// How far (metres) cloth may be from loose cloth under it to rest on it.
+const FOLLOW_REACH: f32 = 0.04;
+
+/// How close (metres) cloth lies on what is under it to be held by it:
+/// fully within this, free from twice this out.
+pub(crate) const ON_LAYER: f32 = 0.015;
+
+/// How far (metres) cloth carried by the cloth under it stays over it
+/// besides the gap it was made with.
+const FOLLOW_GAP: f32 = 0.002;
+
 /// Steps that ease the cloth from the rest pose into the first pose.
 const WARM_UP: usize = 30;
 
@@ -62,6 +83,15 @@ const WARM_UP: usize = 30;
 #[derive(Clone, Debug)]
 struct ClothMesh {
     mesh: usize,
+    /// Per particle: the particles of outer cloth (earlier in the rig) that
+    /// cover it, with weights; empty where none does. A covered particle
+    /// moves with that cloth, at the offset it was made at, so cloth under
+    /// cloth never comes through it.
+    follow: Vec<Vec<(u32, u32, f32, f32)>>,
+    /// Triangles between particles (as drawn), for the cloth's normals.
+    tris: Vec<[u32; 3]>,
+    /// Whether the triangles wind against the mesh's normals.
+    flip: bool,
     /// Each particle's mesh vertex (one per place: seam twins share one).
     vertex: Vec<u32>,
     /// How loose each particle is (0 pinned to its skinned place, 1 free).
@@ -77,9 +107,16 @@ struct ClothMesh {
     /// Per particle: skin points under it at rest (index into the rig's
     /// skin list), which it stays outside of.
     under: Vec<Vec<u32>>,
-    /// Per particle: how far (metres) it may stray from its skinned place
-    /// (cloth near the skin little, a hem far out more).
-    reach: Vec<f32>,
+    /// Per particle, per entry of `under`: how far over that point it was
+    /// made (it is never pushed further out than that by it).
+    under_h: Vec<Vec<f32>>,
+    /// Per particle and collider: how far (metres) from the collider's axis
+    /// it was made. A limb never pushes cloth further out than that, so the
+    /// cloth's own shape is at rest where it was made (a capsule is rounder
+    /// than a thigh: it would push the cloth out where it lies close).
+    clear: Vec<f32>,
+    /// The same per edge and collider, from the edge's nearest point.
+    edge_clear: Vec<f32>,
 }
 
 /// The loose cloth of one dressed model: what to simulate, shared by every
@@ -89,6 +126,9 @@ pub struct ClothRig {
     meshes: Vec<ClothMesh>,
     /// Skin points the cloth stays outside of: (mesh, vertex).
     skin: Vec<(usize, u32)>,
+    /// For each of `skin` that is itself simulated cloth (an inner layer):
+    /// its cloth mesh and particle.
+    skin_cloth: Vec<Option<(u32, u32)>>,
 }
 
 /// How far (metres) round a particle at rest skin points count as under it.
@@ -150,7 +190,7 @@ impl ClothRig {
             for (i, &v) in c.vertex.iter().enumerate() {
                 let p = m.positions[v as usize];
                 let (cx, cy, cz) = key(p);
-                let mut near: Vec<(f32, u32)> = vec![];
+                let mut near: Vec<(f32, u32, f32)> = vec![];
                 for x in cx - 1..=cx + 1 {
                     for y in cy - 1..=cy + 1 {
                         for z in cz - 1..=cz + 1 {
@@ -165,28 +205,38 @@ impl ClothRig {
                                 let h = d.dot(n);
                                 if d.length() < UNDER_REACH {
                                     let over = h > 0.0;
-                                    near.push((d.length(), k | if over { 0 } else { 1 << 31 }));
+                                    near.push((d.length(), k | if over { 0 } else { 1 << 31 }, h));
                                 }
                             }
                         }
                     }
                 }
                 near.sort_by(|a, b| a.0.total_cmp(&b.0));
-                // Strays from its skinned place about as far as it hangs off
-                // the skin.
-                let gap = near.first().map_or(UNDER_REACH, |n| n.0);
-                c.reach[i] = (gap * 1.5).clamp(0.01, 0.15);
+                for col in &model.colliders {
+                    c.clear.push(closest_on(col.a, col.b, p).distance(p));
+                }
                 near.retain(|n| n.1 & (1 << 31) == 0);
                 near.truncate(6);
+                c.under_h[i] = near.iter().map(|n| n.2).collect();
                 c.under[i] = near
                     .iter()
-                    .map(|&(_, k)| {
+                    .map(|&(_, k, _)| {
                         *used.entry(k).or_insert_with(|| {
                             skin_list.push(points[k as usize]);
                             (skin_list.len() - 1) as u32
                         })
                     })
                     .collect();
+            }
+            for &(a, b, _) in &c.edges {
+                let (pa, pb) = (
+                    m.positions[c.vertex[a as usize] as usize],
+                    m.positions[c.vertex[b as usize] as usize],
+                );
+                for col in &model.colliders {
+                    let (_, e, x) = closest_between(pa, pb, col.a, col.b);
+                    c.edge_clear.push(e.distance(x));
+                }
             }
             if std::env::var_os("CLOTH_DEBUG").is_some() {
                 let with = c.under.iter().filter(|u| !u.is_empty()).count();
@@ -199,11 +249,109 @@ impl ClothRig {
                     with
                 );
             }
-            meshes.push(c);
+            meshes.push((mine, c));
         }
+        // Inner layers first: each rests on what is under it. Where it lies
+        // on skin or on cloth that follows the skin it is held to its
+        // skinned place; where it lies on loose cloth it is carried by that
+        // cloth; only where it hangs off everything is it free.
+        meshes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let layers_of: Vec<f32> = meshes.iter().map(|m| m.0).collect();
+        let mut meshes: Vec<ClothMesh> = meshes.into_iter().map(|(_, c)| c).collect();
+        let index_of: HashMap<usize, usize> = meshes
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (c.mesh, k))
+            .collect();
+        for k in 0..meshes.len() {
+            let (lower, rest) = meshes.split_at_mut(k);
+            let c = &mut rest[0];
+            let m = &model.meshes[c.mesh];
+            for (i, &v) in c.vertex.iter().enumerate() {
+                if c.free[i] <= 0.0 {
+                    continue;
+                }
+                let p = m.positions[v as usize];
+                let (cx, cy, cz) = key(p);
+                let mut gap = f32::MAX;
+                let mut on_cloth: Vec<(f32, u32, u32, f32)> = vec![];
+                for x in cx - 1..=cx + 1 {
+                    for y in cy - 1..=cy + 1 {
+                        for z in cz - 1..=cz + 1 {
+                            for &e in cells.get(&(x, y, z)).map_or(&[][..], |l| l.as_slice()) {
+                                if point_layer[e as usize] >= layers_of[k] {
+                                    continue;
+                                }
+                                let (si, sv) = points[e as usize];
+                                let sm = &model.meshes[si];
+                                let (q, n) = (sm.positions[sv as usize], sm.normals[sv as usize]);
+                                let d = p.distance(q);
+                                // A loose garment under it: where that one is
+                                // held (not a particle, or pinned) this rests
+                                // on it like cloth on the skin. (Skin and fitted
+                                // garments: dressing's own give-way.)
+                                let Some(&k2) = index_of.get(&si).filter(|k2| **k2 < k) else {
+                                    continue;
+                                };
+                                let Some(&p2) = lower[k2].of_vertex.get(&sv) else {
+                                    gap = gap.min(d);
+                                    continue;
+                                };
+                                if lower[k2].free[p2 as usize] <= 0.0 {
+                                    gap = gap.min(d);
+                                }
+                                let depth = (p - q).dot(n);
+                                if lower[k2].free[p2 as usize] > 0.0
+                                    && d < FOLLOW_REACH
+                                    && depth > -0.002
+                                {
+                                    on_cloth.push((d, k2 as u32, p2, depth.max(0.0)));
+                                }
+                            }
+                        }
+                    }
+                }
+                let lies = ((gap - ON_LAYER) / ON_LAYER).clamp(0.0, 1.0);
+                on_cloth.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if on_cloth
+                    .first()
+                    .is_some_and(|n| n.0 <= gap && n.0 < 2.0 * ON_LAYER)
+                {
+                    on_cloth.truncate(3);
+                    let sum: f32 = on_cloth.iter().map(|n| 1.0 / (n.0 + 0.005)).sum();
+                    c.follow[i] = on_cloth
+                        .iter()
+                        .map(|n| (n.1, n.2, 1.0 / (n.0 + 0.005) / sum, n.3))
+                        .collect();
+                } else {
+                    c.free[i] = c.free[i].min(lies);
+                }
+            }
+        }
+        if std::env::var_os("CLOTH_DEBUG").is_some() {
+            for c in &meshes {
+                eprintln!(
+                    "rests {}: {} free, {} carried",
+                    model.meshes[c.mesh].material,
+                    c.free.iter().filter(|f| **f > 0.0).count(),
+                    c.follow.iter().filter(|f| !f.is_empty()).count()
+                );
+            }
+        }
+        let skin_cloth = skin_list
+            .iter()
+            .map(|&(si, v)| {
+                meshes.iter().enumerate().find_map(|(k, c)| {
+                    (c.mesh == si)
+                        .then(|| c.of_vertex.get(&v).map(|&p| (k as u32, p)))
+                        .flatten()
+                })
+            })
+            .collect();
         ClothRig {
             meshes,
             skin: skin_list,
+            skin_cloth,
         }
     }
 
@@ -215,6 +363,19 @@ impl ClothRig {
     /// How many particles it simulates.
     pub fn particles(&self) -> usize {
         self.meshes.iter().map(|m| m.vertex.len()).sum()
+    }
+
+    /// Mesh `mesh`'s vertices that the cloth moves, each with its slot in
+    /// [`Cloth::write_positions`] (empty for a mesh without cloth).
+    pub fn slots(&self, mesh: usize) -> HashMap<u32, u32> {
+        let mut base = 0;
+        for cm in &self.meshes {
+            if cm.mesh == mesh {
+                return cm.of_vertex.iter().map(|(&v, &p)| (v, base + p)).collect();
+            }
+            base += cm.vertex.len() as u32;
+        }
+        HashMap::new()
     }
 }
 
@@ -289,7 +450,7 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
         .map(|&(a, b)| (a, b, rest(a, b)))
         .filter(|e| e.2 > 1e-5)
         .collect();
-    edges.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    edges.sort_by_key(|e| (e.0, e.1));
     let mut bends: Vec<(u32, u32, f32)> = tri_of_edge
         .values()
         .filter(|o| o.len() == 2 && o[0] != o[1])
@@ -297,14 +458,42 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
         .map(|(a, b)| (a, b, rest(a, b)))
         .filter(|e| e.2 > 1e-5)
         .collect();
-    bends.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    bends.sort_by_key(|e| (e.0, e.1));
     bends.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
+    let mut tris = vec![];
+    for t in m.indices.chunks_exact(3) {
+        if let (Some(&a), Some(&b), Some(&c)) = (
+            of_vertex.get(&t[0]),
+            of_vertex.get(&t[1]),
+            of_vertex.get(&t[2]),
+        ) {
+            if a != b && b != c && a != c {
+                tris.push([a, b, c]);
+            }
+        }
+    }
+    // Which way the triangles wind against the mesh's own normals.
+    let rest: Vec<Vec3> = vertex.iter().map(|&v| m.positions[v as usize]).collect();
+    let made = particle_normals(&rest, &tris, false);
+    let agree: f32 = made
+        .iter()
+        .zip(&vertex)
+        .map(|(n, &v)| n.dot(m.normals[v as usize]))
+        .sum();
+    let flip = agree < 0.0;
     let under = vec![vec![]; vertex.len()];
-    let reach = vec![0.0; vertex.len()];
+    let follow = vec![vec![]; vertex.len()];
+    let under_h = vec![vec![]; vertex.len()];
+    let clear = vec![];
     Some(ClothMesh {
         mesh: mi,
         under,
-        reach,
+        under_h,
+        follow,
+        tris,
+        flip,
+        clear,
+        edge_clear: vec![],
         vertex,
         free,
         beyond,
@@ -324,6 +513,13 @@ pub struct Cloth {
     now: Vec<Vec<Vec3>>,
     was: Vec<Vec<Vec3>>,
     started: bool,
+    /// The limbs' capsules at the last step (model space), to keep cloth on
+    /// the side of a limb it was on when the limb moves through it.
+    last_caps: Vec<(Vec3, Vec3, f32)>,
+    /// Each particle's skinned place at the last step, per mesh.
+    last_target: Vec<Vec<Vec3>>,
+    /// Each particle's outward normal after the last step, per mesh.
+    normals: Vec<Vec<Vec3>>,
 }
 
 impl Cloth {
@@ -339,6 +535,9 @@ impl Cloth {
             rig,
             style,
             started: false,
+            last_caps: vec![],
+            last_target: vec![],
+            normals: vec![],
         }
     }
 
@@ -373,84 +572,262 @@ impl Cloth {
     fn advance(&mut self, model: &AnimatedModel, mats: &[Mat4], dt: f32) {
         let caps = posed_colliders(&model.colliders, mats);
         // The skin points under the cloth, posed: place and outward normal.
-        let skin: Vec<(Vec3, Vec3)> = self
+        let mut skin: Vec<(Vec3, Vec3)> = self
             .rig
             .skin
             .iter()
             .map(|&(si, v)| skin_vertex(&model.meshes[si], v as usize, mats))
             .collect();
         let s = self.style;
+        let last_caps = std::mem::take(&mut self.last_caps);
+        let caps = caps;
         for (k, cm) in self.rig.meshes.iter().enumerate() {
+            // Inner cloth simulated before this one: where it is now.
+            for (q, sc) in skin.iter_mut().zip(&self.rig.skin_cloth) {
+                if let Some((k2, p)) = *sc {
+                    if k2 as usize != k {
+                        q.0 = self.now[k2 as usize][p as usize];
+                    }
+                }
+            }
             let m = &model.meshes[cm.mesh];
             let target: Vec<Vec3> = cm
                 .vertex
                 .iter()
                 .map(|&v| skin_vertex(m, v as usize, mats).0)
                 .collect();
+            // Cloth under outer cloth: where that cloth carries it.
+            let mut free = cm.free.clone();
+            let mut carried: Vec<(usize, Vec3)> = vec![];
+            for (i, f) in cm.follow.iter().enumerate() {
+                if f.is_empty() {
+                    continue;
+                }
+                // Over the cloth it rests on by as much as it was made, along
+                // that cloth's normal now.
+                let mut at = Vec3::ZERO;
+                for &(ko, po, w, depth) in f {
+                    let (ko, po) = (ko as usize, po as usize);
+                    let on = self
+                        .normals
+                        .get(ko)
+                        .and_then(|n| n.get(po))
+                        .copied()
+                        .unwrap_or(Vec3::ZERO);
+                    at += (self.now[ko][po] + on * (depth + FOLLOW_GAP)) * w;
+                }
+                carried.push((i, at));
+                free[i] = 0.0;
+            }
+            let mut target = target;
+            for &(i, at) in &carried {
+                target[i] = at;
+            }
             let (now, was) = (&mut self.now[k], &mut self.was[k]);
-            let steps = ((dt / s.max_step).ceil() as usize).clamp(1, 4);
+            let from_target = self
+                .last_target
+                .get(k)
+                .filter(|t| t.len() == target.len())
+                .cloned()
+                .unwrap_or_else(|| target.clone());
+            let from_caps = if last_caps.len() == caps.len() {
+                last_caps.clone()
+            } else {
+                caps.clone()
+            };
+            // Several steps when the frame is long or the limbs move fast,
+            // with the body moved on a part of the way each step: a limb
+            // never jumps through the cloth.
+            let steps = ((dt / s.max_step).ceil() as usize).clamp(1, 8);
             let h = dt / steps as f32;
-            for _ in 0..steps {
-                for i in 0..now.len() {
-                    let f = cm.free[i];
-                    if f <= 0.0 {
-                        now[i] = target[i];
-                        was[i] = target[i];
+            let damping = s.damping.powf(h * 60.0);
+            let mut caps_was = from_caps.clone();
+            let nc = caps.len();
+            let mut sides: Vec<Vec3> = vec![Vec3::ZERO; now.len() * nc];
+            // Per particle: the limbs near enough to matter this step.
+            let mut near: Vec<u32> = vec![0; now.len()];
+            let mut edge_sides: Vec<Vec3> = vec![Vec3::ZERO; cm.edges.len() * nc];
+            let mut tgt = from_target.clone();
+            let mut caps_now = from_caps.clone();
+            for j in 0..steps {
+                let along = (j + 1) as f32 / steps as f32;
+                for (c, (f, t)) in caps_now.iter_mut().zip(from_caps.iter().zip(&caps)) {
+                    *c = (f.0.lerp(t.0, along), f.1.lerp(t.1, along), t.2);
+                }
+                for (q, (f, t)) in tgt.iter_mut().zip(from_target.iter().zip(&target)) {
+                    *q = f.lerp(*t, along);
+                }
+                // Which side of each limb each particle is on before the
+                // limbs move: one that moves further than the cloth's
+                // thickness would otherwise push cloth out on its far side
+                // (and tear it between neighbours pushed out both ways).
+                for (i, &q) in now.iter().enumerate() {
+                    near[i] = 0;
+                    for (c, (&(a, b, r), &(a2, b2, _))) in
+                        caps_was.iter().zip(&caps_now).enumerate()
+                    {
+                        let off = q - closest_on(a, b, q);
+                        sides[i * nc + c] = off.normalize_or_zero();
+                        let reach = r + NEAR_LIMB;
+                        if off.length() < reach || q.distance(closest_on(a2, b2, q)) < reach {
+                            near[i] |= 1 << c;
+                        }
+                    }
+                }
+                // The same for each edge (its middle), for the edges a limb
+                // could pass between the points of.
+                for (e, &(a, b, _)) in cm.edges.iter().enumerate() {
+                    let mask = near[a as usize] | near[b as usize];
+                    if mask == 0 {
                         continue;
                     }
-                    let v = (now[i] - was[i]) * s.damping;
+                    let q = (now[a as usize] + now[b as usize]) * 0.5;
+                    for (c, &(ca, cb, _)) in caps_was.iter().enumerate() {
+                        if mask & (1 << c) != 0 {
+                            edge_sides[e * nc + c] =
+                                (q - closest_on(ca, cb, q)).normalize_or_zero();
+                        }
+                    }
+                }
+                caps_was.clone_from(&caps_now);
+                for i in 0..now.len() {
+                    let f = free[i];
+                    if f <= 0.0 {
+                        now[i] = tgt[i];
+                        was[i] = tgt[i];
+                        continue;
+                    }
+                    let v = (now[i] - was[i]) * damping;
                     was[i] = now[i];
                     now[i] += v + Vec3::NEG_Y * s.gravity * h * h;
                 }
                 for _ in 0..s.iterations {
-                    // Cloth does not stretch (it may bunch up).
-                    for &(a, b, rest) in &cm.edges {
-                        relax(now, &cm.free, a, b, rest, 1.0, true);
-                    }
-                    for &(a, b, rest) in &cm.bends {
-                        relax(now, &cm.free, a, b, rest, s.bend, false);
-                    }
                     for i in 0..now.len() {
-                        let f = cm.free[i];
+                        let f = free[i];
                         if f <= 0.0 {
-                            now[i] = target[i];
+                            now[i] = tgt[i];
                             continue;
                         }
                         // Drawn towards its skinned place: firmly where partly
                         // pinned, gently (its cut) where free.
-                        now[i] = now[i].lerp(target[i], (1.0 - f) * 0.5 + f * s.shape);
+                        now[i] = now[i].lerp(tgt[i], (1.0 - f) * 0.5 + f * s.shape);
                         // Never strays further than `reach` from it.
-                        let d = now[i] - target[i];
-                        let max = cm.reach[i].min(s.reach) * f;
+                        let d = now[i] - tgt[i];
+                        let max = s.reach * f;
                         if d.length() > max {
-                            now[i] = target[i] + d.normalize_or_zero() * max;
+                            now[i] = tgt[i] + d.normalize_or_zero() * max;
                         }
                         // Outside the skin under it.
-                        for &k in &cm.under[i] {
+                        for (&k, &made) in cm.under[i]
+                            .iter()
+                            .zip(&cm.under_h[i])
+                            .filter(|_| std::env::var_os("CLOTH_NOUNDER").is_none())
+                        {
                             let (q, n) = skin[k as usize];
                             let d = now[i] - q;
                             let h = d.dot(n);
-                            let keep = cm.beyond[i] + KEEP_OUT;
+                            let keep = (cm.beyond[i] + KEEP_OUT).min(made);
                             if h < keep && side_ok(d, n) {
                                 now[i] += n * (keep - h);
                             }
                         }
-                        // Out of the limbs.
-                        for &(a, b, r) in &caps {
-                            let r = r + cm.beyond[i];
-                            let ab = b - a;
-                            let t = ((now[i] - a).dot(ab) / ab.length_squared().max(1e-12))
-                                .clamp(0.0, 1.0);
-                            let off = now[i] - (a + ab * t);
+                        // Out of the limbs, on the side it was on.
+                        for (c, &(a, b, r)) in caps_now.iter().enumerate() {
+                            if near[i] & (1 << c) == 0 {
+                                continue;
+                            }
+                            let r = (r + cm.beyond[i])
+                                .min(cm.clear.get(i * nc + c).copied().unwrap_or(f32::MAX));
+                            let on = closest_on(a, b, now[i]);
+                            let off = now[i] - on;
                             let len = off.length();
-                            if len < r && len > 1e-6 {
-                                now[i] += off / len * (r - len);
+                            if len >= r {
+                                continue;
+                            }
+                            let side =
+                                Some(sides[i * nc + c]).filter(|d| d.length_squared() > 1e-6);
+                            match side {
+                                Some(d) if off.dot(d) < 0.0 || len <= 1e-6 => {
+                                    now[i] = on + d.normalize() * r;
+                                }
+                                _ if len > 1e-6 => now[i] += off / len * (r - len),
+                                _ => {}
                             }
                         }
                     }
+                    // No limb passes between two points of the cloth: each edge
+                    // near a limb stays out of it, on the side it was on.
+                    for (e, &(a, b, _)) in cm.edges.iter().enumerate() {
+                        let (ai, bi) = (a as usize, b as usize);
+                        let mask = near[ai] | near[bi];
+                        if mask == 0 || free[ai] + free[bi] <= 0.0 {
+                            continue;
+                        }
+                        for (c, &(ca, cb, r)) in caps_now.iter().enumerate() {
+                            if mask & (1 << c) == 0 {
+                                continue;
+                            }
+                            let r = (r + cm.beyond[ai].min(cm.beyond[bi]))
+                                .min(cm.edge_clear.get(e * nc + c).copied().unwrap_or(f32::MAX));
+                            let (t, on_edge, on_axis) = closest_between(now[ai], now[bi], ca, cb);
+                            let off = on_edge - on_axis;
+                            let len = off.length();
+                            if len >= r {
+                                continue;
+                            }
+                            let side = edge_sides[e * nc + c];
+                            // Crossed to the far side: back to its own side;
+                            // else straight out.
+                            let dir = if side.length_squared() > 1e-6
+                                && (off.dot(side) < 0.0 || len <= 1e-6)
+                            {
+                                side
+                            } else if len > 1e-6 {
+                                off / len
+                            } else {
+                                continue;
+                            };
+                            let corr = on_axis + dir * r - on_edge;
+                            // Move the edge's nearest point by `corr`, shared
+                            // by how free each end is and how near it.
+                            let (wa, wb) = (free[ai], free[bi]);
+                            let sum = wa * (1.0 - t) * (1.0 - t) + wb * t * t;
+                            if sum <= 1e-9 {
+                                continue;
+                            }
+                            now[ai] += corr * (wa * (1.0 - t) / sum);
+                            now[bi] += corr * (wb * t / sum);
+                        }
+                    }
+                    // Cloth does not stretch (it may bunch up): last, so what is
+                    // drawn is whole even where a limb pushed hard.
+                    for &(a, b, rest) in &cm.edges {
+                        relax(now, &free, a, b, rest, 1.0, true);
+                    }
+                    for &(a, b, rest) in &cm.bends {
+                        relax(now, &free, a, b, rest, s.bend, false);
+                    }
+                }
+                for _ in 0..std::env::var("CLOTH_CLOSE")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0)
+                {
+                    for &(a, b, rest) in &cm.edges {
+                        relax(now, &free, a, b, rest, 1.0, true);
+                    }
                 }
             }
+            if self.last_target.len() <= k {
+                self.last_target.resize(k + 1, vec![]);
+            }
+            self.last_target[k] = target;
+            if self.normals.len() <= k {
+                self.normals.resize(k + 1, vec![]);
+            }
+            self.normals[k] = particle_normals(&self.now[k], &cm.tris, cm.flip);
         }
+        self.last_caps = caps;
     }
 
     /// Where the cloth is: per mesh of the model, (vertex, offset from its
@@ -475,6 +852,20 @@ impl Cloth {
             .collect()
     }
 
+    /// Every particle's place (model space, w 1) in slot order
+    /// ([`ClothRig::slots`]), for the GPU.
+    pub fn write_positions(&self, out: &mut Vec<[f32; 4]>) {
+        out.clear();
+        for now in &self.now {
+            out.extend(now.iter().map(|p| [p.x, p.y, p.z, 1.0]));
+        }
+    }
+
+    /// The rig this cloth simulates.
+    pub fn rig(&self) -> &std::sync::Arc<ClothRig> {
+        &self.rig
+    }
+
     /// Where each vertex the cloth moves is (model space), per mesh.
     pub fn positions(&self) -> Vec<(usize, Vec<(u32, Vec3)>)> {
         self.rig
@@ -492,6 +883,60 @@ impl Cloth {
             })
             .collect()
     }
+}
+
+/// The nearest points of segments `p`..`q` and `a`..`b`: where along
+/// `p`..`q` (0..1), that point, and the point on `a`..`b`.
+fn closest_between(p: Vec3, q: Vec3, a: Vec3, b: Vec3) -> (f32, Vec3, Vec3) {
+    let (d1, d2, r) = (q - p, b - a, p - a);
+    let (aa, ee, f) = (d1.length_squared(), d2.length_squared(), d2.dot(r));
+    let (s, t) = if aa <= 1e-12 {
+        (0.0, (f / ee.max(1e-12)).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(r);
+        if ee <= 1e-12 {
+            ((-c / aa).clamp(0.0, 1.0), 0.0)
+        } else {
+            let bb = d1.dot(d2);
+            let den = aa * ee - bb * bb;
+            let mut s = if den > 1e-12 {
+                ((bb * f - c * ee) / den).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t = (bb * s + f) / ee;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / aa).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((bb - c) / aa).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    (s, p + d1 * s, a + d2 * t)
+}
+
+/// Each particle's unit normal from the triangles round it.
+fn particle_normals(p: &[Vec3], tris: &[[u32; 3]], flip: bool) -> Vec<Vec3> {
+    let mut n = vec![Vec3::ZERO; p.len()];
+    for t in tris {
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let f = (p[b] - p[a]).cross(p[c] - p[a]);
+        n[a] += f;
+        n[b] += f;
+        n[c] += f;
+    }
+    let s = if flip { -1.0 } else { 1.0 };
+    n.into_iter().map(|v| v.normalize_or_zero() * s).collect()
+}
+
+/// The point of segment `a`..`b` nearest `p`.
+fn closest_on(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+    let ab = b - a;
+    let t = ((p - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    a + ab * t
 }
 
 /// Moves two particles towards `rest` apart, by `stiff` of the way, each

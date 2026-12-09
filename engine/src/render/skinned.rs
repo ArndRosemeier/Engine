@@ -1,6 +1,6 @@
 //! GPU skinning pipeline and mesh upload.
 
-use crate::anim::{AnimatedModel, SkinMesh, MAX_COLLIDERS, MAX_JOINTS, MAX_MORPH_TARGETS};
+use crate::anim::{AnimatedModel, SkinMesh, MAX_JOINTS, MAX_MORPH_TARGETS};
 use crate::mesh::InstanceRaw;
 use crate::render::frustum::Bounds;
 use crate::render::material::{GpuMaterial, MapCache, NeutralMaps, SharedMap};
@@ -20,9 +20,12 @@ pub struct SkinnedVertex {
     pub weights: [f32; 4],
     /// Row of this vertex in the model's morph table, or [`NO_MORPH`].
     pub morph: u32,
-    /// How the vertex gives way to the model's colliders ([`SkinMesh::push`]).
-    pub push: [f32; 2],
+    /// The vertex's slot in the character's cloth positions, or [`NO_CLOTH`].
+    pub cloth: u32,
 }
+
+/// `SkinnedVertex::cloth` of a vertex the cloth simulation does not move.
+pub const NO_CLOTH: u32 = u32::MAX;
 
 /// `SkinnedVertex::morph` of a vertex no morph target moves.
 pub const NO_MORPH: u32 = u32::MAX;
@@ -39,7 +42,7 @@ impl SkinnedVertex {
             4 => Uint16x4,
             5 => Float32x4,
             15 => Uint32,
-            14 => Float32x2,
+            14 => Uint32,
         ],
     };
 }
@@ -50,11 +53,8 @@ pub struct JointPalette {
     pub joints: [[[f32; 4]; 4]; MAX_JOINTS],
     /// Morph target weights, four per entry.
     pub morph_weights: [[f32; 4]; MAX_MORPH_TARGETS / 4],
-    /// x: the model's morph target count (the morph table's row width);
-    /// y: how many colliders `colliders` holds.
+    /// x: the model's morph target count (the morph table's row width).
     pub morph_info: [u32; 4],
-    /// Posed colliders, two entries each: (a, radius), (b, 0).
-    pub colliders: [[f32; 4]; 2 * MAX_COLLIDERS],
 }
 
 impl JointPalette {
@@ -67,30 +67,7 @@ impl JointPalette {
         for j in out.joints.iter_mut() {
             *j = (model * Mat4::from_cols_array_2d(j)).to_cols_array_2d();
         }
-        // Colliders too (a uniform scale scales the radius).
-        let scale = model.x_axis.truncate().length();
-        for c in out.colliders.chunks_exact_mut(2) {
-            for e in c.iter_mut() {
-                let p = model.transform_point3(Vec3::new(e[0], e[1], e[2]));
-                e[0] = p.x;
-                e[1] = p.y;
-                e[2] = p.z;
-            }
-            c[0][3] *= scale;
-        }
         out
-    }
-
-    /// The same palette with the model's colliders posed (see
-    /// [`crate::anim::posed_colliders`]).
-    pub fn with_colliders(mut self, posed: &[(Vec3, Vec3, f32)]) -> Self {
-        let n = posed.len().min(MAX_COLLIDERS);
-        for (k, (a, b, r)) in posed.iter().take(n).enumerate() {
-            self.colliders[2 * k] = [a.x, a.y, a.z, *r];
-            self.colliders[2 * k + 1] = [b.x, b.y, b.z, 0.0];
-        }
-        self.morph_info[1] = n as u32;
-        self
     }
 
     pub fn with_morphs(mats: &[Mat4], morph_weights: &[f32]) -> Self {
@@ -111,7 +88,6 @@ impl JointPalette {
             joints,
             morph_weights: weights,
             morph_info: [count as u32, 0, 0, 0],
-            colliders: [[0.0; 4]; 2 * MAX_COLLIDERS],
         }
     }
 }
@@ -124,8 +100,6 @@ struct Joints {
     m: array<mat4x4<f32>, 128>,
     morph_w: array<vec4<f32>, 16>,
     morph_info: vec4<u32>,
-    // Posed colliders, two entries each: (a, radius), (b, 0); count in morph_info.y.
-    caps: array<vec4<f32>, 32>,
 };
 
 @group(1) @binding(0) var<uniform> bones: Joints;
@@ -160,45 +134,16 @@ fn morph_vertex(row: u32, p: vec3<f32>, n: vec3<f32>) -> Morphed {
     return out;
 }
 
-// A skinned point pushed out of the palette's colliders by `push` (0..1):
-// loose cloth giving way to a limb (anim::push_out does the same).
-fn push_out(p_in: vec3<f32>, push: vec2<f32>) -> vec3<f32> {
-    var p = p_in;
-    if push.x <= 0.0 {
-        return p;
-    }
-    for (var k = 0u; k < bones.morph_info.y; k++) {
-        let a = bones.caps[2u * k].xyz;
-        let r = bones.caps[2u * k].w + push.y;
-        let ab = bones.caps[2u * k + 1u].xyz - a;
-        let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
-        let d = p - (a + ab * t);
-        let len = length(d);
-        if len < r && len > 1e-6 {
-            p += d / len * (r - len) * push.x;
-        }
-    }
-    return p;
-}
+// Where loose cloth is now (model space), from the character's cloth
+// simulation (see `cloth.rs`): a vertex with a slot takes it instead of its
+// skinned place.
+@group(1) @binding(3) var<storage, read> cloth: array<vec4<f32>>;
 
-// `push_out` with last frame's colliders (world space).
-fn push_out_prev(p_in: vec3<f32>, push: vec2<f32>) -> vec3<f32> {
-    var p = p_in;
-    if push.x <= 0.0 {
-        return p;
+fn cloth_or(slot: u32, skinned: vec3<f32>) -> vec3<f32> {
+    if slot == 0xffffffffu {
+        return skinned;
     }
-    for (var k = 0u; k < prev_bones.morph_info.y; k++) {
-        let a = prev_bones.caps[2u * k].xyz;
-        let r = prev_bones.caps[2u * k].w + push.y;
-        let ab = prev_bones.caps[2u * k + 1u].xyz - a;
-        let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
-        let d = p - (a + ab * t);
-        let len = length(d);
-        if len < r && len > 1e-6 {
-            p += d / len * (r - len) * push.x;
-        }
-    }
-    return p;
+    return cloth[slot].xyz;
 }
 
 // `morph_vertex` with last frame's weights (position only).
@@ -328,7 +273,7 @@ struct VsIn {
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(14) push: vec2<f32>,
+    @location(14) cloth: u32,
     @location(15) morph: u32,
 };
 
@@ -355,7 +300,7 @@ fn vs_main(v: VsIn) -> VsOut {
     skin += bones.m[v.joints.w] * v.weights.w;
 
     let bind = morph_vertex(v.morph, v.position, v.normal);
-    let skinned_pos = vec4<f32>(push_out((skin * vec4<f32>(bind.p, 1.0)).xyz, v.push), 1.0);
+    let skinned_pos = vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
     let skinned_n = skin * vec4<f32>(bind.n, 0.0);
     let world = model * skinned_pos;
     var out: VsOut;
@@ -574,7 +519,7 @@ fn vs_velocity(v: VsIn) -> VelOut {
     skin += bones.m[v.joints.w] * v.weights.w;
 
     let bind = morph_vertex(v.morph, v.position, v.normal);
-    let skinned_pos = vec4<f32>(push_out((skin * vec4<f32>(bind.p, 1.0)).xyz, v.push), 1.0);
+    let skinned_pos = vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
     let world = model * skinned_pos;
 
     var prev_skin = mat4x4<f32>(
@@ -587,7 +532,7 @@ fn vs_velocity(v: VsIn) -> VelOut {
     prev_skin += prev_bones.m[v.joints.y] * v.weights.y;
     prev_skin += prev_bones.m[v.joints.z] * v.weights.z;
     prev_skin += prev_bones.m[v.joints.w] * v.weights.w;
-    let prev_world = vec4<f32>(push_out_prev((prev_skin * vec4<f32>(morph_position_prev(v.morph, v.position), 1.0)).xyz, v.push), 1.0);
+    let prev_world = prev_skin * vec4<f32>(morph_position_prev(v.morph, v.position), 1.0);
 
     var out: VelOut;
     out.clip = u.view_proj * world;
@@ -671,6 +616,17 @@ pub fn joint_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            // Where the character's loose cloth is (see `crate::cloth`).
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
@@ -877,7 +833,11 @@ impl GpuSkinnedMesh {
 
 /// A mesh's vertices as the skinned pipelines read them (arithmetic only:
 /// made off the main thread, see [`SkinPrep`]).
-pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<SkinnedVertex> {
+pub fn skinned_vertices(
+    mesh: &SkinMesh,
+    morph_rows: Option<&[u32]>,
+    cloth: Option<&std::collections::HashMap<u32, u32>>,
+) -> Vec<SkinnedVertex> {
     let normals = mesh.sound_normals();
     (0..mesh.positions.len())
         .map(|i| SkinnedVertex {
@@ -891,7 +851,10 @@ pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<Skin
                 .and_then(|r| r.get(i))
                 .copied()
                 .unwrap_or(NO_MORPH),
-            push: mesh.push.get(i).copied().unwrap_or([0.0, 0.0]),
+            cloth: cloth
+                .and_then(|c| c.get(&(i as u32)))
+                .copied()
+                .unwrap_or(NO_CLOTH),
         })
         .collect()
 }
@@ -915,7 +878,11 @@ impl SkinPrep {
             .meshes
             .iter()
             .zip(&rows)
-            .map(|(m, rows)| skinned_vertices(m, Some(rows)))
+            .enumerate()
+            .map(|(i, (m, rows))| {
+                let cloth = model.cloth.as_ref().map(|c| c.slots(i));
+                skinned_vertices(m, Some(rows), cloth.as_ref())
+            })
             .collect();
         Self {
             vertices,
@@ -1025,12 +992,16 @@ pub struct GpuSkinnedEntity {
     /// Last frame's palette in world space (`prev_bones` in the shaders).
     pub prev_joint_buf: wgpu::Buffer,
     pub joint_bind: wgpu::BindGroup,
+    /// Where the character's loose cloth is (model space), one `vec4` per
+    /// particle; one unused entry when it has none.
+    pub cloth_buf: wgpu::Buffer,
     /// This frame's palette in world space: next frame's `prev_joint_buf`.
     last_world: Box<JointPalette>,
 }
 
 impl GpuSkinnedEntity {
     /// Same GPU vertices as another animal of this model; only pose buffers are new.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_shared_meshes(
         device: &wgpu::Device,
         joint_layout: &wgpu::BindGroupLayout,
@@ -1039,7 +1010,7 @@ impl GpuSkinnedEntity {
         transform: Mat4,
         joints: &[Mat4],
         morph_weights: &[f32],
-        colliders: &[(Vec3, Vec3, f32)],
+        cloth: &[[f32; 4]],
     ) -> Self {
         let instance = InstanceRaw::from_matrix(transform);
         let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1047,7 +1018,16 @@ impl GpuSkinnedEntity {
             contents: bytemuck::bytes_of(&instance),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-        let palette = JointPalette::with_morphs(joints, morph_weights).with_colliders(colliders);
+        let palette = JointPalette::with_morphs(joints, morph_weights);
+        let cloth_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("skinned-cloth"),
+            contents: if cloth.is_empty() {
+                bytemuck::bytes_of(&[0.0_f32; 4])
+            } else {
+                bytemuck::cast_slice(cloth)
+            },
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
         let joint_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("joint-palette"),
             contents: bytemuck::bytes_of(&palette),
@@ -1076,6 +1056,10 @@ impl GpuSkinnedEntity {
                     binding: 2,
                     resource: prev_joint_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: cloth_buf.as_entire_binding(),
+                },
             ],
         });
         Self {
@@ -1089,6 +1073,7 @@ impl GpuSkinnedEntity {
             joint_buf,
             prev_joint_buf,
             joint_bind,
+            cloth_buf,
             last_world,
         }
     }
@@ -1101,11 +1086,14 @@ impl GpuSkinnedEntity {
         transform: Mat4,
         joints: &[Mat4],
         morph_weights: &[f32],
-        colliders: &[(Vec3, Vec3, f32)],
+        cloth: &[[f32; 4]],
     ) {
         let instance = InstanceRaw::from_matrix(transform);
         queue.write_buffer(&self.instance_buf, 0, bytemuck::bytes_of(&instance));
-        let palette = JointPalette::with_morphs(joints, morph_weights).with_colliders(colliders);
+        let palette = JointPalette::with_morphs(joints, morph_weights);
+        if !cloth.is_empty() {
+            queue.write_buffer(&self.cloth_buf, 0, bytemuck::cast_slice(cloth));
+        }
         queue.write_buffer(&self.joint_buf, 0, bytemuck::bytes_of(&palette));
         queue.write_buffer(
             &self.prev_joint_buf,

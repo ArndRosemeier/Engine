@@ -456,6 +456,7 @@ pub(crate) fn far_model(model: &AnimatedModel, fraction: f32) -> (AnimatedModel,
         bind_local: model.bind_local.clone(),
         morph_targets: Vec::new(),
         colliders: vec![],
+        cloth: None,
     };
     (far, source)
 }

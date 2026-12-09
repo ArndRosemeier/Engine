@@ -381,7 +381,7 @@ impl CrowdPrep {
             vertices: drawn
                 .meshes
                 .iter()
-                .map(|m| super::skinned::skinned_vertices(m, None))
+                .map(|m| super::skinned::skinned_vertices(m, None, None))
                 .collect(),
         }
     }

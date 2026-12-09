@@ -349,6 +349,38 @@ impl Renderer {
             }
         }
         self.cpu_spans.mark("sync.poses", &mut t);
+        // Loose cloth: each dressed character's steps with its new pose, on
+        // the frame's threads (a tunic's skirt is about a thousand particles).
+        self.cloths.retain(|id, _| world.contains_animated(*id));
+        let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth)> = vec![];
+        for (i, (id, anim)) in animated.iter().enumerate() {
+            let model = anim.animator.model();
+            let Some(rig) = &model.cloth else {
+                self.cloths.remove(*id);
+                continue;
+            };
+            let key = Arc::as_ptr(model) as usize;
+            let cloth = match self.cloths.remove(*id) {
+                Some((k, c)) if k == key => c,
+                _ => crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
+            };
+            cloth_jobs.push((i, cloth));
+        }
+        if !cloth_jobs.is_empty() {
+            let poses = &self.poses;
+            let animated = &animated;
+            let step = |_: &mut (), _: usize, job: &mut (usize, crate::cloth::Cloth)| {
+                let model = animated[job.0].1.animator.model();
+                job.1.step(model, &poses[job.0], particle_dt);
+            };
+            if cloth_jobs.len() > 1 {
+                crate::parallel::frame_each_mut(&mut cloth_jobs, || (), step);
+            } else {
+                step(&mut (), 0, &mut cloth_jobs[0]);
+            }
+        }
+        let mut cloth_of: HashMap<usize, crate::cloth::Cloth> = cloth_jobs.into_iter().collect();
+        self.cpu_spans.mark("sync.cloth", &mut t);
         // A model's first drawing: its vertices, morph table, reach and
         // map hashes are made on a background thread (SkinPrep); here only
         // the buffers and maps go up (see the spans below).
@@ -404,7 +436,12 @@ impl Renderer {
             if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
                 self.gpu_skinned.remove(id);
             }
-            let colliders = crate::anim::posed_colliders(&anim.animator.model().colliders, &joints);
+            let mut places = std::mem::take(&mut self.cloth_places);
+            places.clear();
+            if let Some(cloth) = cloth_of.remove(&i) {
+                cloth.write_positions(&mut places);
+                self.cloths.insert(*id, (key, cloth));
+            }
             match self.gpu_skinned.get_mut(id) {
                 Some(gpu) => {
                     gpu.bounds = bounds;
@@ -413,7 +450,7 @@ impl Renderer {
                         anim.transform,
                         &joints,
                         &anim.animator.shown_morph_weights(),
-                        &colliders,
+                        &places,
                     );
                     self.gpu_stats.skinned_pose_writes += 1;
                 }
@@ -432,13 +469,14 @@ impl Renderer {
                         anim.transform,
                         &joints,
                         &anim.animator.shown_morph_weights(),
-                        &colliders,
+                        &places,
                     );
                     gpu.bounds = bounds;
                     gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
                 }
             }
+            self.cloth_places = places;
             self.poses[i] = joints;
         }
         self.cpu_spans.mark("sync.skinned", &mut t);

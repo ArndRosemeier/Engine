@@ -36,13 +36,12 @@
 //! # Ok(()) }
 //! ```
 
-use crate::anim::{
-    posed_colliders, push_out, sample_joint_matrices, AnimatedModel, Collider, SkinMesh,
-};
+use crate::anim::{sample_joint_matrices, AnimatedModel, Collider, SkinMesh};
 use crate::error::{EngineError, EngineResult};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// How [`AnimatedModel::dress`] puts garments on.
 #[derive(Clone, Debug)]
@@ -250,7 +249,6 @@ impl Dresser {
         }
         // Untearing measures the cloth as skinned (the cloth simulation
         // keeps loose cloth out of the limbs).
-        let no_caps: Vec<Caps> = vec![vec![]; poses.len()];
         for g in order {
             let (key, part, layer) = garments[g];
             if layer <= 0.0 || !layer.is_finite() {
@@ -278,7 +276,12 @@ impl Dresser {
                     // where that would tear it, untears.
                     m.push = give_way(&m, &self.field, self.style.follow_within, layer);
                     let off = m.push.iter().filter(|p| p[0] >= 0.99).count();
-                    if (off as f32) < LOOSE_SHARE * m.positions.len() as f32 {
+                    if rigid_joint(&model.meshes[i]).is_some() {
+                        // A rigid piece (a helmet, a hood held by the head):
+                        // it moves with its one bone as it was made.
+                        m = model.meshes[i].clone();
+                        m.push.clear();
+                    } else if (off as f32) < LOOSE_SHARE * m.positions.len() as f32 {
                         m.push.clear();
                         if !poses.is_empty() {
                             untear(
@@ -287,7 +290,6 @@ impl Dresser {
                                 &poses,
                                 &self.field,
                                 self.style.follow_within,
-                                &no_caps,
                             );
                         }
                     }
@@ -377,6 +379,8 @@ impl Dresser {
                 .collect();
             m.indices = kept;
         }
+        let rig = crate::cloth::ClothRig::of(&model, &layers);
+        model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
         Ok((model, layers))
     }
 
@@ -432,6 +436,7 @@ impl Dresser {
             bind_local: model.bind_local.clone(),
             morph_targets: vec![],
             colliders: model.colliders.clone(),
+            cloth: None,
         };
         let mut checks: Vec<(&str, Vec<f32>)> = vec![];
         for (clip, steps) in &self.style.check_clips {
@@ -597,16 +602,15 @@ pub fn stretch(
             .iter()
             .position(|c| c.name == *clip)
             .ok_or_else(|| EngineError::InvalidValue(format!("stretch: no clip `{clip}`")))?;
-        for &t in *times {
-            let mats = sample_joint_matrices(model, c, t);
-            let caps = posed_colliders(&model.colliders, &mats);
+        for (mats, cloth) in simulated(model, c, times) {
             for (k, (mi, list)) in edges.iter().enumerate() {
                 let m = &model.meshes[*mi];
+                let placed = cloth.get(mi);
                 let mut cache: HashMap<u32, Vec3> = HashMap::new();
                 let mut pos = |v: u32| {
                     *cache
                         .entry(v)
-                        .or_insert_with(|| pushed_vertex(m, v as usize, &mats, &caps))
+                        .or_insert_with(|| shown_vertex(m, v as usize, &mats, placed))
                 };
                 let mut bad = 0;
                 for &(a, b, rest) in list {
@@ -632,33 +636,27 @@ pub fn stretch(
     Ok(out)
 }
 
+/// How far (metres) an edge must stretch beyond its length before a tear
+/// can show (a spike or a hole); less is a stretched weave, not a tear.
+const TEAR_MIN: f32 = 0.02;
+
 /// How far (metres) a seam may open in a pose before it reads as torn.
 const SEAM_GAP: f32 = 0.003;
 
-/// Garment edges `dressed` tears that the garments' own weights do not: the
-/// edges that stretch past [`Stretch::LIMIT`] and past 1.25 times what they
-/// stretch in `plain` (the same meshes, in the same order, with the weights
-/// the garments came with) in `clips` at the given times. [`Stretch::worst`]
-/// is the largest such ratio, dressed over allowed.
+/// Garment edges `dressed` tears in `clips` at the given times, as drawn
+/// (loose cloth simulated, see [`crate::cloth`]): edges that stretch by more
+/// than a centimetre and past [`Stretch::LIMIT`] (cloth on the skin: also
+/// past 1.25 times what they stretch in `plain`, the same meshes in the same
+/// order with the weights the garments came with), and seams that open.
+/// [`Stretch::worst`] is the largest such ratio, dressed over allowed.
 pub fn tears(
     dressed: &AnimatedModel,
     plain: &AnimatedModel,
     layers: &[Layered],
     clips: &[(&str, &[f32])],
 ) -> EngineResult<Stretch> {
-    let mut poses: Vec<Vec<Mat4>> = vec![];
-    for (clip, times) in clips {
-        let c = dressed
-            .clips
-            .iter()
-            .position(|c| c.name == *clip)
-            .ok_or_else(|| EngineError::InvalidValue(format!("tears: no clip `{clip}`")))?;
-        poses.extend(times.iter().map(|&t| sample_joint_matrices(dressed, c, t)));
-    }
-    let caps: Vec<Caps> = poses
-        .iter()
-        .map(|m| posed_colliders(&dressed.colliders, m))
-        .collect();
+    let shown = shown_poses(dressed, clips, "tears")?;
+    let (poses, caps): (Vec<Vec<Mat4>>, Vec<ClothAt>) = shown.into_iter().unzip();
     let skin_meshes: Vec<usize> = layers
         .iter()
         .filter(|l| l.layer <= 0.0)
@@ -681,18 +679,31 @@ pub fn tears(
             )));
         };
         let edges = garment_edges(d);
-        let allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
+        let mut allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
+        // Loose cloth is simulated: as far as it is free of the skin, its
+        // edges get no allowance from the garment's own weights or the skin,
+        // only cloth's own limit.
+        let free = |v: u32| d.push.get(v as usize).map_or(0.0, |p| p[0].clamp(0.0, 1.0));
+        for (e, &(a, b, _)) in edges.iter().enumerate() {
+            let f = free(a).max(free(b));
+            allowed[e] += (Stretch::LIMIT - allowed[e]) * f;
+        }
         let mut dw = vec![0.0f32; edges.len()];
         for (mats, caps) in poses.iter().zip(&caps) {
+            let placed = caps.get(&l.mesh);
             let mut cache: HashMap<u32, Vec3> = HashMap::new();
             for (e, &(a, b, rest)) in edges.iter().enumerate() {
                 let pa = *cache
                     .entry(a)
-                    .or_insert_with(|| pushed_vertex(d, a as usize, mats, caps));
+                    .or_insert_with(|| shown_vertex(d, a as usize, mats, placed));
                 let pb = *cache
                     .entry(b)
-                    .or_insert_with(|| pushed_vertex(d, b as usize, mats, caps));
-                dw[e] = dw[e].max(pa.distance(pb) / rest);
+                    .or_insert_with(|| shown_vertex(d, b as usize, mats, placed));
+                let len = pa.distance(pb);
+                // A tiny edge stretched by a few millimetres shows nothing.
+                if len - rest > TEAR_MIN {
+                    dw[e] = dw[e].max(len / rest);
+                }
             }
         }
         // Seams (vertices on one point) that come apart more than the
@@ -701,10 +712,11 @@ pub fn tears(
         for g in twins(d) {
             let (mut dg, mut pg) = (0.0f32, 0.0f32);
             for (mats, caps) in poses.iter().zip(&caps) {
-                let first = pushed_vertex(d, g[0] as usize, mats, caps);
+                let placed = caps.get(&l.mesh);
+                let first = shown_vertex(d, g[0] as usize, mats, placed);
                 let pfirst = skin_vertex(p, g[0] as usize, mats).0;
                 for &v in &g[1..] {
-                    dg = dg.max(pushed_vertex(d, v as usize, mats, caps).distance(first));
+                    dg = dg.max(shown_vertex(d, v as usize, mats, placed).distance(first));
                     pg = pg.max(skin_vertex(p, v as usize, mats).0.distance(pfirst));
                 }
             }
@@ -745,15 +757,7 @@ fn clipping_within(
     near: f32,
     any_face: bool,
 ) -> EngineResult<Clipping> {
-    let mut poses: Vec<(usize, f32)> = vec![];
-    for (clip, times) in clips {
-        let c = model
-            .clips
-            .iter()
-            .position(|c| c.name == *clip)
-            .ok_or_else(|| EngineError::InvalidValue(format!("clipping: no clip `{clip}`")))?;
-        poses.extend(times.iter().map(|t| (c, *t)));
-    }
+    let poses = shown_poses(model, clips, "clipping")?;
     let rest: Vec<Posed> = layers
         .iter()
         .map(|l| Posed::rest(&model.meshes[l.mesh]))
@@ -775,10 +779,13 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
-                        // Under loose cloth (simulated, see `cloth`) nothing is
-                        // left out: that cloth moves on its own.
-                        .filter(|(_, f)| {
-                            !any_face || !loose_face(&model.meshes[outer.mesh], &rest[o], *f)
+                        // Under loose cloth that hangs off it (simulated, see
+                        // `cloth`) nothing is left out: that cloth moves on its
+                        // own. Cloth lying on it is checked as any other.
+                        .filter(|(gap, f)| {
+                            !any_face
+                                || *gap <= 2.0 * crate::cloth::ON_LAYER
+                                || !loose_face(&model.meshes[outer.mesh], &rest[o], *f)
                         })
                         .map(|(gap, _)| (v, gap))
                 })
@@ -806,14 +813,13 @@ fn clipping_within(
             });
         }
     }
-    let measure = |(c, t): (usize, f32)| -> Vec<(usize, u32, f32)> {
-        let mats = sample_joint_matrices(model, c, t);
-        let caps = posed_colliders(&model.colliders, &mats);
+    let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, f32)> {
         let mut found = vec![];
         let posed: HashMap<usize, (Posed, TriGrid)> = outers
             .iter()
             .map(|&o| {
-                let p = Posed::skinned(&model.meshes[layers[o].mesh], &mats, &caps);
+                let mi = layers[o].mesh;
+                let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
                 let g = TriGrid::new(&p, THROUGH_REACH);
                 (o, (p, g))
             })
@@ -821,20 +827,14 @@ fn clipping_within(
         let inner: HashMap<usize, Vec<(Vec3, Vec3)>> = slots
             .iter()
             .map(|(i, (list, _))| {
-                let m = &model.meshes[layers[*i].mesh];
+                let mi = layers[*i].mesh;
+                let (m, placed) = (&model.meshes[mi], cloth.get(&mi));
                 (
                     *i,
                     list.iter()
                         .map(|v| {
-                            let (p, n) = skin_vertex(m, *v as usize, &mats);
-                            (
-                                push_out(
-                                    p,
-                                    m.push.get(*v as usize).copied().unwrap_or([0.0, 0.0]),
-                                    &caps,
-                                ),
-                                n,
-                            )
+                            let (p, n) = skin_vertex(m, *v as usize, mats);
+                            (placed.and_then(|c| c.get(v)).copied().unwrap_or(p), n)
                         })
                         .collect(),
                 )
@@ -878,13 +878,13 @@ fn clipping_within(
         // A thread is worth it from about four poses on.
         .min((poses.len() / 4).max(1));
     let results: Vec<Vec<(usize, u32, f32)>> = if threads <= 1 {
-        poses.iter().map(|p| measure(*p)).collect()
+        poses.iter().map(measure).collect()
     } else {
         let chunk = poses.len().div_ceil(threads);
         std::thread::scope(|s| {
             let handles: Vec<_> = poses
                 .chunks(chunk)
-                .map(|part| s.spawn(|| part.iter().flat_map(|p| measure(*p)).collect::<Vec<_>>()))
+                .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
                 .collect();
             handles
                 .into_iter()
@@ -923,15 +923,91 @@ fn clipping_within(
     })
 }
 
-/// One vertex of `m` skinned by `mats`: position and unit normal.
-/// Posed colliders (see [`posed_colliders`]).
-type Caps = Vec<(Vec3, Vec3, f32)>;
+/// Where a model's loose cloth is in one pose: per mesh, per vertex the
+/// cloth moves (model space).
+type ClothAt = HashMap<usize, HashMap<u32, Vec3>>;
 
-/// A vertex skinned and pushed out of the posed colliders as far as its
-/// [`SkinMesh::push`] says, as it is drawn.
-fn pushed_vertex(m: &SkinMesh, k: usize, mats: &[Mat4], caps: &[(Vec3, Vec3, f32)]) -> Vec3 {
-    let p = skin_vertex(m, k, mats).0;
-    push_out(p, m.push.get(k).copied().unwrap_or([0.0, 0.0]), caps)
+/// A vertex where it is drawn: where the cloth put it (`placed`, its mesh's
+/// entry of a [`ClothAt`]), or else skinned.
+fn shown_vertex(
+    m: &SkinMesh,
+    k: usize,
+    mats: &[Mat4],
+    placed: Option<&HashMap<u32, Vec3>>,
+) -> Vec3 {
+    placed
+        .and_then(|c| c.get(&(k as u32)))
+        .copied()
+        .unwrap_or_else(|| skin_vertex(m, k, mats).0)
+}
+
+/// How many cloth steps a second the meters simulate (as a game at 60 fps).
+const METER_STEPS: f32 = 60.0;
+
+/// Clip `c` of `model` at `times`, each pose with where the model's loose
+/// cloth is then ([`crate::cloth`]): the cloth plays the clip through once to
+/// settle (it loops), then on to each time, as a game draws it. Times are
+/// rounded to the step.
+fn simulated(model: &AnimatedModel, c: usize, times: &[f32]) -> Vec<(Vec<Mat4>, ClothAt)> {
+    let d = model.clips[c].duration;
+    let Some(rig) = model.cloth.as_ref().filter(|_| d > 0.0) else {
+        return times
+            .iter()
+            .map(|&t| (sample_joint_matrices(model, c, t), ClothAt::new()))
+            .collect();
+    };
+    let dt = 1.0 / METER_STEPS;
+    let mut order: Vec<usize> = (0..times.len()).collect();
+    order.sort_by(|a, b| times[*a].total_cmp(&times[*b]));
+    let mut out: Vec<Option<(Vec<Mat4>, ClothAt)>> = vec![None; times.len()];
+    let mut cloth = crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default());
+    cloth.step(model, &sample_joint_matrices(model, c, 0.0), dt);
+    let mut k = 0usize;
+    for &i in &order {
+        let want = d + times[i].max(0.0);
+        let mut mats = sample_joint_matrices(model, c, (k as f32 * dt).rem_euclid(d));
+        while (k as f32) * dt < want - 1e-4 {
+            k += 1;
+            mats = sample_joint_matrices(model, c, (k as f32 * dt).rem_euclid(d));
+            cloth.step(model, &mats, dt);
+        }
+        let at: ClothAt = cloth
+            .positions()
+            .into_iter()
+            .map(|(mi, list)| (mi, list.into_iter().collect()))
+            .collect();
+        out[i] = Some((mats, at));
+    }
+    out.into_iter()
+        .map(|p| p.expect("every time is reached"))
+        .collect()
+}
+
+/// [`simulated`] for each named clip, in order (one thread per clip).
+fn shown_poses(
+    model: &AnimatedModel,
+    clips: &[(&str, &[f32])],
+    meter: &str,
+) -> EngineResult<Vec<(Vec<Mat4>, ClothAt)>> {
+    let mut found = vec![];
+    for (clip, times) in clips {
+        let c = model
+            .clips
+            .iter()
+            .position(|c| c.name == *clip)
+            .ok_or_else(|| EngineError::InvalidValue(format!("{meter}: no clip `{clip}`")))?;
+        found.push((c, *times));
+    }
+    Ok(std::thread::scope(|s| {
+        let handles: Vec<_> = found
+            .iter()
+            .map(|&(c, times)| s.spawn(move || simulated(model, c, times)))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a cloth meter thread panicked"))
+            .collect()
+    }))
 }
 
 pub(crate) fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
@@ -1054,12 +1130,15 @@ impl Posed {
         Self::with(m, m.positions.clone(), m.normals.clone())
     }
 
-    fn skinned(m: &SkinMesh, mats: &[Mat4], caps: &[(Vec3, Vec3, f32)]) -> Self {
+    fn skinned(m: &SkinMesh, mats: &[Mat4], placed: Option<&HashMap<u32, Vec3>>) -> Self {
         let (p, n) = (0..m.positions.len())
             .map(|k| {
                 let (p, n) = skin_vertex(m, k, mats);
                 (
-                    push_out(p, m.push.get(k).copied().unwrap_or([0.0, 0.0]), caps),
+                    placed
+                        .and_then(|c| c.get(&(k as u32)))
+                        .copied()
+                        .unwrap_or(p),
                     n,
                 )
             })
@@ -1295,7 +1374,6 @@ fn untear(
     poses: &[Vec<Mat4>],
     skin: &SkinField,
     on_skin: f32,
-    caps: &[Caps],
 ) {
     let nv = mesh.positions.len();
     if nv == 0 || poses.is_empty() {
@@ -1327,16 +1405,16 @@ fn untear(
     let worst = |m: &SkinMesh, only: Option<&[usize]>| -> Vec<f32> {
         let list: Vec<usize> = only.map_or_else(|| (0..edges.len()).collect(), |o| o.to_vec());
         let mut out = vec![0.0f32; edges.len()];
-        for (mats, caps) in poses.iter().zip(caps) {
+        for mats in poses {
             let mut cache: HashMap<u32, Vec3> = HashMap::new();
             for &e in &list {
                 let (a, b, rest) = edges[e];
                 let pa = *cache
                     .entry(a)
-                    .or_insert_with(|| pushed_vertex(m, a as usize, mats, caps));
+                    .or_insert_with(|| skin_vertex(m, a as usize, mats).0);
                 let pb = *cache
                     .entry(b)
-                    .or_insert_with(|| pushed_vertex(m, b as usize, mats, caps));
+                    .or_insert_with(|| skin_vertex(m, b as usize, mats).0);
                 out[e] = out[e].max(pa.distance(pb) / rest);
             }
         }
@@ -1620,6 +1698,10 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
             if radius > 0.45 * length {
                 continue;
             }
+            // The half at the joint starts a radius in, so its round end
+            // stays on the limb and does not bulge into the hip or the
+            // shoulder above it.
+            let a = if half == 0 { (a + radius).min(b) } else { a };
             out.push((
                 r.len(),
                 Collider {
@@ -1803,6 +1885,32 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     Ok(())
 }
 
+/// The one joint every vertex of `m` follows (a rigid piece), if there is.
+fn rigid_joint(m: &SkinMesh) -> Option<u16> {
+    let mut one = None;
+    for (j, w) in m.joints.iter().zip(&m.weights) {
+        let sum: f32 = w.iter().sum();
+        let (k, top) = w
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(k, t)| (k, *t))?;
+        if sum <= 0.0 || top / sum < 0.99 {
+            return None;
+        }
+        match one {
+            None => one = Some(j[k]),
+            Some(o) if o != j[k] => return None,
+            _ => {}
+        }
+    }
+    one
+}
+
+/// How far (metres) from a loose garment's openings what it covers is still
+/// drawn: as far as its hem rides up on a raised knee or a swung arm.
+const LOOSE_OPENING: f32 = 0.3;
+
 /// Whether a face of a garment has loose cloth ([`SkinMesh::push`]): cloth
 /// the cloth simulation moves.
 fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
@@ -1831,14 +1939,23 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
             }
             for &v in &rest[i].drawn {
                 let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
-                let Some((_, face)) = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach) else {
+                let Some((gap, face)) = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach)
+                else {
                     continue;
                 };
                 // Under it (its inside faces us) and away from where one sees
-                // in, and not loose cloth (that moves on its own).
-                let under = rest[o].face_normal(face).dot(n) > 0.0
-                    && !loose_face(&meshes[outer.mesh], &rest[o], face);
-                if under && openings.further_than(p, style.opening_margin) {
+                // in; under loose cloth that hangs off it (which rides up as it
+                // moves) away from anywhere the cloth's edge can reach. Cloth
+                // lying on it moves with it (see `cloth`): what it covers stays
+                // covered.
+                let under = rest[o].face_normal(face).dot(n) > 0.0;
+                let hangs = gap > 2.0 * crate::cloth::ON_LAYER;
+                let margin = if hangs && loose_face(&meshes[outer.mesh], &rest[o], face) {
+                    style.opening_margin.max(LOOSE_OPENING)
+                } else {
+                    style.opening_margin
+                };
+                if under && openings.further_than(p, margin) {
                     hidden[i][v as usize] = true;
                 }
             }
@@ -2049,6 +2166,7 @@ mod tests {
             ],
             morph_targets: vec![],
             colliders: vec![],
+            cloth: None,
         }
     }
 

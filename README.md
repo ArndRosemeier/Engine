@@ -1228,6 +1228,23 @@ garment's own weights where blending does not hold; `dress::tears(&dressed,
 &plain, &layers, clips)` counts edges stretched past what the garment's own
 weights or the skin under it stretch them, for the same kind of gate.
 
+**Loose cloth moves as cloth.** Weights can only say which bones a vertex
+follows, so a skirt or a hem that hangs between the legs is torn or crossed
+by a swinging thigh whatever weights it gets. Dressing therefore marks each
+garment that is mostly off the skin as loose cloth (`SkinMesh::push`: how free
+each vertex is, and how far out it stays) and fits capsules round the
+limbs from the skeleton (`AnimatedModel::colliders`). The dressed model
+carries the result as `AnimatedModel::cloth` (a `cloth::ClothRig`), and the
+renderer simulates it for each character that wears it, on the frame's
+threads: the cloth hangs, swings with the stride, stays outside the limbs, the
+skin and every garment under it, and is held where it meets the cloth on the
+skin. No garment needs anything of its own: a new robe is cloth the moment it
+is dressed. The meters (`clipping`, `tears`, `stretch`) play the clips through
+with the same simulation (60 steps a second, a loop to settle), so a gate
+measures the cloth as it is drawn. `cloth::Cloth` is the simulation itself, to
+step yourself (`Cloth::new(rig, ClothStyle::default())`, then
+`cloth.step(&model, &pose, dt)` and `cloth.positions()`).
+
 **Navigation (AI walking):** `world.build_nav(min, max, NavSettings::default())?`
 works out where characters can walk: ground, floors, steps and bridges made of
 fixed bodies, several levels above each other, kept a radius away from walls

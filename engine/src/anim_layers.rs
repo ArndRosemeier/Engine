@@ -562,6 +562,7 @@ mod tests {
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE); n],
             morph_targets: Vec::new(),
             colliders: vec![],
+            cloth: None,
         }
     }
 
