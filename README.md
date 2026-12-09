@@ -1241,9 +1241,14 @@ skin and every garment under it, and is held where it meets the cloth on the
 skin. No garment needs anything of its own: a new robe is cloth the moment it
 is dressed. The meters (`clipping`, `tears`, `stretch`) play the clips through
 with the same simulation (60 steps a second, a loop to settle), so a gate
-measures the cloth as it is drawn. `cloth::Cloth` is the simulation itself, to
-step yourself (`Cloth::new(rig, ClothStyle::default())`, then
-`cloth.step(&model, &pose, dt)` and `cloth.positions()`).
+measures the cloth as it is drawn. Only characters within 25 m of the camera
+simulate their cloth; further out it rides on the skin (the swing does not
+show there, and a crowd would cost milliseconds a head). A simulated
+character costs about 2 to 4 ms of one core per frame on a desktop, spread
+over the frame's threads. `cloth::Cloth` is the simulation itself, to step
+yourself (`Cloth::new(rig, ClothStyle::default())`, then
+`cloth.step(&model, &pose, dt)` and `cloth.positions()`; `cloth.follow(&model,
+&pose)` puts it on the skin without simulating).
 
 **Navigation (AI walking):** `world.build_nav(min, max, NavSettings::default())?`
 works out where characters can walk: ground, floors, steps and bridges made of
