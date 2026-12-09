@@ -1344,8 +1344,9 @@ widgets placed in design units (`ui.at(Anchor::TopRight, vec2(250.0, 52.0))`
 measures from a corner): `ui.portrait(id, at, &Portrait { .. })` (a ring
 with crescent health and power gauges, frost creeping over at low health, a
 threat ring), `ui.hotbar(id, &Hotbar { .. })` (sockets on an arc; cooldowns
-frost over like a moon's phase and a glint runs round when they clear; it
-returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
+frost over like a moon's phase and a glint runs round when they clear; an
+on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
+halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
 `ui.round_button(..)`, `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
 `ui.toast(..)`; for pages `ui.dim`, `ui.glass_panel`, `ui.orrery` with

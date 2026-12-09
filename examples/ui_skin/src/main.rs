@@ -1095,6 +1095,8 @@ fn main() -> EngineResult<()> {
                 cooldown_total: ABILITIES[i].cooldown,
                 usable: true,
                 pressed: game.view == View::Hud && input.down(ability_keys[i]),
+                // One on/off power that is on, to show the lit socket.
+                active: i == 2,
             })
             .collect();
         let cast = game
