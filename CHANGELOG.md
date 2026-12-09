@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.246 (2026-12-09)
+
+- Ability buttons can show that an on/off power (a song, a stance, a form) is on: AbilitySlot::active lights the socket with a warm breathing halo.
+
 ## 0.245 (2026-12-09)
 
 - Unified GPU-driven biome scatter layer (GroundLayers::with_scatter, ScatterRule, ScatterKind): up to 16 data-driven ground-clutter rules (pebbles, twigs, fallen leaves, mushrooms, ferns, reeds) with integer-cell GPU compute placement, frustum culling, painted-layer/slope/altitude/clumping evaluation, Early-Z indirect indexed rendering (zero discard), and zero GPU cost when unused

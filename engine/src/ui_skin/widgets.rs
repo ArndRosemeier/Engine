@@ -96,6 +96,9 @@ pub struct AbilitySlot<'a> {
     pub usable: bool,
     /// Its key is held: the socket presses in.
     pub pressed: bool,
+    /// An on/off power that is on now (a song, a stance, a form): the socket
+    /// is lit, a warm halo breathing round a warm rim, until it goes off.
+    pub active: bool,
 }
 
 /// The ability arc: sockets on a wide circle below the screen.
@@ -962,6 +965,21 @@ impl SkinUi<'_> {
             let b36 = Rect::from_center_size(c, Vec2::splat(72.0));
             let b30 = Rect::from_center_size(c, Vec2::splat(60.0));
             self.glow(sx, c + vec2(0.0, 3.0), 30.0, 44.0, black(1.0), 0.4);
+            // On: a warm halo that breathes like a buff (no sweep along the arc).
+            let lit = self
+                .spring(sid.with("lit"), s.active, m.hover)
+                .clamp(0.0, 1.0);
+            if lit > 0.01 {
+                let breath = 0.5 + 0.5 * self.wave(m.breathe, i as f32 * 1.7);
+                self.glow(
+                    sx,
+                    c,
+                    34.0,
+                    50.0 + 6.0 * breath,
+                    self.skin.rgba("warm"),
+                    lit * (0.55 + 0.35 * breath),
+                );
+            }
             self.fill(sx, &paint::disc(c, 36.0, spx), "iron", b36, 1.0, 0.0);
             let dir = if i % 2 == 1 { 1.0 } else { -1.0 };
             let period = if i % 2 == 1 {
@@ -1012,6 +1030,9 @@ impl SkinUi<'_> {
             }
             self.fill(sx, &paint::disc(c, 30.0, spx), "shine", b30, 1.0, 0.0);
             self.ring_mat(sx, c, 31.0, 2.5, "brass", 1.0);
+            if lit > 0.01 {
+                self.ring_line(sx, c, 33.5, 2.0, self.skin.rgba("warm"), 0.9 * lit);
+            }
             if hov > 0.01 {
                 self.ring_line(
                     sx,
