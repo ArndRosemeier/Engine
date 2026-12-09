@@ -1135,7 +1135,7 @@ pub struct World {
     scene_epoch: u64,
     /// Where the render epoch last moved (`ENGINE_CPU_TRACE` lists them).
     pub(crate) render_bump_site: Option<&'static std::panic::Location<'static>>,
-    lods: std::collections::BTreeMap<LodId, LodSet>,
+    pub(crate) lods: std::collections::BTreeMap<LodId, LodSet>,
     next_lod: u64,
     /// LOD sets that follow an entity ([`Self::attach_lod`]): the parent
     /// and where on it.
