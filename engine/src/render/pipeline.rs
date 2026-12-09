@@ -49,7 +49,8 @@ pub struct Uniforms {
     /// puddles), all 0..1; w how much the air scatters lamplight (1/m).
     pub weather: [f32; 4],
     /// Weathering ([`crate::world::Weathering`]): x edge wear, y cavity dirt,
-    /// both 0..1; zw unused.
+    /// both 0..1; z the air's scatter for light shafts; w the texture LOD
+    /// bias while TAA upscales (log2 of the render scale, else 0).
     pub weathering: [f32; 4],
     /// Extra sky light on the side facing the sun (rgb, same scale as
     /// `sky_up`; less on the side facing away); w unused.
@@ -1234,8 +1235,8 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let span = vec2<f32>(0.976 / 8.0, (1.0 - VEG_LEAF_V) * 0.5 * 0.992);
         let at = vec2<f32>((col + 0.012 + fract(bu.x) * 0.976) / 8.0,
             VEG_LEAF_V + (row + 0.004 + fract(bu.y) * 0.992) * 0.5 * (1.0 - VEG_LEAF_V));
-        let gx = dpdx(bu) * span;
-        let gy = dpdy(bu) * span;
+        let gx = dpdx(bu) * span * exp2(u.weathering.w);
+        let gy = dpdy(bu) * span * exp2(u.weathering.w);
         let tex = textureSampleGrad(albedo_tex, albedo_sampler, at, gx, gy).rgb;
         var t = textureSampleGrad(normal_tex, albedo_sampler, at, gx, gy).xyz * 2.0 - 1.0;
         t = vec3<f32>(t.xy * 1.1, t.z);
@@ -1434,9 +1435,9 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     // lavapipe (the driver the verify runs use).
     var out: TriSurface;
     let breakup = tri_breakup(p);
-    let albedo = textureSample(albedo_tex, albedo_sampler, uvx) * w.x
-        + textureSample(albedo_tex, albedo_sampler, uvy) * w.y
-        + textureSample(albedo_tex, albedo_sampler, uvz) * w.z;
+    let albedo = textureSampleBias(albedo_tex, albedo_sampler, uvx, u.weathering.w) * w.x
+        + textureSampleBias(albedo_tex, albedo_sampler, uvy, u.weathering.w) * w.y
+        + textureSampleBias(albedo_tex, albedo_sampler, uvz, u.weathering.w) * w.z;
     let orm = material_orm(uvx) * w.x + material_orm(uvy) * w.y + material_orm(uvz) * w.z;
     out.orm = vec3<f32>(orm.x, orm.y * breakup.y, orm.z);
     var tone = breakup.x;
@@ -1796,8 +1797,13 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             n = mapped_normal(geo_n, in.world_p, in.uv);
             orm = material_orm(in.uv);
             texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+            if u.weathering.w < 0.0 {
+                // Upscaling: the colour from a sharper mip; the alpha as the
+                // depth prepass read it, so cutouts cover the same pixels.
+                texel = vec4<f32>(textureSampleBias(albedo_tex, albedo_sampler, in.uv, u.weathering.w).rgb, texel.a);
+            }
             let huv = in.uv * mat.normal_uv.xy + mat.normal_uv.zw;
-            height = select(1.0, textureSample(normal_tex, albedo_sampler, huv).a, mat.has_normal > 0.5);
+            height = select(1.0, textureSampleBias(normal_tex, albedo_sampler, huv, u.weathering.w).a, mat.has_normal > 0.5);
         }
         var surf: MaterialOut;
         surf.color = in.color * texel;
@@ -2472,9 +2478,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let fine = grain.x;
     let strata = gfbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
-    // Texture gradients for the painted ground, taken in uniform control flow.
-    let dpx = dpdx(p);
-    let dpy = dpdy(p);
+    // Texture gradients for the painted ground, taken in uniform control
+    // flow; smaller while upscaling (see the LOD bias in `u.weathering.w`).
+    let lod_k = exp2(u.weathering.w);
+    let dpx = dpdx(p) * lod_k;
+    let dpy = dpdy(p) * lod_k;
 
     var rock = in.color.rgb * (0.62 + 0.5 * strata) * (0.86 + 0.28 * fine);
     var earth = vec3<f32>(0.33, 0.25, 0.17) * (0.8 + 0.35 * broad) * (0.9 + 0.2 * fine);

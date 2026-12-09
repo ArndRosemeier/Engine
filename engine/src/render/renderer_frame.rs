@@ -706,7 +706,25 @@ impl Renderer {
             weathering: {
                 let w = world.weathering();
                 // z: how much the air scatters the sun or moon (shafts).
-                [w.edge_wear(), w.cavity_dirt(), world.shaft_scatter(), 0.0]
+                // w: texture detail bias while TAA upscales the main view:
+                // the scene's pixels are larger than the window's, so
+                // textures pick a sharper mip (log2 of the render scale),
+                // as the window's own pixels would, and TAA resolves it.
+                let lod_bias = if target == SceneUniformTarget::Main
+                    && self.taa.upscaling()
+                    && world.taa()
+                    && taa_env_enabled()
+                {
+                    self.render_scale.max(0.1).log2()
+                } else {
+                    0.0
+                };
+                [
+                    w.edge_wear(),
+                    w.cavity_dirt(),
+                    world.shaft_scatter(),
+                    lod_bias,
+                ]
             },
             sky_side: [sky_light.side[0], sky_light.side[1], sky_light.side[2], 0.0],
             atmo_sun: atmo_haze[0],

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.233 (2026-12-09)
+
+- Sharper textures while TAA upscales: below 100% render scale, ground, material and leaf textures pick the mip the window's own pixels would, so cobbles keep more of their detail
+
 ## 0.232 (2026-12-09)
 
 - When the engine has to stop (the GPU driver reset, a worker thread panicked, GPU memory ran out) it writes a crash report with the error, GPU and driver, versions, camera place and the last frames' timings, and on Windows tells the player in a message box where it is
