@@ -575,18 +575,30 @@ impl Renderer {
                     "shadow-lamp"
                 },
             );
-            if let Some(scene) = this.shadow_scene.as_ref() {
+            // MEASURING ONLY (revert before merge): ENGINE_FAR_PROBE bits
+            // leave parts out of the far cascade: 1 scene meshes, 2 mesh
+            // multi-draws, 4 mesh bundles, 8 instance batches.
+            let probe = if slot == shadow::FAR_CASCADE {
+                std::env::var("ENGINE_FAR_PROBE")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            if let Some(scene) = this.shadow_scene.as_ref().filter(|_| probe & 1 == 0) {
                 draw_shadow_scene(&mut pass, scene, slot, &this.shadow, view_bind);
             }
             let view = &this.shadow_bundles[slot];
-            if let Some(multi) = view.multi.as_ref() {
+            if let Some(multi) = view.multi.as_ref().filter(|_| probe & 2 == 0) {
                 multi.encode(&mut pass, &this.shadow, view_bind);
             }
             pass.execute_bundles(
                 view.groups
                     .iter()
+                    .filter(|_| probe & 4 == 0)
                     .map(|g| &g.bundle)
-                    .chain(view.batches.as_ref()),
+                    .chain(view.batches.as_ref().filter(|_| probe & 8 == 0)),
             );
             if cache == ShadowCacheUse::Plain {
                 draw_voxel(&mut pass);
