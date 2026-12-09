@@ -580,10 +580,10 @@ impl SkinField {
                 }
                 let mut w = [(0u16, 0.0f32); 4];
                 let sum: f32 = m.weights[v].iter().sum();
-                for c in 0..4 {
+                for (c, slot) in w.iter_mut().enumerate() {
                     let j = m.joints[v][c];
                     if (j as usize) < joints && sum > 0.0 {
-                        w[c] = (j, m.weights[v][c] / sum);
+                        *slot = (j, m.weights[v][c] / sum);
                     }
                 }
                 let k = key(m.positions[v], cell);
