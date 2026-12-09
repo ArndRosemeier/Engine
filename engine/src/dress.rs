@@ -1916,7 +1916,7 @@ const HELD: f32 = 0.5;
 fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
     posed.tris[f]
         .iter()
-        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
+        .all(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
 }
 
 /// Whether face `f` of garment `outer`, `gap` over a point of garment
@@ -2033,10 +2033,11 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
             }
             for &v in &rest[i].drawn {
                 let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
-                let Some((gap, face)) = grid
-                    .hit(&rest[o], p - n * 1e-4, n, style.cover_reach)
-                    .or_else(|| poking(&grid, &rest[o], p, n))
-                else {
+                let ahead = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach);
+                // Made sticking out through it: shown wherever it is, so
+                // left out also near the openings.
+                let pokes = ahead.is_none();
+                let Some((gap, face)) = ahead.or_else(|| poking(&grid, &rest[o], p, n)) else {
                     continue;
                 };
                 // Under it (its inside faces us) and away from where one sees
@@ -2048,7 +2049,7 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
                     continue;
                 }
                 let margin = style.opening_margin;
-                if under && openings.further_than(p, margin) {
+                if under && (pokes || openings.further_than(p, margin)) {
                     hidden[i][v as usize] = true;
                 }
             }
