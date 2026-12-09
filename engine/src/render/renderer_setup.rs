@@ -168,10 +168,24 @@ impl Renderer {
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
         };
-        let (device, queue) = match adapter
-            .request_device(&describe(required_features, &required_limits))
-            .await
-        {
+        #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+        let mut checkpoints = None;
+        let first_try = {
+            let desc = describe(required_features, &required_limits);
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            let made = match gpu_checkpoints::request_device(&adapter, &desc).await {
+                Some(Ok((device, queue, marks))) => {
+                    checkpoints = Some(std::sync::Arc::new(marks));
+                    Ok((device, queue))
+                }
+                Some(Err(e)) => Err(e),
+                None => adapter.request_device(&desc).await,
+            };
+            #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+            let made = adapter.request_device(&desc).await;
+            made
+        };
+        let (device, queue) = match first_try {
             Ok(pair) => pair,
             Err(first) => {
                 // The driver refused the extras: run with the plain feature
@@ -205,14 +219,23 @@ impl Renderer {
         {
             let lost = device_lost.clone();
             let gpu = adapter.get_info().name;
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            let marks = checkpoints.clone();
             device.set_device_lost_callback(move |reason, message| {
                 if reason == wgpu::DeviceLostReason::Destroyed {
                     return;
                 }
+                #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+                let at = marks
+                    .as_ref()
+                    .map(|m| format!(". Where the GPU was: {}", m.report()))
+                    .unwrap_or_default();
+                #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+                let at = String::new();
                 let why = format!(
                     "the GPU ({gpu}) stopped responding and its driver reset it \
-                     (device lost: {message}). This is an engine or driver bug: \
-                     keep hitch.log and the game's output and report it"
+                     (device lost: {message}){at}. This is an engine or driver bug: \
+                     keep the crash report and the game's output and report it"
                 );
                 eprintln!("error: {why}");
                 if let Ok(mut slot) = lost.lock() {
@@ -497,6 +520,9 @@ impl Renderer {
         let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
         let portal_sight = portal_sight::PortalSight::new(&device);
         Ok(Self {
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            checkpoints,
+            frames_encoded: 0,
             skin_view: (glam::Vec3::ZERO, 0.0),
             device_lost,
             ground_paint,

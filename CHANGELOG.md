@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.232 (2026-12-09)
+
+- When the engine has to stop (the GPU driver reset, a worker thread panicked, GPU memory ran out) it writes a crash report with the error, GPU and driver, versions, camera place and the last frames' timings, and on Windows tells the player in a message box where it is
+- On NVIDIA's Vulkan driver the GPU now carries checkpoints at every pass, so a driver reset says in the error and crash report which pass the GPU hung in (`ENGINE_GPU_CHECKPOINTS=0` turns them off).
+
 ## 0.231 (2026-12-09)
 
 - A panic on a worker thread stops the game with an error instead of leaving it on the loading screen; DirectX 12 without the DXC compiler says so at start
