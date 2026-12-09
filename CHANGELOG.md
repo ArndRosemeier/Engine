@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.230 (2026-12-09)
+
+- Faster frames, same picture: characters drawn with fewer triangles in the distance (every pass, shadows by texel size), the TAA resolve as a compute pass, sharper render-scale upscaling with less smearing at moving edges, a GPU profile that splits fx, reflections, motion vectors and TAA, and a clear error when the GPU driver resets instead of a frozen window
+
 ## 0.229 (2026-12-09)
 
 - Distant shadows draw trees and props with a sixth of their triangles: the far sun cascade is cheaper, same look
