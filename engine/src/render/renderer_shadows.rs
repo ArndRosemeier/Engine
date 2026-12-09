@@ -432,8 +432,15 @@ impl Renderer {
                     .count(),
             )
             .expect("shadow indirect draw count exceeds u32");
+            // MEASURING ONLY (revert before merge): ENGINE_SKIN_PROBE bit 1
+            // leaves characters out of the shadow views.
+            let skin_probe = std::env::var("ENGINE_SKIN_PROBE")
+                .ok()
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(0);
             let skinned = world
                 .animated_entities()
+                .filter(|_| skin_probe & 1 == 0)
                 .filter(|(id, anim)| anim.space() == world.living_in() && !world.room_hidden(**id))
                 .filter(|(id, anim)| {
                     let t = anim.transform().w_axis.truncate();
