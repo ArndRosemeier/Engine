@@ -155,7 +155,7 @@ pub struct Dresser {
     /// Per garment key: how far each vertex of each mesh gives way to the colliders.
     pushes: HashMap<String, Vec<Vec<[f32; 2]>>>,
     /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
-    pairs: HashMap<(String, String), PairCut>,
+    pairs: HashMap<(String, String, u64), PairCut>,
 }
 
 /// What one outer layer takes out of one inner layer, per mesh of the inner
@@ -335,6 +335,7 @@ impl Dresser {
                 (first..model.meshes.len()).collect(),
             ));
         }
+        hold_between(&mut model, &layers);
         // Every pair of layers: what the outer one takes out of the inner one.
         let mut covered: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
         let mut through: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
@@ -343,7 +344,8 @@ impl Dresser {
                 if ilayer >= olayer {
                     continue;
                 }
-                let pk = (ikey.clone(), okey.clone());
+                // (What of them is cloth depends on the other garments worn.)
+                let pk = (ikey.clone(), okey.clone(), push_key(&model, imeshes, omeshes));
                 if !self.pairs.contains_key(&pk) {
                     let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
                     self.pairs.insert(pk.clone(), cut);
@@ -782,6 +784,7 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
+                        .or_else(|| poking(&grid, &rest[o], p, n))
                         // Under cloth that swings off it (see `cloth`) nothing
                         // is left out: that cloth moves on its own.
                         .filter(|&(gap, f)| {
@@ -1925,6 +1928,91 @@ fn swings(meshes: &[SkinMesh], outer: usize, inner: usize, posed: &Posed, f: usi
     loose_face(&meshes[outer], posed, f) && !carried
 }
 
+/// How far (metres) a point of an inner layer may already stick out through
+/// an outer one where it was made and still count as under it (a boot's shaft
+/// made a little inside the hose at the ankle).
+const POKE: f32 = 0.015;
+
+/// The face of `outer` that the point `p` (normal `n`) sticks out through
+/// where it was made, by at most [`POKE`]: as covered by it as the points
+/// under it (gap 0).
+fn poking(grid: &TriGrid, outer: &Posed, p: Vec3, n: Vec3) -> Option<(f32, usize)> {
+    grid.hit_where(outer, p + n * 1e-4, -n, POKE, |f| outer.face_normal(f).dot(n) > 0.0)
+        .map(|(_, f)| (0.0, f))
+}
+
+/// A key for what of `inner` and `outer` is loose cloth.
+fn push_key(model: &AnimatedModel, inner: &[usize], outer: &[usize]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for &i in inner.iter().chain(outer) {
+        for p in &model.meshes[i].push {
+            (p[0] > 0.0).hash(&mut h);
+            p[0].to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Cloth caught between two fitted layers at rest (a mail sleeve between a
+/// gauntlet's cuff and a vambrace) moves with them: it is held, not loose.
+fn hold_between(model: &mut AnimatedModel, layers: &[Layered]) {
+    let reach = 2.0 * crate::cloth::ON_LAYER;
+    let key = |p: Vec3| {
+        (
+            (p.x / reach).floor() as i32,
+            (p.y / reach).floor() as i32,
+            (p.z / reach).floor() as i32,
+        )
+    };
+    // Every point of every layer: (layer, place, normal, fitted).
+    let mut points: Vec<(f32, Vec3, Vec3, bool)> = vec![];
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for l in layers {
+        let m = &model.meshes[l.mesh];
+        let fitted = m.push.iter().all(|p| p[0] <= 0.0);
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            cells.entry(key(*p)).or_default().push(points.len() as u32);
+            points.push((l.layer, *p, *n, fitted));
+        }
+    }
+    for l in layers {
+        let m = &mut model.meshes[l.mesh];
+        if m.push.iter().all(|p| p[0] <= 0.0) {
+            continue;
+        }
+        for v in 0..m.positions.len() {
+            if m.push[v][0] <= 0.0 {
+                continue;
+            }
+            let p = m.positions[v];
+            let (cx, cy, cz) = key(p);
+            let (mut on, mut under) = (false, false);
+            for x in cx - 1..=cx + 1 {
+                for y in cy - 1..=cy + 1 {
+                    for z in cz - 1..=cz + 1 {
+                        for &k in cells.get(&(x, y, z)).map_or(&[][..], |c| c.as_slice()) {
+                            let (layer, q, n, fitted) = points[k as usize];
+                            if p.distance(q) >= reach {
+                                continue;
+                            }
+                            let h = (p - q).dot(n);
+                            if layer < l.layer && h > -0.002 {
+                                on = true;
+                            } else if layer > l.layer && fitted && h < 0.002 {
+                                under = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if on && under {
+                m.push[v][0] = 0.0;
+            }
+        }
+    }
+}
+
 /// Which vertices of each layer (skin, inner garments) an outer garment
 /// covers in the rest pose, away from its openings.
 fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Vec<Vec<bool>> {
@@ -1945,7 +2033,9 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
             }
             for &v in &rest[i].drawn {
                 let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
-                let Some((gap, face)) = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach)
+                let Some((gap, face)) = grid
+                    .hit(&rest[o], p - n * 1e-4, n, style.cover_reach)
+                    .or_else(|| poking(&grid, &rest[o], p, n))
                 else {
                     continue;
                 };
