@@ -868,8 +868,14 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
              {CUSTOM_CODE_MARK}\n{code}\n"
         ),
     };
+    // Measuring only (not merged): ENGINE_GROUND_PROBE bits skip parts of
+    // the voxel ground shader: 1 painted sets, 2 noise, 4 sward, 8 lighting.
+    let probe: u32 = std::env::var("ENGINE_GROUND_PROBE")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
     format!(
-        "{}{MATERIAL_HOOK_WGSL}{hook}{}{SHADER}{}",
+        "const GROUND_PROBE: u32 = {probe}u;\n{}{MATERIAL_HOOK_WGSL}{hook}{}{SHADER}{}",
         scene_shader_prefix(),
         super::ground_paint::GROUND_PAINT_WGSL,
         super::material::material_wgsl(1)
@@ -2411,11 +2417,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
     let foot = max(length(dpdx(p)), length(dpdy(p)));
-    let broad = fbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
-    // Colour grain and the bumped normal from one three-channel noise.
-    let grain = fbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+    let noise_off = (GROUND_PROBE & 2u) != 0u;
+    var broad = 0.5;
+    var grain = vec3<f32>(0.5);
+    var strata = 0.5;
+    if !noise_off {
+        broad = fbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
+        // Colour grain and the bumped normal from one three-channel noise.
+        grain = fbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+        strata = fbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
+    }
     let fine = grain.x;
-    let strata = fbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
     // Texture gradients for the painted ground, taken in uniform control flow.
     let dpx = dpdx(p);
@@ -2522,7 +2534,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
 
     // Painted ground: texture sets where the generator's paint maps say,
     // their edges wandering a little so no map cell shows as a line.
-    if gp.info.x > 0.5 {
+    if gp.info.x > 0.5 && (GROUND_PROBE & 1u) == 0u {
         let warp = vec2<f32>(
             fbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
             fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
@@ -2574,7 +2586,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The sward: where grass blades grow, the ground takes their colour as
     // they thin out and beyond them, so the grass fades into the distance
     // instead of ending in a line.
-    if gp.sward_band.z > 0.0 {
+    if gp.sward_band.z > 0.0 && (GROUND_PROBE & 4u) == 0u {
         let eye_d = distance(p.xz, u.eye.xz);
         // Under the blades the ground is the sward's dark floor; out where
         // they thin it takes the sward's colour as the blades show it.
@@ -2616,6 +2628,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
+    if (GROUND_PROBE & 8u) != 0u {
+        return vec4<f32>(base * (wrap * 2.0), 1.0);
+    }
     let vis = sun_visibility(p, n0, u.eye);
     let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap)
         + base * torch_light(p, n);
