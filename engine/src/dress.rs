@@ -110,79 +110,290 @@ impl AnimatedModel {
     /// under them (see the [module docs](crate::dress)). Returns the skin and
     /// garment meshes with their layers, for [`clipping`]. The garments must
     /// be skinned in this body's rest pose ([`AnimatedModel::attach_meshes`]).
-    /// Takes some milliseconds per garment: dress beside the frames.
+    /// Dressing the same body again and again (outfit changes, many people of
+    /// one base) is faster with a [`Dresser`], which keeps what it worked out.
     pub fn dress(
         &mut self,
         garments: &[(&AnimatedModel, f32)],
         style: &DressStyle,
     ) -> EngineResult<Vec<Layered>> {
-        let mut layers: Vec<Layered> = self
+        let mut dresser = Dresser::new(std::sync::Arc::new(self.clone()), style.clone())?;
+        let named: Vec<(String, &AnimatedModel, f32)> = garments
+            .iter()
+            .enumerate()
+            .map(|(i, (g, l))| (format!("#{i}"), *g, *l))
+            .collect();
+        let list: Vec<(&str, &AnimatedModel, f32)> =
+            named.iter().map(|(k, g, l)| (k.as_str(), *g, *l)).collect();
+        let (model, layers) = dresser.dress(&list)?;
+        *self = model;
+        Ok(layers)
+    }
+}
+
+/// One vertex's four joints and weights.
+type Influences = ([u16; 4], [f32; 4]);
+
+/// An inner layer under an outer one: (outer, inner, watched vertices with their rest gap).
+type Watch = (usize, usize, Vec<(u32, f32)>);
+
+/// Dresses one body in outfit after outfit, keeping what it worked out per
+/// garment (how it follows the skin) and per pair of layers (what the outer
+/// one covers, what comes through it in the checked clips), so a new outfit
+/// of known garments is quick. Garments are named by a key of the caller's
+/// (a garment id): the same key must always be the same garment.
+pub struct Dresser {
+    body: std::sync::Arc<AnimatedModel>,
+    style: DressStyle,
+    skin_meshes: Vec<usize>,
+    field: SkinField,
+    /// Per garment key: each mesh's joints and weights once it follows the skin.
+    followed: HashMap<String, Vec<Vec<Influences>>>,
+    /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
+    pairs: HashMap<(String, String), PairCut>,
+}
+
+/// What one outer layer takes out of one inner layer, per mesh of the inner
+/// layer (in its own order): vertices covered (a triangle goes when all its
+/// vertices are) and vertices that come through (a triangle goes when any is).
+#[derive(Clone, Debug, Default)]
+struct PairCut {
+    covered: Vec<Vec<u32>>,
+    through: Vec<Vec<u32>>,
+}
+
+impl Dresser {
+    /// A dresser for `body`, whose skin meshes `style` names (the skin whole:
+    /// hide skin of your own after dressing).
+    pub fn new(body: std::sync::Arc<AnimatedModel>, style: DressStyle) -> EngineResult<Self> {
+        let skin_meshes: Vec<usize> = body
             .meshes
             .iter()
             .enumerate()
             .filter(|(_, m)| style.is_skin(&m.material))
-            .map(|(i, _)| Layered {
-                mesh: i,
-                layer: 0.0,
-                garment: None,
-            })
+            .map(|(i, _)| i)
             .collect();
-        if layers.is_empty() {
+        if skin_meshes.is_empty() {
             return Err(EngineError::InvalidValue(format!(
                 "dress: no skin mesh (materials starting with {:?})",
                 style.skin
             )));
         }
-        let joints = self.skeleton.joint_names.len();
-        let skin = SkinField::new(&self.meshes, &layers, joints);
-        let mut order: Vec<usize> = (0..garments.len()).collect();
-        order.sort_by(|a, b| garments[*a].1.total_cmp(&garments[*b].1));
-        for g in order {
-            let (part, layer) = garments[g];
-            if layer <= 0.0 || !layer.is_finite() {
+        for (clip, _) in &style.check_clips {
+            if body.find_clip(clip).is_none() {
                 return Err(EngineError::InvalidValue(format!(
-                    "dress: garment {g} has layer {layer}; layers of garments are above 0"
+                    "dress: the body has no clip `{clip}` to check"
                 )));
             }
-            let first = self.meshes.len();
-            self.attach_meshes(part)?;
-            for i in first..self.meshes.len() {
-                follow_skin(&mut self.meshes[i], &skin, style).map_err(|e| {
-                    EngineError::InvalidValue(format!(
-                        "dress: garment {g} (`{}`): {e}",
-                        self.meshes[i].material
-                    ))
-                })?;
+        }
+        let field = SkinField::new(&body.meshes, &skin_meshes, body.skeleton.joint_names.len());
+        Ok(Dresser {
+            body,
+            style,
+            skin_meshes,
+            field,
+            followed: HashMap::new(),
+            pairs: HashMap::new(),
+        })
+    }
+
+    /// The body dressed in `garments` (key, garment, layer above 0; higher
+    /// further out), and its skin and garment meshes with their layers.
+    pub fn dress(
+        &mut self,
+        garments: &[(&str, &AnimatedModel, f32)],
+    ) -> EngineResult<(AnimatedModel, Vec<Layered>)> {
+        let mut model = (*self.body).clone();
+        let mut layers: Vec<Layered> = self
+            .skin_meshes
+            .iter()
+            .map(|&i| Layered {
+                mesh: i,
+                layer: 0.0,
+                garment: None,
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..garments.len()).collect();
+        order.sort_by(|a, b| garments[*a].2.total_cmp(&garments[*b].2));
+        // Each garment on, following the skin; which meshes are whose.
+        let mut groups: Vec<(String, f32, Vec<usize>)> =
+            vec![(String::new(), 0.0, self.skin_meshes.clone())];
+        for g in order {
+            let (key, part, layer) = garments[g];
+            if layer <= 0.0 || !layer.is_finite() {
+                return Err(EngineError::InvalidValue(format!(
+                    "dress: garment `{key}` has layer {layer}; layers of garments are above 0"
+                )));
+            }
+            let first = model.meshes.len();
+            model.attach_meshes(part)?;
+            if !self.followed.contains_key(key) {
+                let mut weights = vec![];
+                for i in first..model.meshes.len() {
+                    let mut m = model.meshes[i].clone();
+                    follow_skin(&mut m, &self.field, &self.style).map_err(|e| {
+                        EngineError::InvalidValue(format!(
+                            "dress: garment `{key}` (`{}`): {e}",
+                            m.material
+                        ))
+                    })?;
+                    weights.push(
+                        m.joints
+                            .iter()
+                            .copied()
+                            .zip(m.weights.iter().copied())
+                            .collect(),
+                    );
+                }
+                self.followed.insert(key.to_string(), weights);
+            }
+            let weights = &self.followed[key];
+            if weights.len() != model.meshes.len() - first {
+                return Err(EngineError::InvalidValue(format!(
+                    "dress: garment `{key}` is not the garment dressed under that key before"
+                )));
+            }
+            for (k, i) in (first..model.meshes.len()).enumerate() {
+                let m = &mut model.meshes[i];
+                if weights[k].len() != m.positions.len() {
+                    return Err(EngineError::InvalidValue(format!(
+                        "dress: garment `{key}` is not the garment dressed under that key before"
+                    )));
+                }
+                for (v, (j, w)) in weights[k].iter().enumerate() {
+                    m.joints[v] = *j;
+                    m.weights[v] = *w;
+                }
                 layers.push(Layered {
                     mesh: i,
                     layer,
                     garment: Some(g),
                 });
             }
+            groups.push((
+                key.to_string(),
+                layer,
+                (first..model.meshes.len()).collect(),
+            ));
         }
-        cover(&mut self.meshes, &layers, style);
+        // Every pair of layers: what the outer one takes out of the inner one.
+        let mut covered: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
+        let mut through: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
+        for (o, (okey, olayer, omeshes)) in groups.iter().enumerate() {
+            for (ikey, ilayer, imeshes) in groups[..o].iter() {
+                if ilayer >= olayer {
+                    continue;
+                }
+                let pk = (ikey.clone(), okey.clone());
+                if !self.pairs.contains_key(&pk) {
+                    let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
+                    self.pairs.insert(pk.clone(), cut);
+                }
+                let cut = &self.pairs[&pk];
+                for (k, &mi) in imeshes.iter().enumerate() {
+                    covered
+                        .entry(mi)
+                        .or_default()
+                        .extend(cut.covered[k].iter().copied());
+                    through
+                        .entry(mi)
+                        .or_default()
+                        .extend(cut.through[k].iter().copied());
+                }
+            }
+        }
+        for (mi, m) in model.meshes.iter_mut().enumerate() {
+            let (c, t) = (covered.get(&mi), through.get(&mi));
+            if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
+                continue;
+            }
+            let kept: Vec<u32> = m
+                .indices
+                .chunks_exact(3)
+                .filter(|tri| {
+                    let all_covered = c.is_some_and(|c| tri.iter().all(|v| c.contains(v)));
+                    let any_through = t.is_some_and(|t| tri.iter().any(|v| t.contains(v)));
+                    !all_covered && !any_through
+                })
+                .flatten()
+                .copied()
+                .collect();
+            m.indices = kept;
+        }
+        Ok((model, layers))
+    }
+
+    /// Works out one pair on a model of just these meshes.
+    fn pair_cut(
+        &self,
+        model: &AnimatedModel,
+        inner: &[usize],
+        inner_layer: f32,
+        outer: &[usize],
+        outer_layer: f32,
+    ) -> EngineResult<PairCut> {
+        let mut meshes: Vec<SkinMesh> = inner.iter().map(|&i| model.meshes[i].clone()).collect();
+        meshes.extend(outer.iter().map(|&i| model.meshes[i].clone()));
+        let layers: Vec<Layered> = (0..meshes.len())
+            .map(|k| Layered {
+                mesh: k,
+                layer: if k < inner.len() {
+                    inner_layer
+                } else {
+                    outer_layer
+                },
+                garment: None,
+            })
+            .collect();
+        // Covered in the rest pose (away from the outer one's openings).
+        let hidden = cover_sets(&meshes, &layers, &self.style);
+        let mut cut = PairCut::default();
+        for hidden_k in hidden.iter().take(inner.len()) {
+            cut.covered.push(
+                hidden_k
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, h)| **h)
+                    .map(|(v, _)| v as u32)
+                    .collect(),
+            );
+            cut.through.push(vec![]);
+        }
+        if self.style.check_clips.is_empty() {
+            return Ok(cut);
+        }
+        hide(&mut meshes, &layers, &hidden);
+        let light = AnimatedModel {
+            skeleton: model.skeleton.clone(),
+            meshes,
+            clips: model
+                .clips
+                .iter()
+                .filter(|c| self.style.check_clips.iter().any(|(n, _)| *n == c.name))
+                .cloned()
+                .collect(),
+            bind_local: model.bind_local.clone(),
+            morph_targets: vec![],
+        };
         let mut checks: Vec<(&str, Vec<f32>)> = vec![];
-        for (clip, steps) in &style.check_clips {
-            let Some(len) = self.find_clip(clip).map(|c| c.duration) else {
-                return Err(EngineError::InvalidValue(format!(
-                    "dress: the body has no clip `{clip}` to check"
-                )));
-            };
+        for (clip, steps) in &self.style.check_clips {
+            let len = light.find_clip(clip).map_or(0.0, |c| c.duration);
             let steps = (*steps).max(1);
             checks.push((
                 clip,
                 (0..steps).map(|i| len * i as f32 / steps as f32).collect(),
             ));
         }
-        if !checks.is_empty() {
-            let list: Vec<(&str, &[f32])> =
-                checks.iter().map(|(c, t)| (*c, t.as_slice())).collect();
-            // Watched out to the cover reach: a leg striding through a flared skirt
-            // starts further in than the meter watches.
-            let found = clipping_within(self, &layers, &list, style.cover_reach)?;
-            leave_out(&mut self.meshes, &found.spots, &found.watched);
+        let list: Vec<(&str, &[f32])> = checks.iter().map(|(c, t)| (*c, t.as_slice())).collect();
+        // Watched out to the cover reach: a leg striding through a flared skirt
+        // starts further in than the meter watches.
+        let found = clipping_within(&light, &layers, &list, self.style.cover_reach, CLOSE_CALL)?;
+        for (k, set) in spread(&light.meshes, &found.spots, &found.watched) {
+            if k < inner.len() {
+                cut.through[k] = set.into_iter().collect();
+            }
         }
-        Ok(layers)
+        Ok(cut)
     }
 }
 
@@ -274,15 +485,19 @@ pub fn clipping_in(
     layers: &[Layered],
     clips: &[(&str, &[f32])],
 ) -> EngineResult<Clipping> {
-    clipping_within(model, layers, clips, WATCH_REACH)
+    clipping_within(model, layers, clips, WATCH_REACH, 0.0)
 }
 
-/// [`clipping_in`], watching inner vertices covered within `watch` metres.
+/// [`clipping_in`], watching inner vertices covered within `watch_reach`
+/// metres; with `near` above 0 a vertex that comes within `near` of the
+/// outer layer counts too (a close call at one sampled time is a crossing a
+/// moment later).
 fn clipping_within(
     model: &AnimatedModel,
     layers: &[Layered],
     clips: &[(&str, &[f32])],
     watch_reach: f32,
+    near: f32,
 ) -> EngineResult<Clipping> {
     let mut poses: Vec<(usize, f32)> = vec![];
     for (clip, times) in clips {
@@ -298,7 +513,7 @@ fn clipping_within(
         .map(|l| Posed::rest(&model.meshes[l.mesh]))
         .collect();
     // The pairs to watch: each inner layer's drawn vertices covered by an outer one.
-    let mut watch: Vec<(usize, usize, Vec<u32>)> = vec![];
+    let mut watch: Vec<Watch> = vec![];
     for (o, outer) in layers.iter().enumerate() {
         if outer.layer <= 0.0 {
             continue;
@@ -308,13 +523,13 @@ fn clipping_within(
             if inner.layer >= outer.layer {
                 continue;
             }
-            let covered: Vec<u32> = rest[i]
+            let covered: Vec<(u32, f32)> = rest[i]
                 .drawn
                 .iter()
-                .copied()
-                .filter(|&v| {
+                .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
-                    grid.hit(&rest[o], p - n * 1e-4, n, watch_reach).is_some()
+                    grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
+                        .map(|(gap, _)| (v, gap))
                 })
                 .collect();
             if !covered.is_empty() {
@@ -329,6 +544,17 @@ fn clipping_within(
         o
     };
     // One pose: (pair index, vertex, depth) of each crossing.
+    // Each inner layer's watched vertices, skinned once per pose.
+    let mut slots: HashMap<usize, (Vec<u32>, HashMap<u32, usize>)> = HashMap::new();
+    for (i, _, verts) in &watch {
+        let (list, at) = slots.entry(*i).or_default();
+        for &(v, _) in verts {
+            at.entry(v).or_insert_with(|| {
+                list.push(v);
+                list.len() - 1
+            });
+        }
+    }
     let measure = |(c, t): (usize, f32)| -> Vec<(usize, u32, f32)> {
         let mats = sample_joint_matrices(model, c, t);
         let mut found = vec![];
@@ -340,16 +566,38 @@ fn clipping_within(
                 (o, (p, g))
             })
             .collect();
+        let inner: HashMap<usize, Vec<(Vec3, Vec3)>> = slots
+            .iter()
+            .map(|(i, (list, _))| {
+                let m = &model.meshes[layers[*i].mesh];
+                (
+                    *i,
+                    list.iter()
+                        .map(|v| skin_vertex(m, *v as usize, &mats))
+                        .collect(),
+                )
+            })
+            .collect();
         for (k, (i, o, verts)) in watch.iter().enumerate() {
-            let m = &model.meshes[layers[*i].mesh];
             let (outer, grid) = &posed[o];
-            for &v in verts {
-                let (p, n) = skin_vertex(m, v as usize, &mats);
+            let (skinned, at) = (&inner[i], &slots[i].1);
+            for &(v, gap) in verts {
+                let (p, n) = skinned[at[&v]];
                 if let Some((d, face)) = grid.hit(outer, p, -n, THROUGH_REACH) {
                     // Outside: the outer surface behind it faces the same way.
                     if outer.face_normal(face).dot(n) > 0.2 {
                         found.push((k, v, d));
+                        continue;
                     }
+                }
+                // A close call: still under it, but within `near` of coming out.
+                // (Cloth that always lies that close is not a close call.)
+                if near > 0.0
+                    && grid
+                        .hit(outer, p - n * 1e-4, n, near)
+                        .is_some_and(|(d, _)| d < gap * 0.5)
+                {
+                    found.push((k, v, 0.0));
                 }
             }
         }
@@ -393,7 +641,7 @@ fn clipping_within(
     spots.dedup();
     let mut watched: Vec<(usize, u32)> = watch
         .iter()
-        .flat_map(|(i, _, vs)| vs.iter().map(|v| (layers[*i].mesh, *v)))
+        .flat_map(|(i, _, vs)| vs.iter().map(|(v, _)| (layers[*i].mesh, *v)))
         .collect();
     watched.sort_unstable();
     watched.dedup();
@@ -569,7 +817,7 @@ struct SkinField {
 }
 
 impl SkinField {
-    fn new(meshes: &[SkinMesh], layers: &[Layered], joints: usize) -> Self {
+    fn new(meshes: &[SkinMesh], skin: &[usize], joints: usize) -> Self {
         let cell = 0.02;
         let mut f = SkinField {
             p: vec![],
@@ -578,8 +826,8 @@ impl SkinField {
             cell,
             cells: HashMap::new(),
         };
-        for l in layers {
-            let m = &meshes[l.mesh];
+        for &mi in skin {
+            let m = &meshes[mi];
             let mut used = vec![false; m.positions.len()];
             for &i in &m.indices {
                 used[i as usize] = true;
@@ -638,6 +886,10 @@ impl SkinField {
         out.truncate(k);
     }
 }
+
+/// How close (metres) inner cloth or skin may come to an outer layer in the
+/// poses [`AnimatedModel::dress`] checks before it is left out.
+const CLOSE_CALL: f32 = 0.004;
 
 /// How far (metres) a garment vertex may lie from the skin.
 const MAX_REACH: f32 = 0.3;
@@ -806,9 +1058,9 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     Ok(())
 }
 
-/// Leaves out the triangles of skin and inner garments that an outer garment
+/// Which vertices of each layer (skin, inner garments) an outer garment
 /// covers in the rest pose, away from its openings.
-fn cover(meshes: &mut [SkinMesh], layers: &[Layered], style: &DressStyle) {
+fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Vec<Vec<bool>> {
     let rest: Vec<Posed> = layers
         .iter()
         .map(|l| Posed::rest(&meshes[l.mesh]))
@@ -837,7 +1089,12 @@ fn cover(meshes: &mut [SkinMesh], layers: &[Layered], style: &DressStyle) {
             }
         }
     }
-    for (l, hid) in layers.iter().zip(&hidden) {
+    hidden
+}
+
+/// Leaves out the triangles all of whose vertices are `hidden` (per layer).
+fn hide(meshes: &mut [SkinMesh], layers: &[Layered], hidden: &[Vec<bool>]) {
+    for (l, hid) in layers.iter().zip(hidden) {
         if !hid.iter().any(|h| *h) {
             continue;
         }
@@ -853,35 +1110,32 @@ fn cover(meshes: &mut [SkinMesh], layers: &[Layered], style: &DressStyle) {
     }
 }
 
-/// Drops every triangle touching a vertex in `spots` ((mesh, vertex) pairs)
-/// or a covered (`watched`) neighbour of one: a crossing seen at one sampled
-/// time spreads a little before and after it. Only covered vertices grow it,
-/// so what goes reaches at most one triangle past what the outer layer covers.
-fn leave_out(meshes: &mut [SkinMesh], spots: &[(usize, u32)], watched: &[(usize, u32)]) {
+/// The vertices to leave out around crossings, per mesh: each one that came
+/// through (`spots`, (mesh, vertex) pairs) and its covered (`watched`)
+/// neighbours; a crossing seen at one sampled time spreads a little before
+/// and after it. A triangle with any of them goes, so what goes reaches at
+/// most one triangle past what the outer layer covers.
+fn spread(
+    meshes: &[SkinMesh],
+    spots: &[(usize, u32)],
+    watched: &[(usize, u32)],
+) -> HashMap<usize, std::collections::HashSet<u32>> {
     let mut by_mesh: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
     for (m, v) in spots {
         by_mesh.entry(*m).or_default().insert(*v);
     }
-    for (m, mut vs) in by_mesh {
-        let mesh = &mut meshes[m];
-        let ring: Vec<u32> = mesh
+    for (m, vs) in by_mesh.iter_mut() {
+        let ring: Vec<u32> = meshes[*m]
             .indices
             .chunks_exact(3)
             .filter(|t| t.iter().any(|v| vs.contains(v)))
             .flatten()
             .copied()
-            .filter(|v| watched.binary_search(&(m, *v)).is_ok())
+            .filter(|v| watched.binary_search(&(*m, *v)).is_ok())
             .collect();
         vs.extend(ring);
-        let kept: Vec<u32> = mesh
-            .indices
-            .chunks_exact(3)
-            .filter(|t| !t.iter().any(|v| vs.contains(v)))
-            .flatten()
-            .copied()
-            .collect();
-        mesh.indices = kept;
     }
+    by_mesh
 }
 
 /// The open edges of a garment (hem, cuffs, collar, slits): edges of one
@@ -1055,6 +1309,7 @@ mod tests {
         }
     }
 
+    // Over budget: skinning a sleeve over several poses and casting rays is the smallest proof that dressed garments never let the skin through.
     #[test]
     fn a_sleeve_with_other_weights_lets_the_skin_through_until_dressed() {
         let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);

@@ -1196,6 +1196,8 @@ world.set_animated_model(hero, Arc::new(dressed))?; // on every equip change
 A garment skinned in another rest pose, or to a joint the body lacks, is
 refused with the joint's name. Skin under a garment can be dropped by editing
 the body mesh's `indices` before the swap.
+`world.layer_weight(id, "upper")` says how strongly one shows. Press L in
+`examples/characters` to compare with a whole-body clip.
 
 **Clothes that never clip: `dress` and the clipping meter.** A garment fitted
 in the rest pose is skinned with its own weights; once the body moves, skin
@@ -1216,9 +1218,10 @@ let layers = dressed.dress(&[(&hose, 2.15), (&tunic, 2.6)], &style)?; // (garmen
 let check = clipping(&dressed, &layers, "walk", &[0.1, 0.4, 0.7])?;
 assert_eq!(check.total(), 0, "{check}");
 ```
-Dressing takes a few hundred milliseconds: do it on a thread.
-`world.layer_weight(id, "upper")` says how strongly one shows. Press L in
-`examples/characters` to compare with a whole-body clip.
+Dressing takes a few hundred milliseconds: do it on a thread. A `Dresser`
+(`Dresser::new(Arc::new(body), style)?`, then `dresser.dress(&[("tunic", &tunic, 2.6)])?`)
+keeps what it worked out per garment and per pair of layers, so the next
+outfit of known garments on that body takes tens of milliseconds.
 
 **Navigation (AI walking):** `world.build_nav(min, max, NavSettings::default())?`
 works out where characters can walk: ground, floors, steps and bridges made of
