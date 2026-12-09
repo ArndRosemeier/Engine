@@ -724,10 +724,13 @@ impl Renderer {
                     CullView::Main if gpu.opaque_index_count < gpu.index_count => {
                         CullDraws::OpaqueAndTranslucent
                     }
-                    CullView::Main | CullView::Shadow => CullDraws::OpaqueOnly,
+                    CullView::Main | CullView::Shadow | CullView::ShadowFar => {
+                        CullDraws::OpaqueOnly
+                    }
                 };
                 CullJob {
                     gpu,
+                    coarse: view == CullView::ShadowFar,
                     local,
                     draws,
                     active_ranges: &batch.active_ranges,

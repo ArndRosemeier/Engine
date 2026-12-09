@@ -209,10 +209,12 @@ enum MeshSubmit {
     Compacted,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CullView {
     Main,
     Shadow,
+    /// The far sun cascade: batches with a coarser shadow cut draw that.
+    ShadowFar,
 }
 
 /// Below this many opaque draws they are recorded straight into the pass.
@@ -1249,7 +1251,12 @@ impl ShadowBundleCtx<'_> {
                         .get(&draw.id)
                         .expect("shadow bundle caster is synced")
                 };
-                encode_shadow_bundle_draw(&mut bundle, gpu, draw.submit);
+                encode_shadow_bundle_draw(
+                    &mut bundle,
+                    gpu,
+                    draw.submit,
+                    view == shadow::FAR_CASCADE,
+                );
             }
         }
         bundle.finish(&wgpu::RenderBundleDescriptor {
@@ -1262,9 +1269,8 @@ fn encode_shadow_bundle_draw<'a>(
     bundle: &mut wgpu::RenderBundleEncoder<'a>,
     gpu: &'a GpuMesh,
     submit: MeshSubmit,
+    far: bool,
 ) {
-    let opaque_index_count =
-        u32::try_from(gpu.opaque_index_count).expect("shadow opaque index count exceeds u32");
     bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
     bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
     match submit {
@@ -1278,11 +1284,7 @@ fn encode_shadow_bundle_draw<'a>(
             let instance_count =
                 u32::try_from(gpu.instance_count).expect("shadow instance count exceeds u32");
             bundle.set_vertex_buffer(1, gpu.instance_slice());
-            bundle.draw_indexed(
-                gpu.indices(0..opaque_index_count),
-                gpu.base_vertex,
-                0..instance_count,
-            );
+            bundle.draw_indexed(gpu.shadow_indices(far), gpu.base_vertex, 0..instance_count);
         }
     }
 }

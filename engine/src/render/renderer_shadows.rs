@@ -415,7 +415,11 @@ impl Renderer {
                     &mut view_encoder,
                     frustum,
                     &compact,
-                    CullView::Shadow,
+                    if slot == shadow::FAR_CASCADE {
+                        CullView::ShadowFar
+                    } else {
+                        CullView::Shadow
+                    },
                     None,
                     None,
                 );

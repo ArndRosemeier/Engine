@@ -317,6 +317,8 @@ impl CullTarget {
 
 pub struct CullJob<'a> {
     pub gpu: &'a GpuMesh,
+    /// Draw the mesh's coarser shadow cut where it has one (far cascade).
+    pub coarse: bool,
     pub local: Bounds,
     pub draws: CullDraws,
     pub active_ranges: &'a [ActiveInstanceRange],
@@ -890,16 +892,24 @@ impl InstanceCull {
             .iter()
             .map(|job| {
                 let target = target_of(job.gpu);
+                let (opaque, total, first_index) = match job.gpu.shadow_lod {
+                    Some((first, count)) if job.coarse => (count, count, first),
+                    _ => (
+                        u32::try_from(job.gpu.opaque_index_count)
+                            .expect("opaque index count exceeds GPU u32 range"),
+                        u32::try_from(job.gpu.index_count)
+                            .expect("index count exceeds GPU u32 range"),
+                        job.gpu.first_index,
+                    ),
+                };
                 PlanJob {
                     page: target.page,
                     args: target.args_index,
                     out_base: target.out_base,
                     first_instance: job.gpu.first_instance,
-                    opaque: u32::try_from(job.gpu.opaque_index_count)
-                        .expect("opaque index count exceeds GPU u32 range"),
-                    total: u32::try_from(job.gpu.index_count)
-                        .expect("index count exceeds GPU u32 range"),
-                    first_index: job.gpu.first_index,
+                    opaque,
+                    total,
+                    first_index,
                     base_vertex: job.gpu.base_vertex,
                     slots: job.draws.slots(),
                     local: job.local,
