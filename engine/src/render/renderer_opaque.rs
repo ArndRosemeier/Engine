@@ -483,10 +483,10 @@ impl Renderer {
     ) {
         let depth = &self.depth_view.clone();
         let unseen = phase == PrepassPhase::Unseen;
-        let (depth_load, stencil_load) = if unseen {
-            (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+        let depth_load = if unseen {
+            wgpu::LoadOp::Load
         } else {
-            (wgpu::LoadOp::Clear(DEPTH_CLEAR), wgpu::LoadOp::Clear(0))
+            wgpu::LoadOp::Clear(DEPTH_CLEAR)
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(if unseen {
@@ -502,8 +502,8 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: stencil::has_stencil().then_some(wgpu::Operations {
-                    load: stencil_load,
-                    store: wgpu::StoreOp::Store,
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
                 }),
             }),
             occlusion_query_set: None,
@@ -552,14 +552,13 @@ impl Renderer {
             // into the pyramid with the meshes seen lately.
             if world.space_draws_environment(space) {
                 if let Some(clip) = self.clipmap.as_ref() {
-                    clip.draw_land_depth(&mut pass, &self.shadow.resource_bind);
+                    clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                     pass.set_bind_group(0, scene_bind, &[]);
                 }
             }
             if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
                 let draws = self.voxel.visible_in(&self.frustum);
                 pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-                pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
                 self.voxel.draw(&mut pass, &draws);
             }
             if let Some(multi) = self.scene_prepass(main_cull, occlusion::ArgsRegion::Phase1) {
@@ -591,7 +590,7 @@ impl Renderer {
         }
         if world.space_draws_environment(space) {
             if let Some(clip) = self.clipmap.as_ref() {
-                clip.draw_land_depth(&mut pass, &self.shadow.resource_bind);
+                clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                 pass.set_bind_group(0, scene_bind, &[]);
             }
         }
@@ -599,7 +598,6 @@ impl Renderer {
         if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
             let draws = self.voxel.visible_in(&self.frustum);
             pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-            pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
             self.voxel.draw(&mut pass, &draws);
         }
 
@@ -727,7 +725,7 @@ impl Renderer {
             );
         }
 
-        pass.set_pipeline(&self.skinned.depth_prepass);
+        let mut visible_skinned: Vec<(&skinned::GpuSkinnedEntity, usize)> = Vec::new();
         for (id, anim) in world.animated_entities() {
             if anim.space() != space || world.room_hidden(*id) {
                 continue;
@@ -739,13 +737,36 @@ impl Renderer {
             if !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
-            pass.set_bind_group(1, &gpu.joint_bind, &[]);
-            pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
-                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            visible_skinned.push((gpu, self.skin_level_of(gpu.bounds)));
+        }
+        if !visible_skinned.is_empty() {
+            // Solid submeshes: depth-only pipeline (`fragment: None`), no albedo bind.
+            pass.set_pipeline(&self.skinned.depth_prepass_solid);
+            for &(gpu, level) in &visible_skinned {
+                pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+                for mesh in &gpu.meshes {
+                    if !mesh.solid {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                }
+            }
+            // Cutout submeshes (hair cards, eyelashes, translucent hems).
+            pass.set_pipeline(&self.skinned.depth_prepass);
+            for &(gpu, level) in &visible_skinned {
+                pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
+                for mesh in &gpu.meshes {
+                    if mesh.solid {
+                        continue;
+                    }
+                    pass.set_bind_group(1, &mesh.albedo_bind, &[]);
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                    pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
+                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                }
             }
         }
     }

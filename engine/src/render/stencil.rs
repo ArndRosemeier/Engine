@@ -147,12 +147,13 @@ pub(crate) fn sky_depth_stencil_unmasked() -> DepthStencilState {
     }
 }
 
-/// Sky pass inside a recursive portal view.
+/// Sky pass inside a recursive portal view: drawn after the portal's opaque
+/// geometry so pixels covered by walls or terrain skip sky shading.
 pub(crate) fn sky_depth_stencil_masked() -> DepthStencilState {
     DepthStencilState {
         format: depth_format(),
         depth_write_enabled: false,
-        depth_compare: CompareFunction::Always,
+        depth_compare: super::DEPTH_COMPARE,
         stencil: gate(StencilState {
             front: face_equal_keep(),
             back: face_equal_keep(),

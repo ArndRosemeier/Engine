@@ -188,9 +188,9 @@ fn gp_add(o: ptr<function, GpWeights>, id: i32, w: f32) {
 }
 
 // One paint map's sets at xz, bilinear over its cells, times k, added to o.
-// m: origin x, origin z, cell metres, samples per side. Ids from `count`
-// up are no set and left out.
-fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d_array<u32>, m: vec4<f32>, xz: vec2<f32>, k: f32, count: i32) {
+// m: origin x, origin z, cell metres, samples per side. Each channel holds
+// `id | (weight << 8)` (both 0..255); ids from `count` up are no set.
+fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d<u32>, m: vec4<f32>, xz: vec2<f32>, k: f32, count: i32) {
     let top = m.w - 1.0;
     let f = clamp((xz - m.xy) / m.z, vec2<f32>(0.0), vec2<f32>(top));
     let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
@@ -201,11 +201,13 @@ fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d_array<u32>, m: vec4<f
         if b <= 0.0 {
             continue;
         }
-        let ids = textureLoad(map, i + d, 0, 0);
-        let ws = textureLoad(map, i + d, 1, 0);
+        let cell = textureLoad(map, i + d, 0);
         for (var e = 0; e < 4; e++) {
-            if ws[e] > 0u && i32(ids[e]) < count {
-                gp_add(o, i32(ids[e]), f32(ws[e]) / 255.0 * b);
+            let packed = cell[e];
+            let id = i32(packed & 0xffu);
+            let w = packed >> 8u;
+            if w > 0u && id < count {
+                gp_add(o, id, f32(w) / 255.0 * b);
             }
         }
     }
@@ -223,13 +225,13 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         },
         count: None,
     };
-    // The paint maps: set ids and weights, read whole (never filtered).
+    // The paint maps: packed set ids and weights (Rgba16Uint), read whole.
     let map = |binding: u32| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Uint,
-            view_dimension: wgpu::TextureViewDimension::D2Array,
+            view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         },
         count: None,
@@ -244,7 +246,7 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: false,
         },
@@ -261,8 +263,8 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             map(13),
             sampler(14),
             map(16),
-            // The sward's grass map and far map (height, green, grain,
-            // wild; read texel by texel).
+            // The sward's grass map and far map (0, green, grain, wild;
+            // filterable Rgba8Unorm sampled bilinearly through map_sampler).
             ground_map(17),
             ground_map(18),
             wgpu::BindGroupLayoutEntry {
@@ -294,20 +296,16 @@ impl MapTex {
             size: wgpu::Extent3d {
                 width: n,
                 height: n,
-                // Layer 0 the set ids, layer 1 their weights.
-                depth_or_array_layers: 2,
+                depth_or_array_layers: 1,
             },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Uint,
+            format: wgpu::TextureFormat::Rgba16Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             texture,
             view,
@@ -317,41 +315,35 @@ impl MapTex {
     }
 
     fn upload(&self, queue: &wgpu::Queue, map: &PaintMap) {
-        for layer in 0..2 {
-            let bytes: Vec<u8> = map
-                .cells
-                .iter()
-                .flat_map(|c| if layer == 0 { c.ids } else { c.weights })
-                .collect();
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &bytes,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(map.n * 4),
-                    rows_per_image: Some(map.n),
-                },
-                wgpu::Extent3d {
-                    width: map.n,
-                    height: map.n,
-                    depth_or_array_layers: 1,
-                },
-            );
-        }
+        let packed: Vec<[u16; 4]> = map
+            .cells
+            .iter()
+            .map(|c| std::array::from_fn(|e| u16::from(c.ids[e]) | (u16::from(c.weights[e]) << 8)))
+            .collect();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&packed),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(map.n * 8),
+                rows_per_image: Some(map.n),
+            },
+            wgpu::Extent3d {
+                width: map.n,
+                height: map.n,
+                depth_or_array_layers: 1,
+            },
+        );
     }
 }
 
-/// A ground map (crate::ground_map) as a texture: height, green, grain and
-/// wild per texel.
+/// A ground map's 0..1 sward fields (0, green, grain, wild) as a filterable
+/// `Rgba8Unorm` texture so the shader reads it with one hardware bilinear fetch.
 struct SwardTex {
     view: wgpu::TextureView,
     texture: wgpu::Texture,
@@ -372,7 +364,7 @@ impl SwardTex {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba32Float,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -401,6 +393,12 @@ impl SwardTex {
         if replaced {
             *self = Self::new(device, map.n);
         }
+        let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let bytes: Vec<[u8; 4]> = map
+            .data
+            .iter()
+            .map(|g| [0, to_u8(g[1]), to_u8(g[2]), to_u8(g[3])])
+            .collect();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -408,10 +406,10 @@ impl SwardTex {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&map.data),
+            bytemuck::cast_slice(&bytes),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(map.n * 16),
+                bytes_per_row: Some(map.n * 4),
                 rows_per_image: Some(map.n),
             },
             wgpu::Extent3d {
@@ -670,6 +668,62 @@ impl GroundPaintGpu {
             );
         }
     }
+}
+
+/// Lattice cells along each side of the ground's noise texture.
+pub(crate) const NOISE_CELLS: u32 = 64;
+
+/// Random values at the lattice points of the scene's value noise, four
+/// independent ones per point (one scalar noise, one three-channel noise),
+/// in a repeating 3D texture. Filtered at a smoothstepped coordinate, one
+/// fetch gives what eight hashes and a trilinear blend gave before.
+/// Seeded, so every run draws the same ground and materials.
+pub(crate) fn noise_lattice(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::TextureView, wgpu::Sampler) {
+    use wgpu::util::DeviceExt;
+    let n = NOISE_CELLS;
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        // splitmix64
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) as u8
+    };
+    let bytes: Vec<u8> = (0..n * n * n * 4).map(|_| next()).collect();
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("ground-noise-lattice"),
+            size: wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: n,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &bytes,
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("ground-noise-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    (view, sampler)
 }
 
 /// Where the blades start to thin, as a share of the grass's reach.

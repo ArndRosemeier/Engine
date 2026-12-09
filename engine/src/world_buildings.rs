@@ -655,6 +655,7 @@ impl World {
                 e.transform = m;
                 e.bump_xform();
                 self.touch(id);
+                self.hierarchy.mark_moved(id);
             }
         }
     }

@@ -46,6 +46,9 @@ pub struct Settings {
     pub render_scale: f32,
     /// Keep this frame rate by trading detail (default `None`: never trade).
     pub target_fps: Option<f32>,
+    /// Lowest render scale the frame-rate tuner may draw at, 0.5 to 1.0
+    /// (default 0.67; 1.0 keeps the window's full size).
+    pub min_render_scale: f32,
     /// How far the camera sees, in metres (default `None`: the engine's own).
     pub view_distance: Option<f32>,
     /// Open a sound device (default on). Off runs silent.
@@ -84,6 +87,7 @@ impl Default for Settings {
             tone_map: ToneMap::Agx,
             render_scale: 1.0,
             target_fps: None,
+            min_render_scale: crate::quality::DEFAULT_MIN_RENDER_SCALE,
             view_distance: None,
             audio: true,
             fixed_dt: None,
@@ -129,6 +133,10 @@ impl Settings {
         self.target_fps = Some(fps);
         self
     }
+    pub fn min_render_scale(mut self, scale: f32) -> Self {
+        self.min_render_scale = scale;
+        self
+    }
     pub fn view_distance(mut self, metres: f32) -> Self {
         self.view_distance = Some(metres);
         self
@@ -168,6 +176,12 @@ impl Settings {
             return bad(format!(
                 "render_scale must be within 0.5..=1.0, got {}",
                 self.render_scale
+            ));
+        }
+        if !self.min_render_scale.is_finite() || !(0.5..=1.0).contains(&self.min_render_scale) {
+            return bad(format!(
+                "min_render_scale must be within 0.5..=1.0, got {}",
+                self.min_render_scale
             ));
         }
         if let Some(fps) = self.target_fps {

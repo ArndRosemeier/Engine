@@ -34,31 +34,14 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Begin);
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
-        if draw_environment && world.sky().is_some() {
-            pass.set_pipeline(if portal_mask {
-                &self.sky.pipeline_portal
-            } else {
-                &self.sky.pipeline
-            });
-            pass.set_bind_group(0, self.sky.bind_group(uniform_slot), &[]);
-            pass.draw(0..3, 0..1);
-            pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
-            // Lamplight in the air in front of the sky (a torch's glow
-            // against the night); surfaces add their own as they draw.
-            if world.lamps_light_the_air() || world.shaft_scatter() > 0.0 {
-                pass.set_pipeline(if portal_mask {
-                    &self.pipelines.air_sky_portal
-                } else {
-                    &self.pipelines.air_sky
-                });
-                pass.draw(0..3, 0..1);
-            }
+        if nowrite && draw_environment && world.sky().is_some() {
+            self.draw_sky_and_air(pass, world, portal_mask, uniform_slot);
         }
 
         self.mark_scene(pass, stamp, SceneMark::Sky);
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
-                clip.draw_land(pass, &self.shadow.resource_bind, portal_mask);
+                clip.draw_land(pass, self.shadow.resource_bind(), portal_mask);
             }
         }
         // Every stamp is written each frame: the readback waits for all.
@@ -66,10 +49,10 @@ impl Renderer {
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
                 if !portal_mask {
-                    clip.draw_grass(pass, &self.shadow.resource_bind);
+                    clip.draw_grass(pass, self.shadow.resource_bind());
                 } else if self.portal_grass_live {
                     if let Some(pg) = self.portal_grass.as_ref() {
-                        pg.draw_grass(pass, &self.shadow.resource_bind);
+                        pg.draw_grass(pass, self.shadow.resource_bind());
                     }
                 }
                 // The clipmap owns group 0 while it draws; give it back.
@@ -199,7 +182,7 @@ impl Renderer {
 
         self.mark_scene(pass, stamp, SceneMark::Batches);
         if use_cull {
-            if let Some(bundle) = self.terrain_bundle.as_ref() {
+            if let Some(bundle) = self.terrain_bundle[self.gi.phase()].as_ref() {
                 pass.execute_bundles(std::iter::once(bundle));
             }
         }
@@ -267,6 +250,8 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Terrain);
         pass.set_pipeline(if portal_mask {
             &self.skinned.opaque_portal
+        } else if nowrite {
+            &self.skinned.opaque_nowrite
         } else {
             &self.skinned.opaque
         });
@@ -281,13 +266,19 @@ impl Renderer {
             if stamp && !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
-            pass.set_bind_group(1, &gpu.joint_bind, &[]);
-            pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+            // Views through portals draw every triangle.
+            let level = if stamp {
+                self.skin_level_of(gpu.bounds)
+            } else {
+                0
+            };
+            pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
-                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                pass.set_bind_group(1, &mesh.albedo_bind, &[]);
+                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                pass.draw_indexed(mesh.level(level), 0, 0..1);
             }
         }
         if space == SpaceId::DEFAULT {
@@ -347,6 +338,40 @@ impl Renderer {
             }
         }
         self.mark_scene(pass, stamp, SceneMark::Custom);
+        // Without a depth prepass (including every portal view), draw the sky
+        // and air scatter after opaque geometry so early-Z skips every covered
+        // pixel.
+        if !nowrite && draw_environment && world.sky().is_some() {
+            self.draw_sky_and_air(pass, world, portal_mask, uniform_slot);
+        }
+        self.mark_scene(pass, stamp, SceneMark::SkyLate);
+    }
+
+    fn draw_sky_and_air(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        world: &World,
+        portal_mask: bool,
+        uniform_slot: usize,
+    ) {
+        pass.set_pipeline(if portal_mask {
+            &self.sky.pipeline_portal
+        } else {
+            &self.sky.pipeline
+        });
+        pass.set_bind_group(0, self.sky.bind_group(uniform_slot), &[]);
+        pass.draw(0..3, 0..1);
+        pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
+        // Lamplight in the air in front of the sky (a torch's glow
+        // against the night); surfaces add their own as they draw.
+        if world.lamps_light_the_air() || world.shaft_scatter() > 0.0 {
+            pass.set_pipeline(if portal_mask {
+                &self.pipelines.air_sky_portal
+            } else {
+                &self.pipelines.air_sky
+            });
+            pass.draw(0..3, 0..1);
+        }
     }
 
     /// The see-through part of a space's scene: glass, see-through custom
@@ -541,7 +566,7 @@ impl Renderer {
 
         if draw_environment {
             if let Some(clip) = self.clipmap.as_ref() {
-                clip.draw_water(pass, &self.shadow.resource_bind, portal_mask);
+                clip.draw_water(pass, self.shadow.resource_bind(), portal_mask);
             }
         }
         self.mark_scene(pass, stamp, SceneMark::End);

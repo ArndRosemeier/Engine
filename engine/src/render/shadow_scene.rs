@@ -174,6 +174,7 @@ pub struct ShadowStamp {
     pub render: u64,
     pub resource: u64,
     pub space: SpaceId,
+    pub room_vis: u64,
 }
 
 pub struct ShadowScene {

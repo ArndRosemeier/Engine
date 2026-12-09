@@ -388,16 +388,12 @@ impl Renderer {
                 &self.motion.bind,
             );
         }
-        let Some(pipeline) = pipeline else {
+        let Some(cutout_pipeline) = pipeline else {
             return;
         };
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(
-            0,
-            self.pipelines.scene_bind_group(self.main_uniform_slot),
-            &[],
-        );
-        pass.set_bind_group(3, &self.motion.bind, &[]);
+        let solid_pipeline = self.skinned.velocity_solid.as_ref().filter(|_| on);
+        let scene_bind = self.pipelines.scene_bind_group(self.main_uniform_slot);
+        let mut visible: Vec<(&super::skinned::GpuSkinnedEntity, usize)> = Vec::new();
         for (id, anim) in world.animated_entities() {
             if anim.space() != space || world.room_hidden(*id) {
                 continue;
@@ -408,13 +404,47 @@ impl Renderer {
             if !frustum.intersects(gpu.bounds) {
                 continue;
             }
-            pass.set_bind_group(1, &gpu.joint_bind, &[]);
-            pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+            // The world pass's level, so the depth test matches.
+            let level = self.skin_level_of(gpu.bounds);
+            visible.push((gpu, level));
+        }
+        if visible.is_empty() {
+            return;
+        }
+        // Solid submeshes first: no albedo bind, no texture fetch, no discard.
+        if let Some(solid_pipeline) = solid_pipeline {
+            pass.set_pipeline(solid_pipeline);
+            pass.set_bind_group(0, scene_bind, &[]);
+            pass.set_bind_group(1, &self.motion.bind, &[]);
+            for &(gpu, level) in &visible {
+                pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
+                for mesh in &gpu.meshes {
+                    if !mesh.solid {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                    pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
+                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                }
+            }
+        }
+        // Cutout submeshes (hair cards, eyelashes, translucent hems).
+        pass.set_pipeline(cutout_pipeline);
+        pass.set_bind_group(0, scene_bind, &[]);
+        pass.set_bind_group(2, &self.motion.bind, &[]);
+        for &(gpu, level) in &visible {
+            pass.set_vertex_buffer(3, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
-                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                if mesh.solid && solid_pipeline.is_some() {
+                    continue;
+                }
+                pass.set_bind_group(1, &mesh.albedo_bind, &[]);
+                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
+                pass.set_vertex_buffer(2, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                pass.draw_indexed(mesh.level(level), 0, 0..1);
             }
         }
     }

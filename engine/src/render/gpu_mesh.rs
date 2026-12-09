@@ -15,6 +15,7 @@ struct MeshGpuSource {
     local_bounds: Option<Bounds>,
     local_box: Option<Aabb>,
     sways: bool,
+    shadow_lod: Option<(u32, u32)>,
 }
 
 /// Whether a vertex sways in the wind (vegetation profiles 8 to 10, as the
@@ -61,6 +62,9 @@ pub struct GpuMesh {
     pub xform_rev: u64,
     /// Some vertices sway in the wind: its shadow changes every frame.
     pub sways: bool,
+    /// The far sun cascade's coarser cut of the mesh ([`crate::mesh::BuiltMesh::shadow_lod`]):
+    /// first index in `index_buf` and index count.
+    pub shadow_lod: Option<(u32, u32)>,
     /// The transform of its one instance at the last upload (not for
     /// instance batches): where a moving thing was a frame ago, for motion
     /// vectors (see `super::motion`).
@@ -79,9 +83,23 @@ impl GpuMesh {
         instances: &[InstanceRaw],
     ) -> Self {
         let vertices = mesh.to_interleaved();
-        let geometry = arenas
-            .geometry
-            .upload(device, queue, &vertices, &mesh.indices);
+        // The far cascade's coarser cut goes right after the mesh's own
+        // indices, over the same vertices.
+        let (geometry, shadow_lod) = if mesh.shadow_lod.is_empty() {
+            let g = arenas
+                .geometry
+                .upload(device, queue, &vertices, &mesh.indices);
+            (g, None)
+        } else {
+            let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.shadow_lod.len());
+            indices.extend_from_slice(&mesh.indices);
+            indices.extend_from_slice(&mesh.shadow_lod);
+            let g = arenas.geometry.upload(device, queue, &vertices, &indices);
+            let at =
+                g.first_index + u32::try_from(mesh.indices.len()).expect("index count exceeds u32");
+            let count = u32::try_from(mesh.shadow_lod.len()).expect("index count exceeds u32");
+            (g, Some((at, count)))
+        };
         let local_bounds = Bounds::around(&mesh.positions);
         let local_box = Aabb::around(&mesh.positions);
         let sways = vertices.iter().any(|v| vertex_sways(v.surface3[3]));
@@ -97,6 +115,7 @@ impl GpuMesh {
                 local_bounds,
                 local_box,
                 sways,
+                shadow_lod,
             },
             instances,
         )
@@ -122,6 +141,7 @@ impl GpuMesh {
                 local_bounds: src.local_bounds,
                 local_box: src.local_box,
                 sways: src.sways,
+                shadow_lod: src.shadow_lod,
             },
             instances,
         )
@@ -142,6 +162,7 @@ impl GpuMesh {
             local_bounds,
             local_box,
             sways,
+            shadow_lod,
         } = mesh;
         let instance_slots = arenas
             .instances
@@ -167,6 +188,7 @@ impl GpuMesh {
             world_box: box_over(local_box, instances),
             xform_rev: 0,
             sways,
+            shadow_lod,
             last_model: None,
             material: None,
         }
@@ -203,6 +225,15 @@ impl GpuMesh {
     /// `range` of this mesh's own indices, as a range of `index_buf`.
     pub fn indices(&self, range: Range<u32>) -> Range<u32> {
         range.start + self.first_index..range.end + self.first_index
+    }
+
+    /// The indices a shadow view draws: the coarser cut for the far sun
+    /// cascade (`far`) when the mesh has one, else its opaque indices.
+    pub fn shadow_indices(&self, far: bool) -> Range<u32> {
+        match self.shadow_lod {
+            Some((first, count)) if far => first..first + count,
+            _ => self.opaque_indices(),
+        }
     }
 
     /// Its opaque indices in `index_buf`.

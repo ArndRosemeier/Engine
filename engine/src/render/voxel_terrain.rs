@@ -20,7 +20,6 @@ use glam::{IVec2, IVec3, Mat4, Vec3};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use wgpu::util::DeviceExt;
 
 const CHUNK: i32 = crate::volume::CHUNK_SIZE;
 /// Samples per axis that one region uploads: corners -3..=34 (in region steps).
@@ -544,6 +543,14 @@ pub struct VoxelTerrainGpu {
     seen_far_rev: u64,
     /// Whether far tiles must be re-checked against the drawn voxel regions.
     far_cover_stale: bool,
+    /// Reusable growable staging buffer for uploading far tile vertices and indices.
+    far_staging: Option<wgpu::Buffer>,
+    far_staging_bytes: u64,
+    far_staging_cpu: Vec<u32>,
+    /// True when the octree cut for `last_select_eyes` is fully meshed and drawn.
+    select_converged: bool,
+    last_select_eyes: Vec<Vec3>,
+    last_detail_distance: f32,
 }
 
 struct FarNode {
@@ -673,6 +680,12 @@ impl VoxelTerrainGpu {
             far: HashMap::new(),
             seen_far_rev: u64::MAX,
             far_cover_stale: true,
+            far_staging: None,
+            far_staging_bytes: 0,
+            far_staging_cpu: Vec::new(),
+            select_converged: false,
+            last_select_eyes: Vec::new(),
+            last_detail_distance: 0.0,
         }
     }
 
@@ -703,6 +716,9 @@ impl VoxelTerrainGpu {
         self.seen_rev = 0;
         self.seen_layout_rev = u64::MAX;
         self.instance_key = None;
+        self.select_converged = false;
+        self.last_select_eyes.clear();
+        self.last_detail_distance = 0.0;
         if self.present {
             self.epoch += 1;
         }
@@ -763,6 +779,20 @@ impl VoxelTerrainGpu {
             .map(|(k, m)| (*k, m))
             .collect();
         new.sort_by_key(|(k, _)| *k);
+        // Pack all new far tiles into one reusable staging buffer so loading a
+        // batch of tiles does not create two transient GPU buffers per tile.
+        self.far_staging_cpu.clear();
+        struct Staged<'a> {
+            key: FarTileKey,
+            mesh: &'a std::sync::Arc<FarTileMesh>,
+            vertices: Range<u64>,
+            indices: Range<u64>,
+            v_off_bytes: u64,
+            v_len_bytes: u64,
+            i_off_bytes: u64,
+            i_len_bytes: u64,
+        }
+        let mut staged: Vec<Staged<'_>> = Vec::with_capacity(new.len());
         for (key, mesh) in new {
             let vcount = mesh.vertex_count() as u64;
             let icount = mesh.indices.len() as u64;
@@ -787,57 +817,81 @@ impl VoxelTerrainGpu {
                     continue;
                 }
             };
-            // Copy through the encoder so the data lands after any arena
-            // growth copy recorded above.
-            let staging = |label: &str, data: &[u32]| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents: bytemuck::cast_slice(data),
-                    usage: wgpu::BufferUsages::COPY_SRC,
-                })
-            };
-            let vs = staging("far-tile-vertices", &mesh.vertices);
-            let is = staging("far-tile-indices", &mesh.indices);
-            encoder.copy_buffer_to_buffer(
-                &vs,
-                0,
-                &self.vertex_arena.buffer,
-                vertices.start * VERTEX_BYTES,
-                vcount * VERTEX_BYTES,
-            );
-            encoder.copy_buffer_to_buffer(
-                &is,
-                0,
-                &self.index_arena.buffer,
-                indices.start * 4,
-                icount * 4,
-            );
-            let slot = self.take_slot(device, encoder);
-            queue.write_buffer(
-                &self.instances,
-                slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
-                bytemuck::bytes_of(&Self::instance_for(
-                    terrain,
-                    mesh.origin,
-                    mesh.footprint[2] - mesh.footprint[0],
-                )),
-            );
-            self.far.insert(
+            let v_off_bytes = self.far_staging_cpu.len() as u64 * 4;
+            self.far_staging_cpu.extend_from_slice(&mesh.vertices);
+            let i_off_bytes = self.far_staging_cpu.len() as u64 * 4;
+            self.far_staging_cpu.extend_from_slice(&mesh.indices);
+            staged.push(Staged {
                 key,
-                FarNode {
-                    mesh: std::sync::Arc::as_ptr(mesh) as usize,
-                    origin: mesh.origin,
-                    vertices,
-                    indices,
-                    slot,
-                    bounds: Bounds {
-                        centre: (mesh.min + mesh.max) * 0.5,
-                        radius: (mesh.max - mesh.min).length() * 0.5,
+                mesh,
+                vertices,
+                indices,
+                v_off_bytes,
+                v_len_bytes: vcount * VERTEX_BYTES,
+                i_off_bytes,
+                i_len_bytes: icount * 4,
+            });
+        }
+        if !staged.is_empty() {
+            let total_bytes = self.far_staging_cpu.len() as u64 * 4;
+            if self.far_staging.is_none() || total_bytes > self.far_staging_bytes {
+                let cap = total_bytes.next_power_of_two().max(64 * 1024);
+                self.far_staging = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("far-tile-staging"),
+                    size: cap,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }));
+                self.far_staging_bytes = cap;
+            }
+            let buf = self.far_staging.as_ref().expect("far staging buffer");
+            // `queue.write_buffer` runs before the encoder's copies, which in turn
+            // run after any arena growth copies recorded above.
+            queue.write_buffer(buf, 0, bytemuck::cast_slice(&self.far_staging_cpu));
+            for item in staged {
+                let buf = self.far_staging.as_ref().expect("far staging buffer");
+                encoder.copy_buffer_to_buffer(
+                    buf,
+                    item.v_off_bytes,
+                    &self.vertex_arena.buffer,
+                    item.vertices.start * VERTEX_BYTES,
+                    item.v_len_bytes,
+                );
+                encoder.copy_buffer_to_buffer(
+                    buf,
+                    item.i_off_bytes,
+                    &self.index_arena.buffer,
+                    item.indices.start * 4,
+                    item.i_len_bytes,
+                );
+                let slot = self.take_slot(device, encoder);
+                queue.write_buffer(
+                    &self.instances,
+                    slot as u64 * std::mem::size_of::<VoxelInstance>() as u64,
+                    bytemuck::bytes_of(&Self::instance_for(
+                        terrain,
+                        item.mesh.origin,
+                        item.mesh.footprint[2] - item.mesh.footprint[0],
+                    )),
+                );
+                self.far.insert(
+                    item.key,
+                    FarNode {
+                        mesh: std::sync::Arc::as_ptr(item.mesh) as usize,
+                        origin: item.mesh.origin,
+                        vertices: item.vertices,
+                        indices: item.indices,
+                        slot,
+                        bounds: Bounds {
+                            centre: (item.mesh.min + item.mesh.max) * 0.5,
+                            radius: (item.mesh.max - item.mesh.min).length() * 0.5,
+                        },
+                        footprint: item.mesh.footprint,
+                        hidden: false,
                     },
-                    footprint: mesh.footprint,
-                    hidden: false,
-                },
-            );
+                );
+            }
+            self.far_staging_cpu.clear();
         }
         grew
     }
@@ -1080,14 +1134,16 @@ impl VoxelTerrainGpu {
             self.voxel_size = volume.voxel_size();
         }
         self.present = true;
-        if volume.layout_rev() != self.seen_layout_rev {
+        let layout_changed = volume.layout_rev() != self.seen_layout_rev;
+        if layout_changed {
             // Chunks were loaded or dropped as cached copies of the source:
             // the density is the same, so meshes stay valid; only which
             // regions exist changes.
             self.rebuild_occupancy(terrain);
             self.seen_layout_rev = volume.layout_rev();
         }
-        if volume.rev() != self.seen_rev {
+        let rev_changed = volume.rev() != self.seen_rev;
+        if rev_changed {
             let (changed, _) = volume.changed_since(self.seen_rev);
             let removed = volume.removed_since(self.seen_rev);
             let new_chunk = changed.iter().any(|k| {
@@ -1141,6 +1197,35 @@ impl VoxelTerrainGpu {
         let rewrite_instances = self.instance_key != Some(instance_key);
         self.instance_key = Some(instance_key);
 
+        let far_changed = terrain.far_tiles().rev != self.seen_far_rev;
+        let detail = terrain.detail_distance();
+        let detail_changed = detail.to_bits() != self.last_detail_distance.to_bits();
+        let eye_tol_sq = if crate::verify::steady_frames() {
+            0.0
+        } else {
+            0.25 * 0.25
+        };
+        let eyes_moved = eyes.len() != self.last_select_eyes.len()
+            || eyes
+                .iter()
+                .zip(&self.last_select_eyes)
+                .any(|(a, b)| a.distance_squared(*b) > eye_tol_sq);
+        if self.select_converged
+            && !layout_changed
+            && !rev_changed
+            && !rewrite_instances
+            && !far_changed
+            && !detail_changed
+            && !eyes_moved
+            && self.dirty.is_empty()
+            && self.sampling.is_empty()
+            && !self.far_cover_stale
+            && self.bind.is_some()
+        {
+            return;
+        }
+        self.select_converged = false;
+
         let desired = self.select(terrain, eyes);
         let desired_set: HashSet<NodeKey> = desired.iter().copied().collect();
         let max_level = terrain.max_lod();
@@ -1171,6 +1256,7 @@ impl VoxelTerrainGpu {
                 work.push((0, distance(&node), node, faces));
             }
         }
+        let total_work = work.len();
         work.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
 
         // Regions not wholly loaded need the volume's source (new ground
@@ -1262,14 +1348,15 @@ impl VoxelTerrainGpu {
         }
         // Results held over for next frame go back in the queue; ones
         // nobody asks for any more are dropped.
-        {
+        let held_any = {
             let mut held = self.sampled.lock().expect("sampled regions");
             held.extend(
                 arrived
                     .into_values()
                     .filter(|d| wanted.contains(&d.prepared.node)),
             );
-        }
+            !held.is_empty()
+        };
         self.sampling.retain(|node, _| wanted.contains(node));
         let mut work = direct;
         work.truncate(JOBS_PER_FRAME.saturating_sub(prepared.len()));
@@ -1299,6 +1386,7 @@ impl VoxelTerrainGpu {
                 break;
             }
         }
+        let prepared_count = prepared.len();
 
         let limits = device.limits();
         let max_bytes = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size);
@@ -1513,6 +1601,16 @@ impl VoxelTerrainGpu {
             self.free_node(key);
             self.dirty.remove(&key);
         }
+        self.last_select_eyes.clear();
+        self.last_select_eyes.extend_from_slice(eyes);
+        self.last_detail_distance = detail;
+        self.select_converged = ready
+            && self.dirty.is_empty()
+            && self.sampling.is_empty()
+            && !held_any
+            && prepared_count == total_work
+            && !self.far_cover_stale
+            && self.bind.is_some();
     }
 
     /// Regions in `frustum` (all drawn ones when `None`) with geometry.

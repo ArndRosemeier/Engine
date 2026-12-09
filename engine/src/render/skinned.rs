@@ -1,7 +1,14 @@
-//! GPU skinning pipeline and mesh upload.
+//! Single-pass GPU compute skinning, ping-pong deformed vertex buffers, and
+//! skinned rendering pipelines.
+//!
+//! Each active visible/shadow-casting character runs one compute dispatch
+//! (`cs_skin`) per frame to apply morph targets and 4-bone linear blend
+//! skinning in object space, writing `(position, normal)` into a ping-ponged
+//! `deformed[0/1]` buffer. Sun cascades, lamp shadows, the depth prepass, the
+//! main world pass, body FX shells, and motion vectors then read the
+//! pre-skinned vertex streams directly without re-skinning.
 
 use crate::anim::{AnimatedModel, SkinMesh, MAX_JOINTS, MAX_MORPH_TARGETS};
-use crate::mesh::InstanceRaw;
 use crate::render::frustum::Bounds;
 use crate::render::material::{GpuMaterial, MapCache, NeutralMaps, SharedMap};
 use bytemuck::{Pod, Zeroable};
@@ -9,6 +16,8 @@ use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+/// Full vertex layout kept for crowd rendering (`crowd.rs`), which skins
+/// directly in the vertex shader from baked animation textures.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SkinnedVertex {
@@ -20,15 +29,12 @@ pub struct SkinnedVertex {
     pub weights: [f32; 4],
     /// Row of this vertex in the model's morph table, or [`NO_MORPH`].
     pub morph: u32,
-    /// The vertex's slot in the character's cloth positions, or [`NO_CLOTH`].
-    pub cloth: u32,
 }
-
-/// `SkinnedVertex::cloth` of a vertex the cloth simulation does not move.
-pub const NO_CLOTH: u32 = u32::MAX;
 
 /// `SkinnedVertex::morph` of a vertex no morph target moves.
 pub const NO_MORPH: u32 = u32::MAX;
+/// A vertex's cloth slot when the cloth simulation does not move it.
+pub const NO_CLOTH: u32 = u32::MAX;
 
 impl SkinnedVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -42,126 +48,294 @@ impl SkinnedVertex {
             4 => Uint16x4,
             5 => Float32x4,
             15 => Uint32,
-            14 => Uint32,
         ],
     };
 }
 
+/// Pre-skinned object-space vertex written by `cs_skin` into per-entity
+/// ping-pong buffers (`deformed[0/1]`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct JointPalette {
-    pub joints: [[[f32; 4]; 4]; MAX_JOINTS],
-    /// Morph target weights, four per entry.
-    pub morph_weights: [[f32; 4]; MAX_MORPH_TARGETS / 4],
-    /// x: the model's morph target count (the morph table's row width).
-    pub morph_info: [u32; 4],
+pub struct DeformedVertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
 }
 
-impl JointPalette {
-    /// Joint matrices plus the weights of the model's morph targets (one
-    /// per target, in model order).
-    /// The same palette with `model` applied to every joint: where each
-    /// joint sits in the world, for last frame's positions.
-    pub fn in_world(&self, model: Mat4) -> Self {
-        let mut out = *self;
-        for j in out.joints.iter_mut() {
-            *j = (model * Mat4::from_cols_array_2d(j)).to_cols_array_2d();
+const _: () = assert!(std::mem::size_of::<DeformedVertex>() == 24);
+
+impl DeformedVertex {
+    /// Deformed position + normal (main world pass, body FX).
+    pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<DeformedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Float32x3,
+        ],
+    };
+
+    /// Deformed position only (shadows, depth prepass, motion current frame).
+    pub const POS_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<DeformedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![
+            0 => Float32x3,
+        ],
+    };
+
+    /// Deformed previous-frame position at `@location(1)` (motion pass).
+    pub const PREV_POS_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<DeformedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 0,
+            shader_location: 1,
+        }],
+    };
+}
+
+/// Static per-vertex attributes of a compute-skinned submesh (shared per model).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct StaticSkinnedVertex {
+    pub color: [f32; 4],
+    pub uv: [f32; 2],
+    /// Bind-pose position, used by body FX shells so procedural frost/char
+    /// patterns stick to the skin as the character moves.
+    pub bind_pos: [f32; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<StaticSkinnedVertex>() == 36);
+
+impl StaticSkinnedVertex {
+    /// Color and UV for shaded, cutout depth, and cutout motion passes.
+    pub const SHADED_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<StaticSkinnedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: 0,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 16,
+                shader_location: 3,
+            },
+        ],
+    };
+
+    /// Bind-pose position at `@location(4)` for body FX shells.
+    pub const BODY_FX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<StaticSkinnedVertex>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x3,
+            offset: 24,
+            shader_location: 4,
+        }],
+    };
+}
+
+/// Compact 48-byte compute-skinning source vertex (all submeshes of a model
+/// packed into one storage buffer so each character dispatches once).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SkinSourceVertex {
+    pub position: [f32; 3],
+    pub morph: u32,
+    pub normal: [f32; 3],
+    /// Four joint indices (`0..MAX_JOINTS`), one byte each.
+    pub joints: u32,
+    pub weights: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<SkinSourceVertex>() == 48);
+
+/// Per-character instance transforms: this frame's and last frame's world
+/// matrices (128 bytes). Motion vectors read both; all other passes read `cur`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SkinnedInstanceRaw {
+    pub cur: [[f32; 4]; 4],
+    pub prev: [[f32; 4]; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<SkinnedInstanceRaw>() == 128);
+
+impl SkinnedInstanceRaw {
+    pub fn new(cur: Mat4, prev: Mat4) -> Self {
+        Self {
+            cur: cur.to_cols_array_2d(),
+            prev: prev.to_cols_array_2d(),
         }
+    }
+
+    pub const CUR_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SkinnedInstanceRaw>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            6 => Float32x4,
+            7 => Float32x4,
+            8 => Float32x4,
+            9 => Float32x4,
+        ],
+    };
+
+    pub const MOTION_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<SkinnedInstanceRaw>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &wgpu::vertex_attr_array![
+            6 => Float32x4,
+            7 => Float32x4,
+            8 => Float32x4,
+            9 => Float32x4,
+            10 => Float32x4,
+            11 => Float32x4,
+            12 => Float32x4,
+            13 => Float32x4,
+        ],
+    };
+}
+
+/// Uniform buffer consumed by `cs_skin`. Placing header + morph weights before
+/// `joints` lets per-frame uploads write only `SKIN_HEADER_BYTES + active_joints * 64`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SkinParams {
+    /// x: total vertex count, y: morph target count, z/w: unused.
+    pub info: [u32; 4],
+    /// Morph target weights, four per entry.
+    pub morph_weights: [[f32; 4]; MAX_MORPH_TARGETS / 4],
+    /// Skinning matrices (unused slots stay identity from buffer creation).
+    pub joints: [[[f32; 4]; 4]; MAX_JOINTS],
+}
+
+const SKIN_HEADER_BYTES: usize = 16 + (MAX_MORPH_TARGETS / 4) * 16;
+const _: () = assert!(SKIN_HEADER_BYTES == 272);
+const _: () = assert!(std::mem::size_of::<SkinParams>() == SKIN_HEADER_BYTES + MAX_JOINTS * 64);
+
+impl SkinParams {
+    /// Full identity-padded initial buffer contents (used once on creation so
+    /// unused joint slots stay identity forever).
+    pub fn initial(vertex_count: u32, joints: &[Mat4], morph_weights: &[f32]) -> Self {
+        let mut out = Self::zeroed();
+        for slot in out.joints.iter_mut() {
+            *slot = Mat4::IDENTITY.to_cols_array_2d();
+        }
+        out.fill_active(vertex_count, joints, morph_weights);
         out
     }
 
-    pub fn with_morphs(mats: &[Mat4], morph_weights: &[f32]) -> Self {
-        let mut joints = [[[0.0; 4]; 4]; MAX_JOINTS];
-        for (i, m) in mats.iter().take(MAX_JOINTS).enumerate() {
-            joints[i] = m.to_cols_array_2d();
+    /// Fill only the header, morph weights, and active `joints[..n]`, returning
+    /// the prefix byte length to upload.
+    pub fn fill_active(
+        &mut self,
+        vertex_count: u32,
+        joints: &[Mat4],
+        morph_weights: &[f32],
+    ) -> usize {
+        let mcount = morph_weights.len().min(MAX_MORPH_TARGETS);
+        self.info = [vertex_count, mcount as u32, 0, 0];
+        self.morph_weights = [[0.0; 4]; MAX_MORPH_TARGETS / 4];
+        for (i, &w) in morph_weights.iter().take(mcount).enumerate() {
+            self.morph_weights[i / 4][i % 4] = w;
         }
-        // Unused slots identity so stray weights don't explode.
-        for slot in joints.iter_mut().skip(mats.len().min(MAX_JOINTS)) {
-            *slot = Mat4::IDENTITY.to_cols_array_2d();
+        let active = joints.len().min(MAX_JOINTS);
+        for (dst, m) in self.joints[..active].iter_mut().zip(joints) {
+            *dst = m.to_cols_array_2d();
         }
-        let mut weights = [[0.0; 4]; MAX_MORPH_TARGETS / 4];
-        let count = morph_weights.len().min(MAX_MORPH_TARGETS);
-        for (i, w) in morph_weights.iter().take(count).enumerate() {
-            weights[i / 4][i % 4] = *w;
-        }
-        Self {
-            joints,
-            morph_weights: weights,
-            morph_info: [count as u32, 0, 0, 0],
-        }
+        SKIN_HEADER_BYTES + active * 64
     }
 }
 
-/// WGSL shared by the skinned shaders: the joint palette with morph weights
-/// (group 1) and the morph table, and `morph_vertex`, which adds the morph
-/// offsets of a vertex to its bind-pose position and normal.
-pub const SKIN_WGSL: &str = r#"
-struct Joints {
-    m: array<mat4x4<f32>, 128>,
+/// Workgroup size of `cs_skin`.
+pub const SKIN_WORKGROUP: u32 = 64;
+
+/// Single-pass GPU compute skinning shader: applies morph targets + 4-bone LBS
+/// in object space and stores `(position, normal)` into `dst`.
+const SKIN_COMPUTE_WGSL: &str = r#"
+struct SkinParams {
+    info: vec4<u32>,
     morph_w: array<vec4<f32>, 16>,
-    morph_info: vec4<u32>,
+    joints: array<mat4x4<f32>, 128>,
 };
 
-@group(1) @binding(0) var<uniform> bones: Joints;
-// Per morph table row and target: position offset (x, y | z, -) and normal
-// offset (x, y | z, -) as half floats.
-@group(1) @binding(1) var<storage, read> morph_table: array<vec4<u32>>;
-// Last frame's palette with the model transform already applied (world
-// joints) and last frame's morph weights: where each vertex was, for the
-// motion vectors (see `vs_velocity`).
-@group(1) @binding(2) var<uniform> prev_bones: Joints;
-
-struct Morphed {
-    p: vec3<f32>,
-    n: vec3<f32>,
+struct SkinSource {
+    px: f32,
+    py: f32,
+    pz: f32,
+    morph: u32,
+    nx: f32,
+    ny: f32,
+    nz: f32,
+    joints: u32,
+    weights: vec4<f32>,
 };
 
-fn morph_vertex(row: u32, p: vec3<f32>, n: vec3<f32>) -> Morphed {
-    var out = Morphed(p, n);
-    let count = bones.morph_info.x;
-    if row == 0xffffffffu || count == 0u {
-        return out;
+struct DeformedVertex {
+    px: f32,
+    py: f32,
+    pz: f32,
+    nx: f32,
+    ny: f32,
+    nz: f32,
+};
+
+@group(0) @binding(0) var<uniform> params: SkinParams;
+@group(0) @binding(1) var<storage, read> src: array<SkinSource>;
+@group(0) @binding(2) var<storage, read> morph_table: array<vec4<u32>>;
+@group(0) @binding(3) var<storage, read_write> dst: array<DeformedVertex>;
+// Loose cloth (see `cloth.rs`): each source vertex's slot in `cloth`, where
+// the character's simulation put it (model space), or none.
+@group(0) @binding(4) var<storage, read> cloth_slot: array<u32>;
+@group(0) @binding(5) var<storage, read> cloth: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if i >= params.info.x {
+        return;
     }
-    for (var t = 0u; t < count; t++) {
-        let w = bones.morph_w[t / 4u][t % 4u];
-        if w == 0.0 {
-            continue;
+    let v = src[i];
+    var p = vec3<f32>(v.px, v.py, v.pz);
+    var n = vec3<f32>(v.nx, v.ny, v.nz);
+    let mcount = params.info.y;
+    if v.morph != 0xffffffffu && mcount > 0u {
+        let base = v.morph * mcount;
+        for (var t = 0u; t < mcount; t++) {
+            let w = params.morph_w[t >> 2u][t & 3u];
+            if w == 0.0 {
+                continue;
+            }
+            let d = morph_table[base + t];
+            p += w * vec3<f32>(unpack2x16float(d.x), unpack2x16float(d.y).x);
+            n += w * vec3<f32>(unpack2x16float(d.z), unpack2x16float(d.w).x);
         }
-        let d = morph_table[row * count + t];
-        out.p += w * vec3<f32>(unpack2x16float(d.x), unpack2x16float(d.y).x);
-        out.n += w * vec3<f32>(unpack2x16float(d.z), unpack2x16float(d.w).x);
     }
-    return out;
-}
-
-// Where loose cloth is now (model space), from the character's cloth
-// simulation (see `cloth.rs`): a vertex with a slot takes it instead of its
-// skinned place.
-@group(1) @binding(3) var<storage, read> cloth: array<vec4<f32>>;
-
-fn cloth_or(slot: u32, skinned: vec3<f32>) -> vec3<f32> {
-    if slot == 0xffffffffu {
-        return skinned;
+    let j0 = v.joints & 0xffu;
+    let j1 = (v.joints >> 8u) & 0xffu;
+    let j2 = (v.joints >> 16u) & 0xffu;
+    let j3 = (v.joints >> 24u) & 0xffu;
+    var skin = params.joints[j0] * v.weights.x;
+    if v.weights.y != 0.0 {
+        skin += params.joints[j1] * v.weights.y;
     }
-    return cloth[slot].xyz;
-}
-
-// `morph_vertex` with last frame's weights (position only).
-fn morph_position_prev(row: u32, p: vec3<f32>) -> vec3<f32> {
-    var out = p;
-    let count = prev_bones.morph_info.x;
-    if row == 0xffffffffu || count == 0u {
-        return out;
+    if v.weights.z != 0.0 {
+        skin += params.joints[j2] * v.weights.z;
     }
-    for (var t = 0u; t < count; t++) {
-        let w = prev_bones.morph_w[t / 4u][t % 4u];
-        if w == 0.0 {
-            continue;
-        }
-        let d = morph_table[row * count + t];
-        out += w * vec3<f32>(unpack2x16float(d.x), unpack2x16float(d.y).x);
+    if v.weights.w != 0.0 {
+        skin += params.joints[j3] * v.weights.w;
     }
-    return out;
+    var sp = (skin * vec4<f32>(p, 1.0)).xyz;
+    let sn = (skin * vec4<f32>(n, 0.0)).xyz;
+    let slot = cloth_slot[i];
+    if slot != 0xffffffffu {
+        sp = cloth[slot].xyz;
+    }
+    dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
 }
 "#;
 
@@ -200,7 +374,7 @@ fn pack_half2(a: f32, b: f32) -> u32 {
 
 /// A model's morph table: the rows of each mesh's vertices (one row per
 /// vertex some target moves, [`NO_MORPH`] for the rest) and the table, one
-/// `[u32; 4]` per row and target (see [`SKIN_WGSL`]).
+/// `[u32; 4]` per row and target.
 pub fn morph_table(model: &AnimatedModel) -> (Vec<Vec<u32>>, Vec<[u32; 4]>) {
     let targets = model.morph_targets.len();
     let mut rows: Vec<Vec<u32>> = Vec::with_capacity(model.meshes.len());
@@ -258,23 +432,60 @@ pub fn upload_morph_table(device: &wgpu::Device, table: &[[u32; 4]]) -> wgpu::Bu
     })
 }
 
+/// Upload a model's packed compute-skinning source vertices (1-vertex dummy
+/// when empty so storage bindings are always non-zero).
+pub fn upload_skin_sources(device: &wgpu::Device, sources: &[SkinSourceVertex]) -> wgpu::Buffer {
+    let dummy = [SkinSourceVertex::zeroed()];
+    let data = if sources.is_empty() {
+        &dummy[..]
+    } else {
+        sources
+    };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("skinned-compute-sources"),
+        contents: bytemuck::cast_slice(data),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+/// Upload a model's per-source-vertex cloth slots (one [`NO_CLOTH`] for none).
+pub fn upload_cloth_slots(device: &wgpu::Device, slots: &[u32]) -> wgpu::Buffer {
+    let none = [NO_CLOTH];
+    let data = if slots.is_empty() { &none[..] } else { slots };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("skinned-cloth-slots"),
+        contents: bytemuck::cast_slice(data),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+/// Whether `mesh` is completely opaque (no vertex alpha < 0.999 and no albedo
+/// texel alpha < 255), so depth prepass and motion vectors can skip alpha tests.
+pub fn skin_mesh_is_solid(mesh: &SkinMesh) -> bool {
+    if mesh.colors.iter().any(|c| c.w < 0.999) {
+        return false;
+    }
+    match &mesh.albedo {
+        None => true,
+        Some(map) => map.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255),
+    }
+}
+
+/// Pre-skinned world, depth-prepass, and cutout motion-vector shaders.
+/// Reads deformed `(position, normal)` from `deformed[cur_slot]` directly.
 const SKINNED_SHADER: &str = r#"
-@group(2) @binding(0) var albedo_tex: texture_2d<f32>;
-@group(2) @binding(1) var albedo_sampler: sampler;
+@group(1) @binding(0) var albedo_tex: texture_2d<f32>;
+@group(1) @binding(1) var albedo_sampler: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) uv: vec2<f32>,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(14) cloth: u32,
-    @location(15) morph: u32,
 };
 
 struct VsOut {
@@ -288,28 +499,52 @@ struct VsOut {
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var skin = mat4x4<f32>(
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-    );
-    skin += bones.m[v.joints.x] * v.weights.x;
-    skin += bones.m[v.joints.y] * v.weights.y;
-    skin += bones.m[v.joints.z] * v.weights.z;
-    skin += bones.m[v.joints.w] * v.weights.w;
-
-    let bind = morph_vertex(v.morph, v.position, v.normal);
-    let skinned_pos = vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
-    let skinned_n = skin * vec4<f32>(bind.n, 0.0);
-    let world = model * skinned_pos;
+    let world = model * vec4<f32>(v.position, 1.0);
     var out: VsOut;
     out.clip = u.view_proj * world;
-    out.world_n = safe_normal((model * skinned_n).xyz);
+    out.world_n = safe_normal((model * vec4<f32>(v.normal, 0.0)).xyz);
     out.color = v.color;
     out.world_p = world.xyz;
     out.uv = v.uv;
     return out;
+}
+
+struct DepthCutoutIn {
+    @location(0) position: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+};
+
+struct DepthCutoutOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) color_a: f32,
+    @location(1) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_depth_cutout(v: DepthCutoutIn) -> DepthCutoutOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let world = model * vec4<f32>(v.position, 1.0);
+    return DepthCutoutOut(u.view_proj * world, v.color.a, v.uv);
+}
+
+struct DepthSolidIn {
+    @location(0) position: vec3<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+};
+
+@vertex
+fn vs_depth_solid(v: DepthSolidIn) -> @builtin(position) @invariant vec4<f32> {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let world = model * vec4<f32>(v.position, 1.0);
+    return u.view_proj * world;
 }
 
 struct EyeSurface {
@@ -336,7 +571,7 @@ fn eye_texture_uv(uv: vec2<f32>, center: vec2<f32>) -> vec2<f32> {
 // The eye's texture coordinate and shade at one point of its surface (the
 // cornea and white). The UV's gradient on the surface comes from screen
 // derivatives (the cotangent frame), so world offsets turn into UV ones.
-fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> EyeSurface {
+fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, dp_x: vec3<f32>, dp_y: vec3<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> EyeSurface {
     var out: EyeSurface;
     out.occlusion = 1.0;
     // The iris's radius on the mesh, in UV.
@@ -347,8 +582,6 @@ fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_
     out.uv = eye_texture_uv(uv, center);
     let d = uv - center;
     let r = length(d) / radius;
-    let dp_x = dpdx(p);
-    let dp_y = dpdy(p);
     let c_y = cross(dp_y, n);
     let c_x = cross(n, dp_x);
     let det = dot(dp_x, c_y);
@@ -394,6 +627,11 @@ fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // Derivatives in uniform control flow before the alpha discard below.
+    let dp_x = dpdx(in.world_p);
+    let dp_y = dpdy(in.world_p);
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
     var geo_n = safe_normal(in.world_n);
     if (!front) {
         geo_n = -geo_n;
@@ -401,45 +639,21 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Eyes: the normal faces the viewer whichever way the triangle winds
     // (exports often wind some of an eye's triangles the other way round,
     // and a normal turned inward lights them as white splinters).
+    var tex_uv = in.uv;
+    var eye_occ = 1.0;
+    var catchlight = vec3<f32>(0.0);
     if mat.eye_shape.x > 0.0 {
         geo_n = safe_normal(in.world_n);
         if dot(geo_n, u.eye - in.world_p) < 0.0 {
             geo_n = -geo_n;
         }
-    }
-    let n = mapped_normal(geo_n, in.world_p, in.uv);
-    let orm = material_orm(in.uv);
-    let l = normalize(u.light_dir);
-    let ndl = max(dot(n, l), 0.0);
-    let wrap = ndl * 0.5 + 0.5;
-    // The material's look (skin, hair, cloth) for every light below.
-    // Light scatters a few millimetres under skin, so the soft band it makes
-    // at the shadow line is wide where the skin curves tightly (nose, ears,
-    // lips: it shows) and narrow on a flat cheek. Curvature from how fast the
-    // normal turns per metre on screen, full at a 1 cm radius.
-    let curvature = length(fwidth(geo_n)) / max(length(fwidth(in.world_p)), 1e-6);
-    look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
-    look.sheen = mat.sheen;
-    look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
-    if mat.strand.x > 0.0 {
-        look.strand = vec4<f32>(uv_direction(n, in.world_p, in.uv, mat.strand.y), mat.strand.x);
-    }
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
-    // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
-    // where the bent view ray meets it; a dark limbal ring; the lids shade
-    // the white; the cornea is a wet mirror.
-    let duv_x = dpdx(in.uv);
-    let duv_y = dpdy(in.uv);
-    var tex_uv = in.uv;
-    var eye_occ = 1.0;
-    var roughness = mat.roughness * orm.y;
-    var catchlight = vec3<f32>(0.0);
-    if mat.eye_shape.x > 0.0 {
+        // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
+        // where the bent view ray meets it; a dark limbal ring; the lids shade
+        // the white; the cornea is a wet mirror.
         let eye_n = geo_n;
-        let e = eye_surface(in.uv, in.world_p, eye_n, duv_x, duv_y);
+        let e = eye_surface(in.uv, in.world_p, eye_n, dp_x, dp_y, duv_x, duv_y);
         tex_uv = e.uv;
         eye_occ = e.occlusion;
-        roughness = 0.04;
         look.coat = mat.strand.z;
         // The catchlight: the bright sky above and behind the viewer seen in
         // the cornea's mirror, a soft disc where the surface faces halfway
@@ -451,9 +665,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let disc = smoothstep(0.975, 0.988, nh);
         catchlight = u.sky_up * (0.5 * mat.strand.z * disc * e.occlusion);
     }
+    // Light scatters a few millimetres under skin, so the soft band it makes
+    // at the shadow line is wide where the skin curves tightly (nose, ears,
+    // lips: it shows) and narrow on a flat cheek. Curvature from how fast the
+    // normal turns per metre on screen, full at a 1 cm radius. Computed only
+    // for materials that scatter (mat.scatter is uniform).
+    var curvature = 0.0;
+    if any(mat.scatter.rgb > vec3<f32>(0.0)) {
+        curvature = length(fwidth(geo_n)) / max(length(abs(dp_x) + abs(dp_y)), 1e-6);
+    }
     let texel = textureSampleGrad(albedo_tex, albedo_sampler, tex_uv, duv_x, duv_y);
     var base = in.color * texel;
-    base = vec4<f32>(base.rgb * eye_occ, base.a);
     // Under MSAA alpha becomes coverage (soft lashes, hair cards). Without it
     // the cut moves per pixel and frame (hashed alpha), so TAA blends a
     // strand's soft edge and thin tip instead of cutting it at half: hair
@@ -466,35 +688,73 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if base.a < cut {
         discard;
     }
+    base = vec4<f32>(base.rgb * eye_occ, base.a);
+    let lod_k = exp2(u.weathering.w);
+    let duv_x_lod = duv_x * lod_k;
+    let duv_y_lod = duv_y * lod_k;
+    var n = geo_n;
+    if mat.has_normal >= 0.5 || mat.strand.x > 0.0 {
+        let frame = cotangent_frame(geo_n, dp_x, dp_y, duv_x, duv_y);
+        if mat.has_normal >= 0.5 {
+            n = mapped_normal_frame(geo_n, in.uv, frame, duv_x_lod, duv_y_lod).xyz;
+        }
+        if mat.strand.x > 0.0 {
+            look.strand = vec4<f32>(uv_direction_frame(n, frame, mat.strand.y), mat.strand.x);
+        }
+    }
+    let orm = material_orm_grad(in.uv, duv_x_lod, duv_y_lod);
+    let roughness = select(mat.roughness * orm.y, 0.04, mat.eye_shape.x > 0.0);
+    // The material's look (skin, hair, cloth) for every light below.
+    look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
+    look.sheen = mat.sheen;
+    look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
+    let l = normalize(u.light_dir);
+    let ndl = max(dot(n, l), 0.0);
+    let wrap = ndl * 0.5 + 0.5;
+    let vis = sun_visibility(in.world_p, geo_n, u.eye);
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,
-            mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ)
+            mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ, in.clip.xy)
         + base.rgb * torch_light(in.world_p, n)
-        + material_emission(in.uv)
+        + material_emission_grad(in.uv, duv_x_lod, duv_y_lod)
         + catchlight;
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
 }
 
-// Depth prepass: only texels the shaded pass covers on every sample, so
+// Cutout depth prepass: only texels the shaded pass covers on every sample, so
 // see-through parts (lash cards, hair strands) never hide what is behind.
 @fragment
-fn fs_depth(in: VsOut) {
+fn fs_depth(in: DepthCutoutOut) {
     let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
-    if in.color.a * texel.a < 0.999 {
+    if in.color_a * texel.a < 0.999 {
         discard;
     }
 }
 
 // Motion vectors (see `super::motion`): how far each covered pixel's
 // surface moved on screen since last frame, camera and character both.
-// The position is worked out exactly as in `vs_main`, so the pass's depth
-// test matches the depth the character left in the scene.
+// Current and previous deformed positions come straight from `deformed[0/1]`.
 struct Motion {
     cur_vp: mat4x4<f32>,
     prev_vp: mat4x4<f32>,
 };
-@group(3) @binding(0) var<uniform> motion: Motion;
+@group(2) @binding(0) var<uniform> motion: Motion;
+
+struct VelIn {
+    @location(0) position: vec3<f32>,
+    @location(1) prev_position: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+    @location(10) p0: vec4<f32>,
+    @location(11) p1: vec4<f32>,
+    @location(12) p2: vec4<f32>,
+    @location(13) p3: vec4<f32>,
+};
 
 struct VelOut {
     @builtin(position) @invariant clip: vec4<f32>,
@@ -505,35 +765,11 @@ struct VelOut {
 };
 
 @vertex
-fn vs_velocity(v: VsIn) -> VelOut {
+fn vs_velocity(v: VelIn) -> VelOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var skin = mat4x4<f32>(
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-    );
-    skin += bones.m[v.joints.x] * v.weights.x;
-    skin += bones.m[v.joints.y] * v.weights.y;
-    skin += bones.m[v.joints.z] * v.weights.z;
-    skin += bones.m[v.joints.w] * v.weights.w;
-
-    let bind = morph_vertex(v.morph, v.position, v.normal);
-    let skinned_pos = vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
-    let world = model * skinned_pos;
-
-    var prev_skin = mat4x4<f32>(
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-    );
-    prev_skin += prev_bones.m[v.joints.x] * v.weights.x;
-    prev_skin += prev_bones.m[v.joints.y] * v.weights.y;
-    prev_skin += prev_bones.m[v.joints.z] * v.weights.z;
-    prev_skin += prev_bones.m[v.joints.w] * v.weights.w;
-    let prev_world = prev_skin * vec4<f32>(morph_position_prev(v.morph, v.position), 1.0);
-
+    let prev_model = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3);
+    let world = model * vec4<f32>(v.position, 1.0);
+    let prev_world = prev_model * vec4<f32>(v.prev_position, 1.0);
     var out: VelOut;
     out.clip = u.view_proj * world;
     out.color_a = v.color.a;
@@ -563,46 +799,115 @@ fn fs_velocity(in: VelOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Motion-vector shader for solid (non-cutout) skinned submeshes: no albedo
+/// texture fetch and no discard, preserving hardware Early-Z.
+const SKINNED_VELOCITY_SOLID_WGSL: &str = r#"
+struct Motion {
+    cur_vp: mat4x4<f32>,
+    prev_vp: mat4x4<f32>,
+};
+@group(1) @binding(0) var<uniform> motion: Motion;
+
+struct VelSolidIn {
+    @location(0) position: vec3<f32>,
+    @location(1) prev_position: vec3<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+    @location(10) p0: vec4<f32>,
+    @location(11) p1: vec4<f32>,
+    @location(12) p2: vec4<f32>,
+    @location(13) p3: vec4<f32>,
+};
+
+struct VelSolidOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) cur: vec4<f32>,
+    @location(1) prev: vec4<f32>,
+};
+
+@vertex
+fn vs_velocity_solid(v: VelSolidIn) -> VelSolidOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let prev_model = mat4x4<f32>(v.p0, v.p1, v.p2, v.p3);
+    let world = model * vec4<f32>(v.position, 1.0);
+    let prev_world = prev_model * vec4<f32>(v.prev_position, 1.0);
+    return VelSolidOut(
+        u.view_proj * world,
+        motion.cur_vp * world,
+        motion.prev_vp * prev_world,
+    );
+}
+
+@fragment
+fn fs_velocity_solid(in: VelSolidOut) -> @location(0) vec4<f32> {
+    let cur = in.cur.xy / in.cur.w;
+    let prev = in.prev.xy / in.prev.w;
+    return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
+}
+"#;
+
 /// The skinned shaders' whole source for a world pass with `samples` MSAA samples.
 fn skinned_source(samples: u32) -> String {
     format!(
-        "const SKIN_ALPHA_CUT: f32 = {};\nconst SKIN_ALPHA_DITHER: bool = {};\n{}{SKIN_WGSL}{SKINNED_SHADER}{}",
+        "const SKIN_ALPHA_CUT: f32 = {};\nconst SKIN_ALPHA_DITHER: bool = {};\n{}{SKINNED_SHADER}{}",
         if samples > 1 { "0.0" } else { "0.5" },
         samples == 1,
         super::pipeline::scene_shader_prefix(),
-        super::material::material_wgsl(2)
+        super::material::material_wgsl(1)
+    )
+}
+
+fn velocity_solid_source() -> String {
+    format!(
+        "{}{SKINNED_VELOCITY_SOLID_WGSL}",
+        super::pipeline::SCENE_UNIFORMS_WGSL
     )
 }
 
 pub struct SkinnedPipelines {
+    pub compute_skin: wgpu::ComputePipeline,
+    pub compute_skin_layout: wgpu::BindGroupLayout,
     pub opaque: wgpu::RenderPipeline,
+    /// After a depth prepass: same shading, depth test only (restores Early-Z).
+    pub opaque_nowrite: wgpu::RenderPipeline,
     pub opaque_portal: wgpu::RenderPipeline,
-    /// Depth-only twin of `opaque` for the depth prepass.
+    /// Cutout depth prepass (hair cards, eyelashes, cloth hems with alpha < 1).
     pub depth_prepass: wgpu::RenderPipeline,
-    /// Writes motion vectors into [`super::motion::MOTION_FORMAT`] against
-    /// the scene's finished depth (none under MSAA; see `super::motion`).
+    /// Solid depth-only prepass (`fragment: None`, no albedo bind or texture fetch).
+    pub depth_prepass_solid: wgpu::RenderPipeline,
+    /// Writes motion vectors for cutout submeshes (none under MSAA).
     pub velocity: Option<wgpu::RenderPipeline>,
-    pub joint_bind_layout: wgpu::BindGroupLayout,
+    /// Writes motion vectors for solid submeshes without alpha test (none under MSAA).
+    pub velocity_solid: Option<wgpu::RenderPipeline>,
 }
 
-pub fn joint_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("joint-layout"),
+pub fn create_skinned_pipelines(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    scene_bind_layout: &wgpu::BindGroupLayout,
+    albedo_layout: &wgpu::BindGroupLayout,
+    motion_layout: &wgpu::BindGroupLayout,
+) -> SkinnedPipelines {
+    let compute_skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("skin-compute-layout"),
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: None,
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<SkinParams>() as u64
+                    ),
                 },
                 count: None,
             },
-            // The model's morph table.
             wgpu::BindGroupLayoutEntry {
                 binding: 1,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
@@ -610,21 +915,39 @@ pub fn joint_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
-            // Last frame's palette in world space, for motion vectors.
             wgpu::BindGroupLayoutEntry {
                 binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
                 count: None,
             },
-            // Where the character's loose cloth is (see `crate::cloth`).
             wgpu::BindGroupLayoutEntry {
                 binding: 3,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
@@ -633,17 +956,25 @@ pub fn joint_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 count: None,
             },
         ],
-    })
-}
+    });
+    let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("skin-compute-shader"),
+        source: wgpu::ShaderSource::Wgsl(SKIN_COMPUTE_WGSL.into()),
+    });
+    let compute_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("skin-compute-pipeline-layout"),
+        bind_group_layouts: &[&compute_skin_layout],
+        push_constant_ranges: &[],
+    });
+    let compute_skin = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("skin-compute"),
+        layout: Some(&compute_pl),
+        module: &compute_shader,
+        entry_point: Some("cs_skin"),
+        compilation_options: Default::default(),
+        cache: crate::render::pipeline_cache::get(device).as_ref(),
+    });
 
-pub fn create_skinned_pipelines(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    scene_bind_layout: &wgpu::BindGroupLayout,
-    joint_bind_layout: wgpu::BindGroupLayout,
-    albedo_layout: &wgpu::BindGroupLayout,
-    motion_layout: &wgpu::BindGroupLayout,
-) -> SkinnedPipelines {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("skinned-shader"),
         source: wgpu::ShaderSource::Wgsl(skinned_source(super::stencil::scene_samples()).into()),
@@ -651,22 +982,16 @@ pub fn create_skinned_pipelines(
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("skinned-pipeline-layout"),
-        bind_group_layouts: &[scene_bind_layout, &joint_bind_layout, albedo_layout],
+        bind_group_layouts: &[scene_bind_layout, albedo_layout],
+        push_constant_ranges: &[],
+    });
+    let depth_solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("skinned-depth-solid-layout"),
+        bind_group_layouts: &[scene_bind_layout],
         push_constant_ranges: &[],
     });
 
-    let instance_layout = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            6 => Float32x4,
-            7 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-        ],
-    };
-
-    let make = |label: &str, depth_stencil: wgpu::DepthStencilState, shaded: bool| {
+    let make_shaded = |label: &str, depth_stencil: wgpu::DepthStencilState| {
         let color_targets = [Some(wgpu::ColorTargetState {
             format,
             blend: Some(wgpu::BlendState::REPLACE),
@@ -678,13 +1003,17 @@ pub fn create_skinned_pipelines(
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[SkinnedVertex::LAYOUT, instance_layout.clone()],
+                buffers: &[
+                    DeformedVertex::LAYOUT,
+                    StaticSkinnedVertex::SHADED_LAYOUT,
+                    SkinnedInstanceRaw::CUR_LAYOUT,
+                ],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if shaded { "fs_main" } else { "fs_depth" }),
-                targets: if shaded { &color_targets } else { &[] },
+                entry_point: Some("fs_main"),
+                targets: &color_targets,
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState {
@@ -695,46 +1024,94 @@ pub fn create_skinned_pipelines(
             },
             depth_stencil: Some(depth_stencil),
             // The shaded passes turn alpha into coverage.
-            multisample: super::stencil::scene_multisample(shaded),
+            multisample: super::stencil::scene_multisample(true),
             multiview: None,
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         })
     };
 
-    let opaque = make(
+    let opaque = make_shaded(
         "skinned-opaque",
         super::stencil::scene_depth_stencil_unmasked(),
-        true,
     );
-    let opaque_portal = make(
+    let opaque_nowrite = make_shaded(
+        "skinned-opaque-nowrite",
+        super::stencil::scene_depth_stencil_unmasked_write(false),
+    );
+    let opaque_portal = make_shaded(
         "skinned-opaque-portal",
         super::stencil::scene_depth_stencil_masked(),
-        true,
     );
-    let depth_prepass = make(
-        "skinned-depth-prepass",
-        super::stencil::scene_depth_stencil_unmasked(),
-        false,
-    );
+    let depth_prepass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("skinned-depth-prepass"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_depth_cutout"),
+            buffers: &[
+                DeformedVertex::POS_LAYOUT,
+                StaticSkinnedVertex::SHADED_LAYOUT,
+                SkinnedInstanceRaw::CUR_LAYOUT,
+            ],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_depth"),
+            targets: &[],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked()),
+        multisample: super::stencil::scene_multisample(false),
+        multiview: None,
+        cache: crate::render::pipeline_cache::get(device).as_ref(),
+    });
+    let depth_prepass_solid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("skinned-depth-prepass-solid"),
+        layout: Some(&depth_solid_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_depth_solid"),
+            buffers: &[DeformedVertex::POS_LAYOUT, SkinnedInstanceRaw::CUR_LAYOUT],
+            compilation_options: Default::default(),
+        },
+        fragment: None,
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked()),
+        multisample: super::stencil::scene_multisample(false),
+        multiview: None,
+        cache: crate::render::pipeline_cache::get(device).as_ref(),
+    });
 
-    let velocity = (super::stencil::scene_samples() == 1).then(|| {
+    let (velocity, velocity_solid) = if super::stencil::scene_samples() == 1 {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("skinned-velocity-layout"),
-            bind_group_layouts: &[
-                scene_bind_layout,
-                &joint_bind_layout,
-                albedo_layout,
-                motion_layout,
-            ],
+            bind_group_layouts: &[scene_bind_layout, albedo_layout, motion_layout],
             push_constant_ranges: &[],
         });
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let vel = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("skinned-velocity"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_velocity"),
-                buffers: &[SkinnedVertex::LAYOUT, instance_layout.clone()],
+                buffers: &[
+                    DeformedVertex::POS_LAYOUT,
+                    DeformedVertex::PREV_POS_LAYOUT,
+                    StaticSkinnedVertex::SHADED_LAYOUT,
+                    SkinnedInstanceRaw::MOTION_LAYOUT,
+                ],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -757,33 +1134,94 @@ pub fn create_skinned_pipelines(
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: crate::render::pipeline_cache::get(device).as_ref(),
-        })
-    });
+        });
+
+        let solid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("skinned-velocity-solid-shader"),
+            source: wgpu::ShaderSource::Wgsl(velocity_solid_source().into()),
+        });
+        let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("skinned-velocity-solid-layout"),
+            bind_group_layouts: &[scene_bind_layout, motion_layout],
+            push_constant_ranges: &[],
+        });
+        let vel_solid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("skinned-velocity-solid"),
+            layout: Some(&solid_layout),
+            vertex: wgpu::VertexState {
+                module: &solid_shader,
+                entry_point: Some("vs_velocity_solid"),
+                buffers: &[
+                    DeformedVertex::POS_LAYOUT,
+                    DeformedVertex::PREV_POS_LAYOUT,
+                    SkinnedInstanceRaw::MOTION_LAYOUT,
+                ],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &solid_shader,
+                entry_point: Some("fs_velocity_solid"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: super::motion::MOTION_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(super::motion::depth_test_state()),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: crate::render::pipeline_cache::get(device).as_ref(),
+        });
+        (Some(vel), Some(vel_solid))
+    } else {
+        (None, None)
+    };
 
     SkinnedPipelines {
+        compute_skin,
+        compute_skin_layout,
         opaque,
+        opaque_nowrite,
         opaque_portal,
         depth_prepass,
+        depth_prepass_solid,
         velocity,
-        joint_bind_layout,
+        velocity_solid,
     }
 }
 
 #[derive(Clone)]
 pub struct GpuSkinnedMesh {
+    /// Holds [`StaticSkinnedVertex`] for compute-skinned characters, or
+    /// [`SkinnedVertex`] for baked crowd meshes (`crowd.rs`).
     pub vertex_buf: wgpu::Buffer,
     pub index_buf: wgpu::Buffer,
     pub index_count: u32,
+    /// First vertex of this submesh inside the model's packed deformed buffer.
+    pub vertex_offset: u32,
+    /// Vertex count of this submesh inside the model's packed deformed buffer.
+    pub vertex_count: u32,
+    /// True when the submesh has no alpha cutout (opaque vertex colors and
+    /// opaque albedo map), enabling `fragment: None` depth prepass and
+    /// early-Z motion vectors.
+    pub solid: bool,
+    /// Each detail level's indices in `index_buf` (level 0 the mesh).
+    levels: [std::ops::Range<u32>; 4],
     pub albedo_bind: wgpu::BindGroup,
     /// The shared maps the bind group uses, kept alive with it.
     _maps: Vec<Arc<SharedMap>>,
 }
 
 impl GpuSkinnedMesh {
-    /// Uploads `mesh`'s vertices and indices, textured with `material`'s
-    /// maps (the mesh itself, or for a crowd's simplified far mesh the
-    /// mesh it was made from). Maps come from `cache`, so characters that
-    /// share a texture share one GPU copy.
+    /// Uploads `mesh`'s full [`SkinnedVertex`] buffer and indices (used by
+    /// `crowd.rs`, which skins from baked textures in the vertex shader).
     #[allow(clippy::too_many_arguments)]
     pub fn upload(
         device: &wgpu::Device,
@@ -795,15 +1233,102 @@ impl GpuSkinnedMesh {
         mesh: &SkinMesh,
         material: &SkinMesh,
         vertices: &[SkinnedVertex],
+        lods: &[Vec<u32>],
     ) -> Self {
         let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-vertices"),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        Self::finish_upload(
+            device,
+            queue,
+            albedo_layout,
+            material_sampler,
+            neutral,
+            cache,
+            mesh,
+            material,
+            vertex_buf,
+            0,
+            vertices.len() as u32,
+            false,
+            lods,
+        )
+    }
+
+    /// Uploads a compute-skinned submesh's [`StaticSkinnedVertex`] buffer and
+    /// LOD index lists.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload_static(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        albedo_layout: &wgpu::BindGroupLayout,
+        material_sampler: &wgpu::Sampler,
+        neutral: &NeutralMaps,
+        cache: &mut MapCache,
+        mesh: &SkinMesh,
+        vertices: &[StaticSkinnedVertex],
+        vertex_offset: u32,
+        solid: bool,
+        lods: &[Vec<u32>],
+    ) -> Self {
+        let dummy = [StaticSkinnedVertex::zeroed()];
+        let data = if vertices.is_empty() {
+            &dummy[..]
+        } else {
+            vertices
+        };
+        let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("skinned-static-vertices"),
+            contents: bytemuck::cast_slice(data),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Self::finish_upload(
+            device,
+            queue,
+            albedo_layout,
+            material_sampler,
+            neutral,
+            cache,
+            mesh,
+            mesh,
+            vertex_buf,
+            vertex_offset,
+            vertices.len() as u32,
+            solid,
+            lods,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        albedo_layout: &wgpu::BindGroupLayout,
+        material_sampler: &wgpu::Sampler,
+        neutral: &NeutralMaps,
+        cache: &mut MapCache,
+        mesh: &SkinMesh,
+        material: &SkinMesh,
+        vertex_buf: wgpu::Buffer,
+        vertex_offset: u32,
+        vertex_count: u32,
+        solid: bool,
+        lods: &[Vec<u32>],
+    ) -> Self {
+        // The detail levels follow the mesh's own indices.
+        let mut indices = mesh.indices.clone();
+        let full = 0..mesh.indices.len() as u32;
+        let mut levels = [full.clone(), full.clone(), full.clone(), full];
+        for (k, lod) in lods.iter().take(3).enumerate() {
+            let start = indices.len() as u32;
+            indices.extend_from_slice(lod);
+            levels[k + 1] = start..indices.len() as u32;
+        }
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-indices"),
-            contents: bytemuck::cast_slice(&mesh.indices),
+            contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
         let (material, maps) = GpuMaterial::shared(
@@ -820,9 +1345,18 @@ impl GpuSkinnedMesh {
             vertex_buf,
             index_buf,
             index_count: mesh.indices.len() as u32,
+            vertex_offset,
+            vertex_count,
+            solid,
+            levels,
             albedo_bind: material.bind,
             _maps: maps,
         }
+    }
+
+    /// The indices to draw at detail `level` (0 to 3; see [`skin_level`]).
+    pub fn level(&self, level: usize) -> std::ops::Range<u32> {
+        self.levels[level.min(3)].clone()
     }
 
     /// Video memory of the vertex and index buffers (bytes).
@@ -831,13 +1365,36 @@ impl GpuSkinnedMesh {
     }
 }
 
-/// A mesh's vertices as the skinned pipelines read them (arithmetic only:
-/// made off the main thread, see [`SkinPrep`]).
-pub fn skinned_vertices(
-    mesh: &SkinMesh,
-    morph_rows: Option<&[u32]>,
-    cloth: Option<&std::collections::HashMap<u32, u32>>,
-) -> Vec<SkinnedVertex> {
+/// Shared GPU data for one [`AnimatedModel`], referenced by every character
+/// wearing that model.
+#[derive(Clone)]
+pub struct GpuSkinnedModel {
+    pub meshes: Vec<GpuSkinnedMesh>,
+    /// Packed bind-pose positions, normals, joints, weights and morph rows for
+    /// every submesh, read by `cs_skin`.
+    pub source_buf: wgpu::Buffer,
+    pub morph_table: wgpu::Buffer,
+    /// Each packed source vertex's cloth slot, or [`NO_CLOTH`].
+    pub cloth_slots: wgpu::Buffer,
+    /// How many cloth particles the model's simulation has.
+    pub cloth_particles: u32,
+    pub total_vertices: u32,
+}
+
+impl GpuSkinnedModel {
+    pub fn buffer_bytes(&self) -> u64 {
+        self.meshes
+            .iter()
+            .map(GpuSkinnedMesh::buffer_bytes)
+            .sum::<u64>()
+            + self.source_buf.size()
+            + self.morph_table.size()
+            + self.cloth_slots.size()
+    }
+}
+
+/// A mesh's vertices as the crowd pipeline reads them.
+pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<SkinnedVertex> {
     let normals = mesh.sound_normals();
     (0..mesh.positions.len())
         .map(|i| SkinnedVertex {
@@ -851,22 +1408,60 @@ pub fn skinned_vertices(
                 .and_then(|r| r.get(i))
                 .copied()
                 .unwrap_or(NO_MORPH),
-            cloth: cloth
-                .and_then(|c| c.get(&(i as u32)))
-                .copied()
-                .unwrap_or(NO_CLOTH),
         })
         .collect()
 }
 
+/// Static attributes (`color`, `uv`, `bind_pos`) of one compute-skinned submesh.
+fn static_skinned_vertices(mesh: &SkinMesh) -> Vec<StaticSkinnedVertex> {
+    (0..mesh.positions.len())
+        .map(|i| StaticSkinnedVertex {
+            color: mesh.colors[i].into(),
+            uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+            bind_pos: mesh.positions[i].into(),
+        })
+        .collect()
+}
+
+/// Pack four joint indices (`0..MAX_JOINTS`) into one `u32`.
+fn pack_joints(joints: [u16; 4]) -> u32 {
+    let cap = (MAX_JOINTS - 1) as u16;
+    (joints[0].min(cap) as u32)
+        | ((joints[1].min(cap) as u32) << 8)
+        | ((joints[2].min(cap) as u32) << 16)
+        | ((joints[3].min(cap) as u32) << 24)
+}
+
+/// Compute-skinning input vertices for one submesh.
+fn append_skin_sources(mesh: &SkinMesh, morph_rows: &[u32], out: &mut Vec<SkinSourceVertex>) {
+    let normals = mesh.sound_normals();
+    out.reserve(mesh.positions.len());
+    for i in 0..mesh.positions.len() {
+        out.push(SkinSourceVertex {
+            position: mesh.positions[i].into(),
+            morph: morph_rows.get(i).copied().unwrap_or(NO_MORPH),
+            normal: normals[i].into(),
+            joints: pack_joints(mesh.joints[i]),
+            weights: mesh.weights[i],
+        });
+    }
+}
+
 /// Everything a model's first drawing needs that is only arithmetic: its
-/// vertices, morph table and reach, and its maps' hashes. Made on a
-/// background thread when the renderer first meets the model (30 to 360 ms
-/// for a dressed townsperson, a whole hitch on the main thread); the
-/// character is drawn from the frame it is ready, a frame or two later.
+/// static and compute-skinning vertices, solid/cutout tags, morph table, LODs,
+/// reach, and map hashes. Made on a background thread when the renderer first
+/// meets the model.
 pub struct SkinPrep {
-    pub vertices: Vec<Vec<SkinnedVertex>>,
+    pub static_vertices: Vec<Vec<StaticSkinnedVertex>>,
+    pub source_vertices: Vec<SkinSourceVertex>,
+    pub vertex_offsets: Vec<u32>,
+    pub solid: Vec<bool>,
+    /// Each mesh's coarser detail levels (see [`skin_lods`]).
+    pub lods: Vec<Vec<Vec<u32>>>,
     pub morph_table: Vec<[u32; 4]>,
+    /// Each source vertex's cloth slot, or [`NO_CLOTH`].
+    pub cloth_slots: Vec<u32>,
+    pub cloth_particles: u32,
     pub reach: Arc<SkinReach>,
 }
 
@@ -874,22 +1469,91 @@ impl SkinPrep {
     pub fn of(model: &AnimatedModel) -> Self {
         model.prepare();
         let (rows, morph_table) = morph_table(model);
-        let vertices = model
-            .meshes
-            .iter()
-            .zip(&rows)
-            .enumerate()
-            .map(|(i, (m, rows))| {
-                let cloth = model.cloth.as_ref().map(|c| c.slots(i));
-                skinned_vertices(m, Some(rows), cloth.as_ref())
-            })
-            .collect();
+        let mut static_vertices = Vec::with_capacity(model.meshes.len());
+        let mut source_vertices = Vec::new();
+        let mut vertex_offsets = Vec::with_capacity(model.meshes.len());
+        let mut solid = Vec::with_capacity(model.meshes.len());
+        let mut cloth_slots = Vec::new();
+        for (mi, (m, r)) in model.meshes.iter().zip(&rows).enumerate() {
+            let slots = model
+                .cloth
+                .as_ref()
+                .map(|c| c.slots(mi))
+                .unwrap_or_default();
+            cloth_slots.extend(
+                (0..m.positions.len() as u32).map(|v| slots.get(&v).copied().unwrap_or(NO_CLOTH)),
+            );
+            let offset = u32::try_from(source_vertices.len())
+                .expect("skinned model vertex count exceeds u32");
+            vertex_offsets.push(offset);
+            append_skin_sources(m, r, &mut source_vertices);
+            static_vertices.push(static_skinned_vertices(m));
+            solid.push(skin_mesh_is_solid(m));
+        }
+        let lods = model.meshes.iter().map(skin_lods).collect();
         Self {
-            vertices,
+            static_vertices,
+            source_vertices,
+            vertex_offsets,
+            solid,
+            lods,
             morph_table,
+            cloth_slots,
+            cloth_particles: model.cloth.as_ref().map_or(0, |c| c.particles() as u32),
             reach: Arc::new(SkinReach::of(model)),
         }
     }
+}
+
+/// How far (metres, model space) each detail level of a character may
+/// move its surface: level 0 is the mesh itself. A level is drawn where
+/// that is under one pixel (or one shadow texel), see [`skin_level`].
+pub const SKIN_LOD_ERROR: [f32; 4] = [0.0, 0.004, 0.012, 0.035];
+
+/// The detail level to draw a character with where one pixel (or shadow
+/// texel) is `footprint` metres across at its nearest point.
+pub fn skin_level(footprint: f32) -> usize {
+    SKIN_LOD_ERROR
+        .iter()
+        .rposition(|&e| e <= footprint)
+        .unwrap_or(0)
+}
+
+/// Coarser index lists over `mesh`'s own vertices for skin detail levels
+/// 1 to 3: about a half, a quarter and an eighth of the triangles, each
+/// stopping early where the surface would move more than its
+/// [`SKIN_LOD_ERROR`].
+pub fn skin_lods(mesh: &SkinMesh) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(3);
+    let tris = mesh.indices.len() / 3;
+    if tris < 64 || mesh.positions.is_empty() {
+        return out;
+    }
+    let bytes: &[u8] = bytemuck::cast_slice(&mesh.positions);
+    let Ok(adapter) = meshopt::VertexDataAdapter::new(bytes, 12, 0) else {
+        return out;
+    };
+    let scale = meshopt::simplify_scale(&adapter).max(1e-6);
+    let mut prev: &[u32] = &mesh.indices;
+    for (level, fraction) in [(1usize, 0.5f32), (2, 0.25), (3, 0.125)] {
+        let target = ((tris as f32 * fraction) as usize).max(16) * 3;
+        let cut = meshopt::simplify(
+            prev,
+            &adapter,
+            target,
+            SKIN_LOD_ERROR[level] / scale,
+            meshopt::SimplifyOptions::None,
+            None,
+        );
+        let keep = if cut.is_empty() || cut.len() * 10 > prev.len() * 9 {
+            prev.to_vec()
+        } else {
+            cut
+        };
+        out.push(keep);
+        prev = out.last().expect("just pushed");
+    }
+    out
 }
 
 /// How far a model's skin reaches from its joints, to bound a posed
@@ -949,10 +1613,7 @@ impl SkinReach {
     }
 
     /// A sphere that holds the character in `pose` (skinning matrices, as
-    /// the GPU gets them) at `transform`. Every vertex is a blend of points
-    /// that each stay within `pad` of a posed joint, so the joints' box
-    /// grown by `pad` holds them all: also for a ragdoll or a lunge that
-    /// carries the body away from the entity's place.
+    /// the GPU gets them) at `transform`.
     pub fn bounds(&self, pose: &[Mat4], transform: Mat4) -> Bounds {
         let (mut min, mut max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for (m, at) in pose.iter().zip(&self.joints) {
@@ -980,127 +1641,294 @@ impl SkinReach {
     }
 }
 
+/// Pure per-character ping-pong and culling state machine.
+///
+/// Tracks `cur_slot` and `prev_slot` independently so:
+/// - Normal moving frames alternate `0 <-> 1` (`prev_slot` holds last frame's
+///   exact deformed vertices).
+/// - Frozen poses skip compute skinning and point `prev_slot = cur_slot`.
+/// - Culled characters skip uploads and dispatches completely, and on the
+///   first frame back in view set `prev_slot = cur_slot` and
+///   `prev_transform = cur_transform` for zero motion-vector smear.
+#[derive(Clone, Debug)]
+pub(crate) struct SkinFrameState {
+    pub cur_slot: usize,
+    pub prev_slot: usize,
+    pub cur_transform: Mat4,
+    pub prev_transform: Mat4,
+    last_pose_rev: u64,
+    last_morph_weights: Vec<f32>,
+    skinned_once: bool,
+    culled_last_frame: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SkinFrameDecision {
+    /// If `Some(slot)`, upload active `SkinParams` and dispatch `cs_skin` into
+    /// `deformed[slot]`.
+    pub dispatch_slot: Option<usize>,
+    /// Whether `instance_buf` (`cur`, `prev`) needs to be uploaded.
+    pub upload_instance: bool,
+}
+
+impl SkinFrameState {
+    pub fn new(transform: Mat4) -> Self {
+        Self {
+            cur_slot: 0,
+            prev_slot: 0,
+            cur_transform: transform,
+            prev_transform: transform,
+            last_pose_rev: 0,
+            last_morph_weights: Vec::new(),
+            skinned_once: false,
+            culled_last_frame: false,
+        }
+    }
+
+    pub fn step(
+        &mut self,
+        visible: bool,
+        transform: Mat4,
+        pose_rev: u64,
+        morph_weights: &[f32],
+    ) -> SkinFrameDecision {
+        if !visible {
+            self.culled_last_frame = true;
+            return SkinFrameDecision {
+                dispatch_slot: None,
+                upload_instance: false,
+            };
+        }
+        let pose_changed = !self.skinned_once
+            || pose_rev != self.last_pose_rev
+            || morph_weights != self.last_morph_weights.as_slice();
+        let reset_motion = !self.skinned_once || self.culled_last_frame;
+        self.culled_last_frame = false;
+
+        if reset_motion {
+            let dispatch_slot = pose_changed.then_some(self.cur_slot);
+            self.prev_slot = self.cur_slot;
+            let upload_instance = !self.skinned_once
+                || self.cur_transform != transform
+                || self.prev_transform != transform;
+            self.cur_transform = transform;
+            self.prev_transform = transform;
+            if pose_changed {
+                self.last_pose_rev = pose_rev;
+                self.last_morph_weights.clear();
+                self.last_morph_weights.extend_from_slice(morph_weights);
+                self.skinned_once = true;
+            }
+            return SkinFrameDecision {
+                dispatch_slot,
+                upload_instance,
+            };
+        }
+
+        let want_prev = self.cur_transform;
+        let upload_instance = self.cur_transform != transform || self.prev_transform != want_prev;
+        self.prev_transform = want_prev;
+        self.cur_transform = transform;
+
+        if pose_changed {
+            let next_slot = 1 - self.cur_slot;
+            self.prev_slot = self.cur_slot;
+            self.cur_slot = next_slot;
+            self.last_pose_rev = pose_rev;
+            self.last_morph_weights.clear();
+            self.last_morph_weights.extend_from_slice(morph_weights);
+            SkinFrameDecision {
+                dispatch_slot: Some(next_slot),
+                upload_instance,
+            }
+        } else {
+            self.prev_slot = self.cur_slot;
+            SkinFrameDecision {
+                dispatch_slot: None,
+                upload_instance,
+            }
+        }
+    }
+}
+
 pub struct GpuSkinnedEntity {
-    /// A sphere around the posed character in the world, renewed with
-    /// every pose; what the views cull it by.
+    /// A sphere around the posed character in the world, renewed whenever its
+    /// pose or transform changes; what the views cull it by.
     pub bounds: Bounds,
+    /// `pose_rev` and transform at which `bounds` was last computed.
+    pub bounds_rev: u64,
+    pub bounds_transform: Mat4,
     /// The model the meshes came from (`Arc::as_ptr`), to notice a new one.
     pub model_key: usize,
     pub meshes: Vec<GpuSkinnedMesh>,
+    pub total_vertices: u32,
     pub instance_buf: wgpu::Buffer,
-    pub joint_buf: wgpu::Buffer,
-    /// Last frame's palette in world space (`prev_bones` in the shaders).
-    pub prev_joint_buf: wgpu::Buffer,
-    pub joint_bind: wgpu::BindGroup,
+    pub skin_buf: wgpu::Buffer,
+    /// Ping-pong deformed `(position, normal)` vertex buffers written by `cs_skin`.
+    pub deformed: [wgpu::Buffer; 2],
+    /// Compute bind group for writing `deformed[0]` or `deformed[1]`.
+    pub skin_binds: [wgpu::BindGroup; 2],
     /// Where the character's loose cloth is (model space), one `vec4` per
-    /// particle; one unused entry when it has none.
+    /// particle, read by `cs_skin`.
     pub cloth_buf: wgpu::Buffer,
-    /// This frame's palette in world space: next frame's `prev_joint_buf`.
-    last_world: Box<JointPalette>,
+    /// Counts cloth uploads, so a frame whose cloth moved skins anew.
+    pub cloth_rev: u64,
+    /// Ping-pong, frozen-pose, and visibility-reentry tracking.
+    pub(crate) state: SkinFrameState,
+    /// Reusable CPU staging buffer for partial `SkinParams` writes.
+    params_scratch: Box<SkinParams>,
 }
 
 impl GpuSkinnedEntity {
-    /// Same GPU vertices as another animal of this model; only pose buffers are new.
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_shared_meshes(
+    /// Same shared GPU source/static meshes as another character of this model;
+    /// allocates per-entity ping-pong deformed buffers and uniform buffers.
+    pub fn from_model(
         device: &wgpu::Device,
-        joint_layout: &wgpu::BindGroupLayout,
-        meshes: Vec<GpuSkinnedMesh>,
-        morph_table: &wgpu::Buffer,
+        compute_layout: &wgpu::BindGroupLayout,
+        model: &GpuSkinnedModel,
         transform: Mat4,
         joints: &[Mat4],
         morph_weights: &[f32],
-        cloth: &[[f32; 4]],
     ) -> Self {
-        let instance = InstanceRaw::from_matrix(transform);
+        let instance = SkinnedInstanceRaw::new(transform, transform);
         let instance_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-instance"),
             contents: bytemuck::bytes_of(&instance),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
-        let palette = JointPalette::with_morphs(joints, morph_weights);
-        let cloth_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let params = Box::new(SkinParams::initial(
+            model.total_vertices,
+            joints,
+            morph_weights,
+        ));
+        let skin_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("skinned-params"),
+            contents: bytemuck::bytes_of(params.as_ref()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let cloth_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("skinned-cloth"),
-            contents: if cloth.is_empty() {
-                bytemuck::bytes_of(&[0.0_f32; 4])
-            } else {
-                bytemuck::cast_slice(cloth)
-            },
+            size: u64::from(model.cloth_particles.max(1)) * 16,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
-        let joint_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("joint-palette"),
-            contents: bytemuck::bytes_of(&palette),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        let deformed_bytes =
+            (model.total_vertices.max(1) as u64) * std::mem::size_of::<DeformedVertex>() as u64;
+        let deformed = std::array::from_fn(|slot| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(if slot == 0 {
+                    "skinned-deformed-0"
+                } else {
+                    "skinned-deformed-1"
+                }),
+                size: deformed_bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
         });
-        // A new character has not moved yet: last frame is this frame.
-        let last_world = Box::new(palette.in_world(transform));
-        let prev_joint_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("joint-palette-prev"),
-            contents: bytemuck::bytes_of(last_world.as_ref()),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let joint_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("joint-bind"),
-            layout: joint_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: joint_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: morph_table.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: prev_joint_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: cloth_buf.as_entire_binding(),
-                },
-            ],
+        let skin_binds = std::array::from_fn(|slot| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("skin-compute-bind"),
+                layout: compute_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: skin_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: model.source_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: model.morph_table.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: deformed[slot].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: model.cloth_slots.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: cloth_buf.as_entire_binding(),
+                    },
+                ],
+            })
         });
         Self {
             bounds: Bounds {
                 centre: transform.w_axis.truncate(),
                 radius: f32::MAX,
             },
+            bounds_rev: 0,
+            bounds_transform: Mat4::ZERO,
             model_key: 0,
-            meshes,
+            meshes: model.meshes.clone(),
+            total_vertices: model.total_vertices,
             instance_buf,
-            joint_buf,
-            prev_joint_buf,
-            joint_bind,
+            skin_buf,
+            deformed,
+            skin_binds,
             cloth_buf,
-            last_world,
+            cloth_rev: 0,
+            state: SkinFrameState::new(transform),
+            params_scratch: params,
         }
     }
 
-    /// The new pose. The pose it replaces becomes last frame's, which the
-    /// motion vectors measure against, so call this once per frame.
-    pub fn update(
+    /// Byte slice of `mesh`'s current deformed vertices in `deformed[cur_slot]`.
+    pub fn deformed_cur_slice(&self, mesh: &GpuSkinnedMesh) -> wgpu::BufferSlice<'_> {
+        self.deformed_slice(self.state.cur_slot, mesh)
+    }
+
+    /// Byte slice of `mesh`'s previous-frame deformed vertices in `deformed[prev_slot]`.
+    pub fn deformed_prev_slice(&self, mesh: &GpuSkinnedMesh) -> wgpu::BufferSlice<'_> {
+        self.deformed_slice(self.state.prev_slot, mesh)
+    }
+
+    fn deformed_slice(&self, slot: usize, mesh: &GpuSkinnedMesh) -> wgpu::BufferSlice<'_> {
+        let stride = std::mem::size_of::<DeformedVertex>() as u64;
+        let start = u64::from(mesh.vertex_offset) * stride;
+        let len = u64::from(mesh.vertex_count.max(1)) * stride;
+        let buf = &self.deformed[slot];
+        let end = (start + len).min(buf.size());
+        buf.slice(start..end)
+    }
+
+    /// Advance this character's frame state, uploading only what changed, and
+    /// return `Some(slot)` if `cs_skin` should be dispatched into `deformed[slot]`.
+    pub fn prepare_frame(
         &mut self,
         queue: &wgpu::Queue,
+        visible: bool,
         transform: Mat4,
+        pose_rev: u64,
         joints: &[Mat4],
         morph_weights: &[f32],
-        cloth: &[[f32; 4]],
-    ) {
-        let instance = InstanceRaw::from_matrix(transform);
-        queue.write_buffer(&self.instance_buf, 0, bytemuck::bytes_of(&instance));
-        let palette = JointPalette::with_morphs(joints, morph_weights);
-        if !cloth.is_empty() {
-            queue.write_buffer(&self.cloth_buf, 0, bytemuck::cast_slice(cloth));
+    ) -> Option<usize> {
+        let decision = self.state.step(visible, transform, pose_rev, morph_weights);
+        if decision.upload_instance {
+            let raw = SkinnedInstanceRaw::new(self.state.cur_transform, self.state.prev_transform);
+            queue.write_buffer(&self.instance_buf, 0, bytemuck::bytes_of(&raw));
         }
-        queue.write_buffer(&self.joint_buf, 0, bytemuck::bytes_of(&palette));
-        queue.write_buffer(
-            &self.prev_joint_buf,
-            0,
-            bytemuck::bytes_of(self.last_world.as_ref()),
-        );
-        *self.last_world = palette.in_world(transform);
+        let slot = decision.dispatch_slot?;
+        if self.total_vertices == 0 {
+            return None;
+        }
+        let bytes_len = self
+            .params_scratch
+            .fill_active(self.total_vertices, joints, morph_weights);
+        let bytes = bytemuck::bytes_of(self.params_scratch.as_ref());
+        queue.write_buffer(&self.skin_buf, 0, &bytes[..bytes_len]);
+        Some(slot)
+    }
+
+    /// Video memory of this entity's ping-pong deformed buffers (bytes).
+    pub fn deformed_bytes(&self) -> u64 {
+        self.deformed[0].size() + self.deformed[1].size()
     }
 }
 
@@ -1108,6 +1936,12 @@ impl GpuSkinnedEntity {
 mod tests {
     use super::*;
     use crate::anim::MeshMorph;
+
+    #[test]
+    fn the_compute_skin_and_solid_velocity_shaders_are_valid_wgsl() {
+        crate::render::assert_valid_wgsl(SKIN_COMPUTE_WGSL);
+        crate::render::assert_valid_wgsl(&velocity_solid_source());
+    }
 
     #[test]
     #[ignore = "full"]
@@ -1118,20 +1952,169 @@ mod tests {
     }
 
     #[test]
-    fn last_frames_palette_carries_the_model_transform() {
-        let joint = Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0));
-        let model = Mat4::from_translation(Vec3::new(5.0, 0.0, 0.0));
-        let world = JointPalette::with_morphs(&[joint], &[0.5]).in_world(model);
-        let moved = Mat4::from_cols_array_2d(&world.joints[0]).transform_point3(Vec3::ZERO);
+    fn skin_frame_state_handles_moving_frozen_and_culled_reentry_cleanly() {
+        let t0 = Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
+        let t1 = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let t2 = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0));
+        let t3 = Mat4::from_translation(Vec3::new(10.0, 0.0, 0.0));
+        let mut s = SkinFrameState::new(t0);
+
+        // Frame 0 (spawn): skins into slot 0, prev == cur (zero initial smear).
+        let d0 = s.step(true, t0, 1, &[]);
+        assert_eq!(d0.dispatch_slot, Some(0));
+        assert!(d0.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (0, 0));
+        assert_eq!((s.cur_transform, s.prev_transform), (t0, t0));
+
+        // Frame 1 (moving): alternates to slot 1, prev_slot == 0, prev_transform == t0.
+        let d1 = s.step(true, t1, 2, &[]);
+        assert_eq!(d1.dispatch_slot, Some(1));
+        assert!(d1.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (1, 0));
+        assert_eq!((s.cur_transform, s.prev_transform), (t1, t0));
+
+        // Frame 2 (frozen pose, stationary): skips compute skinning, syncs prev_slot & prev_transform.
+        let d2 = s.step(true, t1, 2, &[]);
+        assert_eq!(d2.dispatch_slot, None);
+        assert!(d2.upload_instance); // clears prev_transform from t0 -> t1
+        assert_eq!((s.cur_slot, s.prev_slot), (1, 1));
+        assert_eq!((s.cur_transform, s.prev_transform), (t1, t1));
+
+        // Frame 3 (still frozen & stationary): zero compute AND zero instance upload.
+        let d3 = s.step(true, t1, 2, &[]);
+        assert_eq!(d3.dispatch_slot, None);
+        assert!(!d3.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (1, 1));
+
+        // Frame 4 (frozen pose, rigid motion): zero compute, updates cur/prev transforms.
+        let d4 = s.step(true, t2, 2, &[]);
+        assert_eq!(d4.dispatch_slot, None);
+        assert!(d4.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (1, 1));
+        assert_eq!((s.cur_transform, s.prev_transform), (t2, t1));
+
+        // Frame 5 (culled): zero compute, zero instance upload.
+        let d5 = s.step(false, t2, 3, &[0.5]);
+        assert_eq!(d5.dispatch_slot, None);
+        assert!(!d5.upload_instance);
+
+        // Frame 6 (re-enters visibility with new pose & transform): skins into cur_slot,
+        // seeds prev_slot = cur_slot and prev_transform = cur_transform (zero smear!).
+        let d6 = s.step(true, t3, 4, &[0.5]);
+        assert_eq!(d6.dispatch_slot, Some(1));
+        assert!(d6.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (1, 1));
+        assert_eq!((s.cur_transform, s.prev_transform), (t3, t3));
+
+        // Frame 7 (animates again): alternates to slot 0, prev_slot == 1 (Frame 6's pose).
+        let d7 = s.step(true, t3, 5, &[0.5]);
+        assert_eq!(d7.dispatch_slot, Some(0));
+        assert!(!d7.upload_instance);
+        assert_eq!((s.cur_slot, s.prev_slot), (0, 1));
+    }
+
+    #[test]
+    fn skin_params_writes_only_active_joint_prefix() {
+        let joint0 = Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0));
+        let joint1 = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
+        let mut params = SkinParams::initial(120, &[joint0, joint1], &[0.5]);
+        let bytes = params.fill_active(120, &[joint0, joint1], &[0.5]);
+        assert_eq!(bytes, SKIN_HEADER_BYTES + 2 * 64);
+        assert_eq!(params.info[0], 120);
+        assert_eq!(params.info[1], 1);
+        assert_eq!(params.morph_weights[0][0], 0.5);
+        // Unused slot stays identity from initial().
+        assert_eq!(Mat4::from_cols_array_2d(&params.joints[2]), Mat4::IDENTITY);
+    }
+
+    #[test]
+    fn solid_submesh_tagging_detects_vertex_and_texture_alpha() {
+        let mut mesh = crate::anim::tests::morph_model(Vec::new(), &[]).meshes[0].clone();
         assert!(
-            (moved - Vec3::new(5.0, 1.0, 0.0)).length() < 1e-6,
-            "{moved}"
+            skin_mesh_is_solid(&mesh),
+            "no albedo and alpha=1 colors is solid"
         );
-        // Unused slots follow the model too, and the morph weights stay.
-        let unused = Mat4::from_cols_array_2d(&world.joints[1]).transform_point3(Vec3::ZERO);
-        assert!((unused - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-6);
-        assert_eq!(world.morph_weights[0][0], 0.5);
-        assert_eq!(world.morph_info[0], 1);
+
+        mesh.albedo = Some(crate::mesh::AlbedoMap {
+            width: 1,
+            height: 1,
+            rgba: vec![200, 150, 100, 255].into(),
+        });
+        assert!(skin_mesh_is_solid(&mesh), "opaque albedo is solid");
+
+        mesh.albedo = Some(crate::mesh::AlbedoMap {
+            width: 1,
+            height: 1,
+            rgba: vec![200, 150, 100, 128].into(),
+        });
+        assert!(!skin_mesh_is_solid(&mesh), "cutout albedo is not solid");
+
+        mesh.albedo = None;
+        mesh.colors[0].w = 0.5;
+        assert!(
+            !skin_mesh_is_solid(&mesh),
+            "translucent vertex color is not solid"
+        );
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn far_characters_get_coarser_levels_that_keep_their_shape() {
+        // A ball of 0.3 m radius, 64 x 32 quads: a head-sized round shape.
+        let mut mesh = crate::anim::tests::morph_model(Vec::new(), &[]).meshes[0].clone();
+        let (cols, rows) = (64u32, 32u32);
+        mesh.positions.clear();
+        for r in 0..=rows {
+            let lat = std::f32::consts::PI * r as f32 / rows as f32;
+            for c in 0..=cols {
+                let lon = std::f32::consts::TAU * c as f32 / cols as f32;
+                mesh.positions
+                    .push(Vec3::new(lat.sin() * lon.cos(), lat.cos(), lat.sin() * lon.sin()) * 0.3);
+            }
+        }
+        mesh.indices.clear();
+        for r in 0..rows {
+            for c in 0..cols {
+                let a = r * (cols + 1) + c;
+                let b = a + cols + 1;
+                mesh.indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+        let lods = skin_lods(&mesh);
+        assert_eq!(lods.len(), 3);
+        let mut before = mesh.indices.len();
+        for (k, lod) in lods.iter().enumerate() {
+            assert!(lod.len().is_multiple_of(3) && !lod.is_empty());
+            assert!(
+                lod.len() < before,
+                "level {} keeps {} of {before}",
+                k + 1,
+                lod.len()
+            );
+            assert!(lod.iter().all(|&i| (i as usize) < mesh.positions.len()));
+            before = lod.len();
+            // Every kept triangle's centre lies near the ball's surface.
+            let worst = lod
+                .chunks(3)
+                .map(|t| {
+                    let c = (mesh.positions[t[0] as usize]
+                        + mesh.positions[t[1] as usize]
+                        + mesh.positions[t[2] as usize])
+                        / 3.0;
+                    (0.3 - c.length()).abs()
+                })
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst < SKIN_LOD_ERROR[k + 1] * 2.0 + 0.002,
+                "level {}: {worst}",
+                k + 1
+            );
+        }
+        // Near the camera every triangle; one pixel of 2 cm allows level 2.
+        assert_eq!(skin_level(0.001), 0);
+        assert_eq!(skin_level(0.005), 1);
+        assert_eq!(skin_level(0.02), 2);
+        assert_eq!(skin_level(1.0), 3);
     }
 
     #[test]

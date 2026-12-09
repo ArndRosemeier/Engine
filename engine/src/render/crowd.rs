@@ -258,26 +258,37 @@ fn vs_main(v: VsIn) -> VsOut {
 // The same shading as full characters, so a swap doesn't change the look.
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    var geo_n = safe_normal(in.world_n);
-    if (!front) {
-        geo_n = -geo_n;
-    }
-    let n = mapped_normal(geo_n, in.world_p, in.uv);
-    let orm = material_orm(in.uv);
-    let l = normalize(u.light_dir);
-    let ndl = max(dot(n, l), 0.0);
-    let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
-    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+    let dp_x = dpdx(in.world_p);
+    let dp_y = dpdy(in.world_p);
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
+    let texel = textureSampleGrad(albedo_tex, albedo_sampler, in.uv, duv_x, duv_y);
     let base = in.color * texel;
     if base.a < SKIN_ALPHA_CUT {
         discard;
     }
+    var geo_n = safe_normal(in.world_n);
+    if (!front) {
+        geo_n = -geo_n;
+    }
+    let lod_k = exp2(u.weathering.w);
+    let duv_x_lod = duv_x * lod_k;
+    let duv_y_lod = duv_y * lod_k;
+    var n = geo_n;
+    if mat.has_normal >= 0.5 {
+        let frame = cotangent_frame(geo_n, dp_x, dp_y, duv_x, duv_y);
+        n = mapped_normal_frame(geo_n, in.uv, frame, duv_x_lod, duv_y_lod).xyz;
+    }
+    let orm = material_orm_grad(in.uv, duv_x_lod, duv_y_lod);
+    let l = normalize(u.light_dir);
+    let ndl = max(dot(n, l), 0.0);
+    let wrap = ndl * 0.5 + 0.5;
+    let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, mat.roughness * orm.y,
-            mat.metallic * orm.z, vis, sun_diffuse, orm.x)
+            mat.metallic * orm.z, vis, sun_diffuse, orm.x, in.clip.xy)
         + base.rgb * torch_light(in.world_p, n)
-        + material_emission(in.uv);
+        + material_emission_grad(in.uv, duv_x_lod, duv_y_lod);
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
 }
 "#;
@@ -381,7 +392,7 @@ impl CrowdPrep {
             vertices: drawn
                 .meshes
                 .iter()
-                .map(|m| super::skinned::skinned_vertices(m, None, None))
+                .map(|m| super::skinned::skinned_vertices(m, None))
                 .collect(),
         }
     }

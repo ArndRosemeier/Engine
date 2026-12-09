@@ -138,6 +138,8 @@ struct Person {
     /// Where they are now.
     at: Vec3,
     yaw_deg: f32,
+    /// Cached `(x, z, y)` ground height for stationary townsfolk.
+    ground_cache: Option<(f32, f32, f32)>,
     doing: Doing,
     walking: bool,
     inside: bool,
@@ -253,6 +255,7 @@ impl Townsfolk {
                 lane: (hash_to_float(hash32(r.seed ^ 0x1a2e)) - 0.5) * 1.8,
                 at: Vec3::ZERO,
                 yaw_deg: 0.0,
+                ground_cache: None,
                 doing: Doing::Sleep,
                 walking: false,
                 inside: true,
@@ -417,29 +420,48 @@ impl Townsfolk {
                                 yaw = a + diff * t;
                             }
                         }
-                        let pose = kind.poses.get(s.pose).cloned();
+                        let pose = kind.poses.get(s.pose).map(String::as_str);
                         (s.x, s.z, yaw, false, s.hidden(), pose, s.floor)
                     }
                 };
-                // On the town's own floors (a room that stands open, its
-                // landing and steps) where they lie, else on the land.
-                let y = match floor.or_else(|| life.floor_at(x, z)) {
-                    Some(y) => y as f32,
-                    None => ground(x as f32, z as f32),
-                };
-                p.at = Vec3::new(x as f32, y, z as f32);
                 p.building = if walking { None } else { cur.spot.inside };
                 p.yaw_deg = yaw_deg;
                 p.doing = cur.doing;
                 p.walking = walking;
                 p.inside = inside;
                 if inside {
+                    p.at = Vec3::new(
+                        x as f32,
+                        floor.map(|y| y as f32).unwrap_or(p.at.y),
+                        z as f32,
+                    );
                     if let Some(a) = p.agent.take() {
                         world.remove_crowd_agent(kind.crowd, a);
                         p.pose = None;
                     }
                     continue;
                 }
+                // On the town's own floors (a room that stands open, its
+                // landing and steps) where they lie, else on the land.
+                let (xf, zf) = (x as f32, z as f32);
+                let y = match floor {
+                    Some(y) => y as f32,
+                    None if p
+                        .ground_cache
+                        .is_some_and(|(cx, cz, _)| cx == xf && cz == zf) =>
+                    {
+                        p.ground_cache.expect("checked above").2
+                    }
+                    None => {
+                        let y = match life.floor_at(x, z) {
+                            Some(y) => y as f32,
+                            None => ground(xf, zf),
+                        };
+                        p.ground_cache = Some((xf, zf, y));
+                        y
+                    }
+                };
+                p.at = Vec3::new(xf, y, zf);
                 let place = Place::new(p.at.x, p.at.y, p.at.z).with_yaw_deg(yaw_deg);
                 let agent = match p.agent {
                     Some(a) => a,
@@ -459,9 +481,9 @@ impl Townsfolk {
                     place,
                     if walking { kind.walk_mps } else { 0.0 },
                 )?;
-                if p.pose != pose {
-                    world.set_crowd_agent_pose(kind.crowd, agent, pose.as_deref())?;
-                    p.pose = pose;
+                if p.pose.as_deref() != pose {
+                    world.set_crowd_agent_pose(kind.crowd, agent, pose)?;
+                    p.pose = pose.map(str::to_owned);
                 }
             }
         }

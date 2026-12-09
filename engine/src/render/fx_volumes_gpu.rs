@@ -155,7 +155,6 @@ impl FxVolumeGpu {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         scene: &wgpu::BindGroupLayout,
-        joints: &wgpu::BindGroupLayout,
         depth: &wgpu::Texture,
     ) -> Self {
         let multisampled = depth.sample_count() > 1;
@@ -342,7 +341,7 @@ impl FxVolumeGpu {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let (body_pipeline, body_layout, body_params) =
-            body_pipeline(device, format, scene, joints, &layout, depth_type);
+            body_pipeline(device, format, scene, &layout, depth_type);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("fx-noise-sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -530,9 +529,9 @@ impl FxVolumeGpu {
         scene: &wgpu::BindGroup,
         view_proj: Mat4,
         eye: Vec3,
-    ) {
+    ) -> bool {
         if !self.active() {
-            return;
+            return false;
         }
         self.frame = self.frame.wrapping_add(1);
         let size = self.prepare(device, queue, encoder, scene_texture, view_proj, eye);
@@ -596,6 +595,7 @@ impl FxVolumeGpu {
             pass.set_pipeline(&self.volume_pipeline);
             pass.draw(0..36, fog_end..shimmer_start);
         }
+        true
     }
 
     /// Draw body looks (frost, char, veins, holy light) as shells over
@@ -657,13 +657,13 @@ impl FxVolumeGpu {
         });
         pass.set_pipeline(&self.body_pipeline);
         pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(2, bind, &[]);
+        pass.set_bind_group(1, bind, &[]);
         for (i, (gpu, _)) in bodies.iter().take(count).enumerate() {
-            pass.set_bind_group(1, &gpu.joint_bind, &[]);
-            pass.set_bind_group(3, body_bind, &[(i * BODY_STRIDE) as u32]);
-            pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+            pass.set_bind_group(2, body_bind, &[(i * BODY_STRIDE) as u32]);
+            pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
@@ -784,7 +784,6 @@ fn body_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     scene: &wgpu::BindGroupLayout,
-    joints: &wgpu::BindGroupLayout,
     fx: &wgpu::BindGroupLayout,
     depth_type: &str,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer) {
@@ -807,38 +806,28 @@ fn body_pipeline(
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let src = format!(
-        "{}{}{BODY_WGSL}",
-        super::pipeline::scene_shader_prefix(),
-        super::skinned::SKIN_WGSL,
-    )
-    .replace("DEPTH_TYPE", depth_type);
+    let src = format!("{}{BODY_WGSL}", super::pipeline::scene_shader_prefix())
+        .replace("DEPTH_TYPE", depth_type);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("body-fx"),
         source: wgpu::ShaderSource::Wgsl(src.into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("body-fx-pipeline-layout"),
-        bind_group_layouts: &[scene, joints, fx, &layout],
+        bind_group_layouts: &[scene, fx, &layout],
         push_constant_ranges: &[],
     });
-    let instance_layout = wgpu::VertexBufferLayout {
-        array_stride: size_of::<crate::mesh::InstanceRaw>() as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            6 => Float32x4,
-            7 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-        ],
-    };
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("body-fx"),
         layout: Some(&pipeline_layout),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_body"),
-            buffers: &[super::skinned::SkinnedVertex::LAYOUT, instance_layout],
+            buffers: &[
+                super::skinned::DeformedVertex::LAYOUT,
+                super::skinned::StaticSkinnedVertex::BODY_FX_LAYOUT,
+                super::skinned::SkinnedInstanceRaw::CUR_LAYOUT,
+            ],
             compilation_options: Default::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -868,25 +857,21 @@ fn body_pipeline(
 
 const BODY_WGSL: &str = r#"
 struct FxView { inv_vp: mat4x4<f32>, eye: vec3<f32>, time: f32, size: vec2<f32>, frame: f32, pad: f32 };
-@group(2) @binding(1) var<uniform> fxv: FxView;
-@group(2) @binding(2) var depth_tex: DEPTH_TYPE;
-@group(2) @binding(3) var noise_tex: texture_3d<f32>;
-@group(2) @binding(4) var noise_samp: sampler;
+@group(1) @binding(1) var<uniform> fxv: FxView;
+@group(1) @binding(2) var depth_tex: DEPTH_TYPE;
+@group(1) @binding(3) var noise_tex: texture_3d<f32>;
+@group(1) @binding(4) var noise_samp: sampler;
 struct Body { look_seed: vec4<u32>, color_amount: vec4<f32>, params: vec4<f32> };
-@group(3) @binding(0) var<uniform> body: Body;
+@group(2) @binding(0) var<uniform> body: Body;
 
 struct BodyIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) uv: vec2<f32>,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
+    @location(4) bind_pos: vec3<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(15) morph: u32,
 };
 struct BodyOut {
     @builtin(position) clip: vec4<f32>,
@@ -907,15 +892,10 @@ fn body_seed() -> vec3<f32> {
 @vertex
 fn vs_body(v: BodyIn) -> BodyOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var skin = bones.m[v.joints.x] * v.weights.x;
-    skin += bones.m[v.joints.y] * v.weights.y;
-    skin += bones.m[v.joints.z] * v.weights.z;
-    skin += bones.m[v.joints.w] * v.weights.w;
-    let bind = morph_vertex(v.morph, v.position, v.normal);
-    let world = model * (skin * vec4<f32>(bind.p, 1.0));
-    let n = safe_normal((model * (skin * vec4<f32>(bind.n, 0.0))).xyz);
+    let world = model * vec4<f32>(v.position, 1.0);
+    let n = safe_normal((model * vec4<f32>(v.normal, 0.0)).xyz);
     let scale = length(model[0].xyz);
-    let obj = bind.p * scale + body_seed();
+    let obj = v.bind_pos * scale + body_seed();
     // The shell stands off the skin; rime grows thicker in clumps.
     var lift = body.params.y;
     if (body.look_seed.x == 0u) {
@@ -983,7 +963,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let crystal = smoothstep(0.55, 0.95, cells.a) * 0.6 + smoothstep(0.3, 0.9, fine.g) * 0.4;
         let albedo = mix(vec3<f32>(0.42, 0.56, 0.72), vec3<f32>(0.92, 0.96, 1.0), crystal);
         let ndl = max(dot(facet, l), 0.0);
-        let lit = shade_surface(albedo, facet, in.world_p, mix(0.12, 0.45, crystal), 0.0, vis, ndl);
+        let lit = shade_surface(albedo, facet, in.world_p, mix(0.12, 0.45, crystal), 0.0, vis, ndl, in.clip.xy);
         // Glints: a few tiny facets mirror the sun.
         let r = reflect(-v, facet);
         let glint = step(0.8, fine.b) * pow(max(dot(r, l), 0.0), 60.0) * vis;
@@ -1005,7 +985,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let fresh = 1.0 - smoothstep(edge + 0.05, edge + 0.4, field) * 0.6;
         let albedo = vec3<f32>(0.028, 0.022, 0.02) * (0.5 + fine.r * 1.0);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, ndl);
+        let lit = shade_surface(albedo, n, in.world_p, 0.92, 0.0, vis, ndl, in.clip.xy);
         let flick = 0.7 + 0.3 * sin(t * 5.0 + cr.r * 20.0) * sin(t * 2.3 + fine.g * 9.0);
         let heat = clamp(crack * flick * fresh, 0.0, 1.0);
         let emit = body_fire(heat) * tint * glow * heat * cover;
@@ -1026,7 +1006,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         if (alpha < 0.01) { discard; }
         let albedo = vec3<f32>(0.035, 0.012, 0.045);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface(albedo, n, in.world_p, 0.6, 0.0, vis, ndl);
+        let lit = shade_surface(albedo, n, in.world_p, 0.6, 0.0, vis, ndl, in.clip.xy);
         let pulse = pow(0.5 + 0.5 * sin(t * 3.5 - reach * 14.0), 4.0);
         let emit = tint * glow * line * (0.08 + pulse * 0.8);
         return vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha);
@@ -1589,6 +1569,7 @@ fn fog_distance(col: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
 // Light from all round at `p`: the probes' (up and down) where they reach,
 // otherwise the sky's.
 fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
+  if (u.gi_strength <= 0.0) { return sky; }
   let up = gi_irradiance(p, vec3<f32>(0.0, 1.0, 0.0));
   if (up.a <= 0.0) { return sky; }
   let down = gi_irradiance(p, vec3<f32>(0.0, -1.0, 0.0));
@@ -1690,5 +1671,13 @@ mod tests {
             crate::render::assert_valid_wgsl(&src);
         }
         crate::render::assert_valid_wgsl(BAKE_WGSL);
+        for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
+            let body_src = format!(
+                "{}{BODY_WGSL}",
+                super::super::pipeline::scene_shader_prefix()
+            )
+            .replace("DEPTH_TYPE", depth);
+            crate::render::assert_valid_wgsl(&body_src);
+        }
     }
 }

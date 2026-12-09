@@ -29,9 +29,12 @@ use glam::{Mat4, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use wgpu::util::DeviceExt;
 
 const GROUP: u32 = 64;
-const PYRAMID_GROUP: u32 = 8;
+/// Maximum Hi-Z mip levels generated per LDS compute dispatch (WebGPU core
+/// limit is 4 storage textures per stage).
+const PYRAMID_MIPS_PER_PASS: usize = 4;
 /// Two draws per candidate: its opaque range, then its translucent range.
 pub const ARGS_PER_CANDIDATE: u64 = 2;
 /// Then three packed regions of one draw per candidate: every shown draw,
@@ -107,57 +110,178 @@ struct CullParams {
     compact: u32,
 }
 
-const PYRAMID_FIRST: &str = r#"
-@group(0) @binding(0) var depth_tex: DEPTH_TYPE;
-@group(0) @binding(1) var dst: texture_storage_2d<r32float, write>;
+/// Uniforms for one multi-mip Hi-Z downsample dispatch (producing 1..=4 mips
+/// per pass using workgroup shared memory).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PyramidPassParams {
+    src_size: [u32; 2],
+    /// Number of mips produced by this dispatch (1..=4).
+    mips: u32,
+    /// 1 for the first chunk reading full-res depth (level 0 is ceil(src/2),
+    /// so 2x2 already covers every pixel); 0 for subsequent mip chunks.
+    is_first: u32,
+    /// Sizes of dst0 (xy) and dst1 (zw).
+    dst01: [u32; 4],
+    /// Sizes of dst2 (xy) and dst3 (zw).
+    dst23: [u32; 4],
+    /// xy: dispatched workgroup count, z: tile0 (`1 << (mips - 1)`), w: unused.
+    dispatch: [u32; 4],
+}
+
+/// Shared multi-mip LDS Hi-Z pyramid compute shader body.
+/// Each 8x8 workgroup covers an interior tile of `tile0 x tile0` texels of
+/// `dst0` (`tile0 = 1 << (mips - 1)`, up to 8x8 -> 4x4 -> 2x2 -> 1x1). On odd
+/// dimensions the last workgroup along X or Y absorbs the remainder (at most
+/// 15x15 in `dst0`, 7x7 in `dst1`, 3x3 in `dst2`), keeping every dependency
+/// inside LDS for bit-exact parity with per-mip reduction.
+const PYRAMID_MULTI_WGSL: &str = r#"
+struct PyramidParams {
+    src_size: vec2<u32>,
+    mips: u32,
+    is_first: u32,
+    dst01: vec4<u32>,
+    dst23: vec4<u32>,
+    dispatch: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> p: PyramidParams;
+@group(0) @binding(1) var src_tex: SRC_TYPE;
+@group(0) @binding(2) var dst0: texture_storage_2d<r32float, write>;
+@group(0) @binding(3) var dst1: texture_storage_2d<r32float, write>;
+@group(0) @binding(4) var dst2: texture_storage_2d<r32float, write>;
+@group(0) @binding(5) var dst3: texture_storage_2d<r32float, write>;
+
+var<workgroup> lds0: array<f32, 256>;
+var<workgroup> lds1: array<f32, 64>;
 
 @compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = textureDimensions(dst);
-    if id.x >= size.x || id.y >= size.y {
-        return;
-    }
-    let last = vec2<i32>(textureDimensions(depth_tex)) - vec2<i32>(1);
-    // Depth is reversed (near 1, far 0): the farthest is the smallest.
-    var far = 1.0;
-    for (var dy = 0; dy < 2; dy++) {
-        for (var dx = 0; dx < 2; dx++) {
-            let p = min(vec2<i32>(id.xy) * 2 + vec2<i32>(dx, dy), last);
-            SAMPLE_LOOP
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+    let s0 = p.dst01.xy;
+    let tile0 = p.dispatch.z;
+    let base0 = wg.xy * tile0;
+    let is_last = wg.xy + vec2<u32>(1u) == p.dispatch.xy;
+    let end0 = select(base0 + vec2<u32>(tile0), s0, is_last);
+    let count0 = end0 - base0;
+    let src_last = vec2<i32>(p.src_size) - vec2<i32>(1);
+
+    for (var ly = lid.y; ly < count0.y; ly += 8u) {
+        for (var lx = lid.x; lx < count0.x; lx += 8u) {
+            let g = base0 + vec2<u32>(lx, ly);
+            let reach = vec2<i32>(
+                select(1, 2, p.is_first == 0u && g.x + 1u == s0.x && (p.src_size.x & 1u) == 1u),
+                select(1, 2, p.is_first == 0u && g.y + 1u == s0.y && (p.src_size.y & 1u) == 1u),
+            );
+            // Depth is reversed (near 1, far 0): the farthest is the smallest.
+            var far = 1.0;
+            for (var dy = 0; dy <= reach.y; dy++) {
+                for (var dx = 0; dx <= reach.x; dx++) {
+                    let sp = min(vec2<i32>(g) * 2 + vec2<i32>(dx, dy), src_last);
+                    SAMPLE_SRC
+                }
+            }
+            lds0[ly * 16u + lx] = far;
+            textureStore(dst0, vec2<i32>(g), vec4<f32>(far, 0.0, 0.0, 0.0));
         }
     }
-    textureStore(dst, vec2<i32>(id.xy), vec4<f32>(far, 0.0, 0.0, 0.0));
+    workgroupBarrier();
+
+    if p.mips > 1u {
+        let s1 = p.dst01.zw;
+        let tile1 = tile0 >> 1u;
+        let base1 = wg.xy * tile1;
+        let end1 = select(base1 + vec2<u32>(tile1), s1, is_last);
+        let count1 = end1 - base1;
+        if lid.x < count1.x && lid.y < count1.y {
+            let g = base1 + lid.xy;
+            let rx = select(1u, 2u, g.x + 1u == s1.x && (s0.x & 1u) == 1u);
+            let ry = select(1u, 2u, g.y + 1u == s1.y && (s0.y & 1u) == 1u);
+            var far = 1.0;
+            for (var dy = 0u; dy <= ry; dy++) {
+                let sy = min(lid.y * 2u + dy, count0.y - 1u);
+                for (var dx = 0u; dx <= rx; dx++) {
+                    let sx = min(lid.x * 2u + dx, count0.x - 1u);
+                    far = min(far, lds0[sy * 16u + sx]);
+                }
+            }
+            lds1[lid.y * 8u + lid.x] = far;
+            textureStore(dst1, vec2<i32>(g), vec4<f32>(far, 0.0, 0.0, 0.0));
+        }
+        workgroupBarrier();
+
+        if p.mips > 2u {
+            let s2 = p.dst23.xy;
+            let tile2 = tile1 >> 1u;
+            let base2 = wg.xy * tile2;
+            let end2 = select(base2 + vec2<u32>(tile2), s2, is_last);
+            let count2 = end2 - base2;
+            if lid.x < count2.x && lid.y < count2.y {
+                let g = base2 + lid.xy;
+                let rx = select(1u, 2u, g.x + 1u == s2.x && (s1.x & 1u) == 1u);
+                let ry = select(1u, 2u, g.y + 1u == s2.y && (s1.y & 1u) == 1u);
+                var far = 1.0;
+                for (var dy = 0u; dy <= ry; dy++) {
+                    let sy = min(lid.y * 2u + dy, count1.y - 1u);
+                    for (var dx = 0u; dx <= rx; dx++) {
+                        let sx = min(lid.x * 2u + dx, count1.x - 1u);
+                        far = min(far, lds1[sy * 8u + sx]);
+                    }
+                }
+                lds0[lid.y * 16u + lid.x] = far;
+                textureStore(dst2, vec2<i32>(g), vec4<f32>(far, 0.0, 0.0, 0.0));
+            }
+            workgroupBarrier();
+
+            if p.mips > 3u {
+                let s3 = p.dst23.zw;
+                if lid.x == 0u && lid.y == 0u {
+                    let g = wg.xy;
+                    let rx = select(1u, 2u, g.x + 1u == s3.x && (s2.x & 1u) == 1u);
+                    let ry = select(1u, 2u, g.y + 1u == s3.y && (s2.y & 1u) == 1u);
+                    var far = 1.0;
+                    for (var dy = 0u; dy <= ry; dy++) {
+                        let sy = min(dy, count2.y - 1u);
+                        for (var dx = 0u; dx <= rx; dx++) {
+                            let sx = min(dx, count2.x - 1u);
+                            far = min(far, lds0[sy * 16u + sx]);
+                        }
+                    }
+                    textureStore(dst3, vec2<i32>(g), vec4<f32>(far, 0.0, 0.0, 0.0));
+                }
+            }
+        }
+    }
 }
 "#;
 
-const PYRAMID_DOWN: &str = r#"
-@group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var dst: texture_storage_2d<r32float, write>;
-
-@compute @workgroup_size(8, 8)
-fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = textureDimensions(dst);
-    if id.x >= size.x || id.y >= size.y {
-        return;
-    }
-    let src_size = textureDimensions(src);
-    let last = vec2<i32>(src_size) - vec2<i32>(1);
-    // Levels halve rounding down: the last texel of an odd row or column
-    // also covers the one left over.
-    let reach = vec2<i32>(
-        select(1, 2, id.x + 1u == size.x && (src_size.x & 1u) == 1u),
-        select(1, 2, id.y + 1u == size.y && (src_size.y & 1u) == 1u),
-    );
-    var far = 1.0;
-    for (var dy = 0; dy <= reach.y; dy++) {
-        for (var dx = 0; dx <= reach.x; dx++) {
-            let p = min(vec2<i32>(id.xy) * 2 + vec2<i32>(dx, dy), last);
-            far = min(far, textureLoad(src, p, 0).r);
-        }
-    }
-    textureStore(dst, vec2<i32>(id.xy), vec4<f32>(far, 0.0, 0.0, 0.0));
+fn pyramid_first_wgsl(multisampled: bool) -> String {
+    let (src_type, sample_src) = if multisampled {
+        (
+            "texture_depth_multisampled_2d",
+            "for (var s = 0; s < i32(textureNumSamples(src_tex)); s++) { far = min(far, textureLoad(src_tex, sp, s)); }",
+        )
+    } else {
+        (
+            "texture_depth_2d",
+            "far = min(far, textureLoad(src_tex, sp, 0));",
+        )
+    };
+    PYRAMID_MULTI_WGSL
+        .replace("SRC_TYPE", src_type)
+        .replace("SAMPLE_SRC", sample_src)
 }
-"#;
+
+fn pyramid_down_wgsl() -> String {
+    PYRAMID_MULTI_WGSL
+        .replace("SRC_TYPE", "texture_2d<f32>")
+        .replace(
+            "SAMPLE_SRC",
+            "far = min(far, textureLoad(src_tex, sp, 0).r);",
+        )
+}
 
 /// The box test, shared with the per-instance cull (`instance_cull.rs`).
 /// The including shader binds `params: Params` and `pyramid`.
@@ -353,12 +477,19 @@ fn cull(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// One multi-mip LDS compute dispatch producing up to 4 mip levels.
+struct PyramidStep {
+    bind: wgpu::BindGroup,
+    workgroups: (u32, u32),
+    is_first: bool,
+}
+
 /// The depth pyramid for one screen size.
 struct Pyramid {
     texture: wgpu::Texture,
     full_view: wgpu::TextureView,
     sizes: Vec<(u32, u32)>,
-    binds: Vec<wgpu::BindGroup>,
+    steps: Vec<PyramidStep>,
 }
 
 struct Readback {
@@ -366,6 +497,9 @@ struct Readback {
     capacity: usize,
     /// The candidates in row order; empty when only counting (GPU scene).
     ids: Vec<EntityId>,
+    /// Each row's triangles (index count over 3 times instances): the share
+    /// hidden is weighed by what drawing them costs.
+    tris: Vec<u32>,
     rows: usize,
     /// Frame number the answer belongs to: the newest mapped one wins.
     frame: u64,
@@ -439,7 +573,7 @@ const AUTO_MIN_CANDIDATES: usize = 32;
 const AUTO_WINDOW: u32 = 30;
 /// The first frames of a try are skipped: their answers come back late.
 const AUTO_SETTLE: u32 = 4;
-/// Kept on while at least this share of the tested meshes is hidden.
+/// Kept on while at least this share of the tested meshes' triangles is hidden.
 const AUTO_KEEP_SHARE: f32 = 0.15;
 /// Frames before the first retry after a try that didn't pay; doubles up to
 /// `AUTO_MAX_WAIT` with every try that doesn't.
@@ -482,9 +616,13 @@ impl OcclusionAuto {
             }
             return self.active;
         }
+        // Weighed by triangles: a town's few big house meshes hidden behind
+        // the near houses are worth more than many small props in view
+        // (Oakhaven market: counted by meshes the test never stayed on, yet
+        // forcing it on saved 1.3 ms of meshes on an RTX 5070 at 4K).
         if self.frames > AUTO_SETTLE {
-            self.tested += u64::from(counts.tested);
-            self.hidden += u64::from(counts.hidden);
+            self.tested += counts.tris_tested;
+            self.hidden += counts.tris_hidden;
         }
         if self.frames >= AUTO_WINDOW {
             let share = if self.tested == 0 {
@@ -515,6 +653,9 @@ impl OcclusionAuto {
 pub struct OcclusionCounts {
     pub tested: u32,
     pub hidden: u32,
+    /// The same weighed by triangles (see [`OcclusionAuto::decide`]).
+    pub tris_tested: u64,
+    pub tris_hidden: u64,
 }
 
 pub struct Occlusion {
@@ -525,6 +666,9 @@ pub struct Occlusion {
     down_pipeline: wgpu::ComputePipeline,
     cull_pipeline: wgpu::ComputePipeline,
     seed_pipeline: wgpu::ComputePipeline,
+    /// Three distinct 1x1 R32Float storage views for unused mip slots in the
+    /// final dispatch when fewer than 4 mips remain (avoids subresource aliasing).
+    dummy_dst: [wgpu::TextureView; 3],
     params: wgpu::Buffer,
     candidates: wgpu::Buffer,
     args: wgpu::Buffer,
@@ -567,11 +711,48 @@ fn check_enabled() -> bool {
     *ON.get_or_init(|| std::env::var("ENGINE_OCCLUSION_CHECK").is_ok_and(|v| v == "1"))
 }
 
+/// Compute the uniform parameters for one multi-mip pyramid dispatch starting at
+/// mip `base` (`base == 0` reads the full-res depth buffer of size `src_size`).
+fn pyramid_step_params(
+    src_size: (u32, u32),
+    sizes: &[(u32, u32)],
+    base: usize,
+) -> PyramidPassParams {
+    let mips = (sizes.len() - base).min(PYRAMID_MIPS_PER_PASS);
+    let tile0 = 1u32 << (mips - 1);
+    let size_at = |k: usize| sizes.get(base + k).copied().unwrap_or((1, 1));
+    let s0 = size_at(0);
+    let s1 = size_at(1);
+    let s2 = size_at(2);
+    let s3 = size_at(3);
+    let last = size_at(mips - 1);
+    PyramidPassParams {
+        src_size: [src_size.0, src_size.1],
+        mips: mips as u32,
+        is_first: u32::from(base == 0),
+        dst01: [s0.0, s0.1, s1.0, s1.1],
+        dst23: [s2.0, s2.1, s3.0, s3.1],
+        dispatch: [last.0, last.1, tile0, 0],
+    }
+}
+
 impl Occlusion {
     pub fn new(device: &wgpu::Device, samples: u32) -> Self {
         let multisampled = samples > 1;
-        let storage_out = wgpu::BindGroupLayoutEntry {
-            binding: 1,
+        let uniform_entry = wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(
+                    std::mem::size_of::<PyramidPassParams>() as u64
+                ),
+            },
+            count: None,
+        };
+        let storage_out = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::StorageTexture {
                 access: wgpu::StorageTextureAccess::WriteOnly,
@@ -583,8 +764,9 @@ impl Occlusion {
         let first_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("occlusion-pyramid-first"),
             entries: &[
+                uniform_entry,
                 wgpu::BindGroupLayoutEntry {
-                    binding: 0,
+                    binding: 1,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
@@ -593,14 +775,18 @@ impl Occlusion {
                     },
                     count: None,
                 },
-                storage_out,
+                storage_out(2),
+                storage_out(3),
+                storage_out(4),
+                storage_out(5),
             ],
         });
         let down_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("occlusion-pyramid-down"),
             entries: &[
+                uniform_entry,
                 wgpu::BindGroupLayoutEntry {
-                    binding: 0,
+                    binding: 1,
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: false },
@@ -609,7 +795,10 @@ impl Occlusion {
                     },
                     count: None,
                 },
-                storage_out,
+                storage_out(2),
+                storage_out(3),
+                storage_out(4),
+                storage_out(5),
             ],
         });
         let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
@@ -654,20 +843,8 @@ impl Occlusion {
                 },
             ],
         });
-        let (depth_type, sample_loop) = if multisampled {
-            (
-                "texture_depth_multisampled_2d",
-                "for (var s = 0; s < i32(textureNumSamples(depth_tex)); s++) { far = min(far, textureLoad(depth_tex, p, s)); }",
-            )
-        } else {
-            (
-                "texture_depth_2d",
-                "far = min(far, textureLoad(depth_tex, p, 0));",
-            )
-        };
-        let first_src = PYRAMID_FIRST
-            .replace("DEPTH_TYPE", depth_type)
-            .replace("SAMPLE_LOOP", sample_loop);
+        let first_src = pyramid_first_wgsl(multisampled);
+        let down_src = pyramid_down_wgsl();
         let pipeline = |label: &str, layout: &wgpu::BindGroupLayout, src: &str, entry: &str| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -688,10 +865,28 @@ impl Occlusion {
             })
         };
         let first_pipeline = pipeline("occlusion-pyramid-first", &first_layout, &first_src, "main");
-        let down_pipeline = pipeline("occlusion-pyramid-down", &down_layout, PYRAMID_DOWN, "main");
+        let down_pipeline = pipeline("occlusion-pyramid-down", &down_layout, &down_src, "main");
         let cull_src = format!("{BOX_TEST_WGSL}{CULL}");
         let cull_pipeline = pipeline("occlusion-cull", &cull_layout, &cull_src, "cull");
         let seed_pipeline = pipeline("occlusion-seed", &cull_layout, &cull_src, "seed");
+        let dummy_dst = std::array::from_fn(|_| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("occlusion-pyramid-dummy"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R32Float,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("occlusion-params"),
             size: std::mem::size_of::<CullParams>() as u64,
@@ -713,6 +908,7 @@ impl Occlusion {
             down_pipeline,
             cull_pipeline,
             seed_pipeline,
+            dummy_dst,
             params,
             candidates,
             args,
@@ -755,56 +951,97 @@ impl Occlusion {
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let level = |l: u32| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("occlusion-pyramid-level"),
-                base_mip_level: l,
-                mip_level_count: Some(1),
-                ..Default::default()
+        let level_views: Vec<wgpu::TextureView> = (0..sizes.len() as u32)
+            .map(|l| {
+                texture.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("occlusion-pyramid-level"),
+                    base_mip_level: l,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
             })
-        };
+            .collect();
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor {
             label: Some("occlusion-depth"),
             aspect: wgpu::TextureAspect::DepthOnly,
             ..Default::default()
         });
-        let mut binds = Vec::with_capacity(sizes.len());
-        binds.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("occlusion-pyramid-first"),
-            layout: &self.first_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&depth_view),
+        let mut steps = Vec::with_capacity(sizes.len().div_ceil(PYRAMID_MIPS_PER_PASS));
+        let mut base = 0usize;
+        while base < sizes.len() {
+            let is_first = base == 0;
+            let src_size = if is_first {
+                (width, height)
+            } else {
+                sizes[base - 1]
+            };
+            let pass_params = pyramid_step_params(src_size, &sizes, base);
+            let param_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("occlusion-pyramid-params"),
+                contents: bytemuck::bytes_of(&pass_params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let src_view = if is_first {
+                &depth_view
+            } else {
+                &level_views[base - 1]
+            };
+            let dst = |k: usize| -> &wgpu::TextureView {
+                level_views
+                    .get(base + k)
+                    .unwrap_or_else(|| &self.dummy_dst[k - 1])
+            };
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(if is_first {
+                    "occlusion-pyramid-first"
+                } else {
+                    "occlusion-pyramid-down"
+                }),
+                layout: if is_first {
+                    &self.first_layout
+                } else {
+                    &self.down_layout
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&level(0)),
-                },
-            ],
-        }));
-        for l in 1..sizes.len() as u32 {
-            binds.push(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("occlusion-pyramid-down"),
-                layout: &self.down_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&level(l - 1)),
+                        resource: param_buf.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&level(l)),
+                        resource: wgpu::BindingResource::TextureView(src_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(dst(0)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(dst(1)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(dst(2)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(dst(3)),
                     },
                 ],
-            }));
+            });
+            steps.push(PyramidStep {
+                bind,
+                workgroups: (pass_params.dispatch[0], pass_params.dispatch[1]),
+                is_first,
+            });
+            base += pass_params.mips as usize;
         }
         let full_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.pyramid = Some(Pyramid {
             texture,
             full_view,
             sizes,
-            binds,
+            steps,
         });
         self.cull_bind = None;
     }
@@ -831,9 +1068,20 @@ impl Occlusion {
                 // Outside the view (2) is not the pyramid's doing.
                 let count = |want: u32| flags.iter().filter(|f| **f == want).count() as u32;
                 let hidden = count(0);
+                let (mut tris_tested, mut tris_hidden) = (0u64, 0u64);
+                for (flag, tris) in flags.iter().zip(&entry.tris) {
+                    if *flag <= 1 {
+                        tris_tested += u64::from(*tris);
+                        if *flag == 0 {
+                            tris_hidden += u64::from(*tris);
+                        }
+                    }
+                }
                 self.counts = OcclusionCounts {
                     tested: hidden + count(1),
                     hidden,
+                    tris_tested,
+                    tris_hidden,
                 };
             }
             entry.buffer.unmap();
@@ -922,19 +1170,18 @@ impl Occlusion {
             .pyramid
             .as_ref()
             .expect("occlusion pyramid follows the depth texture from the start");
-        for (l, bind) in pyramid.binds.iter().enumerate() {
+        for step in &pyramid.steps {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("occlusion-pyramid"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(if l == 0 {
+            pass.set_pipeline(if step.is_first {
                 &self.first_pipeline
             } else {
                 &self.down_pipeline
             });
-            pass.set_bind_group(0, bind, &[]);
-            let (w, h) = pyramid.sizes[l];
-            pass.dispatch_workgroups(w.div_ceil(PYRAMID_GROUP), h.div_ceil(PYRAMID_GROUP), 1);
+            pass.set_bind_group(0, &step.bind, &[]);
+            pass.dispatch_workgroups(step.workgroups.0, step.workgroups.1, 1);
         }
     }
 
@@ -1079,7 +1326,7 @@ impl Occlusion {
             if check_enabled() {
                 self.copy_check(device, encoder, view_proj, rows, scene);
             }
-            self.copy_answer(device, encoder, ids, rows);
+            self.copy_answer(device, encoder, ids, rows, scene);
         }
     }
 
@@ -1304,6 +1551,7 @@ impl Occlusion {
         encoder: &mut wgpu::CommandEncoder,
         ids: &[EntityId],
         rows: usize,
+        scene: bool,
     ) {
         let slot = match self
             .ring
@@ -1316,6 +1564,7 @@ impl Occlusion {
                     buffer: read_buffer(device, rows),
                     capacity: rows,
                     ids: Vec::new(),
+                    tris: Vec::new(),
                     rows: 0,
                     frame: 0,
                     state: Arc::new(AtomicU8::new(IDLE)),
@@ -1337,6 +1586,17 @@ impl Occlusion {
         entry.frame = self.frame;
         entry.ids.clear();
         entry.ids.extend_from_slice(ids);
+        let source = if scene {
+            &self.resident[..rows.min(self.resident.len())]
+        } else {
+            &self.scratch[..rows.min(self.scratch.len())]
+        };
+        entry.tris.clear();
+        entry.tris.extend(
+            source
+                .iter()
+                .map(|c| c.index_count / 3 * c.instance_count.max(1)),
+        );
         entry.rows = rows;
         encoder.copy_buffer_to_buffer(&self.visible, 0, &entry.buffer, 0, flag_bytes(rows));
         self.pending = Some(slot);
@@ -1621,7 +1881,12 @@ mod tests {
     #[test]
     fn auto_keeps_culling_where_it_hides_and_backs_off_where_it_does_not() {
         let mut auto = OcclusionAuto::default();
-        let counts = |tested, hidden| OcclusionCounts { tested, hidden };
+        let counts = |tested: u32, hidden: u32| OcclusionCounts {
+            tested,
+            hidden,
+            tris_tested: u64::from(tested) * 100,
+            tris_hidden: u64::from(hidden) * 100,
+        };
         // Too few meshes: never.
         assert!(!auto.decide(10, counts(0, 0)));
         // A city: tried at once and kept.
@@ -1651,6 +1916,23 @@ mod tests {
         }
         assert!(on_late > 0);
         assert!(auto.decide(500, counts(500, 400)));
+    }
+
+    /// A town square: few of the meshes are hidden, but they are the big
+    /// houses behind the near ones, most of the triangles. Counted by
+    /// meshes the test switched itself off there (Oakhaven market).
+    #[test]
+    #[ignore = "full"]
+    fn auto_weighs_what_it_hides_by_triangles() {
+        let mut auto = OcclusionAuto::default();
+        let town = OcclusionCounts {
+            tested: 500,
+            hidden: 40,
+            tris_tested: 2_000_000,
+            tris_hidden: 700_000,
+        };
+        let on = (0..300).filter(|_| auto.decide(500, town)).count();
+        assert!(on >= 299, "kept on in a town: {on}");
     }
 
     #[test]
@@ -1756,6 +2038,253 @@ mod tests {
             );
             let p = m.transform_point3(c);
             assert!(p.cmpge(world.min - 1e-4).all() && p.cmple(world.max + 1e-4).all());
+        }
+    }
+
+    #[test]
+    fn multi_mip_pyramid_shaders_are_valid_wgsl() {
+        crate::render::assert_valid_wgsl(&pyramid_first_wgsl(false));
+        crate::render::assert_valid_wgsl(&pyramid_first_wgsl(true));
+        crate::render::assert_valid_wgsl(&pyramid_down_wgsl());
+        crate::render::assert_valid_wgsl(&format!("{BOX_TEST_WGSL}{CULL}"));
+    }
+
+    /// Exact CPU simulation of `PYRAMID_MULTI_WGSL` (workgroup-by-workgroup LDS
+    /// reduction) to prove bit-exact parity with `CpuPyramid::from_depth` on
+    /// arbitrary power-of-two and odd/non-power-of-two dimensions.
+    fn build_pyramid_multi_mip_cpu(
+        width: u32,
+        height: u32,
+        depth: &[f32],
+    ) -> (Vec<(u32, u32, Vec<f32>)>, usize) {
+        let sizes = pyramid_sizes(width, height);
+        let mut levels: Vec<(u32, u32, Vec<f32>)> = sizes
+            .iter()
+            .map(|&(w, h)| (w, h, vec![-1.0f32; (w * h) as usize]))
+            .collect();
+        let mut base = 0usize;
+        let mut dispatches = 0usize;
+        while base < sizes.len() {
+            let is_first = base == 0;
+            let src_size = if is_first {
+                (width, height)
+            } else {
+                sizes[base - 1]
+            };
+            let src_data: Vec<f32> = if is_first {
+                depth.to_vec()
+            } else {
+                levels[base - 1].2.clone()
+            };
+            let p = pyramid_step_params(src_size, &sizes, base);
+            let mips = p.mips as usize;
+            let num_wg = (p.dispatch[0], p.dispatch[1]);
+            let tile0 = p.dispatch[2];
+            let s0 = (p.dst01[0], p.dst01[1]);
+            let s1 = (p.dst01[2], p.dst01[3]);
+            let s2 = (p.dst23[0], p.dst23[1]);
+            let s3 = (p.dst23[2], p.dst23[3]);
+            for wgy in 0..num_wg.1 {
+                for wgx in 0..num_wg.0 {
+                    let is_last_x = wgx + 1 == num_wg.0;
+                    let is_last_y = wgy + 1 == num_wg.1;
+                    let base0 = (wgx * tile0, wgy * tile0);
+                    let end0 = (
+                        if is_last_x { s0.0 } else { base0.0 + tile0 },
+                        if is_last_y { s0.1 } else { base0.1 + tile0 },
+                    );
+                    let count0 = (end0.0 - base0.0, end0.1 - base0.1);
+                    assert!(
+                        count0.0 <= 16 && count0.1 <= 16,
+                        "count0 {count0:?} exceeds LDS"
+                    );
+                    let mut lds0 = [1.0f32; 256];
+                    let mut lds1 = [1.0f32; 64];
+                    for ly in 0..count0.1 {
+                        for lx in 0..count0.0 {
+                            let gx = base0.0 + lx;
+                            let gy = base0.1 + ly;
+                            let rx = if !is_first && gx + 1 == s0.0 && (src_size.0 & 1) == 1 {
+                                2
+                            } else {
+                                1
+                            };
+                            let ry = if !is_first && gy + 1 == s0.1 && (src_size.1 & 1) == 1 {
+                                2
+                            } else {
+                                1
+                            };
+                            let mut far = 1.0f32;
+                            for dy in 0..=ry {
+                                for dx in 0..=rx {
+                                    let sx = (gx * 2 + dx).min(src_size.0 - 1);
+                                    let sy = (gy * 2 + dy).min(src_size.1 - 1);
+                                    far = far.min(src_data[(sy * src_size.0 + sx) as usize]);
+                                }
+                            }
+                            lds0[(ly * 16 + lx) as usize] = far;
+                            levels[base].2[(gy * s0.0 + gx) as usize] = far;
+                        }
+                    }
+                    if mips > 1 {
+                        let tile1 = tile0 >> 1;
+                        let base1 = (wgx * tile1, wgy * tile1);
+                        let end1 = (
+                            if is_last_x { s1.0 } else { base1.0 + tile1 },
+                            if is_last_y { s1.1 } else { base1.1 + tile1 },
+                        );
+                        let count1 = (end1.0 - base1.0, end1.1 - base1.1);
+                        assert!(
+                            count1.0 <= 8 && count1.1 <= 8,
+                            "count1 {count1:?} exceeds LDS"
+                        );
+                        for ly in 0..count1.1 {
+                            for lx in 0..count1.0 {
+                                let gx = base1.0 + lx;
+                                let gy = base1.1 + ly;
+                                let rx = if gx + 1 == s1.0 && (s0.0 & 1) == 1 {
+                                    2
+                                } else {
+                                    1
+                                };
+                                let ry = if gy + 1 == s1.1 && (s0.1 & 1) == 1 {
+                                    2
+                                } else {
+                                    1
+                                };
+                                let mut far = 1.0f32;
+                                for dy in 0..=ry {
+                                    let sy = (ly * 2 + dy).min(count0.1 - 1);
+                                    for dx in 0..=rx {
+                                        let sx = (lx * 2 + dx).min(count0.0 - 1);
+                                        far = far.min(lds0[(sy * 16 + sx) as usize]);
+                                    }
+                                }
+                                lds1[(ly * 8 + lx) as usize] = far;
+                                levels[base + 1].2[(gy * s1.0 + gx) as usize] = far;
+                            }
+                        }
+                        if mips > 2 {
+                            let tile2 = tile1 >> 1;
+                            let base2 = (wgx * tile2, wgy * tile2);
+                            let end2 = (
+                                if is_last_x { s2.0 } else { base2.0 + tile2 },
+                                if is_last_y { s2.1 } else { base2.1 + tile2 },
+                            );
+                            let count2 = (end2.0 - base2.0, end2.1 - base2.1);
+                            assert!(
+                                count2.0 <= 4 && count2.1 <= 4,
+                                "count2 {count2:?} exceeds LDS"
+                            );
+                            for ly in 0..count2.1 {
+                                for lx in 0..count2.0 {
+                                    let gx = base2.0 + lx;
+                                    let gy = base2.1 + ly;
+                                    let rx = if gx + 1 == s2.0 && (s1.0 & 1) == 1 {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                    let ry = if gy + 1 == s2.1 && (s1.1 & 1) == 1 {
+                                        2
+                                    } else {
+                                        1
+                                    };
+                                    let mut far = 1.0f32;
+                                    for dy in 0..=ry {
+                                        let sy = (ly * 2 + dy).min(count1.1 - 1);
+                                        for dx in 0..=rx {
+                                            let sx = (lx * 2 + dx).min(count1.0 - 1);
+                                            far = far.min(lds1[(sy * 8 + sx) as usize]);
+                                        }
+                                    }
+                                    lds0[(ly * 16 + lx) as usize] = far;
+                                    levels[base + 2].2[(gy * s2.0 + gx) as usize] = far;
+                                }
+                            }
+                            if mips > 3 {
+                                let gx = wgx;
+                                let gy = wgy;
+                                let rx = if gx + 1 == s3.0 && (s2.0 & 1) == 1 {
+                                    2
+                                } else {
+                                    1
+                                };
+                                let ry = if gy + 1 == s3.1 && (s2.1 & 1) == 1 {
+                                    2
+                                } else {
+                                    1
+                                };
+                                let mut far = 1.0f32;
+                                for dy in 0..=ry {
+                                    let sy = dy.min(count2.1 - 1);
+                                    for dx in 0..=rx {
+                                        let sx = dx.min(count2.0 - 1);
+                                        far = far.min(lds0[(sy * 16 + sx) as usize]);
+                                    }
+                                }
+                                levels[base + 3].2[(gy * s3.0 + gx) as usize] = far;
+                            }
+                        }
+                    }
+                }
+            }
+            dispatches += 1;
+            base += mips;
+        }
+        (levels, dispatches)
+    }
+
+    #[test]
+    fn multi_mip_lds_matches_reference_exact_across_resolutions() {
+        // Verify dispatch count for 4K (11 mips -> 3 dispatches) and 720p (10 -> 3).
+        for (w, h, want_dispatches) in [(3840, 2160, 3), (1280, 720, 3), (2560, 1440, 3)] {
+            let sizes = pyramid_sizes(w, h);
+            let mut base = 0;
+            let mut count = 0;
+            while base < sizes.len() {
+                let src = if base == 0 { (w, h) } else { sizes[base - 1] };
+                let p = pyramid_step_params(src, &sizes, base);
+                base += p.mips as usize;
+                count += 1;
+            }
+            assert_eq!(count, want_dispatches, "{w}x{h} dispatches");
+        }
+
+        // Verify bit-for-bit equality across regular, odd, prime, and 1D sizes.
+        let cases = [
+            (1, 1),
+            (2, 2),
+            (5, 3),
+            (15, 15),
+            (31, 17),
+            (67, 35),
+            (3, 100),
+            (100, 3),
+            (160, 90),
+            (240, 135),
+            (321, 181),
+            (513, 3),
+            (3, 513),
+        ];
+        for (w, h) in cases {
+            let mut state = (w as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (h as u64);
+            let depth: Vec<f32> = (0..(w * h))
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((state >> 40) as f32) / ((1u32 << 24) as f32)
+                })
+                .collect();
+            let reference = CpuPyramid::from_depth(w, h, &depth);
+            let (got, dispatches) = build_pyramid_multi_mip_cpu(w, h, &depth);
+            assert_eq!(got.len(), reference.levels.len(), "{w}x{h} level count");
+            assert!(dispatches <= 3, "{w}x{h} took {dispatches} dispatches");
+            for (l, (g, r)) in got.iter().zip(&reference.levels).enumerate() {
+                assert_eq!((g.0, g.1), (r.0, r.1), "{w}x{h} mip {l} size");
+                assert_eq!(g.2, r.2, "{w}x{h} mip {l} texels differ");
+            }
         }
     }
 }

@@ -181,7 +181,11 @@ impl World {
         let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         set.places = crate::lod::instances_from(places);
         set.assigned_for = None;
+        set.assigned_zone = None;
         set.update_bounds();
+        if let Some(&(e0, _)) = set.levels.first() {
+            self.ground.mark_dirty(e0);
+        }
         Ok(())
     }
 
@@ -245,6 +249,9 @@ impl World {
         set.assigned_for = None;
         set.assigned_zone = None;
         set.update_bounds();
+        if let Some(&(e0, _)) = set.levels.first() {
+            self.ground.mark_dirty(e0);
+        }
     }
 
     /// Move attached LOD sets with their parents; drop those whose parent
@@ -304,6 +311,7 @@ impl World {
         self.set_taa(settings.taa);
         self.set_tone_map(settings.tone_map);
         self.set_render_scale(settings.render_scale);
+        self.set_min_render_scale(settings.min_render_scale);
         self.set_target_fps(settings.target_fps)?;
         if let Some(m) = settings.view_distance {
             self.set_view_distance(m)?;
@@ -392,6 +400,26 @@ impl World {
         } else {
             1.0
         };
+        if let Some(t) = &mut self.auto_tune {
+            t.max_scale = self.render_scale;
+        }
+    }
+
+    /// The lowest render scale [`Self::set_target_fps`] may draw at
+    /// (default [`crate::quality::DEFAULT_MIN_RENDER_SCALE`], two thirds of
+    /// the width). 1.0 keeps the tuner from lowering it at all; clamped to
+    /// 0.5..=1.0.
+    pub fn set_min_render_scale(&mut self, scale: f32) {
+        self.min_render_scale = if scale.is_finite() {
+            scale.clamp(crate::render::taa::MIN_RENDER_SCALE, 1.0)
+        } else {
+            crate::quality::DEFAULT_MIN_RENDER_SCALE
+        };
+    }
+
+    /// See [`Self::set_min_render_scale`].
+    pub fn min_render_scale(&self) -> f32 {
+        self.min_render_scale
     }
 
     /// See [`World::set_render_scale`].
@@ -450,15 +478,21 @@ impl World {
     }
 
     /// Keep the frame rate at or above `fps` by trading detail for speed,
-    /// within the current [`Self::set_quality`] preset: LOD distances first,
-    /// then GI, then AO. `None` stops tuning and leaves things as they are.
+    /// within the current [`Self::set_quality`] preset: render scale first
+    /// (down to [`Self::set_min_render_scale`]; TAA rebuilds the detail),
+    /// then LOD distances, then GI, then AO. The game's own
+    /// [`Self::set_render_scale`] is the most it draws at. `None` stops tuning and leaves things as they are.
     /// See [`crate::quality`].
     pub fn set_target_fps(&mut self, fps: Option<f32>) -> EngineResult<()> {
         match fps {
             None => self.auto_tune = None,
             Some(f) if f.is_finite() && (1.0..=1000.0).contains(&f) => {
                 let max_bias = self.quality.settings().lod_bias;
-                self.auto_tune = Some(crate::quality::AutoTune::new(f, max_bias));
+                self.auto_tune = Some(crate::quality::AutoTune::new(
+                    f,
+                    max_bias,
+                    self.render_scale,
+                ));
             }
             Some(f) => {
                 return Err(EngineError::InvalidValue(format!(
@@ -482,17 +516,22 @@ impl World {
     }
 
     pub(crate) fn tick_auto_quality(&mut self, dt: f32) {
-        use crate::quality::TuneStep;
-        let (gi, ao) = (
-            self.global_illumination.is_some(),
-            self.ambient_occlusion.is_some(),
-        );
+        use crate::quality::{Knobs, TuneStep};
+        let knobs = Knobs {
+            bias: self.lod_bias,
+            scale: self.render_scale,
+            min_scale: self.min_render_scale,
+            gi: self.global_illumination.is_some(),
+            ao: self.ambient_occlusion.is_some(),
+        };
         let Some(t) = &mut self.auto_tune else {
             return;
         };
-        match t.tick(dt, self.lod_bias, gi, ao) {
+        match t.tick(dt, knobs) {
             TuneStep::Hold => {}
             TuneStep::Bias(b) => self.lod_bias = b,
+            // Not through set_render_scale: that is the game's ceiling.
+            TuneStep::Scale(s) => self.render_scale = s,
             TuneStep::DropGi => self.global_illumination = None,
             TuneStep::DropAo => self.ambient_occlusion = None,
         }
@@ -610,7 +649,7 @@ impl World {
         };
         let was_empty = e.instances.is_empty();
         let now_empty = instances.is_empty();
-        if was_empty && now_empty {
+        if (was_empty && now_empty) || e.instances == instances {
             return;
         }
         e.instances = instances;
@@ -717,6 +756,22 @@ impl World {
         self.hitch_log.as_deref()
     }
 
+    /// Where a crash report goes when the run has to stop because the
+    /// engine cannot go on (the GPU driver reset, a worker thread
+    /// panicked, GPU memory ran out): `crash-<unix seconds>.txt` with the
+    /// error, GPU and driver, versions, camera place and the last frames'
+    /// timings; on Windows a message box tells the player where it is
+    /// (not in verify runs, nor with `ENGINE_NO_DIALOGS=1`). The folder
+    /// the game runs from to start with; a game puts it beside its saves.
+    /// `None`: no report.
+    pub fn set_crash_reports(&mut self, dir: Option<PathBuf>) {
+        self.crash_reports = dir;
+    }
+
+    pub fn crash_reports(&self) -> Option<&Path> {
+        self.crash_reports.as_deref()
+    }
+
     /// Log frames whose work (and the time between frames) takes `ms` or
     /// longer; 33 to start with. `ENGINE_HITCH_MS` overrides it.
     pub fn set_hitch_ms(&mut self, ms: f32) {
@@ -724,5 +779,44 @@ impl World {
             panic!("hitch ms must be finite and > 0, got {ms}");
         }
         self.hitch_ms = ms;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::Color;
+    use crate::lod::LodLevel;
+    use crate::mesh::Shape;
+
+    #[test]
+    fn lod_unchanged_level_skips_instance_epoch_bump() {
+        let mut world = World::new();
+        let near = Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), Color::WHITE).unwrap();
+        let far = Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), Color::WHITE).unwrap();
+        let lod = world
+            .spawn_lod_at(
+                vec![LodLevel::new(near, 20.0), LodLevel::new(far, 100.0)],
+                &[Place::new(0.0, 0.0, 5.0), Place::new(0.0, 0.0, 50.0)],
+            )
+            .unwrap();
+        world.tick_lods();
+        let level0 = world.lod_levels(lod).unwrap()[0];
+        let snapshot = world.entities[&level0].instances.clone();
+        assert_eq!(snapshot.len(), 1);
+        let epoch_before = world.instance_epoch;
+        world.replace_instances(level0, snapshot);
+        assert_eq!(
+            world.instance_epoch, epoch_before,
+            "identical LOD instance list must not bump instance_epoch"
+        );
+        // Changing the list must still bump instance_epoch.
+        world.replace_instances(
+            level0,
+            vec![MeshInstance::from_matrix(
+                Place::new(1.0, 0.0, 5.0).to_matrix(),
+            )],
+        );
+        assert_eq!(world.instance_epoch, epoch_before + 1);
     }
 }

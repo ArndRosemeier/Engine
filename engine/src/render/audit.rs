@@ -169,7 +169,7 @@ impl Renderer {
             self.synced_render_epoch = u64::MAX;
             self.draw_source_epoch = u64::MAX;
             self.terrain_bundle_ids.clear();
-            self.terrain_bundle = None;
+            self.terrain_bundle = [None, None];
             self.invalidate_shadow_bundles();
         }
         if asked.1 != self.reupload_seen.1 {
@@ -179,7 +179,7 @@ impl Renderer {
             self.gpu_materials.clear();
             self.synced_resource_epoch = u64::MAX;
             self.terrain_bundle_ids.clear();
-            self.terrain_bundle = None;
+            self.terrain_bundle = [None, None];
             self.invalidate_shadow_bundles();
         }
         self.reupload_seen = asked;

@@ -61,6 +61,7 @@ pub struct SceneStamp {
     pub resource: u64,
     pub table: u64,
     pub space: SpaceId,
+    pub room_vis: u64,
 }
 
 /// One row as the CPU worked it out.

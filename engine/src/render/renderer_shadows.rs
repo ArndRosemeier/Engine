@@ -385,10 +385,26 @@ impl Renderer {
         let before = std::mem::replace(encoder, new_encoder(&self.device, "after-shadows"));
         recorded.push(before.finish());
         let mut views = Vec::new();
+        if let Some(profiler) = self.gpu_profiler.as_ref() {
+            profiler.shadow_views(
+                slots
+                    .iter()
+                    .map(|&slot| match super::lamp_layer_of(slot) {
+                        None => ShadowViewKind::Cascade(slot),
+                        Some(_) => ShadowViewKind::Lamp,
+                    })
+                    .collect(),
+            );
+        }
         for (i, ((frustum, selection), &slot)) in
             frustums.iter().zip(selections).zip(&slots).enumerate()
         {
             let mut view_encoder = new_encoder(&self.device, "shadow-view");
+            if i == 0 {
+                if let Some(profiler) = self.gpu_profiler.as_ref() {
+                    profiler.shadow_view_stamp(&mut view_encoder, 0);
+                }
+            }
             if submit == InstanceSubmit::GpuIndirect {
                 // A cache miss also draws the static batches: cull them too.
                 let mut compact = selection.compact_batches.clone();
@@ -399,7 +415,11 @@ impl Renderer {
                     &mut view_encoder,
                     frustum,
                     &compact,
-                    CullView::Shadow,
+                    if slot == shadow::FAR_CASCADE {
+                        CullView::ShadowFar
+                    } else {
+                        CullView::Shadow
+                    },
                     None,
                     None,
                 );
@@ -438,24 +458,28 @@ impl Renderer {
             // Not into the far cascade: land far off is height-marched.
             let voxel = (voxel_on && uses[i] != ShadowCacheUse::Hit && slot != shadow::FAR_CASCADE)
                 .then(|| self.voxel.visible_in(frustum));
-            views.push((slot, uses[i], view_encoder, skinned, voxel));
+            views.push((i, slot, uses[i], view_encoder, skinned, voxel));
         }
         let this = &*self;
         let views: Vec<ShadowViewWork<'_>> = views
             .into_iter()
-            .map(|(slot, cache, encoder, skinned, voxel)| ShadowViewWork {
-                slot,
-                cache,
-                encoder,
-                skinned: skinned
-                    .iter()
-                    .filter_map(|id| this.gpu_skinned.get(id))
-                    .collect(),
-                voxel,
-            })
+            .map(
+                |(index, slot, cache, encoder, skinned, voxel)| ShadowViewWork {
+                    index,
+                    slot,
+                    cache,
+                    encoder,
+                    skinned: skinned
+                        .iter()
+                        .filter_map(|id| this.gpu_skinned.get(id))
+                        .collect(),
+                    voxel,
+                },
+            )
             .collect();
         let record = |work: ShadowViewWork<'_>| -> wgpu::CommandBuffer {
             let ShadowViewWork {
+                index,
                 slot,
                 cache,
                 mut encoder,
@@ -573,19 +597,32 @@ impl Renderer {
             }
             pass.set_pipeline(&this.shadow.skinned_pipeline);
             pass.set_bind_group(0, view_bind, &[]);
+            // A sun cascade's texel decides how coarse a character may be
+            // drawn into it; lamp faces take the main view's level.
+            let texel = if slot < CASCADES {
+                this.shadow.cascade_texel(slot)
+            } else {
+                None
+            };
             for gpu in skinned {
-                pass.set_bind_group(1, &gpu.joint_bind, &[]);
+                let level = match texel {
+                    Some(texel) => skinned::skin_level(texel),
+                    None => this.skin_level_of(gpu.bounds),
+                };
                 pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
                 for mesh in &gpu.meshes {
-                    pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                     pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
                 }
             }
             if slot < shadow::FAR_CASCADE && default_space {
                 this.crowd.draw_shadow(&mut pass, view_bind, slot);
             }
             drop(pass);
+            if let Some(profiler) = this.gpu_profiler.as_ref() {
+                profiler.shadow_view_stamp(&mut encoder, index + 1);
+            }
             encoder.finish()
         };
         // The buffers come back in the views' order whatever thread finished first.

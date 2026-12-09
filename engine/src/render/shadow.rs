@@ -13,7 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use super::skinned::SkinnedVertex;
+use super::skinned::{DeformedVertex, SkinnedInstanceRaw};
 use super::terrain_shadow::{GroundSource, HorizonMap};
 
 const _: () = assert!(MAX_JOINTS == 128);
@@ -92,6 +92,8 @@ pub struct ShadowUniforms {
     pub light_vp4: [[f32; 4]; 4],
     /// Its centre x and z, radius and one texel (m).
     pub view_cascade: [f32; 4],
+    /// Decal grid origin (xyz) and active decal count (w; 0 skips decal grid).
+    pub decal_origin: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -208,6 +210,7 @@ struct ShadowUniforms {
     cloud2: vec4<f32>,
     light_vp4: mat4x4<f32>,
     view_cascade: vec4<f32>,
+    decal_origin: vec4<f32>,
 };
 "#
     };
@@ -418,39 +421,17 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(sum / weight * (fade / max(alpha, 1e-4)), alpha);
 }
 
-// Ambient occlusion where `clip` lands on screen; `strength` 0 switches it
-// off for views the occlusion was not computed from.
-fn screen_ao(clip: vec4<f32>, strength: f32) -> f32 {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return 1.0;
+// Screen-space ambient occlusion (x), outside-edge measure (y) and contact
+// shadow visibility (z) at fragment pixel `frag_xy` (@builtin(position).xy),
+// fetched in one tap without re-projecting `world_p`. Returns (1, 0, 1) when
+// disabled or for views the occlusion pass was not computed from.
+fn screen_ao_sample(frag_xy: vec2<f32>, strength: f32) -> vec3<f32> {
+    if !SCENE_AO || strength <= 0.0 {
+        return vec3<f32>(1.0, 0.0, 1.0);
     }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    let ao = textureSampleLevel(ao_tex, ao_samp, uv, 0.0).r;
-    return mix(1.0, ao, strength);
-}
-
-// Sun visibility from contact shadows (small casters close by, found in
-// the depth buffer) where `clip` lands on screen; 1 for other views.
-fn screen_contact(clip: vec4<f32>, strength: f32) -> f32 {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return 1.0;
-    }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    return textureSampleLevel(ao_tex, ao_samp, uv, 0.0).a;
-}
-
-// Occlusion (x) and outside-edge measure (y, 0..1) where `clip` lands on
-// screen, for weathering; (1, 0) for views they were not computed from.
-fn screen_weathering(clip: vec4<f32>, strength: f32) -> vec2<f32> {
-    if !SCENE_AO || strength <= 0.0 || clip.w <= 0.0 {
-        return vec2<f32>(1.0, 0.0);
-    }
-    let ndc = clip.xy / clip.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let uv = frag_xy * shadow.cloud2.zw;
     let t = textureSampleLevel(ao_tex, ao_samp, uv, 0.0);
-    return vec2<f32>(t.r, t.b);
+    return vec3<f32>(t.r, t.b, t.a);
 }
 
 fn horizon_at(texel: vec2<i32>, dims: vec2<i32>) -> f32 {
@@ -509,8 +490,8 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
     // The far view's cascade (4) is sized like the third near one.
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
     let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
-    let clip = cascade_vp(layer) * vec4(bias_p, 1.0);
-    let ndc = clip.xyz / max(clip.w, 1e-6);
+    // Orthographic cascade: clip.w is always 1.
+    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
@@ -588,10 +569,60 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     let soft = 1.0 + shadow.cloud2.y * (1.0 - cloud);
     var vis = 1.0;
     if (shadow.flags & 1u) != 0u {
-        vis = min(vis, csm_visibility(world_p, n, eye, soft));
+        vis = csm_visibility(world_p, n, eye, soft);
+        if vis <= 0.0 {
+            return 0.0;
+        }
     }
     if (shadow.flags & 32u) != 0u {
         vis = min(vis, view_visibility(world_p, n, soft));
+        if vis <= 0.0 {
+            return 0.0;
+        }
+    }
+    if (shadow.flags & 8u) != 0u {
+        vis = min(vis, height_visibility(world_p));
+    }
+    return vis * cloud;
+}
+
+// Single-tap sun visibility for GI probe ray hits (matching `lamp_visibility_tap`):
+// probes average many rays over time, so a 3x3 PCF filter per ray hit is wasted.
+fn cascade_visibility_tap(layer: i32, world_p: vec3<f32>, n: vec3<f32>) -> f32 {
+    let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
+    let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
+    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
+    let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
+    if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return 1.0;
+    }
+    return textureSampleCompareLevel(shadow_map, shadow_samp, uv, layer, ndc.z);
+}
+
+fn sun_visibility_tap(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
+    let cloud = cloud_light(world_p);
+    if cloud < 0.003 {
+        return cloud;
+    }
+    var vis = 1.0;
+    if (shadow.flags & 1u) != 0u {
+        let d = distance(world_p, eye);
+        let ends = shadow.cascade_end;
+        let last = select(2, 3, ends.w > ends.z);
+        if d < ends[last] {
+            var layer = last;
+            if d < ends.x {
+                layer = 0;
+            } else if d < ends.y {
+                layer = 1;
+            } else if d < ends.z {
+                layer = 2;
+            }
+            vis = cascade_visibility_tap(layer, world_p, n);
+            if vis <= 0.0 {
+                return 0.0;
+            }
+        }
     }
     if (shadow.flags & 8u) != 0u {
         vis = min(vis, height_visibility(world_p));
@@ -727,35 +758,16 @@ const SKINNED_DEPTH_WGSL: &str = r#"
 
 struct VsIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) uv: vec2<f32>,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(14) cloth: u32,
-    @location(15) morph: u32,
 };
 
 @vertex
 fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var skin = mat4x4<f32>(
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-    );
-    skin += bones.m[v.joints.x] * v.weights.x;
-    skin += bones.m[v.joints.y] * v.weights.y;
-    skin += bones.m[v.joints.z] * v.weights.z;
-    skin += bones.m[v.joints.w] * v.weights.w;
-    let bind = morph_vertex(v.morph, v.position, v.normal);
-    let world = model * vec4<f32>(cloth_or(v.cloth, (skin * vec4<f32>(bind.p, 1.0)).xyz), 1.0);
-    return cascade * world;
+    return cascade * (model * vec4<f32>(v.position, 1.0));
 }
 "#;
 
@@ -780,7 +792,7 @@ fn lamp_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
+fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 24] {
     [
         wgpu::BindGroupLayoutEntry {
             binding: base,
@@ -900,7 +912,7 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
             },
             count: None,
         },
-        // Decals (see `decals.rs`): the list, its grid, the images.
+        // Decals (see `decals.rs`): the list, its grid, the albedo array.
         wgpu::BindGroupLayoutEntry {
             binding: base + 19,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -938,6 +950,17 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        // Decal material array (linear Rgba8Unorm: normal xy, roughness, metalness).
+        wgpu::BindGroupLayoutEntry {
+            binding: base + 23,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
                 multisampled: false,
             },
             count: None,
@@ -1070,7 +1093,11 @@ struct ResourceViews<'a> {
     cloud: &'a wgpu::TextureView,
 }
 
-fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntry<'_>; 3] {
+fn decal_entries(
+    d: &super::decals::DecalGpu,
+    base: u32,
+    material_binding: u32,
+) -> [wgpu::BindGroupEntry<'_>; 4] {
     [
         wgpu::BindGroupEntry {
             binding: base,
@@ -1082,7 +1109,11 @@ fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntr
         },
         wgpu::BindGroupEntry {
             binding: base + 2,
-            resource: wgpu::BindingResource::TextureView(&d.images_view),
+            resource: wgpu::BindingResource::TextureView(&d.albedo_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: material_binding,
+            resource: wgpu::BindingResource::TextureView(&d.material_view),
         },
     ]
 }
@@ -1090,6 +1121,7 @@ fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntr
 /// What the lit shaders read for reflections; see `reflect.rs`.
 pub struct ReflectResources {
     pub ssr_view: wgpu::TextureView,
+    pub ssr_depth_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     pub probe_view: wgpu::TextureView,
     pub uniform: wgpu::Buffer,
@@ -1190,7 +1222,7 @@ fn create_resource_bind(
         ]
         .into_iter()
         .chain(v.reflect.entries(15))
-        .chain(decal_entries(v.decals, 19))
+        .chain(decal_entries(v.decals, 19, 23))
         .chain([wgpu::BindGroupEntry {
             binding: 22,
             resource: wgpu::BindingResource::TextureView(v.cloud),
@@ -1204,7 +1236,7 @@ pub struct ShadowGpu {
     /// One bit per breakable element, set when it is gone.
     pub element_states: wgpu::Buffer,
     pub resource_layout: wgpu::BindGroupLayout,
-    pub resource_bind: wgpu::BindGroup,
+    resource_binds: [wgpu::BindGroup; 2],
     #[allow(dead_code)]
     pub cascade_layout: wgpu::BindGroupLayout,
     pub cascade_binds: [wgpu::BindGroup; CASCADE_COUNT],
@@ -1234,7 +1266,12 @@ pub struct ShadowGpu {
     #[allow(dead_code)]
     cloud_texture: wgpu::Texture,
     pub cloud_view: wgpu::TextureView,
-    gi_views: [wgpu::TextureView; 3],
+    /// Shared 64^3 value-noise lattice texture and repeating linear sampler
+    /// bound in scene group 0 (bindings 25 & 26).
+    noise: (wgpu::TextureView, wgpu::Sampler),
+    /// Ping-pong GI probe view sets (0 and 1); `gi_phase` selects the active one.
+    gi_views: [[wgpu::TextureView; 3]; 2],
+    gi_phase: usize,
     pub reflect: ReflectResources,
     pub decals: super::decals::DecalGpu,
     pub lamps: super::lights::LampResources,
@@ -1441,12 +1478,7 @@ pub(super) fn refresh_override() -> Option<u32> {
 }
 
 impl ShadowGpu {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        settings: ShadowSettings,
-        joint_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, settings: ShadowSettings) -> Self {
         let map_size = settings.map_size.max(1);
         let atlas_size = settings.atlas_size.max(1);
 
@@ -1561,7 +1593,7 @@ impl ShadowGpu {
         });
 
         // No probes until the renderer hands over the GI volume.
-        let gi_views: [wgpu::TextureView; 3] = std::array::from_fn(|_| {
+        let gi_views_0: [wgpu::TextureView; 3] = std::array::from_fn(|_| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("gi-none"),
@@ -1579,6 +1611,7 @@ impl ShadowGpu {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         });
+        let gi_views = [gi_views_0.clone(), gi_views_0];
 
         let element_states = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("element-states"),
@@ -1604,31 +1637,34 @@ impl ShadowGpu {
         });
         let lamps = super::lights::LampResources::new(device, &cascade_layout, &element_states);
         let (cloud_texture, cloud_view) = super::cloud_shadow::create_map(device);
+        let noise = super::ground_paint::noise_lattice(device, queue);
         let resource_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow-resource-layout"),
             entries: &resource_layout_entries(0),
         });
         let reflect = ReflectResources::placeholder(device, queue);
         let decals = super::decals::DecalGpu::new(device, queue);
-        let resource_bind = create_resource_bind(
-            device,
-            &resource_layout,
-            ResourceViews {
-                reflect: &reflect,
-                decals: &decals,
-                uniform: &uniform_buf,
-                map: &map_array_view,
-                comparison: &comparison_sampler,
-                atlas: atlas_view,
-                atlas_sampler: &atlas_sampler,
-                ao: &ao_view,
-                ao_sampler: &ao_sampler,
-                gi: &gi_views,
-                lamps: &lamps,
-                elements: &element_states,
-                cloud: &cloud_view,
-            },
-        );
+        let resource_binds = std::array::from_fn(|phase| {
+            create_resource_bind(
+                device,
+                &resource_layout,
+                ResourceViews {
+                    reflect: &reflect,
+                    decals: &decals,
+                    uniform: &uniform_buf,
+                    map: &map_array_view,
+                    comparison: &comparison_sampler,
+                    atlas: atlas_view,
+                    atlas_sampler: &atlas_sampler,
+                    ao: &ao_view,
+                    ao_sampler: &ao_sampler,
+                    gi: &gi_views[phase],
+                    lamps: &lamps,
+                    elements: &element_states,
+                    cloud: &cloud_view,
+                },
+            )
+        });
 
         let ident = cascade_bytes(Mat4::IDENTITY, [0.0; 4]);
         let cascade_bufs = std::array::from_fn(|i| {
@@ -1675,9 +1711,7 @@ impl ShadowGpu {
         });
         let skinned_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow-skinned-depth"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{}{SKINNED_DEPTH_WGSL}", super::skinned::SKIN_WGSL).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(SKINNED_DEPTH_WGSL.into()),
         });
 
         let mesh_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1685,12 +1719,6 @@ impl ShadowGpu {
             bind_group_layouts: &[&cascade_layout],
             push_constant_ranges: &[],
         });
-        let skinned_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("shadow-skinned-depth-layout"),
-                bind_group_layouts: &[&cascade_layout, joint_layout],
-                push_constant_ranges: &[],
-            });
 
         let depth_state = wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
@@ -1747,23 +1775,13 @@ impl ShadowGpu {
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         });
 
-        let skinned_instance = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![
-                6 => Float32x4,
-                7 => Float32x4,
-                8 => Float32x4,
-                9 => Float32x4,
-            ],
-        };
         let skinned_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow-skinned-depth"),
-            layout: Some(&skinned_pipeline_layout),
+            layout: Some(&mesh_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &skinned_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[SkinnedVertex::LAYOUT, skinned_instance],
+                buffers: &[DeformedVertex::POS_LAYOUT, SkinnedInstanceRaw::CUR_LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: None,
@@ -1783,7 +1801,7 @@ impl ShadowGpu {
             uniform_buf,
             element_states,
             resource_layout,
-            resource_bind,
+            resource_binds,
             cascade_layout,
             cascade_binds,
             mesh_pipeline,
@@ -1804,7 +1822,9 @@ impl ShadowGpu {
             ao_sampler,
             cloud_texture,
             cloud_view,
+            noise,
             gi_views,
+            gi_phase: 0,
             reflect,
             decals,
             lamps,
@@ -1848,6 +1868,32 @@ impl ShadowGpu {
             count: None,
         }];
         entries.extend(resource_layout_entries(1));
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 25,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 26,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 27,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        });
         entries
     }
 
@@ -1858,11 +1904,22 @@ impl ShadowGpu {
         self.rebuild_resource_bind(device);
     }
 
-    /// Point the lit shaders at the GI probe textures. Bind groups made from
-    /// [`Self::scene_bind_entries`] must be rebuilt afterwards.
-    pub fn set_gi_views(&mut self, device: &wgpu::Device, views: [wgpu::TextureView; 3]) {
+    /// Current shadow/GI resource bind group for the active GI ping-pong phase.
+    pub fn resource_bind(&self) -> &wgpu::BindGroup {
+        &self.resource_binds[self.gi_phase]
+    }
+
+    /// Point the lit shaders at both ping-pong GI probe texture sets. Bind
+    /// groups made from [`Self::scene_bind_entries_for_phase`] must be rebuilt
+    /// afterwards.
+    pub fn set_gi_views(&mut self, device: &wgpu::Device, views: [[wgpu::TextureView; 3]; 2]) {
         self.gi_views = views;
         self.rebuild_resource_bind(device);
+    }
+
+    /// Select which GI probe ping-pong set (`0` or `1`) shaders read from.
+    pub fn set_gi_phase(&mut self, phase: usize) {
+        self.gi_phase = phase & 1;
     }
 
     /// This frame's probe box, or None when GI is off.
@@ -1871,31 +1928,35 @@ impl ShadowGpu {
     }
 
     fn rebuild_resource_bind(&mut self, device: &wgpu::Device) {
-        self.resource_bind = create_resource_bind(
-            device,
-            &self.resource_layout,
-            ResourceViews {
-                uniform: &self.uniform_buf,
-                map: &self.map_array_view,
-                comparison: &self.comparison_sampler,
-                atlas: &self.horizon.view,
-                atlas_sampler: &self.atlas_sampler,
-                ao: &self.ao_view,
-                ao_sampler: &self.ao_sampler,
-                gi: &self.gi_views,
-                lamps: &self.lamps,
-                elements: &self.element_states,
-                reflect: &self.reflect,
-                decals: &self.decals,
-                cloud: &self.cloud_view,
-            },
-        );
+        self.resource_binds = std::array::from_fn(|phase| {
+            create_resource_bind(
+                device,
+                &self.resource_layout,
+                ResourceViews {
+                    uniform: &self.uniform_buf,
+                    map: &self.map_array_view,
+                    comparison: &self.comparison_sampler,
+                    atlas: &self.horizon.view,
+                    atlas_sampler: &self.atlas_sampler,
+                    ao: &self.ao_view,
+                    ao_sampler: &self.ao_sampler,
+                    gi: &self.gi_views[phase],
+                    lamps: &self.lamps,
+                    elements: &self.element_states,
+                    reflect: &self.reflect,
+                    decals: &self.decals,
+                    cloud: &self.cloud_view,
+                },
+            )
+        });
     }
 
-    pub fn scene_bind_entries<'a>(
+    pub fn scene_bind_entries_for_phase<'a>(
         &'a self,
         scene_uniforms: wgpu::BindingResource<'a>,
+        gi_phase: usize,
     ) -> Vec<wgpu::BindGroupEntry<'a>> {
+        let gi = &self.gi_views[gi_phase & 1];
         let mut out = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -1931,15 +1992,15 @@ impl ShadowGpu {
             },
             wgpu::BindGroupEntry {
                 binding: 8,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[0]),
+                resource: wgpu::BindingResource::TextureView(&gi[0]),
             },
             wgpu::BindGroupEntry {
                 binding: 9,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[1]),
+                resource: wgpu::BindingResource::TextureView(&gi[1]),
             },
             wgpu::BindGroupEntry {
                 binding: 10,
-                resource: wgpu::BindingResource::TextureView(&self.gi_views[2]),
+                resource: wgpu::BindingResource::TextureView(&gi[2]),
             },
             wgpu::BindGroupEntry {
                 binding: 11,
@@ -1963,10 +2024,22 @@ impl ShadowGpu {
             },
         ];
         out.extend(self.reflect.entries(16));
-        out.extend(decal_entries(&self.decals, 20));
+        out.extend(decal_entries(&self.decals, 20, 24));
         out.push(wgpu::BindGroupEntry {
             binding: 23,
             resource: wgpu::BindingResource::TextureView(&self.cloud_view),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 25,
+            resource: wgpu::BindingResource::TextureView(&self.noise.0),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 26,
+            resource: wgpu::BindingResource::Sampler(&self.noise.1),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 27,
+            resource: wgpu::BindingResource::TextureView(&self.reflect.ssr_depth_view),
         });
         out
     }
@@ -1977,9 +2050,11 @@ impl ShadowGpu {
         &mut self,
         device: &wgpu::Device,
         ssr_view: wgpu::TextureView,
+        ssr_depth_view: wgpu::TextureView,
         probe_view: wgpu::TextureView,
     ) {
         self.reflect.ssr_view = ssr_view;
+        self.reflect.ssr_depth_view = ssr_depth_view;
         self.reflect.probe_view = probe_view;
         self.rebuild_resource_bind(device);
     }
@@ -2021,6 +2096,13 @@ impl ShadowGpu {
         ));
     }
 
+    /// The size of one texel of a sun cascade's map, in metres, as it was
+    /// last drawn (None for a cascade not drawn).
+    pub fn cascade_texel(&self, slot: usize) -> Option<f32> {
+        let drawn = self.cascade_drawn.get(slot)?.as_ref()?;
+        Some(2.0 * cascade_reach(drawn.radius) / self.map_size.max(1) as f32)
+    }
+
     /// Where the far view's cascade was last drawn round, if it is on.
     pub fn view_cascade_focus(&self) -> Option<Vec3> {
         self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)
@@ -2032,6 +2114,7 @@ impl ShadowGpu {
         world: &World,
         eye: Vec3,
         view: &super::frustum::Frustum,
+        scene_size: [u32; 2],
     ) -> ([Mat4; CASCADE_COUNT], [bool; CASCADE_COUNT]) {
         let wind = [world.time(), world.wind(), 0.0, 0.0];
         self.atlas_wrote = false;
@@ -2050,7 +2133,7 @@ impl ShadowGpu {
             |p, r| view.intersects_sphere(p, r),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
-        self.decals.upload(queue, world, eye);
+        uniforms.decal_origin = self.decals.upload(queue, world, eye);
         uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
@@ -2061,6 +2144,8 @@ impl ShadowGpu {
         (uniforms.cloud, uniforms.cloud2) = super::cloud_shadow::shadow_uniforms(
             super::cloud_shadow::placement(world, eye).as_ref(),
         );
+        uniforms.cloud2[2] = 1.0 / scene_size[0].max(1) as f32;
+        uniforms.cloud2[3] = 1.0 / scene_size[1].max(1) as f32;
         if let Some(gi) = self.gi {
             uniforms.flags |= FLAG_GI;
             uniforms.gi_origin = gi.origin.into();
@@ -2299,15 +2384,6 @@ fn lamp_shadow_budget_env() -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    #[ignore = "full"]
-    fn the_skinned_shadow_shader_is_valid_wgsl() {
-        crate::render::assert_valid_wgsl(&format!(
-            "{}{SKINNED_DEPTH_WGSL}",
-            crate::render::skinned::SKIN_WGSL
-        ));
-    }
-
     use super::*;
 
     #[test]
@@ -2490,5 +2566,10 @@ mod tests {
             "expected 42.0 at the centre vertex, got {}",
             pixels[0]
         );
+    }
+
+    #[test]
+    fn skinned_depth_shader_is_valid_wgsl() {
+        crate::render::assert_valid_wgsl(SKINNED_DEPTH_WGSL);
     }
 }

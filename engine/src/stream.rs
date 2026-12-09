@@ -1062,6 +1062,12 @@ pub struct WorldStream {
     paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
     errors: Vec<EngineError>,
     stats: StreamStats,
+    /// Focus and far views for which the wanted/far/tile plan last ran.
+    last_plan_focus: Option<Vec3>,
+    last_plan_views: Vec<Vec3>,
+    /// True when `unload` hit its per-frame cap and more tiles remain to unload.
+    had_pending_unload: bool,
+    had_terrain: bool,
 }
 
 impl std::fmt::Debug for WorldStream {
@@ -1128,6 +1134,10 @@ impl WorldStream {
             paint_pending: [None, None, None],
             errors: Vec::new(),
             stats: StreamStats::default(),
+            last_plan_focus: None,
+            last_plan_views: Vec::new(),
+            had_pending_unload: false,
+            had_terrain: false,
         }
     }
 
@@ -1235,6 +1245,10 @@ impl WorldStream {
         self.tiles.clear();
         self.seen_layout = u64::MAX;
         self.water_centre = None;
+        self.last_plan_focus = None;
+        self.last_plan_views.clear();
+        self.had_pending_unload = false;
+        self.had_terrain = false;
         Ok(())
     }
 
@@ -1262,6 +1276,10 @@ impl WorldStream {
         }
         self.blocks.clear();
         self.far_shown.clear();
+        self.last_plan_focus = None;
+        self.last_plan_views.clear();
+        self.had_pending_unload = false;
+        self.had_terrain = false;
     }
 
     /// One frame: take finished work, start new work, put things in and
@@ -1278,24 +1296,56 @@ impl WorldStream {
             .into_iter()
             .filter(|p| p.is_finite())
             .collect();
-        self.receive();
+        let received = self.receive();
+        let has_terrain = world.voxel_terrain().is_some();
+        let tol_sq = if crate::verify::steady_frames() {
+            0.0
+        } else {
+            0.5 * 0.5
+        };
+        let focus_moved = self
+            .last_plan_focus
+            .is_none_or(|p| p.distance_squared(focus) > tol_sq);
+        let views_changed = self.views != self.last_plan_views;
+        let need_plan = received
+            || focus_moved
+            || views_changed
+            || has_terrain != self.had_terrain
+            || !self.ready_blocks.is_empty()
+            || !self.ready_tiles.is_empty()
+            || self.had_pending_unload;
 
-        let wanted_blocks = self.wanted_blocks(focus);
-        let far = self.far_tree(focus, &wanted_blocks);
-        let wanted_tiles = self.wanted_tiles(focus);
-
-        let t0 = Instant::now();
-        self.schedule(focus, &wanted_blocks, &far, &wanted_tiles);
         self.stats.installed = 0;
-        let t1 = Instant::now();
-        self.install_blocks(world, focus, &wanted_blocks);
-        let t2 = Instant::now();
-        self.update_far(world, &far);
-        let t3 = Instant::now();
-        self.install_tiles(world, focus, started);
-        let t4 = Instant::now();
-        self.unload(world, focus);
-        let t5 = Instant::now();
+        let (t0, t1, t2, t3, t4, t5);
+        if need_plan {
+            let wanted_blocks = self.wanted_blocks(focus);
+            let far = self.far_tree(focus, &wanted_blocks);
+            let wanted_tiles = self.wanted_tiles(focus);
+
+            t0 = Instant::now();
+            self.schedule(focus, &wanted_blocks, &far, &wanted_tiles);
+            t1 = Instant::now();
+            self.install_blocks(world, focus, &wanted_blocks);
+            t2 = Instant::now();
+            self.update_far(world, &far);
+            t3 = Instant::now();
+            self.install_tiles(world, focus, started);
+            t4 = Instant::now();
+            self.had_pending_unload = self.unload(world, focus);
+            t5 = Instant::now();
+            self.last_plan_focus = Some(focus);
+            self.last_plan_views.clear();
+            self.last_plan_views.extend_from_slice(&self.views);
+            self.had_terrain = has_terrain;
+        } else {
+            let now = Instant::now();
+            t0 = now;
+            t1 = now;
+            t2 = now;
+            t3 = now;
+            t4 = now;
+            t5 = now;
+        }
         self.update_water(world, focus);
         self.update_ground(world, focus);
         self.update_land_top(world, focus);
@@ -1311,13 +1361,15 @@ impl WorldStream {
             );
         }
 
-        self.stats.voxel_blocks = self.blocks.len();
-        self.stats.voxel_chunks = self.block_chunks.values().sum();
+        if need_plan {
+            self.stats.voxel_blocks = self.blocks.len();
+            self.stats.voxel_chunks = self.block_chunks.values().sum();
+            self.stats.far_built = self.far_built.len();
+            self.stats.far_shown = self.far_shown.len();
+            self.stats.tiles = self.tiles.len();
+            self.stats.tile_things = self.tiles.values().map(|t| t.things).sum();
+        }
         self.stats.stored_edits = self.edits.len();
-        self.stats.far_built = self.far_built.len();
-        self.stats.far_shown = self.far_shown.len();
-        self.stats.tiles = self.tiles.len();
-        self.stats.tile_things = self.tiles.values().map(|t| t.things).sum();
         self.stats.jobs = self.inflight.len();
         self.stats.waiting = self.ready_blocks.len() + self.ready_tiles.len();
         self.stats.install_ms = started.elapsed().as_secs_f32() * 1000.0;
@@ -1345,12 +1397,13 @@ impl WorldStream {
         self.is_ready()
     }
 
-    fn receive(&mut self) {
+    fn receive(&mut self) -> bool {
         let rx = self.rx.get_mut().unwrap_or_else(|e| e.into_inner());
         let mut outs = Vec::new();
         while let Ok(out) = rx.try_recv() {
             outs.push(out);
         }
+        let received = !outs.is_empty();
         for out in outs {
             match out {
                 JobOut::Block { block, chunks } => {
@@ -1396,6 +1449,7 @@ impl WorldStream {
                 }
             }
         }
+        received
     }
 
     // -------------------------------------------------------------- wanted sets
@@ -1975,7 +2029,7 @@ impl WorldStream {
 
     // -------------------------------------------------------------- unloading
 
-    fn unload(&mut self, world: &mut World, focus: Vec3) {
+    fn unload(&mut self, world: &mut World, focus: Vec3) -> bool {
         let keep = self.block_keep_range(focus);
         let gone: Vec<IVec2> = self.blocks.iter().copied().filter(|b| !keep(*b)).collect();
         for b in gone {
@@ -1990,10 +2044,12 @@ impl WorldStream {
             .copied()
             .filter(|c| self.tile_reach(*c, f, &views) > reach)
             .collect();
+        let more = gone.len() > 16;
         // Unloading is cheap but not free: a few per frame is plenty.
         for c in gone.into_iter().take(16) {
             self.unload_tile(world, c);
         }
+        more
     }
 
     // -------------------------------------------------------------- water

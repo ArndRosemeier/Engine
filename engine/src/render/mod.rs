@@ -8,12 +8,15 @@ mod fx_lines_gpu;
 mod fx_volumes_gpu;
 mod geometry;
 mod gi;
+#[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+mod gpu_checkpoints;
 mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
 mod grass;
 mod ground_paint;
 mod instance_cull;
+mod instance_tally;
 mod lens_gpu;
 mod lights;
 mod material;
@@ -67,7 +70,7 @@ use audit::audit_note;
 use clipmap::ClipmapRenderer;
 use frustum::{Bounds, Frustum, Visibility};
 use gpu_mesh::GpuMesh;
-use gpu_profile::{GpuProfiler, Mark, SceneMark};
+use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind};
 use instance_cull::{
     ActiveInstanceRange, CullDraws, CullJob, DrawIndexedArgs, InstanceCull, OPAQUE_INDIRECT_OFFSET,
     TRANSLUCENT_INDIRECT_OFFSET, WORKGROUP,
@@ -79,7 +82,7 @@ use postprocess::{Postprocess, HDR_FORMAT};
 use ribbons_gpu::RibbonGpu;
 use shadow::{material_casts_shadow, ShadowGpu};
 use skinned::{
-    create_skinned_pipelines, joint_bind_layout, GpuSkinnedEntity, GpuSkinnedMesh, SkinnedPipelines,
+    create_skinned_pipelines, GpuSkinnedEntity, GpuSkinnedMesh, GpuSkinnedModel, SkinnedPipelines,
 };
 use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
 use std::collections::{HashMap, HashSet};
@@ -132,6 +135,12 @@ pub struct GpuFrameStats {
     /// (from the newest answer read back, a frame or two old).
     pub occlusion_tested: u32,
     pub occlusion_hidden: u32,
+    /// Opaque instance triangles (thousands) the view test kept, and of
+    /// those the depth pyramid hid (newest answer read back).
+    pub occlusion_inst_ktris: u64,
+    pub occlusion_inst_hidden_ktris: u64,
+    /// The render scale this frame drew at, in percent.
+    pub render_scale_pct: u32,
     /// Doorways in the main view, and how many of them did not draw their
     /// far side because something hid them (see `portal_sight`).
     pub portal_views: u32,
@@ -171,7 +180,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -186,6 +195,9 @@ impl GpuFrameStats {
             self.indirect_draws,
             self.occlusion_tested,
             self.occlusion_hidden,
+            self.occlusion_inst_ktris,
+            self.occlusion_inst_hidden_ktris,
+            self.render_scale_pct,
             self.portal_views,
             self.portal_views_hidden,
             self.multi_draws,
@@ -199,10 +211,12 @@ enum MeshSubmit {
     Compacted,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CullView {
     Main,
     Shadow,
+    /// The far sun cascade: batches with a coarser shadow cut draw that.
+    ShadowFar,
 }
 
 /// Below this many opaque draws they are recorded straight into the pass.
@@ -888,6 +902,17 @@ pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu:
 }
 
 pub struct Renderer {
+    /// NVIDIA's diagnostic checkpoints, when the driver has them: where the
+    /// GPU was when its device was lost (see gpu_checkpoints.rs).
+    #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+    checkpoints: Option<std::sync::Arc<gpu_checkpoints::Checkpoints>>,
+    /// Frames encoded, for the checkpoint markers.
+    frames_encoded: u64,
+    /// The main camera's eye and the size of one scene pixel per metre of
+    /// distance, for characters' detail levels.
+    skin_view: (glam::Vec3, f32),
+    /// Set when the driver loses the device (see `Renderer::device_lost`).
+    device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The window's surface. Shared with a loading screen's thread
     /// (`crate::loading_screen`), which presents to it while the world
     /// loads; whoever acquires an image holds the lock until it is shown.
@@ -1013,9 +1038,9 @@ pub struct Renderer {
     cloths: HashMap<EntityId, (usize, crate::cloth::Cloth, bool)>,
     /// Scratch: one character's cloth places for the GPU.
     cloth_places: Vec<[f32; 4]>,
-    /// Vertex/index buffers keyed by `Arc::as_ptr` of the shared [`AnimatedModel`].
-    /// Per model: its uploaded meshes and morph table, shared by every entity of it.
-    gpu_skinned_meshes: HashMap<usize, (Vec<GpuSkinnedMesh>, wgpu::Buffer)>,
+    /// Shared static/source buffers and morph table keyed by `Arc::as_ptr` of
+    /// the [`AnimatedModel`].
+    gpu_skinned_meshes: HashMap<usize, GpuSkinnedModel>,
     /// Per model (same key): how far its skin reaches from its joints.
     skinned_reach: HashMap<usize, Arc<skinned::SkinReach>>,
     /// Models met for the first time, prepared on a background thread.
@@ -1083,7 +1108,7 @@ pub struct Renderer {
     batch_source_transparent: Vec<EntityId>,
     batch_source_water: Vec<EntityId>,
     terrain_bundle_ids: Vec<EntityId>,
-    terrain_bundle: Option<wgpu::RenderBundle>,
+    terrain_bundle: [Option<wgpu::RenderBundle>; 2],
     shadow_source_epoch: u64,
     shadow_mesh_sources: Vec<EntityId>,
     shadow_batch_sources: Vec<EntityId>,
@@ -1119,6 +1144,9 @@ pub struct Renderer {
     next_scene_uniform_slot: usize,
     gpu_profiler: Option<GpuProfiler>,
     instance_cull: InstanceCull,
+    /// What the main view's per-instance occlusion test hides.
+    instance_tally: instance_tally::InstanceTally,
+    instance_tris: instance_tally::InstanceTris,
     /// Skips meshes hidden behind others (see `occlusion.rs`).
     occlusion: occlusion::Occlusion,
     /// Which doorways the main view can see (occlusion queries).
@@ -1131,9 +1159,6 @@ pub struct Renderer {
     occlusion_view_proj: glam::Mat4,
     /// This frame filled depth before the world pass (for AO or occlusion).
     prepass_done: bool,
-    /// This frame's skinning matrices, one list per animated entity in
-    /// `World::animated_entities` order (kept to reuse the memory).
-    poses: Vec<Vec<glam::Mat4>>,
     /// Last frame after overlay passes (egui). For capture_png.
     last_color: Option<wgpu::Texture>,
     /// Keep a copy of the next presented frame for `capture_png`. Copying the
@@ -1167,6 +1192,8 @@ fn batch_slot_capacity(instance_count: usize) -> usize {
 /// One shadow view to record on a frame thread: its own encoder (holding
 /// its instance cull already) and what it draws besides its bundles.
 struct ShadowViewWork<'r> {
+    /// Its place among the frame's shadow views (profiler stamps).
+    index: usize,
     slot: usize,
     cache: ShadowCacheUse,
     encoder: wgpu::CommandEncoder,
@@ -1240,7 +1267,12 @@ impl ShadowBundleCtx<'_> {
                         .get(&draw.id)
                         .expect("shadow bundle caster is synced")
                 };
-                encode_shadow_bundle_draw(&mut bundle, gpu, draw.submit);
+                encode_shadow_bundle_draw(
+                    &mut bundle,
+                    gpu,
+                    draw.submit,
+                    view == shadow::FAR_CASCADE,
+                );
             }
         }
         bundle.finish(&wgpu::RenderBundleDescriptor {
@@ -1253,9 +1285,8 @@ fn encode_shadow_bundle_draw<'a>(
     bundle: &mut wgpu::RenderBundleEncoder<'a>,
     gpu: &'a GpuMesh,
     submit: MeshSubmit,
+    far: bool,
 ) {
-    let opaque_index_count =
-        u32::try_from(gpu.opaque_index_count).expect("shadow opaque index count exceeds u32");
     bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
     bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
     match submit {
@@ -1269,11 +1300,7 @@ fn encode_shadow_bundle_draw<'a>(
             let instance_count =
                 u32::try_from(gpu.instance_count).expect("shadow instance count exceeds u32");
             bundle.set_vertex_buffer(1, gpu.instance_slice());
-            bundle.draw_indexed(
-                gpu.indices(0..opaque_index_count),
-                gpu.base_vertex,
-                0..instance_count,
-            );
+            bundle.draw_indexed(gpu.shadow_indices(far), gpu.base_vertex, 0..instance_count);
         }
     }
 }

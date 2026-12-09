@@ -18,12 +18,19 @@ impl Renderer {
         after: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Result<(), wgpu::SurfaceError> {
         self.follow_render_scale(world);
+        self.gpu_stats.render_scale_pct = (self.render_scale * 100.0).round() as u32;
         self.occlusion_active = match world.occlusion_mode() {
             crate::world::OcclusionMode::Off => false,
             crate::world::OcclusionMode::On => true,
-            crate::world::OcclusionMode::Auto => self
-                .occlusion_auto
-                .decide(self.draw_opaque.len(), self.occlusion.counts()),
+            crate::world::OcclusionMode::Auto => {
+                // Meshes and instanced batches (stalls, crates, plants) both
+                // count: the depth pyramid culls both.
+                let mut counts = self.occlusion.counts();
+                counts.tris_tested += self.instance_tris.tested;
+                counts.tris_hidden += self.instance_tris.hidden();
+                let candidates = self.draw_opaque.len() + self.batch_opaque.len();
+                self.occlusion_auto.decide(candidates, counts)
+            }
         };
         let mut t = std::time::Instant::now();
         // The scene draws into Engine's own targets, and only the last
@@ -37,9 +44,16 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame-encoder"),
             });
+        self.frames_encoded += 1;
         self.mark_gpu(&mut encoder, Mark::Start);
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
+            self.instance_tris = self.instance_tally.collect();
+            self.gpu_stats.occlusion_inst_ktris = self.instance_tris.tested / 1000;
+            self.gpu_stats.occlusion_inst_hidden_ktris = self.instance_tris.hidden() / 1000;
+        } else {
+            self.instance_tally.clear();
+            self.instance_tris = Default::default();
         }
         self.portal_sight.collect(&self.device);
         let taa_on = world.taa() && taa_env_enabled();
@@ -73,7 +87,9 @@ impl Renderer {
         if let Some(water) = world.water() {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
-            let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
+            let unjittered_vp = camera.view_projection(aspect);
+            let water_frustum = Frustum::from_view_projection(unjittered_vp);
+            let view_proj = taa::jittered(unjittered_vp, self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
             self.water_gpu.encode(
                 &self.device,
@@ -86,6 +102,7 @@ impl Renderer {
                     scene_texture,
                     scene_bind: self.pipelines.scene_bind_group(self.main_uniform_slot),
                     view_proj,
+                    frustum: &water_frustum,
                     eye: camera.eye(),
                     time: world.time(),
                     wind: world.wind(),
@@ -122,7 +139,7 @@ impl Renderer {
                 camera.eye(),
                 &bodies,
             );
-            self.fx_volumes.encode(
+            let drew_volumes = self.fx_volumes.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -133,7 +150,7 @@ impl Renderer {
                 view_proj,
                 camera.eye(),
             );
-            self.fx_lines.encode(
+            let drew_lines = self.fx_lines.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -145,6 +162,9 @@ impl Renderer {
                 camera.projection_matrix(aspect),
                 camera.eye(),
             );
+            if drew_volumes || drew_lines {
+                self.taa.mark_reactive_dirty();
+            }
             self.particles.encode_draw(
                 &self.queue,
                 &mut encoder,
@@ -154,7 +174,8 @@ impl Renderer {
                 camera.eye(),
             );
         }
-        {
+        self.mark_gpu(&mut encoder, Mark::FxDone);
+        if world.screen_space_reflections().is_some() {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
             let projection = taa::jittered(camera.projection_matrix(aspect), self.taa_jitter);
@@ -171,10 +192,13 @@ impl Renderer {
                 view_proj,
                 world.render_origin(),
             );
+        } else {
+            self.reflect.clear_captured();
         }
+        self.mark_gpu(&mut encoder, Mark::ReflectDone);
         // TAA, and the upscale to the window's size when the scene is drawn
         // smaller (it runs with TAA off too, then without history).
-        if taa_on || self.taa.upscaling() {
+        let taa_slot = if taa_on || self.taa.upscaling() {
             if !taa_on {
                 self.taa.reset();
             }
@@ -184,39 +208,71 @@ impl Renderer {
                 let prev_vp = self.taa.prev_view_projection(vp);
                 self.encode_motion(&mut encoder, world, vp, prev_vp);
             }
+            self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
-            self.taa.encode(
+            Some(self.taa.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 view,
-                self.postprocess.resolve_target(),
                 vp,
                 self.taa_jitter,
                 taa_on,
-            );
+            ))
         } else {
             self.taa.reset();
-        }
-        // Depth of field and motion blur on the finished frame.
+            self.mark_gpu(&mut encoder, Mark::MotionDone);
+            None
+        };
+        self.mark_gpu(&mut encoder, Mark::TaaDone);
+        // Depth of field and motion blur on the finished frame. When lens is
+        // off, RCAS sharpening (if upscaling) is fused into postprocess
+        // composite with zero extra pass and zero copy.
         let (dof, blur) = (world.depth_of_field(), world.motion_blur());
-        if dof.is_some() || blur.is_some() {
+        let mut post_sharpen = if taa_slot.is_some() {
+            self.taa.sharpen_amount()
+        } else {
+            0.0
+        };
+        let lens_slot = if dof.is_some() || blur.is_some() {
             let camera = Self::main_scene_camera(world);
             let vp = camera.view_projection(width as f32 / height as f32);
-            self.lens.encode(
+            let (source_key, external_view) = if let Some(slot) = taa_slot {
+                if post_sharpen > 0.0 {
+                    let rcas_dst = self.lens.ensure_spare(&self.device, 1, width, height);
+                    self.taa
+                        .encode_rcas(&self.device, &self.queue, &mut encoder, rcas_dst);
+                    post_sharpen = 0.0;
+                    (lens_gpu::LensSource::Spare(1), None)
+                } else {
+                    (
+                        lens_gpu::LensSource::TaaHistory(slot),
+                        Some(self.taa.current_history_view()),
+                    )
+                }
+            } else {
+                (
+                    lens_gpu::LensSource::Scene,
+                    Some(self.postprocess.scene_target().0),
+                )
+            };
+            Some(self.lens.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
-                self.postprocess.resolve_target(),
+                source_key,
+                external_view,
+                (width, height),
                 &self.depth_texture,
                 self.taa.motion_view(),
                 (vp, camera.eye()),
                 (dof, blur),
                 taa_on,
-            );
+            ))
         } else {
             self.lens.idle();
-        }
+            None
+        };
         self.mark_gpu(&mut encoder, Mark::WorldDone);
         self.cpu_spans.mark("render.particles_fx", &mut t);
         self.queue.submit(
@@ -234,6 +290,7 @@ impl Renderer {
             self.last_acquire = None;
             self.acquire_interval = None;
             self.occlusion.after_submit(&self.device);
+            self.instance_tally.after_submit();
             self.portal_sight.after_submit();
             if let Some(profiler) = self.gpu_profiler.as_ref() {
                 let mut encoder =
@@ -270,11 +327,24 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("present-encoder"),
             });
+        let post_source = if let Some(slot) = lens_slot {
+            postprocess::PostSource::External {
+                slot,
+                generation: self.lens.generation(),
+                view: self.lens.spare_view(slot),
+            }
+        } else if let Some(slot) = taa_slot {
+            postprocess::PostSource::TaaHistory(slot)
+        } else {
+            postprocess::PostSource::Scene
+        };
         self.postprocess.encode(
             &self.device,
             &self.queue,
             &mut encoder,
+            post_source,
             &view,
+            post_sharpen,
             world.bloom(),
             world.screen_grade(),
             tone_map_env().unwrap_or(world.tone_map()),
@@ -297,6 +367,7 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         self.postprocess.after_submit(&self.device);
         self.occlusion.after_submit(&self.device);
+        self.instance_tally.after_submit();
         self.portal_sight.after_submit();
         self.cpu_spans.mark("render.submit", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {
@@ -334,6 +405,10 @@ impl Renderer {
     pub(super) fn mark_gpu(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
         if let Some(profiler) = self.gpu_profiler.as_ref() {
             profiler.timestamp(encoder, mark);
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+        if let Some(marks) = self.checkpoints.as_ref() {
+            marks.mark(encoder, self.frames_encoded, mark);
         }
     }
 
@@ -389,9 +464,13 @@ impl Renderer {
         let buffers: u64 = self
             .gpu_skinned_meshes
             .values()
-            .flat_map(|(m, _)| m)
-            .map(GpuSkinnedMesh::buffer_bytes)
+            .map(GpuSkinnedModel::buffer_bytes)
             .sum::<u64>()
+            + self
+                .gpu_skinned
+                .values()
+                .map(GpuSkinnedEntity::deformed_bytes)
+                .sum::<u64>()
             + self.crowd.buffer_bytes();
         let (n, maps) = self.skinned_maps.usage();
         (buffers, maps, n)
@@ -617,6 +696,13 @@ impl Renderer {
         self.view_eye = camera.eye();
         self.scene_view_proj = vp;
         if target == SceneUniformTarget::Main {
+            // What one scene pixel spans per metre of distance, for the
+            // characters' detail levels (Renderer::skin_level_of).
+            self.skin_view = (
+                camera.eye(),
+                2.0 * (camera.fov_y_degrees().to_radians() * 0.5).tan()
+                    / self.depth_texture.height().max(1) as f32,
+            );
             self.occlusion_view_proj = vp;
         }
         let light_dir = world.light().direction.normalize_or_zero();
@@ -674,7 +760,25 @@ impl Renderer {
             weathering: {
                 let w = world.weathering();
                 // z: how much the air scatters the sun or moon (shafts).
-                [w.edge_wear(), w.cavity_dirt(), world.shaft_scatter(), 0.0]
+                // w: texture detail bias while TAA upscales the main view:
+                // the scene's pixels are larger than the window's, so
+                // textures pick a sharper mip (log2 of the render scale),
+                // as the window's own pixels would, and TAA resolves it.
+                let lod_bias = if target == SceneUniformTarget::Main
+                    && self.taa.upscaling()
+                    && world.taa()
+                    && taa_env_enabled()
+                {
+                    self.render_scale.max(0.1).log2()
+                } else {
+                    0.0
+                };
+                [
+                    w.edge_wear(),
+                    w.cavity_dirt(),
+                    world.shaft_scatter(),
+                    lod_bias,
+                ]
             },
             sky_side: [sky_light.side[0], sky_light.side[1], sky_light.side[2], 0.0],
             atmo_sun: atmo_haze[0],
@@ -712,8 +816,10 @@ impl Renderer {
 
     pub(super) fn write_shadows(&mut self, world: &World) {
         let eye = Self::main_scene_camera(world).eye();
+        let (sw, sh) = self.scene_size();
         (self.shadow_vp, self.shadow_draw) =
-            self.shadow.prepare(&self.queue, world, eye, &self.frustum);
+            self.shadow
+                .prepare(&self.queue, world, eye, &self.frustum, [sw, sh]);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 
@@ -805,6 +911,7 @@ impl Renderer {
                         m,
                         material,
                         vertices,
+                        &[],
                     )
                 },
             );
@@ -824,6 +931,7 @@ impl Renderer {
             &self.shadow.cloud_view,
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
+        self.encode_skinning(encoder, world);
         self.encode_shadow_pass(encoder, recorded, world);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
@@ -970,6 +1078,13 @@ impl Renderer {
                 let (test, pyramid) = self.occlusion.test_resources();
                 let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
                 let frustum = self.frustum;
+                let slots = self.instance_cull.args_slots_of(&batches);
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally
+                        .before(&self.device, encoder, &args, used, slots);
+                }
                 self.dispatch_instance_cull(
                     encoder,
                     &frustum,
@@ -978,10 +1093,16 @@ impl Renderer {
                     Some(&hiz),
                     main_cull.pack.as_ref().map(|p| &p.rows),
                 );
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally.after(encoder, &args, used);
+                }
                 main_cull.compacted.extend(batches);
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
         }
+        self.mark_gpu(encoder, Mark::PrepassDone);
         if let Some(ao) = ao {
             let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
             self.ssao.prepare(
@@ -1023,10 +1144,10 @@ impl Renderer {
         // With a prepass the world pass keeps its depth: hidden fragments
         // then fail the depth test before any shading runs.
         let own_depth = world.debug_shading & 65536 != 0;
-        let (depth_load, stencil_load) = if (self.prepass_done || occluding) && !own_depth {
-            (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+        let depth_load = if (self.prepass_done || occluding) && !own_depth {
+            wgpu::LoadOp::Load
         } else {
-            (wgpu::LoadOp::Clear(DEPTH_CLEAR), wgpu::LoadOp::Clear(0))
+            wgpu::LoadOp::Clear(DEPTH_CLEAR)
         };
 
         let clear = world.clear_color().to_vec3();
@@ -1054,8 +1175,8 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: stencil::has_stencil().then_some(wgpu::Operations {
-                    load: stencil_load,
-                    store: wgpu::StoreOp::Store,
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
                 }),
             }),
             occlusion_query_set: portal_queries.as_ref(),

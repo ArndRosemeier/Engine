@@ -23,8 +23,11 @@
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
 
-/// Occlusion, linear depth and edge convexity, filterable everywhere.
-const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Intermediate occlusion + linear depth + edge + contact, before final vertical blur.
+const AO_WORK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Final blurred occlusion (R), edge convexity (B) and contact shadow (A);
+/// half the bandwidth of Rgba16Float for every lit shader sampling `ao_tex`.
+const AO_FINAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLE_COUNT: u32 = 12;
 
 #[repr(C)]
@@ -72,9 +75,10 @@ pub struct AoFrame {
 }
 
 struct Targets {
-    /// Raw occlusion, then the final blurred result.
+    /// Raw occlusion (`Rgba16Float`), horizontal blur (`Rgba16Float`), and final blurred output (`Rgba8Unorm`).
     a_view: wgpu::TextureView,
     b_view: wgpu::TextureView,
+    out_view: wgpu::TextureView,
     ao_bind: wgpu::BindGroup,
     blur_h_bind: wgpu::BindGroup,
     blur_v_bind: wgpu::BindGroup,
@@ -148,7 +152,8 @@ impl Ssao {
         let make = |label: &str,
                     shader: &wgpu::ShaderModule,
                     layout: &wgpu::BindGroupLayout,
-                    entry: &str| {
+                    entry: &str,
+                    format: wgpu::TextureFormat| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[layout],
@@ -167,7 +172,7 @@ impl Ssao {
                     module: shader,
                     entry_point: Some(entry),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: AO_FORMAT,
+                        format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -180,9 +185,21 @@ impl Ssao {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
-        let ao_pipeline = make("ssao", &ao_shader, &ao_layout, "fs_ao");
-        let blur_h = make("ssao-blur-h", &blur_shader, &blur_layout, "fs_blur_h");
-        let blur_v = make("ssao-blur-v", &blur_shader, &blur_layout, "fs_blur_v");
+        let ao_pipeline = make("ssao", &ao_shader, &ao_layout, "fs_ao", AO_WORK_FORMAT);
+        let blur_h = make(
+            "ssao-blur-h",
+            &blur_shader,
+            &blur_layout,
+            "fs_blur_h",
+            AO_WORK_FORMAT,
+        );
+        let blur_v = make(
+            "ssao-blur-v",
+            &blur_shader,
+            &blur_layout,
+            "fs_blur_v",
+            AO_FINAL_FORMAT,
+        );
         let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ssao-params"),
             contents: bytemuck::bytes_of(&AoParams::zeroed()),
@@ -227,9 +244,9 @@ impl Ssao {
         );
     }
 
-    /// The blurred occlusion (red) the lit shaders sample.
+    /// The blurred occlusion (R), edge (B) and contact shadow (A) the lit shaders sample.
     pub fn view(&self) -> &wgpu::TextureView {
-        &self.targets.a_view
+        &self.targets.out_view
     }
 
     pub fn prepare(&self, queue: &wgpu::Queue, frame: AoFrame) {
@@ -260,7 +277,7 @@ impl Ssao {
         ); 3] = [
             ("ssao", &self.ao_pipeline, &t.ao_bind, &t.a_view),
             ("ssao-blur-h", &self.blur_h, &t.blur_h_bind, &t.b_view),
-            ("ssao-blur-v", &self.blur_v, &t.blur_v_bind, &t.a_view),
+            ("ssao-blur-v", &self.blur_v, &t.blur_v_bind, &t.out_view),
         ];
         for (label, pipeline, bind, target) in passes {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -309,7 +326,7 @@ fn create_targets(
     height: u32,
 ) -> Targets {
     let half = [width.div_ceil(2).max(1), height.div_ceil(2).max(1)];
-    let make = |label: &str| {
+    let make = |label: &str, format: wgpu::TextureFormat| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -320,17 +337,19 @@ fn create_targets(
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: AO_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         })
     };
-    let a = make("ssao-a");
-    let b = make("ssao-b");
+    let a = make("ssao-a", AO_WORK_FORMAT);
+    let b = make("ssao-b", AO_WORK_FORMAT);
+    let out = make("ssao-out", AO_FINAL_FORMAT);
     let a_view = a.create_view(&wgpu::TextureViewDescriptor::default());
     let b_view = b.create_view(&wgpu::TextureViewDescriptor::default());
+    let out_view = out.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = depth.create_view(&wgpu::TextureViewDescriptor {
         label: Some("ssao-depth"),
         aspect: wgpu::TextureAspect::DepthOnly,
@@ -358,6 +377,7 @@ fn create_targets(
         blur_v_bind: bind("ssao-blur-v-bind", blur_layout, &b_view),
         a_view,
         b_view,
+        out_view,
         full: [width, height],
         half,
     }
@@ -396,10 +416,19 @@ fn load_depth(px: vec2<i32>) -> f32 {
     return textureLoad(depth_tex, c, 0);
 }
 
+fn view_z(d: f32) -> f32 {
+    return p.inv_proj[3][2] / (d * p.inv_proj[2][3] + p.inv_proj[3][3]);
+}
+
 fn view_pos(px: vec2<i32>, d: f32) -> vec3<f32> {
+    let inv_w = 1.0 / (d * p.inv_proj[2][3] + p.inv_proj[3][3]);
     let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / p.full_size;
-    let v = p.inv_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-    return v.xyz / v.w;
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return vec3<f32>(
+        ndc.x * p.inv_proj[0][0] * inv_w,
+        ndc.y * p.inv_proj[1][1] * inv_w,
+        p.inv_proj[3][2] * inv_w,
+    );
 }
 
 // Off-screen taps take the border pixel, position and depth both, so they
@@ -498,9 +527,9 @@ fn contact_shadow(pos: vec3<f32>, n: vec3<f32>, depth: f32, noise: f32) -> f32 {
         if any(px < vec2<f32>(0.0)) || any(px > last) {
             break;
         }
-        let s = view_pos(vec2<i32>(px), load_depth(vec2<i32>(px)));
+        let sz = view_z(load_depth(vec2<i32>(px)));
         // How far the surface on screen stands in front of the ray point.
-        let gap = s.z - q.z;
+        let gap = sz - q.z;
         let bias = 0.005 + -q.z * 0.0015;
         if gap > bias && gap < 0.25 + t {
             // Weaker towards the end of the ray, so its reach has no edge.
@@ -545,10 +574,13 @@ const BLUR_WGSL: &str = r#"
 @group(0) @binding(1) var src: texture_2d<f32>;
 
 fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
+    // exp(-i*i / 12.5) for i = 0..=4.
+    var spatial = array<f32, 5>(1.0, 0.92311635, 0.72614904, 0.48675226, 0.27803730);
     let c = vec2<i32>(frag.xy);
     let last = vec2<i32>(p.half_size) - vec2<i32>(1);
     let centre = textureLoad(src, c, 0);
     let z = centre.g;
+    let inv_z = 25.0 / max(z, 0.1);
     var sum = centre.r;
     var weight = 1.0;
     // Edges keep a narrow kernel: they are thin lines, not soft shading.
@@ -561,18 +593,18 @@ fn blur(frag: vec4<f32>, dir: vec2<i32>) -> vec4<f32> {
         if i == 0 {
             continue;
         }
+        let ai = abs(i);
         let s = textureLoad(src, clamp(c + dir * i, vec2<i32>(0), last), 0);
-        let spatial = exp(-f32(i * i) / 12.5);
-        let similar = max(1.0 - abs(s.g - z) / max(z, 0.1) * 25.0, 0.0);
-        let w = spatial * similar;
+        let similar = max(1.0 - abs(s.g - z) * inv_z, 0.0);
+        let w = spatial[ai] * similar;
         sum += s.r * w;
         weight += w;
-        if abs(i) == 1 {
+        if ai == 1 {
             edge += s.b * similar * 0.5;
             edge_weight += similar * 0.5;
         }
-        if abs(i) <= 2 {
-            let wc = similar * select(0.35, 0.7, abs(i) == 1);
+        if ai <= 2 {
+            let wc = similar * select(0.35, 0.7, ai == 1);
             contact += s.a * wc;
             contact_weight += wc;
         }
@@ -587,12 +619,41 @@ fn fs_blur_h(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_blur_v(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return blur(frag, vec2<i32>(0, 1));
+    let r = blur(frag, vec2<i32>(0, 1));
+    // Packed into Rgba8Unorm: R = ao, G = unused, B = edge convexity, A = contact shadow.
+    return vec4<f32>(r.r, 0.0, r.b, r.a);
 }
 "#;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scalar_view_pos_matches_full_inv_proj() {
+        let proj = glam::camera::rh::proj::directx::perspective(1.0, 16.0 / 9.0, 2000.0, 0.1);
+        let inv = proj.inverse();
+        let cols = inv.to_cols_array_2d();
+        for ndc in [
+            glam::Vec2::new(0.0, 0.0),
+            glam::Vec2::new(-0.75, 0.42),
+            glam::Vec2::new(0.9, -0.8),
+        ] {
+            for d in [0.001_f32, 0.05, 0.5, 0.99] {
+                let full = inv * glam::Vec4::new(ndc.x, ndc.y, d, 1.0);
+                let want = full.truncate() / full.w;
+                let inv_w = 1.0 / (d * cols[2][3] + cols[3][3]);
+                let got = glam::Vec3::new(
+                    ndc.x * cols[0][0] * inv_w,
+                    ndc.y * cols[1][1] * inv_w,
+                    cols[3][2] * inv_w,
+                );
+                assert!(
+                    (got - want).length() < 1e-4,
+                    "ndc={ndc} d={d}: got={got} want={want}"
+                );
+            }
+        }
+    }
+
     #[test]
     #[ignore = "full"]
     fn the_occlusion_and_edge_shaders_validate() {

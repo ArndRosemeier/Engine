@@ -54,6 +54,9 @@ pub struct LoadingScreen {
     paint: Arc<Paint>,
     skin: UiSkin,
     clear: Color,
+    /// Images the paint function draws ([`LoadingScreen::images`]), with
+    /// whether they tile.
+    pub(crate) images: Vec<(String, bool)>,
 }
 
 impl std::fmt::Debug for LoadingScreen {
@@ -61,6 +64,7 @@ impl std::fmt::Debug for LoadingScreen {
         f.debug_struct("LoadingScreen")
             .field("skin", &self.skin)
             .field("clear", &self.clear)
+            .field("images", &self.images.len())
             .finish_non_exhaustive()
     }
 }
@@ -74,6 +78,30 @@ impl LoadingScreen {
             paint: Arc::new(paint),
             skin: UiSkin::moon_glass(),
             clear: Color::BLACK,
+            images: Vec::new(),
+        }
+    }
+
+    /// Skin images the paint function draws (`SkinUi::image_texture`,
+    /// paths relative to the skin's folder; `tiled` for ones asked with
+    /// `repeat`). The main thread reads them too while the screen is up,
+    /// so they are there for the fade, which it paints: without this they
+    /// would be read only when the fade starts and show a moment late.
+    pub fn images<S: AsRef<str>>(mut self, paths: &[S], tiled: bool) -> Self {
+        self.images
+            .extend(paths.iter().map(|p| (p.as_ref().to_string(), tiled)));
+        self
+    }
+
+    /// Ask for [`Self::images`] in `ui` (the main thread, every frame while
+    /// the screen is up): read in the background, kept in the skin.
+    pub(crate) fn warm(&self, ui: &UiFrame, time: f32) {
+        if self.images.is_empty() {
+            return;
+        }
+        let s = ui.skin(&self.skin, time);
+        for (p, tiled) in &self.images {
+            let _ = s.image_texture(p, 256.0, *tiled);
         }
     }
 

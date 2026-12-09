@@ -251,27 +251,27 @@ impl AnimatedModel {
         base_dir: impl AsRef<Path>,
         limits: &EngineLimits,
     ) -> EngineResult<Self> {
-        let path = resolve_allowed_path(path.as_ref(), base_dir.as_ref())?;
-        let _watch = crate::cpu_trace::load_watch("animated model", &path);
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF file is {} bytes (limit {})",
-                meta.len(),
-                limits.max_gltf_buffer_bytes
-            )));
-        }
+        let _watch = crate::cpu_trace::load_watch("animated model", path.as_ref());
+        let (document, buffers, images) =
+            crate::model::import_limited(path.as_ref(), base_dir.as_ref(), limits)?;
+        let model = load_animated_document(&document, &buffers, &images, limits)?;
+        model.prepare();
+        Ok(model)
+    }
 
-        let (document, buffers, images) = crate::model::import_gltf(&path)?;
+    /// Load a self-contained skinned glTF/GLB buffer from memory.
+    ///
+    /// Embedded GLB chunks and `data:` URIs are supported; external file URIs
+    /// are rejected.
+    pub fn load_bytes(bytes: &[u8]) -> EngineResult<Self> {
+        Self::load_bytes_with(bytes, &EngineLimits::default())
+    }
 
-        let total_buf: u64 = buffers.iter().map(|b| b.0.len() as u64).sum();
-        if total_buf > limits.max_gltf_buffer_bytes {
-            return Err(EngineError::ResourceLimit(format!(
-                "glTF buffers are {total_buf} bytes (limit {})",
-                limits.max_gltf_buffer_bytes
-            )));
-        }
-
+    /// Load a self-contained skinned glTF/GLB buffer from memory with explicit
+    /// [`EngineLimits`].
+    pub fn load_bytes_with(bytes: &[u8], limits: &EngineLimits) -> EngineResult<Self> {
+        let _watch = crate::cpu_trace::load_watch("animated model", Path::new("<memory>"));
+        let (document, buffers, images) = crate::model::import_bytes_limited(bytes, limits)?;
         let model = load_animated_document(&document, &buffers, &images, limits)?;
         model.prepare();
         Ok(model)
@@ -505,6 +505,23 @@ pub struct Animator {
     pub(crate) upper: Option<Box<crate::anim_ik::UpperIk>>,
     /// Blinks, darts and gaze (see [`crate::anim_eyes`]).
     pub(crate) eyes: Option<Box<crate::anim_eyes::EyeState>>,
+    /// Bumped whenever FK inputs (clips, fade, partners, layers, model, pose_override) change.
+    fk_rev: u64,
+    /// Bumped whenever any pose input (FK or foot/upper/eye IK) changes.
+    pose_rev: u64,
+    /// Per-frame cached pose so foot IK, hierarchy, lamps and render sync share one evaluation.
+    cache: CachedPose,
+}
+
+#[derive(Clone, Debug, Default)]
+struct CachedPose {
+    /// `fk_rev` at which `locals`/`globals` hold the unmodified FK pose (0 = invalid).
+    fk_rev: u64,
+    /// `pose_rev` at which `globals`/`skin_matrices` hold the final pose (0 = invalid).
+    final_rev: u64,
+    locals: Vec<(Vec3, Quat, Vec3)>,
+    globals: Vec<Mat4>,
+    skin_matrices: Vec<Mat4>,
 }
 
 /// Joint locals that replace the clips' by `weight` (0 = clips only,
@@ -589,6 +606,9 @@ pub(crate) struct IkState {
     /// above the character's origin (world metres), eased over time.
     pub ground: [f32; 2],
     pub ground_drop: f32,
+    /// Cached ground patch around `(origin, ground_world_rev)` with padded radius
+    /// so foot IK avoids rescanning world geometry and inverting matrices each frame.
+    pub patch_cache: Option<(Vec3, u64, crate::ground_probe::GroundPatch)>,
 }
 
 impl Skeleton {
@@ -787,7 +807,21 @@ impl Animator {
             layer_serial: 0,
             upper: None,
             eyes: None,
+            fk_rev: 1,
+            pose_rev: 1,
+            cache: CachedPose::default(),
         })
+    }
+
+    /// Invalidate cached FK and final poses (clips, fade, partners, layers, model, override).
+    pub(crate) fn invalidate_fk(&mut self) {
+        self.fk_rev = self.fk_rev.wrapping_add(1).max(1);
+        self.pose_rev = self.pose_rev.wrapping_add(1).max(1);
+    }
+
+    /// Invalidate cached final pose while keeping cached FK valid (foot IK, upper IK, eyes).
+    pub(crate) fn invalidate_ik(&mut self) {
+        self.pose_rev = self.pose_rev.wrapping_add(1).max(1);
     }
 
     /// Weight of each of the model's morph targets (see
@@ -865,6 +899,10 @@ impl Animator {
         self.set_locomotion(Locomotion::Idle)
     }
 
+    pub(crate) fn locomotion(&self) -> Locomotion {
+        self.locomotion
+    }
+
     pub fn set_locomotion(&mut self, state: Locomotion) -> EngineResult<()> {
         if let Locomotion::Moving { speed_mps } = state {
             if !speed_mps.is_finite() || speed_mps < 0.0 {
@@ -882,24 +920,19 @@ impl Animator {
             }
             return Ok(());
         }
-        let clip = {
+        let (same_clip, target_idx, rate, phase) = {
             let profile = self
                 .profile
                 .as_ref()
                 .ok_or_else(|| EngineError::Model("animation profile is not configured".into()))?;
-            match state {
-                Locomotion::Idle => profile
-                    .idle
-                    .as_deref()
-                    .expect("validated idle clip")
-                    .to_owned(),
+            let clip_name: &str = match state {
+                Locomotion::Idle => profile.idle.as_deref().expect("validated idle clip"),
                 Locomotion::Moving { speed_mps } if speed_mps.is_finite() && speed_mps >= 1.5 => {
                     profile
                         .run
                         .as_deref()
                         .or(profile.walk.as_deref())
                         .expect("validated locomotion clip")
-                        .to_owned()
                 }
                 Locomotion::Moving { speed_mps } if speed_mps.is_finite() && speed_mps >= 0.0 => {
                     profile
@@ -907,34 +940,46 @@ impl Animator {
                         .as_deref()
                         .or(profile.run.as_deref())
                         .expect("validated locomotion clip")
-                        .to_owned()
                 }
                 Locomotion::Moving { speed_mps } => {
                     return Err(EngineError::InvalidValue(format!(
                         "locomotion speed must be finite and non-negative, got {speed_mps}"
                     )))
                 }
+            };
+            let rate = self.rate_for(state, clip_name);
+            let cur_name = self.clip_name();
+            if cur_name == clip_name {
+                (true, self.clip_index, rate, None)
+            } else {
+                let idx = self
+                    .model
+                    .clips
+                    .iter()
+                    .position(|c| c.name == clip_name)
+                    .ok_or_else(|| {
+                        EngineError::Model(format!("unknown animation clip '{clip_name}'"))
+                    })?;
+                // Walk to run and back: keep the step phase so feet don't skip.
+                let walking = |name: &str| {
+                    profile.walk.as_deref() == Some(name) || profile.run.as_deref() == Some(name)
+                };
+                let phase = (walking(cur_name) && walking(clip_name))
+                    .then(|| {
+                        self.clip_duration()
+                            .filter(|d| *d > 0.0)
+                            .map(|d| self.time / d)
+                    })
+                    .flatten();
+                (false, idx, rate, phase)
             }
         };
         self.action_resume = None;
-        self.locomotion_rate = self.rate_for(state, &clip);
-        if self.clip_name() == clip {
+        self.locomotion_rate = rate;
+        if same_clip {
             return Ok(());
         }
-        // Walk to run and back: keep the step phase so feet don't skip.
-        let walking = |name: &str| {
-            self.profile
-                .as_ref()
-                .is_some_and(|p| p.walk.as_deref() == Some(name) || p.run.as_deref() == Some(name))
-        };
-        let phase = (walking(self.clip_name()) && walking(&clip))
-            .then(|| {
-                self.clip_duration()
-                    .filter(|d| *d > 0.0)
-                    .map(|d| self.time / d)
-            })
-            .flatten();
-        self.play_clip(&clip, true)?;
+        self.play_clip_index(target_idx, true);
         if let (Some(phase), Some(d)) = (phase, self.clip_duration()) {
             self.time = phase * d;
         }
@@ -957,22 +1002,31 @@ impl Animator {
     }
 
     pub fn play_action(&mut self, action: AnimationAction) -> EngineResult<()> {
-        let profile = self
-            .profile
-            .as_ref()
-            .ok_or_else(|| EngineError::Model("animation profile is not configured".into()))?;
-        let clip = match action {
-            AnimationAction::Attack => profile.attack.as_deref(),
-            AnimationAction::Cast => profile.cast.as_deref(),
-            AnimationAction::Hit => profile.hit.as_deref(),
-            AnimationAction::Death => profile.death.as_deref(),
-        }
-        .ok_or_else(|| {
-            EngineError::Model(format!("animation action {action:?} is not configured"))
-        })?
-        .to_owned();
+        let idx = {
+            let profile = self
+                .profile
+                .as_ref()
+                .ok_or_else(|| EngineError::Model("animation profile is not configured".into()))?;
+            let clip_name = match action {
+                AnimationAction::Attack => profile.attack.as_deref(),
+                AnimationAction::Cast => profile.cast.as_deref(),
+                AnimationAction::Hit => profile.hit.as_deref(),
+                AnimationAction::Death => profile.death.as_deref(),
+            }
+            .ok_or_else(|| {
+                EngineError::Model(format!("animation action {action:?} is not configured"))
+            })?;
+            self.model
+                .clips
+                .iter()
+                .position(|c| c.name == clip_name)
+                .ok_or_else(|| {
+                    EngineError::Model(format!("unknown animation clip '{clip_name}'"))
+                })?
+        };
         self.action_resume = (action != AnimationAction::Death).then_some(self.locomotion);
-        self.play_clip(&clip, false)
+        self.play_clip_index(idx, false);
+        Ok(())
     }
 
     pub(crate) fn set_speed(&mut self, speed: f32) {
@@ -1020,6 +1074,7 @@ impl Animator {
         if let Some(eyes) = self.eyes.as_mut() {
             eyes.rebind_morphs(&self.model);
         }
+        self.invalidate_fk();
         Ok(())
     }
     /// Jump to `time` seconds into the current clip (for loading saves).
@@ -1030,6 +1085,7 @@ impl Animator {
                 Some(d) if d > 0.0 => time.clamp(0.0, d),
                 _ => time.max(0.0),
             };
+            self.invalidate_fk();
         }
     }
 
@@ -1038,6 +1094,7 @@ impl Animator {
     pub(crate) fn snap_to(&mut self, time: f32) {
         self.fade = None;
         self.seek(time);
+        self.invalidate_fk();
     }
 
     pub fn time(&self) -> f32 {
@@ -1066,6 +1123,11 @@ impl Animator {
             .iter()
             .position(|c| c.name == clip_name)
             .ok_or_else(|| EngineError::Model(format!("unknown animation clip '{clip_name}'")))?;
+        self.play_clip_index(idx, looping);
+        Ok(())
+    }
+
+    fn play_clip_index(&mut self, idx: usize, looping: bool) {
         if self.blend_time > 0.0 && (idx != self.clip_index || !looping) {
             self.fade = Some(Fade {
                 clip_index: self.clip_index,
@@ -1084,16 +1146,20 @@ impl Animator {
         if !looping {
             self.locomotion_rate = 1.0;
         }
-        Ok(())
+        self.invalidate_fk();
     }
 
     /// Blend other clips with the playing one, each at the playing clip's
     /// phase (so gaits of different lengths keep step): `(clip index,
     /// weight)`, the playing clip taking `1 - sum`. Indices must be valid.
     pub(crate) fn set_partners(&mut self, partners: &[(usize, f32)]) {
-        self.partners = [(0, 0.0); MAX_PARTNERS];
-        for (slot, &(clip, w)) in self.partners.iter_mut().zip(partners) {
+        let mut next = [(0, 0.0); MAX_PARTNERS];
+        for (slot, &(clip, w)) in next.iter_mut().zip(partners) {
             *slot = (clip, w.clamp(0.0, 1.0));
+        }
+        if next != self.partners {
+            self.partners = next;
+            self.invalidate_fk();
         }
     }
 
@@ -1142,12 +1208,13 @@ impl Animator {
     pub fn tick(&mut self, dt: f32) {
         self.tick_layers(dt);
         let was_action = !self.looping;
-        let Some(clip) = self.model.clips.get(self.clip_index) else {
+        let Some(duration) = self.model.clips.get(self.clip_index).map(|c| c.duration) else {
             return;
         };
-        if clip.duration <= 0.0 {
+        if duration <= 0.0 {
             return;
         }
+        let had_fade = self.fade.is_some();
         if let Some(f) = self.fade.as_mut() {
             f.elapsed += dt;
             let d = self
@@ -1167,13 +1234,17 @@ impl Animator {
                 self.fade = None;
             }
         }
+        let prev_time = self.time;
         self.time += dt * self.rate();
         if self.looping {
-            self.time = self.time.rem_euclid(clip.duration);
+            self.time = self.time.rem_euclid(duration);
         } else {
-            self.time = self.time.clamp(0.0, clip.duration);
+            self.time = self.time.clamp(0.0, duration);
         }
-        if was_action && !self.looping && self.time >= clip.duration {
+        if had_fade || self.time != prev_time {
+            self.invalidate_fk();
+        }
+        if was_action && !self.looping && self.time >= duration {
             if let Some(state) = self.action_resume.take() {
                 self.looping = true;
                 self.set_locomotion(state)
@@ -1182,20 +1253,104 @@ impl Animator {
         }
     }
 
+    /// Evaluate and cache the FK pose (before foot/upper/eye IK) into `self.cache`.
+    pub(crate) fn prepare_fk(&mut self, scratch: &mut PoseScratch) {
+        if self.cache.fk_rev == self.fk_rev {
+            return;
+        }
+        self.blend_locals(scratch);
+        self.cache.locals.clear();
+        self.cache.locals.extend_from_slice(&scratch.locals);
+        globals_from_locals(
+            &self.model.skeleton,
+            &self.cache.locals,
+            &mut self.cache.globals,
+        );
+        self.cache.fk_rev = self.fk_rev;
+        self.cache.final_rev = 0;
+    }
+
+    /// Cached FK joint globals from [`Self::prepare_fk`], if current.
+    pub(crate) fn cached_fk_globals(&self) -> Option<&[Mat4]> {
+        (self.cache.fk_rev == self.fk_rev).then_some(self.cache.globals.as_slice())
+    }
+
+    /// Evaluate and cache the full pose (globals and skinning matrices) into `self.cache`,
+    /// reusing the cached FK pose when already prepared by foot IK.
+    pub(crate) fn finalize_pose(&mut self, scratch: &mut PoseScratch) {
+        if self.cache.final_rev == self.pose_rev {
+            return;
+        }
+        if self.cache.fk_rev != self.fk_rev {
+            self.blend_locals(scratch);
+            self.cache.locals.clear();
+            self.cache.locals.extend_from_slice(&scratch.locals);
+            globals_from_locals(
+                &self.model.skeleton,
+                &self.cache.locals,
+                &mut self.cache.globals,
+            );
+        }
+        let skeleton = &self.model.skeleton;
+        let mut mutated_fk = false;
+        if let Some(ik) = self.ik.as_ref().filter(|_| self.pose_override.is_none()) {
+            apply_foot_ik(
+                skeleton,
+                ik,
+                &mut self.cache.locals,
+                &mut self.cache.globals,
+            );
+            mutated_fk = true;
+        }
+        if let Some(upper) = self.upper.as_ref().filter(|_| self.pose_override.is_none()) {
+            upper.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+            mutated_fk = true;
+        }
+        if let Some(eyes) = self.eyes.as_ref().filter(|_| self.pose_override.is_none()) {
+            eyes.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
+            mutated_fk = true;
+        }
+        self.cache.skin_matrices.clear();
+        self.cache.skin_matrices.extend(
+            self.cache
+                .globals
+                .iter()
+                .zip(&skeleton.inverse_bind)
+                .map(|(g, ib)| *g * *ib),
+        );
+        self.cache.fk_rev = if mutated_fk { 0 } else { self.fk_rev };
+        self.cache.final_rev = self.pose_rev;
+    }
+
+    /// Monotonic revision bumped whenever any pose input (FK or IK) changes.
+    pub(crate) fn pose_rev(&self) -> u64 {
+        self.pose_rev
+    }
+
+    /// Whether [`Self::finalize_pose`] has cached the current final pose.
+    pub(crate) fn is_pose_cached(&self) -> bool {
+        self.cache.final_rev == self.pose_rev
+    }
+
+    /// Cached final model-space joint globals in O(1), if current.
+    pub(crate) fn cached_globals(&self) -> Option<&[Mat4]> {
+        (self.cache.final_rev == self.pose_rev).then_some(self.cache.globals.as_slice())
+    }
+
+    /// Cached final skinning matrices (`global * inverse_bind`) in O(1), if current.
+    pub(crate) fn cached_skin_matrices(&self) -> Option<&[Mat4]> {
+        (self.cache.final_rev == self.pose_rev).then_some(self.cache.skin_matrices.as_slice())
+    }
+
     /// Where each joint is in model space this frame (for holding things in
     /// a hand, say). Index with [`Skeleton::joint_index`].
     pub fn joint_globals(&self) -> Vec<Mat4> {
+        if let Some(g) = self.cached_globals() {
+            return g.to_vec();
+        }
         let mut scratch = PoseScratch::default();
         let mut out = Vec::new();
-        self.write_pose(&mut scratch, &mut out);
-        scratch.global
-    }
-
-    /// Where each joint is with foot IK left out (what the clips alone say).
-    pub(crate) fn fk_globals(&self) -> Vec<Mat4> {
-        let mut scratch = PoseScratch::default();
-        self.blend_locals(&mut scratch);
-        globals_from_locals(&self.model.skeleton, &scratch.locals, &mut scratch.global);
+        self.compute_pose_uncached(&mut scratch, &mut out);
         scratch.global
     }
 
@@ -1207,6 +1362,7 @@ impl Animator {
             &self.partners,
             &mut s.locals,
             &mut s.mix,
+            &mut s.rot,
         );
         if let Some(f) = self.fade {
             sample_mix(
@@ -1216,6 +1372,7 @@ impl Animator {
                 &f.partners,
                 &mut s.other,
                 &mut s.mix,
+                &mut s.rot,
             );
             let w = (f.elapsed / f.duration.max(1e-6)).clamp(0.0, 1.0);
             let w = w * w * (3.0 - 2.0 * w);
@@ -1246,15 +1403,17 @@ impl Animator {
 
     /// The pose as drawn: every joint's local TRS and model-space global.
     pub(crate) fn pose_now(&self) -> (Vec<(Vec3, Quat, Vec3)>, Vec<Mat4>) {
+        if self.cache.final_rev == self.pose_rev {
+            return (self.cache.locals.clone(), self.cache.globals.clone());
+        }
         let mut scratch = PoseScratch::default();
         let mut out = Vec::new();
-        self.write_pose(&mut scratch, &mut out);
+        self.compute_pose_uncached(&mut scratch, &mut out);
         (scratch.locals, scratch.global)
     }
 
-    /// The final pose: clips cross-faded, then feet put on the ground.
-    /// `out` gets skinning matrices; `scratch.global` the joint places.
-    pub fn write_pose(&self, scratch: &mut PoseScratch, out: &mut Vec<Mat4>) {
+    /// Uncached pose evaluation (used as fallback when cache is stale and for parity tests).
+    pub(crate) fn compute_pose_uncached(&self, scratch: &mut PoseScratch, out: &mut Vec<Mat4>) {
         self.blend_locals(scratch);
         let skeleton = &self.model.skeleton;
         globals_from_locals(skeleton, &scratch.locals, &mut scratch.global);
@@ -1277,10 +1436,26 @@ impl Animator {
         );
     }
 
+    /// The final pose: clips cross-faded, then feet put on the ground.
+    /// `out` gets skinning matrices; `scratch.global` the joint places.
+    pub fn write_pose(&self, scratch: &mut PoseScratch, out: &mut Vec<Mat4>) {
+        if self.cache.final_rev == self.pose_rev {
+            scratch.global.clear();
+            scratch.global.extend_from_slice(&self.cache.globals);
+            out.clear();
+            out.extend_from_slice(&self.cache.skin_matrices);
+            return;
+        }
+        self.compute_pose_uncached(scratch, out);
+    }
+
     /// Skinning matrices: `global * inverse_bind` per joint.
     pub fn joint_matrices(&self) -> Vec<Mat4> {
+        if let Some(m) = self.cached_skin_matrices() {
+            return m.to_vec();
+        }
         let mut out = Vec::new();
-        self.write_pose(&mut PoseScratch::default(), &mut out);
+        self.compute_pose_uncached(&mut PoseScratch::default(), &mut out);
         out
     }
 }
@@ -1299,6 +1474,7 @@ pub struct PoseScratch {
     locals: Vec<(Vec3, Quat, Vec3)>,
     other: Vec<(Vec3, Quat, Vec3)>,
     mix: Vec<(Vec3, Quat, Vec3)>,
+    rot: Vec<Vec4>,
     pub global: Vec<Mat4>,
 }
 
@@ -1312,6 +1488,7 @@ fn sample_mix(
     partners: &Partners,
     locals: &mut Vec<(Vec3, Quat, Vec3)>,
     tmp: &mut Vec<(Vec3, Quat, Vec3)>,
+    rot: &mut Vec<Vec4>,
 ) {
     sample_locals(model, clip_index, time, locals);
     let used = partners.iter().filter(|p| p.1 > 0.0);
@@ -1323,14 +1500,12 @@ fn sample_mix(
     let main_d = duration(clip_index);
     let phase = if main_d > 0.0 { time / main_d } else { 0.0 };
     let w_main = (1.0 - total).max(0.0);
-    let mut rot: Vec<glam::Vec4> = locals
-        .iter_mut()
-        .map(|l| {
-            l.0 *= w_main;
-            l.2 *= w_main;
-            glam::Vec4::from(l.1) * w_main
-        })
-        .collect();
+    rot.clear();
+    rot.extend(locals.iter_mut().map(|l| {
+        l.0 *= w_main;
+        l.2 *= w_main;
+        glam::Vec4::from(l.1) * w_main
+    }));
     for &(clip, w) in used {
         sample_locals(model, clip, phase * duration(clip), tmp);
         for ((acc, r), p) in locals.iter_mut().zip(rot.iter_mut()).zip(tmp.iter()) {
@@ -1341,7 +1516,7 @@ fn sample_mix(
         }
     }
     let norm = w_main + total;
-    for (acc, r) in locals.iter_mut().zip(rot) {
+    for (acc, &r) in locals.iter_mut().zip(rot.iter()) {
         acc.0 /= norm;
         acc.2 /= norm;
         acc.1 = Quat::from_vec4(r).normalize();
@@ -1411,9 +1586,42 @@ pub(crate) fn refresh_below(
     joint: usize,
 ) {
     // Joints are stored parents first, so one pass from `joint` on suffices.
-    let mut inside = vec![false; global.len()];
+    let n = global.len();
+    if joint >= n {
+        return;
+    }
+    if n <= 256 {
+        let mut inside = [0u64; 4];
+        inside[joint >> 6] |= 1u64 << (joint & 63);
+        for i in joint..n {
+            if i != joint {
+                let Some(p) = skeleton.parents[i] else {
+                    continue;
+                };
+                if (inside[p >> 6] & (1u64 << (p & 63))) == 0 {
+                    continue;
+                }
+            }
+            inside[i >> 6] |= 1u64 << (i & 63);
+            let (t, r, s) = locals[i];
+            let local = Mat4::from_scale_rotation_translation(s, r, t);
+            global[i] = match skeleton.parents[i] {
+                Some(p) => global[p] * local,
+                None => {
+                    skeleton
+                        .root_transforms
+                        .get(i)
+                        .copied()
+                        .unwrap_or(Mat4::IDENTITY)
+                        * local
+                }
+            };
+        }
+        return;
+    }
+    let mut inside = vec![false; n];
     inside[joint] = true;
-    for i in joint..global.len() {
+    for i in joint..n {
         if i != joint && !skeleton.parents[i].is_some_and(|p| inside[p]) {
             continue;
         }
@@ -1549,6 +1757,32 @@ pub fn write_joint_matrices(
     );
 }
 
+/// Smallest keyframe index `i < times.len() - 1` with `times[i + 1] >= time`
+/// (requires `times.len() >= 2` and `times[0] < time < times[last]`).
+/// O(1) for uniform-step tracks via direct index estimate, O(log n) fallback.
+#[inline]
+fn find_keyframe(times: &[f32], time: f32) -> usize {
+    let last = times.len() - 1;
+    let t0 = times[0];
+    let span = times[last] - t0;
+    if span > 0.0 {
+        let idx = ((((time - t0) / span) * (last as f32)) as usize).min(last - 1);
+        if (idx == 0 || times[idx] < time) && times[idx + 1] >= time {
+            return idx;
+        }
+        if idx + 1 < last && times[idx + 1] < time && times[idx + 2] >= time {
+            return idx + 1;
+        }
+        if idx > 0 && (idx - 1 == 0 || times[idx - 1] < time) && times[idx] >= time {
+            return idx - 1;
+        }
+    }
+    times
+        .partition_point(|&t| t < time)
+        .saturating_sub(1)
+        .min(last - 1)
+}
+
 fn sample_vec3(track: &Vec3Track, time: f32) -> Vec3 {
     if track.times.is_empty() {
         return Vec3::ZERO;
@@ -1560,10 +1794,7 @@ fn sample_vec3(track: &Vec3Track, time: f32) -> Vec3 {
     if time >= track.times[last] {
         return track.values[last];
     }
-    let mut i = 0;
-    while i + 1 < track.times.len() && track.times[i + 1] < time {
-        i += 1;
-    }
+    let i = find_keyframe(&track.times, time);
     let t0 = track.times[i];
     let t1 = track.times[i + 1];
     let u = if t1 > t0 {
@@ -1585,10 +1816,7 @@ fn sample_quat(track: &QuatTrack, time: f32) -> Quat {
     if time >= track.times[last] {
         return track.values[last].normalize();
     }
-    let mut i = 0;
-    while i + 1 < track.times.len() && track.times[i + 1] < time {
-        i += 1;
-    }
+    let i = find_keyframe(&track.times, time);
     let t0 = track.times[i];
     let t1 = track.times[i + 1];
     let u = if t1 > t0 {
@@ -1597,37 +1825,6 @@ fn sample_quat(track: &QuatTrack, time: f32) -> Quat {
         0.0
     };
     track.values[i].slerp(track.values[i + 1], u).normalize()
-}
-
-fn resolve_allowed_path(path: &Path, base_dir: &Path) -> EngineResult<PathBuf> {
-    let base = std::fs::canonicalize(base_dir).map_err(|error| {
-        EngineError::Io(std::io::Error::new(
-            error.kind(),
-            format!(
-                "failed to canonicalize animation sandbox root {}: {error}",
-                base_dir.display()
-            ),
-        ))
-    })?;
-    let candidate = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base.join(path)
-    };
-    let canonical = std::fs::canonicalize(&candidate).map_err(|e| {
-        EngineError::Io(std::io::Error::new(
-            e.kind(),
-            format!("{} ({})", e, candidate.display()),
-        ))
-    })?;
-    if !canonical.starts_with(&base) {
-        return Err(EngineError::PathNotAllowed(format!(
-            "{} is outside allowed root {}",
-            canonical.display(),
-            base.display()
-        )));
-    }
-    Ok(canonical)
 }
 
 fn nearest_joint(
@@ -2823,5 +3020,260 @@ pub(crate) mod tests {
         // The shape itself is not moved (live weights start at 0).
         assert_eq!(model.meshes[1].positions[1], Vec3::new(4.0, 0.0, 0.0));
         validate_morphs(&model).unwrap();
+    }
+
+    fn minimal_skinned_glb() -> Vec<u8> {
+        let mut bin = crate::model::triangle_bin(true); // 104 bytes (4-byte aligned)
+        let png = crate::model::rgb_png_bytes();
+        let png_offset = bin.len();
+        bin.extend_from_slice(&png);
+        let json = format!(
+            r#"{{
+  "asset":{{"version":"2.0"}},
+  "scene":0,
+  "scenes":[{{"nodes":[0]}}],
+  "nodes":[{{"mesh":0,"skin":0,"children":[1]}},{{"name":"joint"}}],
+  "skins":[{{"joints":[1]}}],
+  "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":2,"WEIGHTS_0":3}},"indices":1,"material":0}}]}}],
+  "materials":[{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}}}}],
+  "textures":[{{"source":0}}],
+  "images":[{{"bufferView":4,"mimeType":"image/png"}}],
+  "accessors":[
+    {{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]}},
+    {{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}},
+    {{"bufferView":2,"componentType":5121,"count":3,"type":"VEC4"}},
+    {{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"}}
+  ],
+  "bufferViews":[
+    {{"buffer":0,"byteOffset":0,"byteLength":36}},
+    {{"buffer":0,"byteOffset":36,"byteLength":6}},
+    {{"buffer":0,"byteOffset":44,"byteLength":12}},
+    {{"buffer":0,"byteOffset":56,"byteLength":48}},
+    {{"buffer":0,"byteOffset":{png_offset},"byteLength":{}}}
+  ],
+  "buffers":[{{"byteLength":{}}}]
+}}"#,
+            png.len(),
+            bin.len()
+        );
+        crate::model::pack_glb(&json, &bin)
+    }
+
+    #[test]
+    fn load_bytes_matches_file_for_skinned_glb() {
+        let glb = minimal_skinned_glb();
+        let dir = std::env::temp_dir().join(format!("engine-anim-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("model.glb");
+        std::fs::write(&path, &glb).expect("write glb");
+
+        let from_file =
+            AnimatedModel::load_with(&path, &dir, &EngineLimits::default()).expect("load file");
+        let from_bytes = AnimatedModel::load_bytes(&glb).expect("load bytes");
+
+        assert_eq!(
+            from_bytes.skeleton.joint_names,
+            from_file.skeleton.joint_names
+        );
+        assert_eq!(from_bytes.skeleton.parents, from_file.skeleton.parents);
+        assert_eq!(from_bytes.bind_local, from_file.bind_local);
+        assert_eq!(from_bytes.meshes.len(), from_file.meshes.len());
+        assert_eq!(
+            from_bytes.meshes[0].positions,
+            from_file.meshes[0].positions
+        );
+        assert_eq!(from_bytes.meshes[0].joints, from_file.meshes[0].joints);
+        assert_eq!(from_bytes.meshes[0].weights, from_file.meshes[0].weights);
+        assert_eq!(from_bytes.meshes[0].indices, from_file.meshes[0].indices);
+        assert_eq!(
+            from_bytes.meshes[0]
+                .albedo
+                .as_ref()
+                .map(|a| (a.width, a.height, a.rgba.as_ref())),
+            from_file.meshes[0]
+                .albedo
+                .as_ref()
+                .map(|a| (a.width, a.height, a.rgba.as_ref()))
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_bytes_enforces_limits_and_rejects_bad_input() {
+        assert!(matches!(
+            AnimatedModel::load_bytes(b"not a glb"),
+            Err(EngineError::Model(_))
+        ));
+
+        let glb = minimal_skinned_glb();
+        let tiny_buf = EngineLimits {
+            max_gltf_buffer_bytes: 32,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            AnimatedModel::load_bytes_with(&glb, &tiny_buf),
+            Err(EngineError::ResourceLimit(_))
+        ));
+
+        let no_tris = EngineLimits {
+            max_model_triangles: 0,
+            ..EngineLimits::default()
+        };
+        assert!(matches!(
+            AnimatedModel::load_bytes_with(&glb, &no_tris),
+            Err(EngineError::ResourceLimit(_))
+        ));
+
+        let ext_gltf =
+            br#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"skin.bin"}]}"#;
+        let err = AnimatedModel::load_bytes(ext_gltf).unwrap_err();
+        assert!(
+            matches!(err, EngineError::Model(ref msg) if msg.contains("skin.bin")),
+            "expected clear external buffer URI error, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn find_keyframe_matches_linear_scan() {
+        let linear = |times: &[f32], time: f32| -> usize {
+            let mut i = 0;
+            while i + 1 < times.len() && times[i + 1] < time {
+                i += 1;
+            }
+            i
+        };
+        let tracks: &[Vec<f32>] = &[
+            // Uniform 30 fps
+            (0..=60).map(|i| i as f32 / 30.0).collect(),
+            // Uniform starting at non-zero offset
+            (0..=25).map(|i| 0.5 + i as f32 * 0.1).collect(),
+            // Strongly non-uniform / clustered keyframes
+            vec![0.0, 0.01, 0.02, 0.03, 0.5, 0.51, 0.98, 0.99, 1.0, 4.0],
+            // Duplicate timestamps
+            vec![0.0, 0.25, 0.25, 0.5, 0.75, 0.75, 1.0],
+            // Two-keyframe minimal track
+            vec![0.0, 1.0],
+        ];
+        for times in tracks {
+            let t0 = times[0];
+            let t1 = *times.last().unwrap();
+            for step in 1..200 {
+                let u = step as f32 / 200.0;
+                let time = t0 + (t1 - t0) * u;
+                if time > t0 && time < t1 {
+                    let expected = linear(times, time);
+                    let got = find_keyframe(times, time);
+                    assert_eq!(
+                        got,
+                        expected,
+                        "mismatch at time={time} for track len={}",
+                        times.len()
+                    );
+                }
+            }
+            // Exact interior knot times
+            for &t in &times[1..times.len() - 1] {
+                if t > t0 && t < t1 {
+                    assert_eq!(find_keyframe(times, t), linear(times, t));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_pose_matches_uncached_write_pose() {
+        let skeleton = Skeleton {
+            joint_names: vec!["root".into(), "child".into()],
+            parents: vec![None, Some(0)],
+            inverse_bind: vec![
+                Mat4::IDENTITY,
+                Mat4::from_translation(Vec3::new(0.0, -1.0, 0.0)),
+            ],
+            joint_node_indices: vec![0, 1],
+            root_transforms: vec![Mat4::IDENTITY, Mat4::IDENTITY],
+        };
+        let make_clip = |name: &str, angle: f32| AnimationClip {
+            name: name.into(),
+            duration: 1.0,
+            channels: vec![
+                JointChannels {
+                    translation: Some(Vec3Track {
+                        times: vec![0.0, 0.3, 1.0],
+                        values: vec![
+                            Vec3::ZERO,
+                            Vec3::new(0.2, 0.1, 0.0),
+                            Vec3::new(0.0, 0.0, 0.4),
+                        ],
+                    }),
+                    rotation: Some(QuatTrack {
+                        times: vec![0.0, 0.5, 1.0],
+                        values: vec![Quat::IDENTITY, Quat::from_rotation_y(angle), Quat::IDENTITY],
+                    }),
+                    scale: None,
+                },
+                JointChannels {
+                    translation: Some(Vec3Track {
+                        times: vec![0.0, 1.0],
+                        values: vec![Vec3::Y, Vec3::new(0.0, 1.2, 0.1)],
+                    }),
+                    rotation: Some(QuatTrack {
+                        times: vec![0.0, 0.25, 0.75, 1.0],
+                        values: vec![
+                            Quat::IDENTITY,
+                            Quat::from_rotation_x(angle * 0.5),
+                            Quat::from_rotation_x(-angle * 0.5),
+                            Quat::IDENTITY,
+                        ],
+                    }),
+                    scale: None,
+                },
+            ],
+        };
+        let model = Arc::new(AnimatedModel {
+            meshes: Vec::new(),
+            skeleton,
+            bind_local: vec![
+                (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),
+                (Vec3::Y, Quat::IDENTITY, Vec3::ONE),
+            ],
+            clips: vec![make_clip("idle", 0.4), make_clip("walk", 1.1)],
+            morph_targets: Vec::new(),
+            colliders: vec![],
+            cloth: None,
+        });
+        let mut anim = Animator::new(model).unwrap();
+        anim.set_blend_time(0.3);
+        let mut scratch_cached = PoseScratch::default();
+        let mut scratch_uncached = PoseScratch::default();
+        let mut out_cached = Vec::new();
+        let mut out_uncached = Vec::new();
+
+        for step in 0..8 {
+            if step == 3 {
+                anim.play("walk").unwrap();
+            }
+            anim.tick(0.11);
+            // Prepare FK first (as foot IK does), then finalize.
+            anim.prepare_fk(&mut scratch_cached);
+            anim.finalize_pose(&mut scratch_cached);
+            assert!(anim.is_pose_cached());
+
+            anim.write_pose(&mut scratch_cached, &mut out_cached);
+            anim.compute_pose_uncached(&mut scratch_uncached, &mut out_uncached);
+            assert_eq!(out_cached.len(), out_uncached.len());
+            for (a, b) in out_cached.iter().zip(&out_uncached) {
+                assert!(
+                    a.abs_diff_eq(*b, 1e-6),
+                    "skin matrix mismatch at step {step}"
+                );
+            }
+            for (a, b) in scratch_cached.global.iter().zip(&scratch_uncached.global) {
+                assert!(
+                    a.abs_diff_eq(*b, 1e-6),
+                    "global matrix mismatch at step {step}"
+                );
+            }
+        }
     }
 }

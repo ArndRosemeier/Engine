@@ -139,7 +139,10 @@ for (tree, mine) in oaks.iter().zip(Scatter::split(&places, 4, 1)) {
 spawns a glTF/GLB with all its materials (`Model::load` merges it into one
 `Mesh` instead). Paths must lie under the working directory; `load_scene_with`
 takes another root. Animated characters: `AnimatedModel::load`, then
-`world.spawn_animated(model, place)` and `play_animation(id, "Walk")`.
+`world.spawn_animated(model, place)` and `play_animation(id, "Walk")`. To load a
+self-contained GLB/glTF buffer directly from memory (embedded chunks or `data:`
+URIs, no external files), use `Model::load_bytes`, `Model::load_scene_bytes`,
+`AnimatedModel::load_bytes`, or their `*_with` forms with custom `EngineLimits`.
 Faces and other shape changes are morph targets: a glTF's named targets
 (`extras.targetNames` on the mesh, as Blender, three.js and Actors write them)
 load as live ones at weight 0, or fill `AnimatedModel::morph_targets` and each
@@ -1409,6 +1412,11 @@ data is on the GPU when it shows. `world.hide_loading(0.8)` gives the window
 back and fades the screen out over the world (`f.alpha`, painted on the main
 thread for those frames). `paint` runs on two threads, so it captures only
 copies; the skin gets its own memory there (`UiSkin::detached`).
+Pictures in it: `ui.skin(f.skin, f.time).image_texture(path, px, repeat)` gives
+a skin image's egui texture for meshes of your own (a tunnel in perspective
+lined with paintings, stone tiled along its walls); list those paths with
+`LoadingScreen::images(&paths, tiled)` so the main thread reads them as well and
+the fade shows them at once.
 `world.loading_stats()` says how many frames the screen showed and its longest
 wait. A screenshot (a verify shot) taken while it is up shows the screen: the
 main thread presents that one frame itself. `examples/loading_screen` blocks for 0.4 s per step under one.
@@ -1527,7 +1535,8 @@ camera; `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
 
 ```rust
 world.set_quality(Quality::Medium);   // Low, Medium, High (default), Ultra
-world.set_target_fps(Some(60.0))?;    // keep 60 FPS: pull LOD and grass in, then drop GI, then AO
+world.set_target_fps(Some(60.0))?;    // keep 60 FPS: lower the render scale, pull LOD and grass in, then drop GI, then AO
+world.set_min_render_scale(0.67);     // the lowest render scale the tuner may use (1.0: never lower it)
 world.set_vsync(false);               // uncapped frame rate (the title bar always shows FPS)
 ```
 
@@ -1559,6 +1568,11 @@ the TAA pass upscale it, like FSR 2 or Unreal's TSR. Any value from 0.5 to 1.0
 works. Depth, AO, reflections and occlusion shrink with it; bloom, tone
 mapping and the UI stay at full size. A still view gathers nearly full detail
 over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
+With `set_target_fps` the scale moves by itself: frames that run slow step it
+down (to `set_min_render_scale`, default 0.67) before anything else is
+traded, and room to spare steps it back up, one step at a time and only
+where the frame rate would still hold. The scale set here is the most it
+draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
 **Motion vectors** (automatic with TAA): things that move on their own write
 how far each of their pixels moved on screen since the last frame, so TAA
@@ -1595,6 +1609,11 @@ bridges, aqueducts, big trees) out to `ShadowSettings::far_end_m`: 1.5 km at
 `Quality::High` and up, 600 m at Medium, off at Low. The far cascade is drawn
 every fourth frame and its still casters come from the cache below; voxel
 ground and characters stay out of it (land far off is height-marched).
+Its texels are a metre and more across, so meshes of 128 to 4096 triangles
+without an alpha-tested texture (the far hulls of trees, rocks, props) cast
+into it with a coarser cut of their own triangles, about a sixth of them, made
+when the mesh is built: at the Oakhaven market those were three quarters of
+the far cascade's cost.
 While there is a far view (an open portal near the camera, or
 `set_far_views`), a fifth cascade of 120 m is drawn round the first one,
 every other frame, so the land seen through a doorway is shadowed too.
@@ -1822,6 +1841,9 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | Variable | Effect |
 |---|---|
 | `ENGINE_WIDTH`, `ENGINE_HEIGHT` | Window size (default 1920 x 1080) |
+| `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (NVIDIA Vulkan `VK_NV_device_diagnostic_checkpoints`, on by default where the driver has them): with them a driver reset names the pass the GPU hung in |
+| `ENGINE_NO_DIALOGS=1` | No message box when the engine has to stop (GPU driver reset, a worker thread panicked): for test loops. The crash report (`World::set_crash_reports`, `crash-<time>.txt` in the folder the game runs from by default) is still written |
+| `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
 | `ENGINE_SCREENSHOT=out.png` | Save frame `ENGINE_SCREENSHOT_FRAME` (default 3) to a PNG and exit |
 | `ENGINE_SCREENSHOT_WAIT=1` | Wait for `world.mark_ready()` before counting screenshot frames |
 | `ENGINE_MSAA=4` | 4x MSAA on top of TAA (default 1 while TAA is on: TAA smooths edges and costs 10-15% less at 4K; 4 when `ENGINE_TAA=0`) |

@@ -317,6 +317,8 @@ impl CullTarget {
 
 pub struct CullJob<'a> {
     pub gpu: &'a GpuMesh,
+    /// Draw the mesh's coarser shadow cut where it has one (far cascade).
+    pub coarse: bool,
     pub local: Bounds,
     pub draws: CullDraws,
     pub active_ranges: &'a [ActiveInstanceRange],
@@ -443,6 +445,7 @@ pub struct InstanceCull {
     reset_pipeline: wgpu::ComputePipeline,
     pack_pipeline: wgpu::ComputePipeline,
     hiz_layout: wgpu::BindGroupLayout,
+    hiz_cache: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::BindGroup)>,
     params_layout: wgpu::BindGroupLayout,
     tables_layout: wgpu::BindGroupLayout,
     /// Uniform rows, one per dispatch (dynamic offsets).
@@ -623,6 +626,7 @@ impl InstanceCull {
             reset_pipeline,
             pack_pipeline,
             hiz_layout,
+            hiz_cache: None,
             params_layout,
             tables_layout,
             params,
@@ -770,6 +774,22 @@ impl InstanceCull {
         )
     }
 
+    /// The shared draw args and the bytes of them in use, for
+    /// [`super::instance_tally::InstanceTally`].
+    pub fn args_in_use(&self) -> (&wgpu::Buffer, u64) {
+        (
+            &self.args_buf,
+            u64::from(self.args_next) * 2 * INDIRECT_STRIDE,
+        )
+    }
+
+    /// The args pair of each of these batches (those with one).
+    pub fn args_slots_of(&self, ids: &[EntityId]) -> Vec<u32> {
+        ids.iter()
+            .filter_map(|id| self.args_slots.get(id).copied())
+            .collect()
+    }
+
     /// Video memory the cull holds (bytes): compact pages, args, tables.
     pub fn reserved_bytes(&self) -> u64 {
         self.pages.values().map(|p| p.dst.size()).sum::<u64>()
@@ -782,13 +802,19 @@ impl InstanceCull {
     }
 
     /// The occlusion pass's uniform and depth pyramid, for [`Self::dispatch`].
+    /// Reuses the cached bind group while `test` and `pyramid` are unchanged.
     pub fn hiz_bind(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         test: &wgpu::Buffer,
         pyramid: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        if let Some((cached_test, cached_pyramid, bind)) = &self.hiz_cache {
+            if cached_test == test && cached_pyramid == pyramid {
+                return bind.clone();
+            }
+        }
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("instance-cull-hiz"),
             layout: &self.hiz_layout,
             entries: &[
@@ -801,7 +827,9 @@ impl InstanceCull {
                     resource: wgpu::BindingResource::TextureView(pyramid),
                 },
             ],
-        })
+        });
+        self.hiz_cache = Some((test.clone(), pyramid.clone(), bind.clone()));
+        bind
     }
 
     /// The bind group of `page`'s compact page with this frame's tables.
@@ -874,16 +902,24 @@ impl InstanceCull {
             .iter()
             .map(|job| {
                 let target = target_of(job.gpu);
+                let (opaque, total, first_index) = match job.gpu.shadow_lod {
+                    Some((first, count)) if job.coarse => (count, count, first),
+                    _ => (
+                        u32::try_from(job.gpu.opaque_index_count)
+                            .expect("opaque index count exceeds GPU u32 range"),
+                        u32::try_from(job.gpu.index_count)
+                            .expect("index count exceeds GPU u32 range"),
+                        job.gpu.first_index,
+                    ),
+                };
                 PlanJob {
                     page: target.page,
                     args: target.args_index,
                     out_base: target.out_base,
                     first_instance: job.gpu.first_instance,
-                    opaque: u32::try_from(job.gpu.opaque_index_count)
-                        .expect("opaque index count exceeds GPU u32 range"),
-                    total: u32::try_from(job.gpu.index_count)
-                        .expect("index count exceeds GPU u32 range"),
-                    first_index: job.gpu.first_index,
+                    opaque,
+                    total,
+                    first_index,
                     base_vertex: job.gpu.base_vertex,
                     slots: job.draws.slots(),
                     local: job.local,
@@ -1144,7 +1180,8 @@ fn args_buffer(device: &wgpu::Device, pairs: u32) -> wgpu::Buffer {
         size: u64::from(pairs) * 2 * INDIRECT_STRIDE,
         usage: wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST,
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     })
 }

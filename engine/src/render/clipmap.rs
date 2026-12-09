@@ -534,14 +534,14 @@ fn fs_land(in: VsOut) -> @location(0) vec4<f32> {
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, n, frame.eye)
-        * screen_contact(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w);
+    let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
+    let vis = sun_visibility(in.world_p, n, frame.eye) * ao_raw.z;
     let v = normalize(frame.eye - in.world_p);
     // Full-strength sun as before; the sky dome now tints the shade.
     let sun_diffuse = wrap * wrap / max(1.0 - frame.ambient, 0.05);
     var light = frame_light();
     // sky_up.w carries this view's AO strength.
-    light.ao = screen_ao(frame.view_proj * vec4(in.world_p, 1.0), frame.sky_up.w);
+    light.ao = mix(1.0, ao_raw.x, frame.sky_up.w);
     light.gi = gi_irradiance(in.world_p, n);
     if layers.inv_tile_b.y > 0.5 && in.wet < 0.5 {
         let surf = ground_surface(in, n, grads);
@@ -709,7 +709,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
                 count: None,
@@ -1814,7 +1814,7 @@ fn clipmap_source() -> String {
         super::lights::LAMP_EVAL_WGSL,
         super::ground_paint::GROUND_PAINT_WGSL,
         super::grass::GRASS_WGSL,
-        super::decals::decal_wgsl(1, 19, 16, true),
+        super::decals::decal_wgsl(1, 19, 23, 16, true),
     )
 }
 

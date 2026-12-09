@@ -551,6 +551,23 @@ impl<'a> SkinUi<'a> {
 
     // ---- images ------------------------------------------------------
 
+    /// The texture of image `path` (relative to the skin's folder) for
+    /// drawing meshes of your own (`egui::Mesh::with_texture`), and the
+    /// image's aspect (width / height). `px` is how many screen pixels
+    /// across it will show: the copy nearest that size is chosen. `repeat`
+    /// gives a texture that tiles (UVs past 0..1 wrap). `None` until the
+    /// file is read: the first ask starts reading it on a background
+    /// thread (verify and screenshot runs read it at once), so ask every
+    /// frame and draw it when it comes.
+    pub fn image_texture(
+        &self,
+        path: &str,
+        px: f32,
+        repeat: bool,
+    ) -> Option<(egui::TextureId, f32)> {
+        self.image_level_as(path, px, repeat)
+    }
+
     fn image_level(&self, path: &str, px: f32) -> Option<(egui::TextureId, f32)> {
         self.image_level_as(path, px, false)
     }

@@ -46,16 +46,17 @@ impl World {
         if !self.entities.contains_key(&id) && !self.animated.contains_key(&id) {
             return Err(EngineError::UnknownEntity);
         }
-        match room {
+        let prev = match room {
             Some(r) => {
                 if self.rooms.room(r).is_none() {
                     return Err(EngineError::InvalidValue("no such room".into()));
                 }
-                self.entity_rooms.insert(id, r);
+                self.entity_rooms.insert(id, r)
             }
-            None => {
-                self.entity_rooms.remove(&id);
-            }
+            None => self.entity_rooms.remove(&id),
+        };
+        if prev != room {
+            self.rooms.bump_vis_rev();
         }
         Ok(())
     }
@@ -74,7 +75,10 @@ impl World {
 
     /// Turn indoor culling off (everything in rooms is drawn) or on (default).
     pub fn set_room_culling(&mut self, on: bool) {
-        self.rooms.enabled = on;
+        if self.rooms.enabled != on {
+            self.rooms.enabled = on;
+            self.rooms.bump_vis_rev();
+        }
     }
 
     pub fn room_culling(&self) -> bool {
@@ -111,25 +115,31 @@ impl World {
         };
         let vp = self.camera().view_projection(aspect);
         let eye = self.camera().eye();
-        self.rooms.visible = self.rooms.visibility(eye, vp);
-        self.rooms.computed = true;
+        let next = self.rooms.visibility(eye, vp);
+        if !self.rooms.computed || self.rooms.visible != next {
+            self.rooms.visible = next;
+            self.rooms.computed = true;
+            self.rooms.bump_vis_rev();
+        }
     }
 
-    /// Is this entity in a room the camera cannot see?
     /// Draw every room regardless of what the camera sees (for views other
     /// than the camera's).
     pub(crate) fn set_room_bypass(&self, on: bool) {
-        self.rooms
+        if self
+            .rooms
             .bypass
-            .store(on, std::sync::atomic::Ordering::Relaxed);
+            .swap(on, std::sync::atomic::Ordering::Relaxed)
+            != on
+        {
+            self.rooms.bump_vis_rev();
+        }
     }
 
-    /// Whether rooms hide anything this frame ([`Self::room_hidden`] can
-    /// say yes).
-    pub(crate) fn rooms_culling(&self) -> bool {
-        self.rooms.enabled
-            && self.rooms.computed
-            && !self.rooms.bypass.load(std::sync::atomic::Ordering::Relaxed)
+    /// Monotonic revision of the visible room set and culling/bypass state,
+    /// so GPU scene tables only rebuild when room visibility actually changes.
+    pub(crate) fn room_vis_rev(&self) -> u64 {
+        self.rooms.vis_rev()
     }
 
     pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
@@ -257,5 +267,84 @@ mod tests {
         let seen = world.visible_rooms();
         assert!(seen.contains(&here));
         assert!(seen.len() < 6, "not the whole tower: {seen:?}");
+    }
+
+    #[test]
+    fn vis_rev_stays_constant_when_visible_rooms_do_not_change() {
+        let mut world = World::default();
+        let r0 = world.room_vis_rev();
+        let room = world
+            .add_room(Room::new(
+                Vec3::new(0.0, 2.0, 20.0),
+                Vec3::new(4.0, 2.0, 4.0),
+            ))
+            .unwrap();
+        let door = world
+            .add_opening(
+                Opening::rect(room, None, Vec3::new(0.0, 0.0, 16.0), -Vec3::Z, 2.0, 3.0),
+                false,
+            )
+            .unwrap();
+        let r_spawn = world.room_vis_rev();
+        assert!(r_spawn > r0, "adding a room bumps vis_rev");
+
+        // First visibility evaluation computes the hidden room and bumps.
+        look(
+            &mut world,
+            Vec3::new(0.0, 1.7, -10.0),
+            Vec3::new(0.0, 1.7, 20.0),
+        );
+        let r1 = world.room_vis_rev();
+        assert!(r1 > r_spawn);
+        assert!(world.visible_rooms().is_empty());
+
+        // Same view or slight camera nudge with identical visible rooms: unchanged.
+        look(
+            &mut world,
+            Vec3::new(0.2, 1.7, -10.0),
+            Vec3::new(0.0, 1.7, 20.0),
+        );
+        assert_eq!(world.room_vis_rev(), r1);
+
+        // Opening the door changes the visible room set: bumps.
+        world.set_opening_open(door, true).unwrap();
+        look(
+            &mut world,
+            Vec3::new(0.0, 1.7, -10.0),
+            Vec3::new(0.0, 1.7, 20.0),
+        );
+        let r2 = world.room_vis_rev();
+        assert!(r2 > r1, "visibility change bumps vis_rev");
+        assert_eq!(world.visible_rooms(), vec![room]);
+
+        // Repeat with the same visible rooms: unchanged.
+        world.update_room_visibility(16.0 / 9.0);
+        assert_eq!(world.room_vis_rev(), r2);
+
+        // Bypass flips bump; repeating the same state does not.
+        world.set_room_bypass(false);
+        assert_eq!(world.room_vis_rev(), r2);
+        world.set_room_bypass(true);
+        let r3 = world.room_vis_rev();
+        assert!(r3 > r2);
+        world.set_room_bypass(true);
+        assert_eq!(world.room_vis_rev(), r3);
+        world.set_room_bypass(false);
+        let r4 = world.room_vis_rev();
+        assert!(r4 > r3);
+
+        // Culling toggle bumps only on state change.
+        world.set_room_culling(true);
+        assert_eq!(world.room_vis_rev(), r4);
+        world.set_room_culling(false);
+        let r5 = world.room_vis_rev();
+        assert!(r5 > r4);
+        world.set_room_culling(true);
+        let r6 = world.room_vis_rev();
+        assert!(r6 > r5);
+
+        // Removing the room bumps.
+        world.remove_room(room);
+        assert!(world.room_vis_rev() > r6);
     }
 }

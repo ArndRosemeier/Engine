@@ -136,56 +136,70 @@ struct MaterialParams {{
 @group({group}) @binding(4) var emissive_tex: texture_2d<f32>;
 @group({group}) @binding(5) var<uniform> mat: MaterialParams;
 
-// Shading normal from the tangent-space normal map. The tangent frame comes
-// from screen-space derivatives of position and UV (a cotangent frame), so
-// meshes need no stored tangents and mirrored UVs just work.
-fn mapped_normal(n: vec3<f32>, p: vec3<f32>, mesh_uv: vec2<f32>) -> vec3<f32> {{
-    if mat.has_normal < 0.5 {{
-        return n;
-    }}
-    let uv = mesh_uv * mat.normal_uv.xy + mat.normal_uv.zw;
-    var t = textureSample(normal_tex, albedo_sampler, uv).xyz * 2.0 - 1.0;
-    t = vec3<f32>(t.xy * mat.normal_scale, t.z);
-    let dp1 = dpdx(p);
-    let dp2 = dpdy(p);
-    let duv1 = dpdx(uv);
-    let duv2 = dpdy(uv);
+struct Cotangent {{
+    t: vec3<f32>,
+    b: vec3<f32>,
+}};
+
+fn cotangent_frame(n: vec3<f32>, dp1: vec3<f32>, dp2: vec3<f32>, duv1: vec2<f32>, duv2: vec2<f32>) -> Cotangent {{
     let dp2perp = cross(dp2, n);
     let dp1perp = cross(n, dp1);
     // Screen y runs down in wgpu, which turns the textbook frame round; and
     // glTF UVs run down the image, so the bitangent points against +v. Both
     // together leave the tangent negated and the bitangent as is. Checked
     // against Khronos' NormalTangentMirrorTest.
-    let tangent = -(dp2perp * duv1.x + dp1perp * duv2.x);
-    let bitangent = dp2perp * duv1.y + dp1perp * duv2.y;
+    return Cotangent(
+        -(dp2perp * duv1.x + dp1perp * duv2.x),
+        dp2perp * duv1.y + dp1perp * duv2.y,
+    );
+}}
+
+fn apply_normal_sample(n: vec3<f32>, s: vec4<f32>, tangent: vec3<f32>, bitangent: vec3<f32>) -> vec4<f32> {{
+    var t = s.xyz * 2.0 - 1.0;
+    t = vec3<f32>(t.xy * mat.normal_scale, t.z);
     let scale = max(dot(tangent, tangent), dot(bitangent, bitangent));
     if scale < 1e-20 {{
-        return n;
+        return vec4<f32>(n, s.a);
     }}
     let inv = inverseSqrt(scale);
     let mapped = tangent * (t.x * inv) + bitangent * (t.y * inv) + n * t.z;
     let len2 = dot(mapped, mapped);
     if len2 < 1e-12 {{
-        return n;
+        return vec4<f32>(n, s.a);
     }}
-    return mapped * inverseSqrt(len2);
+    return vec4<f32>(mapped * inverseSqrt(len2), s.a);
 }}
 
-// The world direction of the texture's axis at `angle` radians from +U (in
-// the same cotangent frame as mapped_normal), flattened onto the surface:
-// the strands' direction on hair cards. Zero where the UVs degenerate.
-fn uv_direction(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, angle: f32) -> vec3<f32> {{
-    let dp1 = dpdx(p);
-    let dp2 = dpdy(p);
-    let duv1 = dpdx(uv);
-    let duv2 = dpdy(uv);
-    let dp2perp = cross(dp2, n);
-    let dp1perp = cross(n, dp1);
-    // As in mapped_normal: +U is the negated textbook tangent; +V points
-    // against the bitangent there because glTF's V runs down the image.
-    let tangent = -(dp2perp * duv1.x + dp1perp * duv2.x);
-    let bitangent = -(dp2perp * duv1.y + dp1perp * duv2.y);
-    let d = tangent * cos(angle) + bitangent * sin(angle);
+// Shading normal (xyz) and relief height (w) from the tangent-space normal map.
+// The tangent frame comes from screen-space derivatives of position and UV (a
+// cotangent frame), so meshes need no stored tangents and mirrored UVs just work.
+fn mapped_normal(n: vec3<f32>, p: vec3<f32>, mesh_uv: vec2<f32>) -> vec4<f32> {{
+    if mat.has_normal < 0.5 {{
+        return vec4<f32>(n, 1.0);
+    }}
+    let uv = mesh_uv * mat.normal_uv.xy + mat.normal_uv.zw;
+    let s = textureSampleBias(normal_tex, albedo_sampler, uv, u.weathering.w);
+    let frame = cotangent_frame(n, dpdx(p), dpdy(p), dpdx(uv), dpdy(uv));
+    return apply_normal_sample(n, s, frame.t, frame.b);
+}}
+
+// Like `mapped_normal`, reusing a precomputed cotangent frame and explicit UV
+// gradients (for use after an early alpha discard).
+fn mapped_normal_frame(n: vec3<f32>, mesh_uv: vec2<f32>, frame: Cotangent, duv_x: vec2<f32>, duv_y: vec2<f32>) -> vec4<f32> {{
+    if mat.has_normal < 0.5 {{
+        return vec4<f32>(n, 1.0);
+    }}
+    let uv = mesh_uv * mat.normal_uv.xy + mat.normal_uv.zw;
+    let s = textureSampleGrad(normal_tex, albedo_sampler, uv, duv_x * mat.normal_uv.xy, duv_y * mat.normal_uv.xy);
+    return apply_normal_sample(n, s, frame.t * mat.normal_uv.x, frame.b * mat.normal_uv.y);
+}}
+
+// The world direction of the texture's axis at `angle` radians from +U from an
+// already-computed cotangent frame, flattened onto `n`: the strands' direction
+// on hair cards. Zero where the UVs degenerate.
+fn uv_direction_frame(n: vec3<f32>, frame: Cotangent, angle: f32) -> vec3<f32> {{
+    // +U is frame.t; +V points against frame.b because glTF's V runs down the image.
+    let d = frame.t * cos(angle) - frame.b * sin(angle);
     let flat = d - n * dot(d, n);
     let len2 = dot(flat, flat);
     if len2 < 1e-24 {{
@@ -196,12 +210,27 @@ fn uv_direction(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, angle: f32) -> vec3<f
 
 // Occlusion (x), roughness and metallic multipliers (y, z) at `uv`.
 fn material_orm(uv: vec2<f32>) -> vec3<f32> {{
-    let s = textureSample(orm_tex, albedo_sampler, uv).rgb;
+    let s = textureSampleBias(orm_tex, albedo_sampler, uv, u.weathering.w).rgb;
+    return vec3<f32>(mix(1.0, s.r, mat.occlusion_strength), s.g, s.b);
+}}
+
+fn material_orm_grad(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f32> {{
+    let s = textureSampleGrad(orm_tex, albedo_sampler, uv, gx, gy).rgb;
     return vec3<f32>(mix(1.0, s.r, mat.occlusion_strength), s.g, s.b);
 }}
 
 fn material_emission(uv: vec2<f32>) -> vec3<f32> {{
-    return textureSample(emissive_tex, albedo_sampler, uv).rgb * mat.emissive;
+    if all(mat.emissive == vec3<f32>(0.0)) {{
+        return vec3<f32>(0.0);
+    }}
+    return textureSampleBias(emissive_tex, albedo_sampler, uv, u.weathering.w).rgb * mat.emissive;
+}}
+
+fn material_emission_grad(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f32> {{
+    if all(mat.emissive == vec3<f32>(0.0)) {{
+        return vec3<f32>(0.0);
+    }}
+    return textureSampleGrad(emissive_tex, albedo_sampler, uv, gx, gy).rgb * mat.emissive;
 }}
 "#
     )

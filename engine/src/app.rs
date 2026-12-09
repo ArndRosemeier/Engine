@@ -41,6 +41,8 @@ macro_rules! cpu_now {
 
 struct App {
     title: String,
+    /// The last frames' timings, for a crash report (see `crash_report`).
+    frame_ring: crate::crash_report::FrameRing,
     /// The game's startup settings (see `crate::settings`).
     settings: crate::settings::Settings,
     window: Option<Arc<Window>>,
@@ -146,6 +148,7 @@ impl App {
             ui_backend: None,
             world: {
                 let mut world = World::new().with_limits(settings.limits.clone());
+                world.set_verifying(verify.is_some());
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
                 // A debug override: log hitches without a change to the game.
@@ -189,6 +192,7 @@ impl App {
             fatal_error: None,
             game_error: None,
             exit_error: None,
+            frame_ring: Default::default(),
             verify,
             verify_result: None,
             fixed_time: 0.0,
@@ -262,6 +266,7 @@ impl App {
     /// End the run because the engine cannot go on; `run` returns `error`.
     /// A verify run still writes its report, with the error as the problem.
     fn stop_with(&mut self, event_loop: &ActiveEventLoop, error: EngineError) {
+        self.report_crash(&error);
         if let Some(v) = self.verify.as_ref() {
             let _ = v.finish(
                 &self.world,
@@ -272,6 +277,45 @@ impl App {
         }
         self.exit_error = Some(error);
         event_loop.exit();
+    }
+
+    /// Write a crash report (World::set_crash_reports) and tell the player
+    /// where it is. Verify runs have their own report.
+    fn report_crash(&self, error: &EngineError) {
+        if self.verify.is_some() {
+            return;
+        }
+        let Some(dir) = self.world.crash_reports() else {
+            return;
+        };
+        let size = self.renderer.as_ref().map(|r| r.size());
+        let ctx = crate::crash_report::Context {
+            program: &self.title,
+            gpu: self.renderer.as_ref().map(|r| r.gpu_info()),
+            camera_eye: self.world.camera().eye(),
+            window: size.map_or((0, 0), |s| (s.width, s.height)),
+            frame: self.frame_index,
+            last_frame_ms: elapsed_ms(self.last),
+            loading_screen: self.loading.is_some(),
+            env_overrides: self.world.env_overrides(),
+        };
+        let error = error.to_string();
+        let text = crate::crash_report::text(&error, &ctx, &self.frame_ring);
+        let message = match crate::crash_report::write(dir, &text) {
+            Ok(path) => {
+                eprintln!("wrote crash report {}", path.display());
+                format!(
+                    "{} had to stop:\n\n{error}\n\nA report was saved to:\n{}",
+                    self.title,
+                    std::fs::canonicalize(&path).unwrap_or(path).display()
+                )
+            }
+            Err(e) => {
+                eprintln!("could not write a crash report in {}: {e}", dir.display());
+                format!("{} had to stop:\n\n{error}", self.title)
+            }
+        };
+        crate::crash_report::tell_player(&self.title, &message);
     }
 
     /// Wait for the display's next refresh slot when vsync does not.
@@ -287,6 +331,10 @@ impl App {
 
     /// One whole frame: input, the game's update, simulation, rendering.
     fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(why) = crate::thread_panic::first() {
+            self.stop_with(event_loop, EngineError::ThreadPanic(why));
+            return;
+        }
         let between_ms = self.frame_done_at.map(elapsed_ms).unwrap_or(0.0);
         let pace_t = Instant::now();
         self.pace_frame();
@@ -502,6 +550,8 @@ impl App {
                     self.loading_fade = None;
                 }
                 if let Some(thread) = self.loading.as_ref() {
+                    // The screen's images, read here too for the fade.
+                    thread.screen.warm(ui, time);
                     if shot_due || world.has_screenshot_queued() {
                         thread
                             .screen
@@ -672,6 +722,10 @@ impl App {
             if let Some(full_output) = ui_output.take() {
                 ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
             }
+            if let Some(why) = renderer.device_lost() {
+                self.stop_with(event_loop, EngineError::Gpu(why));
+                return;
+            }
             match rendered {
                 Ok(()) => {}
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -746,6 +800,15 @@ impl App {
                 ms,
                 detail: String::new(),
             }));
+            self.frame_ring.push(crate::crash_report::FrameTimes {
+                frame: self.frame_index,
+                dt: raw_dt * 1000.0,
+                update: update_ms,
+                anim: anim_ms,
+                sync: sync_ms,
+                render: render_ms,
+                between: between_ms,
+            });
             let phases = HitchPhases {
                 update_ms,
                 anim_ms,
@@ -1295,6 +1358,8 @@ pub fn run_with_settings(
 ) -> EngineResult<()> {
     // The frame comes first on this machine (see `frame_thread_priority`).
     crate::parallel::frame_thread_priority();
+    // A worker's panic stops the run (see `thread_panic`).
+    crate::thread_panic::watch();
     let mut app = App::new(title.into(), settings, Box::new(update))?;
     let event_loop = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
     event_loop.set_control_flow(ControlFlow::Poll);

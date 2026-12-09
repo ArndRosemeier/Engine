@@ -5,6 +5,21 @@
 use super::*;
 
 impl Renderer {
+    /// The detail level of a character with `bounds` in the main view:
+    /// the coarsest whose surface moves less than a scene pixel at its
+    /// nearest point. The depth prepass, the world pass and the motion
+    /// vectors all ask this, so they draw the same triangles.
+    pub(super) fn skin_level_of(&self, bounds: super::frustum::Bounds) -> usize {
+        let (eye, per_metre) = self.skin_view;
+        let near = (eye.distance(bounds.centre) - bounds.radius).max(0.0);
+        skinned::skin_level(near * per_metre)
+    }
+
+    /// Why the GPU device was lost (a driver reset after a hang), if it was.
+    pub fn device_lost(&self) -> Option<String> {
+        self.device_lost.lock().ok().and_then(|slot| slot.clone())
+    }
+
     /// `msaa`: the game's [`crate::Settings::msaa`] (`ENGINE_MSAA` wins).
     pub async fn new(
         window: std::sync::Arc<winit::window::Window>,
@@ -51,6 +66,19 @@ impl Renderer {
                     .into(),
             ));
         }
+        if adapter.get_info().backend == wgpu::Backend::Dx12
+            && matches!(dx12_options().dx12.shader_compiler, wgpu::Dx12Compiler::Fxc)
+        {
+            // FXC, Windows' old built-in compiler, refuses the lit shader's
+            // loops ("unable to unroll loop"): fail here, not on a worker
+            // compiling pipelines behind the loading screen.
+            return Err(EngineError::Gpu(
+                "DirectX 12 needs Microsoft's DXC shader compiler: put dxcompiler.dll \
+                 and dxil.dll (github.com/microsoft/DirectXShaderCompiler releases) in a \
+                 folder and set ENGINE_DXC_DIR to it, or unset WGPU_BACKEND to run on Vulkan"
+                    .into(),
+            ));
+        }
         let mut gpu_profile_interval = GpuProfiler::requested_interval();
         let portal_depth = wgpu::Features::DEPTH32FLOAT_STENCIL8;
         // Portals and room culling need a stencil next to 32-bit depth. A GPU
@@ -70,6 +98,12 @@ impl Renderer {
             wgpu::Features::empty()
         };
         let mut required_features = base_features | pipeline_cache::wanted_features(&adapter);
+        if adapter
+            .features()
+            .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+        {
+            required_features |= wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+        }
         // Many meshes per draw call (see `MultiDraw`), where the GPU can.
         let multi_draw_features =
             wgpu::Features::MULTI_DRAW_INDIRECT | wgpu::Features::INDIRECT_FIRST_INSTANCE;
@@ -140,10 +174,24 @@ impl Renderer {
             memory_hints: wgpu::MemoryHints::Performance,
             trace: wgpu::Trace::Off,
         };
-        let (device, queue) = match adapter
-            .request_device(&describe(required_features, &required_limits))
-            .await
-        {
+        #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+        let mut checkpoints = None;
+        let first_try = {
+            let desc = describe(required_features, &required_limits);
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            let made = match gpu_checkpoints::request_device(&adapter, &desc).await {
+                Some(Ok((device, queue, marks))) => {
+                    checkpoints = Some(std::sync::Arc::new(marks));
+                    Ok((device, queue))
+                }
+                Some(Err(e)) => Err(e),
+                None => adapter.request_device(&desc).await,
+            };
+            #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+            let made = adapter.request_device(&desc).await;
+            made
+        };
+        let (device, queue) = match first_try {
             Ok(pair) => pair,
             Err(first) => {
                 // The driver refused the extras: run with the plain feature
@@ -170,6 +218,37 @@ impl Renderer {
                     })?
             }
         };
+        // A driver reset (a GPU hang past the operating system's timeout)
+        // loses the device: say so at once and stop the game, instead of
+        // drawing nothing for ever.
+        let device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+        {
+            let lost = device_lost.clone();
+            let gpu = adapter.get_info().name;
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            let marks = checkpoints.clone();
+            device.set_device_lost_callback(move |reason, message| {
+                if reason == wgpu::DeviceLostReason::Destroyed {
+                    return;
+                }
+                #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+                let at = marks
+                    .as_ref()
+                    .map(|m| format!(". Where the GPU was: {}", m.report()))
+                    .unwrap_or_default();
+                #[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+                let at = String::new();
+                let why = format!(
+                    "the GPU ({gpu}) stopped responding and its driver reset it \
+                     (device lost: {message}){at}. This is an engine or driver bug: \
+                     keep the crash report and the game's output and report it"
+                );
+                eprintln!("error: {why}");
+                if let Ok(mut slot) = lost.lock() {
+                    *slot = Some(why);
+                }
+            });
+        }
 
         let hdr_features = adapter.get_texture_format_features(HDR_FORMAT);
         stencil::init_scene_samples(choose_scene_samples(&adapter, msaa));
@@ -258,13 +337,12 @@ impl Renderer {
         let pipelines_started = std::time::Instant::now();
         let pipeline_cache = pipeline_cache::DiskCache::open(&adapter, &device);
         let mipgen = mipgen::register(&device);
-        let joint_layout = joint_bind_layout(&device);
         let motion = motion::MotionGpu::new(&device);
         let mut shadow_settings = ShadowSettings::default();
         if let Some(size) = shadow::map_size_env() {
             shadow_settings.map_size = size;
         }
-        let mut shadow = ShadowGpu::new(&device, &queue, shadow_settings, &joint_layout);
+        let mut shadow = ShadowGpu::new(&device, &queue, shadow_settings);
         let shadow_scene = (draw_count && !shadow_scene::disabled_by_env())
             .then(|| shadow_scene::ShadowScene::new(&device));
         // Parts only some apps use are built on worker threads meanwhile.
@@ -292,7 +370,7 @@ impl Renderer {
         ));
         // Independent parts compile on worker threads at once: startup
         // costs about the slowest part instead of the sum of all of them.
-        let (ssao, reflect, gi, voxel, sky, instance_cull, postprocess, taa, occlusion) =
+        let (ssao, reflect, gi, voxel, sky, instance_cull, mut postprocess, taa, occlusion) =
             std::thread::scope(|s| {
                 let (device, queue, depth) = (&device, &queue, &depth_texture);
                 let (w, h) = (config.width, config.height);
@@ -322,13 +400,15 @@ impl Renderer {
                     join_worker(occlusion),
                 )
             });
+        postprocess.set_taa_views(&device, taa.history_views());
         shadow.set_ao_view(&device, ssao.view().clone());
         shadow.set_reflection_views(
             &device,
             reflect.ssr_view().clone(),
+            reflect.ssr_depth_view().clone(),
             reflect.probe_view().clone(),
         );
-        shadow.set_gi_views(&device, gi.probe_views().clone());
+        shadow.set_gi_views(&device, gi.probe_view_pair().clone());
         let pipelines = create_pipelines(&device, &queue, HDR_FORMAT, &shadow);
         let mut motion = motion;
         motion.build_rigid(&device, &pipelines.bind_layout);
@@ -367,7 +447,6 @@ impl Renderer {
                         device,
                         HDR_FORMAT,
                         bind_layout,
-                        joint_layout,
                         albedo_layout,
                         motion_layout,
                     )
@@ -408,7 +487,6 @@ impl Renderer {
             &device,
             HDR_FORMAT,
             &pipelines.bind_layout,
-            &skinned.joint_bind_layout,
             &depth_texture,
         );
         let fx_lines = fx_lines_gpu::FxLinesGpu::new(
@@ -447,6 +525,11 @@ impl Renderer {
         let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
         let portal_sight = portal_sight::PortalSight::new(&device);
         Ok(Self {
+            #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+            checkpoints,
+            frames_encoded: 0,
+            skin_view: (glam::Vec3::ZERO, 0.0),
+            device_lost,
             ground_paint,
             pipeline_cache,
             pipeline_cache_settled: false,
@@ -551,7 +634,7 @@ impl Renderer {
             batch_source_transparent: Vec::new(),
             batch_source_water: Vec::new(),
             terrain_bundle_ids: Vec::new(),
-            terrain_bundle: None,
+            terrain_bundle: [None, None],
             shadow_source_epoch: 0,
             shadow_mesh_sources: Vec::new(),
             shadow_batch_sources: Vec::new(),
@@ -579,6 +662,8 @@ impl Renderer {
             next_scene_uniform_slot: 0,
             gpu_profiler,
             instance_cull,
+            instance_tally: Default::default(),
+            instance_tris: Default::default(),
             occlusion: {
                 let mut o = occlusion;
                 o.compact = draw_count;
@@ -589,7 +674,6 @@ impl Renderer {
             occlusion_active: false,
             occlusion_view_proj: glam::Mat4::IDENTITY,
             prepass_done: false,
-            poses: Vec::new(),
             last_color: None,
             capture_next_frame: false,
             fx_volumes,
@@ -704,13 +788,14 @@ impl Renderer {
         self.shadow.set_reflection_views(
             &self.device,
             self.reflect.ssr_view().clone(),
+            self.reflect.ssr_depth_view().clone(),
             self.reflect.probe_view().clone(),
         );
         self.pipelines
             .rebuild_scene_bind_groups(&self.device, &self.shadow);
         // The terrain bundle holds the old scene bind group.
         self.terrain_bundle_ids.clear();
-        self.terrain_bundle = None;
+        self.terrain_bundle = [None, None];
         self.portal.resize();
         self.postprocess.resize(
             &self.device,
@@ -724,6 +809,9 @@ impl Renderer {
             self.config.width,
             self.config.height,
         );
+        self.postprocess
+            .set_taa_views(&self.device, self.taa.history_views());
+        self.lens.resize();
         self.last_color = None;
         self.water_gpu.resize();
     }

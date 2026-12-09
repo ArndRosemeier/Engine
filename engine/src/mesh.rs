@@ -1539,10 +1539,17 @@ impl Mesh {
     }
 
     pub fn build(&self) -> BuiltMesh {
-        if self.has_normals() {
-            return self.build_indexed_smooth();
+        let mut built = if self.has_normals() {
+            self.build_indexed_smooth()
+        } else {
+            self.build_flat()
+        };
+        // Alpha-tested casters keep their own triangles: a coarser cut
+        // through leaf cards would no longer match the texture.
+        if self.albedo.is_none() {
+            built.shadow_lod = shadow_lod(&built);
         }
-        self.build_flat()
+        built
     }
     /// Like [`Self::build`], but averages face normals at shared authoring points
     /// so heightfields / ribbons shade as continuous surfaces instead of facets.
@@ -1647,6 +1654,7 @@ impl Mesh {
             opaque_index_count,
             surface: self.surface,
             surface_overrides: surfaces,
+            shadow_lod: Vec::new(),
         }
     }
 
@@ -1756,6 +1764,7 @@ impl Mesh {
             opaque_index_count,
             surface: self.surface,
             surface_overrides: surfaces,
+            shadow_lod: Vec::new(),
         }
     }
 
@@ -1811,6 +1820,58 @@ pub struct BuiltMesh {
     /// Optional per-vertex breakable element ids (see [`crate::building`]):
     /// 0 is none, otherwise the vertex disappears when its element breaks.
     pub elements: Vec<u32>,
+    /// A coarser cut of the same vertices for the far sun cascade, whose
+    /// texels are a metre and more across (empty: the mesh draws its own
+    /// triangles there). See [`shadow_lod`].
+    pub shadow_lod: Vec<u32>,
+}
+
+/// Fewest and most triangles a mesh may have to get a [`BuiltMesh::shadow_lod`].
+const SHADOW_LOD_TRIS: std::ops::RangeInclusive<usize> = 128..=4096;
+
+/// About a sixth of `built`'s triangles over the same vertices, for the
+/// far sun cascade: the far hulls of trees and other coarse levels, drawn
+/// there by the hundred thousand, were three quarters of that cascade's
+/// cost (Oakhaven market, RTX 5070). Edge collapse with an error under 4 %
+/// of the mesh's size keeps the outline well inside a far texel. Empty for
+/// meshes outside [`SHADOW_LOD_TRIS`], with see-through parts, or that
+/// would not lose at least 40 % of their triangles.
+pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
+    let tris = built.indices.len() / 3;
+    if !SHADOW_LOD_TRIS.contains(&tris) || built.opaque_index_count != built.indices.len() {
+        return Vec::new();
+    }
+    // Flat-shaded meshes repeat each corner per face: weld by position, so
+    // edges can collapse, and map the result back to original vertices.
+    let points: Vec<[f32; 3]> = built.positions.iter().map(|p| p.to_array()).collect();
+    let (count, remap) = meshopt::generate_vertex_remap(&points, Some(&built.indices));
+    let welded = meshopt::remap_index_buffer(Some(&built.indices), count, &remap);
+    let welded_points = meshopt::remap_vertex_buffer(&points, count, &remap);
+    let Ok(adapter) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&welded_points), 12, 0)
+    else {
+        return Vec::new();
+    };
+    let target = (tris / 6).max(32) * 3;
+    let cut = meshopt::simplify(
+        &welded,
+        &adapter,
+        target,
+        0.04,
+        meshopt::SimplifyOptions::None,
+        None,
+    );
+    if cut.is_empty() || cut.len() * 10 > built.indices.len() * 6 {
+        return Vec::new();
+    }
+    let mut original = vec![u32::MAX; count];
+    for (i, &w) in remap.iter().enumerate() {
+        if let Some(slot) = original.get_mut(w as usize) {
+            if *slot == u32::MAX {
+                *slot = i as u32;
+            }
+        }
+    }
+    cut.iter().map(|&w| original[w as usize]).collect()
 }
 
 impl BuiltMesh {
@@ -2111,5 +2172,46 @@ mod map_bytes_tests {
         assert_eq!(&b.rgba[..], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(b.rgba.clone().into_vec().len(), 8);
         assert_eq!(format!("{:?}", a.rgba), "MapBytes(8 bytes)");
+    }
+}
+
+#[cfg(test)]
+mod shadow_lod_tests {
+    use super::*;
+    use crate::color::rgb;
+
+    #[test]
+    #[ignore = "full"]
+    fn far_shadows_get_a_coarser_cut_with_the_same_outline() {
+        let ball = Mesh::ball((0.0, 0.0, 0.0), 2.0, rgb(90, 120, 70)).expect("ball");
+        let built = ball.build();
+        let tris = built.indices.len() / 3;
+        assert!(SHADOW_LOD_TRIS.contains(&tris), "{tris} triangles");
+        let cut = &built.shadow_lod;
+        assert!(!cut.is_empty() && cut.len().is_multiple_of(3));
+        assert!(
+            cut.len() * 10 <= built.indices.len() * 6,
+            "{} of {}",
+            cut.len(),
+            built.indices.len()
+        );
+        assert!(cut.iter().all(|&i| (i as usize) < built.positions.len()));
+        let reach = cut
+            .iter()
+            .map(|&i| built.positions[i as usize].length())
+            .fold(0.0f32, f32::max);
+        assert!(
+            (reach - 2.0).abs() < 0.16,
+            "outline reaches {reach} m, not 2"
+        );
+
+        // Alpha-tested meshes keep their own triangles.
+        let mut leafy = ball.clone();
+        leafy.albedo = Some(AlbedoMap {
+            width: 1,
+            height: 1,
+            rgba: vec![255u8; 4].into(),
+        });
+        assert!(leafy.build().shadow_lod.is_empty());
     }
 }

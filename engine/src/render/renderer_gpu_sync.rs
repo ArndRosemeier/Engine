@@ -23,9 +23,9 @@ impl Renderer {
             resource: self.materials_synced,
             table: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
+            room_vis: world.room_vis_rev(),
         };
-        // Rooms hide and show meshes from frame to frame.
-        let mut rebuild = scene.stamp != Some(stamp) || world.rooms_culling();
+        let mut rebuild = scene.stamp != Some(stamp);
         let removed = std::mem::take(&mut self.scene_removed);
         let added = std::mem::take(&mut self.scene_added);
         let mut written = 0;
@@ -519,8 +519,9 @@ impl Renderer {
             render: self.full_syncs,
             resource: self.materials_synced,
             space,
+            room_vis: world.room_vis_rev(),
         };
-        let mut rebuild = scene.stamp != Some(stamp) || world.rooms_culling();
+        let mut rebuild = scene.stamp != Some(stamp);
         let mut changed = Vec::new();
         let removed = std::mem::take(&mut self.shadow_removed);
         let added = std::mem::take(&mut self.shadow_added);
@@ -724,10 +725,13 @@ impl Renderer {
                     CullView::Main if gpu.opaque_index_count < gpu.index_count => {
                         CullDraws::OpaqueAndTranslucent
                     }
-                    CullView::Main | CullView::Shadow => CullDraws::OpaqueOnly,
+                    CullView::Main | CullView::Shadow | CullView::ShadowFar => {
+                        CullDraws::OpaqueOnly
+                    }
                 };
                 CullJob {
                     gpu,
+                    coarse: view == CullView::ShadowFar,
                     local,
                     draws,
                     active_ranges: &batch.active_ranges,
@@ -790,57 +794,59 @@ impl Renderer {
         }
         self.terrain_bundle_ids.clone_from(&self.draw_terrain);
         if self.draw_terrain.is_empty() {
-            self.terrain_bundle = None;
+            self.terrain_bundle = [None, None];
             return;
         }
 
-        let mut bundle =
-            self.device
-                .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                    label: Some("visible-terrain-bundle"),
-                    color_formats: &[Some(HDR_FORMAT)],
-                    depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-                        format: depth_format(),
-                        depth_read_only: false,
-                        stencil_read_only: true,
-                    }),
-                    sample_count: stencil::scene_samples(),
-                    multiview: None,
-                });
-        bundle.set_bind_group(0, self.pipelines.scene_bind_group(0), &[]);
-        bundle.set_pipeline(&self.terrain.opaque);
-        for &id in &self.draw_terrain {
-            let entity = world
-                .entity(id)
-                .unwrap_or_else(|_| panic!("terrain bundle entity {id} disappeared"));
-            let Some(SurfaceMaterialRef::Terrain(material_id)) = entity.material else {
-                panic!("terrain bundle entity {id} lost its terrain material");
-            };
-            let material = self
-                .gpu_materials
-                .get(&material_id)
-                .unwrap_or_else(|| panic!("terrain bundle entity {id} material is not synced"));
-            let gpu = self
-                .gpu_meshes
-                .get(&id)
-                .unwrap_or_else(|| panic!("terrain bundle entity {id} is not synced"));
-            let instance_count =
-                u32::try_from(gpu.instance_count).expect("terrain instance count exceeds u32");
-            let opaque_index_count = u32::try_from(gpu.opaque_index_count)
-                .expect("terrain opaque index count exceeds u32");
-            bundle.set_bind_group(1, &material.bind_group, &[]);
-            bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
-            bundle.set_vertex_buffer(1, gpu.instance_slice());
-            bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-            bundle.draw_indexed(
-                gpu.indices(0..opaque_index_count),
-                gpu.base_vertex,
-                0..instance_count,
-            );
-        }
-        self.terrain_bundle = Some(bundle.finish(&wgpu::RenderBundleDescriptor {
-            label: Some("visible-terrain-bundle"),
-        }));
+        self.terrain_bundle = std::array::from_fn(|phase| {
+            let mut bundle =
+                self.device
+                    .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                        label: Some("visible-terrain-bundle"),
+                        color_formats: &[Some(HDR_FORMAT)],
+                        depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                            format: depth_format(),
+                            depth_read_only: false,
+                            stencil_read_only: true,
+                        }),
+                        sample_count: stencil::scene_samples(),
+                        multiview: None,
+                    });
+            bundle.set_bind_group(0, self.pipelines.scene_bind_group_for_phase(0, phase), &[]);
+            bundle.set_pipeline(&self.terrain.opaque);
+            for &id in &self.draw_terrain {
+                let entity = world
+                    .entity(id)
+                    .unwrap_or_else(|_| panic!("terrain bundle entity {id} disappeared"));
+                let Some(SurfaceMaterialRef::Terrain(material_id)) = entity.material else {
+                    panic!("terrain bundle entity {id} lost its terrain material");
+                };
+                let material = self
+                    .gpu_materials
+                    .get(&material_id)
+                    .unwrap_or_else(|| panic!("terrain bundle entity {id} material is not synced"));
+                let gpu = self
+                    .gpu_meshes
+                    .get(&id)
+                    .unwrap_or_else(|| panic!("terrain bundle entity {id} is not synced"));
+                let instance_count =
+                    u32::try_from(gpu.instance_count).expect("terrain instance count exceeds u32");
+                let opaque_index_count = u32::try_from(gpu.opaque_index_count)
+                    .expect("terrain opaque index count exceeds u32");
+                bundle.set_bind_group(1, &material.bind_group, &[]);
+                bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+                bundle.set_vertex_buffer(1, gpu.instance_slice());
+                bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                bundle.draw_indexed(
+                    gpu.indices(0..opaque_index_count),
+                    gpu.base_vertex,
+                    0..instance_count,
+                );
+            }
+            Some(bundle.finish(&wgpu::RenderBundleDescriptor {
+                label: Some("visible-terrain-bundle"),
+            }))
+        });
     }
 
     pub(super) fn collect_draws(&mut self, world: &World, space: SpaceId, frustum_cull: bool) {

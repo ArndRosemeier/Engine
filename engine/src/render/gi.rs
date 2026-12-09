@@ -135,17 +135,20 @@ pub fn lamps_env_scale() -> f32 {
 
 pub struct GiVolume {
     params: wgpu::Buffer,
-    /// Probe history the lit shaders sample (red, green, blue SH).
-    history: [wgpu::Texture; 3],
-    history_views: [wgpu::TextureView; 3],
-    /// This frame's probes, copied over `history` after the update.
-    next: [wgpu::Texture; 3],
+    /// Two sets of probe textures (red, green, blue SH) ping-ponged each frame:
+    /// `probes[phase]` is the latest history the lit shaders sample, while the
+    /// update compute pass writes into `probes[1 - phase]` and flips `phase`.
+    _probes: [[wgpu::Texture; 3]; 2],
+    probe_views: [[wgpu::TextureView; 3]; 2],
     fill_pipeline: wgpu::ComputePipeline,
     update_pipeline: wgpu::ComputePipeline,
     voxel_pipeline: wgpu::RenderPipeline,
     terrain_voxel_pipeline: wgpu::RenderPipeline,
     fill_bind: wgpu::BindGroup,
-    update_bind: wgpu::BindGroup,
+    /// Bind groups writing into `probes[0]` and `probes[1]` respectively.
+    update_binds: [wgpu::BindGroup; 2],
+    /// Index of the probe set currently holding the latest history (0 or 1).
+    phase: usize,
     voxel_binds: [wgpu::BindGroup; 3],
     raster_view: wgpu::TextureView,
     frame: u32,
@@ -235,27 +238,20 @@ impl GiVolume {
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         );
         let albedo_view = albedo.create_view(&Default::default());
-        let history: [wgpu::Texture; 3] = std::array::from_fn(|i| {
-            texture_3d(
-                device,
-                &format!("gi-probes-{i}"),
-                PROBE_DIMS,
-                PROBE_FORMAT,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            )
+        let probes: [[wgpu::Texture; 3]; 2] = std::array::from_fn(|p| {
+            std::array::from_fn(|i| {
+                texture_3d(
+                    device,
+                    &format!("gi-probes-{p}-{i}"),
+                    PROBE_DIMS,
+                    PROBE_FORMAT,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+                )
+            })
         });
-        let next: [wgpu::Texture; 3] = std::array::from_fn(|i| {
-            texture_3d(
-                device,
-                &format!("gi-probes-next-{i}"),
-                PROBE_DIMS,
-                PROBE_FORMAT,
-                wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-            )
+        let probe_views: [[wgpu::TextureView; 3]; 2] = std::array::from_fn(|p| {
+            std::array::from_fn(|i| probes[p][i].create_view(&Default::default()))
         });
-        let history_views = std::array::from_fn(|i| history[i].create_view(&Default::default()));
-        let next_views: [wgpu::TextureView; 3] =
-            std::array::from_fn(|i| next[i].create_view(&Default::default()));
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi-shader"),
@@ -406,31 +402,33 @@ impl GiVolume {
                 },
             ],
         });
-        let update_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gi-update"),
-            layout: &update_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&albedo_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&next_views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&next_views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&next_views[2]),
-                },
-            ],
+        let update_binds = std::array::from_fn(|p| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(if p == 0 { "gi-update-0" } else { "gi-update-1" }),
+                layout: &update_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&albedo_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&probe_views[p][0]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&probe_views[p][1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&probe_views[p][2]),
+                    },
+                ],
+            })
         });
         let voxel_binds = std::array::from_fn(|axis| {
             let axis_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -460,15 +458,15 @@ impl GiVolume {
 
         Self {
             params,
-            history,
-            history_views,
-            next,
+            _probes: probes,
+            probe_views,
             fill_pipeline,
             update_pipeline,
             voxel_pipeline,
             terrain_voxel_pipeline,
             fill_bind,
-            update_bind,
+            update_binds,
+            phase: 0,
             voxel_binds,
             raster_view,
             frame: 0,
@@ -477,9 +475,14 @@ impl GiVolume {
         }
     }
 
-    /// The probe textures the lit shaders sample.
-    pub fn probe_views(&self) -> &[wgpu::TextureView; 3] {
-        &self.history_views
+    /// Both ping-pong sets of probe texture views the lit shaders sample from.
+    pub fn probe_view_pair(&self) -> &[[wgpu::TextureView; 3]; 2] {
+        &self.probe_views
+    }
+
+    /// Which probe set (`0` or `1`) currently holds the latest history.
+    pub fn phase(&self) -> usize {
+        self.phase
     }
 
     /// Write this frame's inputs. Returns whether the voxels must be rebuilt
@@ -569,26 +572,27 @@ impl GiVolume {
         pass.set_pipeline(&self.voxel_pipeline);
     }
 
-    /// Trace this frame's probe rays and fold them into the history.
-    pub fn encode_update(&self, encoder: &mut wgpu::CommandEncoder, shadow_bind: &wgpu::BindGroup) {
+    /// Trace this frame's probe rays, reading the current history via
+    /// `shadow_bind` and writing the blended result into the other probe set,
+    /// then flip [`Self::phase`] and return the new read phase.
+    pub fn encode_update(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        shadow_bind: &wgpu::BindGroup,
+    ) -> usize {
+        let write = 1 - self.phase;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("gi-update"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.update_pipeline);
-            pass.set_bind_group(0, &self.update_bind, &[]);
+            pass.set_bind_group(0, &self.update_binds[write], &[]);
             pass.set_bind_group(1, shadow_bind, &[]);
             pass.dispatch_workgroups(PROBE_DIMS[0] / 4, PROBE_DIMS[1] / 4, PROBE_DIMS[2] / 4);
         }
-        let size = wgpu::Extent3d {
-            width: PROBE_DIMS[0],
-            height: PROBE_DIMS[1],
-            depth_or_array_layers: PROBE_DIMS[2],
-        };
-        for (next, history) in self.next.iter().zip(&self.history) {
-            encoder.copy_texture_to_texture(next.as_image_copy(), history.as_image_copy(), size);
-        }
+        self.phase = write;
+        write
     }
 }
 
@@ -681,7 +685,7 @@ fn hit_radiance(albedo: vec3<f32>, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let ndl = max(dot(n, l), 0.0);
     var sun = vec3<f32>(0.0);
     if ndl > 0.0 {
-        sun = gi.light_color * (1.0 - gi.ambient) * ndl * sun_visibility(p, n, gi.eye);
+        sun = gi.light_color * (1.0 - gi.ambient) * ndl * sun_visibility_tap(p, n, gi.eye);
     }
     let bounce = gi_irradiance(p, n);
     return albedo * (sun + gi_lamps(p, n) * gi.lamp_bounce + bounce.rgb * bounce.a);

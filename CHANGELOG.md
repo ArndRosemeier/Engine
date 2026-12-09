@@ -7,6 +7,60 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.238 (2026-12-09)
+
+- Faster characters, occlusion pyramid, and reflections without changing visual quality: single-pass GPU compute skinning with ping-pong deformed buffers, coarse pose/upload culling, and solid submesh depth-only prepass; multi-mip LDS compute Hi-Z pyramid downsampling; leaner SSR with cached capture bindings, separate R16Float depth plane, and probe skip on clean hits
+
+## 0.237 (2026-12-09)
+
+- Faster TAA, post-processing, SSAO, sky, GI and water without changing visual quality: zero-copy TAA/lens/post ping-pong, LDS compute TAAU with fused RCAS, parallel compute eye adaptation, Rg11b10Ufloat bloom, single-fetch screen AO, late sky and Rgba16Float hardware-filtered sky-view LUT, ping-pong GI probes with 1-tap sun visibility, and frustum early-out for water
+
+## 0.236 (2026-12-09)
+
+- Faster animation, foot IK, streaming, physics solids, crowds, LODs, and per-frame CPU updates
+
+## 0.235 (2026-12-09)
+
+- Faster ground, character and world shaders without changing how anything looks: depth-only voxel prepass, Early-Z and early cutout discard on characters, packed ground paint maps and hardware-filtered sward, shared 3D noise texture, fewer redundant texture fetches, and incremental GPU scene updates when room visibility stays unchanged
+
+## 0.234 (2026-12-09)
+
+- Load self-contained glTF/GLB models and animations directly from memory (Model::load_bytes, Model::load_scene_bytes, AnimatedModel::load_bytes, and their *_with forms)
+
+## 0.233 (2026-12-09)
+
+- Sharper textures while TAA upscales: below 100% render scale, ground, material and leaf textures pick the mip the window's own pixels would, so cobbles keep more of their detail
+
+## 0.232 (2026-12-09)
+
+- When the engine has to stop (the GPU driver reset, a worker thread panicked, GPU memory ran out) it writes a crash report with the error, GPU and driver, versions, camera place and the last frames' timings, and on Windows tells the player in a message box where it is
+- On NVIDIA's Vulkan driver the GPU now carries checkpoints at every pass, so a driver reset says in the error and crash report which pass the GPU hung in (`ENGINE_GPU_CHECKPOINTS=0` turns them off).
+
+## 0.231 (2026-12-09)
+
+- A panic on a worker thread stops the game with an error instead of leaving it on the loading screen; DirectX 12 without the DXC compiler says so at start
+
+## 0.230 (2026-12-09)
+
+- Faster frames, same picture: characters drawn with fewer triangles in the distance (every pass, shadows by texel size), the TAA resolve as a compute pass, sharper render-scale upscaling with less smearing at moving edges, a GPU profile that splits fx, reflections, motion vectors and TAA, and a clear error when the GPU driver resets instead of a frozen window
+
+## 0.229 (2026-12-09)
+
+- Distant shadows draw trees and props with a sixth of their triangles: the far sun cascade is cheaper, same look
+
+## 0.228 (2026-12-09)
+
+- Loading screens can draw pictures in meshes of their own: SkinUi::image_texture gives a skin image's texture (tiling if asked), and LoadingScreen::images reads them on the main thread too, so the fade shows them
+
+## 0.227 (2026-12-09)
+
+- The voxel ground's noise comes from one texture fetch instead of eight hashes: the same look, cheaper to draw
+
+## 0.226 (2026-12-09)
+
+- Automatic occlusion culling weighs what it hides by triangles and counts instanced props (stalls, crates, plants) too, so it switches on in towns where it pays
+- The frame-rate tuner (`set_target_fps`) lowers the render scale first, down to `set_min_render_scale` (default 0.67), and TAA upscales; it raises it again when there is room
+
 ## 0.225 (2026-12-09)
 
 - Clothes that never tear: dressing blends or restores the weights where cloth would tear (a hem between the legs, mail by the arms); dress::tears and dress::stretch measure it

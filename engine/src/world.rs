@@ -1165,6 +1165,10 @@ pub struct World {
     sky: Option<Sky>,
     /// Time of day and weather driving sun, sky, haze and exposure.
     physical_sky: Option<crate::sky::PhysicalSky>,
+    /// Last inputs already applied by `tick_sky` (avoids running twice when `set_physical_sky` ran this frame).
+    sky_ticked: Option<world_sky::SkyTickKey>,
+    sky_moons_rev: u64,
+    sky_atmo_rev: u64,
     /// The physically based air under the physical sky, with its tables.
     atmosphere: Option<Box<crate::atmosphere::AtmosphereState>>,
     /// Volumetric clouds in place of the physical sky's flat ones.
@@ -1322,6 +1326,8 @@ pub struct World {
     /// when [`Self::set_hitch_log`] has a path.
     hitch_spans: Vec<HitchSpan>,
     hitch_log: Option<PathBuf>,
+    /// Where a crash report goes when the run must stop (None: none).
+    crash_reports: Option<PathBuf>,
     /// Frames whose work takes this long go to the hitch log.
     pub(crate) hitch_ms: f32,
     /// The parts of a world tick (`anim.*`), for `ENGINE_CPU_TRACE` and the
@@ -1378,6 +1384,7 @@ pub struct World {
     taa: bool,
     /// Share of the window the scene is drawn at (1 = full size).
     render_scale: f32,
+    min_render_scale: f32,
     occlusion_mode: OcclusionMode,
     occlusion_stats: OcclusionStats,
     tone_map: ToneMap,
@@ -1441,6 +1448,9 @@ impl Default for World {
             haze: None,
             sky: None,
             physical_sky: None,
+            sky_ticked: None,
+            sky_moons_rev: 0,
+            sky_atmo_rev: 0,
             atmosphere: None,
             volumetric_clouds: None,
             atmo_sky_light: None,
@@ -1531,6 +1541,7 @@ impl Default for World {
             shadow_contact_epoch: 0,
             hitch_spans: Vec::new(),
             hitch_log: None,
+            crash_reports: Some(PathBuf::from(".")),
             hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
             lod_members: HashMap::new(),
@@ -1567,6 +1578,7 @@ impl Default for World {
             quality: crate::quality::Quality::High,
             taa: true,
             render_scale: 1.0,
+            min_render_scale: crate::quality::DEFAULT_MIN_RENDER_SCALE,
             occlusion_mode: OcclusionMode::Auto,
             occlusion_stats: OcclusionStats::default(),
             tone_map: ToneMap::default(),
@@ -1685,6 +1697,7 @@ impl World {
         self.spawned.clear();
         self.fresh.clear();
         self.despawned.clear();
+        self.ground.mark_rebuild();
         self.render_epoch = self
             .render_epoch
             .checked_add(1)
@@ -1710,6 +1723,9 @@ impl World {
     /// nothing that decides how or whether it is drawn (see `touched`).
     fn touch(&mut self, id: EntityId) {
         self.scene_epoch += 1;
+        if !self.lod_members.contains_key(&id) {
+            self.ground.mark_dirty(id);
+        }
         // A world no renderer reads (tests, tools) must not pile them up:
         // past a bound, a full resync is cheaper anyway.
         if self.touched.len() >= TOUCHED_LIMIT {
@@ -1736,6 +1752,7 @@ impl World {
     /// Notes a plain mesh just spawned (see `spawned`).
     #[track_caller]
     pub(super) fn spawned_plain(&mut self, id: EntityId) {
+        self.ground.mark_dirty(id);
         if self.spawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
@@ -1748,6 +1765,7 @@ impl World {
     /// Notes a plain mesh just despawned (see `despawned`).
     #[track_caller]
     pub(super) fn despawned_plain(&mut self, id: EntityId) {
+        self.ground.mark_dirty(id);
         if self.despawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
@@ -1763,6 +1781,7 @@ impl World {
     #[track_caller]
     pub(super) fn redraw(&mut self, id: EntityId) {
         self.scene_epoch += 1;
+        self.ground.mark_dirty(id);
         if !self.fresh.contains(&id) {
             self.bump_render_epoch();
         }

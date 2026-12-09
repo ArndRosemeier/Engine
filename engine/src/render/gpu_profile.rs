@@ -4,7 +4,7 @@
 //! timed (the readback waits for the GPU, so frame pacing is not
 //! representative), and the average of the last `N` frames is printed:
 //!
-//! `gpu_profile frames=N voxel=… shadow=… gi=… ao=… scene=… water=… taa=… post=… ui=… total=…`
+//! `gpu_profile frames=N voxel=… shadow=… gi=… prepass=… ao=… scene=… water=… fx=… reflect=… motion=… taa=… lens=… post=… ui=… total=…`
 //!
 //! Where the GPU can stamp inside render passes, a second line splits the
 //! scene pass: sky, land (clipmap), grass, voxel, meshes, batches (instanced
@@ -23,19 +23,57 @@ pub enum Mark {
     VoxelDone = 1,
     ShadowDone = 2,
     GiDone = 3,
-    AoDone = 4,
-    SceneDone = 5,
-    WaterDone = 6,
-    WorldDone = 7,
-    PostDone = 8,
-    UiDone = 9,
+    /// Probes, the depth prepass and the occlusion test (before AO).
+    PrepassDone = 4,
+    AoDone = 5,
+    SceneDone = 6,
+    WaterDone = 7,
+    /// Spell volumes, effect lines and particles.
+    FxDone = 8,
+    /// The screen-space reflections' copy of the frame.
+    ReflectDone = 9,
+    /// Motion vectors of moving things (with TAA).
+    MotionDone = 10,
+    TaaDone = 11,
+    /// Depth of field and motion blur.
+    WorldDone = 12,
+    PostDone = 13,
+    UiDone = 14,
 }
 
-const QUERY_COUNT: u32 = 10;
+const QUERY_COUNT: u32 = 15;
 const QUERY_BYTES: u64 = QUERY_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const PHASES: [&str; 9] = [
-    "voxel", "shadow", "gi", "ao", "scene", "water", "taa", "post", "ui",
+const PHASES: [&str; 14] = [
+    "voxel", "shadow", "gi", "prepass", "ao", "scene", "water", "fx", "reflect", "motion", "taa",
+    "lens", "post", "ui",
 ];
+
+/// Stamps round the shadow views: one before the first, one after each.
+const VIEW_STAMPS: u32 = 64;
+const VIEW_BYTES: u64 = VIEW_STAMPS as u64 * wgpu::QUERY_SIZE as u64;
+
+/// What each shadow view was, for the shadow line of the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShadowViewKind {
+    /// A sun cascade (0..=2 near, 3 far, 4 the far view's).
+    Cascade(usize),
+    Lamp,
+}
+
+struct ViewQueries {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    /// This frame's views in stamp order (stamp 0 is before the first).
+    kinds: std::sync::Mutex<Vec<ShadowViewKind>>,
+    /// The views of the frame resolved last.
+    resolved: std::sync::Mutex<Vec<ShadowViewKind>>,
+    /// Per cascade (0..=4) and lamps: summed ms and views drawn.
+    cascade_ms: [f64; 5],
+    cascade_views: [u32; 5],
+    lamp_ms: f64,
+    lamp_views: u32,
+}
 
 /// Stamps inside the main scene pass (needs `TIMESTAMP_QUERY_INSIDE_PASSES`),
 /// each closing the part named in [`SCENE_PARTS`].
@@ -51,14 +89,15 @@ pub enum SceneMark {
     Terrain = 7,
     Skinned = 8,
     Custom = 9,
-    Portals = 10,
-    Transparent = 11,
-    End = 12,
+    SkyLate = 10,
+    Portals = 11,
+    Transparent = 12,
+    End = 13,
 }
 
-const SCENE_COUNT: u32 = 13;
+const SCENE_COUNT: u32 = 14;
 const SCENE_BYTES: u64 = SCENE_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const SCENE_PARTS: [&str; 12] = [
+const SCENE_PARTS: [&str; 13] = [
     "sky",
     "land",
     "grass",
@@ -68,6 +107,7 @@ const SCENE_PARTS: [&str; 12] = [
     "terrain",
     "skinned",
     "custom",
+    "sky_late",
     "portals",
     "transparent",
     "effects",
@@ -77,7 +117,7 @@ struct SceneQueries {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
-    sums_ms: [f64; 12],
+    sums_ms: [f64; 13],
     /// Bit per [`SceneMark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
 }
@@ -88,9 +128,10 @@ pub struct GpuProfiler {
     read_buffer: wgpu::Buffer,
     timestamp_period_ns: f32,
     every_frames: u32,
-    sums_ms: [f64; 9],
+    sums_ms: [f64; 14],
     frames: u32,
     scene: Option<SceneQueries>,
+    views: ViewQueries,
     /// Bit per [`Mark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
     /// This frame's stamps were all written and resolved: they can be read.
@@ -139,7 +180,7 @@ impl GpuProfiler {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             }),
-            sums_ms: [0.0; 12],
+            sums_ms: [0.0; 13],
             written: std::sync::atomic::AtomicU32::new(0),
         });
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -165,9 +206,34 @@ impl GpuProfiler {
             read_buffer,
             timestamp_period_ns,
             every_frames,
-            sums_ms: [0.0; 9],
+            sums_ms: [0.0; 14],
             frames: 0,
             scene,
+            views: ViewQueries {
+                set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("shadow-view-gpu-profile"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: VIEW_STAMPS,
+                }),
+                resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow-view-gpu-profile-resolve"),
+                    size: VIEW_BYTES,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                read: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow-view-gpu-profile-read"),
+                    size: VIEW_BYTES,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                }),
+                kinds: Default::default(),
+                resolved: Default::default(),
+                cascade_ms: [0.0; 5],
+                cascade_views: [0; 5],
+                lamp_ms: 0.0,
+                lamp_views: 0,
+            },
             written: std::sync::atomic::AtomicU32::new(0),
             resolved: std::sync::atomic::AtomicBool::new(false),
         }
@@ -176,6 +242,30 @@ impl GpuProfiler {
     pub fn timestamp(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
         encoder.write_timestamp(&self.query_set, mark as u32);
         self.written.fetch_or(1 << mark as u32, Relaxed);
+    }
+
+    /// This frame's shadow views, in the order their command buffers run.
+    /// Past [`VIEW_STAMPS`] - 1 views the frame's views are not timed.
+    pub fn shadow_views(&self, kinds: Vec<ShadowViewKind>) {
+        let mut k = self.views.kinds.lock().expect("profiler view kinds lock");
+        *k = if kinds.len() < VIEW_STAMPS as usize {
+            kinds
+        } else {
+            Vec::new()
+        };
+    }
+
+    /// Stamp before shadow view 0 (`at` 0) or after view `at - 1`.
+    pub fn shadow_view_stamp(&self, encoder: &mut wgpu::CommandEncoder, at: usize) {
+        let n = self
+            .views
+            .kinds
+            .lock()
+            .expect("profiler view kinds lock")
+            .len();
+        if n > 0 && at <= n {
+            encoder.write_timestamp(&self.views.set, at as u32);
+        }
     }
 
     /// Stamp inside the main scene pass (no-op without in-pass support).
@@ -207,6 +297,24 @@ impl GpuProfiler {
             encoder.resolve_query_set(&scene.set, 0..SCENE_COUNT, &scene.resolve, 0);
             encoder.copy_buffer_to_buffer(&scene.resolve, 0, &scene.read, 0, SCENE_BYTES);
         }
+        let kinds =
+            std::mem::take(&mut *self.views.kinds.lock().expect("profiler view kinds lock"));
+        if !kinds.is_empty() {
+            let stamps = kinds.len() as u32 + 1;
+            encoder.resolve_query_set(&self.views.set, 0..stamps, &self.views.resolve, 0);
+            encoder.copy_buffer_to_buffer(
+                &self.views.resolve,
+                0,
+                &self.views.read,
+                0,
+                u64::from(stamps) * wgpu::QUERY_SIZE as u64,
+            );
+        }
+        *self
+            .views
+            .resolved
+            .lock()
+            .expect("profiler resolved views lock") = kinds;
     }
 
     /// Read this frame's timestamps and print the running average every
@@ -246,6 +354,32 @@ impl GpuProfiler {
             }
         }
 
+        let kinds = std::mem::take(
+            &mut *self
+                .views
+                .resolved
+                .lock()
+                .expect("profiler resolved views lock"),
+        );
+        if !kinds.is_empty() {
+            let stamps = read_stamps(device, &self.views.read, VIEW_STAMPS);
+            let period = f64::from(self.timestamp_period_ns) / 1_000_000.0;
+            for (i, kind) in kinds.iter().enumerate() {
+                let ms = stamps[i + 1].saturating_sub(stamps[i]) as f64 * period;
+                match *kind {
+                    ShadowViewKind::Cascade(c) => {
+                        let c = c.min(4);
+                        self.views.cascade_ms[c] += ms;
+                        self.views.cascade_views[c] += 1;
+                    }
+                    ShadowViewKind::Lamp => {
+                        self.views.lamp_ms += ms;
+                        self.views.lamp_views += 1;
+                    }
+                }
+            }
+        }
+
         self.frames += 1;
         if self.frames >= self.every_frames {
             let n = f64::from(self.frames);
@@ -263,9 +397,39 @@ impl GpuProfiler {
                     line.push_str(&format!(" {name}={:.3}ms", sum / n));
                 }
                 eprintln!("{line}");
-                scene.sums_ms = [0.0; 12];
+                scene.sums_ms = [0.0; 13];
             }
-            self.sums_ms = [0.0; 9];
+            // Per frame: what the sun's cascades and the lamp faces cost,
+            // and per drawn view of each cascade (they take turns).
+            let v = &mut self.views;
+            let sun: f64 = v.cascade_ms.iter().sum();
+            let mut line = format!(
+                "gpu_profile shadow: sun={:.3}ms lamps={:.3}ms lamp_faces={:.1}/frame",
+                sun / n,
+                v.lamp_ms / n,
+                f64::from(v.lamp_views) / n
+            );
+            for (c, name) in ["c0", "c1", "c2", "far", "view"].iter().enumerate() {
+                if v.cascade_views[c] > 0 {
+                    line.push_str(&format!(
+                        " {name}={:.3}ms/draw({:.2}/frame)",
+                        v.cascade_ms[c] / f64::from(v.cascade_views[c]),
+                        f64::from(v.cascade_views[c]) / n
+                    ));
+                }
+            }
+            if v.lamp_views > 0 {
+                line.push_str(&format!(
+                    " lamp={:.3}ms/face",
+                    v.lamp_ms / f64::from(v.lamp_views)
+                ));
+            }
+            eprintln!("{line}");
+            v.cascade_ms = [0.0; 5];
+            v.cascade_views = [0; 5];
+            v.lamp_ms = 0.0;
+            v.lamp_views = 0;
+            self.sums_ms = [0.0; 14];
             self.frames = 0;
         }
     }

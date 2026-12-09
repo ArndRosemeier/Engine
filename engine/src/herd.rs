@@ -539,6 +539,8 @@ struct Beast {
     pose: Option<String>,
     /// Taken out of the herd ([`Herds::take`]): no crowd agent, not ticked.
     taken: bool,
+    /// Cached `(at, yaw, place, center_y)` to avoid 3x `ground()` calls while stationary.
+    placed: Option<(Vec2, f32, Place, f32)>,
 }
 
 #[derive(Debug)]
@@ -722,6 +724,7 @@ impl Herds {
                     speed: 0.0,
                     pose: None,
                     taken: false,
+                    placed: None,
                 };
                 // Start in the middle of something, not all at once.
                 let k = &self.kinds[ki];
@@ -882,7 +885,10 @@ impl Herds {
                 if solid_world && b.at != was {
                     // Round the trunks, troughs and fences in its way (the
                     // world's solids); held up, it soon thinks of something else.
-                    let y = ground(was.x, was.y);
+                    let y = match b.placed {
+                        Some((at, _, _, cy)) if at == was => cy,
+                        _ => ground(was.x, was.y),
+                    };
                     let radius = (k.half_len * b.scale * 0.5).clamp(0.15, 0.6);
                     let got = world.slide(
                         Vec3::new(was.x, y, was.y),
@@ -899,7 +905,15 @@ impl Herds {
                     decide(h, i, &mut b, k);
                 }
                 apply_pose(world, crowd, k, &mut b)?;
-                let place = place_on(b.at, b.yaw, b.scale, k.half_len * b.scale, ground);
+                let place = match b.placed {
+                    Some((at, yaw, place, _)) if at == b.at && yaw == b.yaw => place,
+                    _ => {
+                        let (place, cy) =
+                            place_on_with_y(b.at, b.yaw, b.scale, k.half_len * b.scale, ground);
+                        b.placed = Some((b.at, b.yaw, place, cy));
+                        place
+                    }
+                };
                 world.set_crowd_agent(crowd, b.agent, place, b.speed)?;
                 h.beasts[i] = b;
             }
@@ -1306,6 +1320,31 @@ fn apply_pose(world: &mut World, crowd: CrowdId, k: &Kind, b: &mut Beast) -> Eng
     Ok(())
 }
 
+/// Where an animal stands: on the ground, pitched with the slope under it,
+/// plus the centre ground height for reuse when sliding round solids.
+fn place_on_with_y(
+    at: Vec2,
+    yaw: f32,
+    scale: f32,
+    half_len: f32,
+    ground: &dyn Fn(f32, f32) -> f32,
+) -> (Place, f32) {
+    let (s, c) = yaw.to_radians().sin_cos();
+    let fwd = Vec2::new(s, c) * half_len;
+    let (f, r) = (at + fwd, at - fwd);
+    let (hf, hr) = (ground(f.x, f.y), ground(r.x, r.y));
+    let cy = ground(at.x, at.y);
+    let y = cy.min((hf + hr) * 0.5);
+    let pitch = -((hf - hr) / (2.0 * half_len).max(0.05)).atan().to_degrees();
+    (
+        Place::new(at.x, y, at.y)
+            .with_yaw_deg(yaw)
+            .with_pitch_deg(pitch.clamp(-25.0, 25.0))
+            .with_scale(scale),
+        cy,
+    )
+}
+
 /// Where an animal stands: on the ground, pitched with the slope under it.
 fn place_on(
     at: Vec2,
@@ -1314,15 +1353,7 @@ fn place_on(
     half_len: f32,
     ground: &dyn Fn(f32, f32) -> f32,
 ) -> Place {
-    let fwd = Vec2::new(yaw.to_radians().sin(), yaw.to_radians().cos()) * half_len;
-    let (f, r) = (at + fwd, at - fwd);
-    let (hf, hr) = (ground(f.x, f.y), ground(r.x, r.y));
-    let y = ground(at.x, at.y).min((hf + hr) * 0.5);
-    let pitch = -((hf - hr) / (2.0 * half_len).max(0.05)).atan().to_degrees();
-    Place::new(at.x, y, at.y)
-        .with_yaw_deg(yaw)
-        .with_pitch_deg(pitch.clamp(-25.0, 25.0))
-        .with_scale(scale)
+    place_on_with_y(at, yaw, scale, half_len, ground).0
 }
 
 fn model_bounds(model: &AnimatedModel) -> (Vec3, Vec3) {

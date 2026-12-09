@@ -584,6 +584,10 @@ impl AtmosphereState {
         self.light.as_ref()
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Recompute the sky for a sun direction (world space, +Y up) and an eye
     /// altitude in metres; cheap when neither moved noticeably. A small move
     /// is worked out in the background and shows a frame or two later.
@@ -614,19 +618,10 @@ impl AtmosphereState {
                     done: OnceLock::new(),
                 });
                 let (tables, work) = (self.tables.clone(), job.clone());
-                let spawned =
-                    std::thread::Builder::new()
-                        .name("engine-sky".into())
-                        .spawn(move || {
-                            let _ = work.done.set(compute(&tables, work.key.0, work.key.1));
-                        });
-                match spawned {
-                    Ok(_) => self.pending = Some(job),
-                    Err(_) => {
-                        let light = compute(&self.tables, sun, alt);
-                        self.install(light, (sun, alt));
-                    }
-                }
+                crate::parallel::background_pool().spawn(move || {
+                    let _ = work.done.set(compute(&tables, work.key.0, work.key.1));
+                });
+                self.pending = Some(job);
             }
         }
         self.light.as_ref().expect("computed above")

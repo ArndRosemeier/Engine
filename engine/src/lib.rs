@@ -144,8 +144,10 @@ pub mod zfight;
 pub struct AgentsGuide;
 
 pub(crate) mod app;
+pub(crate) mod crash_report;
 pub(crate) mod marching_cubes;
 pub(crate) mod render;
+pub(crate) mod thread_panic;
 pub(crate) mod ui_backend;
 pub(crate) mod verify;
 pub(crate) mod volume;
