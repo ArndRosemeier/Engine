@@ -144,7 +144,7 @@ fn mapped_normal(n: vec3<f32>, p: vec3<f32>, mesh_uv: vec2<f32>) -> vec3<f32> {{
         return n;
     }}
     let uv = mesh_uv * mat.normal_uv.xy + mat.normal_uv.zw;
-    var t = textureSample(normal_tex, albedo_sampler, uv).xyz * 2.0 - 1.0;
+    var t = textureSampleBias(normal_tex, albedo_sampler, uv, u.weathering.w).xyz * 2.0 - 1.0;
     t = vec3<f32>(t.xy * mat.normal_scale, t.z);
     let dp1 = dpdx(p);
     let dp2 = dpdy(p);
@@ -196,12 +196,12 @@ fn uv_direction(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, angle: f32) -> vec3<f
 
 // Occlusion (x), roughness and metallic multipliers (y, z) at `uv`.
 fn material_orm(uv: vec2<f32>) -> vec3<f32> {{
-    let s = textureSample(orm_tex, albedo_sampler, uv).rgb;
+    let s = textureSampleBias(orm_tex, albedo_sampler, uv, u.weathering.w).rgb;
     return vec3<f32>(mix(1.0, s.r, mat.occlusion_strength), s.g, s.b);
 }}
 
 fn material_emission(uv: vec2<f32>) -> vec3<f32> {{
-    return textureSample(emissive_tex, albedo_sampler, uv).rgb * mat.emissive;
+    return textureSampleBias(emissive_tex, albedo_sampler, uv, u.weathering.w).rgb * mat.emissive;
 }}
 "#
     )
