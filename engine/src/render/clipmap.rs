@@ -77,8 +77,8 @@ struct FrameUniform {
 const _: () = assert!(std::mem::size_of::<FrameUniform>() == 192);
 
 /// Shared terrain uniform declarations, noise, height field and ground_mix
-/// used by both the clipmap render shader and the grass/stone compute shader.
-const TERRAIN_COMMON_WGSL: &str = r#"
+/// used by both the clipmap render shader and the grass/stone/scatter shaders.
+pub(crate) const TERRAIN_COMMON_WGSL: &str = r#"
 struct TerrainParams {
     seed: u32,
     _pad0: u32,
@@ -285,7 +285,9 @@ fn ground_mix(xz: vec2<f32>, g: f32, up: f32) -> GroundMix {
 }
 "#;
 
-const SHADER: &str = r#"
+/// Canonical sun/sky/torch lighting helpers shared by clipmap land, grass,
+/// stones and GPU biome scatter.
+pub(crate) const FRAME_LIGHT_WGSL: &str = r#"
 fn frame_light() -> SceneLight {
     var light: SceneLight;
     light.dir = normalize(frame.light_dir);
@@ -313,7 +315,9 @@ fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let wrap = ndl * 0.7 + 0.3;
     return frame.torch_color.rgb * (2.2 * fall * wrap);
 }
+"#;
 
+const SHADER: &str = r#"
 struct VsIn {
     @location(0) local_xz: vec2<f32>,
 };
@@ -646,6 +650,8 @@ pub struct ClipmapPipelines {
     cull_out_layout: wgpu::BindGroupLayout,
     /// Compact grass & stone buffers read by the main render pass (group 3).
     compact_read_layout: wgpu::BindGroupLayout,
+    /// Unified GPU biome scatter pipelines and shared procedural archetype meshes.
+    scatter: super::scatter::ScatterPipelines,
 }
 
 pub struct ClipmapRenderer {
@@ -699,6 +705,8 @@ pub struct ClipmapRenderer {
     compact_read_bind: wgpu::BindGroup,
     /// True once `encode_grass_cull` populated `indirect_buf` for this frame.
     grass_culled: bool,
+    /// Unified GPU biome scatter state (zero GPU work when unused).
+    scatter: super::scatter::ScatterGpu,
 }
 
 fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -733,7 +741,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 count: None,
             },
             // The painted ground, for grass in its joints: relief, near
-            // paint map, their samplers, the paint parameters.
+            // paint map, their samplers, the paint parameters, and far paint map.
             array(1),
             wgpu::BindGroupLayoutEntry {
                 binding: 2,
@@ -754,6 +762,16 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
                     min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: stage,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
                 },
                 count: None,
             },
@@ -1431,6 +1449,14 @@ impl ClipmapPipelines {
             super::stencil::scene_depth_stencil_masked(),
             true,
         );
+        let scatter = super::scatter::ScatterPipelines::new(
+            device,
+            format,
+            &bind_layout,
+            shadow_layout,
+            &layer_layout,
+            &ground_layout,
+        );
         Self {
             land_pipeline,
             land_pipeline_portal,
@@ -1450,6 +1476,7 @@ impl ClipmapPipelines {
             ground_layout,
             cull_out_layout,
             compact_read_layout,
+            scatter,
         }
     }
 }
@@ -1539,6 +1566,7 @@ impl ClipmapRenderer {
             &stones_buf,
             &indirect_buf,
         );
+        let scatter = super::scatter::ScatterGpu::new(device, &pipes.scatter);
 
         Self {
             pipes,
@@ -1575,6 +1603,7 @@ impl ClipmapRenderer {
             cull_out_bind,
             compact_read_bind,
             grass_culled: false,
+            scatter,
         }
     }
 
@@ -1656,6 +1685,15 @@ impl ClipmapRenderer {
         self.grass_blades > 0
     }
 
+    /// Dirty-gated upload of GPU biome scatter rules from [`crate::ground_paint::GroundLayers`].
+    pub(crate) fn sync_scatter(
+        &mut self,
+        queue: &wgpu::Queue,
+        layers: Option<&std::sync::Arc<crate::ground_paint::GroundLayers>>,
+    ) {
+        self.scatter.sync_rules(queue, layers);
+    }
+
     fn write_grass(
         &mut self,
         queue: &wgpu::Queue,
@@ -1680,7 +1718,7 @@ impl ClipmapRenderer {
         };
         self.grass_blades = blades;
         self.stones = stones;
-        if blades > 0 && self.last_grass != Some(grass_u) {
+        if (blades > 0 || self.scatter.is_active()) && self.last_grass != Some(grass_u) {
             queue.write_buffer(&self.grass_buf, 0, bytemuck::bytes_of(&grass_u));
             self.last_grass = Some(grass_u);
         }
@@ -1745,6 +1783,7 @@ impl ClipmapRenderer {
             return;
         }
         let (relief, near, layer_sampler, map_sampler, params) = paint.grass_resources();
+        let far = paint.far_map_view();
         let map = self
             .ground_tex
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1771,6 +1810,7 @@ impl ClipmapRenderer {
                     binding: 5,
                     resource: params.as_entire_binding(),
                 },
+                view(6, far),
             ],
         }));
         self.ground_bind_for = paint.generation();
@@ -1830,6 +1870,8 @@ impl ClipmapRenderer {
         grass: GrassFrame,
     ) {
         self.write_grass(queue, eye, proc.grass.as_ref(), grass);
+        self.scatter
+            .prepare(eye, grass.scale, grass.time, grass.wind);
         let pad = |c: [f32; 3]| [c[0], c[1], c[2], 0.0];
         let frame = FrameUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -1921,8 +1963,8 @@ impl ClipmapRenderer {
         }
     }
 
-    /// Frustum-cull and compact grass blades (into solid vs cutout ranges)
-    /// and loose stones on the GPU before the world render pass.
+    /// Frustum-cull and compact grass blades (into solid vs cutout ranges),
+    /// loose stones, and GPU biome scatter before the world render pass.
     pub fn encode_grass_cull(
         &mut self,
         device: &wgpu::Device,
@@ -1931,7 +1973,9 @@ impl ClipmapRenderer {
         frustum: &Frustum,
     ) {
         self.grass_culled = false;
-        if self.portal || (self.grass_blades == 0 && self.stones == 0) {
+        let has_grass_or_stones = self.grass_blades > 0 || self.stones > 0;
+        let has_scatter = self.scatter.has_work();
+        if self.portal || (!has_grass_or_stones && !has_scatter) {
             return;
         }
         let Some(ring) = self.rings.first() else {
@@ -1941,140 +1985,170 @@ impl ClipmapRenderer {
             return;
         };
 
-        let mut rebind = false;
-        if self.grass_blades > self.blade_cap {
-            self.blade_cap = self.grass_blades.next_power_of_two();
-            self.blades_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("clipmap-grass-blades"),
-                size: u64::from(self.blade_cap) * GRASS_BLADE_BYTES,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            });
-            rebind = true;
-        }
-        if self.stones > self.stone_cap {
-            self.stone_cap = self.stones.next_power_of_two();
-            self.stones_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("clipmap-grass-stones"),
-                size: u64::from(self.stone_cap) * STONE_INSTANCE_BYTES,
-                usage: wgpu::BufferUsages::STORAGE,
-                mapped_at_creation: false,
-            });
-            rebind = true;
-        }
-        if rebind {
-            let (out_bind, read_bind) = make_cull_binds(
-                device,
-                &self.pipes.cull_out_layout,
-                &self.pipes.compact_read_layout,
-                &self.cull_buf,
-                &self.blades_buf,
-                &self.stones_buf,
-                &self.indirect_buf,
-            );
-            self.cull_out_bind = out_bind;
-            self.compact_read_bind = read_bind;
-        }
-
         let cull_frustum = self
             .last_frame
             .map(|f| Frustum::from_view_projection(glam::Mat4::from_cols_array_2d(&f.view_proj)))
             .unwrap_or(*frustum);
-        let planes = cull_frustum.planes().map(|p| p.to_array());
         let eye_y = self.last_frame.map_or(0.0, |f| f.eye[1]);
         let y_bounds = if self.ground_for != 0 {
             self.ground_y_bounds
         } else {
             [eye_y - 500.0, eye_y + 500.0]
         };
-        let cull_u = GrassCullUniform {
-            planes,
-            counts: [
-                self.grass_blades,
-                self.stones,
-                self.blade_cap,
-                self.stone_cap,
-            ],
-            y_bounds: [y_bounds[0], y_bounds[1], 0.0, 0.0],
-        };
-        queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cull_u));
-        encoder.copy_buffer_to_buffer(
-            &self.indirect_template,
-            0,
-            &self.indirect_buf,
-            0,
-            std::mem::size_of_val(&INDIRECT_TEMPLATE) as u64,
-        );
 
-        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("grass-cull"),
-            timestamp_writes: None,
-        });
-        cpass.set_bind_group(0, &ring.bind_group, &[]);
-        cpass.set_bind_group(1, &self.cull_out_bind, &[]);
-        cpass.set_bind_group(2, &self.layer_bind, &[]);
-        cpass.set_bind_group(3, ground_bind, &[]);
-        if self.grass_blades > 0 {
-            cpass.set_pipeline(&self.pipes.grass_cull_pipeline);
-            cpass.dispatch_workgroups(self.grass_blades.div_ceil(64), 1, 1);
+        if has_grass_or_stones {
+            let mut rebind = false;
+            if self.grass_blades > self.blade_cap {
+                self.blade_cap = self.grass_blades.next_power_of_two();
+                self.blades_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("clipmap-grass-blades"),
+                    size: u64::from(self.blade_cap) * GRASS_BLADE_BYTES,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                rebind = true;
+            }
+            if self.stones > self.stone_cap {
+                self.stone_cap = self.stones.next_power_of_two();
+                self.stones_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("clipmap-grass-stones"),
+                    size: u64::from(self.stone_cap) * STONE_INSTANCE_BYTES,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                rebind = true;
+            }
+            if rebind {
+                let (out_bind, read_bind) = make_cull_binds(
+                    device,
+                    &self.pipes.cull_out_layout,
+                    &self.pipes.compact_read_layout,
+                    &self.cull_buf,
+                    &self.blades_buf,
+                    &self.stones_buf,
+                    &self.indirect_buf,
+                );
+                self.cull_out_bind = out_bind;
+                self.compact_read_bind = read_bind;
+            }
+
+            let planes = cull_frustum.planes().map(|p| p.to_array());
+            let cull_u = GrassCullUniform {
+                planes,
+                counts: [
+                    self.grass_blades,
+                    self.stones,
+                    self.blade_cap,
+                    self.stone_cap,
+                ],
+                y_bounds: [y_bounds[0], y_bounds[1], 0.0, 0.0],
+            };
+            queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cull_u));
+            encoder.copy_buffer_to_buffer(
+                &self.indirect_template,
+                0,
+                &self.indirect_buf,
+                0,
+                std::mem::size_of_val(&INDIRECT_TEMPLATE) as u64,
+            );
+
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("grass-cull"),
+                timestamp_writes: None,
+            });
+            cpass.set_bind_group(0, &ring.bind_group, &[]);
+            cpass.set_bind_group(1, &self.cull_out_bind, &[]);
+            cpass.set_bind_group(2, &self.layer_bind, &[]);
+            cpass.set_bind_group(3, ground_bind, &[]);
+            if self.grass_blades > 0 {
+                cpass.set_pipeline(&self.pipes.grass_cull_pipeline);
+                cpass.dispatch_workgroups(self.grass_blades.div_ceil(64), 1, 1);
+            }
+            if self.stones > 0 {
+                cpass.set_pipeline(&self.pipes.stone_cull_pipeline);
+                cpass.dispatch_workgroups(self.stones.div_ceil(64), 1, 1);
+            }
+            self.grass_culled = true;
         }
-        if self.stones > 0 {
-            cpass.set_pipeline(&self.pipes.stone_cull_pipeline);
-            cpass.dispatch_workgroups(self.stones.div_ceil(64), 1, 1);
+
+        if has_scatter {
+            self.scatter.encode_cull(
+                device,
+                queue,
+                encoder,
+                &self.pipes.scatter,
+                &ring.bind_group,
+                &self.layer_bind,
+                ground_bind,
+                &cull_frustum,
+                y_bounds,
+            );
         }
-        self.grass_culled = true;
     }
 
-    /// Grass blades on the land, after the land (the main view; a
-    /// [`Self::for_portal`] renderer draws in the view through a portal).
+    /// Grass blades, loose stones, and GPU biome scatter on the land, after
+    /// the land (the main view; a [`Self::for_portal`] renderer draws in the
+    /// view through a portal).
     pub fn draw_grass(&self, pass: &mut wgpu::RenderPass<'_>, shadow_bind: &wgpu::BindGroup) {
         let Some(ring) = self.rings.first() else {
             return;
         };
-        if self.grass_blades == 0 && self.stones == 0 {
+        let has_grass_or_stones = self.grass_blades > 0 || self.stones > 0;
+        let has_scatter = !self.portal && self.scatter.has_work();
+        if !has_grass_or_stones && !has_scatter {
             return;
         }
-        pass.set_bind_group(0, &ring.bind_group, &[]);
-        pass.set_bind_group(1, shadow_bind, &[]);
-        pass.set_bind_group(2, &self.layer_bind, &[]);
-        if self.portal {
-            let Some(ground_bind) = &self.ground_bind else {
+        if has_grass_or_stones {
+            pass.set_bind_group(0, &ring.bind_group, &[]);
+            pass.set_bind_group(1, shadow_bind, &[]);
+            pass.set_bind_group(2, &self.layer_bind, &[]);
+            if self.portal {
+                let Some(ground_bind) = &self.ground_bind else {
+                    return;
+                };
+                pass.set_bind_group(3, ground_bind, &[]);
+                if self.grass_blades > 0 {
+                    pass.set_pipeline(&self.pipes.grass_pipeline_portal);
+                    pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
+                }
+                if self.stones > 0 {
+                    pass.set_pipeline(&self.pipes.stone_pipeline_portal);
+                    pass.set_index_buffer(
+                        self.pipes.stone_index_buf.slice(..),
+                        wgpu::IndexFormat::Uint16,
+                    );
+                    pass.draw_indexed(0..STONE_INDICES.len() as u32, 0, 0..self.stones);
+                }
                 return;
-            };
-            pass.set_bind_group(3, ground_bind, &[]);
-            if self.grass_blades > 0 {
-                pass.set_pipeline(&self.pipes.grass_pipeline_portal);
-                pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
             }
-            if self.stones > 0 {
-                pass.set_pipeline(&self.pipes.stone_pipeline_portal);
-                pass.set_index_buffer(
-                    self.pipes.stone_index_buf.slice(..),
-                    wgpu::IndexFormat::Uint16,
-                );
-                pass.draw_indexed(0..STONE_INDICES.len() as u32, 0, 0..self.stones);
+            if self.grass_culled {
+                pass.set_bind_group(3, &self.compact_read_bind, &[]);
+                if self.grass_blades > 0 {
+                    // Plain blades and seed heads first (no discard -> hardware Early-Z).
+                    pass.set_pipeline(&self.pipes.grass_solid_pipeline);
+                    pass.draw_indirect(&self.indirect_buf, 0);
+                    // Flower and clover heads (alpha-cutout).
+                    pass.set_pipeline(&self.pipes.grass_cutout_pipeline);
+                    pass.draw_indirect(&self.indirect_buf, 16);
+                }
+                if self.stones > 0 {
+                    pass.set_pipeline(&self.pipes.stone_pipeline);
+                    pass.set_index_buffer(
+                        self.pipes.stone_index_buf.slice(..),
+                        wgpu::IndexFormat::Uint16,
+                    );
+                    pass.draw_indexed_indirect(&self.indirect_buf, 32);
+                }
             }
-            return;
         }
-        if !self.grass_culled {
-            return;
-        }
-        pass.set_bind_group(3, &self.compact_read_bind, &[]);
-        if self.grass_blades > 0 {
-            // Plain blades and seed heads first (no discard -> hardware Early-Z).
-            pass.set_pipeline(&self.pipes.grass_solid_pipeline);
-            pass.draw_indirect(&self.indirect_buf, 0);
-            // Flower and clover heads (alpha-cutout).
-            pass.set_pipeline(&self.pipes.grass_cutout_pipeline);
-            pass.draw_indirect(&self.indirect_buf, 16);
-        }
-        if self.stones > 0 {
-            pass.set_pipeline(&self.pipes.stone_pipeline);
-            pass.set_index_buffer(
-                self.pipes.stone_index_buf.slice(..),
-                wgpu::IndexFormat::Uint16,
+        if has_scatter {
+            self.scatter.draw(
+                pass,
+                &self.pipes.scatter,
+                &ring.bind_group,
+                shadow_bind,
+                &self.layer_bind,
             );
-            pass.draw_indexed_indirect(&self.indirect_buf, 32);
         }
     }
 
@@ -2226,7 +2300,7 @@ fn build_rings(
 /// The clipmap's whole render shader: land, water, grass and loose stones.
 fn clipmap_source() -> String {
     format!(
-        "{}{TERRAIN_COMMON_WGSL}{SHADER}{}{}{}{}{}{}{}{}",
+        "{}{TERRAIN_COMMON_WGSL}{FRAME_LIGHT_WGSL}{SHADER}{}{}{}{}{}{}{}{}",
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::CLIPMAP_SHADOW_WGSL,

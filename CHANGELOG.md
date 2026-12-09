@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.245 (2026-12-09)
+
+- Unified GPU-driven biome scatter layer (GroundLayers::with_scatter, ScatterRule, ScatterKind): up to 16 data-driven ground-clutter rules (pebbles, twigs, fallen leaves, mushrooms, ferns, reeds) with integer-cell GPU compute placement, frustum culling, painted-layer/slope/altitude/clumping evaluation, Early-Z indirect indexed rendering (zero discard), and zero GPU cost when unused
+
 ## 0.244 (2026-12-09)
 
 - New cloth eases in beside the frame: a character that appears no longer costs about 45 ms of the main thread for its cloth
