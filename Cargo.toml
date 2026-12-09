@@ -62,6 +62,7 @@ members = [
     "examples/portal_world",
     "examples/critters",
     "examples/loading_screen",
+    "examples/cliff_faces",
 ]
 default-members = ["engine"]
 

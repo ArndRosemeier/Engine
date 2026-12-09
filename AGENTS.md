@@ -491,6 +491,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Reeds (bulrushes) in the shallows of lakes and ponds (`reed_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=5`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
+| Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

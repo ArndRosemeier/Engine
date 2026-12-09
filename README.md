@@ -370,6 +370,16 @@ towns stand in the flats). A cliff's foot is the land's own surface, not a cave:
 its painted ground (only points under the ground on every side within 8 m are bare cave
 rock).
 
+**Cliff faces** (`engine::landform::CliffFace`): steep ground in rock beds and jointed blocks
+instead of a smooth heightmap wall. Return one from the generator's `cliff_face(x, z)`:
+`Some(CliffFace::new(1.0).beds(3.0).depth(1.6).joints(5.0).rough(0.3))` (bed thickness, how far
+the blocks stand out, block length, knobs, all in metres; `min_slope` says where the rock
+starts, 1.1 rise per run by default). The voxel ground near the camera pushes its steep faces
+out by the face's relief: ledges, overhangs and rounded blocks in the ground's own painted rock,
+solid to walk and climb against, with nothing hung on the wall. Gentle ground is left as it is,
+and the generator decides where (per region, not on a road's bed or by a doorway). Far ground
+beyond the voxels stays smooth. See `examples/cliff_faces` (`CLIFF_FACES=0` for the plain wall).
+
 **Physics:** `world.add_body(id, Body::dynamic())?` and the entity falls,
 collides and comes to rest; `Body::fixed()` for walls and floors (exact mesh),
 `Body::kinematic()` for things you move with `set_place` (lifts, doors, a
@@ -1766,6 +1776,7 @@ cargo run --release -p <name>
 | `portal_world` | A portal in a streamed world: look through to land kilometres away, walk through onto it |
 | `critters` | Small life: butterflies, moths at lamps, songbird flocks that lift off, fireflies and midges |
 | `loading_screen` | A loading screen that keeps moving on its own thread while the game loads in big blocking steps |
+| `cliff_faces` | Gorge walls in beds and jointed blocks: rock on steep streamed ground (CliffFace) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

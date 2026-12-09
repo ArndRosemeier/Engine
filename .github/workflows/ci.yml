@@ -159,6 +159,9 @@ jobs:
       - name: "loading_screen (A loading screen that keeps moving on its own thread while t)"
         run: python3 tools/verify.py loading_screen --frames 240 --width 640 --height 360
 
+      - name: "cliff_faces (Gorge walls in beds and jointed blocks: rock on steep stream)"
+        run: python3 tools/verify.py cliff_faces --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

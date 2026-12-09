@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.223 (2026-12-09)
+
+- Clothes that never clip: `AnimatedModel::dress` makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; `dress::clipping` measures it.
+
 ## 0.222 (2026-12-09)
 
-- Clothes that never clip: AnimatedModel::dress makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; dress::clipping measures it.
+- Cliff faces: gorges, road cuts and cliffs stand in rock beds and jointed blocks near the camera instead of smooth walls (WorldGenerator::cliff_face, landform::CliffFace, examples/cliff_faces)
 
 ## 0.221 (2026-12-08)
 

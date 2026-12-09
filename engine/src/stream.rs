@@ -66,6 +66,7 @@
 
 use crate::error::{EngineError, EngineResult};
 use crate::lamps::{Lamp, LampId};
+use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
 use crate::lod::LodId;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
@@ -92,6 +93,18 @@ pub trait WorldGenerator: Send + Sync + 'static {
     /// uses it; far ground is drawn from the height.
     fn density(&self, p: Vec3, ground: f32) -> f32 {
         ground - p.y
+    }
+
+    /// Rock on the steep ground at a point: beds and jointed blocks that
+    /// stand out of the face (see [`CliffFace`]), or `None` (the default)
+    /// to keep steep ground as smooth as its height. Asked once per voxel
+    /// column, only where the ground near the camera is steep; the voxels
+    /// there push the face out by [`CliffFace::relief`], so a gorge or a
+    /// cliff gets ledges and blocks in its own painted rock, solid to walk
+    /// against. Far ground (beyond the voxels) stays smooth.
+    fn cliff_face(&self, x: f32, z: f32) -> Option<CliffFace> {
+        let _ = (x, z);
+        None
     }
 
     /// The lowest height [`Self::density`] opens anything under the
@@ -585,8 +598,20 @@ impl VolumeSource for GenSource {
                 ground.push(self.gen.height(px, pz));
             }
         }
-        let low = low_ground(&*self.gen, origin, step, n, &ground);
-        fill_with_ground(&*self.gen, origin, step, n, &ground, &low, self.voxel, out);
+        let (wide, r) = wide_ground(&*self.gen, origin, step, n, &ground);
+        let low = low_from_wide(&wide, n, r);
+        let cliff = CliffColumns::find(&*self.gen, origin, step, n, &wide, r);
+        fill_with_ground(
+            &*self.gen,
+            origin,
+            step,
+            n,
+            &ground,
+            &low,
+            cliff.as_ref(),
+            self.voxel,
+            out,
+        );
     }
 }
 
@@ -594,6 +619,9 @@ impl VolumeSource for GenSource {
 /// columns from `origin` (`ground` holds theirs; the generator is asked for
 /// the ring round them): a point under it is under the land on every side.
 /// A separable min filter.
+/// The ground heights of a column of chunks and [`CLIFF_REACH_M`] round
+/// it (`INFINITY` where the generator has none), and that margin in cells.
+#[cfg(test)]
 fn low_ground(
     gen: &dyn WorldGenerator,
     origin: Vec3,
@@ -601,6 +629,17 @@ fn low_ground(
     n: usize,
     ground: &[f32],
 ) -> Vec<f32> {
+    let (wide, r) = wide_ground(gen, origin, step, n, ground);
+    low_from_wide(&wide, n, r)
+}
+
+fn wide_ground(
+    gen: &dyn WorldGenerator,
+    origin: Vec3,
+    step: f32,
+    n: usize,
+    ground: &[f32],
+) -> (Vec<f32>, usize) {
     let r = (CLIFF_REACH_M / step).ceil().max(1.0) as usize;
     let m = n + 2 * r;
     let mut wide = vec![0.0f32; m * m];
@@ -619,6 +658,12 @@ fn low_ground(
             };
         }
     }
+    (wide, r)
+}
+
+/// The lowest ground within [`CLIFF_REACH_M`] of each column.
+fn low_from_wide(wide: &[f32], n: usize, r: usize) -> Vec<f32> {
+    let m = n + 2 * r;
     let mut rows = vec![0.0f32; m * n];
     for z in 0..m {
         for x in 0..n {
@@ -639,6 +684,142 @@ fn low_ground(
     low
 }
 
+/// The columns of a chunk whose steep ground the generator dresses in
+/// rock ([`WorldGenerator::cliff_face`]): each with its face, the way out
+/// of the slope and how much of the face's relief applies there.
+struct CliffColumns<'a> {
+    wide: &'a [f32],
+    r: usize,
+    m: usize,
+    origin: Vec2,
+    step: f32,
+    columns: Vec<Option<(CliffFace, Vec2, f32)>>,
+    /// The highest ground a pushed-out face may read.
+    top: f32,
+}
+
+/// Cells round a column whose slope sets its face's way out and weight.
+const CLIFF_FACE_SPREAD: usize = 3;
+
+impl<'a> CliffColumns<'a> {
+    fn find(
+        gen: &dyn WorldGenerator,
+        origin: Vec3,
+        step: f32,
+        n: usize,
+        wide: &'a [f32],
+        r: usize,
+    ) -> Option<Self> {
+        let m = n + 2 * r;
+        let k = CLIFF_FACE_SPREAD.min(r.saturating_sub(1));
+        // Slope of each cell of the wide grid, rise per run.
+        let mut grad = vec![Vec2::ZERO; m * m];
+        let mut any = false;
+        for z in 1..m - 1 {
+            for x in 1..m - 1 {
+                let (a, b) = (wide[z * m + x - 1], wide[z * m + x + 1]);
+                let (c, d) = (wide[(z - 1) * m + x], wide[(z + 1) * m + x]);
+                if !(a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite()) {
+                    continue;
+                }
+                let g = Vec2::new(b - a, d - c) / (2.0 * step);
+                any |= g.length() > 0.6;
+                grad[z * m + x] = g;
+            }
+        }
+        if !any || k == 0 {
+            return None;
+        }
+        let mut columns = vec![None; n * n];
+        let mut found = false;
+        for z in 0..n {
+            for x in 0..n {
+                let (cx, cz) = (x + r, z + r);
+                let steep = (cz - k..=cz + k)
+                    .any(|j| (cx - k..=cx + k).any(|i| grad[j * m + i].length() > 0.6));
+                if !steep {
+                    continue;
+                }
+                let (px, pz) = (origin.x + x as f32 * step, origin.z + z as f32 * step);
+                let Some(face) = gen.cliff_face(px, pz).filter(|f| f.amount > 0.0) else {
+                    continue;
+                };
+                let (mut sum_w, mut sum_g, mut count) = (0.0f32, Vec2::ZERO, 0.0f32);
+                for j in cz - k..=cz + k {
+                    for i in cx - k..=cx + k {
+                        let g = grad[j * m + i];
+                        let w = smooth(face.min_slope, face.min_slope + 0.8, g.length());
+                        sum_w += w;
+                        sum_g += g.normalize_or_zero() * w;
+                        count += 1.0;
+                    }
+                }
+                let weight = (sum_w / count * 3.0).min(1.0);
+                let out = -sum_g.normalize_or_zero();
+                if weight > 0.0 && out != Vec2::ZERO {
+                    columns[z * n + x] = Some((face, out, weight));
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return None;
+        }
+        let top = wide
+            .iter()
+            .copied()
+            .filter(|h| h.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        Some(Self {
+            wide,
+            r,
+            m,
+            origin: Vec2::new(origin.x, origin.z),
+            step,
+            columns,
+            top,
+        })
+    }
+
+    /// The ground the voxel at `p` (column `x`, `z` of the chunk) stands
+    /// on once its face is pushed out: the height up the slope by the
+    /// face's relief there.
+    fn ground(&self, column: usize, p: Vec3, ground: f32) -> f32 {
+        let Some((face, out, weight)) = self.columns[column] else {
+            return ground;
+        };
+        let push = (face.relief(p) * weight).min(CLIFF_FACE_MAX_DEPTH_M + 1.0);
+        if push <= 0.0 {
+            return ground;
+        }
+        // Up the slope (into the face) by the push.
+        let q = (Vec2::new(p.x, p.z) - out * push - self.origin) / self.step
+            + Vec2::splat(self.r as f32);
+        let hi = (self.m - 1) as f32 - 1e-3;
+        let (fx, fz) = (q.x.clamp(0.0, hi), q.y.clamp(0.0, hi));
+        let (ix, iz) = (fx.floor() as usize, fz.floor() as usize);
+        let (tx, tz) = (fx - ix as f32, fz - iz as f32);
+        let at = |i: usize, j: usize| self.wide[j * self.m + i];
+        let (a, b, c, d) = (
+            at(ix, iz),
+            at(ix + 1, iz),
+            at(ix, iz + 1),
+            at(ix + 1, iz + 1),
+        );
+        if !(a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite()) {
+            return ground;
+        }
+        let h = (a + (b - a) * tx) * (1.0 - tz) + (c + (d - c) * tx) * tz;
+        // Pushed out, never cut in.
+        h.max(ground)
+    }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fill_with_ground(
     gen: &dyn WorldGenerator,
@@ -647,6 +828,7 @@ fn fill_with_ground(
     n: usize,
     ground: &[f32],
     low: &[f32],
+    cliff: Option<&CliffColumns>,
     voxel: f32,
     out: &mut Vec<f32>,
 ) {
@@ -659,8 +841,10 @@ fn fill_with_ground(
             let pz = origin.z + z as f32 * step;
             for x in 0..n {
                 let px = origin.x + x as f32 * step;
+                let p = Vec3::new(px, py, pz);
                 let g = ground[z * n + x];
-                let d = gen.density(Vec3::new(px, py, pz), g) * inv;
+                let g = cliff.map_or(g, |c| c.ground(z * n + x, p, g));
+                let d = gen.density(p, g) * inv;
                 let d = if d.is_finite() { d } else { -1.0 };
                 // Caves (surfaces well under the ground height) are bare
                 // rock and earth: no grass, no painted ground from above.
@@ -724,10 +908,25 @@ fn build_block(
             let bottom = (lo - settings.voxel_below).min(carved);
             let y0 = ((bottom - 2.0 * vs) / cw).floor() as i32;
             let y1 = ((hi + settings.voxel_above + 2.0 * vs) / cw).floor() as i32;
-            let low = low_ground(gen, Vec3::new(ox, 0.0, oz), vs, n, &ground);
+            let (wide, r) = wide_ground(gen, Vec3::new(ox, 0.0, oz), vs, n, &ground);
+            let low = low_from_wide(&wide, n, r);
+            let cliff = CliffColumns::find(gen, Vec3::new(ox, 0.0, oz), vs, n, &wide, r);
+            // A face pushed out reads ground from up the slope: keep its top.
+            let hi = cliff.as_ref().map_or(hi, |c| hi.max(c.top));
+            let y1 = y1.max(((hi + settings.voxel_above + 2.0 * vs) / cw).floor() as i32);
             for cy in y0..=y1 {
                 let origin = Vec3::new(ox, cy as f32 * cw, oz);
-                fill_with_ground(gen, origin, vs, n, &ground, &low, vs, &mut samples);
+                fill_with_ground(
+                    gen,
+                    origin,
+                    vs,
+                    n,
+                    &ground,
+                    &low,
+                    cliff.as_ref(),
+                    vs,
+                    &mut samples,
+                );
                 let solid = samples.iter().any(|&d| d > 0.0);
                 let open = samples.iter().any(|&d| d <= 0.0);
                 if solid && open {
@@ -2987,7 +3186,7 @@ mod tests {
             .collect();
         let low = low_ground(&gen, origin, 1.0, n, &ground);
         let mut out = vec![];
-        fill_with_ground(&gen, origin, 1.0, n, &ground, &low, 1.0, &mut out);
+        fill_with_ground(&gen, origin, 1.0, n, &ground, &low, None, 1.0, &mut out);
         // Every solid sample by the face (the mesa's first columns) is the
         // land's own surface, not bare cave rock.
         for y in 0..n {
@@ -2995,6 +3194,57 @@ mod tests {
                 assert_eq!(out[y * n * n + x].to_bits() & 3, 0, "face at x {x}, y {y}");
             }
         }
+    }
+
+    /// A generator's cliff face pushes a steep wall out into rock and leaves
+    /// gentle ground as it was.
+    #[test]
+    #[ignore = "full"]
+    fn cliff_faces_stand_out_of_steep_walls_only() {
+        struct Wall(bool);
+        impl WorldGenerator for Wall {
+            fn height(&self, x: f32, _z: f32) -> f32 {
+                ((x - 16.0) * 4.0).clamp(0.0, 40.0)
+            }
+            fn cliff_face(&self, _x: f32, _z: f32) -> Option<CliffFace> {
+                self.0.then(|| CliffFace::new(1.0))
+            }
+        }
+        let n = CHUNK_SIZE as usize + 1;
+        let origin = Vec3::new(0.0, 0.0, 0.0);
+        let solid = |gen: &Wall| {
+            let ground: Vec<f32> = (0..n * n)
+                .map(|i| gen.height((i % n) as f32, (i / n) as f32))
+                .collect();
+            let (wide, r) = wide_ground(gen, origin, 1.0, n, &ground);
+            let low = low_from_wide(&wide, n, r);
+            let cliff = CliffColumns::find(gen, origin, 1.0, n, &wide, r);
+            assert_eq!(cliff.is_some(), gen.0);
+            let mut out = vec![];
+            fill_with_ground(
+                gen,
+                origin,
+                1.0,
+                n,
+                &ground,
+                &low,
+                cliff.as_ref(),
+                1.0,
+                &mut out,
+            );
+            out.iter().map(|&d| d > 0.0).collect::<Vec<_>>()
+        };
+        let (plain, rock) = (solid(&Wall(false)), solid(&Wall(true)));
+        let mut pushed = 0;
+        for (i, (a, b)) in plain.iter().zip(&rock).enumerate() {
+            let x = i % n;
+            assert!(!(*a && !*b), "rock never cuts into the ground (sample {i})");
+            if b != a {
+                pushed += 1;
+                assert!((8..=27).contains(&x), "only by the wall: x {x}");
+            }
+        }
+        assert!(pushed > 200, "the wall stands out: {pushed} samples");
     }
 
     #[test]
@@ -3023,6 +3273,7 @@ mod tests {
             n,
             &ground,
             &low,
+            None,
             1.0,
             &mut out,
         );
@@ -3037,6 +3288,7 @@ mod tests {
             n,
             &ground,
             &low,
+            None,
             1.0,
             &mut out,
         );
