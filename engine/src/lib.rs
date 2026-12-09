@@ -60,6 +60,7 @@ pub mod crowd;
 pub mod custom_material;
 pub mod debris;
 pub mod decals;
+pub mod dress;
 pub mod error;
 pub mod fluid;
 pub mod fly;

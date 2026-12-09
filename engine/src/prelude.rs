@@ -30,6 +30,7 @@ pub use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 pub use crate::custom_material::{CustomMaterial, CustomMaterialId};
 pub use crate::debris::Shatter;
 pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};
+pub use crate::dress::{clipping, DressStyle, Dresser, Layered};
 pub use crate::error::{EngineError, EngineResult};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
