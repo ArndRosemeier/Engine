@@ -191,6 +191,9 @@ impl World {
     pub fn bone_transform(&self, id: EntityId, bone: &str) -> EngineResult<Mat4> {
         let index = self.bone_index(id, bone)?;
         let e = self.animated.get(&id).ok_or(EngineError::UnknownEntity)?;
+        if let Some(globals) = e.animator.cached_globals() {
+            return Ok(e.transform * globals[index]);
+        }
         Ok(e.transform * e.animator.joint_globals()[index])
     }
 
@@ -220,7 +223,11 @@ impl World {
 
     /// Stop a lamp riding on anything; it stays where it is.
     pub fn detach_lamp(&mut self, lamp: crate::lamps::LampId) {
-        self.hierarchy.lamps.remove(&lamp);
+        if let Some(removed) = self.hierarchy.lamps.remove(&lamp) {
+            if removed.bone.is_some() {
+                self.hierarchy.bone_lamps = self.hierarchy.bone_lamps.saturating_sub(1);
+            }
+        }
     }
 
     pub(super) fn link_lamp(
@@ -241,7 +248,7 @@ impl World {
             crate::lamps::LampShape::Spot { direction, .. } => Some(direction),
             crate::lamps::LampShape::Point => None,
         };
-        self.hierarchy.lamps.insert(
+        if let Some(prev) = self.hierarchy.lamps.insert(
             lamp,
             crate::hierarchy::LampLink {
                 entity,
@@ -249,7 +256,14 @@ impl World {
                 offset,
                 direction,
             },
-        );
+        ) {
+            if prev.bone.is_some() {
+                self.hierarchy.bone_lamps = self.hierarchy.bone_lamps.saturating_sub(1);
+            }
+        }
+        if bone.is_some() {
+            self.hierarchy.bone_lamps += 1;
+        }
         self.update_lamps();
         Ok(())
     }
@@ -368,6 +382,13 @@ impl World {
         let Some(bone) = bone else {
             return Ok(frame);
         };
+        if let Some(globals) = self
+            .animated
+            .get(&parent)
+            .and_then(|e| e.animator.cached_globals())
+        {
+            return Ok(frame * globals.get(bone).copied().unwrap_or(Mat4::IDENTITY));
+        }
         let pose = match poses.get(&parent) {
             Some(p) => p,
             None => {
@@ -399,17 +420,33 @@ impl World {
 
     /// Once a frame after animation and physics: children follow parents
     /// that moved by themselves (bodies, bones) and lamps follow their
-    /// entities.
+    /// entities. Static hierarchy roots are skipped in O(1).
     pub(crate) fn tick_hierarchy(&mut self) {
         if self.hierarchy.links.is_empty() && self.hierarchy.lamps.is_empty() {
             return;
         }
-        let mut poses = HashMap::new();
-        for root in self.hierarchy.roots() {
-            for id in self.hierarchy.subtree(root) {
-                let _ = self.place_child(id, &mut poses);
+        self.hierarchy.ensure_roots();
+        let dirty_roots = std::mem::take(&mut self.hierarchy.dirty_roots);
+        let mut any_updated = false;
+        if !self.hierarchy.cached_roots.is_empty() {
+            let cached = std::mem::take(&mut self.hierarchy.cached_roots);
+            let mut poses = HashMap::new();
+            for entry in &cached {
+                if !entry.has_bone_link && !dirty_roots.contains(&entry.root) {
+                    continue;
+                }
+                any_updated = true;
+                for &id in &entry.subtree {
+                    let _ = self.place_child(id, &mut poses);
+                }
             }
+            self.hierarchy.cached_roots = cached;
         }
-        self.update_lamps();
+        let need_lamps = !self.hierarchy.lamps.is_empty()
+            && (any_updated || self.hierarchy.lamps_dirty || self.hierarchy.bone_lamps > 0);
+        self.hierarchy.lamps_dirty = false;
+        if need_lamps {
+            self.update_lamps();
+        }
     }
 }

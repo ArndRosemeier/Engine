@@ -8,9 +8,20 @@ use glam::{Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Ground meshes made so far, by the entity owning the mesh, and which
-/// entities feet ignore.
-#[derive(Debug, Default)]
+/// Cell edge of the persistent ground spatial grid (metres).
+const GROUND_CELL_M: f32 = 16.0;
+/// Entities spanning more cells than this live in `wide`.
+const GROUND_MAX_CELLS: i64 = 64;
+
+#[derive(Debug, Clone, Copy)]
+struct GridEntry {
+    /// Occupied cell range `(min_cell, max_cell)`, or `None` when in `wide`.
+    cells: Option<(glam::IVec2, glam::IVec2)>,
+}
+
+/// Ground meshes made so far, by the entity owning the mesh, which entities
+/// feet ignore, and a persistent 2D spatial hash grid of ground candidates.
+#[derive(Debug)]
 pub(crate) struct GroundState {
     /// `None`: the mesh has no upward faces.
     meshes: HashMap<EntityId, Option<Arc<GroundMesh>>>,
@@ -18,6 +29,34 @@ pub(crate) struct GroundState {
     spheres: HashMap<EntityId, (Vec3, f32)>,
     /// Entities that are not ground (grass blades, glass, effects).
     ignored: HashSet<EntityId>,
+    /// Persistent 2D spatial grid of ground-candidate entities.
+    cells: HashMap<(i32, i32), Vec<EntityId>>,
+    /// Ground-candidate entities covering more than `GROUND_MAX_CELLS` cells.
+    wide: Vec<EntityId>,
+    /// Registration record for each indexed entity.
+    entries: HashMap<EntityId, GridEntry>,
+    /// Entities added or moved since the grid was last updated.
+    dirty: Vec<EntityId>,
+    /// Full grid rebuild needed (initial state or after `bump_render_epoch`).
+    needs_rebuild: bool,
+    /// Monotonic revision bumped whenever walkable ground geometry or transforms change.
+    world_rev: u64,
+}
+
+impl Default for GroundState {
+    fn default() -> Self {
+        Self {
+            meshes: HashMap::new(),
+            spheres: HashMap::new(),
+            ignored: HashSet::new(),
+            cells: HashMap::new(),
+            wide: Vec::new(),
+            entries: HashMap::new(),
+            dirty: Vec::new(),
+            needs_rebuild: true,
+            world_rev: 1,
+        }
+    }
 }
 
 pub(crate) fn sphere(mesh: &BuiltMesh) -> (Vec3, f32) {
@@ -40,6 +79,14 @@ fn max_scale(m: &Mat4) -> f32 {
         .max(m.z_axis.truncate().length())
 }
 
+#[inline]
+fn ground_cell(x: f32, z: f32) -> glam::IVec2 {
+    glam::IVec2::new(
+        (x / GROUND_CELL_M).floor() as i32,
+        (z / GROUND_CELL_M).floor() as i32,
+    )
+}
+
 impl GroundState {
     /// Bytes held in ground meshes.
     pub(crate) fn bytes(&self) -> usize {
@@ -48,6 +95,75 @@ impl GroundState {
 
     pub(crate) fn is_ignored(&self, id: EntityId) -> bool {
         self.ignored.contains(&id)
+    }
+
+    /// Monotonic revision of walkable ground geometry and placements.
+    pub(crate) fn world_rev(&self) -> u64 {
+        self.world_rev
+    }
+
+    fn bump_rev(&mut self) {
+        self.world_rev = self.world_rev.wrapping_add(1).max(1);
+    }
+
+    /// Request a full rebuild of the spatial index on next query.
+    pub(crate) fn mark_rebuild(&mut self) {
+        self.needs_rebuild = true;
+        self.dirty.clear();
+        self.bump_rev();
+    }
+
+    /// Mark one entity as added/moved/changed for incremental grid update.
+    pub(crate) fn mark_dirty(&mut self, id: EntityId) {
+        self.bump_rev();
+        if !self.needs_rebuild {
+            self.dirty.push(id);
+        }
+    }
+
+    /// Remove `id` from the spatial index if present.
+    fn unregister(&mut self, id: EntityId) {
+        let Some(entry) = self.entries.remove(&id) else {
+            return;
+        };
+        match entry.cells {
+            Some((lo, hi)) => {
+                for x in lo.x..=hi.x {
+                    for z in lo.y..=hi.y {
+                        if let Some(list) = self.cells.get_mut(&(x, z)) {
+                            list.retain(|e| *e != id);
+                            if list.is_empty() {
+                                self.cells.remove(&(x, z));
+                            }
+                        }
+                    }
+                }
+            }
+            None => self.wide.retain(|e| *e != id),
+        }
+    }
+
+    /// Insert `id` into the spatial index for XZ bounds `(lo, hi)`.
+    fn register(&mut self, id: EntityId, lo: glam::Vec2, hi: glam::Vec2) {
+        let a = ground_cell(lo.x, lo.y);
+        let b = ground_cell(hi.x, hi.y);
+        let count = (b.x as i64 - a.x as i64 + 1) * (b.y as i64 - a.y as i64 + 1);
+        if count > 0 && count <= GROUND_MAX_CELLS {
+            for x in a.x..=b.x {
+                for z in a.y..=b.y {
+                    self.cells.entry((x, z)).or_default().push(id);
+                }
+            }
+            self.entries.insert(
+                id,
+                GridEntry {
+                    cells: Some((a, b)),
+                },
+            );
+        } else {
+            self.wide.push(id);
+            self.entries.insert(id, GridEntry { cells: None });
+        }
     }
 
     /// What feet stand on for an entity whose mesh is about to go.
@@ -67,10 +183,13 @@ impl World {
     /// for things drawn over the ground that are not ground: grass blades,
     /// decals, glass, effects.
     pub fn set_walkable(&mut self, id: EntityId, walkable: bool) {
-        if walkable {
-            self.ground.ignored.remove(&id);
+        let changed = if walkable {
+            self.ground.ignored.remove(&id)
         } else {
-            self.ground.ignored.insert(id);
+            self.ground.ignored.insert(id)
+        };
+        if changed {
+            self.ground.mark_dirty(id);
         }
     }
 
@@ -78,6 +197,8 @@ impl World {
         self.ground.meshes.remove(&id);
         self.ground.spheres.remove(&id);
         self.ground.ignored.remove(&id);
+        self.ground.unregister(id);
+        self.ground.bump_rev();
     }
 
     /// Height of what is under `p`: the highest drawn surface (any mesh's
@@ -113,14 +234,186 @@ impl World {
         }
     }
 
+    /// Returns `Some(owner)` if `id` is a live, walkable, non-empty ground candidate.
+    fn ground_candidate_owner(&self, id: EntityId) -> Option<EntityId> {
+        let set = match self.lod_members.get(&id) {
+            Some((_, level)) if *level > 0 => return None,
+            Some((lod, _)) => self.lods.get(lod),
+            None => None,
+        };
+        if self.ground.ignored.contains(&id) {
+            return None;
+        }
+        let e = self.entities.get(&id)?;
+        if matches!(e.material, Some(SurfaceMaterialRef::Water(_))) {
+            return None;
+        }
+        let has_places = match set {
+            Some(s) => !s.places.is_empty(),
+            None if e.instanced => !e.instances.is_empty(),
+            None => true,
+        };
+        if !has_places {
+            return None;
+        }
+        Some(e.instance_of.unwrap_or(id))
+    }
+
+    /// World-space XZ bounds `(lo, hi)` of a candidate entity whose owner's sphere is known.
+    fn ground_entity_xz_bounds(
+        &self,
+        id: EntityId,
+        sphere: (Vec3, f32),
+    ) -> Option<(glam::Vec2, glam::Vec2)> {
+        if sphere.1 < 0.0 {
+            return None;
+        }
+        let set = match self.lod_members.get(&id) {
+            Some((_, level)) if *level > 0 => return None,
+            Some((lod, _)) => self.lods.get(lod),
+            None => None,
+        };
+        if let Some(s) = set {
+            if let Some((c, r)) = s.bounds {
+                let rad = r + (sphere.0.length() + sphere.1) * s.max_scale;
+                let c2 = glam::Vec2::new(c.x, c.z);
+                return Some((c2 - glam::Vec2::splat(rad), c2 + glam::Vec2::splat(rad)));
+            }
+            return None;
+        }
+        let e = self.entities.get(&id)?;
+        if e.instanced {
+            let (mut lo, mut hi) = (
+                glam::Vec2::splat(f32::INFINITY),
+                glam::Vec2::splat(f32::NEG_INFINITY),
+            );
+            for inst in &e.instances {
+                let m = &inst.transform;
+                let c = m.transform_point3(sphere.0);
+                let r = sphere.1 * max_scale(m);
+                lo = lo.min(glam::Vec2::new(c.x - r, c.z - r));
+                hi = hi.max(glam::Vec2::new(c.x + r, c.z + r));
+            }
+            if lo.x <= hi.x {
+                return Some((lo, hi));
+            }
+            return None;
+        }
+        let c = e.transform.transform_point3(sphere.0);
+        let r = sphere.1 * max_scale(&e.transform);
+        Some((
+            glam::Vec2::new(c.x - r, c.z - r),
+            glam::Vec2::new(c.x + r, c.z + r),
+        ))
+    }
+
+    /// Keep the persistent 2D spatial grid of ground-candidate entities up to date.
+    fn ensure_ground_grid(&mut self) {
+        if self.ground.needs_rebuild {
+            self.ground.cells.clear();
+            self.ground.wide.clear();
+            self.ground.entries.clear();
+            self.ground.dirty.clear();
+            self.ground.needs_rebuild = false;
+
+            let candidates: Vec<(EntityId, EntityId)> = self
+                .order
+                .iter()
+                .filter_map(|&id| self.ground_candidate_owner(id).map(|owner| (id, owner)))
+                .collect();
+            self.measure_ground_owners(&candidates);
+            for (id, owner) in candidates {
+                let Some(&sp) = self.ground.spheres.get(&owner) else {
+                    continue;
+                };
+                if let Some((lo, hi)) = self.ground_entity_xz_bounds(id, sp) {
+                    self.ground.register(id, lo, hi);
+                }
+            }
+            return;
+        }
+        if self.ground.dirty.is_empty() {
+            return;
+        }
+        let mut dirty = std::mem::take(&mut self.ground.dirty);
+        dirty.sort_unstable();
+        dirty.dedup();
+        let candidates: Vec<(EntityId, EntityId)> = dirty
+            .iter()
+            .filter_map(|&id| self.ground_candidate_owner(id).map(|owner| (id, owner)))
+            .collect();
+        self.measure_ground_owners(&candidates);
+        for id in dirty {
+            self.ground.unregister(id);
+            let Some(owner) = self.ground_candidate_owner(id) else {
+                continue;
+            };
+            let Some(&sp) = self.ground.spheres.get(&owner) else {
+                continue;
+            };
+            if let Some((lo, hi)) = self.ground_entity_xz_bounds(id, sp) {
+                self.ground.register(id, lo, hi);
+            }
+        }
+    }
+
+    fn measure_ground_owners(&mut self, candidates: &[(EntityId, EntityId)]) {
+        let mut to_measure: Vec<EntityId> = candidates
+            .iter()
+            .map(|&(_, owner)| owner)
+            .filter(|o| !self.ground.spheres.contains_key(o))
+            .collect();
+        if to_measure.is_empty() {
+            return;
+        }
+        to_measure.sort_unstable();
+        to_measure.dedup();
+        let measured: Vec<(EntityId, (Vec3, f32))> = if to_measure.len() >= 8 {
+            let entities = &self.entities;
+            crate::parallel::frame_map(&to_measure, |o| {
+                entities.get(o).map(|e| (*o, sphere(&e.mesh)))
+            })
+            .into_iter()
+            .flatten()
+            .collect()
+        } else {
+            to_measure
+                .iter()
+                .filter_map(|o| self.entities.get(o).map(|e| (*o, sphere(&e.mesh))))
+                .collect()
+        };
+        self.ground.spheres.extend(measured);
+    }
+
     /// For each disc (centre, radius) the ground meshes reaching into it,
-    /// in one pass over the world.
+    /// queried through the persistent 2D spatial grid.
     pub(crate) fn ground_patches(&mut self, discs: &[(Vec3, f32)]) -> Vec<GroundPatch> {
         let mut out = vec![GroundPatch::default(); discs.len()];
         if discs.is_empty() {
             return out;
         }
         let mut t = std::time::Instant::now();
+        self.ensure_ground_grid();
+        // Gather only entities whose grid cells overlap at least one disc (plus `wide`).
+        let mut candidates: Vec<EntityId> = self.ground.wide.clone();
+        for &(at, reach) in discs {
+            let a = ground_cell(at.x - reach, at.z - reach);
+            let b = ground_cell(at.x + reach, at.z + reach);
+            for x in a.x..=b.x {
+                for z in a.y..=b.y {
+                    if let Some(list) = self.ground.cells.get(&(x, z)) {
+                        candidates.extend_from_slice(list);
+                    }
+                }
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        if candidates.is_empty() {
+            self.step_spans.mark("ground.scan", &mut t);
+            return out;
+        }
+
         // The discs by grid square, so each placement asks only the squares
         // it covers (a town holds tens of thousands of props).
         const SQUARE: f32 = 16.0;
@@ -131,8 +424,6 @@ impl World {
             grid.entry(key(at.x, at.z)).or_default().push(k);
             widest = widest.max(*reach);
         }
-        // All discs inside one box: most of a town's placements are far
-        // outside it and are turned away here, before any grid lookup.
         let (lo, hi) = discs.iter().fold(
             (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
             |(lo, hi), (at, reach)| {
@@ -171,49 +462,22 @@ impl World {
                 }
             }
         };
-        // What to look at, decided without borrowing the caches. Every
-        // entity and placement is looked at, so the scan runs on the
-        // frame's threads; the finds come back in entity order. (A patch
-        // keeps the highest surface, so order would not change it anyway.)
-        let scanned: Vec<Scanned> = {
+        let scanned: Vec<Scanned> = if candidates.len() >= 16 {
             let world = &*self;
-            crate::parallel::frame_map(&world.order, |id| world.ground_scan(*id, &near))
+            crate::parallel::frame_map(&candidates, |id| world.ground_scan(*id, &near))
+        } else {
+            candidates
+                .iter()
+                .map(|id| self.ground_scan(*id, &near))
+                .collect()
         };
         let mut wanted: Vec<(usize, EntityId, Mat4)> = Vec::new();
-        let mut unmeasured: Vec<(EntityId, EntityId)> = Vec::new();
         for found in scanned {
-            match found {
-                Scanned::Found(list) => wanted.extend(list),
-                Scanned::Unmeasured { id, owner } => unmeasured.push((id, owner)),
-                Scanned::Nothing => {}
-            }
-        }
-        self.step_spans.mark("ground.scan", &mut t);
-        // Meshes never measured: measure them (on the frame's threads: a
-        // newly streamed tile brings many at once) and keep them, then look.
-        let mut to_measure: Vec<EntityId> = unmeasured
-            .iter()
-            .map(|(_, owner)| *owner)
-            .filter(|o| !self.ground.spheres.contains_key(o))
-            .collect();
-        to_measure.sort_unstable();
-        to_measure.dedup();
-        let measured: Vec<(EntityId, (Vec3, f32))> = {
-            let entities = &self.entities;
-            crate::parallel::frame_map(&to_measure, |o| {
-                entities.get(o).map(|e| (*o, sphere(&e.mesh)))
-            })
-            .into_iter()
-            .flatten()
-            .collect()
-        };
-        self.ground.spheres.extend(measured);
-        for (id, _) in unmeasured {
-            if let Scanned::Found(list) = self.ground_scan(id, &near) {
+            if let Scanned::Found(list) = found {
                 wanted.extend(list);
             }
         }
-        self.step_spans.mark("ground.measure", &mut t);
+        self.step_spans.mark("ground.scan", &mut t);
         // Ground meshes not made yet: all at once on the frame's threads
         // (the first steps into a town reach several big meshes).
         let mut to_build: Vec<EntityId> = wanted
@@ -221,19 +485,21 @@ impl World {
             .map(|(_, owner, _)| *owner)
             .filter(|o| !self.ground.meshes.contains_key(o))
             .collect();
-        to_build.sort_unstable();
-        to_build.dedup();
-        let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
-            let entities = &self.entities;
-            crate::parallel::frame_map(&to_build, |o| {
-                let g = entities
-                    .get(o)
-                    .and_then(|e| GroundMesh::build(&e.mesh))
-                    .map(Arc::new);
-                (*o, g)
-            })
-        };
-        self.ground.meshes.extend(built);
+        if !to_build.is_empty() {
+            to_build.sort_unstable();
+            to_build.dedup();
+            let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
+                let entities = &self.entities;
+                crate::parallel::frame_map(&to_build, |o| {
+                    let g = entities
+                        .get(o)
+                        .and_then(|e| GroundMesh::build(&e.mesh))
+                        .map(Arc::new);
+                    (*o, g)
+                })
+            };
+            self.ground.meshes.extend(built);
+        }
         for (k, owner, m) in wanted {
             let Some(Some(mesh)) = self.ground.meshes.get(&owner).cloned() else {
                 continue;
@@ -254,11 +520,6 @@ enum Scanned {
     Nothing,
     /// (disc, owner, placement) for every placement reaching a disc.
     Found(Vec<(usize, EntityId, Mat4)>),
-    /// Its mesh's bounding sphere is not known yet.
-    Unmeasured {
-        id: EntityId,
-        owner: EntityId,
-    },
 }
 
 impl World {
@@ -269,8 +530,6 @@ impl World {
         id: EntityId,
         near: &(impl Fn(Vec3, f32, &mut Vec<usize>) + Sync),
     ) -> Scanned {
-        // LOD sets: the detailed level at every place (as zfight does).
-        // Asked first: most of a streamed land's entities are other levels.
         let set = match self.lod_members.get(&id) {
             Some((_, level)) if *level > 0 => return Scanned::Nothing,
             Some((lod, _)) => self.lods.get(lod),
@@ -286,25 +545,13 @@ impl World {
             return Scanned::Nothing;
         }
         let owner = e.instance_of.unwrap_or(id);
-        let places: Box<dyn Iterator<Item = &Mat4>> = match set {
-            Some(set) => Box::new(set.places.iter().map(|i| &i.transform)),
-            None if e.instanced => Box::new(e.instances.iter().map(|i| &i.transform)),
-            None => Box::new(std::iter::once(&e.transform)),
-        };
-        let mut places = places.peekable();
-        if places.peek().is_none() {
-            return Scanned::Nothing;
-        }
         let Some(&sphere) = self.ground.spheres.get(&owner) else {
-            return Scanned::Unmeasured { id, owner };
+            return Scanned::Nothing;
         };
         if sphere.1 < 0.0 {
             return Scanned::Nothing;
         }
         let mut hits = Vec::new();
-        // A whole set far from every disc is turned away at once: a
-        // streamed land holds thousands of sets and a hundred thousand
-        // places, and feet are near a handful of them.
         if let Some((centre, radius)) = set.and_then(|s| {
             s.bounds
                 .map(|(c, r)| (c, r, s.max_scale))
@@ -316,13 +563,26 @@ impl World {
             }
         }
         let mut found = Vec::new();
-        for m in places {
+        let mut test_mat = |m: &Mat4| {
             near(
                 m.transform_point3(sphere.0),
                 sphere.1 * max_scale(m),
                 &mut hits,
             );
             found.extend(hits.iter().map(|&k| (k, owner, *m)));
+        };
+        match set {
+            Some(set) => {
+                for inst in &set.places {
+                    test_mat(&inst.transform);
+                }
+            }
+            None if e.instanced => {
+                for inst in &e.instances {
+                    test_mat(&inst.transform);
+                }
+            }
+            None => test_mat(&e.transform),
         }
         if found.is_empty() {
             Scanned::Nothing

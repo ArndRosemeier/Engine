@@ -243,10 +243,15 @@ impl World {
     }
 
     fn tick_crowd(&mut self, crowd: &mut Crowd, eye: glam::Vec3, dt: f32, room: &mut usize) {
-        let p = crowd.profile.clone();
+        let Crowd {
+            profile: p,
+            model,
+            clips,
+            agents,
+            ..
+        } = crowd;
         // The nearest within reach, a little stickier for those already near.
-        let mut want: Vec<(f32, usize)> = crowd
-            .agents
+        let mut want: Vec<(f32, usize)> = agents
             .iter()
             .enumerate()
             .filter_map(|(i, a)| {
@@ -257,16 +262,13 @@ impl World {
             .collect();
         want.sort_by(|x, y| x.0.total_cmp(&y.0));
         want.truncate(p.max_near);
-        let mut wanted = vec![false; crowd.agents.len()];
+        let mut wanted = vec![false; agents.len()];
         for (_, i) in &want {
             wanted[*i] = true;
         }
         // A clip's name, and the clip a full character plays as its idle.
-        let names: Vec<String> = (crowd.clips.iter())
-            .map(|&c| crowd.model.clips[c].name.clone())
-            .collect();
-        let name = |clip: usize| names[clip].clone();
-        let idle_of = |a: &CrowdAgent| a.pose.map_or_else(|| p.idle.clone(), name);
+        let clip_name = |clip: usize| -> &str { &model.clips[clips[clip]].name };
+        let idle_of = |a: &CrowdAgent| -> &str { a.pose.map_or(p.idle.as_str(), clip_name) };
         let state = |a: &CrowdAgent| {
             if a.clip == WALK {
                 Locomotion::Moving {
@@ -276,7 +278,7 @@ impl World {
                 Locomotion::Idle
             }
         };
-        for (i, slot) in crowd.agents.iter_mut().enumerate() {
+        for (i, slot) in agents.iter_mut().enumerate() {
             let Some(a) = slot.as_mut() else { continue };
             if let Some(e) = a.near {
                 let alive = self.animated.contains_key(&e);
@@ -287,7 +289,7 @@ impl World {
                 if let Some(anim) = self.animated.get(&e) {
                     let playing = anim.animator.clip_name();
                     a.clip = match a.pose {
-                        Some(k) if name(k) == playing => k,
+                        Some(k) if clip_name(k) == playing => k,
                         _ if playing == p.walk => WALK,
                         _ => IDLE,
                     };
@@ -306,12 +308,12 @@ impl World {
                     a.clip = want_clip;
                     a.time = 0.0;
                 }
-                let Ok(e) = self.spawn_animated_shared(crowd.model.clone(), a.place) else {
+                let Ok(e) = self.spawn_animated_shared(model.clone(), a.place) else {
                     continue;
                 };
                 let setup = AnimationProfile::new()
                     .idle(idle_of(a))
-                    .walk(p.walk.clone())
+                    .walk(p.walk.as_str())
                     .walk_speed(p.walk_mps);
                 let ok = self.configure_animation(e, setup).is_ok()
                     && self.set_animation_blend(e, p.blend_s).is_ok()
@@ -332,9 +334,7 @@ impl World {
                 a.near = Some(e);
             }
         }
-        let model = crowd.model.clone();
-        let clips = crowd.clips.clone();
-        for a in crowd.agents.iter_mut().flatten() {
+        for a in agents.iter_mut().flatten() {
             match a.near {
                 Some(e) => {
                     let want = a.wanted_clip();
@@ -347,18 +347,25 @@ impl World {
                         // posed.
                         let setup = AnimationProfile::new()
                             .idle(idle_of(a))
-                            .walk(p.walk.clone())
+                            .walk(p.walk.as_str())
                             .walk_speed(p.walk_mps);
                         let _ = self.configure_animation(e, setup);
                         let ik = a.pose.is_none().then(crate::anim::FootIk::default);
                         let _ = self.set_foot_ik(e, ik);
                     }
                     if let Some(anim) = self.animated.get_mut(&e) {
-                        anim.transform = a.place.to_matrix();
-                        let _ = anim.animator.set_locomotion(state(a));
+                        let m = a.place.to_matrix();
+                        if anim.transform != m {
+                            anim.transform = m;
+                            self.hierarchy.mark_moved(e);
+                        }
+                        let want_state = state(a);
+                        if anim.animator.locomotion() != want_state || !anim.animator.is_looping() {
+                            let _ = anim.animator.set_locomotion(want_state);
+                        }
                     }
                 }
-                None => crate::crowd::advance(&p, &model, &clips, a, dt),
+                None => crate::crowd::advance(p, model, clips, a, dt),
             }
         }
     }

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.236 (2026-12-09)
+
+- Faster animation, foot IK, streaming, physics solids, crowds, LODs, and per-frame CPU updates
+
 ## 0.235 (2026-12-09)
 
 - Faster ground, character and world shaders without changing how anything looks: depth-only voxel prepass, Early-Z and early cutout discard on characters, packed ground paint maps and hardware-filtered sward, shared 3D noise texture, fewer redundant texture fetches, and incremental GPU scene updates when room visibility stays unchanged

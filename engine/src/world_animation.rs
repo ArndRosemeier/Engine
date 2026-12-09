@@ -205,11 +205,13 @@ impl World {
         self.tick_foot_ik(dt);
         t = std::time::Instant::now();
         for e in self.animated.values_mut() {
+            let mut ik_changed = false;
             if let Some(upper) = e.animator.upper.as_mut() {
                 upper.tick(dt, e.transform.inverse());
                 if upper.idle() {
                     e.animator.upper = None;
                 }
+                ik_changed = true;
             }
             if let Some(eyes) = e.animator.eyes.as_mut() {
                 let look = e
@@ -219,9 +221,40 @@ impl World {
                     .and_then(|u| u.look.as_ref())
                     .map(|l| (l.ease.point, l.ease.weight, l.settings.max_pitch_deg));
                 eyes.tick(dt, e.transform.inverse(), look);
+                ik_changed = true;
+            }
+            if ik_changed {
+                e.animator.invalidate_ik();
             }
         }
         self.step_spans.mark("anim.upper_eyes", &mut t);
+        self.finalize_animated_poses();
+        self.step_spans.mark("anim.poses", &mut t);
+    }
+
+    /// Finalize poses (applying foot IK, upper IK, eyes and skinning matrices)
+    /// once in parallel for every animated entity whose pose cache is stale.
+    pub(crate) fn finalize_animated_poses(&mut self) {
+        let mut stale: Vec<&mut AnimatedEntity> = self
+            .animated
+            .values_mut()
+            .filter(|e| !e.animator.is_pose_cached())
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        if stale.len() >= ANIM_PARALLEL_POSES {
+            crate::parallel::frame_each_mut(
+                &mut stale,
+                crate::anim::PoseScratch::default,
+                |scratch, _, e| e.animator.finalize_pose(scratch),
+            );
+        } else {
+            let mut scratch = crate::anim::PoseScratch::default();
+            for e in stale {
+                e.animator.finalize_pose(&mut scratch);
+            }
+        }
     }
 
     /// Give `id`'s eyes life (see [`Eyes`]): blinks, small darts, a gaze
@@ -239,6 +272,7 @@ impl World {
         })?;
         let Some(eyes) = eyes else {
             e.animator.eyes = None;
+            e.animator.invalidate_ik();
             return Ok(());
         };
         let model = e.animator.model().clone();
@@ -251,20 +285,21 @@ impl World {
                 )?));
             }
         }
+        e.animator.invalidate_ik();
         Ok(())
     }
 
     /// Make `id` blink now (a flinch, dust in the air); needs
     /// [`World::set_eyes`] first.
     pub fn blink(&mut self, id: EntityId) -> EngineResult<()> {
-        let eyes = self
-            .animated
-            .get_mut(&id)
-            .and_then(|e| e.animator.eyes.as_mut())
-            .ok_or_else(|| {
-                EngineError::InvalidValue(format!("blink: entity {id} has no eyes (set_eyes)"))
-            })?;
+        let e = self.animated.get_mut(&id).ok_or_else(|| {
+            EngineError::InvalidValue(format!("blink: entity {id} has no eyes (set_eyes)"))
+        })?;
+        let eyes = e.animator.eyes.as_mut().ok_or_else(|| {
+            EngineError::InvalidValue(format!("blink: entity {id} has no eyes (set_eyes)"))
+        })?;
         eyes.blink();
+        e.animator.invalidate_ik();
         Ok(())
     }
 
@@ -296,7 +331,11 @@ impl World {
                 &model.bind_local,
             ))
         });
-        f(upper, &model.skeleton)
+        let res = f(upper, &model.skeleton);
+        if res.is_ok() {
+            e.animator.invalidate_ik();
+        }
+        res
     }
 
     /// Turn `id`'s head (and a little of its upper spine) toward a world
@@ -469,6 +508,7 @@ impl World {
             .ok_or(EngineError::UnknownEntity)?;
         let Some(settings) = ik else {
             e.animator.ik = None;
+            e.animator.invalidate_ik();
             return Ok(());
         };
         if !(settings.max_step.is_finite() && settings.max_step >= 0.0)
@@ -488,13 +528,16 @@ impl World {
         let hips = (skeleton.parents[legs[0].thigh] == skeleton.parents[legs[1].thigh])
             .then_some(skeleton.parents[legs[0].thigh])
             .flatten();
-        let (feet, drop, ground, ground_drop) = e
-            .animator
-            .ik
-            .as_ref()
-            .map_or(([Vec3::ZERO; 2], Vec3::ZERO, [0.0; 2], 0.0), |old| {
-                (old.feet, old.drop, old.ground, old.ground_drop)
-            });
+        let (feet, drop, ground, ground_drop, patch_cache) = match e.animator.ik.take() {
+            Some(old) => (
+                old.feet,
+                old.drop,
+                old.ground,
+                old.ground_drop,
+                old.patch_cache,
+            ),
+            None => ([Vec3::ZERO; 2], Vec3::ZERO, [0.0; 2], 0.0, None),
+        };
         let model = e.animator.model();
         let soles = legs.map(|l| model.sole_points(l.foot));
         e.animator.ik = Some(crate::anim::IkState {
@@ -506,7 +549,9 @@ impl World {
             soles,
             ground,
             ground_drop,
+            patch_cache,
         });
+        e.animator.invalidate_ik();
         Ok(())
     }
 
@@ -520,50 +565,116 @@ impl World {
         // Below this lift a foot counts as planted, and is eased onto the
         // ground (a clip's sole a centimetre into its floor stands on it).
         const PLANT: f32 = 0.03;
+        const PATCH_PAD_XZ: f32 = 4.0;
+        const PATCH_PAD_Y: f32 = 1.5;
         let mut t = std::time::Instant::now();
-        // Sampling the clips is the slow part: every character at once on
-        // the frame's threads (each reads only its own animator).
-        let with_ik: Vec<(EntityId, &AnimatedEntity)> = self
+        // Evaluate and cache FK once per foot-IK entity in parallel so
+        // `finalize_animated_poses` reuses the cached FK locals/globals without
+        // sampling the clips a second time.
+        let mut with_ik: Vec<(EntityId, &mut AnimatedEntity)> = self
             .animated
-            .iter()
+            .iter_mut()
             .filter(|(_, e)| e.animator.ik.is_some())
             .map(|(id, e)| (*id, e))
             .collect();
-        let leg_of = |&(id, e): &(EntityId, &AnimatedEntity)| {
-            let ik = e.animator.ik.as_ref().expect("filtered on foot IK");
-            let t = e.transform;
-            let globals = e.animator.fk_globals();
-            let root = t.w_axis.truncate();
-            let soles = [0, 1].map(|i| {
-                let g = t * globals[ik.legs[i].foot];
-                let [heel, toe] = ik.soles[i].map(|p| g.transform_point3(p));
-                if heel.y <= toe.y {
-                    heel
-                } else {
-                    toe
-                }
-            });
-            (id, root, soles, ik.settings, t.inverse())
-        };
-        let legs: Vec<_> = if with_ik.len() >= ANIM_PARALLEL_POSES {
-            crate::parallel::frame_map(&with_ik, leg_of)
-        } else {
-            with_ik.iter().map(leg_of).collect()
-        };
-        self.step_spans.mark("anim.feet_soles", &mut t);
-        if legs.is_empty() {
+        if with_ik.is_empty() {
+            self.step_spans.mark("anim.feet_soles", &mut t);
             return;
         }
-        let discs: Vec<(Vec3, f32)> = legs.iter().map(|l| (l.1, 1.5)).collect();
-        let patches = self.ground_patches(&discs);
+        if with_ik.len() >= ANIM_PARALLEL_POSES {
+            crate::parallel::frame_each_mut(
+                &mut with_ik,
+                crate::anim::PoseScratch::default,
+                |scratch, _, (_, e)| e.animator.prepare_fk(scratch),
+            );
+        } else {
+            let mut scratch = crate::anim::PoseScratch::default();
+            for (_, e) in &mut with_ik {
+                e.animator.prepare_fk(&mut scratch);
+            }
+        }
+        let legs: Vec<(EntityId, Vec3, [Vec3; 2], crate::anim::FootIk, Mat4)> = with_ik
+            .iter()
+            .map(|&(id, ref e)| {
+                let ik = e.animator.ik.as_ref().expect("filtered on foot IK");
+                let tr = e.transform;
+                let globals = e
+                    .animator
+                    .cached_fk_globals()
+                    .expect("prepare_fk cached FK globals");
+                let root = tr.w_axis.truncate();
+                let soles = [0, 1].map(|i| {
+                    let g = tr * globals[ik.legs[i].foot];
+                    let [heel, toe] = ik.soles[i].map(|p| g.transform_point3(p));
+                    if heel.y <= toe.y {
+                        heel
+                    } else {
+                        toe
+                    }
+                });
+                (id, root, soles, ik.settings, tr.inverse())
+            })
+            .collect();
+        drop(with_ik);
+        self.step_spans.mark("anim.feet_soles", &mut t);
+
+        // Reuse each character's padded GroundPatch cache when ground geometry
+        // has not changed and the character stayed within the padded disc.
+        let ground_rev = self.ground.world_rev();
+        let mut miss_ids: Vec<(EntityId, Vec3)> = Vec::new();
+        let mut miss_discs: Vec<(Vec3, f32)> = Vec::new();
+        for &(id, root, _, _, _) in &legs {
+            let hit = self
+                .animated
+                .get(&id)
+                .and_then(|e| e.animator.ik.as_ref())
+                .and_then(|ik| ik.patch_cache.as_ref())
+                .is_some_and(|(cached_root, rev, _)| {
+                    *rev == ground_rev
+                        && (root.x - cached_root.x).hypot(root.z - cached_root.z)
+                            <= PATCH_PAD_XZ - 0.1
+                        && (root.y - cached_root.y).abs() <= PATCH_PAD_Y
+                });
+            if !hit {
+                miss_ids.push((id, root));
+                miss_discs.push((
+                    Vec3::new(root.x, root.y + PATCH_PAD_Y, root.z),
+                    1.5 + PATCH_PAD_XZ,
+                ));
+            }
+        }
+        if !miss_discs.is_empty() {
+            let fresh = self.ground_patches(&miss_discs);
+            for ((id, root), patch) in miss_ids.into_iter().zip(fresh) {
+                if let Some(ik) = self
+                    .animated
+                    .get_mut(&id)
+                    .and_then(|e| e.animator.ik.as_mut())
+                {
+                    ik.patch_cache = Some((root, ground_rev, patch));
+                }
+            }
+        }
+
         t = std::time::Instant::now();
         // Probing the ground under every foot reads the world only: on the
         // frame's threads, results in the characters' order.
-        let probe = |((id, root, soles, settings, to_model), patch): (
-            (EntityId, Vec3, [Vec3; 2], crate::anim::FootIk, Mat4),
-            crate::ground_probe::GroundPatch,
+        let probe = |&(id, root, soles, settings, to_model): &(
+            EntityId,
+            Vec3,
+            [Vec3; 2],
+            crate::anim::FootIk,
+            Mat4,
         )| {
             let max = settings.max_step;
+            let patch = self
+                .animated
+                .get(&id)
+                .and_then(|e| e.animator.ik.as_ref())
+                .and_then(|ik| ik.patch_cache.as_ref())
+                .map(|(_, _, p)| p);
+            let empty = crate::ground_probe::GroundPatch::default();
+            let patch = patch.unwrap_or(&empty);
             // Per foot: the ground's height over the origin (eased: steps
             // and slopes), and what the clip's own sole needs to stand
             // on its floor (at once: it changes every frame of a walk).
@@ -577,23 +688,22 @@ impl World {
                 } else {
                     lift
                 };
-                self.ground_below_in(&patch, from, 2.0 * max + 0.5, Some(id))
+                self.ground_below_in(patch, from, 2.0 * max + 0.5, Some(id))
                     .map(|g| ((g - root.y).clamp(-max, max), want - lift))
             });
             (id, parts, settings, to_model)
         };
         let updates: Vec<_> = if legs.len() >= ANIM_PARALLEL_POSES {
-            crate::parallel::frame_map_vec(legs.into_iter().zip(patches).collect(), probe)
+            crate::parallel::frame_map(&legs, probe)
         } else {
-            legs.into_iter().zip(patches).map(probe).collect()
+            legs.iter().map(probe).collect()
         };
         self.step_spans.mark("anim.feet_probe", &mut t);
         for (id, parts, settings, to_model) in updates {
-            let Some(ik) = self
-                .animated
-                .get_mut(&id)
-                .and_then(|e| e.animator.ik.as_mut())
-            else {
+            let Some(e) = self.animated.get_mut(&id) else {
+                continue;
+            };
+            let Some(ik) = e.animator.ik.as_mut() else {
                 continue;
             };
             let k = 1.0 - (-settings.response * dt.max(0.0)).exp();
@@ -626,6 +736,8 @@ impl World {
                 0.0
             };
             ik.drop = to_model.transform_vector3(Vec3::Y * drop);
+            // Foot IK updated: invalidate final pose only (cached FK stays valid!).
+            e.animator.invalidate_ik();
         }
     }
 
@@ -641,7 +753,14 @@ impl World {
                 (legs, legs.map(|l| model.sole_points(l.foot)))
             }
         };
-        let globals = e.animator.joint_globals();
+        let owned;
+        let globals = match e.animator.cached_globals() {
+            Some(g) => g,
+            None => {
+                owned = e.animator.joint_globals();
+                &owned
+            }
+        };
         Some([0, 1].map(|i| {
             let g = e.transform * globals[legs[i].foot];
             let [heel, toe] = soles[i].map(|p| g.transform_point3(p));

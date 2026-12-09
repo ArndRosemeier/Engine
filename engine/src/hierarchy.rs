@@ -40,6 +40,14 @@ pub(crate) struct LampLink {
     pub direction: Option<Vec3>,
 }
 
+/// Cached root and its BFS subtree order for O(1) static-root skipping in `tick_hierarchy`.
+#[derive(Debug)]
+pub(crate) struct CachedRoot {
+    pub root: EntityId,
+    pub subtree: Vec<EntityId>,
+    pub has_bone_link: bool,
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct Hierarchy {
     pub links: HashMap<EntityId, Link>,
@@ -47,6 +55,15 @@ pub(crate) struct Hierarchy {
     /// Invisible handles: just a place.
     pub pivots: HashMap<EntityId, Mat4>,
     pub lamps: BTreeMap<LampId, LampLink>,
+    /// Cached roots and their BFS subtrees; rebuilt only on topology change.
+    pub cached_roots: Vec<CachedRoot>,
+    pub roots_dirty: bool,
+    /// Roots whose nodes moved outside `set_place`/`attach` since last `tick_hierarchy`.
+    pub dirty_roots: std::collections::HashSet<EntityId>,
+    /// Whether non-bone attached lamps may need updating on the next `tick_hierarchy`.
+    pub lamps_dirty: bool,
+    /// Number of lamps currently attached to a skeleton bone.
+    pub bone_lamps: usize,
 }
 
 impl Hierarchy {
@@ -54,6 +71,7 @@ impl Hierarchy {
         self.unlink(child);
         self.children.entry(link.parent).or_default().push(child);
         self.links.insert(child, link);
+        self.roots_dirty = true;
     }
 
     pub fn unlink(&mut self, child: EntityId) -> Option<Link> {
@@ -64,7 +82,55 @@ impl Hierarchy {
                 self.children.remove(&link.parent);
             }
         }
+        self.roots_dirty = true;
         Some(link)
+    }
+
+    /// Walk up links to the top-most ancestor of `id`.
+    pub fn root_of(&self, mut id: EntityId) -> EntityId {
+        while let Some(link) = self.links.get(&id) {
+            id = link.parent;
+        }
+        id
+    }
+
+    /// Note that `id`'s world transform changed outside `set_place`/`update_subtree`
+    /// (physics, crowds, ragdolls, buildings, render origin), so its hierarchy subtree
+    /// and any attached lamps update on the next `tick_hierarchy`.
+    #[inline]
+    pub fn mark_moved(&mut self, id: EntityId) {
+        if self.links.is_empty() && self.lamps.is_empty() {
+            return;
+        }
+        if self.children.contains_key(&id) || self.links.contains_key(&id) {
+            let root = self.root_of(id);
+            self.dirty_roots.insert(root);
+        }
+        if !self.lamps.is_empty() {
+            self.lamps_dirty = true;
+        }
+    }
+
+    /// Rebuild `cached_roots` if the hierarchy topology changed since last tick.
+    pub fn ensure_roots(&mut self) {
+        if !self.roots_dirty {
+            return;
+        }
+        self.roots_dirty = false;
+        let roots = self.roots();
+        self.cached_roots.clear();
+        self.cached_roots.reserve(roots.len());
+        for root in roots {
+            let subtree = self.subtree(root);
+            let has_bone_link = subtree
+                .iter()
+                .any(|id| self.links.get(id).is_some_and(|l| l.bone.is_some()));
+            self.cached_roots.push(CachedRoot {
+                root,
+                subtree,
+                has_bone_link,
+            });
+        }
     }
 
     /// Whether `ancestor` is `id` or above it.
@@ -112,7 +178,11 @@ impl Hierarchy {
     pub fn forget(&mut self, id: EntityId) -> (Vec<EntityId>, Vec<LampId>) {
         self.unlink(id);
         self.pivots.remove(&id);
+        self.dirty_roots.remove(&id);
         let children = self.children.remove(&id).unwrap_or_default();
+        if !children.is_empty() {
+            self.roots_dirty = true;
+        }
         for c in &children {
             self.links.remove(c);
         }
@@ -123,7 +193,11 @@ impl Hierarchy {
             .map(|(k, _)| *k)
             .collect();
         for l in &lamps {
-            self.lamps.remove(l);
+            if let Some(removed) = self.lamps.remove(l) {
+                if removed.bone.is_some() {
+                    self.bone_lamps = self.bone_lamps.saturating_sub(1);
+                }
+            }
         }
         (children, lamps)
     }

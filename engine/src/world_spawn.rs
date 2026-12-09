@@ -334,6 +334,7 @@ impl World {
                 .ok_or(EngineError::UnknownEntity)?;
             e.transform = local.to_matrix();
             e.bump_xform();
+            self.hierarchy.mark_moved(id);
         }
         let chunks: Vec<AnchoredChunk> = self.anchored_chunks.values().copied().collect();
         for chunk in chunks {
@@ -344,6 +345,7 @@ impl World {
                 .ok_or(EngineError::UnknownEntity)?;
             e.transform = Mat4::from_translation(offset);
             e.bump_xform();
+            self.hierarchy.mark_moved(chunk.entity);
         }
         self.bump_render_epoch();
         Ok(())
@@ -385,6 +387,7 @@ impl World {
         e.bump_xform();
         self.anchored_entities.insert(id, place);
         self.touch(id);
+        self.hierarchy.mark_moved(id);
         Ok(())
     }
 

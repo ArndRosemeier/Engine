@@ -148,6 +148,7 @@ impl App {
             ui_backend: None,
             world: {
                 let mut world = World::new().with_limits(settings.limits.clone());
+                world.set_verifying(verify.is_some());
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
                 // A debug override: log hitches without a change to the game.

@@ -633,6 +633,7 @@ impl World {
                 e.transform = m;
                 e.bump_xform();
                 self.touch(id);
+                self.hierarchy.mark_moved(id);
             }
         }
         for (id, dy) in result.sink {
@@ -640,13 +641,18 @@ impl World {
                 e.transform.w_axis.y -= dy;
                 e.bump_xform();
                 self.touch(id);
+                self.hierarchy.mark_moved(id);
             }
         }
         for (id, feet) in result.characters {
             if let Some(mut m) = self.matrix_of(id) {
                 m.w_axis = feet.extend(1.0);
-                if self.write_matrix(id, m).is_ok() && self.hierarchy.children.contains_key(&id) {
-                    let _ = self.update_subtree(id);
+                if self.write_matrix(id, m).is_ok() {
+                    if self.hierarchy.children.contains_key(&id) {
+                        let _ = self.update_subtree(id);
+                    } else {
+                        self.hierarchy.mark_moved(id);
+                    }
                 }
             }
         }

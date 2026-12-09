@@ -504,6 +504,7 @@ impl World {
         let new = Mat4::from_scale_rotation_translation(s, rot, origin);
         if let Some(a) = self.animated.get_mut(&id) {
             a.transform = new;
+            self.hierarchy.mark_moved(id);
         }
         let e = self.ragdolls.entries.get_mut(&id).expect("entry");
         e.up = Some(up);
@@ -554,6 +555,7 @@ impl World {
                     if let Some(a) = self.animated.get(&id).map(|a| a.transform) {
                         let m = self.ragdolls.entries[&id].follow(a);
                         self.animated.get_mut(&id).expect("animated").transform = m;
+                        self.hierarchy.mark_moved(id);
                     }
                 }
                 Phase::Lying => {
@@ -576,6 +578,7 @@ impl World {
                             let (s, r, t) = split(a.transform);
                             let moved = t + r * (s * (e.rig.frame * Vec3::Z * shift));
                             a.transform = Mat4::from_scale_rotation_translation(s, r, moved);
+                            self.hierarchy.mark_moved(id);
                         }
                     }
                     if up.handed && up.t >= end + HAND_BACK {
@@ -624,6 +627,7 @@ impl World {
         let locals = locals_from_parts(skeleton, &e.rig, &e.frozen, &e.scales, &parts);
         let a = self.animated.get_mut(&id).expect("animated");
         a.animator.pose_override = Some(PoseOverride { locals, weight });
+        a.animator.invalidate_fk();
     }
 
     /// Drop a character's ragdoll and hand it back to its animation.
@@ -632,6 +636,7 @@ impl World {
         if self.ragdolls.entries.remove(&id).is_some() {
             if let Some(a) = self.animated.get_mut(&id) {
                 a.animator.pose_override = None;
+                a.animator.invalidate_fk();
             }
         }
     }

@@ -70,10 +70,12 @@ impl World {
             e.transform = m;
             e.bump_xform();
             self.touch(id);
+            self.hierarchy.mark_moved(id);
             return Ok(());
         }
         if let Some(e) = self.animated.get_mut(&id) {
             e.transform = m;
+            self.hierarchy.mark_moved(id);
             return Ok(());
         }
         Err(EngineError::UnknownEntity)
