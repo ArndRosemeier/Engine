@@ -1816,6 +1816,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | Variable | Effect |
 |---|---|
 | `ENGINE_WIDTH`, `ENGINE_HEIGHT` | Window size (default 1920 x 1080) |
+| `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
 | `ENGINE_SCREENSHOT=out.png` | Save frame `ENGINE_SCREENSHOT_FRAME` (default 3) to a PNG and exit |
 | `ENGINE_SCREENSHOT_WAIT=1` | Wait for `world.mark_ready()` before counting screenshot frames |
 | `ENGINE_MSAA=4` | 4x MSAA on top of TAA (default 1 while TAA is on: TAA smooths edges and costs 10-15% less at 4K; 4 when `ENGINE_TAA=0`) |

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.231 (2026-12-09)
+
+- A panic on a worker thread stops the game with an error instead of leaving it on the loading screen; DirectX 12 without the DXC compiler says so at start
+
 ## 0.230 (2026-12-09)
 
 - Faster frames, same picture: characters drawn with fewer triangles in the distance (every pass, shadows by texel size), the TAA resolve as a compute pass, sharper render-scale upscaling with less smearing at moving edges, a GPU profile that splits fx, reflections, motion vectors and TAA, and a clear error when the GPU driver resets instead of a frozen window

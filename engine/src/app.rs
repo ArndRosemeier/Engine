@@ -287,6 +287,10 @@ impl App {
 
     /// One whole frame: input, the game's update, simulation, rendering.
     fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(why) = crate::thread_panic::first() {
+            self.stop_with(event_loop, EngineError::ThreadPanic(why));
+            return;
+        }
         let between_ms = self.frame_done_at.map(elapsed_ms).unwrap_or(0.0);
         let pace_t = Instant::now();
         self.pace_frame();
@@ -1301,6 +1305,8 @@ pub fn run_with_settings(
 ) -> EngineResult<()> {
     // The frame comes first on this machine (see `frame_thread_priority`).
     crate::parallel::frame_thread_priority();
+    // A worker's panic stops the run (see `thread_panic`).
+    crate::thread_panic::watch();
     let mut app = App::new(title.into(), settings, Box::new(update))?;
     let event_loop = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
     event_loop.set_control_flow(ControlFlow::Poll);
