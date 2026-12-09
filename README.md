@@ -1505,7 +1505,8 @@ camera; `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
 
 ```rust
 world.set_quality(Quality::Medium);   // Low, Medium, High (default), Ultra
-world.set_target_fps(Some(60.0))?;    // keep 60 FPS: pull LOD and grass in, then drop GI, then AO
+world.set_target_fps(Some(60.0))?;    // keep 60 FPS: lower the render scale, pull LOD and grass in, then drop GI, then AO
+world.set_min_render_scale(0.67);     // the lowest render scale the tuner may use (1.0: never lower it)
 world.set_vsync(false);               // uncapped frame rate (the title bar always shows FPS)
 ```
 
@@ -1537,6 +1538,11 @@ the TAA pass upscale it, like FSR 2 or Unreal's TSR. Any value from 0.5 to 1.0
 works. Depth, AO, reflections and occlusion shrink with it; bloom, tone
 mapping and the UI stay at full size. A still view gathers nearly full detail
 over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
+With `set_target_fps` the scale moves by itself: frames that run slow step it
+down (to `set_min_render_scale`, default 0.67) before anything else is
+traded, and room to spare steps it back up, one step at a time and only
+where the frame rate would still hold. The scale set here is the most it
+draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
 **Motion vectors** (automatic with TAA): things that move on their own write
 how far each of their pixels moved on screen since the last frame, so TAA

@@ -770,6 +770,22 @@ impl InstanceCull {
         )
     }
 
+    /// The shared draw args and the bytes of them in use, for
+    /// [`super::instance_tally::InstanceTally`].
+    pub fn args_in_use(&self) -> (&wgpu::Buffer, u64) {
+        (
+            &self.args_buf,
+            u64::from(self.args_next) * 2 * INDIRECT_STRIDE,
+        )
+    }
+
+    /// The args pair of each of these batches (those with one).
+    pub fn args_slots_of(&self, ids: &[EntityId]) -> Vec<u32> {
+        ids.iter()
+            .filter_map(|id| self.args_slots.get(id).copied())
+            .collect()
+    }
+
     /// Video memory the cull holds (bytes): compact pages, args, tables.
     pub fn reserved_bytes(&self) -> u64 {
         self.pages.values().map(|p| p.dst.size()).sum::<u64>()
@@ -1144,7 +1160,8 @@ fn args_buffer(device: &wgpu::Device, pairs: u32) -> wgpu::Buffer {
         size: u64::from(pairs) * 2 * INDIRECT_STRIDE,
         usage: wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST,
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     })
 }

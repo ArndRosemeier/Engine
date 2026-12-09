@@ -304,6 +304,7 @@ impl World {
         self.set_taa(settings.taa);
         self.set_tone_map(settings.tone_map);
         self.set_render_scale(settings.render_scale);
+        self.set_min_render_scale(settings.min_render_scale);
         self.set_target_fps(settings.target_fps)?;
         if let Some(m) = settings.view_distance {
             self.set_view_distance(m)?;
@@ -392,6 +393,26 @@ impl World {
         } else {
             1.0
         };
+        if let Some(t) = &mut self.auto_tune {
+            t.max_scale = self.render_scale;
+        }
+    }
+
+    /// The lowest render scale [`Self::set_target_fps`] may draw at
+    /// (default [`crate::quality::DEFAULT_MIN_RENDER_SCALE`], two thirds of
+    /// the width). 1.0 keeps the tuner from lowering it at all; clamped to
+    /// 0.5..=1.0.
+    pub fn set_min_render_scale(&mut self, scale: f32) {
+        self.min_render_scale = if scale.is_finite() {
+            scale.clamp(crate::render::taa::MIN_RENDER_SCALE, 1.0)
+        } else {
+            crate::quality::DEFAULT_MIN_RENDER_SCALE
+        };
+    }
+
+    /// See [`Self::set_min_render_scale`].
+    pub fn min_render_scale(&self) -> f32 {
+        self.min_render_scale
     }
 
     /// See [`World::set_render_scale`].
@@ -450,15 +471,21 @@ impl World {
     }
 
     /// Keep the frame rate at or above `fps` by trading detail for speed,
-    /// within the current [`Self::set_quality`] preset: LOD distances first,
-    /// then GI, then AO. `None` stops tuning and leaves things as they are.
+    /// within the current [`Self::set_quality`] preset: render scale first
+    /// (down to [`Self::set_min_render_scale`]; TAA rebuilds the detail),
+    /// then LOD distances, then GI, then AO. The game's own
+    /// [`Self::set_render_scale`] is the most it draws at. `None` stops tuning and leaves things as they are.
     /// See [`crate::quality`].
     pub fn set_target_fps(&mut self, fps: Option<f32>) -> EngineResult<()> {
         match fps {
             None => self.auto_tune = None,
             Some(f) if f.is_finite() && (1.0..=1000.0).contains(&f) => {
                 let max_bias = self.quality.settings().lod_bias;
-                self.auto_tune = Some(crate::quality::AutoTune::new(f, max_bias));
+                self.auto_tune = Some(crate::quality::AutoTune::new(
+                    f,
+                    max_bias,
+                    self.render_scale,
+                ));
             }
             Some(f) => {
                 return Err(EngineError::InvalidValue(format!(
@@ -482,17 +509,22 @@ impl World {
     }
 
     pub(crate) fn tick_auto_quality(&mut self, dt: f32) {
-        use crate::quality::TuneStep;
-        let (gi, ao) = (
-            self.global_illumination.is_some(),
-            self.ambient_occlusion.is_some(),
-        );
+        use crate::quality::{Knobs, TuneStep};
+        let knobs = Knobs {
+            bias: self.lod_bias,
+            scale: self.render_scale,
+            min_scale: self.min_render_scale,
+            gi: self.global_illumination.is_some(),
+            ao: self.ambient_occlusion.is_some(),
+        };
         let Some(t) = &mut self.auto_tune else {
             return;
         };
-        match t.tick(dt, self.lod_bias, gi, ao) {
+        match t.tick(dt, knobs) {
             TuneStep::Hold => {}
             TuneStep::Bias(b) => self.lod_bias = b,
+            // Not through set_render_scale: that is the game's ceiling.
+            TuneStep::Scale(s) => self.render_scale = s,
             TuneStep::DropGi => self.global_illumination = None,
             TuneStep::DropAo => self.ambient_occlusion = None,
         }

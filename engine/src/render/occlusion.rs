@@ -366,6 +366,9 @@ struct Readback {
     capacity: usize,
     /// The candidates in row order; empty when only counting (GPU scene).
     ids: Vec<EntityId>,
+    /// Each row's triangles (index count over 3 times instances): the share
+    /// hidden is weighed by what drawing them costs.
+    tris: Vec<u32>,
     rows: usize,
     /// Frame number the answer belongs to: the newest mapped one wins.
     frame: u64,
@@ -439,7 +442,7 @@ const AUTO_MIN_CANDIDATES: usize = 32;
 const AUTO_WINDOW: u32 = 30;
 /// The first frames of a try are skipped: their answers come back late.
 const AUTO_SETTLE: u32 = 4;
-/// Kept on while at least this share of the tested meshes is hidden.
+/// Kept on while at least this share of the tested meshes' triangles is hidden.
 const AUTO_KEEP_SHARE: f32 = 0.15;
 /// Frames before the first retry after a try that didn't pay; doubles up to
 /// `AUTO_MAX_WAIT` with every try that doesn't.
@@ -482,9 +485,13 @@ impl OcclusionAuto {
             }
             return self.active;
         }
+        // Weighed by triangles: a town's few big house meshes hidden behind
+        // the near houses are worth more than many small props in view
+        // (Oakhaven market: counted by meshes the test never stayed on, yet
+        // forcing it on saved 1.3 ms of meshes on an RTX 5070 at 4K).
         if self.frames > AUTO_SETTLE {
-            self.tested += u64::from(counts.tested);
-            self.hidden += u64::from(counts.hidden);
+            self.tested += counts.tris_tested;
+            self.hidden += counts.tris_hidden;
         }
         if self.frames >= AUTO_WINDOW {
             let share = if self.tested == 0 {
@@ -515,6 +522,9 @@ impl OcclusionAuto {
 pub struct OcclusionCounts {
     pub tested: u32,
     pub hidden: u32,
+    /// The same weighed by triangles (see [`OcclusionAuto::decide`]).
+    pub tris_tested: u64,
+    pub tris_hidden: u64,
 }
 
 pub struct Occlusion {
@@ -831,9 +841,20 @@ impl Occlusion {
                 // Outside the view (2) is not the pyramid's doing.
                 let count = |want: u32| flags.iter().filter(|f| **f == want).count() as u32;
                 let hidden = count(0);
+                let (mut tris_tested, mut tris_hidden) = (0u64, 0u64);
+                for (flag, tris) in flags.iter().zip(&entry.tris) {
+                    if *flag <= 1 {
+                        tris_tested += u64::from(*tris);
+                        if *flag == 0 {
+                            tris_hidden += u64::from(*tris);
+                        }
+                    }
+                }
                 self.counts = OcclusionCounts {
                     tested: hidden + count(1),
                     hidden,
+                    tris_tested,
+                    tris_hidden,
                 };
             }
             entry.buffer.unmap();
@@ -1079,7 +1100,7 @@ impl Occlusion {
             if check_enabled() {
                 self.copy_check(device, encoder, view_proj, rows, scene);
             }
-            self.copy_answer(device, encoder, ids, rows);
+            self.copy_answer(device, encoder, ids, rows, scene);
         }
     }
 
@@ -1304,6 +1325,7 @@ impl Occlusion {
         encoder: &mut wgpu::CommandEncoder,
         ids: &[EntityId],
         rows: usize,
+        scene: bool,
     ) {
         let slot = match self
             .ring
@@ -1316,6 +1338,7 @@ impl Occlusion {
                     buffer: read_buffer(device, rows),
                     capacity: rows,
                     ids: Vec::new(),
+                    tris: Vec::new(),
                     rows: 0,
                     frame: 0,
                     state: Arc::new(AtomicU8::new(IDLE)),
@@ -1337,6 +1360,17 @@ impl Occlusion {
         entry.frame = self.frame;
         entry.ids.clear();
         entry.ids.extend_from_slice(ids);
+        let source = if scene {
+            &self.resident[..rows.min(self.resident.len())]
+        } else {
+            &self.scratch[..rows.min(self.scratch.len())]
+        };
+        entry.tris.clear();
+        entry.tris.extend(
+            source
+                .iter()
+                .map(|c| c.index_count / 3 * c.instance_count.max(1)),
+        );
         entry.rows = rows;
         encoder.copy_buffer_to_buffer(&self.visible, 0, &entry.buffer, 0, flag_bytes(rows));
         self.pending = Some(slot);
@@ -1621,7 +1655,12 @@ mod tests {
     #[test]
     fn auto_keeps_culling_where_it_hides_and_backs_off_where_it_does_not() {
         let mut auto = OcclusionAuto::default();
-        let counts = |tested, hidden| OcclusionCounts { tested, hidden };
+        let counts = |tested: u32, hidden: u32| OcclusionCounts {
+            tested,
+            hidden,
+            tris_tested: u64::from(tested) * 100,
+            tris_hidden: u64::from(hidden) * 100,
+        };
         // Too few meshes: never.
         assert!(!auto.decide(10, counts(0, 0)));
         // A city: tried at once and kept.
@@ -1651,6 +1690,23 @@ mod tests {
         }
         assert!(on_late > 0);
         assert!(auto.decide(500, counts(500, 400)));
+    }
+
+    /// A town square: few of the meshes are hidden, but they are the big
+    /// houses behind the near ones, most of the triangles. Counted by
+    /// meshes the test switched itself off there (Oakhaven market).
+    #[test]
+    #[ignore = "full"]
+    fn auto_weighs_what_it_hides_by_triangles() {
+        let mut auto = OcclusionAuto::default();
+        let town = OcclusionCounts {
+            tested: 500,
+            hidden: 40,
+            tris_tested: 2_000_000,
+            tris_hidden: 700_000,
+        };
+        let on = (0..300).filter(|_| auto.decide(500, town)).count();
+        assert!(on >= 299, "kept on in a town: {on}");
     }
 
     #[test]

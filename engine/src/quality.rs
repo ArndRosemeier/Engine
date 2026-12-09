@@ -3,9 +3,12 @@
 //! [`World::set_quality`](crate::world::World::set_quality) sets shadows,
 //! ambient occlusion, global illumination and the LOD distance bias in one
 //! call. [`World::set_target_fps`](crate::world::World::set_target_fps) then
-//! keeps the frame rate up by itself: it pulls LOD distances in when frames
-//! run slow and lets them back out when there is room, and only drops a
-//! whole feature (GI first, then AO) when that is not enough.
+//! keeps the frame rate up by itself: when frames run slow it first draws
+//! the scene at a lower render scale (TAA upscales it, down to
+//! [`DEFAULT_MIN_RENDER_SCALE`] unless the game sets another floor), then
+//! pulls LOD distances in, and only drops a whole feature (GI first, then
+//! AO) when that is not enough; with room to spare it brings LOD distances
+//! and the render scale back.
 //!
 //! The tuner measures wall-clock frame time, so it reads best with vsync off;
 //! with vsync on it still steps down when frames miss the target.
@@ -95,13 +98,42 @@ pub struct QualitySettings {
 /// Lowest LOD bias the tuner goes to before it drops features.
 pub(crate) const MIN_TUNED_BIAS: f32 = 0.35;
 
+/// Lowest render scale the tuner goes to unless the game says otherwise
+/// ([`World::set_min_render_scale`](crate::world::World::set_min_render_scale)):
+/// two thirds of the width, the "quality" step of DLSS and FSR.
+pub const DEFAULT_MIN_RENDER_SCALE: f32 = 0.67;
+
+/// The render scales the tuner moves between. Few steps: each change
+/// rebuilds the screen-sized targets and starts TAA's history afresh.
+const SCALE_STEPS: [f32; 8] = [1.0, 0.9, 0.8, 0.75, 0.7, 0.67, 0.6, 0.5];
+
+/// Slow windows in a row before the render scale steps down (one second).
+const SCALE_DOWN_WINDOWS: u32 = 2;
+/// Calm windows before the first try at a higher render scale; doubles each
+/// time a raise had to be taken back soon after, up to `MAX_UP_WINDOWS`.
+const FIRST_UP_WINDOWS: u32 = 6;
+const MAX_UP_WINDOWS: u32 = 120;
+/// A step down this soon after a raise (windows) means the raise was wrong.
+const RAISE_REGRETTED_WITHIN: u32 = 12;
+
 /// What the tuner wants changed this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum TuneStep {
     Hold,
     Bias(f32),
+    Scale(f32),
     DropGi,
     DropAo,
+}
+
+/// The knobs the tuner reads each frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Knobs {
+    pub bias: f32,
+    pub scale: f32,
+    pub min_scale: f32,
+    pub gi: bool,
+    pub ao: bool,
 }
 
 /// State of [`World::set_target_fps`](crate::world::World::set_target_fps).
@@ -110,24 +142,38 @@ pub(crate) struct AutoTune {
     pub target_fps: f32,
     /// Bias of the chosen preset: the tuner never goes above it.
     pub max_bias: f32,
+    /// The game's render scale: the tuner never goes above it.
+    pub max_scale: f32,
     window_s: f32,
     window_frames: u32,
     slow_windows: u32,
+    calm_windows: u32,
+    up_windows: u32,
+    /// Windows since the render scale was last raised.
+    since_raise: Option<u32>,
 }
 
 impl AutoTune {
-    pub fn new(target_fps: f32, max_bias: f32) -> Self {
+    pub fn new(target_fps: f32, max_bias: f32, max_scale: f32) -> Self {
         Self {
             target_fps,
             max_bias,
+            max_scale,
             window_s: 0.0,
             window_frames: 0,
             slow_windows: 0,
+            calm_windows: 0,
+            up_windows: FIRST_UP_WINDOWS,
+            since_raise: None,
         }
     }
 
-    /// Feed one frame; every half second decide on a step.
-    pub fn tick(&mut self, dt: f32, bias: f32, has_gi: bool, has_ao: bool) -> TuneStep {
+    /// Feed one frame; every half second decide on a step. Slow frames lower
+    /// the render scale first (to `min_scale`: TAA rebuilds the detail, so it
+    /// costs the least to see), then LOD distances, then GI, then AO. Room to
+    /// spare brings LOD distances back first, then the render scale, a step
+    /// at a time and only where the frame rate would still hold.
+    pub fn tick(&mut self, dt: f32, k: Knobs) -> TuneStep {
         // Ignore hitches (loading, window drags): they are not the steady cost.
         if !(dt.is_finite() && dt > 0.0 && dt < 0.5) {
             return TuneStep::Hold;
@@ -140,49 +186,128 @@ impl AutoTune {
         let fps = self.window_frames as f32 / self.window_s;
         self.window_s = 0.0;
         self.window_frames = 0;
+        if let Some(n) = &mut self.since_raise {
+            *n += 1;
+        }
         let target = self.target_fps;
+        let floor = k.min_scale.min(self.max_scale);
         if fps < target * 0.95 {
-            if bias > MIN_TUNED_BIAS + 1e-3 {
+            self.calm_windows = 0;
+            if k.scale > floor + 1e-3 {
+                self.slow_windows += 1;
+                if self.slow_windows < SCALE_DOWN_WINDOWS {
+                    return TuneStep::Hold;
+                }
+                self.slow_windows = 0;
+                if self
+                    .since_raise
+                    .is_some_and(|n| n <= RAISE_REGRETTED_WITHIN)
+                {
+                    self.up_windows = (self.up_windows * 2).min(MAX_UP_WINDOWS);
+                }
+                self.since_raise = None;
+                // Time spent per pixel goes with the pixel count: aim where
+                // the target would just be met, at least one step down.
+                let want = k.scale * (fps / target).sqrt() * 0.97;
+                return TuneStep::Scale(step_down(k.scale, want, floor));
+            }
+            if k.bias > MIN_TUNED_BIAS + 1e-3 {
                 self.slow_windows = 0;
                 // Cut harder the further behind we are.
-                let k = (fps / target).clamp(0.6, 0.92);
-                return TuneStep::Bias((bias * k).max(MIN_TUNED_BIAS));
+                let f = (fps / target).clamp(0.6, 0.92);
+                return TuneStep::Bias((k.bias * f).max(MIN_TUNED_BIAS));
             }
             // Bias is spent: after two more slow seconds drop a feature.
             self.slow_windows += 1;
             if self.slow_windows >= 4 {
                 self.slow_windows = 0;
-                if has_gi {
+                if k.gi {
                     return TuneStep::DropGi;
                 }
-                if has_ao {
+                if k.ao {
                     return TuneStep::DropAo;
                 }
             }
             return TuneStep::Hold;
         }
         self.slow_windows = 0;
+        if fps < target * 0.99 {
+            self.calm_windows = 0;
+            return TuneStep::Hold;
+        }
         // Room to spare (or pinned at the vsync cap): ease detail back out.
-        if fps >= target * 0.99 && bias < self.max_bias - 1e-3 {
-            return TuneStep::Bias((bias * 1.04).min(self.max_bias));
+        if k.bias < self.max_bias - 1e-3 {
+            return TuneStep::Bias((k.bias * 1.04).min(self.max_bias));
+        }
+        if k.scale < self.max_scale - 1e-3 {
+            self.calm_windows += 1;
+            if self.calm_windows < self.up_windows {
+                return TuneStep::Hold;
+            }
+            self.calm_windows = 0;
+            let next = step_up(k.scale, self.max_scale);
+            // Pessimistic: as if every bit of the frame grew with the pixels.
+            let r = k.scale / next;
+            if fps * r * r >= target * 1.02 {
+                self.since_raise = Some(0);
+                return TuneStep::Scale(next);
+            }
         }
         TuneStep::Hold
     }
+}
+
+/// The largest step at or below `want`, at least one below `scale`, not
+/// below `floor`.
+fn step_down(scale: f32, want: f32, floor: f32) -> f32 {
+    let below = SCALE_STEPS
+        .into_iter()
+        .filter(|s| *s < scale - 1e-3)
+        .find(|s| *s <= want + 1e-3);
+    below
+        .or_else(|| SCALE_STEPS.into_iter().rfind(|s| *s < scale - 1e-3))
+        .unwrap_or(floor)
+        .max(floor)
+}
+
+/// The next step above `scale`, not above `ceiling`.
+fn step_up(scale: f32, ceiling: f32) -> f32 {
+    SCALE_STEPS
+        .into_iter()
+        .rfind(|s| *s > scale + 1e-3)
+        .unwrap_or(ceiling)
+        .min(ceiling)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn run(t: &mut AutoTune, fps: f32, seconds: f32, bias: &mut f32, gi: &mut bool, ao: &mut bool) {
-        let frames = (fps * seconds) as u32;
-        for _ in 0..frames {
-            match t.tick(1.0 / fps, *bias, *gi, *ao) {
-                TuneStep::Bias(b) => *bias = b,
-                TuneStep::DropGi => *gi = false,
-                TuneStep::DropAo => *ao = false,
+    /// Run `seconds` at `fps` for full-size frames: the frame rate grows as
+    /// the render scale shrinks (time per pixel), and the knobs follow the steps.
+    fn run(t: &mut AutoTune, fps: f32, seconds: f32, k: &mut Knobs) {
+        let mut left = seconds;
+        while left > 0.0 {
+            let now = fps / (k.scale * k.scale);
+            let dt = 1.0 / now;
+            left -= dt;
+            match t.tick(dt, *k) {
+                TuneStep::Bias(b) => k.bias = b,
+                TuneStep::Scale(s) => k.scale = s,
+                TuneStep::DropGi => k.gi = false,
+                TuneStep::DropAo => k.ao = false,
                 TuneStep::Hold => {}
             }
+        }
+    }
+
+    fn knobs() -> Knobs {
+        Knobs {
+            bias: 1.0,
+            scale: 1.0,
+            min_scale: DEFAULT_MIN_RENDER_SCALE,
+            gi: true,
+            ao: true,
         }
     }
 
@@ -197,24 +322,79 @@ mod tests {
     }
 
     #[test]
+    fn tuner_lowers_render_scale_first_then_detail_and_recovers() {
+        let mut t = AutoTune::new(60.0, 1.0, 1.0);
+        let mut k = knobs();
+        // 50 fps at full size: two thirds of the pixels give ~110, enough.
+        run(&mut t, 50.0, 6.0, &mut k);
+        assert!(
+            k.scale < 1.0 && k.scale >= DEFAULT_MIN_RENDER_SCALE,
+            "scale {}",
+            k.scale
+        );
+        assert_eq!(
+            (k.bias, k.gi, k.ao),
+            (1.0, true, true),
+            "only the scale moved"
+        );
+        // Far too slow even at the floor: then LOD, then features.
+        run(&mut t, 15.0, 20.0, &mut k);
+        assert!((k.scale - DEFAULT_MIN_RENDER_SCALE).abs() < 1e-3);
+        assert!(k.bias < 1.0);
+        assert!(!k.gi, "GI dropped once bias was spent");
+        // A fast GPU again: detail first, then the scale climbs back.
+        run(&mut t, 200.0, 60.0, &mut k);
+        assert!((k.bias - 1.0).abs() < 1e-3, "bias recovered to {}", k.bias);
+        assert!(
+            (k.scale - 1.0).abs() < 1e-3,
+            "scale recovered to {}",
+            k.scale
+        );
+    }
+
+    #[test]
+    fn tuner_does_not_raise_into_a_slow_frame_rate() {
+        // 55 fps at full size, 60 wanted: a lower step holds, full size never.
+        let mut t = AutoTune::new(60.0, 1.0, 1.0);
+        let mut k = knobs();
+        run(&mut t, 55.0, 120.0, &mut k);
+        assert!(k.scale < 1.0, "scale {}", k.scale);
+        assert!(k.scale >= 0.9 - 1e-3, "one step is enough: {}", k.scale);
+    }
+
+    #[test]
+    fn tuner_keeps_the_games_scale_as_ceiling_and_floor_rules() {
+        assert_eq!(step_down(1.0, 0.95, 0.67), 0.9);
+        assert_eq!(step_down(1.0, 0.3, 0.67), 0.67);
+        assert_eq!(step_down(0.8, 0.79, 0.5), 0.75);
+        assert_eq!(step_up(0.67, 1.0), 0.7);
+        assert_eq!(step_up(0.75, 0.75), 0.75);
+        assert_eq!(step_up(0.9, 0.85), 0.85);
+    }
+
+    #[test]
     fn tuner_steps_down_then_drops_features_then_recovers() {
-        let mut t = AutoTune::new(60.0, 1.0);
-        let (mut bias, mut gi, mut ao) = (1.0, true, true);
-        run(&mut t, 40.0, 2.0, &mut bias, &mut gi, &mut ao);
-        assert!(bias < 0.6, "bias fell to {bias}");
-        assert!(gi, "bias goes first");
-        run(&mut t, 40.0, 10.0, &mut bias, &mut gi, &mut ao);
-        assert!((bias - MIN_TUNED_BIAS).abs() < 1e-3);
-        assert!(!gi && !ao, "features dropped once bias was spent");
-        run(&mut t, 75.0, 30.0, &mut bias, &mut gi, &mut ao);
-        assert!((bias - 1.0).abs() < 1e-3, "bias recovered to {bias}");
+        // The game keeps full size (scale floor 1): LOD, then features.
+        let mut t = AutoTune::new(60.0, 1.0, 1.0);
+        let mut k = Knobs {
+            min_scale: 1.0,
+            ..knobs()
+        };
+        run(&mut t, 40.0, 2.0, &mut k);
+        assert!(k.bias < 0.6, "bias fell to {}", k.bias);
+        assert!(k.gi, "bias goes first");
+        run(&mut t, 40.0, 10.0, &mut k);
+        assert!((k.bias - MIN_TUNED_BIAS).abs() < 1e-3);
+        assert!(!k.gi && !k.ao, "features dropped once bias was spent");
+        run(&mut t, 75.0, 30.0, &mut k);
+        assert!((k.bias - 1.0).abs() < 1e-3, "bias recovered to {}", k.bias);
     }
 
     #[test]
     fn tuner_holds_at_target() {
-        let mut t = AutoTune::new(60.0, 1.0);
-        let (mut bias, mut gi, mut ao) = (1.0, true, true);
-        run(&mut t, 60.0, 20.0, &mut bias, &mut gi, &mut ao);
-        assert_eq!((bias, gi, ao), (1.0, true, true));
+        let mut t = AutoTune::new(60.0, 1.0, 1.0);
+        let mut k = knobs();
+        run(&mut t, 60.0, 20.0, &mut k);
+        assert_eq!(k, knobs());
     }
 }
