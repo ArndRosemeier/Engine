@@ -739,13 +739,14 @@ impl Renderer {
             if !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
+            let level = self.skin_level_of(gpu.bounds);
             pass.set_bind_group(1, &gpu.joint_bind, &[]);
             pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
                 pass.set_bind_group(2, &mesh.albedo_bind, &[]);
                 pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                pass.draw_indexed(mesh.level(level), 0, 0..1);
             }
         }
     }

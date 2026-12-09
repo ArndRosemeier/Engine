@@ -604,13 +604,24 @@ impl Renderer {
             }
             pass.set_pipeline(&this.shadow.skinned_pipeline);
             pass.set_bind_group(0, view_bind, &[]);
+            // A sun cascade's texel decides how coarse a character may be
+            // drawn into it; lamp faces take the main view's level.
+            let texel = if slot < CASCADES {
+                this.shadow.cascade_texel(slot)
+            } else {
+                None
+            };
             for gpu in skinned {
+                let level = match texel {
+                    Some(texel) => skinned::skin_level(texel),
+                    None => this.skin_level_of(gpu.bounds),
+                };
                 pass.set_bind_group(1, &gpu.joint_bind, &[]);
                 pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
                 for mesh in &gpu.meshes {
                     pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
                     pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
                 }
             }
             if slot < shadow::FAR_CASCADE && default_space {

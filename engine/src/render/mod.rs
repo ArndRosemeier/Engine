@@ -900,6 +900,9 @@ pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu:
 }
 
 pub struct Renderer {
+    /// The main camera's eye and the size of one scene pixel per metre of
+    /// distance, for characters' detail levels.
+    skin_view: (glam::Vec3, f32),
     /// Set when the driver loses the device (see `Renderer::device_lost`).
     device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The window's surface. Shared with a loading screen's thread

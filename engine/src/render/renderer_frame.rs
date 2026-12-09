@@ -637,6 +637,13 @@ impl Renderer {
         self.view_eye = camera.eye();
         self.scene_view_proj = vp;
         if target == SceneUniformTarget::Main {
+            // What one scene pixel spans per metre of distance, for the
+            // characters' detail levels (Renderer::skin_level_of).
+            self.skin_view = (
+                camera.eye(),
+                2.0 * (camera.fov_y_degrees().to_radians() * 0.5).tan()
+                    / self.depth_texture.height().max(1) as f32,
+            );
             self.occlusion_view_proj = vp;
         }
         let light_dir = world.light().direction.normalize_or_zero();
@@ -825,6 +832,7 @@ impl Renderer {
                         m,
                         material,
                         vertices,
+                        &[],
                     )
                 },
             );

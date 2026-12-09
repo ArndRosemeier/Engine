@@ -744,6 +744,8 @@ pub struct GpuSkinnedMesh {
     pub vertex_buf: wgpu::Buffer,
     pub index_buf: wgpu::Buffer,
     pub index_count: u32,
+    /// Each detail level's indices in `index_buf` (level 0 the mesh).
+    levels: [std::ops::Range<u32>; 4],
     pub albedo_bind: wgpu::BindGroup,
     /// The shared maps the bind group uses, kept alive with it.
     _maps: Vec<Arc<SharedMap>>,
@@ -765,15 +767,25 @@ impl GpuSkinnedMesh {
         mesh: &SkinMesh,
         material: &SkinMesh,
         vertices: &[SkinnedVertex],
+        lods: &[Vec<u32>],
     ) -> Self {
         let vertex_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-vertices"),
             contents: bytemuck::cast_slice(vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        // The detail levels follow the mesh's own indices.
+        let mut indices = mesh.indices.clone();
+        let full = 0..mesh.indices.len() as u32;
+        let mut levels = [full.clone(), full.clone(), full.clone(), full];
+        for (k, lod) in lods.iter().take(3).enumerate() {
+            let start = indices.len() as u32;
+            indices.extend_from_slice(lod);
+            levels[k + 1] = start..indices.len() as u32;
+        }
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-indices"),
-            contents: bytemuck::cast_slice(&mesh.indices),
+            contents: bytemuck::cast_slice(&indices),
             usage: wgpu::BufferUsages::INDEX,
         });
         let (material, maps) = GpuMaterial::shared(
@@ -790,9 +802,15 @@ impl GpuSkinnedMesh {
             vertex_buf,
             index_buf,
             index_count: mesh.indices.len() as u32,
+            levels,
             albedo_bind: material.bind,
             _maps: maps,
         }
+    }
+
+    /// The indices to draw at detail `level` (0 to 3; see [`skin_level`]).
+    pub fn level(&self, level: usize) -> std::ops::Range<u32> {
+        self.levels[level.min(3)].clone()
     }
 
     /// Video memory of the vertex and index buffers (bytes).
@@ -828,6 +846,8 @@ pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<Skin
 /// character is drawn from the frame it is ready, a frame or two later.
 pub struct SkinPrep {
     pub vertices: Vec<Vec<SkinnedVertex>>,
+    /// Each mesh's coarser detail levels (see [`skin_lods`]).
+    pub lods: Vec<Vec<Vec<u32>>>,
     pub morph_table: Vec<[u32; 4]>,
     pub reach: Arc<SkinReach>,
 }
@@ -842,12 +862,69 @@ impl SkinPrep {
             .zip(&rows)
             .map(|(m, rows)| skinned_vertices(m, Some(rows)))
             .collect();
+        let lods = model.meshes.iter().map(skin_lods).collect();
         Self {
             vertices,
+            lods,
             morph_table,
             reach: Arc::new(SkinReach::of(model)),
         }
     }
+}
+
+/// How far (metres, model space) each detail level of a character may
+/// move its surface: level 0 is the mesh itself. A level is drawn where
+/// that is under one pixel (or one shadow texel), see [`skin_level`].
+pub const SKIN_LOD_ERROR: [f32; 4] = [0.0, 0.004, 0.012, 0.035];
+
+/// The detail level to draw a character with where one pixel (or shadow
+/// texel) is `footprint` metres across at its nearest point.
+pub fn skin_level(footprint: f32) -> usize {
+    SKIN_LOD_ERROR
+        .iter()
+        .rposition(|&e| e <= footprint)
+        .unwrap_or(0)
+}
+
+/// Coarser index lists over `mesh`'s own vertices for skin detail levels
+/// 1 to 3: about a half, a quarter and an eighth of the triangles, each
+/// stopping early where the surface would move more than its
+/// [`SKIN_LOD_ERROR`]. A level that would not drop a tenth of the
+/// triangles of the one before repeats it. Vertices stay as they are, so
+/// skin weights, morphs and UV seams carry over; townsfolk in the distance
+/// were drawn with every triangle in every pass (scene, motion vectors,
+/// shadows): 3.3 ms of the Oakhaven market's frame on an RTX 5070.
+pub fn skin_lods(mesh: &SkinMesh) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(3);
+    let tris = mesh.indices.len() / 3;
+    if tris < 64 || mesh.positions.is_empty() {
+        return out;
+    }
+    let bytes: &[u8] = bytemuck::cast_slice(&mesh.positions);
+    let Ok(adapter) = meshopt::VertexDataAdapter::new(bytes, 12, 0) else {
+        return out;
+    };
+    let scale = meshopt::simplify_scale(&adapter).max(1e-6);
+    let mut prev: &[u32] = &mesh.indices;
+    for (level, fraction) in [(1usize, 0.5f32), (2, 0.25), (3, 0.125)] {
+        let target = ((tris as f32 * fraction) as usize).max(16) * 3;
+        let cut = meshopt::simplify(
+            prev,
+            &adapter,
+            target,
+            SKIN_LOD_ERROR[level] / scale,
+            meshopt::SimplifyOptions::None,
+            None,
+        );
+        let keep = if cut.is_empty() || cut.len() * 10 > prev.len() * 9 {
+            prev.to_vec()
+        } else {
+            cut
+        };
+        out.push(keep);
+        prev = out.last().expect("just pushed");
+    }
+    out
 }
 
 /// How far a model's skin reaches from its joints, to bound a posed
@@ -1067,6 +1144,66 @@ mod tests {
         assert!((unused - Vec3::new(5.0, 0.0, 0.0)).length() < 1e-6);
         assert_eq!(world.morph_weights[0][0], 0.5);
         assert_eq!(world.morph_info[0], 1);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn far_characters_get_coarser_levels_that_keep_their_shape() {
+        // A ball of 0.3 m radius, 64 x 32 quads: a head-sized round shape.
+        let mut mesh = crate::anim::tests::morph_model(Vec::new(), &[]).meshes[0].clone();
+        let (cols, rows) = (64u32, 32u32);
+        mesh.positions.clear();
+        for r in 0..=rows {
+            let lat = std::f32::consts::PI * r as f32 / rows as f32;
+            for c in 0..=cols {
+                let lon = std::f32::consts::TAU * c as f32 / cols as f32;
+                mesh.positions
+                    .push(Vec3::new(lat.sin() * lon.cos(), lat.cos(), lat.sin() * lon.sin()) * 0.3);
+            }
+        }
+        mesh.indices.clear();
+        for r in 0..rows {
+            for c in 0..cols {
+                let a = r * (cols + 1) + c;
+                let b = a + cols + 1;
+                mesh.indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+        let lods = skin_lods(&mesh);
+        assert_eq!(lods.len(), 3);
+        let mut before = mesh.indices.len();
+        for (k, lod) in lods.iter().enumerate() {
+            assert!(lod.len().is_multiple_of(3) && !lod.is_empty());
+            assert!(
+                lod.len() < before,
+                "level {} keeps {} of {before}",
+                k + 1,
+                lod.len()
+            );
+            assert!(lod.iter().all(|&i| (i as usize) < mesh.positions.len()));
+            before = lod.len();
+            // Every kept triangle's centre lies near the ball's surface.
+            let worst = lod
+                .chunks(3)
+                .map(|t| {
+                    let c = (mesh.positions[t[0] as usize]
+                        + mesh.positions[t[1] as usize]
+                        + mesh.positions[t[2] as usize])
+                        / 3.0;
+                    (0.3 - c.length()).abs()
+                })
+                .fold(0.0f32, f32::max);
+            assert!(
+                worst < SKIN_LOD_ERROR[k + 1] * 2.0 + 0.002,
+                "level {}: {worst}",
+                k + 1
+            );
+        }
+        // Near the camera every triangle; one pixel of 2 cm allows level 2.
+        assert_eq!(skin_level(0.001), 0);
+        assert_eq!(skin_level(0.005), 1);
+        assert_eq!(skin_level(0.02), 2);
+        assert_eq!(skin_level(1.0), 3);
     }
 
     #[test]

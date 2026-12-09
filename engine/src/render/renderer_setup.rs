@@ -5,6 +5,16 @@
 use super::*;
 
 impl Renderer {
+    /// The detail level of a character with `bounds` in the main view:
+    /// the coarsest whose surface moves less than a scene pixel at its
+    /// nearest point. The depth prepass, the world pass and the motion
+    /// vectors all ask this, so they draw the same triangles.
+    pub(super) fn skin_level_of(&self, bounds: super::frustum::Bounds) -> usize {
+        let (eye, per_metre) = self.skin_view;
+        let near = (eye.distance(bounds.centre) - bounds.radius).max(0.0);
+        skinned::skin_level(near * per_metre)
+    }
+
     /// Why the GPU device was lost (a driver reset after a hang), if it was.
     pub fn device_lost(&self) -> Option<String> {
         self.device_lost.lock().ok().and_then(|slot| slot.clone())
@@ -474,6 +484,7 @@ impl Renderer {
         let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
         let portal_sight = portal_sight::PortalSight::new(&device);
         Ok(Self {
+            skin_view: (glam::Vec3::ZERO, 0.0),
             device_lost,
             ground_paint,
             pipeline_cache,
