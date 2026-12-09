@@ -2351,6 +2351,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_loose_skirt_is_cloth_that_stays_outside_a_bending_limb() {
         // A wide tube hanging round the limb, held only at its top.
         let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
@@ -2373,6 +2374,17 @@ mod tests {
         // Simulated through the bend, nothing of the limb comes through.
         let after = clipping(&dressed, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
         assert_eq!(after.total(), 0, "{after}");
+        // Far away it only rides on the skin, and swings on from there.
+        let bent = sample_joint_matrices(&dressed, 0, 1.0);
+        let mut cloth = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
+        cloth.follow(&dressed, &bent);
+        for (_, list) in cloth.offsets(&dressed, &bent) {
+            assert!(list.iter().all(|(_, d)| d.length() < 1e-5));
+        }
+        cloth.step(&dressed, &bent, 1.0 / 60.0);
+        let mut places = vec![];
+        cloth.write_positions(&mut places);
+        assert!(places.iter().flatten().all(|x| x.is_finite()));
     }
 
     #[test]

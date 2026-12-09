@@ -148,8 +148,91 @@ const UNDER_SIDE: f32 = 0.02;
 /// under it as it moves: a wide skirt swung onto a thigh.
 const BELOW_REACH: f32 = 0.25;
 
+/// How often (steps) a moving particle looks again for the skin under it:
+/// [`UNDER_NOW`] is far more than cloth moves in that time.
+const UNDER_EVERY: u32 = 3;
+
+/// How far apart (metres) the skin points a moving particle looks for under
+/// it are, at least.
+const BELOW_SPACING: f32 = 0.012;
+
 /// How far (metres) round a moving particle skin points count as under it.
 const UNDER_NOW: f32 = 0.05;
+
+/// Points binned in a box of cells (rebuilt each frame: cheaper than a hash
+/// map).
+struct PointGrid {
+    min: Vec3,
+    cell: f32,
+    dims: [i32; 3],
+    start: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl PointGrid {
+    fn new(ids: &[u32], at: impl Fn(u32) -> Vec3, cell: f32) -> Self {
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for &k in ids {
+            lo = lo.min(at(k));
+            hi = hi.max(at(k));
+        }
+        if ids.is_empty() {
+            (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
+        }
+        let d = ((hi - lo) / cell).floor();
+        let dims = [d.x as i32 + 1, d.y as i32 + 1, d.z as i32 + 1];
+        let n = (dims[0] * dims[1] * dims[2]) as usize;
+        let mut g = PointGrid {
+            min: lo,
+            cell,
+            dims,
+            start: vec![0; n + 1],
+            items: vec![0; ids.len()],
+        };
+        let cells: Vec<usize> = ids.iter().map(|&k| g.index(at(k))).collect();
+        for &c in &cells {
+            g.start[c + 1] += 1;
+        }
+        for c in 0..n {
+            g.start[c + 1] += g.start[c];
+        }
+        let mut fill = g.start.clone();
+        for (&k, &c) in ids.iter().zip(&cells) {
+            g.items[fill[c] as usize] = k;
+            fill[c] += 1;
+        }
+        g
+    }
+
+    fn coords(&self, p: Vec3) -> [i32; 3] {
+        let c = ((p - self.min) / self.cell).floor();
+        [c.x as i32, c.y as i32, c.z as i32]
+    }
+
+    fn index(&self, p: Vec3) -> usize {
+        let c = self.coords(p);
+        let c = [0, 1, 2].map(|a| c[a].clamp(0, self.dims[a] - 1));
+        ((c[2] * self.dims[1] + c[1]) * self.dims[0] + c[0]) as usize
+    }
+
+    /// Every point in the cells round `p` (within one cell of it).
+    fn near(&self, p: Vec3, mut f: impl FnMut(u32)) {
+        let c = self.coords(p);
+        for z in (c[2] - 1).max(0)..=(c[2] + 1).min(self.dims[2] - 1) {
+            for y in (c[1] - 1).max(0)..=(c[1] + 1).min(self.dims[1] - 1) {
+                let row = (z * self.dims[1] + y) * self.dims[0];
+                let (x0, x1) = ((c[0] - 1).max(0), (c[0] + 1).min(self.dims[0] - 1));
+                if x0 > x1 {
+                    continue;
+                }
+                let (a, b) = ((row + x0) as usize, (row + x1) as usize + 1);
+                for &k in &self.items[self.start[a] as usize..self.start[b] as usize] {
+                    f(k);
+                }
+            }
+        }
+    }
+}
 
 /// The skin points under each particle where it is now (besides those under
 /// it at rest), with how far over them it may be pushed (no further than it
@@ -162,38 +245,21 @@ fn under_now(
     free: &[f32],
     rides: &[bool],
 ) -> Vec<Vec<(u32, f32)>> {
-    let key = |p: Vec3| {
-        (
-            (p.x / UNDER_NOW).floor() as i32,
-            (p.y / UNDER_NOW).floor() as i32,
-            (p.z / UNDER_NOW).floor() as i32,
-        )
-    };
-    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
-    for &k in &cm.below {
-        cells.entry(key(skin[k as usize].0)).or_default().push(k);
-    }
+    let grid = PointGrid::new(&cm.below, |k| skin[k as usize].0, UNDER_NOW);
     let mut out = vec![vec![]; now.len()];
     let mut near: Vec<(f32, u32)> = vec![];
     for (i, &p) in now.iter().enumerate() {
         if free[i] <= 0.0 && !rides[i] {
             continue;
         }
-        let (cx, cy, cz) = key(p);
         near.clear();
-        for x in cx - 1..=cx + 1 {
-            for y in cy - 1..=cy + 1 {
-                for z in cz - 1..=cz + 1 {
-                    for &k in cells.get(&(x, y, z)).map_or(&[][..], |l| l.as_slice()) {
-                        let (q, n) = skin[k as usize];
-                        let d = p - q;
-                        if d.length() < UNDER_NOW && side_ok(d, n) {
-                            near.push((d.length(), k));
-                        }
-                    }
-                }
+        grid.near(p, |k| {
+            let (q, n) = skin[k as usize];
+            let d = p - q;
+            if d.length() < UNDER_NOW && side_ok(d, n) {
+                near.push((d.length(), k));
             }
-        }
+        });
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let made = cm.under_h[i].iter().copied().fold(f32::MAX, f32::min);
         // The nearest two of each layer: the skin of one does not hide another
@@ -324,8 +390,18 @@ impl ClothRig {
                     c.edge_clear.push(e.distance(x));
                 }
             }
-            c.below = below.into_iter().collect();
-            c.below.sort_unstable();
+            // One point per centimetre or so is enough to rest on.
+            let mut below: Vec<u32> = below.into_iter().collect();
+            below.sort_unstable();
+            let mut seen: std::collections::HashSet<(i32, i32, i32)> = Default::default();
+            c.below = below
+                .into_iter()
+                .filter(|&k| {
+                    let (si, sv) = skin_list[k as usize];
+                    let p = model.meshes[si].positions[sv as usize] / BELOW_SPACING;
+                    seen.insert((p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32))
+                })
+                .collect();
             meshes.push((mine, c));
         }
         // Inner layers first: each rests on what is under it. Where it lies
@@ -421,6 +497,23 @@ impl ClothRig {
                 }
             }
         }
+        // Only the skin points still looked at (thinning left some out).
+        let mut keep: Vec<Option<u32>> = vec![None; skin_list.len()];
+        let mut kept = vec![];
+        for c in &meshes {
+            for &k in c.under.iter().flatten().chain(&c.below) {
+                if keep[k as usize].is_none() {
+                    keep[k as usize] = Some(kept.len() as u32);
+                    kept.push(skin_list[k as usize]);
+                }
+            }
+        }
+        for c in &mut meshes {
+            for k in c.under.iter_mut().flatten().chain(&mut c.below) {
+                *k = keep[*k as usize].expect("kept");
+            }
+        }
+        let skin_list = kept;
         let skin_cloth = skin_list
             .iter()
             .map(|&(si, v)| {
@@ -446,25 +539,6 @@ impl ClothRig {
     /// How many particles it simulates.
     pub fn particles(&self) -> usize {
         self.meshes.iter().map(|m| m.vertex.len()).sum()
-    }
-
-    #[doc(hidden)]
-    pub fn describe(&self, mesh: usize, v: u32) -> String {
-        for (k, cm) in self.meshes.iter().enumerate() {
-            if cm.mesh == mesh {
-                if let Some(&p) = cm.of_vertex.get(&v) {
-                    let p = p as usize;
-                    return format!(
-                        "k{k} p{p} free {:.2} beyond {:.3} follow {:?} under {}",
-                        cm.free[p],
-                        cm.beyond[p],
-                        cm.follow[p],
-                        cm.under[p].len()
-                    );
-                }
-            }
-        }
-        "not cloth".into()
     }
 
     /// Mesh `mesh`'s vertices that the cloth moves, each with its slot in
@@ -623,6 +697,11 @@ pub struct Cloth {
     last_target: Vec<Vec<Vec3>>,
     /// Each particle's outward normal after the last step, per mesh.
     normals: Vec<Vec<Vec3>>,
+    /// The skin points under each particle (see `under_now`), per mesh,
+    /// looked for every few steps.
+    under: Vec<Vec<Vec<(u32, f32)>>>,
+    /// Steps taken.
+    steps: u32,
 }
 
 impl Cloth {
@@ -641,6 +720,8 @@ impl Cloth {
             last_caps: vec![],
             last_target: vec![],
             normals: vec![],
+            under: vec![],
+            steps: 0,
         }
     }
 
@@ -670,6 +751,29 @@ impl Cloth {
             return;
         }
         self.advance(model, mats, dt);
+    }
+
+    /// Puts the cloth where its skin weights carry it in pose `mats`, at
+    /// rest, without simulating: for a character too far away for the
+    /// swing to show (about a tenth of a step's cost). A later
+    /// [`Cloth::step`] goes on from there.
+    pub fn follow(&mut self, model: &AnimatedModel, mats: &[Mat4]) {
+        for (k, cm) in self.rig.meshes.iter().enumerate() {
+            let m = &model.meshes[cm.mesh];
+            for (i, &v) in cm.vertex.iter().enumerate() {
+                let p = skin_vertex(m, v as usize, mats).0;
+                self.now[k][i] = p;
+                self.was[k][i] = p;
+            }
+        }
+        self.started = true;
+        self.last_caps = posed_colliders(&model.colliders, mats);
+        self.last_target.clear();
+        self.normals = (self.rig.meshes.iter().zip(&self.now))
+            .map(|(cm, now)| particle_normals(now, &cm.tris, cm.flip))
+            .collect();
+        self.under.clear();
+        self.steps = 0;
     }
 
     fn advance(&mut self, model: &AnimatedModel, mats: &[Mat4], dt: f32) {
@@ -728,7 +832,13 @@ impl Cloth {
                 rides[i] = true;
             }
             let (now, was) = (&mut self.now[k], &mut self.was[k]);
-            let moved_under = under_now(cm, &skin, &self.rig.skin, now, &free, &rides);
+            if self.under.len() <= k {
+                self.under.resize(k + 1, vec![]);
+            }
+            if self.steps.is_multiple_of(UNDER_EVERY) || self.under[k].len() != now.len() {
+                self.under[k] = under_now(cm, &skin, &self.rig.skin, now, &free, &rides);
+            }
+            let moved_under = &self.under[k];
             let from_target = self
                 .last_target
                 .get(k)
@@ -847,10 +957,11 @@ impl Cloth {
                             }
                         }
                         // Out of the limbs, on the side it was on.
-                        for (c, &(a, b, r)) in caps_now.iter().enumerate() {
-                            if near[i] & (1 << c) == 0 {
-                                continue;
-                            }
+                        let mut bits = near[i];
+                        while bits != 0 {
+                            let c = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let (a, b, r) = caps_now[c];
                             let r = (r + cm.beyond[i])
                                 .min(cm.clear.get(i * nc + c).copied().unwrap_or(f32::MAX));
                             let on = closest_on(a, b, now[i]);
@@ -880,10 +991,11 @@ impl Cloth {
                         {
                             continue;
                         }
-                        for (c, &(ca, cb, r)) in caps_now.iter().enumerate() {
-                            if mask & (1 << c) == 0 {
-                                continue;
-                            }
+                        let mut bits = mask;
+                        while bits != 0 {
+                            let c = bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let (ca, cb, r) = caps_now[c];
                             let r = (r + cm.beyond[ai].min(cm.beyond[bi]))
                                 .min(cm.edge_clear.get(e * nc + c).copied().unwrap_or(f32::MAX));
                             let (t, on_edge, on_axis) = closest_between(now[ai], now[bi], ca, cb);
@@ -941,6 +1053,7 @@ impl Cloth {
             self.normals[k] = particle_normals(&self.now[k], &cm.tris, cm.flip);
         }
         self.last_caps = caps;
+        self.steps = self.steps.wrapping_add(1);
     }
 
     /// Where the cloth is: per mesh of the model, (vertex, offset from its

@@ -352,7 +352,12 @@ impl Renderer {
         // Loose cloth: each dressed character's steps with its new pose, on
         // the frame's threads (a tunic's skirt is about a thousand particles).
         self.cloths.retain(|id, _| world.contains_animated(*id));
-        let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth)> = vec![];
+        // Characters further from the camera than CLOTH_NEAR (with a few
+        // metres' grace before they stop) only carry their cloth on their
+        // skin: the swing does not show there, and a crowd would cost
+        // milliseconds a head.
+        let eye = world.camera().eye();
+        let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth, bool)> = vec![];
         for (i, (id, anim)) in animated.iter().enumerate() {
             let model = anim.animator.model();
             let Some(rig) = &model.cloth else {
@@ -360,18 +365,27 @@ impl Renderer {
                 continue;
             };
             let key = Arc::as_ptr(model) as usize;
-            let cloth = match self.cloths.remove(*id) {
-                Some((k, c)) if k == key => c,
-                _ => crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
+            let (cloth, was_near) = match self.cloths.remove(*id) {
+                Some((k, c, near)) if k == key => (c, near),
+                _ => (
+                    crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
+                    false,
+                ),
             };
-            cloth_jobs.push((i, cloth));
+            let far = anim.transform.w_axis.truncate().distance(eye);
+            let near = far < CLOTH_NEAR || (was_near && far < CLOTH_NEAR + CLOTH_GRACE);
+            cloth_jobs.push((i, cloth, near));
         }
         if !cloth_jobs.is_empty() {
             let poses = &self.poses;
             let animated = &animated;
-            let step = |_: &mut (), _: usize, job: &mut (usize, crate::cloth::Cloth)| {
+            let step = |_: &mut (), _: usize, job: &mut (usize, crate::cloth::Cloth, bool)| {
                 let model = animated[job.0].1.animator.model();
-                job.1.step(model, &poses[job.0], particle_dt);
+                if job.2 {
+                    job.1.step(model, &poses[job.0], particle_dt);
+                } else {
+                    job.1.follow(model, &poses[job.0]);
+                }
             };
             if cloth_jobs.len() > 1 {
                 crate::parallel::frame_each_mut(&mut cloth_jobs, || (), step);
@@ -379,7 +393,10 @@ impl Renderer {
                 step(&mut (), 0, &mut cloth_jobs[0]);
             }
         }
-        let mut cloth_of: HashMap<usize, crate::cloth::Cloth> = cloth_jobs.into_iter().collect();
+        let mut cloth_of: HashMap<usize, (crate::cloth::Cloth, bool)> = cloth_jobs
+            .into_iter()
+            .map(|(i, c, near)| (i, (c, near)))
+            .collect();
         self.cpu_spans.mark("sync.cloth", &mut t);
         // A model's first drawing: its vertices, morph table, reach and
         // map hashes are made on a background thread (SkinPrep); here only
@@ -438,9 +455,9 @@ impl Renderer {
             }
             let mut places = std::mem::take(&mut self.cloth_places);
             places.clear();
-            if let Some(cloth) = cloth_of.remove(&i) {
+            if let Some((cloth, near)) = cloth_of.remove(&i) {
                 cloth.write_positions(&mut places);
-                self.cloths.insert(*id, (key, cloth));
+                self.cloths.insert(*id, (key, cloth, near));
             }
             match self.gpu_skinned.get_mut(id) {
                 Some(gpu) => {
@@ -1288,3 +1305,9 @@ impl Renderer {
         shadow_buffers_changed
     }
 }
+
+/// How near the camera (metres) a character's loose cloth is simulated;
+/// further away it rides on the skin.
+const CLOTH_NEAR: f32 = 25.0;
+/// How much further a simulated character may go before it stops.
+const CLOTH_GRACE: f32 = 5.0;
