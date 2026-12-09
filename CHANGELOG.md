@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.234 (2026-12-09)
+
+- Load self-contained glTF/GLB models and animations directly from memory (Model::load_bytes, Model::load_scene_bytes, AnimatedModel::load_bytes, and their *_with forms)
+
 ## 0.233 (2026-12-09)
 
 - Sharper textures while TAA upscales: below 100% render scale, ground, material and leaf textures pick the mip the window's own pixels would, so cobbles keep more of their detail
