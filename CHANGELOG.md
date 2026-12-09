@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.228 (2026-12-09)
 
-- Distant shadows draw trees and props with a sixth of their triangles: the far sun cascade is cheaper, same look
+- Loading screens can draw pictures in meshes of their own: SkinUi::image_texture gives a skin image's texture (tiling if asked), and LoadingScreen::images reads them on the main thread too, so the fade shows them
 
 ## 0.227 (2026-12-09)
 
