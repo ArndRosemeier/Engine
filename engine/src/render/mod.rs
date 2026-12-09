@@ -1070,6 +1070,11 @@ pub struct Renderer {
     /// belongs to (`Arc::as_ptr`) and whether it was near enough to
     /// simulate last frame; stepped as it is drawn.
     cloths: HashMap<EntityId, (usize, crate::cloth::Cloth, bool)>,
+    /// New cloth easing in from the rest pose, made beside the frame
+    /// (per character and model).
+    cloth_warm: crate::parallel::Beside<(EntityId, usize), crate::cloth::Cloth>,
+    /// Characters whose cloth is being eased in.
+    cloth_warming: HashSet<EntityId>,
     /// Scratch: one character's cloth places for the GPU.
     cloth_places: Vec<[f32; 4]>,
     /// Shared static/source buffers and morph table keyed by `Arc::as_ptr` of

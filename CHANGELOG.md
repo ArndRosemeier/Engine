@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.243 (2026-12-09)
+
+- New cloth eases in beside the frame: a character that appears no longer costs about 45 ms of the main thread for its cloth
+
 ## 0.242 (2026-12-09)
 
 - Characters whose dressing hides a garment whole no longer crash on their first frame (an empty index buffer)
