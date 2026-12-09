@@ -371,6 +371,9 @@ impl Renderer {
         // cloth on their skin: the swing does not show there, and a crowd
         // would cost milliseconds a head.
         self.cloths.retain(|id, _| world.contains_animated(*id));
+        self.cloth_warming.retain(|id| world.contains_animated(*id));
+        self.cloth_warm
+            .retain(|(id, _)| world.contains_animated(*id));
         let eye = world.camera().eye();
         let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth, bool)> = vec![];
         for (i, (id, anim)) in animated.iter().enumerate() {
@@ -380,15 +383,40 @@ impl Renderer {
                 continue;
             };
             let key = Arc::as_ptr(model) as usize;
-            let (cloth, was_near) = match self.cloths.remove(*id) {
-                Some((k, c, near)) if k == key => (c, near),
+            let (mut cloth, was_near, fresh) = match self.cloths.remove(*id) {
+                Some((k, c, near)) if k == key => (c, near, false),
                 _ => (
                     crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
                     false,
+                    true,
                 ),
             };
             let far = anim.transform.w_axis.truncate().distance(eye);
-            let near = far < CLOTH_NEAR || (was_near && far < CLOTH_NEAR + CLOTH_GRACE);
+            let mut near = far < CLOTH_NEAR || (was_near && far < CLOTH_NEAR + CLOTH_GRACE);
+            // New cloth eases in from the rest pose (tens of steps, tens of
+            // milliseconds): that is done beside the frame, and the cloth
+            // rides on the skin until it is ready.
+            if near && (fresh || self.cloth_warming.contains(*id)) {
+                let job = (**id, key);
+                let (model, rig) = (Arc::clone(model), Arc::clone(rig));
+                let pose = anim
+                    .animator
+                    .cached_skin_matrices()
+                    .expect("finalize_animated_poses populated skin matrices")
+                    .to_vec();
+                let ready = self.cloth_warm.ready(job, move || {
+                    let mut c = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
+                    c.step(&model, &pose, 0.0);
+                    c
+                });
+                if ready {
+                    cloth = self.cloth_warm.take(&job).expect("ready");
+                    self.cloth_warming.remove(*id);
+                } else {
+                    self.cloth_warming.insert(**id);
+                    near = false;
+                }
+            }
             cloth_jobs.push((i, cloth, near));
         }
         if !cloth_jobs.is_empty() {
