@@ -153,6 +153,7 @@ const UNDER_NOW: f32 = 0.05;
 fn under_now(
     cm: &ClothMesh,
     skin: &[(Vec3, Vec3)],
+    of: &[(usize, u32)],
     now: &[Vec3],
     free: &[f32],
     rides: &[bool],
@@ -191,7 +192,21 @@ fn under_now(
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let made = cm.under_h[i].iter().copied().fold(f32::MAX, f32::min);
-        out[i] = near.iter().take(4).map(|&(_, k)| (k, made)).collect();
+        // The nearest two of each layer: the skin of one does not hide another
+        // under it (a glove's cuff over a sleeve's).
+        let mut taken: Vec<(usize, u8)> = vec![];
+        for &(_, k) in near.iter() {
+            let mesh = of[k as usize].0;
+            match taken.iter_mut().find(|t| t.0 == mesh) {
+                Some(t) if t.1 >= 2 => continue,
+                Some(t) => t.1 += 1,
+                None => taken.push((mesh, 1)),
+            }
+            out[i].push((k, made));
+            if out[i].len() >= 8 {
+                break;
+            }
+        }
     }
     out
 }
@@ -709,7 +724,7 @@ impl Cloth {
                 rides[i] = true;
             }
             let (now, was) = (&mut self.now[k], &mut self.was[k]);
-            let moved_under = under_now(cm, &skin, now, &free, &rides);
+            let moved_under = under_now(cm, &skin, &self.rig.skin, now, &free, &rides);
             let from_target = self
                 .last_target
                 .get(k)
