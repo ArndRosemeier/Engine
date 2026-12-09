@@ -180,7 +180,7 @@ impl AnimatedModel {
             // Watched out to the cover reach: a leg striding through a flared skirt
             // starts further in than the meter watches.
             let found = clipping_within(self, &layers, &list, style.cover_reach)?;
-            leave_out(&mut self.meshes, &found.spots);
+            leave_out(&mut self.meshes, &found.spots, &found.watched);
         }
         Ok(layers)
     }
@@ -198,6 +198,8 @@ pub struct Clipping {
     pub spots: Vec<(usize, u32)>,
     /// Mesh material names, for the report.
     names: Vec<String>,
+    /// Every watched inner vertex (covered by an outer layer in the rest pose).
+    watched: Vec<(usize, u32)>,
 }
 
 impl Clipping {
@@ -356,7 +358,8 @@ fn clipping_within(
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 8)
-        .min(poses.len().max(1));
+        // A thread is worth it from about four poses on.
+        .min((poses.len() / 4).max(1));
     let results: Vec<Vec<(usize, u32, f32)>> = if threads <= 1 {
         poses.iter().map(|p| measure(*p)).collect()
     } else {
@@ -388,11 +391,18 @@ fn clipping_within(
     pairs.sort();
     spots.sort_unstable();
     spots.dedup();
+    let mut watched: Vec<(usize, u32)> = watch
+        .iter()
+        .flat_map(|(i, _, vs)| vs.iter().map(|v| (layers[*i].mesh, *v)))
+        .collect();
+    watched.sort_unstable();
+    watched.dedup();
     Ok(Clipping {
         pairs,
         deepest,
         spots,
         names: model.meshes.iter().map(|m| m.material.clone()).collect(),
+        watched,
     })
 }
 
@@ -843,14 +853,26 @@ fn cover(meshes: &mut [SkinMesh], layers: &[Layered], style: &DressStyle) {
     }
 }
 
-/// Drops every triangle with a vertex in `spots` ((mesh, vertex) pairs).
-fn leave_out(meshes: &mut [SkinMesh], spots: &[(usize, u32)]) {
+/// Drops every triangle touching a vertex in `spots` ((mesh, vertex) pairs)
+/// or a covered (`watched`) neighbour of one: a crossing seen at one sampled
+/// time spreads a little before and after it. Only covered vertices grow it,
+/// so what goes reaches at most one triangle past what the outer layer covers.
+fn leave_out(meshes: &mut [SkinMesh], spots: &[(usize, u32)], watched: &[(usize, u32)]) {
     let mut by_mesh: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
     for (m, v) in spots {
         by_mesh.entry(*m).or_default().insert(*v);
     }
-    for (m, vs) in by_mesh {
+    for (m, mut vs) in by_mesh {
         let mesh = &mut meshes[m];
+        let ring: Vec<u32> = mesh
+            .indices
+            .chunks_exact(3)
+            .filter(|t| t.iter().any(|v| vs.contains(v)))
+            .flatten()
+            .copied()
+            .filter(|v| watched.binary_search(&(m, *v)).is_ok())
+            .collect();
+        vs.extend(ring);
         let kept: Vec<u32> = mesh
             .indices
             .chunks_exact(3)
@@ -949,7 +971,7 @@ mod tests {
         joint_of: impl Fn(f32) -> [f32; 2],
         material: &str,
     ) -> SkinMesh {
-        let (rings, sides) = (12usize, 16usize);
+        let (rings, sides) = (8usize, 12usize);
         let mut m = SkinMesh {
             positions: vec![],
             normals: vec![],
@@ -1064,7 +1086,7 @@ mod tests {
         assert_eq!(after.total(), 0, "{after}");
         // And the skin deep under the sleeve is left out; near its cuffs it stays.
         let skin_tris = dressed.meshes[0].indices.len() / 3;
-        assert!(skin_tris < 12 * 16 * 2, "covered skin is cut: {skin_tris}");
+        assert!(skin_tris < 8 * 12 * 2, "covered skin is cut: {skin_tris}");
         assert!(skin_tris > 0);
     }
 
