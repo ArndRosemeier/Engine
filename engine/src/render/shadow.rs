@@ -2020,6 +2020,18 @@ impl ShadowGpu {
         ));
     }
 
+    /// One texel of sun cascade `slot`'s map as last drawn, in metres
+    /// (0 when it is not drawn).
+    pub fn cascade_texel(&self, slot: usize) -> f32 {
+        self.cascade_drawn
+            .get(slot)
+            .copied()
+            .flatten()
+            .map_or(0.0, |c| {
+                2.0 * cascade_reach(c.radius) / self.map_size as f32
+            })
+    }
+
     /// Where the far view's cascade was last drawn round, if it is on.
     pub fn view_cascade_focus(&self) -> Option<Vec3> {
         self.cascade_drawn[VIEW_CASCADE].map(|c| c.focus)

@@ -411,6 +411,13 @@ impl Renderer {
                 if let Some(more) = static_compact.get(&i) {
                     compact.extend_from_slice(more);
                 }
+                // Sun cascades skip casters smaller than one of their
+                // texels; lamp faces keep everything.
+                let min_radius = if slot < CASCADES {
+                    instance_cull::shadow_min_radius(self.shadow.cascade_texel(slot))
+                } else {
+                    0.0
+                };
                 self.dispatch_instance_cull(
                     &mut view_encoder,
                     frustum,
@@ -418,6 +425,7 @@ impl Renderer {
                     CullView::Shadow,
                     None,
                     None,
+                    min_radius,
                 );
             }
             self.gpu_stats.indirect_draws += u32::try_from(

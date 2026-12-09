@@ -881,6 +881,7 @@ impl Renderer {
                 CullView::Main,
                 None,
                 selection.pack.as_ref().map(|p| &p.rows),
+                0.0,
             );
             selection
         } else {
@@ -999,6 +1000,7 @@ impl Renderer {
                     CullView::Main,
                     Some(&hiz),
                     main_cull.pack.as_ref().map(|p| &p.rows),
+                    0.0,
                 );
                 {
                     let (args, used) = self.instance_cull.args_in_use();

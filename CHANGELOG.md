@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.227 (2026-12-09)
+
+- Sun cascades skip casters smaller than one of their texels: the far cascade no longer draws every bush and stone of a forest
+
 ## 0.226 (2026-12-09)
 
 - Automatic occlusion culling weighs what it hides by triangles and counts instanced props (stalls, crates, plants) too, so it switches on in towns where it pays
