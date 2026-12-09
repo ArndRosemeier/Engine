@@ -28,6 +28,7 @@
 //! canyon floor instead of climbing over them.
 
 use crate::proc::Noise;
+use glam::Vec3;
 
 /// Samples used to find the mass level that leaves `cover` of the land on top.
 const QUANTILE_SAMPLES: usize = 4096;
@@ -250,6 +251,139 @@ impl Mesas {
         out
     }
 }
+
+/// Rock on steep ground: beds of rock in courses, each split into blocks
+/// by joints, standing out of the face, where a smooth heightmap wall
+/// would be. Return one from
+/// [`crate::stream::WorldGenerator::cliff_face`] and the voxel ground
+/// near the camera pushes its steep faces out by [`Self::relief`]: the
+/// wall itself gets ledges, overhangs and blocks, in the ground's own
+/// painted rock, solid to walk against. Gentle ground is left as it is.
+///
+/// ```
+/// use engine::landform::CliffFace;
+/// let granite = CliffFace::new(1.0).beds(3.0).depth(1.6).joints(5.0);
+/// let r = granite.relief(glam::Vec3::new(10.0, 4.0, -3.0));
+/// assert!(r >= 0.0 && r <= granite.max_relief());
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CliffFace {
+    /// How fully the face is rock (0 none, 1 all of it).
+    pub amount: f32,
+    /// Thickness of one bed (course), metres.
+    pub bed_m: f32,
+    /// How far the blocks stand out of the face at most, metres.
+    pub depth_m: f32,
+    /// Usual length of a block along a bed, metres.
+    pub joint_m: f32,
+    /// Small knobs and hollows on every block, metres.
+    pub rough_m: f32,
+    /// How far the beds wander up and down along the face, metres.
+    pub wander_m: f32,
+    /// Ground steeper than this (metres of rise per metre) starts to show
+    /// rock; it is fully rock from 0.8 steeper.
+    pub min_slope: f32,
+    pub seed: u32,
+}
+
+impl CliffFace {
+    /// Granite-like courses at `amount` (0..1) of their full depth.
+    pub fn new(amount: f32) -> Self {
+        Self {
+            amount: amount.clamp(0.0, 1.0),
+            bed_m: 3.0,
+            depth_m: 1.6,
+            joint_m: 5.0,
+            rough_m: 0.3,
+            wander_m: 1.2,
+            min_slope: 1.1,
+            seed: 0,
+        }
+    }
+
+    /// Bed thickness in metres (at least 0.5).
+    pub fn beds(mut self, m: f32) -> Self {
+        self.bed_m = m.max(0.5);
+        self
+    }
+
+    /// How far the blocks stand out at most, metres.
+    pub fn depth(mut self, m: f32) -> Self {
+        self.depth_m = m.clamp(0.0, CLIFF_FACE_MAX_DEPTH_M);
+        self
+    }
+
+    /// Block length along a bed, metres (at least 0.5).
+    pub fn joints(mut self, m: f32) -> Self {
+        self.joint_m = m.max(0.5);
+        self
+    }
+
+    /// Knobs and hollows on the blocks, metres.
+    pub fn rough(mut self, m: f32) -> Self {
+        self.rough_m = m.clamp(0.0, 1.0);
+        self
+    }
+
+    /// How far the beds wander up and down along the face, metres.
+    pub fn wander(mut self, m: f32) -> Self {
+        self.wander_m = m.max(0.0);
+        self
+    }
+
+    /// Slope (rise per run) where the rock starts.
+    pub fn min_slope(mut self, s: f32) -> Self {
+        self.min_slope = s.max(0.0);
+        self
+    }
+
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// The most [`Self::relief`] gives, metres.
+    pub fn max_relief(&self) -> f32 {
+        self.amount * (self.depth_m + self.rough_m)
+    }
+
+    /// How far the rock stands out of a steep face at `p`, metres (0 in a
+    /// joint, up to [`Self::max_relief`] on a block's face).
+    pub fn relief(&self, p: Vec3) -> f32 {
+        use crate::vegetation::rng::{noise2, noise3, smoothstep};
+        if self.amount <= 0.0 {
+            return 0.0;
+        }
+        let s = self.seed.wrapping_mul(0x9e37_79b9);
+        let wander = noise2(s ^ 0x51, p.x / 45.0, p.z / 45.0) * self.wander_m;
+        let t = (p.y + wander) / self.bed_m;
+        let bed = t.floor();
+        let f = t - bed;
+        let bs = s ^ (bed as i32 as u32).wrapping_mul(0x85eb_ca6b);
+        // Upright joints split a bed into blocks; each block its own depth.
+        let j = noise2(bs ^ 0x1f, p.x / self.joint_m, p.z / self.joint_m);
+        let joint = smoothstep(0.03, 0.22, j.abs());
+        let deep = 0.5
+            + 0.5
+                * noise2(
+                    bs ^ 0x2b,
+                    p.x / (self.joint_m * 1.6),
+                    p.z / (self.joint_m * 1.6),
+                );
+        // Across a bed: a rounded foot, a broad face, a worn top edge with
+        // the bedding joint above it.
+        let across = smoothstep(0.0, 0.28, f) * (1.0 - 0.9 * smoothstep(0.78, 1.0, f));
+        let block = across * joint;
+        let knobs = noise3(s ^ 0x77, p / 1.1) * 0.6 + noise3(s ^ 0x99, p / 0.45) * 0.4;
+        let r = self.depth_m * (0.3 + 0.7 * deep) * block
+            + self.rough_m * (0.5 + 0.5 * knobs) * (0.3 + 0.7 * block);
+        (r * self.amount).max(0.0)
+    }
+}
+
+/// The deepest [`CliffFace::depth`] allows, metres: the voxel ground looks
+/// this far (and a little more) round a column for the face it pushes out.
+pub const CLIFF_FACE_MAX_DEPTH_M: f32 = 4.0;
 
 #[cfg(test)]
 mod tests {

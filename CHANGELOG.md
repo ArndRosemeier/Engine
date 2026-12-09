@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.222 (2026-12-09)
+
+- Cliff faces: gorges, road cuts and cliffs stand in rock beds and jointed blocks near the camera instead of smooth walls (WorldGenerator::cliff_face, landform::CliffFace, examples/cliff_faces)
+
 ## 0.221 (2026-12-08)
 
 - Reeds: reed_model, bulrush clumps for the shallows of lakes and ponds

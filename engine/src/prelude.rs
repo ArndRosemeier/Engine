@@ -46,7 +46,7 @@ pub use crate::hud::Anchor;
 pub use crate::input::{Input, Key, MouseButton};
 pub use crate::labels::Label;
 pub use crate::lamps::{Lamp, LampId, LampShape};
-pub use crate::landform::{MesaSample, Mesas};
+pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
 pub use crate::limits::EngineLimits;
