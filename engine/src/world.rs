@@ -1150,6 +1150,8 @@ pub struct World {
     pointer_lock: bool,
     /// Whether the game wants the window borderless fullscreen.
     fullscreen: bool,
+    /// Ctrl+Enter / Alt+Enter flip `fullscreen` (on unless the game turns it off).
+    fullscreen_shortcut: bool,
     /// Settings bind-listen: Esc cancels listen only (no close / unlock / quit).
     bind_listen: bool,
     escape_quits: bool,
@@ -1440,6 +1442,7 @@ impl Default for World {
             default_water_material: None,
             pointer_lock: false,
             fullscreen: false,
+            fullscreen_shortcut: true,
             bind_listen: false,
             escape_quits: true,
             loading: Default::default(),
