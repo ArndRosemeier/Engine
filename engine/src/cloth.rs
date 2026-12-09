@@ -365,6 +365,25 @@ impl ClothRig {
         self.meshes.iter().map(|m| m.vertex.len()).sum()
     }
 
+    #[doc(hidden)]
+    pub fn describe(&self, mesh: usize, v: u32) -> String {
+        for (k, cm) in self.meshes.iter().enumerate() {
+            if cm.mesh == mesh {
+                if let Some(&p) = cm.of_vertex.get(&v) {
+                    let p = p as usize;
+                    return format!(
+                        "k{k} p{p} free {:.2} beyond {:.3} follow {:?} under {}",
+                        cm.free[p],
+                        cm.beyond[p],
+                        cm.follow[p],
+                        cm.under[p].len()
+                    );
+                }
+            }
+        }
+        "not cloth".into()
+    }
+
     /// Mesh `mesh`'s vertices that the cloth moves, each with its slot in
     /// [`Cloth::write_positions`] (empty for a mesh without cloth).
     pub fn slots(&self, mesh: usize) -> HashMap<u32, u32> {
@@ -667,7 +686,7 @@ impl Cloth {
                         caps_was.iter().zip(&caps_now).enumerate()
                     {
                         let off = q - closest_on(a, b, q);
-                        sides[i * nc + c] = off.normalize_or_zero();
+                        sides[i * nc + c] = off;
                         let reach = r + NEAR_LIMB;
                         if off.length() < reach || q.distance(closest_on(a2, b2, q)) < reach {
                             near[i] |= 1 << c;
@@ -684,8 +703,7 @@ impl Cloth {
                     let q = (now[a as usize] + now[b as usize]) * 0.5;
                     for (c, &(ca, cb, _)) in caps_was.iter().enumerate() {
                         if mask & (1 << c) != 0 {
-                            edge_sides[e * nc + c] =
-                                (q - closest_on(ca, cb, q)).normalize_or_zero();
+                            edge_sides[e * nc + c] = q - closest_on(ca, cb, q);
                         }
                     }
                 }
@@ -744,8 +762,7 @@ impl Cloth {
                             if len >= r {
                                 continue;
                             }
-                            let side =
-                                Some(sides[i * nc + c]).filter(|d| d.length_squared() > 1e-6);
+                            let side = Some(sides[i * nc + c]).filter(|d| d.length() > 0.5 * r);
                             match side {
                                 Some(d) if off.dot(d) < 0.0 || len <= 1e-6 => {
                                     now[i] = on + d.normalize() * r;
@@ -778,10 +795,11 @@ impl Cloth {
                             let side = edge_sides[e * nc + c];
                             // Crossed to the far side: back to its own side;
                             // else straight out.
-                            let dir = if side.length_squared() > 1e-6
+                            // (Only an edge that was clear of the limb has a side.)
+                            let dir = if side.length() > 0.5 * r
                                 && (off.dot(side) < 0.0 || len <= 1e-6)
                             {
-                                side
+                                side.normalize()
                             } else if len > 1e-6 {
                                 off / len
                             } else {
@@ -795,8 +813,10 @@ impl Cloth {
                             if sum <= 1e-9 {
                                 continue;
                             }
-                            now[ai] += corr * (wa * (1.0 - t) / sum);
-                            now[bi] += corr * (wb * t / sum);
+                            // (Never further than the point itself moves: an
+                            // edge held at one end is pushed at its free end.)
+                            now[ai] += corr * (wa * (1.0 - t) / sum).min(1.0);
+                            now[bi] += corr * (wb * t / sum).min(1.0);
                         }
                     }
                     // Cloth does not stretch (it may bunch up): last, so what is
