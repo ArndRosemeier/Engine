@@ -28,7 +28,9 @@ impl Renderer {
                 let mut counts = self.occlusion.counts();
                 counts.tris_tested += self.instance_tris.tested;
                 counts.tris_hidden += self.instance_tris.hidden();
-                let candidates = self.draw_opaque.len() + self.batch_opaque.len();
+                let candidates = self.gpu_scene.as_ref().map_or(0, |s| s.slots.len())
+                    + self.draw_opaque.len()
+                    + self.batch_opaque.len();
                 self.occlusion_auto.decide(candidates, counts)
             }
         };
@@ -960,7 +962,14 @@ impl Renderer {
 
         self.cpu_spans.mark("world.probes_fx", &mut t);
         let live = world.living_in();
-        self.collect_draws(world, live, true);
+        let scene_rows = self.sync_gpu_scene(world, live);
+        self.collect_draws(world, live, true, scene_rows.is_some());
+        if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
+            self.voxel
+                .visible_in_into(&self.frustum, &mut self.main_voxel_draws);
+        } else {
+            self.main_voxel_draws.clear();
+        }
         self.cpu_spans.mark("world.collect_draws", &mut t);
         self.prepare_terrain_bundle(world);
         let submit = world.instance_submit();
@@ -979,7 +988,6 @@ impl Renderer {
         } else {
             MainCullSelection::none()
         };
-        let scene_rows = self.sync_gpu_scene(world, live);
         let occlusion_ids = if let Some(rows) = scene_rows {
             // The GPU scene: phase 1 draws what was seen last frame; without
             // occlusion culling the view test alone decides, right away.
@@ -1141,6 +1149,11 @@ impl Renderer {
             main_uniform_slot,
         );
         self.cpu_spans.mark("world.record_opaque", &mut t);
+        if world.space_draws_environment(live) {
+            if let Some(clip) = self.clipmap.as_mut() {
+                clip.encode_grass_cull(&self.device, &self.queue, encoder, &self.frustum);
+            }
+        }
         // With a prepass the world pass keeps its depth: hidden fragments
         // then fail the depth test before any shading runs.
         let own_depth = world.debug_shading & 65536 != 0;

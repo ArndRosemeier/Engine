@@ -14,12 +14,19 @@
 //! same sets projected from the side. Where the generator paints nothing
 //! the ground keeps its procedural look.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use glam::Vec2;
 
 use crate::error::{EngineError, EngineResult};
 use crate::texgen::TextureLayer;
+
+static NEXT_LAYERS_REV: AtomicU64 = AtomicU64::new(1);
+
+fn next_layers_rev() -> u64 {
+    NEXT_LAYERS_REV.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Paint maps with cells this big (m) or bigger average several points per
 /// cell ([`PaintMap::build`]).
@@ -37,6 +44,7 @@ pub const CELL_LAYERS: usize = 4;
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
 #[derive(Clone, Debug)]
 pub struct GroundLayers {
+    rev: u64,
     layers: Vec<Arc<TextureLayer>>,
     crops: [Option<Crop>; MAX_GROUND_LAYERS],
     joints: [f32; MAX_GROUND_LAYERS],
@@ -131,6 +139,7 @@ impl GroundLayers {
             )));
         }
         Ok(Self {
+            rev: next_layers_rev(),
             layers: layers.into_iter().map(Arc::new).collect(),
             crops: [None; MAX_GROUND_LAYERS],
             joints: [0.0; MAX_GROUND_LAYERS],
@@ -158,6 +167,7 @@ impl GroundLayers {
             )));
         }
         self.crops[layer] = Some(Crop { color, distance });
+        self.rev = next_layers_rev();
         Ok(self)
     }
 
@@ -175,6 +185,7 @@ impl GroundLayers {
             )));
         }
         self.joints[layer] = amount;
+        self.rev = next_layers_rev();
         Ok(self)
     }
 
@@ -196,6 +207,7 @@ impl GroundLayers {
         }
         self.strata[layer] = Some(strata);
         self.strata_luma[layer] = mean_luma(&self.layers[layer]);
+        self.rev = next_layers_rev();
         Ok(self)
     }
 
@@ -213,7 +225,12 @@ impl GroundLayers {
             )));
         }
         self.stones[layer] = Some(stones);
+        self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    pub(crate) fn rev(&self) -> u64 {
+        self.rev
     }
 
     pub fn stones(&self) -> &[Option<Stones>; MAX_GROUND_LAYERS] {

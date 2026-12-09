@@ -1,6 +1,10 @@
 //! GPU clipmap: static grids displaced by a WGSL height formula.
 
-use super::grass::{GrassUniform, BLADE_VERTICES, STONE_VERTICES};
+use super::frustum::Frustum;
+use super::grass::{
+    GrassCullUniform, GrassUniform, BLADE_VERTICES, GRASS_BLADE_BYTES, INDIRECT_TEMPLATE,
+    STONE_INDICES, STONE_INSTANCE_BYTES,
+};
 use crate::proc_terrain::{ClipmapConfig, ProcTerrain, TerrainLayers, TerrainParamsUniform};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -72,7 +76,9 @@ struct FrameUniform {
 
 const _: () = assert!(std::mem::size_of::<FrameUniform>() == 192);
 
-const SHADER: &str = r#"
+/// Shared terrain uniform declarations, noise, height field and ground_mix
+/// used by both the clipmap render shader and the grass/stone compute shader.
+const TERRAIN_COMMON_WGSL: &str = r#"
 struct TerrainParams {
     seed: u32,
     _pad0: u32,
@@ -106,20 +112,6 @@ struct FrameUniform {
     sky_down: vec4<f32>,
 };
 
-fn frame_light() -> SceneLight {
-    var light: SceneLight;
-    light.dir = normalize(frame.light_dir);
-    light.color = frame.light_color;
-    light.ambient = frame.ambient;
-    light.sky_up = frame.sky_up.rgb;
-    light.sky_horizon = frame.sky_horizon.rgb;
-    light.sky_down = frame.sky_down.rgb;
-    light.env_strength = 1.0;
-    light.ao = 1.0;
-    light.gi = vec4<f32>(0.0);
-    return light;
-}
-
 struct RingUniform {
     center: vec2<f32>,
     extent: f32,
@@ -144,33 +136,6 @@ struct LayerParams {
 @group(2) @binding(2) var layer_orm: texture_2d_array<f32>;
 @group(2) @binding(3) var layer_sampler: sampler;
 @group(2) @binding(4) var<uniform> layers: LayerParams;
-
-// Light from the viewer's own lantern — same shape as the scene pipelines.
-fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    if frame.torch_radius_m <= 0.0 {
-        return vec3<f32>(0.0);
-    }
-    let to_p = world_p - frame.eye;
-    let d = length(to_p);
-    let reach = max(frame.torch_radius_m, 0.5);
-    let fall = pow(clamp(1.0 - d / reach, 0.0, 1.0), max(frame.torch_curve, 0.05));
-    let ndl = max(dot(n, -to_p / max(d, 1e-4)), 0.0);
-    let wrap = ndl * 0.7 + 0.3;
-    return frame.torch_color.rgb * (2.2 * fall * wrap);
-}
-
-struct VsIn {
-    @location(0) local_xz: vec2<f32>,
-};
-
-struct VsOut {
-    @builtin(position) @invariant clip: vec4<f32>,
-    @location(0) world_p: vec3<f32>,
-    @location(1) world_n: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) wet: f32,
-    @location(4) ground: f32,
-};
 
 fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
     var n = u32(ix) * 1597334677u + u32(iy) * 3812015801u + seed * 2747636419u;
@@ -260,6 +225,107 @@ fn sample_field(xz: vec2<f32>) -> HeightOut {
     out.water = select(0.0, 1.0, water);
     return out;
 }
+
+fn layer_tile(i: i32) -> f32 {
+    switch i {
+        case 0: { return layers.inv_tile_a.x; }
+        case 1: { return layers.inv_tile_a.y; }
+        case 2: { return layers.inv_tile_a.z; }
+        case 3: { return layers.inv_tile_a.w; }
+        default: { return layers.inv_tile_b.x; }
+    }
+}
+
+// Blend the ground layers by water level, slope, height and large patches,
+// sharpened by each layer's relief so stones poke through sand and grass.
+struct GroundMix {
+    // Weights of grass, meadow, shore, rock and lake bed.
+    w: array<f32, 5>,
+    patches: f32,
+};
+
+// Which ground layer covers a spot: by water level, slope, height and large
+// patches. Shared by the ground and the grass blades.
+fn ground_mix(xz: vec2<f32>, g: f32, up: f32) -> GroundMix {
+    let wl = terrain.water_level;
+    let patches = fbm2(xz * 0.012, terrain.seed ^ 0x5151u, 3u, 2.0, 0.5);
+    let fine = value_noise(xz * 0.13, terrain.seed ^ 0x7777u);
+    let meadow = smoothstep(0.32, 0.6, patches);
+    // Beaches only round the lakes (the same lake noise as the height field),
+    // not on every low flat.
+    let lake = fbm2(
+        xz * terrain.lake_scale + vec2(17.0, 9.0),
+        terrain.seed ^ 0xC0FFEEu,
+        3u,
+        2.0,
+        0.55,
+    ) * 0.5 + 0.5;
+    let near_lake = smoothstep(terrain.lake_threshold - 0.07, terrain.lake_threshold + 0.01, lake + fine * 0.02);
+    let shore = near_lake * (1.0 - smoothstep(wl + 0.6, wl + 1.8, g + fine * 0.35));
+    let bed = 1.0 - smoothstep(wl - 0.5, wl - 0.05, g);
+    let slope = 1.0 - up;
+    let high = smoothstep(
+        terrain.base_height + terrain.hill_height * 0.5,
+        terrain.base_height + terrain.hill_height * 0.68,
+        g + fine * 1.2 + patches * 1.5,
+    );
+    let rock = max(smoothstep(0.2, 0.34, slope + fine * 0.05), high);
+    let rest = (1.0 - bed) * (1.0 - shore);
+    let grassy = rest * (1.0 - rock);
+    var out: GroundMix;
+    out.w = array<f32, 5>(
+        grassy * (1.0 - meadow),
+        grassy * meadow,
+        shore * (1.0 - bed),
+        rest * rock,
+        bed,
+    );
+    out.patches = patches;
+    return out;
+}
+"#;
+
+const SHADER: &str = r#"
+fn frame_light() -> SceneLight {
+    var light: SceneLight;
+    light.dir = normalize(frame.light_dir);
+    light.color = frame.light_color;
+    light.ambient = frame.ambient;
+    light.sky_up = frame.sky_up.rgb;
+    light.sky_horizon = frame.sky_horizon.rgb;
+    light.sky_down = frame.sky_down.rgb;
+    light.env_strength = 1.0;
+    light.ao = 1.0;
+    light.gi = vec4<f32>(0.0);
+    return light;
+}
+
+// Light from the viewer's own lantern — same shape as the scene pipelines.
+fn torch_light(world_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if frame.torch_radius_m <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let to_p = world_p - frame.eye;
+    let d = length(to_p);
+    let reach = max(frame.torch_radius_m, 0.5);
+    let fall = pow(clamp(1.0 - d / reach, 0.0, 1.0), max(frame.torch_curve, 0.05));
+    let ndl = max(dot(n, -to_p / max(d, 1e-4)), 0.0);
+    let wrap = ndl * 0.7 + 0.3;
+    return frame.torch_color.rgb * (2.2 * fall * wrap);
+}
+
+struct VsIn {
+    @location(0) local_xz: vec2<f32>,
+};
+
+struct VsOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) world_p: vec3<f32>,
+    @location(1) world_n: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) wet: f32,
+    @location(4) ground: f32,
+};
 
 fn terrain_color(ground: f32, water: f32) -> vec4<f32> {
     if water > 0.5 {
@@ -384,16 +450,6 @@ fn sample_tri(i: i32, wp: vec3<f32>, inv_tile: f32, k: f32, geo: vec3<f32>, d: G
     return out;
 }
 
-fn layer_tile(i: i32) -> f32 {
-    switch i {
-        case 0: { return layers.inv_tile_a.x; }
-        case 1: { return layers.inv_tile_a.y; }
-        case 2: { return layers.inv_tile_a.z; }
-        case 3: { return layers.inv_tile_a.w; }
-        default: { return layers.inv_tile_b.x; }
-    }
-}
-
 fn layer_normal_scale(i: i32) -> f32 {
     switch i {
         case 0: { return layers.normal_scale_a.x; }
@@ -409,54 +465,6 @@ fn sample_layer(i: i32, in: VsOut, geo: vec3<f32>, far: f32, d: Grads) -> LayerS
         return sample_tri(i, in.world_p, layer_tile(i), layer_normal_scale(i), geo, d);
     }
     return sample_flat(i, in.world_p.xz, layer_tile(i), layer_normal_scale(i), geo, far, d);
-}
-
-// Blend the ground layers by water level, slope, height and large patches,
-// sharpened by each layer's relief so stones poke through sand and grass.
-struct GroundMix {
-    // Weights of grass, meadow, shore, rock and lake bed.
-    w: array<f32, 5>,
-    patches: f32,
-};
-
-// Which ground layer covers a spot: by water level, slope, height and large
-// patches. Shared by the ground and the grass blades.
-fn ground_mix(xz: vec2<f32>, g: f32, up: f32) -> GroundMix {
-    let wl = terrain.water_level;
-    let patches = fbm2(xz * 0.012, terrain.seed ^ 0x5151u, 3u, 2.0, 0.5);
-    let fine = value_noise(xz * 0.13, terrain.seed ^ 0x7777u);
-    let meadow = smoothstep(0.32, 0.6, patches);
-    // Beaches only round the lakes (the same lake noise as the height field),
-    // not on every low flat.
-    let lake = fbm2(
-        xz * terrain.lake_scale + vec2(17.0, 9.0),
-        terrain.seed ^ 0xC0FFEEu,
-        3u,
-        2.0,
-        0.55,
-    ) * 0.5 + 0.5;
-    let near_lake = smoothstep(terrain.lake_threshold - 0.07, terrain.lake_threshold + 0.01, lake + fine * 0.02);
-    let shore = near_lake * (1.0 - smoothstep(wl + 0.6, wl + 1.8, g + fine * 0.35));
-    let bed = 1.0 - smoothstep(wl - 0.5, wl - 0.05, g);
-    let slope = 1.0 - up;
-    let high = smoothstep(
-        terrain.base_height + terrain.hill_height * 0.5,
-        terrain.base_height + terrain.hill_height * 0.68,
-        g + fine * 1.2 + patches * 1.5,
-    );
-    let rock = max(smoothstep(0.2, 0.34, slope + fine * 0.05), high);
-    let rest = (1.0 - bed) * (1.0 - shore);
-    let grassy = rest * (1.0 - rock);
-    var out: GroundMix;
-    out.w = array<f32, 5>(
-        grassy * (1.0 - meadow),
-        grassy * meadow,
-        shore * (1.0 - bed),
-        rest * rock,
-        bed,
-    );
-    out.patches = patches;
-    return out;
 }
 
 // Relief height (normal map alpha) of one layer, the only input the height
@@ -622,14 +630,22 @@ pub struct ClipmapPipelines {
     land_depth_prepass: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     water_pipeline_portal: wgpu::RenderPipeline,
-    grass_pipeline: wgpu::RenderPipeline,
+    grass_solid_pipeline: wgpu::RenderPipeline,
+    grass_cutout_pipeline: wgpu::RenderPipeline,
     grass_pipeline_portal: wgpu::RenderPipeline,
     stone_pipeline: wgpu::RenderPipeline,
     stone_pipeline_portal: wgpu::RenderPipeline,
+    grass_cull_pipeline: wgpu::ComputePipeline,
+    stone_cull_pipeline: wgpu::ComputePipeline,
+    stone_index_buf: wgpu::Buffer,
     bind_layout: wgpu::BindGroupLayout,
     layer_layout: wgpu::BindGroupLayout,
-    /// The grass's ground map (group 3, grass only).
+    /// The grass's ground map (group 3, compute cull and portal grass).
     ground_layout: wgpu::BindGroupLayout,
+    /// Compute cull outputs (group 1 of compute pass).
+    cull_out_layout: wgpu::BindGroupLayout,
+    /// Compact grass & stone buffers read by the main render pass (group 3).
+    compact_read_layout: wgpu::BindGroupLayout,
 }
 
 pub struct ClipmapRenderer {
@@ -661,6 +677,8 @@ pub struct ClipmapRenderer {
     /// The ground map texture (height, green) the grass of streamed ground
     /// grows on; 1 x 1 until one is set.
     ground_tex: wgpu::Texture,
+    /// Conservative vertical range (min_y, max_y) of `ground_tex`.
+    ground_y_bounds: [f32; 2],
     /// Group 3 of the grass: the ground map and the painted ground; made
     /// by [`Self::ensure_ground_bind`], rebuilt when either is replaced.
     ground_bind: Option<wgpu::BindGroup>,
@@ -669,12 +687,25 @@ pub struct ClipmapRenderer {
     ground_size: u32,
     /// Which map the texture holds (its address).
     ground_for: usize,
+    /// Compute compaction state for main-view grass & loose stones.
+    cull_buf: wgpu::Buffer,
+    blades_buf: wgpu::Buffer,
+    blade_cap: u32,
+    stones_buf: wgpu::Buffer,
+    stone_cap: u32,
+    indirect_buf: wgpu::Buffer,
+    indirect_template: wgpu::Buffer,
+    cull_out_bind: wgpu::BindGroup,
+    compact_read_bind: wgpu::BindGroup,
+    /// True once `encode_grass_cull` populated `indirect_buf` for this frame.
+    grass_culled: bool,
 }
 
 fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let stage = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE;
     let array = |binding| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX,
+        visibility: stage,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -684,7 +715,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     };
     let sampler = |binding| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX,
+        visibility: stage,
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     };
@@ -693,7 +724,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         entries: &[
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: stage,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: false },
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -706,7 +737,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             array(1),
             wgpu::BindGroupLayoutEntry {
                 binding: 2,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: stage,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Uint,
                     view_dimension: wgpu::TextureViewDimension::D2,
@@ -718,7 +749,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             sampler(4),
             wgpu::BindGroupLayoutEntry {
                 binding: 5,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: stage,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -728,6 +759,119 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
         ],
     })
+}
+
+fn cull_out_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let storage_rw = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: false },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("clipmap-grass-cull-out-layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            storage_rw(1),
+            storage_rw(2),
+            storage_rw(3),
+        ],
+    })
+}
+
+fn compact_read_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let storage_ro = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("clipmap-grass-compact-read-layout"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            storage_ro(7),
+            storage_ro(8),
+        ],
+    })
+}
+
+fn make_cull_binds(
+    device: &wgpu::Device,
+    out_layout: &wgpu::BindGroupLayout,
+    read_layout: &wgpu::BindGroupLayout,
+    cull_buf: &wgpu::Buffer,
+    blades_buf: &wgpu::Buffer,
+    stones_buf: &wgpu::Buffer,
+    indirect_buf: &wgpu::Buffer,
+) -> (wgpu::BindGroup, wgpu::BindGroup) {
+    let cull_out_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("clipmap-grass-cull-out-bg"),
+        layout: out_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: cull_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: blades_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: stones_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: indirect_buf.as_entire_binding(),
+            },
+        ],
+    });
+    let compact_read_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("clipmap-grass-compact-read-bg"),
+        layout: read_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: cull_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: blades_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: stones_buf.as_entire_binding(),
+            },
+        ],
+    });
+    (cull_out_bind, compact_read_bind)
 }
 
 fn ground_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
@@ -757,9 +901,11 @@ struct LayerParamsUniform {
 }
 
 fn layer_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let stage =
+        wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     let tex = |binding| wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        visibility: stage,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -775,13 +921,13 @@ fn layer_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             tex(2),
             wgpu::BindGroupLayoutEntry {
                 binding: 3,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                visibility: stage,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 4,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                visibility: stage,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -983,13 +1129,19 @@ impl ClipmapPipelines {
             label: Some("clipmap-shader"),
             source: wgpu::ShaderSource::Wgsl(clipmap_source().into()),
         });
+        let cull_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("clipmap-grass-cull-shader"),
+            source: wgpu::ShaderSource::Wgsl(grass_cull_source().into()),
+        });
 
+        let bind_stage =
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
         let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("clipmap-bind-layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    visibility: bind_stage,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -999,7 +1151,7 @@ impl ClipmapPipelines {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    visibility: bind_stage,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1009,7 +1161,7 @@ impl ClipmapPipelines {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    visibility: bind_stage,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1019,7 +1171,7 @@ impl ClipmapPipelines {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1032,15 +1184,62 @@ impl ClipmapPipelines {
 
         let layer_layout = layer_bind_layout(device);
         let ground_layout = ground_bind_layout(device);
+        let cull_out_layout = cull_out_bind_layout(device);
+        let compact_read_layout = compact_read_bind_layout(device);
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("clipmap-pipeline-layout"),
             bind_group_layouts: &[&bind_layout, shadow_layout, &layer_layout],
             push_constant_ranges: &[],
         });
-        let grass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("clipmap-grass-layout"),
+        let grass_compact_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("clipmap-grass-compact-layout"),
+            bind_group_layouts: &[
+                &bind_layout,
+                shadow_layout,
+                &layer_layout,
+                &compact_read_layout,
+            ],
+            push_constant_ranges: &[],
+        });
+        let grass_portal_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("clipmap-grass-portal-layout"),
             bind_group_layouts: &[&bind_layout, shadow_layout, &layer_layout, &ground_layout],
             push_constant_ranges: &[],
+        });
+        let grass_cull_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("clipmap-grass-cull-layout"),
+            bind_group_layouts: &[
+                &bind_layout,
+                &cull_out_layout,
+                &layer_layout,
+                &ground_layout,
+            ],
+            push_constant_ranges: &[],
+        });
+
+        let grass_cull_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("clipmap-grass-cull"),
+                layout: Some(&grass_cull_layout),
+                module: &cull_shader,
+                entry_point: Some("cs_cull_grass"),
+                compilation_options: Default::default(),
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            });
+        let stone_cull_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("clipmap-stone-cull"),
+                layout: Some(&grass_cull_layout),
+                module: &cull_shader,
+                entry_point: Some("cs_cull_stones"),
+                compilation_options: Default::default(),
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            });
+        let stone_index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("clipmap-stone-indices"),
+            contents: bytemuck::cast_slice(&STONE_INDICES),
+            usage: wgpu::BufferUsages::INDEX,
         });
 
         let vertex_attrs = [wgpu::VertexAttribute {
@@ -1149,19 +1348,24 @@ impl ClipmapPipelines {
             super::stencil::scene_depth_stencil_masked_write(false),
         );
 
-        let make_grass = |label: &str, depth_stencil: wgpu::DepthStencilState, stones: bool| {
+        let make_grass = |label: &str,
+                          layout: &wgpu::PipelineLayout,
+                          vs_entry: &str,
+                          fs_entry: &str,
+                          depth_stencil: wgpu::DepthStencilState,
+                          stones: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&grass_layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some(if stones { "vs_stone" } else { "vs_grass" }),
+                    entry_point: Some(vs_entry),
                     buffers: &[],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some(if stones { "fs_stone" } else { "fs_grass" }),
+                    entry_point: Some(fs_entry),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(wgpu::BlendState::REPLACE),
@@ -1175,7 +1379,8 @@ impl ClipmapPipelines {
                     } else {
                         wgpu::PrimitiveTopology::TriangleStrip
                     },
-                    cull_mode: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: if stones { Some(wgpu::Face::Back) } else { None },
                     ..Default::default()
                 },
                 depth_stencil: Some(depth_stencil),
@@ -1184,25 +1389,45 @@ impl ClipmapPipelines {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
-        let grass_pipeline = make_grass(
-            "clipmap-grass",
+        let grass_solid_pipeline = make_grass(
+            "clipmap-grass-solid",
+            &grass_compact_layout,
+            "vs_grass_solid",
+            "fs_grass_solid",
+            super::stencil::scene_depth_stencil_unmasked(),
+            false,
+        );
+        let grass_cutout_pipeline = make_grass(
+            "clipmap-grass-cutout",
+            &grass_compact_layout,
+            "vs_grass_cutout",
+            "fs_grass_cutout",
             super::stencil::scene_depth_stencil_unmasked(),
             false,
         );
         // Grass seen through a portal: only inside its opening (stencil).
         let grass_pipeline_portal = make_grass(
             "clipmap-grass-portal",
+            &grass_portal_layout,
+            "vs_grass_portal",
+            "fs_grass_cutout",
             super::stencil::scene_depth_stencil_masked(),
             false,
         );
-        // Loose stones on the painted ground, drawn with the grass.
+        // Loose stones on the painted ground, drawn with the grass (indexed 8-vert mesh, back-face culled).
         let stone_pipeline = make_grass(
             "clipmap-stones",
+            &grass_compact_layout,
+            "vs_stone_compact",
+            "fs_stone",
             super::stencil::scene_depth_stencil_unmasked(),
             true,
         );
         let stone_pipeline_portal = make_grass(
             "clipmap-stones-portal",
+            &grass_portal_layout,
+            "vs_stone_portal",
+            "fs_stone",
             super::stencil::scene_depth_stencil_masked(),
             true,
         );
@@ -1212,13 +1437,19 @@ impl ClipmapPipelines {
             land_depth_prepass,
             water_pipeline,
             water_pipeline_portal,
-            grass_pipeline,
+            grass_solid_pipeline,
+            grass_cutout_pipeline,
             grass_pipeline_portal,
             stone_pipeline,
             stone_pipeline_portal,
+            grass_cull_pipeline,
+            stone_cull_pipeline,
+            stone_index_buf,
             bind_layout,
             layer_layout,
             ground_layout,
+            cull_out_layout,
+            compact_read_layout,
         }
     }
 }
@@ -1266,6 +1497,49 @@ impl ClipmapRenderer {
 
         let layer_bind = build_layer_bind(device, queue, &pipes.layer_layout, None);
         let ground_tex = ground_texture(device, 1);
+
+        let cull_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clipmap-grass-cull-u"),
+            size: std::mem::size_of::<GrassCullUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let blade_cap = 1u32;
+        let blades_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clipmap-grass-blades"),
+            size: u64::from(blade_cap) * GRASS_BLADE_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let stone_cap = 1u32;
+        let stones_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clipmap-grass-stones"),
+            size: u64::from(stone_cap) * STONE_INSTANCE_BYTES,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let indirect_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("clipmap-grass-indirect"),
+            contents: bytemuck::cast_slice(&INDIRECT_TEMPLATE),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_DST,
+        });
+        let indirect_template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("clipmap-grass-indirect-template"),
+            contents: bytemuck::cast_slice(&INDIRECT_TEMPLATE),
+            usage: wgpu::BufferUsages::COPY_SRC,
+        });
+        let (cull_out_bind, compact_read_bind) = make_cull_binds(
+            device,
+            &pipes.cull_out_layout,
+            &pipes.compact_read_layout,
+            &cull_buf,
+            &blades_buf,
+            &stones_buf,
+            &indirect_buf,
+        );
+
         Self {
             pipes,
             grass_buf,
@@ -1286,10 +1560,21 @@ impl ClipmapRenderer {
             land: true,
             portal: false,
             ground_tex,
+            ground_y_bounds: [-500.0, 500.0],
             ground_bind: None,
             ground_bind_for: 0,
             ground_size: 1,
             ground_for: 0,
+            cull_buf,
+            blades_buf,
+            blade_cap,
+            stones_buf,
+            stone_cap,
+            indirect_buf,
+            indirect_template,
+            cull_out_bind,
+            compact_read_bind,
+            grass_culled: false,
         }
     }
 
@@ -1417,6 +1702,16 @@ impl ClipmapRenderer {
             self.ground_bind_for = 0;
             self.ground_size = map.n;
         }
+        let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+        for g in &map.data {
+            min_y = min_y.min(g[0]);
+            max_y = max_y.max(g[0]);
+        }
+        self.ground_y_bounds = if min_y.is_finite() && max_y.is_finite() {
+            [min_y, max_y]
+        } else {
+            [-500.0, 500.0]
+        };
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.ground_tex,
@@ -1626,35 +1921,160 @@ impl ClipmapRenderer {
         }
     }
 
-    /// Grass blades on the land, after the land (the main view; a
-    /// [`Self::for_portal`] renderer draws in the view through a portal).
-    pub fn draw_grass(&self, pass: &mut wgpu::RenderPass<'_>, shadow_bind: &wgpu::BindGroup) {
+    /// Frustum-cull and compact grass blades (into solid vs cutout ranges)
+    /// and loose stones on the GPU before the world render pass.
+    pub fn encode_grass_cull(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frustum: &Frustum,
+    ) {
+        self.grass_culled = false;
+        if self.portal || (self.grass_blades == 0 && self.stones == 0) {
+            return;
+        }
         let Some(ring) = self.rings.first() else {
             return;
         };
         let Some(ground_bind) = &self.ground_bind else {
             return;
         };
-        if self.grass_blades == 0 {
+
+        let mut rebind = false;
+        if self.grass_blades > self.blade_cap {
+            self.blade_cap = self.grass_blades.next_power_of_two();
+            self.blades_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("clipmap-grass-blades"),
+                size: u64::from(self.blade_cap) * GRASS_BLADE_BYTES,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            rebind = true;
+        }
+        if self.stones > self.stone_cap {
+            self.stone_cap = self.stones.next_power_of_two();
+            self.stones_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("clipmap-grass-stones"),
+                size: u64::from(self.stone_cap) * STONE_INSTANCE_BYTES,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            rebind = true;
+        }
+        if rebind {
+            let (out_bind, read_bind) = make_cull_binds(
+                device,
+                &self.pipes.cull_out_layout,
+                &self.pipes.compact_read_layout,
+                &self.cull_buf,
+                &self.blades_buf,
+                &self.stones_buf,
+                &self.indirect_buf,
+            );
+            self.cull_out_bind = out_bind;
+            self.compact_read_bind = read_bind;
+        }
+
+        let cull_frustum = self
+            .last_frame
+            .map(|f| Frustum::from_view_projection(glam::Mat4::from_cols_array_2d(&f.view_proj)))
+            .unwrap_or(*frustum);
+        let planes = cull_frustum.planes().map(|p| p.to_array());
+        let eye_y = self.last_frame.map_or(0.0, |f| f.eye[1]);
+        let y_bounds = if self.ground_for != 0 {
+            self.ground_y_bounds
+        } else {
+            [eye_y - 500.0, eye_y + 500.0]
+        };
+        let cull_u = GrassCullUniform {
+            planes,
+            counts: [
+                self.grass_blades,
+                self.stones,
+                self.blade_cap,
+                self.stone_cap,
+            ],
+            y_bounds: [y_bounds[0], y_bounds[1], 0.0, 0.0],
+        };
+        queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cull_u));
+        encoder.copy_buffer_to_buffer(
+            &self.indirect_template,
+            0,
+            &self.indirect_buf,
+            0,
+            std::mem::size_of_val(&INDIRECT_TEMPLATE) as u64,
+        );
+
+        let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("grass-cull"),
+            timestamp_writes: None,
+        });
+        cpass.set_bind_group(0, &ring.bind_group, &[]);
+        cpass.set_bind_group(1, &self.cull_out_bind, &[]);
+        cpass.set_bind_group(2, &self.layer_bind, &[]);
+        cpass.set_bind_group(3, ground_bind, &[]);
+        if self.grass_blades > 0 {
+            cpass.set_pipeline(&self.pipes.grass_cull_pipeline);
+            cpass.dispatch_workgroups(self.grass_blades.div_ceil(64), 1, 1);
+        }
+        if self.stones > 0 {
+            cpass.set_pipeline(&self.pipes.stone_cull_pipeline);
+            cpass.dispatch_workgroups(self.stones.div_ceil(64), 1, 1);
+        }
+        self.grass_culled = true;
+    }
+
+    /// Grass blades on the land, after the land (the main view; a
+    /// [`Self::for_portal`] renderer draws in the view through a portal).
+    pub fn draw_grass(&self, pass: &mut wgpu::RenderPass<'_>, shadow_bind: &wgpu::BindGroup) {
+        let Some(ring) = self.rings.first() else {
+            return;
+        };
+        if self.grass_blades == 0 && self.stones == 0 {
             return;
         }
-        pass.set_pipeline(if self.portal {
-            &self.pipes.grass_pipeline_portal
-        } else {
-            &self.pipes.grass_pipeline
-        });
         pass.set_bind_group(0, &ring.bind_group, &[]);
         pass.set_bind_group(1, shadow_bind, &[]);
         pass.set_bind_group(2, &self.layer_bind, &[]);
-        pass.set_bind_group(3, ground_bind, &[]);
-        pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
+        if self.portal {
+            let Some(ground_bind) = &self.ground_bind else {
+                return;
+            };
+            pass.set_bind_group(3, ground_bind, &[]);
+            if self.grass_blades > 0 {
+                pass.set_pipeline(&self.pipes.grass_pipeline_portal);
+                pass.draw(0..BLADE_VERTICES, 0..self.grass_blades);
+            }
+            if self.stones > 0 {
+                pass.set_pipeline(&self.pipes.stone_pipeline_portal);
+                pass.set_index_buffer(
+                    self.pipes.stone_index_buf.slice(..),
+                    wgpu::IndexFormat::Uint16,
+                );
+                pass.draw_indexed(0..STONE_INDICES.len() as u32, 0, 0..self.stones);
+            }
+            return;
+        }
+        if !self.grass_culled {
+            return;
+        }
+        pass.set_bind_group(3, &self.compact_read_bind, &[]);
+        if self.grass_blades > 0 {
+            // Plain blades and seed heads first (no discard -> hardware Early-Z).
+            pass.set_pipeline(&self.pipes.grass_solid_pipeline);
+            pass.draw_indirect(&self.indirect_buf, 0);
+            // Flower and clover heads (alpha-cutout).
+            pass.set_pipeline(&self.pipes.grass_cutout_pipeline);
+            pass.draw_indirect(&self.indirect_buf, 16);
+        }
         if self.stones > 0 {
-            pass.set_pipeline(if self.portal {
-                &self.pipes.stone_pipeline_portal
-            } else {
-                &self.pipes.stone_pipeline
-            });
-            pass.draw(0..STONE_VERTICES, 0..self.stones);
+            pass.set_pipeline(&self.pipes.stone_pipeline);
+            pass.set_index_buffer(
+                self.pipes.stone_index_buf.slice(..),
+                wgpu::IndexFormat::Uint16,
+            );
+            pass.draw_indexed_indirect(&self.indirect_buf, 32);
         }
     }
 
@@ -1803,18 +2223,29 @@ fn build_rings(
     out
 }
 
-/// The clipmap's whole shader: land, water and grass.
+/// The clipmap's whole render shader: land, water, grass and loose stones.
 fn clipmap_source() -> String {
     format!(
-        "{}{SHADER}{}{}{}{}{}{}{}",
+        "{}{TERRAIN_COMMON_WGSL}{SHADER}{}{}{}{}{}{}{}{}",
         super::pipeline::LIGHTING_WGSL,
         super::shadow::SHADOW_UNIFORMS_WGSL,
         super::shadow::CLIPMAP_SHADOW_WGSL,
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
         super::ground_paint::GROUND_PAINT_WGSL,
-        super::grass::GRASS_WGSL,
+        super::grass::GRASS_COMMON_WGSL,
+        super::grass::GRASS_RENDER_WGSL,
         super::decals::decal_wgsl(1, 19, 23, 16, true),
+    )
+}
+
+/// The compute culling & compaction shader for grass blades and loose stones.
+fn grass_cull_source() -> String {
+    format!(
+        "{TERRAIN_COMMON_WGSL}{}{}{}",
+        super::ground_paint::GROUND_PAINT_WGSL,
+        super::grass::GRASS_COMMON_WGSL,
+        super::grass::GRASS_COMPUTE_WGSL,
     )
 }
 
@@ -1824,5 +2255,10 @@ mod shader_tests {
     #[ignore = "full"]
     fn the_clipmap_and_grass_shader_validates() {
         crate::render::assert_valid_wgsl(&super::clipmap_source());
+    }
+
+    #[test]
+    fn the_grass_compute_shader_validates() {
+        crate::render::assert_valid_wgsl(&super::grass_cull_source());
     }
 }
