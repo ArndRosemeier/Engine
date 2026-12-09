@@ -387,7 +387,14 @@ impl Dresser {
         let list: Vec<(&str, &[f32])> = checks.iter().map(|(c, t)| (*c, t.as_slice())).collect();
         // Watched out to the cover reach: a leg striding through a flared skirt
         // starts further in than the meter watches.
-        let found = clipping_within(&light, &layers, &list, self.style.cover_reach, CLOSE_CALL)?;
+        let found = clipping_within(
+            &light,
+            &layers,
+            &list,
+            self.style.cover_reach,
+            CLOSE_CALL,
+            true,
+        )?;
         for (k, set) in spread(&light.meshes, &found.spots, &found.watched) {
             if k < inner.len() {
                 cut.through[k] = set.into_iter().collect();
@@ -485,7 +492,7 @@ pub fn clipping_in(
     layers: &[Layered],
     clips: &[(&str, &[f32])],
 ) -> EngineResult<Clipping> {
-    clipping_within(model, layers, clips, WATCH_REACH, 0.0)
+    clipping_within(model, layers, clips, WATCH_REACH, 0.0, false)
 }
 
 /// [`clipping_in`], watching inner vertices covered within `watch_reach`
@@ -498,6 +505,7 @@ fn clipping_within(
     clips: &[(&str, &[f32])],
     watch_reach: f32,
     near: f32,
+    any_face: bool,
 ) -> EngineResult<Clipping> {
     let mut poses: Vec<(usize, f32)> = vec![];
     for (clip, times) in clips {
@@ -583,12 +591,19 @@ fn clipping_within(
             let (skinned, at) = (&inner[i], &slots[i].1);
             for &(v, gap) in verts {
                 let (p, n) = skinned[at[&v]];
-                if let Some((d, face)) = grid.hit(outer, p, -n, THROUGH_REACH) {
-                    // Outside: the outer surface behind it faces the same way.
-                    if outer.face_normal(face).dot(n) > 0.2 {
-                        found.push((k, v, d));
-                        continue;
-                    }
+                // Outside: the outer surface behind it faces the same way. The
+                // meter looks at the nearest face behind; dressing looks at every
+                // face in reach, so a fold in between hides nothing from it.
+                let same_way = |f: usize| outer.face_normal(f).dot(n) > 0.2;
+                let behind = if any_face {
+                    grid.hit_where(outer, p, -n, THROUGH_REACH, same_way)
+                } else {
+                    grid.hit(outer, p, -n, THROUGH_REACH)
+                        .filter(|(_, f)| same_way(*f))
+                };
+                if let Some((d, _)) = behind {
+                    found.push((k, v, d));
+                    continue;
                 }
                 // A close call: still under it, but within `near` of coming out.
                 // (Cloth that always lies that close is not a close call.)
@@ -747,6 +762,18 @@ impl TriGrid {
 
     /// Nearest hit of the ray from `o` along unit `d` within `max`: distance and face.
     fn hit(&self, mesh: &Posed, o: Vec3, d: Vec3, max: f32) -> Option<(f32, usize)> {
+        self.hit_where(mesh, o, d, max, |_| true)
+    }
+
+    /// The nearest hit on a face that `keep` accepts.
+    fn hit_where(
+        &self,
+        mesh: &Posed,
+        o: Vec3,
+        d: Vec3,
+        max: f32,
+        keep: impl Fn(usize) -> bool,
+    ) -> Option<(f32, usize)> {
         let e = o + d * max;
         let (a, b) = (key(o.min(e), self.cell), key(o.max(e), self.cell));
         let mut best: Option<(f32, usize)> = None;
@@ -766,7 +793,7 @@ impl TriGrid {
                             mesh.p[k as usize],
                         );
                         if let Some(t) = t {
-                            if t <= max && best.is_none_or(|(b, _)| t < b) {
+                            if t <= max && best.is_none_or(|(b, _)| t < b) && keep(f as usize) {
                                 best = Some((t, f as usize));
                             }
                         }
@@ -889,7 +916,7 @@ impl SkinField {
 
 /// How close (metres) inner cloth or skin may come to an outer layer in the
 /// poses [`AnimatedModel::dress`] checks before it is left out.
-const CLOSE_CALL: f32 = 0.004;
+const CLOSE_CALL: f32 = 0.008;
 
 /// How far (metres) a garment vertex may lie from the skin.
 const MAX_REACH: f32 = 0.3;
