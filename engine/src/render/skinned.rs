@@ -461,7 +461,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,
-            mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ)
+            mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ, in.clip.xy)
         + base.rgb * torch_light(in.world_p, n)
         + material_emission_grad(in.uv, duv_x_lod, duv_y_lod)
         + catchlight;

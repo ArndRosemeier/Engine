@@ -162,14 +162,33 @@ fn source(multisampled: bool) -> String {
     )
 }
 
+/// Which HDR texture `LensGpu::encode` reads from (used as a cache key for
+/// its bind groups, cleared on resize).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LensSource {
+    Scene,
+    TaaHistory(usize),
+    Spare(usize),
+}
+
 pub struct LensGpu {
     layout: wgpu::BindGroupLayout,
     dof: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
-    /// The second target, the frame's size.
-    spare: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// Two lazy window-sized targets: `spare[0]` for a single pass (or pass 1
+    /// of DOF+blur), `spare[1]` for pass 2 (or standalone RCAS input before
+    /// lens). Returning the finished spare view avoids copying back to the
+    /// TAA history or scene target.
+    spare: [Option<(wgpu::Texture, wgpu::TextureView)>; 2],
+    spare_size: (u32, u32),
+    /// Cached depth-only view of the scene depth texture (cleared on resize).
+    depth_view: Option<wgpu::TextureView>,
+    /// Cached bind groups keyed by [`LensSource`] (cleared on resize).
+    binds: std::collections::HashMap<LensSource, wgpu::BindGroup>,
+    /// Generation bumped whenever `spare` textures are recreated or dropped.
+    generation: u64,
     /// Last frame's unjittered view-projection, for the camera's blur.
     prev_vp: Option<Mat4>,
 }
@@ -275,9 +294,77 @@ impl LensGpu {
             blur: make("lens-blur", "fs_blur"),
             sampler,
             uniform,
-            spare: None,
+            spare: [None, None],
+            spare_size: (0, 0),
+            depth_view: None,
+            binds: std::collections::HashMap::new(),
+            generation: 0,
             prev_vp: None,
         }
+    }
+
+    /// Drop cached views, bind groups and spare targets after a resize.
+    pub fn resize(&mut self) {
+        self.spare = [None, None];
+        self.spare_size = (0, 0);
+        self.depth_view = None;
+        self.binds.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Monotonic generation bumped whenever spare textures change.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Ensure spare target `slot` (`0` or `1`) exists at `(w, h)` and return
+    /// its texture view.
+    pub fn ensure_spare(
+        &mut self,
+        device: &wgpu::Device,
+        slot: usize,
+        w: u32,
+        h: u32,
+    ) -> &wgpu::TextureView {
+        let w = w.max(1);
+        let h = h.max(1);
+        if self.spare_size != (w, h) {
+            self.spare = [None, None];
+            self.spare_size = (w, h);
+            self.binds.clear();
+            self.generation = self.generation.wrapping_add(1);
+        }
+        if self.spare[slot].is_none() {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(if slot == 0 {
+                    "lens-spare-0"
+                } else {
+                    "lens-spare-1"
+                }),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HDR_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            self.spare[slot] = Some((texture, view));
+            self.binds.remove(&LensSource::Spare(slot));
+            self.generation = self.generation.wrapping_add(1);
+        }
+        &self.spare[slot].as_ref().expect("spare created").1
+    }
+
+    /// View of spare target `slot` (`0` or `1`) produced by [`Self::encode`].
+    pub fn spare_view(&self, slot: usize) -> &wgpu::TextureView {
+        &self.spare[slot].as_ref().expect("lens spare allocated").1
     }
 
     /// Neither effect is on: forget the last camera.
@@ -285,24 +372,26 @@ impl LensGpu {
         self.prev_vp = None;
     }
 
-    /// Blur `frame` (the HDR frame after TAA) in place. `vp` is this frame's
-    /// unjittered view-projection, `eye` the camera; `own_motion`: the
-    /// motion target holds this frame's motion vectors (TAA on).
+    /// Apply DOF and/or motion blur reading from `source_view` (without
+    /// mutating it or copying back to it) and return the spare slot (`0` or
+    /// `1`) holding the result.
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &wgpu::Texture,
+        source_key: LensSource,
+        source_view: Option<&wgpu::TextureView>,
+        size: (u32, u32),
         depth: &wgpu::Texture,
         motion: &wgpu::TextureView,
         (vp, eye): (Mat4, Vec3),
         (dof, blur): (Option<DepthOfField>, Option<MotionBlur>),
         own_motion: bool,
-    ) {
+    ) -> usize {
         let prev_vp = self.prev_vp.replace(vp).unwrap_or(vp);
-        let (w, h) = (frame.width(), frame.height());
+        let (w, h) = (size.0.max(1), size.1.max(1));
         let scale = h as f32 / 1080.0;
         let dof_v = dof.unwrap_or_default();
         let blur_v = blur.unwrap_or_default();
@@ -325,72 +414,87 @@ impl LensGpu {
             ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
-        if self
-            .spare
-            .as_ref()
-            .is_none_or(|(t, _)| t.width() != w || t.height() != h)
-        {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("lens-spare"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: HDR_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            self.spare = Some((texture, view));
+        if self.depth_view.is_none() {
+            self.depth_view = Some(depth.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("lens-depth"),
+                aspect: wgpu::TextureAspect::DepthOnly,
+                ..Default::default()
+            }));
         }
-        let Some((spare_tex, spare)) = &self.spare else {
-            return;
+        let two_pass = dof.is_some() && blur.is_some();
+        let _ = self.ensure_spare(device, 0, w, h);
+        if two_pass {
+            let _ = self.ensure_spare(device, 1, w, h);
+        }
+
+        let ensure_bind = |binds: &mut std::collections::HashMap<LensSource, wgpu::BindGroup>,
+                           key: LensSource,
+                           view: &wgpu::TextureView,
+                           layout: &wgpu::BindGroupLayout,
+                           depth_view: &wgpu::TextureView,
+                           sampler: &wgpu::Sampler,
+                           uniform: &wgpu::Buffer| {
+            binds.entry(key).or_insert_with(|| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("lens-bind"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(depth_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(motion),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: uniform.as_entire_binding(),
+                        },
+                    ],
+                })
+            });
         };
-        let frame_view = frame.create_view(&Default::default());
-        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("lens-depth"),
-            aspect: wgpu::TextureAspect::DepthOnly,
-            ..Default::default()
-        });
-        let bind = |source: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("lens-bind"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(source),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&depth_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(motion),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: self.uniform.as_entire_binding(),
-                    },
-                ],
-            })
+
+        let depth_view = self.depth_view.as_ref().expect("lens depth view");
+        let input_view = match source_key {
+            LensSource::Spare(slot) => &self.spare[slot].as_ref().expect("input spare").1,
+            _ => source_view.expect("external source view"),
         };
+        ensure_bind(
+            &mut self.binds,
+            source_key,
+            input_view,
+            &self.layout,
+            depth_view,
+            &self.sampler,
+            &self.uniform,
+        );
+        if two_pass {
+            let spare0_view = &self.spare[0].as_ref().expect("spare 0").1;
+            ensure_bind(
+                &mut self.binds,
+                LensSource::Spare(0),
+                spare0_view,
+                &self.layout,
+                depth_view,
+                &self.sampler,
+                &self.uniform,
+            );
+        }
+
         let run = |encoder: &mut wgpu::CommandEncoder,
                    pipeline: &wgpu::RenderPipeline,
-                   from: &wgpu::TextureView,
+                   group: &wgpu::BindGroup,
                    to: &wgpu::TextureView| {
-            let group = bind(from);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("lens-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -406,28 +510,24 @@ impl LensGpu {
                 timestamp_writes: None,
             });
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         };
+
         match (dof.is_some(), blur.is_some()) {
             (true, true) => {
-                run(encoder, &self.dof, &frame_view, spare);
-                run(encoder, &self.blur, spare, &frame_view);
+                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
+                let to1 = &self.spare[1].as_ref().expect("spare 1").1;
+                run(encoder, &self.dof, &self.binds[&source_key], to0);
+                run(encoder, &self.blur, &self.binds[&LensSource::Spare(0)], to1);
+                1
             }
-            (one_dof, one_blur) if one_dof || one_blur => {
+            (one_dof, _) => {
                 let pipeline = if one_dof { &self.dof } else { &self.blur };
-                run(encoder, pipeline, &frame_view, spare);
-                encoder.copy_texture_to_texture(
-                    spare_tex.as_image_copy(),
-                    frame.as_image_copy(),
-                    wgpu::Extent3d {
-                        width: w,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                );
+                let to0 = &self.spare[0].as_ref().expect("spare 0").1;
+                run(encoder, pipeline, &self.binds[&source_key], to0);
+                0
             }
-            _ => {}
         }
     }
 }

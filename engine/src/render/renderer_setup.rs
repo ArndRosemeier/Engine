@@ -98,6 +98,12 @@ impl Renderer {
             wgpu::Features::empty()
         };
         let mut required_features = base_features | pipeline_cache::wanted_features(&adapter);
+        if adapter
+            .features()
+            .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+        {
+            required_features |= wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+        }
         // Many meshes per draw call (see `MultiDraw`), where the GPU can.
         let multi_draw_features =
             wgpu::Features::MULTI_DRAW_INDIRECT | wgpu::Features::INDIRECT_FIRST_INSTANCE;
@@ -365,7 +371,7 @@ impl Renderer {
         ));
         // Independent parts compile on worker threads at once: startup
         // costs about the slowest part instead of the sum of all of them.
-        let (ssao, reflect, gi, voxel, sky, instance_cull, postprocess, taa, occlusion) =
+        let (ssao, reflect, gi, voxel, sky, instance_cull, mut postprocess, taa, occlusion) =
             std::thread::scope(|s| {
                 let (device, queue, depth) = (&device, &queue, &depth_texture);
                 let (w, h) = (config.width, config.height);
@@ -395,13 +401,14 @@ impl Renderer {
                     join_worker(occlusion),
                 )
             });
+        postprocess.set_taa_views(&device, taa.history_views());
         shadow.set_ao_view(&device, ssao.view().clone());
         shadow.set_reflection_views(
             &device,
             reflect.ssr_view().clone(),
             reflect.probe_view().clone(),
         );
-        shadow.set_gi_views(&device, gi.probe_views().clone());
+        shadow.set_gi_views(&device, gi.probe_view_pair().clone());
         let pipelines = create_pipelines(&device, &queue, HDR_FORMAT, &shadow);
         let mut motion = motion;
         motion.build_rigid(&device, &pipelines.bind_layout);
@@ -627,7 +634,7 @@ impl Renderer {
             batch_source_transparent: Vec::new(),
             batch_source_water: Vec::new(),
             terrain_bundle_ids: Vec::new(),
-            terrain_bundle: None,
+            terrain_bundle: [None, None],
             shadow_source_epoch: 0,
             shadow_mesh_sources: Vec::new(),
             shadow_batch_sources: Vec::new(),
@@ -787,7 +794,7 @@ impl Renderer {
             .rebuild_scene_bind_groups(&self.device, &self.shadow);
         // The terrain bundle holds the old scene bind group.
         self.terrain_bundle_ids.clear();
-        self.terrain_bundle = None;
+        self.terrain_bundle = [None, None];
         self.portal.resize();
         self.postprocess.resize(
             &self.device,
@@ -801,6 +808,9 @@ impl Renderer {
             self.config.width,
             self.config.height,
         );
+        self.postprocess
+            .set_taa_views(&self.device, self.taa.history_views());
+        self.lens.resize();
         self.last_color = None;
         self.water_gpu.resize();
     }

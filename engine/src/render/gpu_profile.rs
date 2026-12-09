@@ -89,14 +89,15 @@ pub enum SceneMark {
     Terrain = 7,
     Skinned = 8,
     Custom = 9,
-    Portals = 10,
-    Transparent = 11,
-    End = 12,
+    SkyLate = 10,
+    Portals = 11,
+    Transparent = 12,
+    End = 13,
 }
 
-const SCENE_COUNT: u32 = 13;
+const SCENE_COUNT: u32 = 14;
 const SCENE_BYTES: u64 = SCENE_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const SCENE_PARTS: [&str; 12] = [
+const SCENE_PARTS: [&str; 13] = [
     "sky",
     "land",
     "grass",
@@ -106,6 +107,7 @@ const SCENE_PARTS: [&str; 12] = [
     "terrain",
     "skinned",
     "custom",
+    "sky_late",
     "portals",
     "transparent",
     "effects",
@@ -115,7 +117,7 @@ struct SceneQueries {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     read: wgpu::Buffer,
-    sums_ms: [f64; 12],
+    sums_ms: [f64; 13],
     /// Bit per [`SceneMark`] stamped this frame.
     written: std::sync::atomic::AtomicU32,
 }
@@ -178,7 +180,7 @@ impl GpuProfiler {
                 usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                 mapped_at_creation: false,
             }),
-            sums_ms: [0.0; 12],
+            sums_ms: [0.0; 13],
             written: std::sync::atomic::AtomicU32::new(0),
         });
         let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
@@ -395,7 +397,7 @@ impl GpuProfiler {
                     line.push_str(&format!(" {name}={:.3}ms", sum / n));
                 }
                 eprintln!("{line}");
-                scene.sums_ms = [0.0; 12];
+                scene.sums_ms = [0.0; 13];
             }
             // Per frame: what the sun's cascades and the lamp faces cost,
             // and per drawn view of each cascade (they take turns).

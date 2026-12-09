@@ -61,6 +61,7 @@ pub struct WaterFrame<'a> {
     pub scene_texture: &'a wgpu::Texture,
     pub scene_bind: &'a wgpu::BindGroup,
     pub view_proj: Mat4,
+    pub frustum: &'a super::frustum::Frustum,
     pub eye: Vec3,
     pub time: f32,
     pub wind: f32,
@@ -101,6 +102,8 @@ struct FarSheet {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
 }
 
 pub struct WaterGpu {
@@ -130,6 +133,8 @@ pub struct WaterGpu {
     synced_boundary: u64,
     /// Topology revision whose corner table is on the GPU.
     synced_topology: u64,
+    /// Conservative vertical bounds `[min_y, max_y]` of the simulated region.
+    region_y_bounds: [f32; 2],
     state: Vec<[f32; 4]>,
     corners: Vec<[u32; 16]>,
     draw: Vec<u32>,
@@ -396,6 +401,7 @@ impl WaterGpu {
             buffers: None,
             surface_bind: None,
             synced_topology: 0,
+            region_y_bounds: [-1e4, 1e4],
             state: Vec::new(),
             corners: Vec::new(),
             draw: Vec::new(),
@@ -588,6 +594,20 @@ impl WaterGpu {
                     usage,
                 })
             };
+            let mut bounds_min = Vec3::splat(f32::INFINITY);
+            let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+            for v in &water.vertices {
+                let p = Vec3::new(v[0], v[1], v[2]);
+                bounds_min = bounds_min.min(p);
+                bounds_max = bounds_max.max(p);
+            }
+            if bounds_min.x <= bounds_max.x {
+                bounds_min -= Vec3::splat(1.0);
+                bounds_max += Vec3::splat(2.0);
+            } else {
+                bounds_min = Vec3::ZERO;
+                bounds_max = Vec3::ZERO;
+            }
             self.far.insert(
                 *key,
                 FarSheet {
@@ -603,6 +623,8 @@ impl WaterGpu {
                         wgpu::BufferUsages::INDEX,
                     ),
                     count: water.indices.len() as u32,
+                    bounds_min,
+                    bounds_max,
                 },
             );
         }
@@ -641,11 +663,70 @@ impl WaterGpu {
         let topology = water.topology_rev;
         if topology != self.synced_topology || self.corners.len() != water.cell_count() {
             self.corners = water.render_corners();
+            self.region_y_bounds = compute_region_y_bounds(water);
         }
         let on_gpu = self.sim.is_some() && water.on_gpu();
         let region = water.region();
         let perimeter = 2 * (region.cells_x + region.cells_z) as usize;
-        let water_draws = if on_gpu {
+
+        // Is the eye in water, and how high is the surface above it?
+        let sample = water.sample(frame.eye);
+        let outside = {
+            let (lo, hi) = (region.min_xz, region.max_xz());
+            frame.eye.x < lo.x || frame.eye.z < lo.y || frame.eye.x > hi.x || frame.eye.z > hi.y
+        };
+        let open_sea = water.sea().filter(|_| outside).map(|sea| {
+            let xz = glam::Vec2::new(frame.eye.x, frame.eye.z);
+            sea.level + sea.incoming(xz, water.sea_time(), water.sea_depth())
+        });
+        let (eye_surface, eye_under) = match (sample, open_sea) {
+            (_, Some(y)) => (y, if frame.eye.y < y { 1.0 } else { 0.0 }),
+            (Some(s), _) if s.submerged() => (s.surface_y, 1.0),
+            (Some(s), _) => (s.surface_y, 0.0),
+            (None, None) => (frame.eye.y - 1e4, 0.0),
+        };
+        let in_water = sample.is_some() || open_sea.is_some();
+        let need_under = eye_surface > frame.eye.y - 2.0 && in_water;
+
+        // Frustum-cull the simulated region, open sea, and far water sheets
+        // before running the 4K scene copy and depth resolve.
+        let region_in_frustum = water.cell_count() > 0 && {
+            let lo = region.min_xz;
+            let hi = region.max_xz();
+            frame.frustum.intersects_aabb(
+                Vec3::new(lo.x, self.region_y_bounds[0], lo.y),
+                Vec3::new(hi.x, self.region_y_bounds[1], hi.y),
+            )
+        };
+        let sea_visible = water.sea().is_some_and(|sea| {
+            let reach = 3.0 * (1.07_f32.powi(SEA_RINGS as i32) - 1.0) / 0.07;
+            let margin = sea.swell.iter().map(|s| s.height.abs()).sum::<f32>() + 4.0;
+            let lo = region.min_xz;
+            let hi = region.max_xz();
+            frame.frustum.intersects_aabb(
+                Vec3::new(lo.x - reach, sea.level - margin, lo.y - reach),
+                Vec3::new(hi.x + reach, sea.level + margin, hi.y + reach),
+            )
+        });
+        let any_far_visible = self.far.values().any(|sheet| {
+            sheet.count > 0
+                && frame
+                    .frustum
+                    .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
+        });
+        if !region_in_frustum && !sea_visible && !any_far_visible && !need_under {
+            return;
+        }
+
+        let water_draws = if !region_in_frustum {
+            // Still ensure buffers exist if sea or far sheets bind them.
+            let cells = water.cell_count().max(1);
+            self.ensure_buffers(device, cells, 1, perimeter);
+            if topology != self.synced_topology || self.synced_boundary != water.boundary_rev {
+                self.upload_topology(queue, water);
+            }
+            0
+        } else if on_gpu {
             // Straight from the GPU state: no copies through the CPU.
             let cells = water.cell_count().max(1);
             self.ensure_buffers(device, cells, cells, perimeter);
@@ -692,24 +773,12 @@ impl WaterGpu {
             water_draws
         };
 
-        // Is the eye in water, and how high is the surface above it?
-        let sample = water.sample(frame.eye);
-        let region = water.region();
-        let outside = {
-            let (lo, hi) = (region.min_xz, region.max_xz());
-            frame.eye.x < lo.x || frame.eye.z < lo.y || frame.eye.x > hi.x || frame.eye.z > hi.y
-        };
-        let open_sea = water.sea().filter(|_| outside).map(|sea| {
-            let xz = glam::Vec2::new(frame.eye.x, frame.eye.z);
-            sea.level + sea.incoming(xz, water.sea_time(), water.sea_depth())
-        });
-        let (eye_surface, eye_under) = match (sample, open_sea) {
-            (_, Some(y)) => (y, if frame.eye.y < y { 1.0 } else { 0.0 }),
-            (Some(s), _) if s.submerged() => (s.surface_y, 1.0),
-            (Some(s), _) => (s.surface_y, 0.0),
-            (None, None) => (frame.eye.y - 1e4, 0.0),
-        };
-        let in_water = sample.is_some() || open_sea.is_some();
+        let region_visible = region_in_frustum && (on_gpu || !self.draw.is_empty());
+        let any_surface = region_visible || sea_visible || any_far_visible;
+        if !any_surface && !need_under {
+            return;
+        }
+
         let look = water.look();
         let params = Params {
             inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
@@ -848,8 +917,10 @@ impl WaterGpu {
             );
         };
 
-        // 1. Scene colour for refraction; scene depth, resolved.
-        copy_scene(encoder);
+        // 1. Scene colour for refraction (only if any surface draws); scene depth, resolved.
+        if any_surface {
+            copy_scene(encoder);
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-depth-resolve"),
@@ -878,9 +949,7 @@ impl WaterGpu {
         }
 
         // 2. The surface, then the open sea around it.
-        let need_under = eye_surface > frame.eye.y - 2.0 && in_water;
-        let has_sea = water.sea().is_some();
-        if on_gpu || !self.draw.is_empty() || has_sea || !self.far.is_empty() {
+        if any_surface {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-surface"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -909,29 +978,38 @@ impl WaterGpu {
             pass.set_bind_group(0, frame.scene_bind, &[]);
             pass.set_bind_group(1, surface_bind, &[]);
             // Wet ground first, so water drawn over it stays on top.
-            if let (true, Some(ground_bind)) = (on_gpu, self.ground_bind.as_ref()) {
-                pass.set_bind_group(1, ground_bind, &[]);
-                pass.set_pipeline(&self.ground_pipeline);
-                pass.draw_indirect(&buffers.indirect, 16);
-                pass.set_bind_group(1, surface_bind, &[]);
-                pass.set_pipeline(&self.surface_pipeline);
-                pass.draw_indirect(&buffers.indirect, 0);
-            } else if (self.draw.len() as u32) > water_draws {
-                pass.set_pipeline(&self.ground_pipeline);
-                pass.draw(0..6, water_draws..self.draw.len() as u32);
+            if region_visible {
+                if let (true, Some(ground_bind)) = (on_gpu, self.ground_bind.as_ref()) {
+                    pass.set_bind_group(1, ground_bind, &[]);
+                    pass.set_pipeline(&self.ground_pipeline);
+                    pass.draw_indirect(&buffers.indirect, 16);
+                    pass.set_bind_group(1, surface_bind, &[]);
+                    pass.set_pipeline(&self.surface_pipeline);
+                    pass.draw_indirect(&buffers.indirect, 0);
+                } else if (self.draw.len() as u32) > water_draws {
+                    pass.set_pipeline(&self.ground_pipeline);
+                    pass.draw(0..6, water_draws..self.draw.len() as u32);
+                }
+                if water_draws > 0 {
+                    pass.set_pipeline(&self.surface_pipeline);
+                    pass.draw(0..6, 0..water_draws);
+                }
             }
-            if water_draws > 0 {
-                pass.set_pipeline(&self.surface_pipeline);
-                pass.draw(0..6, 0..water_draws);
-            }
-            if has_sea {
+            if sea_visible {
                 pass.set_pipeline(&self.sea_pipeline);
                 pass.draw(0..6, 0..SEA_RINGS * perimeter as u32);
             }
             // Lakes and rivers beyond the simulated region.
-            if !self.far.is_empty() {
+            if any_far_visible {
                 pass.set_pipeline(&self.far_pipeline);
                 for sheet in self.far.values() {
+                    if sheet.count == 0
+                        || !frame
+                            .frustum
+                            .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
+                    {
+                        continue;
+                    }
                     pass.set_vertex_buffer(0, sheet.vertices.slice(..));
                     pass.set_index_buffer(sheet.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..sheet.count, 0, 0..1);
@@ -961,6 +1039,28 @@ impl WaterGpu {
             pass.set_bind_group(1, &targets.under_bind, &[]);
             pass.draw(0..3, 0..1);
         }
+    }
+}
+
+fn compute_region_y_bounds(water: &Water) -> [f32; 2] {
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for (&f, &d) in water.floor.iter().zip(&water.depth) {
+        if f.is_finite() {
+            lo = lo.min(f);
+            let top = if d.is_finite() && d > 0.0 { f + d } else { f };
+            hi = hi.max(top);
+        }
+    }
+    if let Some(sea) = water.sea() {
+        lo = lo.min(sea.level);
+        hi = hi.max(sea.level);
+    }
+    if lo <= hi {
+        // Generous margin for waves, surges, and GPU-simulated rises.
+        [lo - 4.0, hi + 64.0]
+    } else {
+        [-1e4, 1e4]
     }
 }
 

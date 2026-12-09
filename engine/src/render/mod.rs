@@ -1102,7 +1102,7 @@ pub struct Renderer {
     batch_source_transparent: Vec<EntityId>,
     batch_source_water: Vec<EntityId>,
     terrain_bundle_ids: Vec<EntityId>,
-    terrain_bundle: Option<wgpu::RenderBundle>,
+    terrain_bundle: [Option<wgpu::RenderBundle>; 2],
     shadow_source_epoch: u64,
     shadow_mesh_sources: Vec<EntityId>,
     shadow_batch_sources: Vec<EntityId>,

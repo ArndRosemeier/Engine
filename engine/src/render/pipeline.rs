@@ -180,8 +180,10 @@ fn shade_surface(
     metallic: f32,
     vis: f32,
     sun_diffuse: f32,
+    frag_xy: vec2<f32>,
 ) -> vec3<f32> {
-    return shade_surface_occluded(base, n, world_p, roughness, metallic, vis, sun_diffuse, 1.0);
+    let ao_raw = screen_ao_sample(frag_xy, u.ao_strength);
+    return shade_surface_ao(base, n, world_p, roughness, metallic, vis, sun_diffuse, 1.0, frag_xy, ao_raw);
 }
 
 // `shade_surface` with baked ambient occlusion (an occlusion map), which
@@ -195,6 +197,36 @@ fn shade_surface_occluded(
     vis: f32,
     sun_diffuse: f32,
     occlusion: f32,
+    frag_xy: vec2<f32>,
+) -> vec3<f32> {
+    let ao_raw = screen_ao_sample(frag_xy, u.ao_strength);
+    return shade_surface_ao(
+        base_in,
+        n_in,
+        world_p,
+        roughness_in,
+        metallic_in,
+        vis,
+        sun_diffuse,
+        occlusion,
+        frag_xy,
+        ao_raw,
+    );
+}
+
+// Core shading using a pre-fetched `ao_raw` (raw AO, edge, contact shadow) so
+// callers that also run `weather_surface` or a snow overlay fetch `ao_tex` once.
+fn shade_surface_ao(
+    base_in: vec3<f32>,
+    n_in: vec3<f32>,
+    world_p: vec3<f32>,
+    roughness_in: f32,
+    metallic_in: f32,
+    vis: f32,
+    sun_diffuse: f32,
+    occlusion: f32,
+    frag_xy: vec2<f32>,
+    ao_raw: vec3<f32>,
 ) -> vec3<f32> {
     var ds = apply_decals(world_p, n_in, base_in, roughness_in, metallic_in, u.eye);
     if dbg(512u) {
@@ -217,16 +249,15 @@ fn shade_surface_occluded(
     light.sky_down = u.sky_down;
     light.sky_side = u.sky_side.rgb;
     light.env_strength = u.env_strength;
-    light.ao = screen_ao(u.view_proj * vec4<f32>(world_p, 1.0), u.ao_strength) * occlusion;
-    light.gi = gi_irradiance(world_p, n);
-    light.gi.a *= u.gi_strength;
-    if dbg(1024u) {
+    light.ao = mix(1.0, ao_raw.x, u.ao_strength) * occlusion;
+    if u.gi_strength > 0.0 && !dbg(1024u) {
+        light.gi = gi_irradiance(world_p, n);
+        light.gi.a *= u.gi_strength;
+    } else {
         light.gi = vec4<f32>(0.0);
     }
     let v = normalize(u.eye - world_p);
-    let clip = u.view_proj * vec4<f32>(world_p, 1.0);
-    let frag = clip.xy / max(clip.w, 1e-4) * vec2<f32>(960.0, 540.0);
-    light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag);
+    light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag_xy);
     if dbg(128u) {
         light.reflection = vec4<f32>(0.0);
     }
@@ -234,7 +265,7 @@ fn shade_surface_occluded(
     if dbg(256u) {
         lamps = vec3<f32>(0.0);
     }
-    let sun_vis = vis * screen_contact(clip, u.ao_strength);
+    let sun_vis = vis * ao_raw.z;
     return pbr_shade(base, n, v, light, roughness, metallic, sun_vis, sun_diffuse)
         + lamps + ds.emit;
 }
@@ -1199,7 +1230,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c *= 1.0 - occ * 0.62;
         let vis = sun_visibility(in.world_p, geo_n, u.eye);
         let ndl = max(dot(geo_n, l), 0.0);
-        let lit = shade_surface_occluded(c, geo_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.45)
+        let lit = shade_surface_occluded(c, geo_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.45, in.clip.xy)
             + veg_sun_through_leaves(c, geo_n, in.world_p, vis, in.surface.w, occ)
             + c * torch_light(in.world_p, geo_n);
         return vec4<f32>(haze(lit, in.world_p), coverage);
@@ -1239,7 +1270,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let c = tex * in.color.rgb * (1.0 - occ * 0.6);
         let vis = sun_visibility(in.world_p, geo_n, u.eye);
         let ndl = max(dot(n, l), 0.0);
-        let lit = shade_surface_occluded(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.5)
+        let lit = shade_surface_occluded(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.5, in.clip.xy)
             + c * torch_light(in.world_p, n);
         return vec4<f32>(haze(lit, in.world_p), 1.0);
     }
@@ -1268,7 +1299,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     }
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let ndl = max(dot(n, l), 0.0);
-    let lit = shade_surface(c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl);
+    let lit = shade_surface(c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy);
     return vec4<f32>(haze(lit, in.world_p), 1.0);
 }
 
@@ -1641,9 +1672,9 @@ fn lichen_colour(pick: f32) -> vec3<f32> {
 // Worn outside edges and grime in inside corners. The screen's occlusion
 // and edge measure say where; centimetre noise and the material's own
 // height (1 without a height map) break the bands up into chips and smears.
-fn weather_surface(surf: MaterialOut, world_p: vec3<f32>, height: f32) -> MaterialOut {
+fn weather_surface(surf: MaterialOut, world_p: vec3<f32>, height: f32, ao_raw: vec3<f32>) -> MaterialOut {
     var o = surf;
-    let s = screen_weathering(u.view_proj * vec4<f32>(world_p, 1.0), u.ao_strength);
+    let s = ao_raw.xy;
     let rgb = o.color.rgb;
     if u.weathering.x > 0.0 && s.y > 0.0 {
         // Long stretches that took more knocks, and chips along them: the
@@ -1857,8 +1888,9 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             surf = custom_material(m, surf);
             surf.normal = normalize(surf.normal);
         }
+        let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
         if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) {
-            surf = weather_surface(surf, in.world_p, height);
+            surf = weather_surface(surf, in.world_p, height, ao_raw);
         }
         if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) {
             surf = grow_surface(surf, in.world_p, geo_n, height);
@@ -1894,8 +1926,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let wrap = ndl * 0.65 + 0.35;
         let base = surf.color;
         let vis = sun_visibility(in.world_p, geo_n, u.eye);
-        let lit = shade_surface_occluded(base.rgb, surf.normal, in.world_p, surf.roughness,
-                surf.metallic, vis, wrap * wrap, orm.x)
+        let lit = shade_surface_ao(base.rgb, surf.normal, in.world_p, surf.roughness,
+                surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
             + base.rgb * torch_light(in.world_p, surf.normal)
             + select(in.glow.rgb, base.rgb, in.glow.r < 0.0) * (in.surface.z * 3.0 * in.glow.a)
             + material_emission(in.uv)
@@ -2072,7 +2104,8 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     // instead of blowing out everything the sun already reaches.
     let wrap = ndl * 0.65 + 0.35;
     let vis = sun_visibility(in.world_p, n, u.eye);
-    var lit = shade_surface(base.rgb, n, in.world_p, in.surface.x, in.surface.y, vis, wrap * wrap);
+    let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
+    var lit = shade_surface_ao(base.rgb, n, in.world_p, in.surface.x, in.surface.y, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
     lit += base.rgb * torch_light(in.world_p, n);
     let glint = smoothstep(0.92, 0.99, material_grain) * in.surface.z
         + smoothstep(0.72, 0.98, wood_fine) * select(0.0, 0.025, profile == 1);
@@ -2117,7 +2150,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     if overlay_mix > 0.0 {
         let overlay_color = vec3<f32>(0.78 + snow_fine * 0.12, 0.84 + snow_fine * 0.10, 0.94 + snow_fine * 0.06);
         let overlay_base = mix(base.rgb, overlay_color, overlay_mix);
-        let overlay_lit = shade_surface(overlay_base, n, in.world_p, in.surface5.z, in.surface5.w, vis, wrap * wrap);
+        let overlay_lit = shade_surface_ao(overlay_base, n, in.world_p, in.surface5.z, in.surface5.w, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
         let snow_bump = snow_fine * overlay_mix * select(0.0, 0.055, in.surface3.w > 4.5);
         let snow_sparkle = snow_bump * smoothstep(0.55, 0.95, dot(n, normalize(u.light_dir)))
             * vec3<f32>(0.32, 0.48, 0.72);
@@ -2731,7 +2764,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
     let vis = sun_visibility(p, n0, u.eye);
-    let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap)
+    let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
         + base * torch_light(p, n);
     return vec4<f32>(hdr_safe(haze(lit, p)), 1.0);
 }
@@ -2741,16 +2774,21 @@ pub const SCENE_UNIFORM_SLOTS: usize = 64;
 
 pub struct SceneUniformSlots {
     pub buffers: [wgpu::Buffer; SCENE_UNIFORM_SLOTS],
-    pub bind_groups: [wgpu::BindGroup; SCENE_UNIFORM_SLOTS],
+    pub bind_groups: [[wgpu::BindGroup; SCENE_UNIFORM_SLOTS]; 2],
+    pub gi_phase: usize,
 }
 
 impl SceneUniformSlots {
     pub fn get(&self, slot: usize) -> (&wgpu::Buffer, &wgpu::BindGroup) {
+        self.get_for_phase(slot, self.gi_phase)
+    }
+
+    pub fn get_for_phase(&self, slot: usize, phase: usize) -> (&wgpu::Buffer, &wgpu::BindGroup) {
         (
             self.buffers.get(slot).unwrap_or_else(|| {
                 panic!("scene uniform slot {slot} exceeds capacity {SCENE_UNIFORM_SLOTS}")
             }),
-            self.bind_groups.get(slot).unwrap_or_else(|| {
+            self.bind_groups[phase & 1].get(slot).unwrap_or_else(|| {
                 panic!("scene uniform slot {slot} exceeds capacity {SCENE_UNIFORM_SLOTS}")
             }),
         )
@@ -2799,6 +2837,14 @@ impl Pipelines {
         self.scene_uniforms.get(slot).1
     }
 
+    pub fn scene_bind_group_for_phase(&self, slot: usize, phase: usize) -> &wgpu::BindGroup {
+        self.scene_uniforms.get_for_phase(slot, phase).1
+    }
+
+    pub fn set_gi_phase(&mut self, phase: usize) {
+        self.scene_uniforms.gi_phase = phase & 1;
+    }
+
     /// Rebuild the scene bind groups after a shadow resource (the AO
     /// target) changed.
     pub fn rebuild_scene_bind_groups(
@@ -2806,14 +2852,17 @@ impl Pipelines {
         device: &wgpu::Device,
         shadow: &super::shadow::ShadowGpu,
     ) {
-        self.scene_uniforms.bind_groups = std::array::from_fn(|slot| {
-            create_scene_bind_group(
-                device,
-                &self.bind_layout,
-                shadow,
-                &self.scene_uniforms.buffers[slot],
-                slot,
-            )
+        self.scene_uniforms.bind_groups = std::array::from_fn(|phase| {
+            std::array::from_fn(|slot| {
+                create_scene_bind_group(
+                    device,
+                    &self.bind_layout,
+                    shadow,
+                    &self.scene_uniforms.buffers[slot],
+                    slot,
+                    phase,
+                )
+            })
         });
     }
 }
@@ -2824,10 +2873,11 @@ fn create_scene_bind_group(
     shadow: &super::shadow::ShadowGpu,
     buffer: &wgpu::Buffer,
     slot: usize,
+    gi_phase: usize,
 ) -> wgpu::BindGroup {
-    let entries = shadow.scene_bind_entries(buffer.as_entire_binding());
+    let entries = shadow.scene_bind_entries_for_phase(buffer.as_entire_binding(), gi_phase);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some(&format!("uniform-bind-{slot}")),
+        label: Some(&format!("uniform-bind-{slot}-gi{gi_phase}")),
         layout,
         entries: &entries,
     })
@@ -2857,12 +2907,15 @@ pub fn create_pipelines(
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         });
-        let bind_groups = std::array::from_fn(|slot| {
-            create_scene_bind_group(device, &bind_layout, shadow, &buffers[slot], slot)
+        let bind_groups = std::array::from_fn(|phase| {
+            std::array::from_fn(|slot| {
+                create_scene_bind_group(device, &bind_layout, shadow, &buffers[slot], slot, phase)
+            })
         });
         SceneUniformSlots {
             buffers,
             bind_groups,
+            gi_phase: 0,
         }
     };
 

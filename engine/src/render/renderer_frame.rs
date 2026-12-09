@@ -87,7 +87,9 @@ impl Renderer {
         if let Some(water) = world.water() {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
-            let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
+            let unjittered_vp = camera.view_projection(aspect);
+            let water_frustum = Frustum::from_view_projection(unjittered_vp);
+            let view_proj = taa::jittered(unjittered_vp, self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
             self.water_gpu.encode(
                 &self.device,
@@ -100,6 +102,7 @@ impl Renderer {
                     scene_texture,
                     scene_bind: self.pipelines.scene_bind_group(self.main_uniform_slot),
                     view_proj,
+                    frustum: &water_frustum,
                     eye: camera.eye(),
                     time: world.time(),
                     wind: world.wind(),
@@ -136,7 +139,7 @@ impl Renderer {
                 camera.eye(),
                 &bodies,
             );
-            self.fx_volumes.encode(
+            let drew_volumes = self.fx_volumes.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -147,7 +150,7 @@ impl Renderer {
                 view_proj,
                 camera.eye(),
             );
-            self.fx_lines.encode(
+            let drew_lines = self.fx_lines.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -159,6 +162,9 @@ impl Renderer {
                 camera.projection_matrix(aspect),
                 camera.eye(),
             );
+            if drew_volumes || drew_lines {
+                self.taa.mark_reactive_dirty();
+            }
             self.particles.encode_draw(
                 &self.queue,
                 &mut encoder,
@@ -190,7 +196,7 @@ impl Renderer {
         self.mark_gpu(&mut encoder, Mark::ReflectDone);
         // TAA, and the upscale to the window's size when the scene is drawn
         // smaller (it runs with TAA off too, then without history).
-        if taa_on || self.taa.upscaling() {
+        let taa_slot = if taa_on || self.taa.upscaling() {
             if !taa_on {
                 self.taa.reset();
             }
@@ -202,40 +208,69 @@ impl Renderer {
             }
             self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
-            self.taa.encode(
+            Some(self.taa.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 view,
-                self.postprocess.resolve_target(),
                 vp,
                 self.taa_jitter,
                 taa_on,
-            );
+            ))
         } else {
             self.taa.reset();
             self.mark_gpu(&mut encoder, Mark::MotionDone);
-        }
+            None
+        };
         self.mark_gpu(&mut encoder, Mark::TaaDone);
-        // Depth of field and motion blur on the finished frame.
+        // Depth of field and motion blur on the finished frame. When lens is
+        // off, RCAS sharpening (if upscaling) is fused into postprocess
+        // composite with zero extra pass and zero copy.
         let (dof, blur) = (world.depth_of_field(), world.motion_blur());
-        if dof.is_some() || blur.is_some() {
+        let mut post_sharpen = if taa_slot.is_some() {
+            self.taa.sharpen_amount()
+        } else {
+            0.0
+        };
+        let lens_slot = if dof.is_some() || blur.is_some() {
             let camera = Self::main_scene_camera(world);
             let vp = camera.view_projection(width as f32 / height as f32);
-            self.lens.encode(
+            let (source_key, external_view) = if let Some(slot) = taa_slot {
+                if post_sharpen > 0.0 {
+                    let rcas_dst = self.lens.ensure_spare(&self.device, 1, width, height);
+                    self.taa
+                        .encode_rcas(&self.device, &self.queue, &mut encoder, rcas_dst);
+                    post_sharpen = 0.0;
+                    (lens_gpu::LensSource::Spare(1), None)
+                } else {
+                    (
+                        lens_gpu::LensSource::TaaHistory(slot),
+                        Some(self.taa.current_history_view()),
+                    )
+                }
+            } else {
+                (
+                    lens_gpu::LensSource::Scene,
+                    Some(self.postprocess.scene_target().0),
+                )
+            };
+            Some(self.lens.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
-                self.postprocess.resolve_target(),
+                source_key,
+                external_view,
+                (width, height),
                 &self.depth_texture,
                 self.taa.motion_view(),
                 (vp, camera.eye()),
                 (dof, blur),
                 taa_on,
-            );
+            ))
         } else {
             self.lens.idle();
-        }
+            None
+        };
         self.mark_gpu(&mut encoder, Mark::WorldDone);
         self.cpu_spans.mark("render.particles_fx", &mut t);
         self.queue.submit(
@@ -290,11 +325,24 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("present-encoder"),
             });
+        let post_source = if let Some(slot) = lens_slot {
+            postprocess::PostSource::External {
+                slot,
+                generation: self.lens.generation(),
+                view: self.lens.spare_view(slot),
+            }
+        } else if let Some(slot) = taa_slot {
+            postprocess::PostSource::TaaHistory(slot)
+        } else {
+            postprocess::PostSource::Scene
+        };
         self.postprocess.encode(
             &self.device,
             &self.queue,
             &mut encoder,
+            post_source,
             &view,
+            post_sharpen,
             world.bloom(),
             world.screen_grade(),
             tone_map_env().unwrap_or(world.tone_map()),
@@ -762,8 +810,10 @@ impl Renderer {
 
     pub(super) fn write_shadows(&mut self, world: &World) {
         let eye = Self::main_scene_camera(world).eye();
+        let (sw, sh) = self.scene_size();
         (self.shadow_vp, self.shadow_draw) =
-            self.shadow.prepare(&self.queue, world, eye, &self.frustum);
+            self.shadow
+                .prepare(&self.queue, world, eye, &self.frustum, [sw, sh]);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 

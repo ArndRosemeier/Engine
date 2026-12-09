@@ -148,6 +148,17 @@ impl Frustum {
         self.intersects_sphere(bounds.centre, bounds.radius)
     }
 
+    /// Conservative axis-aligned box test: returns false only when the entire
+    /// box lies strictly outside at least one frustum plane.
+    pub fn intersects_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        self.planes.iter().all(|p| {
+            let px = if p.x >= 0.0 { max.x } else { min.x };
+            let py = if p.y >= 0.0 { max.y } else { min.y };
+            let pz = if p.z >= 0.0 { max.z } else { min.z };
+            p.x * px + p.y * py + p.z * pz + p.w >= 0.0
+        })
+    }
+
     /// Classify a sphere without confusing "visible" with "needs fine culling".
     pub fn classify(&self, bounds: Bounds) -> Visibility {
         let mut visibility = Visibility::Inside;
@@ -262,5 +273,21 @@ mod tests {
             }),
             Visibility::Intersecting
         );
+    }
+
+    #[test]
+    fn aabb_frustum_culling_keeps_visible_boxes_and_drops_outside_ones() {
+        let frustum = looking_down_negative_z();
+        assert!(frustum.intersects_aabb(Vec3::new(-5.0, -5.0, -50.0), Vec3::new(5.0, 5.0, -40.0)));
+        assert!(!frustum.intersects_aabb(Vec3::new(-5.0, -5.0, 10.0), Vec3::new(5.0, 5.0, 20.0)));
+        assert!(!frustum.intersects_aabb(
+            Vec3::new(-50.0, 200.0, -100.0),
+            Vec3::new(50.0, 210.0, -50.0)
+        ));
+        // A wide horizontal water sheet passing underneath the view still intersects ahead.
+        assert!(frustum.intersects_aabb(
+            Vec3::new(-1000.0, -5.0, -1000.0),
+            Vec3::new(1000.0, -4.0, 1000.0)
+        ));
     }
 }
