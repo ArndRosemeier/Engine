@@ -44,6 +44,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame-encoder"),
             });
+        self.frames_encoded += 1;
         self.mark_gpu(&mut encoder, Mark::Start);
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
@@ -354,6 +355,10 @@ impl Renderer {
     pub(super) fn mark_gpu(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
         if let Some(profiler) = self.gpu_profiler.as_ref() {
             profiler.timestamp(encoder, mark);
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+        if let Some(marks) = self.checkpoints.as_ref() {
+            marks.mark(encoder, self.frames_encoded, mark);
         }
     }
 

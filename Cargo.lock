@@ -785,6 +785,7 @@ dependencies = [
 name = "engine"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "bytemuck",
  "clipper2-rust",
  "egui",

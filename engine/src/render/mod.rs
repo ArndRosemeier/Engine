@@ -8,6 +8,8 @@ mod fx_lines_gpu;
 mod fx_volumes_gpu;
 mod geometry;
 mod gi;
+#[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+mod gpu_checkpoints;
 mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
@@ -900,6 +902,12 @@ pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu:
 }
 
 pub struct Renderer {
+    /// NVIDIA's diagnostic checkpoints, when the driver has them: where the
+    /// GPU was when its device was lost (see gpu_checkpoints.rs).
+    #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+    checkpoints: Option<std::sync::Arc<gpu_checkpoints::Checkpoints>>,
+    /// Frames encoded, for the checkpoint markers.
+    frames_encoded: u64,
     /// The main camera's eye and the size of one scene pixel per metre of
     /// distance, for characters' detail levels.
     skin_view: (glam::Vec3, f32),
