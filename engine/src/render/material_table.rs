@@ -34,6 +34,16 @@ pub fn disabled_by_env() -> bool {
     std::env::var("ENGINE_TEXTURE_ARRAYS").is_ok_and(|v| v.trim() == "0")
 }
 
+/// Whether texture arrays (dynamic `binding_array` indexing) are trusted on
+/// this adapter. Not on Mesa's software driver (lavapipe, the verify runs'
+/// and CI's GPU): indexing a `binding_array` by a runtime `in.material` slot
+/// breaks texture sampling on partial 2x2 pixel quads (thin bark strips and
+/// dithered LOD cross-fades), even when every active fragment carries the same
+/// slot. Real GPUs use texture arrays normally.
+pub fn trusted(info: &wgpu::AdapterInfo) -> bool {
+    !(info.backend == wgpu::Backend::Vulkan && info.driver.eq_ignore_ascii_case("llvmpipe"))
+}
+
 struct Entry {
     views: [wgpu::TextureView; 4],
     repeat: bool,
@@ -361,5 +371,22 @@ mod tests {
             replace_word("mat.x + format.y + a.mat.z + (mat.w)", "mat.", "M."),
             "M.x + format.y + a.mat.z + (M.w)"
         );
+    }
+
+    #[test]
+    fn trusted_rejects_llvmpipe_and_accepts_hardware_gpus() {
+        let info = |backend, driver: &str| wgpu::AdapterInfo {
+            name: driver.into(),
+            vendor: 0,
+            device: 0,
+            device_type: wgpu::DeviceType::DiscreteGpu,
+            driver: driver.into(),
+            driver_info: String::new(),
+            backend,
+        };
+        assert!(!trusted(&info(wgpu::Backend::Vulkan, "llvmpipe")));
+        assert!(!trusted(&info(wgpu::Backend::Vulkan, "LLVMPIPE")));
+        assert!(trusted(&info(wgpu::Backend::Vulkan, "NVIDIA")));
+        assert!(trusted(&info(wgpu::Backend::Dx12, "llvmpipe")));
     }
 }

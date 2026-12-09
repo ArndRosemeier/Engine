@@ -1,0 +1,1790 @@
+//! Mega-buffer GPU-driven indirect instancing for opaque instanced prop batches.
+//!
+//! Instead of fragmenting opaque instanced props across `InstanceArena` pages
+//! and issuing separate `draw_indexed_indirect` / per-texture `multi_draw` calls
+//! with per-frame CPU visibility loops and pack passes:
+//!
+//! - Every eligible opaque instanced batch owns a contiguous slice in one
+//!   unified GPU source instance mega-buffer (`src_buf`), allocated with
+//!   [`RangeAlloc`] and patched incrementally when streamed tiles load, unload,
+//!   or update their LODs. Growing the mega-buffer copies existing batches on
+//!   the GPU (`copy_buffer_to_buffer`) so unrelated tiles are never re-uploaded.
+//! - Batch descriptors (`MegaBatchDesc`) stay GPU-resident in multi-draw bucket
+//!   order: solid batches first (grouped by geometry arena page so the solid
+//!   depth prepass collapses every texture onto one `depth_prepass_solid`
+//!   multi-draw per page), followed by cutout / LOD-fading batches (grouped by
+//!   geometry page and material/bindless bucket).
+//! - One GPU compute pass (`reset` + single `compact` dispatch, frustum-only or
+//!   frustum + Hi-Z occlusion) tests all active instances, drops hidden-room
+//!   batches and dead padding slots, stamps the bindless material-table slot on
+//!   the fly, compacts surviving `InstanceRaw` rows into one shared output
+//!   buffer (`dst_buf`), and writes `DrawIndexedIndirectArgs` directly in bucket
+//!   order (`first_instance = out_base`) — no separate pack pass required.
+
+use super::frustum::Frustum;
+use super::geometry::RangeAlloc;
+use super::instance_cull::{ActiveInstanceRange, INDIRECT_STRIDE, WORKGROUP};
+use super::{GroupArgs, MultiGroup, MultiPipe};
+use crate::mesh::InstanceRaw;
+use crate::portal::SpaceId;
+use crate::world::EntityId;
+use bytemuck::{Pod, Zeroable};
+use std::collections::{HashMap, HashSet};
+
+/// Initial instance slots in the unified mega-buffer (16 384 × 96 B = 1.5 MiB).
+pub(crate) const INITIAL_MEGA_INSTANCES: u32 = 16 * 1024;
+/// WebGPU maximum workgroups per single dispatch along X.
+const MAX_GROUPS: u32 = 65_535;
+const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
+
+/// Whether mega-buffer GPU-driven instancing is switched off
+/// (`ENGINE_MEGA_INSTANCES=0`).
+pub(crate) fn disabled_by_env() -> bool {
+    std::env::var("ENGINE_MEGA_INSTANCES").is_ok_and(|v| v.trim() == "0")
+}
+
+/// What, when unchanged (and no batch was patched), means the GPU descriptor
+/// and job tables need zero CPU work or GPU uploads this frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct MegaStamp {
+    pub full_syncs: u64,
+    pub materials_synced: u64,
+    pub table_version: u64,
+    pub space: SpaceId,
+    pub room_vis: u64,
+}
+
+/// One batch's contiguous slice in the unified source/output mega-buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MegaSlice {
+    pub base: u32,
+    pub capacity: u32,
+}
+
+/// Pure CPU slice allocator for the unified instance mega-buffer (unit-tested
+/// independently of GPU buffers).
+#[derive(Debug)]
+pub(crate) struct MegaPool {
+    alloc: RangeAlloc,
+    slices: HashMap<EntityId, MegaSlice>,
+}
+
+impl MegaPool {
+    pub fn new(initial_capacity: u32) -> Self {
+        Self {
+            alloc: RangeAlloc::new(u64::from(initial_capacity.max(1))),
+            slices: HashMap::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn capacity(&self) -> u32 {
+        u32::try_from(self.alloc.capacity).expect("mega instance pool capacity exceeds u32")
+    }
+
+    pub fn len(&self) -> usize {
+        self.slices.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.slices.is_empty()
+    }
+
+    pub fn slice(&self, id: EntityId) -> Option<MegaSlice> {
+        self.slices.get(&id).copied()
+    }
+
+    /// Allocate or resize `id`'s contiguous slice to hold at least `capacity`
+    /// instances. Reuses the existing slice in place when its capacity already
+    /// matches `capacity`. Returns `(slice, Some(new_pool_capacity))` when the
+    /// backing buffer must grow (amortized doubling).
+    pub fn allocate_or_resize(&mut self, id: EntityId, capacity: u32) -> (MegaSlice, Option<u32>) {
+        let wanted = capacity.max(1);
+        if let Some(existing) = self.slices.get(&id).copied() {
+            if existing.capacity == wanted {
+                return (existing, None);
+            }
+            self.alloc.release(
+                u64::from(existing.base)..u64::from(existing.base) + u64::from(existing.capacity),
+            );
+            self.slices.remove(&id);
+        }
+        let mut grew_to = None;
+        let range = match self.alloc.alloc(u64::from(wanted)) {
+            Some(r) => r,
+            None => {
+                let min_cap = self
+                    .alloc
+                    .capacity
+                    .checked_add(u64::from(wanted))
+                    .expect("mega instance pool size overflow");
+                let new_cap = (self.alloc.capacity * 2)
+                    .max(min_cap)
+                    .checked_next_power_of_two()
+                    .expect("mega instance pool capacity overflow");
+                let new_cap_u32 =
+                    u32::try_from(new_cap).expect("mega instance pool capacity exceeds u32");
+                self.alloc.grow(new_cap);
+                grew_to = Some(new_cap_u32);
+                self.alloc
+                    .alloc(u64::from(wanted))
+                    .expect("grown mega pool holds requested slice")
+            }
+        };
+        let slice = MegaSlice {
+            base: u32::try_from(range.start).expect("mega slice base exceeds u32"),
+            capacity: wanted,
+        };
+        self.slices.insert(id, slice);
+        (slice, grew_to)
+    }
+
+    /// Release `id`'s slice back to the pool for coalesced reuse.
+    pub fn remove(&mut self, id: EntityId) -> Option<MegaSlice> {
+        let slice = self.slices.remove(&id)?;
+        self.alloc
+            .release(u64::from(slice.base)..u64::from(slice.base) + u64::from(slice.capacity));
+        Some(slice)
+    }
+
+    /// Retain only batches in `keep`, freeing all others. Returns `true` if any
+    /// batch was removed.
+    pub fn retain_only(&mut self, keep: &HashSet<EntityId>) -> bool {
+        let gone: Vec<EntityId> = self
+            .slices
+            .keys()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        if gone.is_empty() {
+            return false;
+        }
+        for id in gone {
+            self.remove(id);
+        }
+        true
+    }
+
+    /// Drop all slices while preserving the current buffer capacity.
+    pub fn clear(&mut self) {
+        self.slices.clear();
+        self.alloc = RangeAlloc::new(self.alloc.capacity);
+    }
+}
+
+/// Pipeline kind for a mega-buffer multi-draw bucket (mirrors [`MultiPipe`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum MegaPipe {
+    SolidPrepass,
+    Plain,
+    Bindless,
+}
+
+impl From<MegaPipe> for MultiPipe {
+    fn from(p: MegaPipe) -> Self {
+        match p {
+            MegaPipe::SolidPrepass => MultiPipe::SolidPrepass,
+            MegaPipe::Plain => MultiPipe::Plain,
+            MegaPipe::Bindless => MultiPipe::Bindless,
+        }
+    }
+}
+
+/// Pure CPU description of one eligible opaque instanced batch entering
+/// [`plan_mega_layout`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MegaBatchInput {
+    pub id: EntityId,
+    /// True when guaranteed never to discard in `fs_depth` (solid mesh + all
+    /// instances alpha >= 0.999 + opaque albedo texture).
+    pub solid_depth: bool,
+    /// True when drawn through the texture-array material table.
+    pub bindless: bool,
+    /// Sampler kind (0/1) for bindless, or albedo texture key for plain.
+    pub bind_key: u64,
+    /// Geometry arena page index (`GpuGeometry::page`).
+    pub geom_page: u32,
+    /// Material-table slot stamped onto compacted instances when `bindless`.
+    pub material_slot: u32,
+    /// True when the batch is in the live space and not hidden by room culling.
+    pub visible: bool,
+    /// Local bounding sphere centre & radius.
+    pub centre: [f32; 3],
+    pub radius: f32,
+    pub index_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    /// First instance slot in `src_buf` / `dst_buf`.
+    pub mega_base: u32,
+}
+
+/// A contiguous range of sorted batches that issue as ONE
+/// `multi_draw_indexed_indirect` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MegaBucketSpan {
+    pub pipe: MegaPipe,
+    pub bind_key: u64,
+    pub geom_page: u32,
+    /// First draw slot in `args_buf`.
+    pub start: u32,
+    /// Number of consecutive draws in this multi-draw call.
+    pub count: u32,
+    /// Index of the representative batch in the sorted order (for GPU handles).
+    pub first_batch: usize,
+}
+
+/// Uniform parameters for one mega-instance cull dispatch (112 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct MegaCullParams {
+    pub planes: [[f32; 4]; 6],
+    pub batch_count: u32,
+    pub job_count: u32,
+    pub group_base: u32,
+    pub _pad: u32,
+}
+
+/// GPU-resident descriptor for one opaque instanced batch, stored in bucket
+/// order so slot `i` matches `draws[i]` directly (48 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct MegaBatchDesc {
+    pub centre: [f32; 3],
+    pub radius: f32,
+    pub index_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub out_base: u32,
+    pub material_slot: u32,
+    pub visible: u32,
+    pub stamp_material: u32,
+    pub _pad: u32,
+}
+
+/// One active range of instances inside `src_buf`, sorted by ascending
+/// `group_start` so compute workgroups locate their job via binary search
+/// (16 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub(crate) struct MegaJobRaw {
+    pub source: u32,
+    pub count: u32,
+    pub batch_idx: u32,
+    pub group_start: u32,
+}
+
+/// Pure CPU output of [`plan_mega_layout`].
+#[derive(Debug, Default)]
+pub(crate) struct MegaLayoutPlan {
+    /// Sorted prototype IDs matching `descs` and `draws[0..N]`.
+    pub order: Vec<EntityId>,
+    pub descs: Vec<MegaBatchDesc>,
+    pub jobs: Vec<MegaJobRaw>,
+    pub total_groups: u32,
+    pub total_instances: u64,
+    /// Batches that are visible and have at least one active instance range.
+    pub active_batches: u32,
+    /// Multi-draw buckets for the depth prepass with `depth_prepass_solid` on.
+    pub prepass_solid_buckets: Vec<MegaBucketSpan>,
+    /// Multi-draw buckets for the world pass (and prepass with solid prepass off).
+    pub world_buckets: Vec<MegaBucketSpan>,
+}
+
+/// Sort opaque instanced batches into contiguous multi-draw buckets, build the
+/// GPU descriptor and workgroup job tables, and collapse both solid depth
+/// prepass and world pass buckets.
+pub(crate) fn plan_mega_layout<'a>(
+    inputs: &[MegaBatchInput],
+    ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+) -> MegaLayoutPlan {
+    if inputs.is_empty() {
+        return MegaLayoutPlan::default();
+    }
+    let mut indices: Vec<usize> = (0..inputs.len()).collect();
+    // Primary: solid batches first so all solid batches on each geometry arena
+    // page form ONE contiguous run for `depth_prepass_solid`.
+    // Secondary: geometry page, then pipeline (Plain vs Bindless), then bind
+    // key (sampler kind for bindless, texture id for plain), then EntityId for
+    // deterministic order.
+    indices.sort_unstable_by_key(|&i| {
+        let b = &inputs[i];
+        (
+            !b.solid_depth,
+            b.geom_page,
+            b.bindless,
+            b.bind_key,
+            b.id.raw(),
+        )
+    });
+
+    let mut order = Vec::with_capacity(indices.len());
+    let mut descs = Vec::with_capacity(indices.len());
+    let mut jobs = Vec::new();
+    let mut total_groups = 0u32;
+    let mut total_instances = 0u64;
+    let mut active_batches = 0u32;
+    let mut batch_active = Vec::with_capacity(indices.len());
+
+    for (slot, &idx) in indices.iter().enumerate() {
+        let b = &inputs[idx];
+        let slot_u32 = u32::try_from(slot).expect("mega batch count exceeds u32");
+        let ranges = ranges_of(b.id);
+        let has_work = b.visible && !ranges.is_empty();
+        if has_work {
+            active_batches += 1;
+            for r in ranges {
+                debug_assert!(r.count > 0, "mega active instance range must not be empty");
+                jobs.push(MegaJobRaw {
+                    source: b.mega_base + r.start,
+                    count: r.count,
+                    batch_idx: slot_u32,
+                    group_start: total_groups,
+                });
+                total_groups = total_groups
+                    .checked_add(r.count.div_ceil(WORKGROUP))
+                    .expect("mega instance workgroup count overflow");
+                total_instances += u64::from(r.count);
+            }
+        }
+        order.push(b.id);
+        batch_active.push(has_work);
+        descs.push(MegaBatchDesc {
+            centre: b.centre,
+            radius: b.radius,
+            index_count: b.index_count,
+            first_index: b.first_index,
+            base_vertex: b.base_vertex,
+            out_base: b.mega_base,
+            material_slot: b.material_slot,
+            visible: u32::from(has_work),
+            stamp_material: u32::from(b.bindless),
+            _pad: 0,
+        });
+    }
+
+    let build_buckets = |solid_prepass: bool| -> Vec<MegaBucketSpan> {
+        let mut out: Vec<(MegaBucketSpan, bool)> = Vec::new();
+        for (slot, &idx) in indices.iter().enumerate() {
+            let b = &inputs[idx];
+            let (pipe, bind_key) = if solid_prepass && b.solid_depth {
+                (MegaPipe::SolidPrepass, 0)
+            } else if b.bindless {
+                (MegaPipe::Bindless, b.bind_key)
+            } else {
+                (MegaPipe::Plain, b.bind_key)
+            };
+            let active = batch_active[slot];
+            match out.last_mut() {
+                Some((last, any_active))
+                    if last.pipe == pipe
+                        && last.bind_key == bind_key
+                        && last.geom_page == b.geom_page =>
+                {
+                    last.count += 1;
+                    *any_active |= active;
+                }
+                _ => out.push((
+                    MegaBucketSpan {
+                        pipe,
+                        bind_key,
+                        geom_page: b.geom_page,
+                        start: slot as u32,
+                        count: 1,
+                        first_batch: slot,
+                    },
+                    active,
+                )),
+            }
+        }
+        out.into_iter()
+            .filter_map(|(span, any_active)| any_active.then_some(span))
+            .collect()
+    };
+
+    let prepass_solid_buckets = build_buckets(true);
+    let world_buckets = build_buckets(false);
+
+    MegaLayoutPlan {
+        order,
+        descs,
+        jobs,
+        total_groups,
+        total_instances,
+        active_batches,
+        prepass_solid_buckets,
+        world_buckets,
+    }
+}
+
+/// Rebuild only the job table for an existing sorted batch order (fast path
+/// when a tile's LOD ranges changed without altering bucket layout or solid
+/// depth status). Returns `(jobs, total_groups, total_instances, active_batches)`.
+pub(crate) fn plan_mega_jobs<'a>(
+    order: &[EntityId],
+    descs: &mut [MegaBatchDesc],
+    visible_of: impl Fn(EntityId) -> bool,
+    ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+) -> (Vec<MegaJobRaw>, u32, u64, u32) {
+    let mut jobs = Vec::new();
+    let mut total_groups = 0u32;
+    let mut total_instances = 0u64;
+    let mut active_batches = 0u32;
+    for (slot, (&id, desc)) in order.iter().zip(descs.iter_mut()).enumerate() {
+        let ranges = ranges_of(id);
+        let has_work = visible_of(id) && !ranges.is_empty();
+        desc.visible = u32::from(has_work);
+        if has_work {
+            active_batches += 1;
+            let slot_u32 = u32::try_from(slot).expect("mega batch count exceeds u32");
+            for r in ranges {
+                debug_assert!(r.count > 0, "mega active instance range must not be empty");
+                jobs.push(MegaJobRaw {
+                    source: desc.out_base + r.start,
+                    count: r.count,
+                    batch_idx: slot_u32,
+                    group_start: total_groups,
+                });
+                total_groups = total_groups
+                    .checked_add(r.count.div_ceil(WORKGROUP))
+                    .expect("mega instance workgroup count overflow");
+                total_instances += u64::from(r.count);
+            }
+        }
+    }
+    (jobs, total_groups, total_instances, active_batches)
+}
+
+const MEGA_CULL_SHADER: &str = r#"
+struct MegaCullParams {
+    planes: array<vec4<f32>, 6>,
+    batch_count: u32,
+    job_count: u32,
+    group_base: u32,
+    _pad: u32,
+};
+
+struct DrawArgs {
+    index_count: u32,
+    instance_count: atomic<u32>,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+};
+
+struct Instance {
+    model: mat4x4<f32>,
+    tint: vec4<f32>,
+    // extra.x holds the material-table slot (`InstanceRaw::material`).
+    extra: vec4<u32>,
+};
+
+struct BatchDesc {
+    centre: vec3<f32>,
+    radius: f32,
+    index_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    out_base: u32,
+    material_slot: u32,
+    visible: u32,
+    stamp_material: u32,
+    _pad: u32,
+};
+
+struct Job {
+    source: u32,
+    count: u32,
+    batch_idx: u32,
+    group_start: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: MegaCullParams;
+@group(1) @binding(0) var<storage, read> src: array<Instance>;
+@group(1) @binding(1) var<storage, read_write> dst: array<Instance>;
+@group(1) @binding(2) var<storage, read_write> draws: array<DrawArgs>;
+@group(1) @binding(3) var<storage, read> batches: array<BatchDesc>;
+@group(1) @binding(4) var<storage, read> jobs: array<Job>;
+
+fn intersects_sphere(centre: vec3<f32>, radius: f32) -> bool {
+    for (var i = 0; i < 6; i++) {
+        let p = params.planes[i];
+        if dot(p.xyz, centre) + p.w < -radius {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Reset every mega batch's draw args directly in multi-draw bucket order
+// (`first_instance = out_base`, `instance_count = 0`).
+@compute @workgroup_size(64)
+fn reset(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if i >= params.batch_count {
+        return;
+    }
+    let b = batches[i];
+    draws[i].index_count = b.index_count;
+    atomicStore(&draws[i].instance_count, 0u);
+    draws[i].first_index = b.first_index;
+    draws[i].base_vertex = b.base_vertex;
+    draws[i].first_instance = b.out_base;
+}
+
+// Single-pass frustum (+ optional Hi-Z) cull & compaction across the unified
+// mega-buffer: stamps bindless material slot on the fly and writes directly
+// into each batch's contiguous output slice in `dst`.
+@compute @workgroup_size(64)
+fn compact(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(local_invocation_index) lane: u32,
+) {
+    let group = params.group_base + wg.x;
+    var lo = 0u;
+    var hi = params.job_count;
+    while hi - lo > 1u {
+        let mid = (lo + hi) / 2u;
+        if jobs[mid].group_start <= group {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let job = jobs[lo];
+    let i = (group - job.group_start) * 64u + lane;
+    if i >= job.count {
+        return;
+    }
+    let b = batches[job.batch_idx];
+    if b.visible == 0u {
+        return;
+    }
+    var inst = src[job.source + i];
+    let model = inst.model;
+    let scale = max(
+        length(model[0].xyz),
+        max(length(model[1].xyz), length(model[2].xyz)),
+    );
+    // Drop dead/freed padding slots (`DEAD_INSTANCE` has zero scale).
+    if scale <= 0.0 {
+        return;
+    }
+    let world_c = (model * vec4<f32>(b.centre, 1.0)).xyz;
+    let world_r = b.radius * scale;
+    if !intersects_sphere(world_c, world_r) {
+        return;
+    }
+    EXTRA_TEST
+    if b.stamp_material != 0u {
+        inst.extra.x = b.material_slot;
+    }
+    let slot = atomicAdd(&draws[job.batch_idx].instance_count, 1u);
+    dst[b.out_base + slot] = inst;
+}
+"#;
+
+const HIZ_TEST: &str = r#"
+    if !may_show(world_c - vec3<f32>(world_r), world_c + vec3<f32>(world_r)) {
+        return;
+    }
+"#;
+
+const HIZ_BINDINGS: &str = r#"
+@group(2) @binding(0) var<uniform> occ: Params;
+@group(2) @binding(1) var pyramid: texture_2d<f32>;
+"#;
+
+/// GPU resources for a batch bucket resolved to concrete wgpu handles.
+pub(crate) struct MegaBatchGpuHandles {
+    pub albedo: Option<wgpu::BindGroup>,
+    pub vertex: wgpu::Buffer,
+    pub index: wgpu::Buffer,
+}
+
+/// Statistics returned by [`MegaInstances::dispatch`].
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct MegaDispatchStats {
+    pub dispatches: u32,
+    pub batches: u32,
+    pub instances: u64,
+    pub workgroups: u64,
+}
+
+/// Unified GPU mega-buffer & indirect multi-draw manager for opaque instanced
+/// prop batches.
+pub(crate) struct MegaInstances {
+    reset_pipeline: wgpu::ComputePipeline,
+    compact_pipeline: wgpu::ComputePipeline,
+    hiz_pipeline: wgpu::ComputePipeline,
+    params_layout: wgpu::BindGroupLayout,
+    tables_layout: wgpu::BindGroupLayout,
+    hiz_layout: wgpu::BindGroupLayout,
+    hiz_cache: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::BindGroup)>,
+    params_stride: u64,
+    params_buf: wgpu::Buffer,
+    params_capacity: usize,
+    params_cursor: usize,
+    params_bind: wgpu::BindGroup,
+    params_scratch: Vec<u8>,
+    /// Unified source instance buffer (all eligible opaque instanced batches).
+    src_buf: wgpu::Buffer,
+    /// Mirror compacted output instance buffer bound at vertex slot 1.
+    dst_buf: wgpu::Buffer,
+    /// GPU-resident batch descriptor table in multi-draw bucket order.
+    batches_buf: wgpu::Buffer,
+    batches_capacity: usize,
+    /// GPU-resident active-range job table.
+    jobs_buf: wgpu::Buffer,
+    jobs_capacity: usize,
+    /// Indirect draw arguments buffer (`multi_draw_indexed_indirect`).
+    args_buf: wgpu::Buffer,
+    args_capacity: usize,
+    /// Cached bind group for group 1 (`src`, `dst`, `draws`, `batches`, `jobs`).
+    tables_bind: Option<wgpu::BindGroup>,
+    pool: MegaPool,
+    stamp: Option<MegaStamp>,
+    layout_dirty: bool,
+    ranges_dirty: bool,
+    /// Cached CPU mirror of the last planned layout.
+    plan: MegaLayoutPlan,
+    /// Cached `MultiGroup`s for depth prepass (`solid_prepass = true`).
+    prepass_solid_groups: Vec<MultiGroup>,
+    /// Cached `MultiGroup`s for world pass (and prepass with solid prepass off).
+    world_groups: Vec<MultiGroup>,
+}
+
+impl MegaInstances {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let params_size = std::mem::size_of::<MegaCullParams>() as u64;
+        let align = device.limits().min_uniform_buffer_offset_alignment as u64;
+        let params_stride = params_size.div_ceil(align) * align;
+
+        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mega-instance-params"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(params_size),
+                },
+                count: None,
+            }],
+        });
+        let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let tables_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mega-instance-tables"),
+            entries: &[
+                storage(0, true),
+                storage(1, false),
+                storage(2, false),
+                storage(3, true),
+                storage(4, true),
+            ],
+        });
+        let hiz_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mega-instance-hiz"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
+        let build = |label: &str, src: String, entry: &str, layouts: &[&wgpu::BindGroupLayout]| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            });
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: layouts,
+                push_constant_ranges: &[],
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        };
+
+        let plain_src = MEGA_CULL_SHADER.replace("EXTRA_TEST", "");
+        let reset_pipeline = build(
+            "mega-instance-reset",
+            plain_src.clone(),
+            "reset",
+            &[&params_layout, &tables_layout],
+        );
+        let compact_pipeline = build(
+            "mega-instance-compact",
+            plain_src,
+            "compact",
+            &[&params_layout, &tables_layout],
+        );
+        let hiz_src = format!(
+            "{}{HIZ_BINDINGS}{}",
+            MEGA_CULL_SHADER.replace("EXTRA_TEST", HIZ_TEST),
+            super::occlusion::BOX_TEST_WGSL
+        );
+        let hiz_pipeline = build(
+            "mega-instance-hiz",
+            hiz_src,
+            "compact",
+            &[&params_layout, &tables_layout, &hiz_layout],
+        );
+
+        let params_capacity = 16;
+        let params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mega-instance-params"),
+            size: params_stride * params_capacity as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params_bind = make_params_bind(device, &params_layout, &params_buf);
+
+        let (src_buf, dst_buf) = make_instance_buffers(device, INITIAL_MEGA_INSTANCES);
+        let batches_capacity = 64;
+        let batches_buf = make_storage_buf(
+            device,
+            "mega-instance-batches",
+            batches_capacity,
+            std::mem::size_of::<MegaBatchDesc>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
+        let jobs_capacity = 128;
+        let jobs_buf = make_storage_buf(
+            device,
+            "mega-instance-jobs",
+            jobs_capacity,
+            std::mem::size_of::<MegaJobRaw>() as u64,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        );
+        let args_capacity = 64;
+        let args_buf = make_storage_buf(
+            device,
+            "mega-instance-args",
+            args_capacity,
+            INDIRECT_STRIDE,
+            wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+        );
+
+        Self {
+            reset_pipeline,
+            compact_pipeline,
+            hiz_pipeline,
+            params_layout,
+            tables_layout,
+            hiz_layout,
+            hiz_cache: None,
+            params_stride,
+            params_buf,
+            params_capacity,
+            params_cursor: 0,
+            params_bind,
+            params_scratch: Vec::new(),
+            src_buf,
+            dst_buf,
+            batches_buf,
+            batches_capacity,
+            jobs_buf,
+            jobs_capacity,
+            args_buf,
+            args_capacity,
+            tables_bind: None,
+            pool: MegaPool::new(INITIAL_MEGA_INSTANCES),
+            stamp: None,
+            layout_dirty: true,
+            ranges_dirty: false,
+            plan: MegaLayoutPlan::default(),
+            prepass_solid_groups: Vec::new(),
+            world_groups: Vec::new(),
+        }
+    }
+
+    /// Grow `src_buf` and `dst_buf` to `new_capacity` instances, preserving all
+    /// existing batches on the GPU via `copy_buffer_to_buffer`.
+    fn grow_instance_buffers(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        new_capacity: u32,
+    ) {
+        let (new_src, new_dst) = make_instance_buffers(device, new_capacity);
+        let copy_bytes = self.src_buf.size();
+        if copy_bytes > 0 {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mega-instance-grow-copy"),
+            });
+            encoder.copy_buffer_to_buffer(&self.src_buf, 0, &new_src, 0, copy_bytes);
+            // Submitting flushes any prior staged writes to `self.src_buf`
+            // before copying them into `new_src`.
+            queue.submit(std::iter::once(encoder.finish()));
+        }
+        self.src_buf = new_src;
+        self.dst_buf = new_dst;
+        self.tables_bind = None;
+        self.layout_dirty = true;
+    }
+
+    /// Insert or replace one batch's full instance slice (e.g. first creation
+    /// or single-batch growth). Unrelated batches are never re-uploaded.
+    pub fn upsert_batch_full(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: EntityId,
+        capacity: usize,
+        instances: &[InstanceRaw],
+    ) {
+        let cap_u32 = u32::try_from(capacity.max(instances.len()).max(1))
+            .expect("mega batch capacity exceeds u32");
+        let (slice, grew) = self.pool.allocate_or_resize(id, cap_u32);
+        if let Some(new_cap) = grew {
+            self.grow_instance_buffers(device, queue, new_cap);
+        }
+        if !instances.is_empty() {
+            queue.write_buffer(
+                &self.src_buf,
+                u64::from(slice.base) * INSTANCE_SIZE,
+                bytemuck::cast_slice(instances),
+            );
+        }
+        self.layout_dirty = true;
+    }
+
+    /// Populate a batch's slice by GPU-to-GPU copy from its existing
+    /// `GpuInstanceBatch` buffer (used if a batch becomes mega-eligible without
+    /// rebuilding its CPU instance scratch).
+    pub fn upsert_batch_from_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: EntityId,
+        capacity: usize,
+        src_buf: &wgpu::Buffer,
+        src_first_instance: u32,
+    ) {
+        let cap_u32 = u32::try_from(capacity.max(1)).expect("mega batch capacity exceeds u32");
+        let (slice, grew) = self.pool.allocate_or_resize(id, cap_u32);
+        if let Some(new_cap) = grew {
+            self.grow_instance_buffers(device, queue, new_cap);
+        }
+        let copy_bytes = u64::from(cap_u32) * INSTANCE_SIZE;
+        let src_offset = u64::from(src_first_instance) * INSTANCE_SIZE;
+        let dst_offset = u64::from(slice.base) * INSTANCE_SIZE;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("mega-instance-adopt-copy"),
+        });
+        encoder.copy_buffer_to_buffer(src_buf, src_offset, &self.src_buf, dst_offset, copy_bytes);
+        queue.submit(std::iter::once(encoder.finish()));
+        self.layout_dirty = true;
+    }
+
+    /// Incrementally patch ONLY a single tile/slot's changed instances inside
+    /// an already-placed batch (zero hitches during streaming or LOD updates).
+    pub fn patch_instances(
+        &mut self,
+        queue: &wgpu::Queue,
+        id: EntityId,
+        start: usize,
+        instances: &[InstanceRaw],
+    ) {
+        if instances.is_empty() {
+            return;
+        }
+        let Some(slice) = self.pool.slice(id) else {
+            return;
+        };
+        let end = start
+            .checked_add(instances.len())
+            .expect("mega instance patch range overflow");
+        assert!(
+            end <= slice.capacity as usize,
+            "mega instance patch {start}..{end} exceeds slice capacity {}",
+            slice.capacity
+        );
+        queue.write_buffer(
+            &self.src_buf,
+            (u64::from(slice.base) + start as u64) * INSTANCE_SIZE,
+            bytemuck::cast_slice(instances),
+        );
+        self.ranges_dirty = true;
+    }
+
+    pub fn mark_layout_dirty(&mut self) {
+        self.layout_dirty = true;
+    }
+
+    pub fn mark_ranges_dirty(&mut self) {
+        self.ranges_dirty = true;
+    }
+
+    /// Free slices belonging to prototypes no longer present.
+    pub fn retain_batches(&mut self, keep: &HashSet<EntityId>) {
+        if self.pool.retain_only(keep) {
+            self.layout_dirty = true;
+        }
+    }
+
+    /// Clear all batches (e.g. on `World::request_gpu_reupload`).
+    pub fn clear(&mut self) {
+        self.pool.clear();
+        self.stamp = None;
+        self.layout_dirty = true;
+        self.ranges_dirty = false;
+        self.plan = MegaLayoutPlan::default();
+        self.prepass_solid_groups.clear();
+        self.world_groups.clear();
+    }
+
+    pub fn slice_of(&self, id: EntityId) -> Option<MegaSlice> {
+        self.pool.slice(id)
+    }
+
+    pub fn has_batch(&self, id: EntityId) -> bool {
+        self.pool.slice(id).is_some()
+    }
+
+    pub fn tracked_batch_count(&self) -> usize {
+        self.pool.len()
+    }
+
+    /// Whether the descriptor/job tables are completely up to date for `stamp`.
+    pub fn is_clean(&self, stamp: MegaStamp) -> bool {
+        !self.layout_dirty && !self.ranges_dirty && self.stamp == Some(stamp)
+    }
+
+    /// True when only active ranges changed (same batches, same `solid_depth`,
+    /// same `stamp`): allows patching only the tiny `jobs_buf` + `batches_buf`
+    /// visibility flags without re-sorting buckets!
+    pub fn can_fast_update_ranges(&self, stamp: MegaStamp) -> bool {
+        !self.layout_dirty && self.ranges_dirty && self.stamp == Some(stamp)
+    }
+
+    /// Fast path: rebuild and upload only `jobs_buf` (and batch visibility
+    /// flags when a batch went empty/non-empty). If a batch transitioned
+    /// between empty and non-empty so bucket activity changed, returns `false`
+    /// so the caller performs a full layout sync.
+    pub fn sync_ranges_only<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        visible_of: impl Fn(EntityId) -> bool,
+        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+    ) -> bool {
+        let prev_vis: Vec<u32> = self.plan.descs.iter().map(|d| d.visible).collect();
+        let (jobs, total_groups, total_instances, active_batches) = plan_mega_jobs(
+            &self.plan.order,
+            &mut self.plan.descs,
+            visible_of,
+            ranges_of,
+        );
+        // If any batch flipped between empty and non-empty, refresh the cached
+        // bucket spans so empty buckets stay skipped and newly active ones draw.
+        if self
+            .plan
+            .descs
+            .iter()
+            .zip(&prev_vis)
+            .any(|(d, &v)| d.visible != v)
+        {
+            self.layout_dirty = true;
+            return false;
+        }
+        self.plan.jobs = jobs;
+        self.plan.total_groups = total_groups;
+        self.plan.total_instances = total_instances;
+        self.plan.active_batches = active_batches;
+        self.upload_jobs(device, queue);
+        self.ranges_dirty = false;
+        true
+    }
+
+    /// Full layout & descriptor sync (only runs when batches/materials/rooms/
+    /// solid-depth flags actually change — O(1) skipped on steady frames).
+    pub fn sync_layout<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        stamp: MegaStamp,
+        inputs: &[MegaBatchInput],
+        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+        handles_of: impl Fn(EntityId) -> MegaBatchGpuHandles,
+    ) {
+        let plan = plan_mega_layout(inputs, ranges_of);
+        self.plan = plan;
+        self.upload_descs_and_args(device, queue);
+        self.upload_jobs(device, queue);
+
+        let resolve = |spans: &[MegaBucketSpan]| -> Vec<MultiGroup> {
+            spans
+                .iter()
+                .map(|s| {
+                    let rep_id = self.plan.order[s.first_batch];
+                    let handles = handles_of(rep_id);
+                    let pipe = MultiPipe::from(s.pipe);
+                    MultiGroup {
+                        albedo: if pipe == MultiPipe::SolidPrepass {
+                            None
+                        } else {
+                            handles.albedo
+                        },
+                        pipe,
+                        vertex: handles.vertex,
+                        index: handles.index,
+                        instances: self.dst_buf.clone(),
+                        source: GroupArgs::Mega,
+                        offset: u64::from(s.start) * INDIRECT_STRIDE,
+                        count: s.count,
+                        draw_count: None,
+                    }
+                })
+                .collect()
+        };
+        self.prepass_solid_groups = resolve(&self.plan.prepass_solid_buckets);
+        self.world_groups = resolve(&self.plan.world_buckets);
+        self.stamp = Some(stamp);
+        self.layout_dirty = false;
+        self.ranges_dirty = false;
+    }
+
+    fn upload_descs_and_args(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let n = self.plan.descs.len();
+        if n > self.batches_capacity {
+            self.batches_capacity = n
+                .max(self.batches_capacity * 2)
+                .checked_next_power_of_two()
+                .expect("mega batch buffer capacity overflow");
+            self.batches_buf = make_storage_buf(
+                device,
+                "mega-instance-batches",
+                self.batches_capacity,
+                std::mem::size_of::<MegaBatchDesc>() as u64,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            );
+            self.tables_bind = None;
+        }
+        if n > self.args_capacity {
+            self.args_capacity = n
+                .max(self.args_capacity * 2)
+                .checked_next_power_of_two()
+                .expect("mega args buffer capacity overflow");
+            self.args_buf = make_storage_buf(
+                device,
+                "mega-instance-args",
+                self.args_capacity,
+                INDIRECT_STRIDE,
+                wgpu::BufferUsages::INDIRECT
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+            );
+            self.tables_bind = None;
+        }
+        if n > 0 {
+            queue.write_buffer(&self.batches_buf, 0, bytemuck::cast_slice(&self.plan.descs));
+        }
+    }
+
+    fn upload_jobs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let n = self.plan.jobs.len();
+        if n > self.jobs_capacity {
+            self.jobs_capacity = n
+                .max(self.jobs_capacity * 2)
+                .checked_next_power_of_two()
+                .expect("mega jobs buffer capacity overflow");
+            self.jobs_buf = make_storage_buf(
+                device,
+                "mega-instance-jobs",
+                self.jobs_capacity,
+                std::mem::size_of::<MegaJobRaw>() as u64,
+                wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            );
+            self.tables_bind = None;
+        }
+        if n > 0 {
+            queue.write_buffer(&self.jobs_buf, 0, bytemuck::cast_slice(&self.plan.jobs));
+        }
+    }
+
+    /// Reset the per-frame dynamic uniform cursor (called once per frame before
+    /// the frustum and optional Hi-Z dispatches).
+    pub fn begin_frame(&mut self) {
+        self.params_cursor = 0;
+    }
+
+    /// Cached Hi-Z bind group (group 2) for the occlusion-enabled compact pass.
+    pub fn hiz_bind(
+        &mut self,
+        device: &wgpu::Device,
+        test: &wgpu::Buffer,
+        pyramid: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        if let Some((cached_test, cached_pyramid, bind)) = &self.hiz_cache {
+            if cached_test == test && cached_pyramid == pyramid {
+                return bind.clone();
+            }
+        }
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mega-instance-hiz"),
+            layout: &self.hiz_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: test.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(pyramid),
+                },
+            ],
+        });
+        self.hiz_cache = Some((test.clone(), pyramid.clone(), bind.clone()));
+        bind
+    }
+
+    fn ensure_tables_bind(&mut self, device: &wgpu::Device) -> wgpu::BindGroup {
+        if let Some(bind) = &self.tables_bind {
+            return bind.clone();
+        }
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mega-instance-tables"),
+            layout: &self.tables_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.src_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.dst_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.args_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.batches_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.jobs_buf.as_entire_binding(),
+                },
+            ],
+        });
+        self.tables_bind = Some(bind.clone());
+        bind
+    }
+
+    /// Run ONE compute pass (`reset` + unified `compact`) across the entire
+    /// mega-buffer. Writes `DrawIndexedIndirectArgs` directly in bucket order.
+    pub fn dispatch(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        frustum: &Frustum,
+        hiz: Option<&wgpu::BindGroup>,
+    ) -> MegaDispatchStats {
+        let batch_count = u32::try_from(self.plan.descs.len()).expect("mega batches exceed u32");
+        if batch_count == 0 {
+            return MegaDispatchStats::default();
+        }
+        let job_count = u32::try_from(self.plan.jobs.len()).expect("mega jobs exceed u32");
+        let total_groups = self.plan.total_groups;
+        let compact_chunks = if job_count > 0 && total_groups > 0 {
+            total_groups.div_ceil(MAX_GROUPS) as usize
+        } else {
+            0
+        };
+        let dispatches = 1 + compact_chunks;
+
+        // Reserve dynamic uniform rows for this dispatch (never overwriting an
+        // earlier dispatch in the same encoder).
+        if self.params_cursor + dispatches > self.params_capacity {
+            let new_cap = (self.params_cursor + dispatches)
+                .max(self.params_capacity * 2)
+                .checked_next_power_of_two()
+                .expect("mega params capacity overflow");
+            self.params_buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("mega-instance-params"),
+                size: self.params_stride * new_cap as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.params_capacity = new_cap;
+            self.params_cursor = 0;
+            self.params_bind = make_params_bind(device, &self.params_layout, &self.params_buf);
+        }
+
+        let planes = frustum.planes().map(|p| [p.x, p.y, p.z, p.w]);
+        let stride = self.params_stride as usize;
+        self.params_scratch.clear();
+        self.params_scratch.resize(stride * dispatches, 0);
+        let write_row = |scratch: &mut [u8], at: usize, row: MegaCullParams| {
+            let bytes = bytemuck::bytes_of(&row);
+            scratch[at * stride..at * stride + bytes.len()].copy_from_slice(bytes);
+        };
+        write_row(
+            &mut self.params_scratch,
+            0,
+            MegaCullParams {
+                planes,
+                batch_count,
+                job_count,
+                group_base: 0,
+                _pad: 0,
+            },
+        );
+        let mut chunks: Vec<u32> = Vec::with_capacity(compact_chunks);
+        if compact_chunks > 0 {
+            let mut base = 0u32;
+            while base < total_groups {
+                let chunk = (total_groups - base).min(MAX_GROUPS);
+                write_row(
+                    &mut self.params_scratch,
+                    1 + chunks.len(),
+                    MegaCullParams {
+                        planes,
+                        batch_count,
+                        job_count,
+                        group_base: base,
+                        _pad: 0,
+                    },
+                );
+                chunks.push(chunk);
+                base += chunk;
+            }
+        }
+        let first_row = self.params_cursor;
+        queue.write_buffer(
+            &self.params_buf,
+            first_row as u64 * self.params_stride,
+            &self.params_scratch,
+        );
+        self.params_cursor += dispatches;
+
+        let tables_bind = self.ensure_tables_bind(device);
+        let offset = |row: usize| {
+            u32::try_from((first_row + row) as u64 * self.params_stride)
+                .expect("mega dynamic uniform offset exceeds u32")
+        };
+
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("mega-instance-cull"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.reset_pipeline);
+        pass.set_bind_group(0, &self.params_bind, &[offset(0)]);
+        pass.set_bind_group(1, &tables_bind, &[]);
+        pass.dispatch_workgroups(batch_count.div_ceil(WORKGROUP), 1, 1);
+
+        if !chunks.is_empty() {
+            match hiz {
+                Some(bind) => {
+                    pass.set_pipeline(&self.hiz_pipeline);
+                    pass.set_bind_group(2, bind, &[]);
+                }
+                None => pass.set_pipeline(&self.compact_pipeline),
+            }
+            for (k, &groups) in chunks.iter().enumerate() {
+                pass.set_bind_group(0, &self.params_bind, &[offset(1 + k)]);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+        }
+        drop(pass);
+
+        MegaDispatchStats {
+            dispatches: u32::try_from(dispatches).expect("dispatch count exceeds u32"),
+            batches: self.plan.active_batches,
+            instances: self.plan.total_instances,
+            workgroups: u64::from(total_groups),
+        }
+    }
+
+    pub fn has_active_groups(&self) -> bool {
+        !self.world_groups.is_empty() || !self.prepass_solid_groups.is_empty()
+    }
+
+    pub fn active_batch_count(&self) -> usize {
+        self.plan.active_batches as usize
+    }
+
+    pub fn world_draw_count(&self) -> u32 {
+        self.world_groups.len() as u32
+    }
+
+    pub fn prepass_draw_count(&self, solid_prepass: bool) -> u32 {
+        if solid_prepass {
+            self.prepass_solid_groups.len() as u32
+        } else {
+            self.world_groups.len() as u32
+        }
+    }
+
+    pub fn groups(&self, world_pass: bool, solid_prepass: bool) -> &[MultiGroup] {
+        if !world_pass && solid_prepass {
+            &self.prepass_solid_groups
+        } else {
+            &self.world_groups
+        }
+    }
+
+    pub fn args_buf(&self) -> &wgpu::Buffer {
+        &self.args_buf
+    }
+
+    /// Indirect args buffer and active byte range for [`super::instance_tally::InstanceTally`].
+    pub fn args_in_use(&self) -> (&wgpu::Buffer, u64) {
+        (
+            &self.args_buf,
+            self.plan.descs.len() as u64 * INDIRECT_STRIDE,
+        )
+    }
+
+    /// Draw slot indices of every active batch (for `InstanceTally` with stride 1).
+    pub fn active_batch_slots(&self) -> Vec<u32> {
+        self.plan
+            .descs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| (d.visible != 0).then_some(i as u32))
+            .collect()
+    }
+
+    /// Video memory held by the mega-buffer and its tables (bytes).
+    pub fn reserved_bytes(&self) -> u64 {
+        self.src_buf.size()
+            + self.dst_buf.size()
+            + self.batches_buf.size()
+            + self.jobs_buf.size()
+            + self.args_buf.size()
+            + self.params_buf.size()
+    }
+}
+
+fn make_instance_buffers(device: &wgpu::Device, capacity: u32) -> (wgpu::Buffer, wgpu::Buffer) {
+    let bytes = u64::from(capacity.max(1)) * INSTANCE_SIZE;
+    let src = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mega-instance-src"),
+        size: bytes,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let dst = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mega-instance-dst"),
+        size: bytes,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    (src, dst)
+}
+
+fn make_storage_buf(
+    device: &wgpu::Device,
+    label: &str,
+    capacity: usize,
+    stride: u64,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: capacity.max(1) as u64 * stride,
+        usage,
+        mapped_at_creation: false,
+    })
+}
+
+fn make_params_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("mega-instance-params-bind"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(std::mem::size_of::<MegaCullParams>() as u64),
+            }),
+        }],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_input(
+        id: u64,
+        solid_depth: bool,
+        bindless: bool,
+        bind_key: u64,
+        geom_page: u32,
+        mega_base: u32,
+        visible: bool,
+    ) -> MegaBatchInput {
+        MegaBatchInput {
+            id: EntityId::test(id),
+            solid_depth,
+            bindless,
+            bind_key,
+            geom_page,
+            material_slot: bind_key as u32,
+            visible,
+            centre: [0.0, 1.0, 0.0],
+            radius: 2.0,
+            index_count: 36,
+            first_index: 0,
+            base_vertex: 0,
+            mega_base,
+        }
+    }
+
+    #[test]
+    fn mega_pool_allocates_updates_grows_and_reuses_without_leaks() {
+        let mut pool = MegaPool::new(64);
+        assert_eq!(pool.capacity(), 64);
+        assert!(pool.is_empty());
+
+        let (a, grew) = pool.allocate_or_resize(EntityId::test(1), 24);
+        assert_eq!(
+            a,
+            MegaSlice {
+                base: 0,
+                capacity: 24
+            }
+        );
+        assert_eq!(grew, None);
+
+        let (b, grew) = pool.allocate_or_resize(EntityId::test(2), 24);
+        assert_eq!(
+            b,
+            MegaSlice {
+                base: 24,
+                capacity: 24
+            }
+        );
+        assert_eq!(grew, None);
+
+        // Same-capacity update reuses exact slice in place.
+        let (a2, grew) = pool.allocate_or_resize(EntityId::test(1), 24);
+        assert_eq!(a2, a);
+        assert_eq!(grew, None);
+
+        // Removing tile batch A returns 0..24; a new batch C of 24 reuses it immediately.
+        assert_eq!(pool.remove(EntityId::test(1)), Some(a));
+        let (c, grew) = pool.allocate_or_resize(EntityId::test(3), 24);
+        assert_eq!(
+            c,
+            MegaSlice {
+                base: 0,
+                capacity: 24
+            }
+        );
+        assert_eq!(grew, None);
+
+        // Removing both C and B coalesces 0..64 so a 64-slot batch fits without growth.
+        pool.remove(EntityId::test(3));
+        pool.remove(EntityId::test(2));
+        assert!(pool.is_empty());
+        let (d, grew) = pool.allocate_or_resize(EntityId::test(4), 64);
+        assert_eq!(
+            d,
+            MegaSlice {
+                base: 0,
+                capacity: 64
+            }
+        );
+        assert_eq!(grew, None);
+
+        // Adding E triggers amortized power-of-two growth (64 -> 128) without moving D.
+        let (e, grew) = pool.allocate_or_resize(EntityId::test(5), 32);
+        assert_eq!(grew, Some(128));
+        assert_eq!(pool.capacity(), 128);
+        assert_eq!(pool.slice(EntityId::test(4)), Some(d));
+        assert_eq!(
+            e,
+            MegaSlice {
+                base: 64,
+                capacity: 32
+            }
+        );
+
+        // Retain drops E and keeps D.
+        let keep: HashSet<EntityId> = [EntityId::test(4)].into_iter().collect();
+        assert!(pool.retain_only(&keep));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool.slice(EntityId::test(5)), None);
+        assert_eq!(pool.slice(EntityId::test(4)), Some(d));
+    }
+
+    #[test]
+    fn solid_vs_cutout_routing_and_draw_call_collapsing() {
+        // 6 solid batches across 3 different plain textures + bindless on geom_page 0,
+        // plus 4 cutout/foliage batches (2 bindless clamped, 2 plain) on geom_page 0.
+        let inputs = vec![
+            sample_input(10, true, true, 0, 0, 0, true),
+            sample_input(11, true, true, 1, 0, 100, true),
+            sample_input(12, true, false, 7, 0, 200, true),
+            sample_input(13, true, true, 0, 0, 300, true),
+            sample_input(14, true, false, 7, 0, 400, true),
+            sample_input(15, true, true, 1, 0, 500, true),
+            // Cutout foliage / LOD-fading batches (must NOT use SolidPrepass)
+            sample_input(20, false, true, 0, 0, 600, true),
+            sample_input(21, false, true, 0, 0, 700, true),
+            sample_input(22, false, false, 9, 0, 800, true),
+            sample_input(23, false, false, 9, 0, 900, true),
+        ];
+        let range = [ActiveInstanceRange {
+            start: 0,
+            count: 50,
+        }];
+        let plan = plan_mega_layout(&inputs, |_| &range);
+
+        assert_eq!(plan.descs.len(), 10);
+        assert_eq!(plan.active_batches, 10);
+        assert_eq!(plan.total_instances, 500);
+
+        // Depth prepass (solid_prepass = true):
+        // - ALL 6 solid batches across ALL materials collapse into 1 SolidPrepass multi-draw!
+        // - The 2 plain cutout batches collapse into 1 Plain multi-draw!
+        // - The 2 bindless cutout batches collapse into 1 Bindless multi-draw!
+        assert_eq!(plan.prepass_solid_buckets.len(), 3);
+        assert_eq!(
+            plan.prepass_solid_buckets[0],
+            MegaBucketSpan {
+                pipe: MegaPipe::SolidPrepass,
+                bind_key: 0,
+                geom_page: 0,
+                start: 0,
+                count: 6,
+                first_batch: 0,
+            }
+        );
+        assert_eq!(plan.prepass_solid_buckets[1].pipe, MegaPipe::Plain);
+        assert_eq!(plan.prepass_solid_buckets[1].count, 2);
+        assert_eq!(plan.prepass_solid_buckets[2].pipe, MegaPipe::Bindless);
+        assert_eq!(plan.prepass_solid_buckets[2].count, 2);
+
+        // World pass: N batches sharing (pipe, bind_key, geom_page) collapse into 1 bucket each.
+        // Solid part: Plain(7) x2, Bindless(0) x2, Bindless(1) x2 -> 3 buckets.
+        // Cutout part: Plain(9) x2, Bindless(0) x2 -> 2 buckets.
+        // Total: 10 batches -> 5 multi-draws!
+        assert_eq!(plan.world_buckets.len(), 5);
+        assert!(plan
+            .world_buckets
+            .iter()
+            .all(|b| b.pipe != MegaPipe::SolidPrepass && b.count == 2));
+    }
+
+    #[test]
+    fn many_bindless_batches_collapse_into_one_multi_draw() {
+        // 64 separate prop/LOD batches sharing bindless clamped sampler on geom page 0.
+        let inputs: Vec<MegaBatchInput> = (0..64)
+            .map(|i| sample_input(100 + i, true, true, 0, 0, (i * 32) as u32, true))
+            .collect();
+        let range = [ActiveInstanceRange {
+            start: 0,
+            count: 16,
+        }];
+        let plan = plan_mega_layout(&inputs, |_| &range);
+
+        assert_eq!(plan.prepass_solid_buckets.len(), 1);
+        assert_eq!(plan.prepass_solid_buckets[0].count, 64);
+        assert_eq!(plan.prepass_solid_buckets[0].pipe, MegaPipe::SolidPrepass);
+
+        assert_eq!(plan.world_buckets.len(), 1);
+        assert_eq!(plan.world_buckets[0].count, 64);
+        assert_eq!(plan.world_buckets[0].pipe, MegaPipe::Bindless);
+    }
+
+    #[test]
+    fn hidden_room_batches_emit_zero_jobs_and_skip_empty_buckets() {
+        let inputs = vec![
+            sample_input(1, true, true, 0, 0, 0, false),
+            sample_input(2, true, true, 0, 0, 100, false),
+            sample_input(3, false, true, 0, 0, 200, true),
+        ];
+        let range = [ActiveInstanceRange {
+            start: 0,
+            count: 10,
+        }];
+        let plan = plan_mega_layout(&inputs, |_| &range);
+
+        // Only batch 3 is visible -> only 1 job, 1 active batch, solid bucket skipped!
+        assert_eq!(plan.active_batches, 1);
+        assert_eq!(plan.jobs.len(), 1);
+        assert_eq!(plan.jobs[0].source, 200);
+        assert_eq!(plan.descs[0].visible, 0);
+        assert_eq!(plan.descs[1].visible, 0);
+        assert_eq!(plan.descs[2].visible, 1);
+        assert_eq!(plan.prepass_solid_buckets.len(), 1);
+        assert_eq!(plan.prepass_solid_buckets[0].pipe, MegaPipe::Bindless);
+        assert_eq!(plan.prepass_solid_buckets[0].start, 2);
+        assert_eq!(plan.prepass_solid_buckets[0].count, 1);
+    }
+
+    #[test]
+    fn binary_search_visits_every_active_instance_exactly_once() {
+        let inputs = vec![
+            sample_input(1, true, true, 0, 0, 0, true),
+            sample_input(2, true, true, 0, 0, 500, true),
+            sample_input(3, false, true, 0, 0, 1000, true),
+        ];
+        let r1 = [
+            ActiveInstanceRange { start: 0, count: 1 },
+            ActiveInstanceRange {
+                start: 10,
+                count: 130,
+            },
+        ];
+        let r2 = [ActiveInstanceRange {
+            start: 4,
+            count: 64,
+        }];
+        let r3 = [ActiveInstanceRange {
+            start: 0,
+            count: 70,
+        }];
+        let plan = plan_mega_layout(&inputs, |id| match id.raw() {
+            1 => &r1[..],
+            2 => &r2[..],
+            3 => &r3[..],
+            _ => &[],
+        });
+
+        // Mirror the WGSL binary search on the CPU.
+        let mut seen: HashMap<u32, u32> = HashMap::new();
+        for group in 0..plan.total_groups {
+            let (mut lo, mut hi) = (0usize, plan.jobs.len());
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if plan.jobs[mid].group_start <= group {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let job = plan.jobs[lo];
+            for lane in 0..WORKGROUP {
+                let i = (group - job.group_start) * WORKGROUP + lane;
+                if i < job.count {
+                    *seen.entry(job.source + i).or_default() += 1;
+                }
+            }
+        }
+        assert_eq!(seen.len(), 1 + 130 + 64 + 70);
+        assert!(seen.values().all(|&c| c == 1));
+    }
+
+    #[test]
+    fn incremental_job_update_tracks_lod_ranges_and_room_visibility() {
+        let inputs = vec![
+            sample_input(1, true, true, 0, 0, 100, true),
+            sample_input(2, false, true, 0, 0, 300, true),
+        ];
+        let r1_a = [ActiveInstanceRange {
+            start: 0,
+            count: 20,
+        }];
+        let r2_a = [ActiveInstanceRange {
+            start: 5,
+            count: 40,
+        }];
+        let mut plan = plan_mega_layout(&inputs, |id| match id.raw() {
+            1 => &r1_a[..],
+            _ => &r2_a[..],
+        });
+        assert_eq!(plan.active_batches, 2);
+        assert_eq!(plan.total_instances, 60);
+
+        // Streamed tile LOD changes: batch 1 grows to 2 ranges, batch 2 hidden by room culling.
+        let r1_b = [
+            ActiveInstanceRange {
+                start: 0,
+                count: 70,
+            },
+            ActiveInstanceRange {
+                start: 80,
+                count: 10,
+            },
+        ];
+        let (jobs, groups, insts, active) = plan_mega_jobs(
+            &plan.order,
+            &mut plan.descs,
+            |id| id.raw() == 1,
+            |id| match id.raw() {
+                1 => &r1_b[..],
+                _ => &r2_a[..],
+            },
+        );
+        assert_eq!(active, 1);
+        assert_eq!(insts, 80);
+        assert_eq!(groups, 2 + 1);
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(jobs[0].source, 100);
+        assert_eq!(jobs[1].source, 180);
+        assert_eq!(plan.descs[0].visible, 1);
+        assert_eq!(plan.descs[1].visible, 0);
+    }
+
+    #[test]
+    fn gpu_structs_match_wgsl_layout() {
+        assert_eq!(std::mem::size_of::<MegaCullParams>(), 112);
+        assert_eq!(std::mem::size_of::<MegaBatchDesc>(), 48);
+        assert_eq!(std::mem::size_of::<MegaJobRaw>(), 16);
+    }
+
+    #[test]
+    fn mega_cull_shaders_validate() {
+        let plain = MEGA_CULL_SHADER.replace("EXTRA_TEST", "");
+        super::super::assert_valid_wgsl(&plain);
+        let hiz = format!(
+            "{}{HIZ_BINDINGS}{}",
+            MEGA_CULL_SHADER.replace("EXTRA_TEST", HIZ_TEST),
+            super::super::occlusion::BOX_TEST_WGSL
+        );
+        super::super::assert_valid_wgsl(&hiz);
+    }
+}

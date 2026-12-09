@@ -899,12 +899,217 @@ impl Renderer {
         });
     }
 
+    /// Bring the unified GPU instance mega-buffer descriptors and multi-draw
+    /// buckets up to date for `space`. Returns `true` when mega-buffer GPU
+    /// instancing owns `batch_source_opaque` for this frame's main view.
+    pub(super) fn sync_mega_instances(&mut self, world: &World, space: SpaceId) -> bool {
+        if self.draw_source_epoch != self.full_syncs {
+            self.rebuild_draw_sources(world);
+            self.draw_source_epoch = self.full_syncs;
+        }
+        if world.instance_submit() != InstanceSubmit::GpuIndirect {
+            return false;
+        }
+        let Some(mut mega) = self.mega_instances.take() else {
+            return false;
+        };
+        let stamp = mega_instance::MegaStamp {
+            full_syncs: self.full_syncs,
+            materials_synced: self.materials_synced,
+            table_version: self.bindless.as_ref().map_or(0, |b| b.table.version()),
+            space,
+            room_vis: world.room_vis_rev(),
+        };
+        if mega.is_clean(stamp) {
+            self.mega_instances = Some(mega);
+            return true;
+        }
+        // Fast path: only a tile's LOD ranges changed (same batches, same
+        // solid_depth, same room/material stamp) -> patch only jobs_buf.
+        if mega.can_fast_update_ranges(stamp) {
+            let gpu_batches = &self.gpu_instance_batches;
+            if mega.sync_ranges_only(
+                &self.device,
+                &self.queue,
+                |id| entity_in_space(world, id, space),
+                |id| {
+                    gpu_batches
+                        .get(&id)
+                        .map_or(&[][..], |b| &b.active_ranges[..])
+                },
+            ) {
+                self.mega_instances = Some(mega);
+                return true;
+            }
+        }
+
+        // Ensure every batch in `batch_source_opaque` owns a matching slice in
+        // the unified mega-buffer, and release any that left `batch_source_opaque`.
+        let wanted: HashSet<EntityId> = self.batch_source_opaque.iter().copied().collect();
+        mega.retain_batches(&wanted);
+        for &prototype in &self.batch_source_opaque {
+            let batch = self
+                .gpu_instance_batches
+                .get(&prototype)
+                .expect("opaque batch source is synced");
+            let cap = u32::try_from(batch.gpu.instance_capacity.max(1))
+                .expect("batch instance capacity exceeds u32");
+            let needs_adopt = mega.slice_of(prototype).is_none_or(|s| s.capacity != cap);
+            if needs_adopt {
+                mega.upsert_batch_from_buffer(
+                    &self.device,
+                    &self.queue,
+                    prototype,
+                    batch.gpu.instance_capacity,
+                    &batch.gpu.instance_buf,
+                    batch.gpu.first_instance,
+                );
+            }
+        }
+
+        let table = self.bindless.as_ref().map(|b| &b.table);
+        let mut inputs = Vec::with_capacity(self.batch_source_opaque.len());
+        for &prototype in &self.batch_source_opaque {
+            let Ok(entity) = world.entity(prototype) else {
+                continue;
+            };
+            let Some(batch) = self.gpu_instance_batches.get(&prototype) else {
+                continue;
+            };
+            let gpu = &batch.gpu;
+            let Some(local) = gpu.local_sphere() else {
+                continue;
+            };
+            let Some(slice) = mega.slice_of(prototype) else {
+                continue;
+            };
+            let non_opaque_albedo = entity
+                .albedo
+                .is_some_and(|tid| self.non_opaque_albedo.contains(&tid));
+            let solid_depth = gpu.is_solid_depth(non_opaque_albedo);
+            let mat_slot = self
+                .material_slot(entity.albedo)
+                .filter(|&slot| table.and_then(|t| t.bind_for(slot)).is_some());
+            let (bindless, bind_key, material_slot) = match (mat_slot, table) {
+                (Some(slot), Some(t)) => (true, u64::from(t.repeats(slot)), slot),
+                _ => {
+                    let albedo_key = entity
+                        .albedo
+                        .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
+                        .map_or(0, |tid| tid.0 + 1);
+                    (false, albedo_key, 0)
+                }
+            };
+            inputs.push(mega_instance::MegaBatchInput {
+                id: prototype,
+                solid_depth,
+                bindless,
+                bind_key,
+                geom_page: gpu.geometry.page,
+                material_slot,
+                visible: entity_in_space(world, prototype, space),
+                centre: local.centre.into(),
+                radius: local.radius,
+                index_count: u32::try_from(gpu.opaque_index_count)
+                    .expect("opaque index count exceeds u32"),
+                first_index: gpu.first_index,
+                base_vertex: gpu.base_vertex,
+                mega_base: slice.base,
+            });
+        }
+
+        let gpu_batches = &self.gpu_instance_batches;
+        let gpu_mesh_albedo = &self.gpu_mesh_albedo;
+        let white_albedo = &self.pipelines.white_albedo;
+        let bindless = self.bindless.as_ref();
+        mega.sync_layout(
+            &self.device,
+            &self.queue,
+            stamp,
+            &inputs,
+            |id| {
+                gpu_batches
+                    .get(&id)
+                    .map_or(&[][..], |b| &b.active_ranges[..])
+            },
+            |id| {
+                let entity = world.entity(id).expect("mega batch prototype is live");
+                let gpu = &gpu_batches[&id].gpu;
+                let table_bind = bindless.and_then(|b| {
+                    let slot = match entity.albedo {
+                        Some(tid) if gpu_mesh_albedo.contains_key(&tid) => b.table.slot(Some(tid)),
+                        _ => b.table.slot(None),
+                    }?;
+                    b.table.bind_for(slot)
+                });
+                let albedo = table_bind.unwrap_or_else(|| {
+                    entity
+                        .albedo
+                        .and_then(|tid| gpu_mesh_albedo.get(&tid))
+                        .unwrap_or(white_albedo)
+                });
+                mega_instance::MegaBatchGpuHandles {
+                    albedo: Some(albedo.clone()),
+                    vertex: gpu.vertex_buf.clone(),
+                    index: gpu.index_buf.clone(),
+                }
+            },
+        );
+        if scene_check() {
+            assert_eq!(
+                mega.tracked_batch_count(),
+                self.batch_source_opaque.len(),
+                "ENGINE_SCENE_CHECK: mega-instance batch count drifted from batch_source_opaque"
+            );
+            for &proto in &self.batch_source_opaque {
+                let cap = u32::try_from(
+                    self.gpu_instance_batches[&proto]
+                        .gpu
+                        .instance_capacity
+                        .max(1),
+                )
+                .expect("batch capacity exceeds u32");
+                assert_eq!(
+                    mega.slice_of(proto).map(|s| s.capacity),
+                    Some(cap),
+                    "ENGINE_SCENE_CHECK: mega-instance slice for {proto} drifted"
+                );
+            }
+        }
+        self.mega_instances = Some(mega);
+        true
+    }
+
+    /// Run the single-pass GPU compute cull & compaction across all
+    /// mega-buffered opaque instanced batches (frustum-only or frustum + Hi-Z).
+    pub(super) fn dispatch_mega_instances(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frustum: &Frustum,
+        hiz: Option<&wgpu::BindGroup>,
+    ) {
+        let Some(mega) = self.mega_instances.as_mut() else {
+            return;
+        };
+        let stats = mega.dispatch(&self.device, &self.queue, encoder, frustum, hiz);
+        if stats.dispatches > 0 {
+            self.gpu_stats.compute_culls += stats.batches;
+            self.gpu_stats.cull_views += 1;
+            self.gpu_stats.cull_dispatches += stats.dispatches;
+            self.gpu_stats.boundary_batches += stats.batches;
+            self.gpu_stats.cull_instances += stats.instances;
+            self.gpu_stats.cull_workgroups += stats.workgroups;
+            self.gpu_stats.mega_batches = stats.batches;
+        }
+    }
+
     pub(super) fn collect_draws(
         &mut self,
         world: &World,
         space: SpaceId,
         frustum_cull: bool,
         skip_gpu_scene: bool,
+        skip_mega: bool,
     ) {
         if self.draw_source_epoch != self.full_syncs {
             self.rebuild_draw_sources(world);
@@ -981,17 +1186,19 @@ impl Renderer {
                 self.draw_water.push(id);
             }
         }
-        for &prototype in &self.batch_source_opaque {
-            if !entity_in_space(world, prototype, space) {
-                continue;
-            }
-            let gpu = &self
-                .gpu_instance_batches
-                .get(&prototype)
-                .expect("opaque batch source is synced")
-                .gpu;
-            if visible(gpu) {
-                self.batch_opaque.push(prototype);
+        if !skip_mega {
+            for &prototype in &self.batch_source_opaque {
+                if !entity_in_space(world, prototype, space) {
+                    continue;
+                }
+                let gpu = &self
+                    .gpu_instance_batches
+                    .get(&prototype)
+                    .expect("opaque batch source is synced")
+                    .gpu;
+                if visible(gpu) {
+                    self.batch_opaque.push(prototype);
+                }
             }
         }
         for &prototype in &self.batch_source_terrain {

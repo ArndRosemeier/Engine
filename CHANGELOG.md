@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.247 (2026-12-09)
+
+- Mega-buffer GPU-driven indirect instancing for opaque prop batches: unified GPU instance mega-buffer with incremental range-allocator patching and GPU-to-GPU growth, single-pass compute frustum + Hi-Z + room-visibility culling and compaction, multi-draw indirect collapsing across depth_prepass_solid and world passes, audit/stats reporting, and llvmpipe texture-array partial-quad guard
+
 ## 0.246 (2026-12-09)
 
 - Ability buttons can show that an on/off power (a song, a stance, a form) is on: AbilitySlot::active lights the socket with a warm breathing halo.

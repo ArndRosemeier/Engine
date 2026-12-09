@@ -120,8 +120,13 @@ impl Renderer {
             OpaqueTarget::Prepass(_) => &self.opaque_prepass,
             OpaqueTarget::World => &self.opaque_world,
         };
-        let use_multi =
-            self.multi_draw && (draws.len() >= OPAQUE_MULTI_MIN_DRAWS || scene_region.is_some());
+        let has_mega = self.mega_active
+            && self
+                .mega_instances
+                .as_ref()
+                .is_some_and(|m| m.has_active_groups());
+        let use_multi = self.multi_draw
+            && (draws.len() >= OPAQUE_MULTI_MIN_DRAWS || scene_region.is_some() || has_mega);
         if draws.len() < OPAQUE_BUNDLE_MIN_DRAWS && !use_multi {
             let empty = OpaqueBundles::default();
             match target {
@@ -151,6 +156,15 @@ impl Renderer {
                 solid_prepass,
                 samples,
             );
+            if has_mega {
+                if let Some(mega) = self.mega_instances.as_ref() {
+                    if world_pass {
+                        self.gpu_stats.mega_draws = mega.world_draw_count();
+                    } else {
+                        self.gpu_stats.mega_prepass_draws = mega.prepass_draw_count(solid_prepass);
+                    }
+                }
+            }
             let pipeline = pipeline.clone();
             drop(draws);
             let cache = match target {
@@ -195,6 +209,7 @@ impl Renderer {
             multi.groups = plan.groups;
             multi.occlusion_args = plan.occlusion_args;
             multi.culled_args = plan.culled_args;
+            multi.mega_args = plan.mega_args;
             multi.draw_counts = plan.draw_counts;
             multi.rest = plan.rest;
             cache.frame = Some(OpaqueFrame {
@@ -449,12 +464,29 @@ impl Renderer {
         {
             groups.extend(scene_groups(scene, frame, region, solid_prepass));
         }
+        let mut mega_draws = 0u32;
+        let mega_args = if self.mega_active {
+            if let Some(mega) = self.mega_instances.as_ref() {
+                let mg = mega.groups(world_pass, solid_prepass);
+                if !mg.is_empty() {
+                    mega_draws = mg.len() as u32;
+                    groups.extend(mg.iter().cloned());
+                    Some(mega.args_buf().clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // Group by pipeline: SolidPrepass, then Plain, then Bindless.
         groups.sort_by_key(|g| g.pipe);
         culled_groups.sort_by_key(|g| g.pipe);
         // GPU-culled batches last, where their own draws used to go.
         groups.extend(culled_groups);
-        let indirect_draws = rest.len() as u32 + culled_draws;
+        let indirect_draws = rest.len() as u32 + culled_draws + mega_draws;
         let rest = (!rest.is_empty()).then(|| {
             let color = [Some(HDR_FORMAT)];
             let mut bundle =
@@ -484,6 +516,7 @@ impl Renderer {
             args,
             occlusion_args: occlusion.map(|f| f.args.clone()),
             culled_args: main_cull.pack.as_ref().map(|p| p.args.clone()),
+            mega_args,
             draw_counts: occlusion
                 .filter(|_| scene_region.is_some())
                 .and_then(|f| f.draw_counts.clone()),

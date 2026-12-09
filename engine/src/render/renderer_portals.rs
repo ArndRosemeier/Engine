@@ -33,7 +33,7 @@ impl Renderer {
             let (forward, up) = reflect::face_view(job.face);
             let camera = Camera::from_parts(job.center, job.center + forward, up, 90.0, 0.05, far);
             let slot = self.write_scene_uniforms(world, &camera, None, SceneUniformTarget::Probe);
-            self.collect_draws(world, live, true, false);
+            self.collect_draws(world, live, true, false, false);
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("probe-face"),
@@ -238,7 +238,7 @@ impl Renderer {
             // doorways), narrowed to the opening's rectangle on the screen.
             // Drawing the whole space unculled cost a big city 4x its frame.
             self.frustum = self.through_frustum(&render_cam, &virt, visible.src);
-            self.collect_draws(world, visible.dest_space, true, false);
+            self.collect_draws(world, visible.dest_space, true, false, false);
 
             self.render_portal_level(
                 pass,
@@ -259,7 +259,13 @@ impl Renderer {
             );
             let restore_uniform_slot =
                 self.write_scene_uniforms(world, camera, clip_plane, SceneUniformTarget::Portal);
-            self.collect_draws(world, space, true, level == 0 && self.gpu_scene.is_some());
+            self.collect_draws(
+                world,
+                space,
+                true,
+                level == 0 && self.gpu_scene.is_some(),
+                level == 0 && self.mega_active,
+            );
             self.draw_portal_stencil_decr(
                 pass,
                 world,

@@ -1904,6 +1904,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_TEXTURE_ARRAYS=0` | Split multi-draws by texture instead of reading every texture through the material table, to compare |
 | `ENGINE_PARTIAL_TABLE=0` | Bind every material-table slot (unused ones to fallbacks) instead of only the slots in use, to compare |
 | `ENGINE_GPU_SCENE=0` | Build the opaque mesh draws on the CPU each frame instead of keeping them on the GPU, to compare |
+| `ENGINE_MEGA_INSTANCES=0` | Draw opaque instanced prop batches via per-batch indirect culls instead of the unified GPU instance mega-buffer, to compare |
 | `ENGINE_DRAW_COUNT=0` | GPU scene: draw every row (hidden ones with no instances) instead of letting the GPU count the visible ones, to compare |
 | `ENGINE_GPU_SHADOWS=0` | Pick each shadow view's mesh casters on the CPU instead of the GPU, to compare |
 | `ENGINE_LAMP_SHADOWS=N` | At most N lamps cast shadows (0 to 8), whatever the game set with `set_lamp_shadow_budget`, to compare frame times |

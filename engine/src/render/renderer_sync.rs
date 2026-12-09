@@ -1170,6 +1170,7 @@ impl Renderer {
     pub(super) fn update_batch_in_place(
         &mut self,
         world: &World,
+        prototype: EntityId,
         batch: &mut GpuInstanceBatch,
         build: &BatchBuild,
     ) -> bool {
@@ -1242,6 +1243,9 @@ impl Renderer {
         for r in freed {
             let dead = vec![InstanceRaw::from_matrix(DEAD_INSTANCE); r.end - r.start];
             batch.gpu.write_instances_at(&self.queue, r.start, &dead);
+            if let Some(mega) = self.mega_instances.as_mut() {
+                mega.patch_instances(&self.queue, prototype, r.start, &dead);
+            }
         }
         kept.extend(placed);
         // Keep the source order so the next frame's quick check matches.
@@ -1276,10 +1280,15 @@ impl Renderer {
             batch
                 .gpu
                 .write_instances_at(&self.queue, slot.start, &self.instance_scratch);
+            if let Some(mega) = self.mega_instances.as_mut() {
+                mega.patch_instances(&self.queue, prototype, slot.start, &self.instance_scratch);
+            }
             slot.xform_rev = source.xform_rev;
             slot.active_count = source.instance_count;
             self.gpu_stats.batch_partial_writes += 1;
         }
+        let prev_solid = batch.gpu.instances_solid_depth;
+        let prev_had_ranges = !batch.active_ranges.is_empty();
         batch.slots = kept;
         batch.rebuild_active_ranges();
         batch.gpu.instances_solid_depth = batch.slots.iter().all(|slot| slot.solid_depth);
@@ -1288,6 +1297,17 @@ impl Renderer {
             .iter()
             .filter_map(|slot| slot.bounds)
             .reduce(|combined, bounds| combined.union(bounds));
+        if let Some(mega) = self.mega_instances.as_mut() {
+            if mega.has_batch(prototype) {
+                if batch.gpu.instances_solid_depth != prev_solid
+                    || batch.active_ranges.is_empty() != !prev_had_ranges
+                {
+                    mega.mark_layout_dirty();
+                } else {
+                    mega.mark_ranges_dirty();
+                }
+            }
+        }
         true
     }
 
@@ -1347,6 +1367,12 @@ impl Renderer {
         self.gpu_instance_batches
             .retain(|prototype, _| builds.contains_key(prototype));
         let removed = self.gpu_instance_batches.len() != batch_count_before;
+        if removed {
+            if let Some(mega) = self.mega_instances.as_mut() {
+                let live: HashSet<EntityId> = self.gpu_instance_batches.keys().copied().collect();
+                mega.retain_batches(&live);
+            }
+        }
         if self.build_batches(world, builds) || removed {
             self.invalidate_shadow_bundles();
         }
@@ -1400,7 +1426,7 @@ impl Renderer {
         for (prototype, build) in builds {
             if let Some(mut batch) = self.gpu_instance_batches.remove(&prototype) {
                 let (writes, slots) = (self.gpu_stats.batch_partial_writes, batch.slots.len());
-                if self.update_batch_in_place(world, &mut batch, &build) {
+                if self.update_batch_in_place(world, prototype, &mut batch, &build) {
                     if writes != self.gpu_stats.batch_partial_writes || slots != batch.slots.len() {
                         self.mark_moved(prototype);
                     }
@@ -1460,6 +1486,19 @@ impl Renderer {
                 .iter()
                 .filter_map(|slot| slot.bounds)
                 .reduce(|combined, bounds| combined.union(bounds));
+            let mega_eligible = gpu.opaque_index_count > 0
+                && world.entity(prototype).is_ok_and(|e| e.material.is_none());
+            if mega_eligible {
+                if let Some(mega) = self.mega_instances.as_mut() {
+                    mega.upsert_batch_full(
+                        &self.device,
+                        &self.queue,
+                        prototype,
+                        gpu.instance_capacity,
+                        &self.instance_scratch,
+                    );
+                }
+            }
             self.gpu_instance_batches.insert(
                 prototype,
                 GpuInstanceBatch {
