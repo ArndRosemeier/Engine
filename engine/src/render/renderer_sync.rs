@@ -570,7 +570,7 @@ impl Renderer {
 
         let sun = world.shadows().is_some();
         let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
-        let focus = world.camera().target();
+        let focus = shadow::cascade_focus(world.camera());
         let view_focus = self.shadow.view_cascade_focus();
         let mut sun_frustums: Vec<(usize, Frustum)> = Vec::new();
         if sun {

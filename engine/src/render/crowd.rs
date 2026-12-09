@@ -883,13 +883,18 @@ impl CrowdGpu {
     }
 
     /// Into sun cascade `cascade` (group 0 already holds its view).
+    /// Whether any crowd instances cast shadows into `cascade` this frame.
+    pub fn has_shadow_casters(&self, cascade: usize) -> bool {
+        cascade < 3 && self.draws.values().any(|d| d.shadow[cascade] > 0)
+    }
+
     pub fn draw_shadow(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         view_bind: &wgpu::BindGroup,
         cascade: usize,
     ) {
-        if cascade >= 3 || self.draws.values().all(|d| d.shadow[cascade] == 0) {
+        if !self.has_shadow_casters(cascade) {
             return;
         }
         pass.set_pipeline(&self.shadow);

@@ -149,10 +149,13 @@ pub struct GpuFrameStats {
     pub shadow_cascades_drawn: u32,
     /// Of those, how many reused their cached static casters.
     pub shadow_cache_hits: u32,
+    /// Of those hits, how many skipped both the depth copy and the dynamic
+    /// pass (zero dynamic casters and live layer already clean).
+    pub shadow_cache_skips: u32,
     /// Of those, how many drew their static casters into the cache.
     pub shadow_cache_fills: u32,
     /// Of those, how many skipped the cache: their key changed since
-    /// their last draw.
+    /// their last draw or caching would not save work.
     pub shadow_cache_plain: u32,
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
@@ -180,10 +183,11 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
+            self.shadow_cache_skips,
             self.shadow_cache_fills,
             self.shadow_cache_plain,
             self.terrain_horizon_rebuilds,
@@ -674,8 +678,6 @@ const STATIC_SHADOW_SLOT: usize = shadow::CASCADE_COUNT + lights::SHADOW_LAYERS;
 const STATIC_SHADOW_SETTLE: u64 = 30;
 /// Most `settling` entries kept before the shadow scene is built again instead.
 const SETTLING_LIMIT: usize = 1 << 17;
-/// A cached static layer is drawn anew after this many frames regardless.
-const STATIC_SHADOW_MAX_AGE: u64 = 900;
 
 /// The bundle slot's light view: its cascade or lamp layer.
 fn shadow_view_of(slot: usize) -> usize {
@@ -692,16 +694,7 @@ fn lamp_layer_of(view: usize) -> Option<usize> {
     view.checked_sub(shadow::CASCADE_COUNT)
 }
 
-/// How a sun cascade's map is drawn this frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShadowCacheUse {
-    /// Every caster straight into the map (no cache).
-    Plain,
-    /// The cached static layer is copied in; only moving casters are drawn.
-    Hit,
-    /// The static layer is drawn anew, copied in, then moving casters.
-    Miss,
-}
+use shadow::CacheAction as ShadowCacheUse;
 
 /// One shadow view's recorded casters: mesh bundles per source group, and
 /// one bundle of instance batches (which change more often).
@@ -1057,9 +1050,8 @@ pub struct Renderer {
     /// Per sun cascade: goes up when a static caster in its view changes
     /// (the GPU shadow scene's part of the static cache key).
     static_caster_gen: [u64; shadow::CASCADE_COUNT],
-    /// Each sun cascade's light matrix when it was last drawn (bits): the
-    /// static cache is used only while a cascade holds still.
-    shadow_last_key: [Option<shadow::StaticShadowKey>; shadow::CASCADE_COUNT],
+    /// Per-cascade static shadow cache policy (streak tracking & thrash guard).
+    shadow_cache_policy: shadow::CascadeCachePolicy,
     /// Goes up whenever textures and materials are synced (their bind
     /// groups may be new).
     materials_synced: u64,
@@ -1247,6 +1239,9 @@ struct ShadowViewWork<'r> {
     index: usize,
     slot: usize,
     cache: ShadowCacheUse,
+    /// Whether this view has any dynamic casters to draw on top of a cached
+    /// static layer (when false on `Hit`/`Miss`, the live depth pass is skipped).
+    has_dynamic: bool,
     encoder: wgpu::CommandEncoder,
     skinned: Vec<&'r GpuSkinnedEntity>,
     voxel: Option<Vec<(std::ops::Range<u32>, i32, u32)>>,

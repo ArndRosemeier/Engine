@@ -1293,6 +1293,8 @@ pub struct ShadowGpu {
     atlas_max_ground: f32,
     /// Frames prepared so far (staggers the cascade redraws).
     cascade_frame: u64,
+    /// Render origin the cached cascades were drawn in (rebasing invalidates them).
+    cascade_origin: RenderOrigin,
     /// What each sun cascade's map was last drawn with.
     cascade_drawn: [Option<DrawnCascade>; CASCADE_COUNT],
 }
@@ -1306,6 +1308,9 @@ pub(crate) struct StaticShadowKey {
     /// Renderer-side changes to static content (building elements, ...).
     pub epoch: u64,
     pub voxel_epoch: u64,
+    /// Whether swaying vegetation is baked into the static layer (true when
+    /// wind is zero or on far cascades where sway is sub-texel).
+    pub still_sway: bool,
     /// Which casters are static, and how they are drawn.
     pub casters: u64,
 }
@@ -1314,7 +1319,11 @@ pub(crate) struct StaticShadowKey {
 pub(crate) struct StaticShadowCache {
     pub texture: wgpu::Texture,
     pub views: [wgpu::TextureView; CASCADE_COUNT],
-    pub keys: [Option<(StaticShadowKey, u64)>; CASCADE_COUNT],
+    pub keys: [Option<StaticShadowKey>; CASCADE_COUNT],
+    /// Key currently held cleanly (no dynamic overlay) in the live shadow array
+    /// layer. When a subsequent hit has zero dynamic casters for the same key,
+    /// both the depth copy and the dynamic render pass can be skipped.
+    pub active_clean: [Option<StaticShadowKey>; CASCADE_COUNT],
 }
 
 impl StaticShadowCache {
@@ -1346,6 +1355,82 @@ impl StaticShadowCache {
             texture,
             views,
             keys: [None; CASCADE_COUNT],
+            active_clean: [None; CASCADE_COUNT],
+        }
+    }
+
+    pub fn invalidate_all(&mut self) {
+        self.keys = [None; CASCADE_COUNT];
+        self.active_clean = [None; CASCADE_COUNT];
+    }
+}
+
+/// Action to take for one sun cascade when static shadow caching is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CacheAction {
+    /// Draw every caster straight into the live cascade (`LoadOp::Clear`).
+    Plain,
+    /// Reuse the cached static layer (copy to live cascade; draw dynamic casters if any).
+    Hit,
+    /// Reuse the live cascade as-is (already holds the exact clean static layer and
+    /// zero dynamic casters exist this frame): skip both copy and render pass.
+    HitSkip,
+    /// Render static casters into the cache layer, copy to live cascade, then draw
+    /// dynamic casters if any.
+    Miss,
+}
+
+/// Per-cascade static shadow cache policy: fills immediately on cold start and
+/// normal anchor re-centers (1 static render per anchor instead of 2), while
+/// automatically degrading to [`CacheAction::Plain`] if a cascade's key churns
+/// on every consecutive draw (e.g. high-speed camera flythrough).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CascadeCachePolicy {
+    last_key: [Option<StaticShadowKey>; CASCADE_COUNT],
+    streak: [u32; CASCADE_COUNT],
+}
+
+impl CascadeCachePolicy {
+    pub fn reset_all(&mut self) {
+        self.last_key = [None; CASCADE_COUNT];
+        self.streak = [0; CASCADE_COUNT];
+    }
+
+    pub fn decide(
+        &mut self,
+        slot: usize,
+        key: StaticShadowKey,
+        worth_caching: bool,
+        has_dynamic: bool,
+        cached_key: Option<StaticShadowKey>,
+        active_clean: Option<StaticShadowKey>,
+    ) -> CacheAction {
+        if !worth_caching {
+            self.last_key[slot] = None;
+            self.streak[slot] = 0;
+            return CacheAction::Plain;
+        }
+        let same_as_last = self.last_key[slot] == Some(key);
+        let prev_streak = self.streak[slot];
+        if same_as_last {
+            self.streak[slot] = prev_streak.saturating_add(1);
+        } else {
+            self.last_key[slot] = Some(key);
+            self.streak[slot] = 1;
+        }
+        if cached_key == Some(key) {
+            if !has_dynamic && active_clean == Some(key) {
+                CacheAction::HitSkip
+            } else {
+                CacheAction::Hit
+            }
+        } else if same_as_last || prev_streak != 1 {
+            // Either held steady for a second draw, or cold start (0), or
+            // previous anchor lasted >= 2 draws (normal walk re-center).
+            CacheAction::Miss
+        } else {
+            // Key changed on two consecutive draws: avoid wasting copy + LoadOp::Load.
+            CacheAction::Plain
         }
     }
 }
@@ -1388,19 +1473,55 @@ pub(crate) struct DrawnCascade {
     pub radius: f32,
 }
 
-/// The sun may turn this far (cosine of ~0.5 degrees) before every cascade
-/// is drawn again, whatever its refresh interval.
-const CASCADE_LIGHT_COS: f32 = 0.999_96;
-/// The camera may move this share of a cascade's radius before it is drawn
-/// again (its map then still covers what the cascade shades).
-const CASCADE_FOCUS_SHARE: f32 = 0.1;
+/// The sun may turn this far (~0.15 degrees) before every cascade is drawn
+/// again, whatever its refresh interval. Stored as squared chord length
+/// `|a - b|^2` rather than `dot(a, b)` so `f32` keeps full precision at
+/// tiny angles.
+const CASCADE_LIGHT_MAX_ANGLE_RAD: f32 = 0.15 * std::f32::consts::PI / 180.0;
+const CASCADE_LIGHT_MAX_DIFF_SQ: f32 = CASCADE_LIGHT_MAX_ANGLE_RAD * CASCADE_LIGHT_MAX_ANGLE_RAD;
+/// Near cascade (0): tight margin so texel sharpness stays untouched.
+const CASCADE_FOCUS_SHARE_NEAR: f32 = 0.1;
+/// Mid/far cascades (1..=4): 1/8 of the cascade radius so walking short
+/// distances or rotating 360 degrees keeps static caches hot.
+const CASCADE_FOCUS_SHARE_FAR: f32 = 0.125;
 
-/// Whether a cascade drawn as `last` still serves for this light, camera
-/// focus and radius (its map is kept; only moving casters are redrawn).
-pub(crate) fn cascade_holds(last: &DrawnCascade, light: Vec3, focus: Vec3, radius: f32) -> bool {
+/// Share of a cascade's radius the camera focus may move before re-centering.
+pub(crate) fn cascade_focus_share(index: usize) -> f32 {
+    if index == 0 {
+        CASCADE_FOCUS_SHARE_NEAR
+    } else {
+        CASCADE_FOCUS_SHARE_FAR
+    }
+}
+
+/// World-space point around which sun cascades anchor.
+///
+/// For first-person cameras (`target = eye + forward` at 1 m), returns `eye`
+/// so rotating 360 degrees in place never shifts the anchor or invalidates
+/// cached cascades. For third-person/orbit cameras, returns `target` so
+/// orbiting around the character never shifts the anchor either.
+pub(crate) fn cascade_focus(camera: &crate::camera::Camera) -> Vec3 {
+    let eye = camera.eye();
+    let target = camera.target();
+    if eye.distance_squared(target) <= 1.5 * 1.5 {
+        eye
+    } else {
+        target
+    }
+}
+
+/// Whether sun cascade `index` drawn as `last` still serves for this light,
+/// camera focus and radius (its map is kept; only moving casters are redrawn).
+pub(crate) fn cascade_holds_for(
+    index: usize,
+    last: &DrawnCascade,
+    light: Vec3,
+    focus: Vec3,
+    radius: f32,
+) -> bool {
     (last.radius - radius).abs() <= 1e-3
-        && last.light.dot(light) >= CASCADE_LIGHT_COS
-        && last.focus.distance(focus) <= radius * CASCADE_FOCUS_SHARE
+        && (last.light - light).length_squared() <= CASCADE_LIGHT_MAX_DIFF_SQ
+        && last.focus.distance(focus) <= radius * cascade_focus_share(index)
 }
 
 /// Casters this high above a cascade's centre still count, however small
@@ -1419,10 +1540,14 @@ pub(crate) fn casters_up_sun(light: Vec3, reach: f32) -> f32 {
     (along.min(CASTER_REACH_M) - 2.0 * reach).max(0.0)
 }
 
-/// The half-size a cascade of `radius` is drawn with: a margin for the
-/// camera moving while the map is kept (see [`cascade_holds`]).
-pub(crate) fn cascade_reach(radius: f32) -> f32 {
-    radius * (1.0 + CASCADE_FOCUS_SHARE)
+/// The half-size a cascade of `radius` is drawn with: padded by its anchor
+/// share plus half a texel for texel snapping, guaranteeing every point within
+/// `radius` of `focus` projects inside `[-1, 1]` while [`cascade_holds_for`]
+/// is true.
+pub(crate) fn cascade_reach_for(index: usize, radius: f32, map_size: u32) -> f32 {
+    let pad = 1.0 + cascade_focus_share(index);
+    let snap = 1.0 - 1.0 / map_size.max(4) as f32;
+    radius * pad / snap
 }
 
 /// Whether sun cascade `index` is drawn this frame. `every` is its refresh
@@ -1441,7 +1566,7 @@ pub(crate) fn cascade_due(
     let Some(last) = last else {
         return true;
     };
-    if every <= 1 || !cascade_holds(last, light, focus, radius) {
+    if every <= 1 || !cascade_holds_for(index, last, light, focus, radius) {
         return true;
     }
     let offset = index.saturating_sub(1) as u64;
@@ -1835,6 +1960,7 @@ impl ShadowGpu {
             atlas_origin_xz: [0.0, 0.0],
             atlas_extent: settings.atlas_extent_m,
             cascade_frame: 0,
+            cascade_origin: RenderOrigin::default(),
             cascade_drawn: [None; CASCADE_COUNT],
             last_contact_epoch: u64::MAX,
             land_top_key: None,
@@ -2100,7 +2226,10 @@ impl ShadowGpu {
     /// last drawn (None for a cascade not drawn).
     pub fn cascade_texel(&self, slot: usize) -> Option<f32> {
         let drawn = self.cascade_drawn.get(slot)?.as_ref()?;
-        Some(2.0 * cascade_reach(drawn.radius) / self.map_size.max(1) as f32)
+        Some(
+            2.0 * cascade_reach_for(slot, drawn.radius, self.map_size)
+                / self.map_size.max(1) as f32,
+        )
     }
 
     /// Where the far view's cascade was last drawn round, if it is on.
@@ -2160,11 +2289,25 @@ impl ShadowGpu {
                 queue.write_buffer(buf, 0, &ident);
             }
             self.cascade_drawn = [None; CASCADE_COUNT];
+            if let Some(cache) = self.static_cache.as_mut() {
+                cache.invalidate_all();
+            }
             return ([Mat4::IDENTITY; CASCADE_COUNT], [false; CASCADE_COUNT]);
         };
 
+        // Rebasing the render origin shifts every mesh in render space: drop all
+        // anchored cascades and cached static maps immediately.
+        let origin = world.render_origin();
+        if origin != self.cascade_origin {
+            self.cascade_origin = origin;
+            self.cascade_drawn = [None; CASCADE_COUNT];
+            if let Some(cache) = self.static_cache.as_mut() {
+                cache.invalidate_all();
+            }
+        }
+
         uniforms.flags |= FLAG_CSM;
-        let focus = world.camera().target();
+        let focus = cascade_focus(world.camera());
         let near = settings.cascade_end_m;
         let far = if far_env_enabled() {
             settings.far_reach()
@@ -2201,7 +2344,8 @@ impl ShadowGpu {
         let mut mats = [Mat4::IDENTITY; CASCADE_COUNT];
         for i in 0..CASCADE_COUNT {
             let radius = ends[i];
-            let texel = 2.0 * cascade_reach(radius) / self.map_size as f32;
+            let reach = cascade_reach_for(i, radius, self.map_size);
+            let texel = 2.0 * reach / self.map_size as f32;
             if i < VIEW_CASCADE {
                 uniforms.cascade_texel[i] = texel;
             }
@@ -2225,8 +2369,7 @@ impl ShadowGpu {
                 // a share of its radius (or the sun has turned).
                 let kept = last
                     .copied()
-                    .filter(|l| cascade_holds(l, light, focus, radius));
-                let reach = cascade_reach(radius);
+                    .filter(|l| cascade_holds_for(i, l, light, focus, radius));
                 let up_sun = casters_up_sun(light, reach);
                 let drawn = kept.unwrap_or_else(|| DrawnCascade {
                     vp: cascade_view_proj(focus, light, reach, self.map_size, up_sun),
@@ -2432,14 +2575,14 @@ mod tests {
         assert!(cascade_due(1, 1, 2, None, light, focus, 40.0));
         let turned = Vec3::new(0.35, -1.0, 0.2).normalize();
         assert!(cascade_due(1, 1, 2, Some(&mid), turned, focus, 40.0));
-        assert!(cascade_due(1, 1, 2, Some(&mid), light, Vec3::X * 5.0, 40.0));
+        assert!(cascade_due(1, 1, 2, Some(&mid), light, Vec3::X * 5.5, 40.0));
         assert!(!cascade_due(
             1,
             1,
             2,
             Some(&mid),
             light,
-            Vec3::X * 3.0,
+            Vec3::X * 4.9,
             40.0
         ));
         assert!(cascade_due(1, 1, 2, Some(&mid), light, focus, 50.0));
@@ -2451,7 +2594,7 @@ mod tests {
         // A camera in a cave 60 m under the hilltop, the sun 30 degrees up.
         let light = Vec3::new(0.6, 0.5, 0.3).normalize();
         let focus = Vec3::new(700.0, 340.0, -3200.0);
-        let reach = cascade_reach(12.0);
+        let reach = cascade_reach_for(0, 12.0, 2048);
         let hilltop = focus + light * (60.0 / light.y);
         let on_map = |vp: Mat4| {
             let ndc = vp.project_point3(hilltop);
@@ -2475,33 +2618,337 @@ mod tests {
     #[test]
     fn a_kept_cascade_still_covers_its_radius_round_the_moved_camera() {
         let light = Vec3::new(0.2, -1.0, 0.1).normalize();
-        let radius = 300.0;
         let at = Vec3::new(10.0, 2.0, -4.0);
-        let drawn = DrawnCascade {
-            vp: cascade_view_proj(at, light, cascade_reach(radius), 2048, 0.0),
-            light,
-            focus: at,
-            radius,
-        };
-        // The camera walked almost the share the map is kept for.
-        let moved = at + Vec3::new(radius * CASCADE_FOCUS_SHARE * 0.99, 0.0, 0.0);
-        assert!(cascade_holds(&drawn, light, moved, radius));
-        // Everything within the radius of where it is now is on the map.
         let side = light.cross(Vec3::Z).normalize();
         let up = light.cross(side).normalize();
-        for (a, b) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7)] {
-            let p = moved + (side * a + up * b) * radius;
-            let ndc = drawn.vp.project_point3(p);
-            assert!(
-                ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0,
-                "{p} off the map: {ndc}"
+        for (index, radius) in [(0, 12.0), (1, 40.0), (2, 120.0), (3, 1500.0)] {
+            let share = cascade_focus_share(index);
+            let reach = cascade_reach_for(index, radius, 2048);
+            let drawn = DrawnCascade {
+                vp: cascade_view_proj(at, light, reach, 2048, casters_up_sun(light, reach)),
+                light,
+                focus: at,
+                radius,
+            };
+            // Walking right up to the anchor boundary keeps full 100% coverage
+            // of the cascade sphere around the moved camera.
+            for dir in [
+                Vec3::X,
+                Vec3::NEG_X,
+                Vec3::Z,
+                Vec3::new(1.0, 0.5, -1.0).normalize(),
+            ] {
+                let moved = at + dir * (radius * share * 0.999);
+                assert!(
+                    cascade_holds_for(index, &drawn, light, moved, radius),
+                    "cascade {index} should hold at 99.9% of share"
+                );
+                for (a, b) in [
+                    (1.0, 0.0),
+                    (-1.0, 0.0),
+                    (0.0, 1.0),
+                    (0.0, -1.0),
+                    (0.707, 0.707),
+                    (-0.707, -0.707),
+                ] {
+                    let p = moved + (side * a + up * b) * radius;
+                    let ndc = drawn.vp.project_point3(p);
+                    assert!(
+                        ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 && (0.0..=1.0).contains(&ndc.z),
+                        "cascade {index}: {p} clipped at {ndc}"
+                    );
+                }
+            }
+            // Stepping past the anchor boundary triggers a cache miss / re-center.
+            let far = at + Vec3::X * (radius * share * 1.01);
+            assert!(!cascade_holds_for(index, &drawn, light, far, radius));
+            // Sudden sun rotation (> 0.15 deg) immediately invalidates.
+            let turned = glam::Quat::from_axis_angle(side, 0.25_f32.to_radians()) * light;
+            assert!(!cascade_holds_for(index, &drawn, turned, at, radius));
+            // Tiny sub-threshold drift (< 0.1 deg) holds.
+            let slight = glam::Quat::from_axis_angle(side, 0.05_f32.to_radians()) * light;
+            assert!(cascade_holds_for(index, &drawn, slight, at, radius));
+        }
+    }
+
+    #[test]
+    fn terrain_edit_epoch_and_wind_changes_invalidate_cached_static_cascade() {
+        let base = StaticShadowKey {
+            vp: [1; 16],
+            epoch: 10,
+            voxel_epoch: 20,
+            still_sway: true,
+            casters: 30,
+        };
+        let mut policy = CascadeCachePolicy::default();
+        // Warm cache (fill + hit-skip).
+        assert_eq!(
+            policy.decide(2, base, true, false, None, None),
+            CacheAction::Miss
+        );
+        assert_eq!(
+            policy.decide(2, base, true, false, Some(base), Some(base)),
+            CacheAction::HitSkip
+        );
+        // Voxel terrain edit bumps voxel_epoch -> immediate cache miss.
+        let terrain_edited = StaticShadowKey {
+            voxel_epoch: 21,
+            ..base
+        };
+        assert_eq!(
+            policy.decide(2, terrain_edited, true, false, Some(base), Some(base)),
+            CacheAction::Miss
+        );
+        // Static epoch bump (room visibility / building elements / batch rebuild) -> immediate miss.
+        assert_eq!(
+            policy.decide(
+                2,
+                terrain_edited,
+                true,
+                false,
+                Some(terrain_edited),
+                Some(terrain_edited)
+            ),
+            CacheAction::HitSkip
+        );
+        let epoch_bumped = StaticShadowKey {
+            epoch: 11,
+            ..terrain_edited
+        };
+        assert_eq!(
+            policy.decide(
+                2,
+                epoch_bumped,
+                true,
+                false,
+                Some(terrain_edited),
+                Some(terrain_edited)
+            ),
+            CacheAction::Miss
+        );
+        // Wind turning on flips still_sway on near cascades -> immediate miss.
+        assert_eq!(
+            policy.decide(
+                2,
+                epoch_bumped,
+                true,
+                false,
+                Some(epoch_bumped),
+                Some(epoch_bumped)
+            ),
+            CacheAction::HitSkip
+        );
+        let wind_changed = StaticShadowKey {
+            still_sway: false,
+            ..epoch_bumped
+        };
+        assert_eq!(
+            policy.decide(
+                2,
+                wind_changed,
+                true,
+                true,
+                Some(epoch_bumped),
+                Some(epoch_bumped)
+            ),
+            CacheAction::Miss
+        );
+    }
+
+    #[test]
+    fn rotating_camera_360_degrees_keeps_cascade_focus_fixed() {
+        let mut world = World::new();
+        let eye = Vec3::new(25.0, 1.7, -14.0);
+        // First-person 360° yaw + pitch sweep: focus stays pinned at `eye`.
+        world.look_first_person(eye, 0.0, 0.0);
+        let base_fp = cascade_focus(world.camera());
+        for deg in (0..360).step_by(15) {
+            for pitch in [-45.0, 0.0, 45.0] {
+                world.look_first_person(eye, deg as f32, pitch);
+                assert_eq!(
+                    cascade_focus(world.camera()),
+                    base_fp,
+                    "first-person yaw={deg} pitch={pitch} must not shift cascade anchor"
+                );
+            }
+        }
+        // Third-person orbit 360°: focus stays pinned at `target`.
+        let target = Vec3::new(-10.0, 2.0, 42.0);
+        world.look_orbit(target, 8.0, 0.0, 20.0);
+        let base_tp = cascade_focus(world.camera());
+        for deg in (0..360).step_by(15) {
+            world.look_orbit(target, 8.0, deg as f32, 20.0);
+            assert_eq!(
+                cascade_focus(world.camera()),
+                base_tp,
+                "third-person orbit yaw={deg} must not shift cascade anchor"
             );
         }
-        // A bit further, or a turned sun: re-centred.
-        let far = at + Vec3::new(radius * CASCADE_FOCUS_SHARE * 1.01, 0.0, 0.0);
-        assert!(!cascade_holds(&drawn, light, far, radius));
-        let turned = Vec3::new(0.25, -1.0, 0.1).normalize();
-        assert!(!cascade_holds(&drawn, turned, at, radius));
+    }
+
+    #[test]
+    fn cache_policy_hits_skips_and_handles_thrashing_and_walking() {
+        let make_key = |vp0: u32, epoch: u64, casters: u64| StaticShadowKey {
+            vp: [vp0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            epoch,
+            voxel_epoch: 1,
+            still_sway: true,
+            casters,
+        };
+        let mut policy = CascadeCachePolicy::default();
+        let mut cached: Option<StaticShadowKey> = None;
+        let mut clean: Option<StaticShadowKey> = None;
+        let mut step = |key: StaticShadowKey, worth: bool, has_dyn: bool| -> CacheAction {
+            let act = policy.decide(1, key, worth, has_dyn, cached, clean);
+            match act {
+                CacheAction::Miss => {
+                    cached = Some(key);
+                    clean = (!has_dyn).then_some(key);
+                }
+                CacheAction::Hit => {
+                    clean = (!has_dyn).then_some(key);
+                }
+                CacheAction::HitSkip => {}
+                CacheAction::Plain => {
+                    clean = None;
+                }
+            }
+            act
+        };
+
+        // Stationary without dynamic casters: fill once on frame 0, then HitSkip forever.
+        let k0 = make_key(1, 0, 100);
+        assert_eq!(step(k0, true, false), CacheAction::Miss);
+        assert_eq!(step(k0, true, false), CacheAction::HitSkip);
+        assert_eq!(step(k0, true, false), CacheAction::HitSkip);
+
+        // Dynamic caster enters -> Hit (copy + draw dynamic), then leaves -> Hit (copy clean once), then HitSkip.
+        assert_eq!(step(k0, true, true), CacheAction::Hit);
+        assert_eq!(step(k0, true, false), CacheAction::Hit);
+        assert_eq!(step(k0, true, false), CacheAction::HitSkip);
+
+        // Static entity starts moving (key changes) -> immediate Miss (zero ghost shadows!),
+        // then stays Hit while the entity continues moving dynamically.
+        let k_moved = make_key(1, 0, 101);
+        assert_eq!(step(k_moved, true, true), CacheAction::Miss);
+        assert_eq!(step(k_moved, true, true), CacheAction::Hit);
+        assert_eq!(step(k_moved, true, true), CacheAction::Hit);
+
+        // Supersonic thrashing (key changes every single draw): degrades to Plain after 1 draw.
+        let mut thrash_policy = CascadeCachePolicy::default();
+        let mut thrash_cached = None;
+        assert_eq!(
+            thrash_policy.decide(0, make_key(1, 0, 1), true, false, thrash_cached, None),
+            CacheAction::Miss
+        );
+        thrash_cached = Some(make_key(1, 0, 1));
+        for f in 2..10u32 {
+            assert_eq!(
+                thrash_policy.decide(0, make_key(f, 0, 1), true, false, thrash_cached, None),
+                CacheAction::Plain
+            );
+        }
+        // Once the camera stops at key 10, 2nd draw fills and 3rd hits!
+        assert_eq!(
+            thrash_policy.decide(0, make_key(10, 0, 1), true, false, thrash_cached, None),
+            CacheAction::Plain
+        );
+        assert_eq!(
+            thrash_policy.decide(0, make_key(10, 0, 1), true, false, thrash_cached, None),
+            CacheAction::Miss
+        );
+        thrash_cached = Some(make_key(10, 0, 1));
+        assert_eq!(
+            thrash_policy.decide(
+                0,
+                make_key(10, 0, 1),
+                true,
+                false,
+                thrash_cached,
+                Some(make_key(10, 0, 1))
+            ),
+            CacheAction::HitSkip
+        );
+
+        // Not worth caching (e.g. zero static casters): always Plain.
+        assert_eq!(step(k_moved, false, false), CacheAction::Plain);
+    }
+
+    #[test]
+    fn walking_simulation_achieves_high_hit_rate_on_mid_and_far_cascades() {
+        let light = Vec3::new(0.3, -1.0, 0.2).normalize();
+        let radii = [12.0_f32, 40.0, 120.0, 1500.0];
+        let every = [1_u32, 2, 2, 4];
+        let mut drawn: [Option<DrawnCascade>; 4] = [None; 4];
+        let mut policy = CascadeCachePolicy::default();
+        let mut cached: [Option<StaticShadowKey>; 4] = [None; 4];
+        let mut clean: [Option<StaticShadowKey>; 4] = [None; 4];
+        let mut hits = [0u32; 4];
+        let mut misses = [0u32; 4];
+
+        // Walk 25 m over 300 frames (5 m/s at 60 FPS) while sweeping yaw 360°.
+        for frame in 0..300u64 {
+            let focus = Vec3::new(frame as f32 * (5.0 / 60.0), 1.7, 0.0);
+            for i in 0..4 {
+                if !cascade_due(
+                    frame,
+                    i,
+                    every[i],
+                    drawn[i].as_ref(),
+                    light,
+                    focus,
+                    radii[i],
+                ) {
+                    continue;
+                }
+                let reach = cascade_reach_for(i, radii[i], 2048);
+                let kept = drawn[i].filter(|l| cascade_holds_for(i, l, light, focus, radii[i]));
+                let d = kept.unwrap_or_else(|| DrawnCascade {
+                    vp: cascade_view_proj(focus, light, reach, 2048, casters_up_sun(light, reach)),
+                    light,
+                    focus,
+                    radius: radii[i],
+                });
+                drawn[i] = Some(d);
+                let key = StaticShadowKey {
+                    vp: d.vp.to_cols_array().map(f32::to_bits),
+                    epoch: 0,
+                    voxel_epoch: 0,
+                    still_sway: i >= 2,
+                    casters: 42,
+                };
+                let has_dyn = i < 3;
+                let act = policy.decide(i, key, true, has_dyn, cached[i], clean[i]);
+                match act {
+                    CacheAction::Hit | CacheAction::HitSkip => {
+                        hits[i] += 1;
+                        clean[i] = (!has_dyn).then_some(key);
+                    }
+                    CacheAction::Miss => {
+                        misses[i] += 1;
+                        cached[i] = Some(key);
+                        clean[i] = (!has_dyn).then_some(key);
+                    }
+                    CacheAction::Plain => {
+                        misses[i] += 1;
+                        clean[i] = None;
+                    }
+                }
+            }
+        }
+        // Cascade 0: 25 m / 1.2 m ≈ 21 re-centers out of 300 draws (>90% hit rate).
+        // Cascades 1, 2, 3: >= 95% hit rate while walking!
+        for i in 0..4 {
+            let total = hits[i] + misses[i];
+            let rate = hits[i] as f32 / total as f32;
+            assert!(
+                rate >= 0.90,
+                "cascade {i} hit rate too low while walking: {rate:.2} ({}/{total})",
+                hits[i]
+            );
+        }
+        // Cascade 3 (1500 m) never re-centered during a 25 m walk: only 1 initial fill!
+        assert_eq!(misses[3], 1);
     }
 
     #[test]
