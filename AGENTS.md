@@ -454,6 +454,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Characters, animation, foot IK | README "Character animation", `examples/characters` |
 | Garments and armour on a character (outfit changes) | README "Outfits" (`AnimatedModel::attach_meshes`, `World::set_animated_model`) |
 | Garments that never clip through the skin or each other in any pose, and a test that proves it (`AnimatedModel::dress`, `dress::clipping`) | README "Outfits" (clothes that never clip) |
+| Skirts, robes and hems that hang and swing as cloth and give way to the legs, for every garment with nothing per garment (`AnimatedModel::cloth`, `cloth::Cloth`) | README "Outfits" (loose cloth moves as cloth) |
 | Skin, hair and cloth on characters | README "Materials in depth" (`SurfaceLook`, `AnimatedModel::set_look`) |
 | AI walking around obstacles | README "Navigation", `examples/navigation` |
 | Many people | README "Crowds", `examples/crowds` |

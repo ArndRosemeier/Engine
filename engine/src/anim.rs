@@ -69,6 +69,12 @@ pub struct SkinMesh {
     /// The glTF material's name (empty if it has none), for
     /// [`AnimatedModel::set_look`].
     pub material: String,
+    /// How each vertex moves as loose cloth ([`crate::cloth`]): how free
+    /// (0 held to its skinned place, 1 fully free) and how far (metres) it
+    /// stays beyond the limbs and the layers under it (outer layers
+    /// further). Empty for a mesh that is not loose cloth. Set by dressing
+    /// ([`crate::dress`]).
+    pub push: Vec<[f32; 2]>,
 }
 
 impl SkinMesh {
@@ -171,6 +177,43 @@ pub struct AnimatedModel {
     /// [`SkinMesh::morphs`] refer to. Their weights are set per entity with
     /// `World::set_morph_weight`; all start at 0.
     pub morph_targets: Vec<String>,
+    /// Capsules round the limbs that loose cloth (vertices with
+    /// [`SkinMesh::push`]) stays out of; at most [`MAX_COLLIDERS`]. Empty
+    /// for most models; dressing sets them.
+    pub colliders: Vec<Collider>,
+    /// The model's loose cloth, simulated per character as it is drawn
+    /// ([`crate::cloth`]). None for most models; dressing sets it.
+    pub cloth: Option<std::sync::Arc<crate::cloth::ClothRig>>,
+}
+
+/// How many [`Collider`]s a model may have.
+pub const MAX_COLLIDERS: usize = 16;
+
+/// A capsule that moves with one joint (a thigh, a shin) and pushes loose
+/// cloth out: the segment `a`..`b` in the model's bind pose and its radius,
+/// in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Collider {
+    pub joint: u16,
+    pub a: Vec3,
+    pub b: Vec3,
+    pub radius: f32,
+}
+
+/// The model's colliders in a pose (`mats` from [`sample_joint_matrices`]):
+/// each segment's ends where its joint puts them, and its radius.
+pub fn posed_colliders(colliders: &[Collider], mats: &[Mat4]) -> Vec<(Vec3, Vec3, f32)> {
+    colliders
+        .iter()
+        .take(MAX_COLLIDERS)
+        .map(|c| {
+            let m = mats
+                .get(c.joint as usize)
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
+            (m.transform_point3(c.a), m.transform_point3(c.b), c.radius)
+        })
+        .collect()
 }
 
 impl AnimatedModel {
@@ -2313,6 +2356,7 @@ fn load_animated_document(
                     .or(mesh.name())
                     .unwrap_or_default()
                     .to_string(),
+                push: vec![],
             });
         }
     }
@@ -2479,6 +2523,8 @@ fn load_animated_document(
         clips,
         bind_local,
         morph_targets,
+        colliders: vec![],
+        cloth: None,
     })
 }
 
@@ -2767,10 +2813,13 @@ pub(crate) mod tests {
                 maps: Default::default(),
                 morphs,
                 material: String::new(),
+                push: vec![],
             }],
             clips: Vec::new(),
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)],
             morph_targets: targets.iter().map(|t| t.to_string()).collect(),
+            colliders: vec![],
+            cloth: None,
         }
     }
 
@@ -3190,6 +3239,8 @@ pub(crate) mod tests {
             ],
             clips: vec![make_clip("idle", 0.4), make_clip("walk", 1.1)],
             morph_targets: Vec::new(),
+            colliders: vec![],
+            cloth: None,
         });
         let mut anim = Animator::new(model).unwrap();
         anim.set_blend_time(0.3);

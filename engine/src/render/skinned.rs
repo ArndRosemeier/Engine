@@ -33,6 +33,8 @@ pub struct SkinnedVertex {
 
 /// `SkinnedVertex::morph` of a vertex no morph target moves.
 pub const NO_MORPH: u32 = u32::MAX;
+/// A vertex's cloth slot when the cloth simulation does not move it.
+pub const NO_CLOTH: u32 = u32::MAX;
 
 impl SkinnedVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -286,6 +288,10 @@ struct DeformedVertex {
 @group(0) @binding(1) var<storage, read> src: array<SkinSource>;
 @group(0) @binding(2) var<storage, read> morph_table: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read_write> dst: array<DeformedVertex>;
+// Loose cloth (see `cloth.rs`): each source vertex's slot in `cloth`, where
+// the character's simulation put it (model space), or none.
+@group(0) @binding(4) var<storage, read> cloth_slot: array<u32>;
+@group(0) @binding(5) var<storage, read> cloth: array<vec4<f32>>;
 
 @compute @workgroup_size(64)
 fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -323,8 +329,12 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
     if v.weights.w != 0.0 {
         skin += params.joints[j3] * v.weights.w;
     }
-    let sp = (skin * vec4<f32>(p, 1.0)).xyz;
+    var sp = (skin * vec4<f32>(p, 1.0)).xyz;
     let sn = (skin * vec4<f32>(n, 0.0)).xyz;
+    let slot = cloth_slot[i];
+    if slot != 0xffffffffu {
+        sp = cloth[slot].xyz;
+    }
     dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
 }
 "#;
@@ -433,6 +443,17 @@ pub fn upload_skin_sources(device: &wgpu::Device, sources: &[SkinSourceVertex]) 
     };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("skinned-compute-sources"),
+        contents: bytemuck::cast_slice(data),
+        usage: wgpu::BufferUsages::STORAGE,
+    })
+}
+
+/// Upload a model's per-source-vertex cloth slots (one [`NO_CLOTH`] for none).
+pub fn upload_cloth_slots(device: &wgpu::Device, slots: &[u32]) -> wgpu::Buffer {
+    let none = [NO_CLOTH];
+    let data = if slots.is_empty() { &none[..] } else { slots };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("skinned-cloth-slots"),
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::STORAGE,
     })
@@ -914,6 +935,26 @@ pub fn create_skinned_pipelines(
                 },
                 count: None,
             },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
         ],
     });
     let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1333,6 +1374,10 @@ pub struct GpuSkinnedModel {
     /// every submesh, read by `cs_skin`.
     pub source_buf: wgpu::Buffer,
     pub morph_table: wgpu::Buffer,
+    /// Each packed source vertex's cloth slot, or [`NO_CLOTH`].
+    pub cloth_slots: wgpu::Buffer,
+    /// How many cloth particles the model's simulation has.
+    pub cloth_particles: u32,
     pub total_vertices: u32,
 }
 
@@ -1344,6 +1389,7 @@ impl GpuSkinnedModel {
             .sum::<u64>()
             + self.source_buf.size()
             + self.morph_table.size()
+            + self.cloth_slots.size()
     }
 }
 
@@ -1413,6 +1459,9 @@ pub struct SkinPrep {
     /// Each mesh's coarser detail levels (see [`skin_lods`]).
     pub lods: Vec<Vec<Vec<u32>>>,
     pub morph_table: Vec<[u32; 4]>,
+    /// Each source vertex's cloth slot, or [`NO_CLOTH`].
+    pub cloth_slots: Vec<u32>,
+    pub cloth_particles: u32,
     pub reach: Arc<SkinReach>,
 }
 
@@ -1424,7 +1473,16 @@ impl SkinPrep {
         let mut source_vertices = Vec::new();
         let mut vertex_offsets = Vec::with_capacity(model.meshes.len());
         let mut solid = Vec::with_capacity(model.meshes.len());
-        for (m, r) in model.meshes.iter().zip(&rows) {
+        let mut cloth_slots = Vec::new();
+        for (mi, (m, r)) in model.meshes.iter().zip(&rows).enumerate() {
+            let slots = model
+                .cloth
+                .as_ref()
+                .map(|c| c.slots(mi))
+                .unwrap_or_default();
+            cloth_slots.extend(
+                (0..m.positions.len() as u32).map(|v| slots.get(&v).copied().unwrap_or(NO_CLOTH)),
+            );
             let offset = u32::try_from(source_vertices.len())
                 .expect("skinned model vertex count exceeds u32");
             vertex_offsets.push(offset);
@@ -1440,6 +1498,8 @@ impl SkinPrep {
             solid,
             lods,
             morph_table,
+            cloth_slots,
+            cloth_particles: model.cloth.as_ref().map_or(0, |c| c.particles() as u32),
             reach: Arc::new(SkinReach::of(model)),
         }
     }
@@ -1708,6 +1768,11 @@ pub struct GpuSkinnedEntity {
     pub deformed: [wgpu::Buffer; 2],
     /// Compute bind group for writing `deformed[0]` or `deformed[1]`.
     pub skin_binds: [wgpu::BindGroup; 2],
+    /// Where the character's loose cloth is (model space), one `vec4` per
+    /// particle, read by `cs_skin`.
+    pub cloth_buf: wgpu::Buffer,
+    /// Counts cloth uploads, so a frame whose cloth moved skins anew.
+    pub cloth_rev: u64,
     /// Ping-pong, frozen-pose, and visibility-reentry tracking.
     pub(crate) state: SkinFrameState,
     /// Reusable CPU staging buffer for partial `SkinParams` writes.
@@ -1740,6 +1805,12 @@ impl GpuSkinnedEntity {
             label: Some("skinned-params"),
             contents: bytemuck::bytes_of(params.as_ref()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let cloth_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("skinned-cloth"),
+            size: u64::from(model.cloth_particles.max(1)) * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let deformed_bytes =
             (model.total_vertices.max(1) as u64) * std::mem::size_of::<DeformedVertex>() as u64;
@@ -1776,6 +1847,14 @@ impl GpuSkinnedEntity {
                         binding: 3,
                         resource: deformed[slot].as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: model.cloth_slots.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: cloth_buf.as_entire_binding(),
+                    },
                 ],
             })
         });
@@ -1793,6 +1872,8 @@ impl GpuSkinnedEntity {
             skin_buf,
             deformed,
             skin_binds,
+            cloth_buf,
+            cloth_rev: 0,
             state: SkinFrameState::new(transform),
             params_scratch: params,
         }

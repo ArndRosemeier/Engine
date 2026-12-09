@@ -364,6 +364,57 @@ impl Renderer {
                 animated.iter().map(compute_bounds).collect()
             };
         self.cpu_spans.mark("sync.poses", &mut t);
+        // Loose cloth: each dressed character's steps with its new pose, on
+        // the frame's threads (a tunic's skirt is about a thousand
+        // particles). Characters further from the camera than CLOTH_NEAR
+        // (with a few metres' grace before they stop) only carry their
+        // cloth on their skin: the swing does not show there, and a crowd
+        // would cost milliseconds a head.
+        self.cloths.retain(|id, _| world.contains_animated(*id));
+        let eye = world.camera().eye();
+        let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth, bool)> = vec![];
+        for (i, (id, anim)) in animated.iter().enumerate() {
+            let model = anim.animator.model();
+            let Some(rig) = &model.cloth else {
+                self.cloths.remove(*id);
+                continue;
+            };
+            let key = Arc::as_ptr(model) as usize;
+            let (cloth, was_near) = match self.cloths.remove(*id) {
+                Some((k, c, near)) if k == key => (c, near),
+                _ => (
+                    crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
+                    false,
+                ),
+            };
+            let far = anim.transform.w_axis.truncate().distance(eye);
+            let near = far < CLOTH_NEAR || (was_near && far < CLOTH_NEAR + CLOTH_GRACE);
+            cloth_jobs.push((i, cloth, near));
+        }
+        if !cloth_jobs.is_empty() {
+            let animated = &animated;
+            let step = |_: &mut (), _: usize, job: &mut (usize, crate::cloth::Cloth, bool)| {
+                let anim = &animated[job.0].1.animator;
+                let pose = anim
+                    .cached_skin_matrices()
+                    .expect("finalize_animated_poses populated skin matrices");
+                if job.2 {
+                    job.1.step(anim.model(), pose, particle_dt);
+                } else {
+                    job.1.follow(anim.model(), pose);
+                }
+            };
+            if cloth_jobs.len() > 1 {
+                crate::parallel::frame_each_mut(&mut cloth_jobs, || (), step);
+            } else {
+                step(&mut (), 0, &mut cloth_jobs[0]);
+            }
+        }
+        let mut cloth_of: HashMap<usize, (crate::cloth::Cloth, bool)> = cloth_jobs
+            .into_iter()
+            .map(|(i, c, near)| (i, (c, near)))
+            .collect();
+        self.cpu_spans.mark("sync.cloth", &mut t);
         // A model's first drawing: its static/source vertices, solid tags,
         // morph table, reach and map hashes are made on a background thread
         // (SkinPrep); here only the GPU buffers and maps go up.
@@ -410,6 +461,7 @@ impl Renderer {
                     .collect();
                 let source_buf = skinned::upload_skin_sources(&self.device, &prep.source_vertices);
                 let morph_table = skinned::upload_morph_table(&self.device, &prep.morph_table);
+                let cloth_slots = skinned::upload_cloth_slots(&self.device, &prep.cloth_slots);
                 let total_vertices = u32::try_from(prep.source_vertices.len())
                     .expect("skinned model vertex count exceeds u32");
                 new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
@@ -419,6 +471,8 @@ impl Renderer {
                         meshes: uploaded,
                         source_buf,
                         morph_table,
+                        cloth_slots,
+                        cloth_particles: prep.cloth_particles,
                         total_vertices,
                     },
                 );
@@ -459,6 +513,18 @@ impl Renderer {
                     gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
                 }
+            }
+            if let Some((cloth, near)) = cloth_of.remove(&i) {
+                let gpu = self.gpu_skinned.get_mut(id).expect("made above");
+                let mut places = std::mem::take(&mut self.cloth_places);
+                cloth.write_positions(&mut places);
+                if !places.is_empty() && places.len() * 16 <= gpu.cloth_buf.size() as usize {
+                    self.queue
+                        .write_buffer(&gpu.cloth_buf, 0, bytemuck::cast_slice(&places));
+                    gpu.cloth_rev = gpu.cloth_rev.wrapping_add(1);
+                }
+                self.cloth_places = places;
+                self.cloths.insert(*id, (key, cloth, near));
             }
         }
         self.cpu_spans.mark("sync.skinned", &mut t);
@@ -555,7 +621,8 @@ impl Renderer {
                 &self.queue,
                 visible,
                 anim.transform,
-                anim.animator.pose_rev(),
+                // Cloth moves between poses too: a new place is a new pose.
+                anim.animator.pose_rev() ^ gpu.cloth_rev.rotate_left(32),
                 joints,
                 &morphs,
             ) {
@@ -1368,3 +1435,9 @@ impl Renderer {
         shadow_buffers_changed
     }
 }
+
+/// How near the camera (metres) a character's loose cloth is simulated;
+/// further away it rides on the skin.
+const CLOTH_NEAR: f32 = 25.0;
+/// How much further a simulated character may go before it stops.
+const CLOTH_GRACE: f32 = 5.0;

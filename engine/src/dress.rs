@@ -36,11 +36,12 @@
 //! # Ok(()) }
 //! ```
 
-use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
+use crate::anim::{sample_joint_matrices, AnimatedModel, Collider, SkinMesh};
 use crate::error::{EngineError, EngineResult};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 /// How [`AnimatedModel::dress`] puts garments on.
 #[derive(Clone, Debug)]
@@ -147,10 +148,14 @@ pub struct Dresser {
     style: DressStyle,
     skin_meshes: Vec<usize>,
     field: SkinField,
+    /// Capsules round the body's limbs that push loose cloth out.
+    colliders: Vec<Collider>,
     /// Per garment key: each mesh's joints and weights once it follows the skin.
     followed: HashMap<String, Vec<Vec<Influences>>>,
+    /// Per garment key: how far each vertex of each mesh gives way to the colliders.
+    pushes: HashMap<String, Vec<Vec<[f32; 2]>>>,
     /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
-    pairs: HashMap<(String, String), PairCut>,
+    pairs: HashMap<(String, String, u64), PairCut>,
 }
 
 /// What one outer layer takes out of one inner layer, per mesh of the inner
@@ -187,12 +192,15 @@ impl Dresser {
             }
         }
         let field = SkinField::new(&body.meshes, &skin_meshes, body.skeleton.joint_names.len());
+        let colliders = fit_colliders(&body, &skin_meshes);
         Ok(Dresser {
             body,
             style,
             skin_meshes,
             field,
+            colliders,
             followed: HashMap::new(),
+            pushes: HashMap::new(),
             pairs: HashMap::new(),
         })
     }
@@ -204,6 +212,7 @@ impl Dresser {
         garments: &[(&str, &AnimatedModel, f32)],
     ) -> EngineResult<(AnimatedModel, Vec<Layered>)> {
         let mut model = (*self.body).clone();
+        model.colliders = self.colliders.clone();
         let mut layers: Vec<Layered> = self
             .skin_meshes
             .iter()
@@ -238,6 +247,8 @@ impl Dresser {
                 }
             }
         }
+        // Untearing measures the cloth as skinned (the cloth simulation
+        // keeps loose cloth out of the limbs).
         for g in order {
             let (key, part, layer) = garments[g];
             if layer <= 0.0 || !layer.is_finite() {
@@ -249,6 +260,7 @@ impl Dresser {
             model.attach_meshes(part)?;
             if !self.followed.contains_key(key) {
                 let mut weights = vec![];
+                let mut pushes = vec![];
                 for i in first..model.meshes.len() {
                     let mut m = model.meshes[i].clone();
                     follow_skin(&mut m, &self.field, &self.style).map_err(|e| {
@@ -257,15 +269,31 @@ impl Dresser {
                             m.material
                         ))
                     })?;
-                    if !poses.is_empty() {
-                        untear(
-                            &mut m,
-                            &model.meshes[i],
-                            &poses,
-                            &self.field,
-                            self.style.follow_within,
-                        );
+                    // Loose cloth (a skirt, a robe: a good share of it off the
+                    // skin) keeps the skin's weights as the place it hangs from
+                    // and moves as cloth (`cloth`), which never stretches it.
+                    // A fitted garment (hose, sleeves) follows the skin, and
+                    // where that would tear it, untears.
+                    m.push = give_way(&m, &self.field, self.style.follow_within, layer);
+                    let off = m.push.iter().filter(|p| p[0] >= 0.99).count();
+                    if rigid_joint(&model.meshes[i]).is_some() {
+                        // A rigid piece (a helmet, a hood held by the head):
+                        // it moves with its one bone as it was made.
+                        m = model.meshes[i].clone();
+                        m.push.clear();
+                    } else if (off as f32) < LOOSE_SHARE * m.positions.len() as f32 {
+                        m.push.clear();
+                        if !poses.is_empty() {
+                            untear(
+                                &mut m,
+                                &model.meshes[i],
+                                &poses,
+                                &self.field,
+                                self.style.follow_within,
+                            );
+                        }
                     }
+                    pushes.push(m.push.clone());
                     weights.push(
                         m.joints
                             .iter()
@@ -275,6 +303,7 @@ impl Dresser {
                     );
                 }
                 self.followed.insert(key.to_string(), weights);
+                self.pushes.insert(key.to_string(), pushes);
             }
             let weights = &self.followed[key];
             if weights.len() != model.meshes.len() - first {
@@ -293,6 +322,7 @@ impl Dresser {
                     m.joints[v] = *j;
                     m.weights[v] = *w;
                 }
+                m.push = self.pushes[key][k].clone();
                 layers.push(Layered {
                     mesh: i,
                     layer,
@@ -305,6 +335,7 @@ impl Dresser {
                 (first..model.meshes.len()).collect(),
             ));
         }
+        hold_between(&mut model, &layers);
         // Every pair of layers: what the outer one takes out of the inner one.
         let mut covered: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
         let mut through: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
@@ -313,7 +344,12 @@ impl Dresser {
                 if ilayer >= olayer {
                     continue;
                 }
-                let pk = (ikey.clone(), okey.clone());
+                // (What of them is cloth depends on the other garments worn.)
+                let pk = (
+                    ikey.clone(),
+                    okey.clone(),
+                    push_key(&model, imeshes, omeshes),
+                );
                 if !self.pairs.contains_key(&pk) {
                     let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
                     self.pairs.insert(pk.clone(), cut);
@@ -331,6 +367,10 @@ impl Dresser {
                 }
             }
         }
+        // The cloth, whole: what is left out under other layers below is not
+        // drawn, but still holds the cloth together (a tunic's skirt hangs
+        // from its body under a jerkin).
+        let rig = crate::cloth::ClothRig::of(&model, &layers);
         for (mi, m) in model.meshes.iter_mut().enumerate() {
             let (c, t) = (covered.get(&mi), through.get(&mi));
             if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
@@ -349,6 +389,7 @@ impl Dresser {
                 .collect();
             m.indices = kept;
         }
+        model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
         Ok((model, layers))
     }
 
@@ -403,6 +444,8 @@ impl Dresser {
                 .collect(),
             bind_local: model.bind_local.clone(),
             morph_targets: vec![],
+            colliders: model.colliders.clone(),
+            cloth: None,
         };
         let mut checks: Vec<(&str, Vec<f32>)> = vec![];
         for (clip, steps) in &self.style.check_clips {
@@ -568,15 +611,15 @@ pub fn stretch(
             .iter()
             .position(|c| c.name == *clip)
             .ok_or_else(|| EngineError::InvalidValue(format!("stretch: no clip `{clip}`")))?;
-        for &t in *times {
-            let mats = sample_joint_matrices(model, c, t);
+        for (mats, cloth) in simulated(model, c, times) {
             for (k, (mi, list)) in edges.iter().enumerate() {
                 let m = &model.meshes[*mi];
+                let placed = cloth.get(mi);
                 let mut cache: HashMap<u32, Vec3> = HashMap::new();
                 let mut pos = |v: u32| {
                     *cache
                         .entry(v)
-                        .or_insert_with(|| skin_vertex(m, v as usize, &mats).0)
+                        .or_insert_with(|| shown_vertex(m, v as usize, &mats, placed))
                 };
                 let mut bad = 0;
                 for &(a, b, rest) in list {
@@ -602,26 +645,27 @@ pub fn stretch(
     Ok(out)
 }
 
-/// Garment edges `dressed` tears that the garments' own weights do not: the
-/// edges that stretch past [`Stretch::LIMIT`] and past 1.25 times what they
-/// stretch in `plain` (the same meshes, in the same order, with the weights
-/// the garments came with) in `clips` at the given times. [`Stretch::worst`]
-/// is the largest such ratio, dressed over allowed.
+/// How far (metres) an edge must stretch beyond its length before a tear
+/// can show (a spike or a hole); less is a stretched weave, not a tear.
+const TEAR_MIN: f32 = 0.02;
+
+/// How far (metres) a seam may open in a pose before it reads as torn.
+const SEAM_GAP: f32 = 0.003;
+
+/// Garment edges `dressed` tears in `clips` at the given times, as drawn
+/// (loose cloth simulated, see [`crate::cloth`]): edges that stretch by more
+/// than a centimetre and past [`Stretch::LIMIT`] (cloth on the skin: also
+/// past 1.25 times what they stretch in `plain`, the same meshes in the same
+/// order with the weights the garments came with), and seams that open.
+/// [`Stretch::worst`] is the largest such ratio, dressed over allowed.
 pub fn tears(
     dressed: &AnimatedModel,
     plain: &AnimatedModel,
     layers: &[Layered],
     clips: &[(&str, &[f32])],
 ) -> EngineResult<Stretch> {
-    let mut poses: Vec<Vec<Mat4>> = vec![];
-    for (clip, times) in clips {
-        let c = dressed
-            .clips
-            .iter()
-            .position(|c| c.name == *clip)
-            .ok_or_else(|| EngineError::InvalidValue(format!("tears: no clip `{clip}`")))?;
-        poses.extend(times.iter().map(|&t| sample_joint_matrices(dressed, c, t)));
-    }
+    let shown = shown_poses(dressed, clips, "tears")?;
+    let (poses, caps): (Vec<Vec<Mat4>>, Vec<ClothAt>) = shown.into_iter().unzip();
     let skin_meshes: Vec<usize> = layers
         .iter()
         .filter(|l| l.layer <= 0.0)
@@ -644,21 +688,56 @@ pub fn tears(
             )));
         };
         let edges = garment_edges(d);
-        let allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
+        let mut allowed = allowed_stretch(p, &edges, &poses, &skin, on_skin);
+        // Loose cloth is simulated: as far as it is free of the skin, its
+        // edges get no allowance from the garment's own weights or the skin,
+        // only cloth's own limit.
+        let free = |v: u32| d.push.get(v as usize).map_or(0.0, |p| p[0].clamp(0.0, 1.0));
+        for (e, &(a, b, _)) in edges.iter().enumerate() {
+            let f = free(a).max(free(b));
+            allowed[e] += (Stretch::LIMIT - allowed[e]) * f;
+        }
         let mut dw = vec![0.0f32; edges.len()];
-        for mats in &poses {
+        for (mats, caps) in poses.iter().zip(&caps) {
+            let placed = caps.get(&l.mesh);
             let mut cache: HashMap<u32, Vec3> = HashMap::new();
             for (e, &(a, b, rest)) in edges.iter().enumerate() {
                 let pa = *cache
                     .entry(a)
-                    .or_insert_with(|| skin_vertex(d, a as usize, mats).0);
+                    .or_insert_with(|| shown_vertex(d, a as usize, mats, placed));
                 let pb = *cache
                     .entry(b)
-                    .or_insert_with(|| skin_vertex(d, b as usize, mats).0);
-                dw[e] = dw[e].max(pa.distance(pb) / rest);
+                    .or_insert_with(|| shown_vertex(d, b as usize, mats, placed));
+                let len = pa.distance(pb);
+                // A tiny edge stretched by a few millimetres shows nothing.
+                if len - rest > TEAR_MIN {
+                    dw[e] = dw[e].max(len / rest);
+                }
             }
         }
+        // Seams (vertices on one point) that come apart more than the
+        // garment's own weights part them.
         let mut n = 0;
+        for g in twins(d) {
+            let (mut dg, mut pg) = (0.0f32, 0.0f32);
+            for (mats, caps) in poses.iter().zip(&caps) {
+                let placed = caps.get(&l.mesh);
+                let first = shown_vertex(d, g[0] as usize, mats, placed);
+                let pfirst = skin_vertex(p, g[0] as usize, mats).0;
+                for &v in &g[1..] {
+                    dg = dg.max(shown_vertex(d, v as usize, mats, placed).distance(first));
+                    pg = pg.max(skin_vertex(p, v as usize, mats).0.distance(pfirst));
+                }
+            }
+            let allow = (pg * 1.25).max(SEAM_GAP);
+            if dg > allow {
+                n += 1;
+                if dg / allow > out.worst {
+                    out.worst = dg / allow;
+                    out.at = Some((l.mesh, g[0], g[1]));
+                }
+            }
+        }
         for e in 0..edges.len() {
             if dw[e] > allowed[e] {
                 n += 1;
@@ -687,15 +766,7 @@ fn clipping_within(
     near: f32,
     any_face: bool,
 ) -> EngineResult<Clipping> {
-    let mut poses: Vec<(usize, f32)> = vec![];
-    for (clip, times) in clips {
-        let c = model
-            .clips
-            .iter()
-            .position(|c| c.name == *clip)
-            .ok_or_else(|| EngineError::InvalidValue(format!("clipping: no clip `{clip}`")))?;
-        poses.extend(times.iter().map(|t| (c, *t)));
-    }
+    let poses = shown_poses(model, clips, "clipping")?;
     let rest: Vec<Posed> = layers
         .iter()
         .map(|l| Posed::rest(&model.meshes[l.mesh]))
@@ -717,6 +788,13 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
+                        .or_else(|| poking(&grid, &rest[o], p, n))
+                        // Under cloth that swings off it (see `cloth`) nothing
+                        // is left out: that cloth moves on its own.
+                        .filter(|&(gap, f)| {
+                            !any_face
+                                || !swings(&model.meshes, outer.mesh, inner.mesh, &rest[o], f, gap)
+                        })
                         .map(|(gap, _)| (v, gap))
                 })
                 .collect();
@@ -743,13 +821,13 @@ fn clipping_within(
             });
         }
     }
-    let measure = |(c, t): (usize, f32)| -> Vec<(usize, u32, f32)> {
-        let mats = sample_joint_matrices(model, c, t);
+    let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, f32)> {
         let mut found = vec![];
         let posed: HashMap<usize, (Posed, TriGrid)> = outers
             .iter()
             .map(|&o| {
-                let p = Posed::skinned(&model.meshes[layers[o].mesh], &mats);
+                let mi = layers[o].mesh;
+                let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
                 let g = TriGrid::new(&p, THROUGH_REACH);
                 (o, (p, g))
             })
@@ -757,11 +835,15 @@ fn clipping_within(
         let inner: HashMap<usize, Vec<(Vec3, Vec3)>> = slots
             .iter()
             .map(|(i, (list, _))| {
-                let m = &model.meshes[layers[*i].mesh];
+                let mi = layers[*i].mesh;
+                let (m, placed) = (&model.meshes[mi], cloth.get(&mi));
                 (
                     *i,
                     list.iter()
-                        .map(|v| skin_vertex(m, *v as usize, &mats))
+                        .map(|v| {
+                            let (p, n) = skin_vertex(m, *v as usize, mats);
+                            (placed.and_then(|c| c.get(v)).copied().unwrap_or(p), n)
+                        })
                         .collect(),
                 )
             })
@@ -804,13 +886,13 @@ fn clipping_within(
         // A thread is worth it from about four poses on.
         .min((poses.len() / 4).max(1));
     let results: Vec<Vec<(usize, u32, f32)>> = if threads <= 1 {
-        poses.iter().map(|p| measure(*p)).collect()
+        poses.iter().map(measure).collect()
     } else {
         let chunk = poses.len().div_ceil(threads);
         std::thread::scope(|s| {
             let handles: Vec<_> = poses
                 .chunks(chunk)
-                .map(|part| s.spawn(|| part.iter().flat_map(|p| measure(*p)).collect::<Vec<_>>()))
+                .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
                 .collect();
             handles
                 .into_iter()
@@ -849,8 +931,94 @@ fn clipping_within(
     })
 }
 
-/// One vertex of `m` skinned by `mats`: position and unit normal.
-fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
+/// Where a model's loose cloth is in one pose: per mesh, per vertex the
+/// cloth moves (model space).
+type ClothAt = HashMap<usize, HashMap<u32, Vec3>>;
+
+/// A vertex where it is drawn: where the cloth put it (`placed`, its mesh's
+/// entry of a [`ClothAt`]), or else skinned.
+fn shown_vertex(
+    m: &SkinMesh,
+    k: usize,
+    mats: &[Mat4],
+    placed: Option<&HashMap<u32, Vec3>>,
+) -> Vec3 {
+    placed
+        .and_then(|c| c.get(&(k as u32)))
+        .copied()
+        .unwrap_or_else(|| skin_vertex(m, k, mats).0)
+}
+
+/// How many cloth steps a second the meters simulate (as a game at 60 fps).
+const METER_STEPS: f32 = 60.0;
+
+/// Clip `c` of `model` at `times`, each pose with where the model's loose
+/// cloth is then ([`crate::cloth`]): the cloth plays the clip through once to
+/// settle (it loops), then on to each time, as a game draws it. Times are
+/// rounded to the step.
+fn simulated(model: &AnimatedModel, c: usize, times: &[f32]) -> Vec<(Vec<Mat4>, ClothAt)> {
+    let d = model.clips[c].duration;
+    let Some(rig) = model.cloth.as_ref().filter(|_| d > 0.0) else {
+        return times
+            .iter()
+            .map(|&t| (sample_joint_matrices(model, c, t), ClothAt::new()))
+            .collect();
+    };
+    let dt = 1.0 / METER_STEPS;
+    let mut order: Vec<usize> = (0..times.len()).collect();
+    order.sort_by(|a, b| times[*a].total_cmp(&times[*b]));
+    let mut out: Vec<Option<(Vec<Mat4>, ClothAt)>> = vec![None; times.len()];
+    let mut cloth = crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default());
+    cloth.step(model, &sample_joint_matrices(model, c, 0.0), dt);
+    let mut k = 0usize;
+    for &i in &order {
+        let want = d + times[i].max(0.0);
+        let mut mats = sample_joint_matrices(model, c, (k as f32 * dt).rem_euclid(d));
+        while (k as f32) * dt < want - 1e-4 {
+            k += 1;
+            mats = sample_joint_matrices(model, c, (k as f32 * dt).rem_euclid(d));
+            cloth.step(model, &mats, dt);
+        }
+        let at: ClothAt = cloth
+            .positions()
+            .into_iter()
+            .map(|(mi, list)| (mi, list.into_iter().collect()))
+            .collect();
+        out[i] = Some((mats, at));
+    }
+    out.into_iter()
+        .map(|p| p.expect("every time is reached"))
+        .collect()
+}
+
+/// [`simulated`] for each named clip, in order (one thread per clip).
+fn shown_poses(
+    model: &AnimatedModel,
+    clips: &[(&str, &[f32])],
+    meter: &str,
+) -> EngineResult<Vec<(Vec<Mat4>, ClothAt)>> {
+    let mut found = vec![];
+    for (clip, times) in clips {
+        let c = model
+            .clips
+            .iter()
+            .position(|c| c.name == *clip)
+            .ok_or_else(|| EngineError::InvalidValue(format!("{meter}: no clip `{clip}`")))?;
+        found.push((c, *times));
+    }
+    Ok(std::thread::scope(|s| {
+        let handles: Vec<_> = found
+            .iter()
+            .map(|&(c, times)| s.spawn(move || simulated(model, c, times)))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a cloth meter thread panicked"))
+            .collect()
+    }))
+}
+
+pub(crate) fn skin_vertex(m: &SkinMesh, k: usize, mats: &[Mat4]) -> (Vec3, Vec3) {
     let (j, w) = (m.joints[k], m.weights[k]);
     let mut s = Mat4::ZERO;
     let mut sum = 0.0;
@@ -970,9 +1138,18 @@ impl Posed {
         Self::with(m, m.positions.clone(), m.normals.clone())
     }
 
-    fn skinned(m: &SkinMesh, mats: &[Mat4]) -> Self {
+    fn skinned(m: &SkinMesh, mats: &[Mat4], placed: Option<&HashMap<u32, Vec3>>) -> Self {
         let (p, n) = (0..m.positions.len())
-            .map(|k| skin_vertex(m, k, mats))
+            .map(|k| {
+                let (p, n) = skin_vertex(m, k, mats);
+                (
+                    placed
+                        .and_then(|c| c.get(&(k as u32)))
+                        .copied()
+                        .unwrap_or(p),
+                    n,
+                )
+            })
             .unzip();
         Self::with(m, p, n)
     }
@@ -1211,11 +1388,27 @@ fn untear(
         return;
     }
     let edges = garment_edges(mesh);
-    let mut nbrs: Vec<Vec<u32>> = vec![vec![]; nv];
-    for &(a, b, _) in &edges {
-        nbrs[a as usize].push(b);
-        nbrs[b as usize].push(a);
+    let groups = twins(mesh);
+    let nbrs = neighbours(mesh, &groups);
+    let mut group_of: HashMap<u32, usize> = HashMap::new();
+    for (k, g) in groups.iter().enumerate() {
+        for &v in g {
+            group_of.insert(v, k);
+        }
     }
+    // A list of vertices with every seam twin of each, sorted.
+    let with_twins = |list: &[u32]| -> Vec<u32> {
+        let mut out = list.to_vec();
+        for v in list {
+            if let Some(&k) = group_of.get(v) {
+                out.extend(groups[k].iter().copied());
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    };
+    join_twins(mesh, &groups);
     // The most each edge stretches with given weights, over the poses.
     let worst = |m: &SkinMesh, only: Option<&[usize]>| -> Vec<f32> {
         let list: Vec<usize> = only.map_or_else(|| (0..edges.len()).collect(), |o| o.to_vec());
@@ -1256,12 +1449,12 @@ fn untear(
             for &v in &touch {
                 grow.extend(nbrs[v as usize].iter().copied());
             }
-            grow.sort_unstable();
-            grow.dedup();
+            let grow = with_twins(&grow);
             for &v in &grow {
                 mesh.joints[v as usize] = own.joints[v as usize];
                 mesh.weights[v as usize] = own.weights[v as usize];
             }
+            join_twins(mesh, &groups);
             let near: Vec<usize> = (0..edges.len())
                 .filter(|&e| {
                     grow.binary_search(&edges[e].0).is_ok()
@@ -1307,6 +1500,8 @@ fn untear(
             mesh.joints[v as usize] = j;
             mesh.weights[v as usize] = x;
         }
+        join_twins(mesh, &groups);
+        let touch = with_twins(&touch);
         // Edges near what changed, measured again.
         let mut near: Vec<usize> = (0..edges.len())
             .filter(|&e| {
@@ -1319,6 +1514,229 @@ fn untear(
             now[e] = again[e];
         }
     }
+}
+
+/// Vertices of a mesh that share one place (a seam: same point, other uv),
+/// in groups of two or more.
+fn twins(m: &SkinMesh) -> Vec<Vec<u32>> {
+    let mut at: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
+    for (v, p) in m.positions.iter().enumerate() {
+        let k = (
+            (p.x * 1e4).round() as i64,
+            (p.y * 1e4).round() as i64,
+            (p.z * 1e4).round() as i64,
+        );
+        at.entry(k).or_default().push(v as u32);
+    }
+    let mut out: Vec<Vec<u32>> = at.into_values().filter(|g| g.len() > 1).collect();
+    out.sort_unstable();
+    out
+}
+
+/// Gives the vertices of each seam group the same weights (their mean), so
+/// a seam never opens.
+fn join_twins(mesh: &mut SkinMesh, groups: &[Vec<u32>]) {
+    for g in groups {
+        let mut acc: HashMap<u16, f32> = HashMap::new();
+        for &v in g {
+            for c in 0..4 {
+                let x = mesh.weights[v as usize][c];
+                if x > 0.0 {
+                    *acc.entry(mesh.joints[v as usize][c]).or_default() += x;
+                }
+            }
+        }
+        let mut best: Vec<(f32, u16)> = acc.into_iter().map(|(j, x)| (x, j)).collect();
+        best.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        best.truncate(4);
+        let sum: f32 = best.iter().map(|b| b.0).sum::<f32>().max(1e-6);
+        let (mut j, mut w) = ([0u16; 4], [0.0f32; 4]);
+        for (c, (x, jj)) in best.iter().enumerate() {
+            j[c] = *jj;
+            w[c] = x / sum;
+        }
+        for &v in g {
+            mesh.joints[v as usize] = j;
+            mesh.weights[v as usize] = w;
+        }
+    }
+}
+
+/// Each vertex's neighbours along the mesh's edges, across seams.
+fn neighbours(mesh: &SkinMesh, groups: &[Vec<u32>]) -> Vec<Vec<u32>> {
+    let nv = mesh.positions.len();
+    let mut nbrs: Vec<Vec<u32>> = vec![vec![]; nv];
+    for t in mesh.indices.chunks_exact(3) {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            nbrs[a as usize].push(b);
+            nbrs[b as usize].push(a);
+        }
+    }
+    for g in groups {
+        let mut all: Vec<u32> = g.iter().flat_map(|&v| nbrs[v as usize].clone()).collect();
+        all.extend(g.iter().copied());
+        for &v in g {
+            nbrs[v as usize].extend(all.iter().copied().filter(|&u| u != v));
+        }
+    }
+    for l in &mut nbrs {
+        l.sort_unstable();
+        l.dedup();
+    }
+    nbrs
+}
+
+/// A garment with less than this share of its vertices off the skin is
+/// fitted (hose, sleeves): it follows the skin and does not move as cloth.
+pub const LOOSE_SHARE: f32 = 0.1;
+
+/// How far (metres) beyond the limb's capsule a garment is pushed, per unit
+/// of its layer.
+const GIVE_WAY_STEP: f32 = 0.003;
+
+/// How each vertex of a garment gives way to the colliders: not at all on
+/// the skin (within `on_skin`, it moves with the skin), fully from twice
+/// that out; `layer` is the garment's layer.
+fn give_way(mesh: &SkinMesh, skin: &SkinField, on_skin: f32, layer: f32) -> Vec<[f32; 2]> {
+    // Each layer further out a little further from the limb, so the layers
+    // keep their order where the limb pushes them.
+    let beyond = GIVE_WAY_STEP * layer;
+    let mut near = vec![];
+    mesh.positions
+        .iter()
+        .map(|&p| {
+            skin.nearest(p, 1, MAX_REACH, &mut near);
+            let d = near.first().map_or(MAX_REACH, |n| n.0);
+            // 0 on the skin, 1 from twice that out, smooth between.
+            let t = ((d - on_skin) / on_skin).clamp(0.0, 1.0);
+            [t * t * (3.0 - 2.0 * t), beyond]
+        })
+        .collect()
+}
+
+/// Capsules round the body's limbs, from the skeleton: each bone from a joint
+/// to its furthest child (thigh to knee, knee to ankle, shoulder to elbow,
+/// elbow to wrist) at least 15 cm long, with the skin that joint and its
+/// side joints (twist bones) move; two capsules per bone, one per half, each
+/// as thick as the skin round it reaches. Bones thicker than long (a torso)
+/// get none. The [`crate::anim::MAX_COLLIDERS`] biggest.
+fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
+    let sk = &body.skeleton;
+    let n = sk.joint_names.len();
+    let at: Vec<Vec3> = (0..n)
+        .map(|j| sk.inverse_bind[j].inverse().w_axis.truncate())
+        .collect();
+    let mut children: Vec<Vec<usize>> = vec![vec![]; n];
+    for (j, p) in sk.parents.iter().enumerate() {
+        if let Some(p) = p {
+            children[*p].push(j);
+        }
+    }
+    // Each joint's bone: to the child furthest away.
+    let main: Vec<Option<usize>> = (0..n)
+        .map(|j| {
+            children[j]
+                .iter()
+                .copied()
+                .max_by(|a, b| at[j].distance(at[*a]).total_cmp(&at[j].distance(at[*b])))
+        })
+        .collect();
+    // Which bone each joint's skin belongs to: its own, or for a leaf joint
+    // beside a bone (a twist joint) its parent's.
+    let owner: Vec<usize> = (0..n)
+        .map(|j| match sk.parents[j] {
+            Some(p) if children[j].is_empty() && main[p] != Some(j) => p,
+            _ => j,
+        })
+        .collect();
+    let mut by_bone: HashMap<usize, Vec<Vec3>> = HashMap::new();
+    for &mi in skin {
+        let m = &body.meshes[mi];
+        let mut used = vec![false; m.positions.len()];
+        for &i in &m.indices {
+            used[i as usize] = true;
+        }
+        for (v, &u) in used.iter().enumerate() {
+            if !u {
+                continue;
+            }
+            let (j, w) = (m.joints[v], m.weights[v]);
+            let sum: f32 = w.iter().sum();
+            for c in 0..4 {
+                if sum > 0.0 && w[c] / sum > 0.5 && (j[c] as usize) < n {
+                    by_bone
+                        .entry(owner[j[c] as usize])
+                        .or_default()
+                        .push(m.positions[v]);
+                }
+            }
+        }
+    }
+    let mut out: Vec<(usize, Collider)> = vec![];
+    let mut bones: Vec<usize> = by_bone.keys().copied().collect();
+    bones.sort_unstable();
+    for j in bones {
+        let (start, end) = match (main[j], sk.parents[j]) {
+            (Some(c), _) => (at[j], at[c]),
+            // A last bone (no joint after it): on from its parent's bone as
+            // far as its skin reaches.
+            (None, Some(p)) if at[j].distance(at[p]) > 1e-4 => {
+                let axis = (at[j] - at[p]).normalize();
+                let mut along: Vec<f32> = by_bone[&j]
+                    .iter()
+                    .map(|q| (*q - at[j]).dot(axis))
+                    .filter(|t| *t > 0.0)
+                    .collect();
+                if along.len() < 20 {
+                    continue;
+                }
+                along.sort_by(f32::total_cmp);
+                (at[j], at[j] + axis * along[(along.len() - 1) * 95 / 100])
+            }
+            _ => continue,
+        };
+        let length = start.distance(end);
+        if length < 0.15 {
+            continue;
+        }
+        let axis = (end - start) / length;
+        let pts = &by_bone[&j];
+        for half in 0..2 {
+            let (a, b) = (length * 0.5 * half as f32, length * 0.5 * (half + 1) as f32);
+            let mut r: Vec<f32> = pts
+                .iter()
+                .filter_map(|&p| {
+                    let d = p - start;
+                    let s = d.dot(axis);
+                    (s >= a && s <= b).then(|| (d - axis * s).length())
+                })
+                .collect();
+            if r.len() < 20 {
+                continue;
+            }
+            r.sort_by(f32::total_cmp);
+            // As thick as the skin round it reaches (a limb's front and back
+            // included), so cloth pushed to it clears the skin.
+            let radius = r[(r.len() - 1) * 95 / 100];
+            // Thicker than long: a torso, not a limb.
+            if radius > 0.45 * length {
+                continue;
+            }
+            out.push((
+                r.len(),
+                Collider {
+                    joint: j as u16,
+                    a: start + axis * a,
+                    b: start + axis * b,
+                    radius,
+                },
+            ));
+        }
+    }
+    out.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.joint.cmp(&y.1.joint)));
+    out.truncate(crate::anim::MAX_COLLIDERS);
+    out.into_iter().map(|(_, c)| c).collect()
 }
 
 fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Result<(), String> {
@@ -1488,6 +1906,143 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
     Ok(())
 }
 
+/// The one joint every vertex of `m` follows (a rigid piece), if there is.
+fn rigid_joint(m: &SkinMesh) -> Option<u16> {
+    let mut one = None;
+    for (j, w) in m.joints.iter().zip(&m.weights) {
+        let sum: f32 = w.iter().sum();
+        let (k, top) = w
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(k, t)| (k, *t))?;
+        if sum <= 0.0 || top / sum < 0.99 {
+            return None;
+        }
+        match one {
+            None => one = Some(j[k]),
+            Some(o) if o != j[k] => return None,
+            _ => {}
+        }
+    }
+    one
+}
+
+/// How loose ([`SkinMesh::push`]) cloth may be and still count as held: it
+/// moves (nearly) as skinned, so what it covers may be left out.
+const HELD: f32 = 0.5;
+
+/// Whether a face of a garment has loose cloth ([`SkinMesh::push`] above
+/// [`HELD`]): cloth the cloth simulation moves away from what it covers.
+fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
+    posed.tris[f]
+        .iter()
+        .all(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
+}
+
+/// Whether face `f` of garment `outer`, `gap` over a point of garment
+/// `inner`, swings off it as cloth: loose ([`loose_face`]), unless it lies on
+/// loose cloth, which carries it along (see [`crate::cloth`]).
+fn swings(
+    meshes: &[SkinMesh],
+    outer: usize,
+    inner: usize,
+    posed: &Posed,
+    f: usize,
+    gap: f32,
+) -> bool {
+    let carried =
+        gap <= 2.0 * crate::cloth::ON_LAYER && meshes[inner].push.iter().any(|p| p[0] > 0.0);
+    loose_face(&meshes[outer], posed, f) && !carried
+}
+
+/// How far (metres) a point of an inner layer may already stick out through
+/// an outer one where it was made and still count as under it (a boot's shaft
+/// made a little inside the hose at the ankle).
+const POKE: f32 = 0.015;
+
+/// The face of `outer` that the point `p` (normal `n`) sticks out through
+/// where it was made, by at most [`POKE`]: as covered by it as the points
+/// under it (gap 0).
+fn poking(grid: &TriGrid, outer: &Posed, p: Vec3, n: Vec3) -> Option<(f32, usize)> {
+    grid.hit_where(outer, p + n * 1e-4, -n, POKE, |f| {
+        outer.face_normal(f).dot(n) > 0.0
+    })
+    .map(|(_, f)| (0.0, f))
+}
+
+/// A key for what of `inner` and `outer` is loose cloth.
+fn push_key(model: &AnimatedModel, inner: &[usize], outer: &[usize]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for &i in inner.iter().chain(outer) {
+        for p in &model.meshes[i].push {
+            (p[0] > 0.0).hash(&mut h);
+            p[0].to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Cloth caught between two fitted layers at rest (a mail sleeve between a
+/// gauntlet's cuff and a vambrace) moves with them: it is held, not loose.
+fn hold_between(model: &mut AnimatedModel, layers: &[Layered]) {
+    let reach = 2.0 * crate::cloth::ON_LAYER;
+    let key = |p: Vec3| {
+        (
+            (p.x / reach).floor() as i32,
+            (p.y / reach).floor() as i32,
+            (p.z / reach).floor() as i32,
+        )
+    };
+    // Every point of every layer: (layer, place, normal, fitted).
+    let mut points: Vec<(f32, Vec3, Vec3, bool)> = vec![];
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for l in layers {
+        let m = &model.meshes[l.mesh];
+        let fitted = m.push.iter().all(|p| p[0] <= 0.0);
+        for (p, n) in m.positions.iter().zip(&m.normals) {
+            cells.entry(key(*p)).or_default().push(points.len() as u32);
+            points.push((l.layer, *p, *n, fitted));
+        }
+    }
+    for l in layers {
+        let m = &mut model.meshes[l.mesh];
+        if m.push.iter().all(|p| p[0] <= 0.0) {
+            continue;
+        }
+        for v in 0..m.positions.len() {
+            if m.push[v][0] <= 0.0 {
+                continue;
+            }
+            let p = m.positions[v];
+            let (cx, cy, cz) = key(p);
+            let (mut on, mut under) = (false, false);
+            for x in cx - 1..=cx + 1 {
+                for y in cy - 1..=cy + 1 {
+                    for z in cz - 1..=cz + 1 {
+                        for &k in cells.get(&(x, y, z)).map_or(&[][..], |c| c.as_slice()) {
+                            let (layer, q, n, fitted) = points[k as usize];
+                            if p.distance(q) >= reach {
+                                continue;
+                            }
+                            let h = (p - q).dot(n);
+                            if layer < l.layer && h > -0.002 {
+                                on = true;
+                            } else if layer > l.layer && fitted && h < 0.002 {
+                                under = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if on && under {
+                m.push[v][0] = 0.0;
+            }
+        }
+    }
+}
+
 /// Which vertices of each layer (skin, inner garments) an outer garment
 /// covers in the rest pose, away from its openings.
 fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Vec<Vec<bool>> {
@@ -1508,12 +2063,23 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
             }
             for &v in &rest[i].drawn {
                 let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
-                let Some((_, face)) = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach) else {
+                let ahead = grid.hit(&rest[o], p - n * 1e-4, n, style.cover_reach);
+                // Made sticking out through it: shown wherever it is, so
+                // left out also near the openings.
+                let pokes = ahead.is_none();
+                let Some((gap, face)) = ahead.or_else(|| poking(&grid, &rest[o], p, n)) else {
                     continue;
                 };
-                // Under it (its inside faces us) and away from where one sees in.
+                // Under it (its inside faces us) and away from where one sees
+                // in. Never under cloth that swings off it: that rides up and
+                // shows what is under it (the cloth keeps out of it, see
+                // `cloth`).
                 let under = rest[o].face_normal(face).dot(n) > 0.0;
-                if under && openings.further_than(p, style.opening_margin) {
+                if swings(meshes, outer.mesh, inner.mesh, &rest[o], face, gap) {
+                    continue;
+                }
+                let margin = style.opening_margin;
+                if under && (pokes || openings.further_than(p, margin)) {
                     hidden[i][v as usize] = true;
                 }
             }
@@ -1655,7 +2221,9 @@ mod tests {
         joint_of: impl Fn(f32) -> [f32; 2],
         material: &str,
     ) -> SkinMesh {
-        let (rings, sides) = (8usize, 12usize);
+        // Rings about as close as a real mesh's (dressing reads the skin by
+        // its points).
+        let (rings, sides) = ((((y1 - y0) / 0.04).ceil() as usize).max(8), 12usize);
         let mut m = SkinMesh {
             positions: vec![],
             normals: vec![],
@@ -1669,6 +2237,7 @@ mod tests {
             maps: MaterialMaps::default(),
             morphs: vec![],
             material: material.into(),
+            push: vec![],
         };
         for r in 0..=rings {
             let y = y0 + (y1 - y0) * r as f32 / rings as f32;
@@ -1722,6 +2291,8 @@ mod tests {
                 (Vec3::Y, Quat::IDENTITY, Vec3::ONE),
             ],
             morph_targets: vec![],
+            colliders: vec![],
+            cloth: None,
         }
     }
 
@@ -1771,8 +2342,49 @@ mod tests {
         assert_eq!(after.total(), 0, "{after}");
         // And the skin deep under the sleeve is left out; near its cuffs it stays.
         let skin_tris = dressed.meshes[0].indices.len() / 3;
-        assert!(skin_tris < 8 * 12 * 2, "covered skin is cut: {skin_tris}");
+        let whole = body().meshes[0].indices.len() / 3;
+        assert!(
+            skin_tris < whole,
+            "covered skin is cut: {skin_tris} of {whole}"
+        );
         assert!(skin_tris > 0);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_loose_skirt_is_cloth_that_stays_outside_a_bending_limb() {
+        // A wide tube hanging round the limb, held only at its top.
+        let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
+        let mut skirt = tube(0.09, 0.9, 1.9, sleeve_w, "skirt");
+        for (p, n) in skirt.positions.iter_mut().zip(&mut skirt.normals) {
+            if p.y > 1.8 {
+                // The waistband lies on the skin.
+                let r = Vec3::new(p.x, 0.0, p.z).normalize() * 0.056;
+                *p = Vec3::new(r.x, p.y, r.z);
+                *n = r.normalize();
+            }
+        }
+        let skirt = arm(vec![skirt]);
+        let mut dressed = body();
+        let layers = dressed
+            .dress(&[(&skirt, 1.0)], &DressStyle::skin(&["skin"]))
+            .unwrap();
+        let rig = dressed.cloth.clone().expect("the skirt is loose cloth");
+        assert!(rig.particles() > 0);
+        // Simulated through the bend, nothing of the limb comes through.
+        let after = clipping(&dressed, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
+        assert_eq!(after.total(), 0, "{after}");
+        // Far away it only rides on the skin, and swings on from there.
+        let bent = sample_joint_matrices(&dressed, 0, 1.0);
+        let mut cloth = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
+        cloth.follow(&dressed, &bent);
+        for (_, list) in cloth.offsets(&dressed, &bent) {
+            assert!(list.iter().all(|(_, d)| d.length() < 1e-5));
+        }
+        cloth.step(&dressed, &bent, 1.0 / 60.0);
+        let mut places = vec![];
+        cloth.write_positions(&mut places);
+        assert!(places.iter().flatten().all(|x| x.is_finite()));
     }
 
     #[test]

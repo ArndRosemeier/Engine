@@ -15,7 +15,7 @@ enum Loaded {
     Static(ModelScene),
     /// An AssetGenerator prop pack: every prop, side by side.
     Props(ModelScene),
-    Skinned(AnimatedModel),
+    Skinned(Box<AnimatedModel>),
 }
 
 /// Bounds of the first frame of the first clip, after skinning.
@@ -78,7 +78,7 @@ fn main() -> EngineResult<()> {
         Loaded::Props(ModelScene { parts })
     } else {
         match AnimatedModel::load_with(&path, &root, &limits) {
-            Ok(model) => Loaded::Skinned(model),
+            Ok(model) => Loaded::Skinned(Box::new(model)),
             Err(_) => Loaded::Static(Model::load_scene_with(&path, &root, &limits)?),
         }
     };
@@ -152,7 +152,7 @@ fn main() -> EngineResult<()> {
                     world.spawn_model(scene, place)?;
                 }
                 Loaded::Skinned(model) => {
-                    let id = world.spawn_animated(model.clone(), place)?;
+                    let id = world.spawn_animated((**model).clone(), place)?;
                     let clips: Vec<String> = model.clip_names().map(String::from).collect();
                     // ENGINE_VIEW_CLIP picks the starting clip by name.
                     if let Ok(name) = std::env::var("ENGINE_VIEW_CLIP") {
