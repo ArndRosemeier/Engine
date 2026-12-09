@@ -337,13 +337,12 @@ impl Renderer {
         let pipelines_started = std::time::Instant::now();
         let pipeline_cache = pipeline_cache::DiskCache::open(&adapter, &device);
         let mipgen = mipgen::register(&device);
-        let joint_layout = joint_bind_layout(&device);
         let motion = motion::MotionGpu::new(&device);
         let mut shadow_settings = ShadowSettings::default();
         if let Some(size) = shadow::map_size_env() {
             shadow_settings.map_size = size;
         }
-        let mut shadow = ShadowGpu::new(&device, &queue, shadow_settings, &joint_layout);
+        let mut shadow = ShadowGpu::new(&device, &queue, shadow_settings);
         let shadow_scene = (draw_count && !shadow_scene::disabled_by_env())
             .then(|| shadow_scene::ShadowScene::new(&device));
         // Parts only some apps use are built on worker threads meanwhile.
@@ -406,6 +405,7 @@ impl Renderer {
         shadow.set_reflection_views(
             &device,
             reflect.ssr_view().clone(),
+            reflect.ssr_depth_view().clone(),
             reflect.probe_view().clone(),
         );
         shadow.set_gi_views(&device, gi.probe_view_pair().clone());
@@ -447,7 +447,6 @@ impl Renderer {
                         device,
                         HDR_FORMAT,
                         bind_layout,
-                        joint_layout,
                         albedo_layout,
                         motion_layout,
                     )
@@ -488,7 +487,6 @@ impl Renderer {
             &device,
             HDR_FORMAT,
             &pipelines.bind_layout,
-            &skinned.joint_bind_layout,
             &depth_texture,
         );
         let fx_lines = fx_lines_gpu::FxLinesGpu::new(
@@ -788,6 +786,7 @@ impl Renderer {
         self.shadow.set_reflection_views(
             &self.device,
             self.reflect.ssr_view().clone(),
+            self.reflect.ssr_depth_view().clone(),
             self.reflect.probe_view().clone(),
         );
         self.pipelines

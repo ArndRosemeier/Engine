@@ -609,10 +609,9 @@ impl Renderer {
                     Some(texel) => skinned::skin_level(texel),
                     None => this.skin_level_of(gpu.bounds),
                 };
-                pass.set_bind_group(1, &gpu.joint_bind, &[]);
                 pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
                 for mesh in &gpu.meshes {
-                    pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
+                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                     pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(mesh.level(level), 0, 0..1);
                 }

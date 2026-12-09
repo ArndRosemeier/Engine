@@ -22,7 +22,8 @@ use wgpu::util::DeviceExt;
 
 pub const PROBE_SIZE: u32 = 128;
 pub const PROBE_MIPS: u32 = 6;
-const SSR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SSR_FALLBACK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const SSR_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 const PROBE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// What the lit shaders read; matches `ReflectUniforms` in [`REFLECT_WGSL`].
@@ -57,6 +58,7 @@ struct ReflectUniforms {
 @group(0) @binding(17) var reflect_samp: sampler;
 @group(0) @binding(18) var probe_tex: texture_cube_array<f32>;
 @group(0) @binding(19) var<uniform> refl: ReflectUniforms;
+@group(0) @binding(27) var ssr_depth_tex: texture_2d<f32>;
 
 // Box-projected probe light along `r` from `p`; alpha is coverage.
 fn probe_reflection(p: vec3<f32>, r: vec3<f32>, roughness: f32) -> vec4<f32> {
@@ -105,7 +107,8 @@ fn reflect_clean(c: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-// The reflected ray from `p` along `r`, traced through last frame's image.
+// The reflected ray from `p` along `r`, traced through last frame's compact
+// R16Float linear depth plane, sampling color once on a hit.
 // Alpha is how far to trust the hit (0 for a miss).
 fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32> {
     let strength = refl.ssr.x * (1.0 - smoothstep(0.2, 0.45, roughness));
@@ -136,6 +139,7 @@ fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32
     // Skip the first two pixels, where the ray still sits on its own surface.
     let t_min = 2.0 / span;
     var prev_t = t_min;
+    var prev_ray_depth = 1.0 / mix(k0, k1, prev_t);
     var hit = -1.0;
     for (var i = 0; i < steps; i++) {
         let f = (f32(i) + noise) / f32(steps);
@@ -146,8 +150,8 @@ fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32
             break;
         }
         let ray_depth = 1.0 / mix(k0, k1, t);
-        let scene_depth = textureLoad(ssr_tex, vec2<i32>(uv * size), 0).a;
-        let step_depth = abs(ray_depth - 1.0 / mix(k0, k1, prev_t));
+        let scene_depth = textureLoad(ssr_depth_tex, vec2<i32>(uv * size), 0).r;
+        let step_depth = abs(ray_depth - prev_ray_depth);
         let thickness = max(step_depth * 2.0, 0.15 + ray_depth * 0.02);
         let diff = ray_depth - scene_depth;
         if diff > 0.0 && diff < thickness {
@@ -155,6 +159,7 @@ fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32
             break;
         }
         prev_t = t;
+        prev_ray_depth = ray_depth;
     }
     if hit < 0.0 {
         return vec4<f32>(0.0);
@@ -167,7 +172,7 @@ fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32
         let s = mix(s0, s1, mid);
         let uv = vec2<f32>(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
         let ray_depth = 1.0 / mix(k0, k1, mid);
-        let scene_depth = textureLoad(ssr_tex, vec2<i32>(uv * size), 0).a;
+        let scene_depth = textureLoad(ssr_depth_tex, vec2<i32>(uv * size), 0).r;
         if ray_depth > scene_depth {
             hi = mid;
         } else {
@@ -185,27 +190,31 @@ fn ssr_trace(p: vec3<f32>, r: vec3<f32>, roughness: f32, noise: f32) -> vec4<f32
 }
 
 // Everything a glossy surface reflects, except the sky: SSR over probes.
+// Traces SSR first when enabled and skips probe evaluation on a clean hit.
 // Alpha 0 leaves the sky reflection alone.
 fn scene_reflection(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, roughness: f32,
         base: vec3<f32>, metallic: f32, frag: vec2<f32>) -> vec4<f32> {
-    // Faint reflections (rough or plain dielectric seen head-on) skip the
-    // work: they would not show.
+    // Faint reflections (rough or plain dielectric seen head-on) skip SSR:
+    // they would not show.
     let f0 = mix(vec3<f32>(0.04), base, metallic);
     let nv = max(dot(n, v), 0.0);
     let fres = max(f0.x, max(f0.y, f0.z)) + pow(max(1.0 - nv, 0.0), 5.0) * (1.0 - roughness);
     let r = reflect(-v, n);
+    var hit = vec4<f32>(0.0);
+    // An eye's cornea (look.coat set) is too small and too curved for the
+    // screen to hold what it mirrors: tracing it finds the face itself in
+    // splinters, so it keeps the sky and probes.
+    if fres >= 0.06 && refl.ssr.x > 0.0 && roughness < 0.45 && look.coat <= 0.0 {
+        let noise = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)) + u.dither_frame * 0.618034));
+        hit = ssr_trace(p, r, roughness, noise);
+        if hit.a >= 0.999 {
+            return hit;
+        }
+    }
     var probe = vec4<f32>(0.0);
     if refl.probe_info.x > 0.0 {
         probe = probe_reflection(p, r, roughness);
     }
-    // An eye's cornea (look.coat set) is too small and too curved for the
-    // screen to hold what it mirrors: tracing it finds the face itself in
-    // splinters, so it keeps the sky and probes.
-    if fres < 0.06 || refl.ssr.x <= 0.0 || roughness >= 0.45 || look.coat > 0.0 {
-        return probe;
-    }
-    let noise = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)) + u.dither_frame * 0.618034));
-    let hit = ssr_trace(p, r, roughness, noise);
     let a = hit.a + (1.0 - hit.a) * probe.a;
     if a <= 0.0 {
         return vec4<f32>(0.0);
@@ -244,6 +253,10 @@ struct CaptureParams {
     full_size: vec2<f32>,
     out_size: vec2<f32>,
 };
+struct CaptureOut {
+    @location(0) color: vec4<f32>,
+    @location(1) depth: f32,
+};
 @group(0) @binding(0) var<uniform> p: CaptureParams;
 @group(0) @binding(1) var scene: texture_2d<f32>;
 @group(0) @binding(2) var samp: sampler;
@@ -256,7 +269,7 @@ fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 }
 
 @fragment
-fn fs_capture(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_capture(@builtin(position) frag: vec4<f32>) -> CaptureOut {
     let uv = frag.xy / p.out_size;
     let raw = textureSampleLevel(scene, samp, uv, 0.0).rgb;
     let raw_e = bitcast<vec3<u32>>(raw) & vec3<u32>(0x7f800000u);
@@ -265,16 +278,16 @@ fn fs_capture(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let color = select(max(raw, vec3<f32>(0.0)), vec3<f32>(0.0), any(raw_e == vec3<u32>(0x7f800000u)));
     let px = clamp(vec2<i32>(uv * p.full_size), vec2<i32>(0), vec2<i32>(p.full_size) - vec2<i32>(1));
     let d = textureLoad(depth_tex, px, 0);
-    // Reversed-Z: the sky is at 0, beyond everything.
-    var depth = 1e9;
+    // Reversed-Z: the sky is at 0, beyond everything (kept finite for R16Float).
+    var depth = 65000.0;
     if d > 0.0 {
         let v = p.inv_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-        depth = -v.z / v.w;
+        depth = min(-v.z / v.w, 65000.0);
     }
     // Keep fireflies (sun glints) from smearing over reflections.
     let lum = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
     let c = color * min(1.0, 64.0 / max(lum, 1e-4));
-    return vec4<f32>(c, depth);
+    return CaptureOut(vec4<f32>(c, 1.0), depth);
 }
 "#;
 
@@ -391,7 +404,10 @@ pub struct Reflect {
     capture_pipeline: wgpu::RenderPipeline,
     capture_layout: wgpu::BindGroupLayout,
     capture_params: wgpu::Buffer,
+    capture_bind: Option<(wgpu::TextureView, wgpu::Texture, wgpu::BindGroup)>,
+    ssr_color_format: wgpu::TextureFormat,
     ssr_view: wgpu::TextureView,
+    ssr_depth_view: wgpu::TextureView,
     ssr_size: [u32; 2],
     full_size: [u32; 2],
     linear: wgpu::Sampler,
@@ -420,6 +436,14 @@ impl Reflect {
         width: u32,
         height: u32,
     ) -> Self {
+        let ssr_color_format = if device
+            .features()
+            .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE)
+        {
+            wgpu::TextureFormat::Rg11b10Ufloat
+        } else {
+            SSR_FALLBACK_FORMAT
+        };
         let multisampled = depth.sample_count() > 1;
         let depth_type = if multisampled {
             "texture_depth_multisampled_2d"
@@ -488,12 +512,22 @@ impl Reflect {
                     module: &wgpu::ShaderModule,
                     layout: &wgpu::BindGroupLayout,
                     entry: &str,
-                    format| {
+                    formats: &[wgpu::TextureFormat]| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[layout],
                 push_constant_ranges: &[],
             });
+            let targets: Vec<Option<wgpu::ColorTargetState>> = formats
+                .iter()
+                .map(|&format| {
+                    Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })
+                })
+                .collect();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pl),
@@ -506,11 +540,7 @@ impl Reflect {
                 fragment: Some(wgpu::FragmentState {
                     module,
                     entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: &targets,
                     compilation_options: Default::default(),
                 }),
                 primitive: wgpu::PrimitiveState::default(),
@@ -525,7 +555,7 @@ impl Reflect {
             &capture_shader,
             &capture_layout,
             "fs_capture",
-            SSR_FORMAT,
+            &[ssr_color_format, SSR_DEPTH_FORMAT],
         );
         let filter_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("probe-filter-shader"),
@@ -536,14 +566,14 @@ impl Reflect {
             &filter_shader,
             &filter_layout,
             "fs_copy",
-            PROBE_FORMAT,
+            &[PROBE_FORMAT],
         );
         let filter_pipeline = make(
             "probe-filter",
             &filter_shader,
             &filter_layout,
             "fs_filter",
-            PROBE_FORMAT,
+            &[PROBE_FORMAT],
         );
         let capture_params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ssr-capture-params"),
@@ -614,7 +644,10 @@ impl Reflect {
             capture_pipeline,
             capture_layout,
             capture_params,
+            capture_bind: None,
+            ssr_color_format,
             ssr_view: blank_face.clone(),
+            ssr_depth_view: blank_face.clone(),
             ssr_size: [1, 1],
             full_size: [1, 1],
             linear,
@@ -636,11 +669,11 @@ impl Reflect {
     }
 
     /// New SSR image size (the scene bind groups must then be rebuilt with
-    /// [`Self::ssr_view`]).
+    /// [`Self::ssr_view`] and [`Self::ssr_depth_view`]).
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let w = width.div_ceil(2).max(1);
         let h = height.div_ceil(2).max(1);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let color_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ssr-image"),
             size: wgpu::Extent3d {
                 width: w,
@@ -650,13 +683,29 @@ impl Reflect {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: SSR_FORMAT,
+            format: self.ssr_color_format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        self.ssr_view = texture.create_view(&Default::default());
+        let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ssr-linear-depth"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: SSR_DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        self.ssr_view = color_tex.create_view(&Default::default());
+        self.ssr_depth_view = depth_tex.create_view(&Default::default());
         self.ssr_size = [w, h];
         self.full_size = [width.max(1), height.max(1)];
+        self.capture_bind = None;
         self.captured_vp = None;
     }
 
@@ -664,8 +713,27 @@ impl Reflect {
         &self.ssr_view
     }
 
+    pub fn ssr_depth_view(&self) -> &wgpu::TextureView {
+        &self.ssr_depth_view
+    }
+
     pub fn probe_view(&self) -> &wgpu::TextureView {
         &self.probe_view
+    }
+
+    /// Forget any previously captured SSR frame (called when SSR is off so
+    /// re-enabling it never traces against a stale frame).
+    pub fn clear_captured(&mut self) {
+        self.captured_vp = None;
+    }
+
+    /// Whether [`Self::plan`] would schedule any probe face captures this frame.
+    pub fn will_capture(
+        &self,
+        probes: &[(usize, crate::reflections::ReflectionProbe, u64)],
+    ) -> bool {
+        let mut slots = self.slots;
+        !plan_slots(&mut slots, probes).is_empty()
     }
 
     /// Uniforms for this frame's lit shaders.
@@ -865,8 +933,8 @@ impl Reflect {
         }
     }
 
-    /// Copy this frame's scene colour and depth into the SSR image, for the
-    /// next frame to trace against.
+    /// Copy this frame's scene colour and linear depth into the SSR targets,
+    /// for the next frame to trace against.
     #[allow(clippy::too_many_arguments)]
     pub fn capture(
         &mut self,
@@ -885,52 +953,73 @@ impl Reflect {
             out_size: [self.ssr_size[0] as f32, self.ssr_size[1] as f32],
         };
         queue.write_buffer(&self.capture_params, 0, bytemuck::bytes_of(&params));
-        // The scene targets can change behind our back (resize, MSAA), so
-        // the bind group is cheap enough to make each frame.
-        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor {
-            label: Some("ssr-depth"),
-            aspect: wgpu::TextureAspect::DepthOnly,
-            ..Default::default()
-        });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ssr-capture-bind"),
-            layout: &self.capture_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.capture_params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(scene),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.linear),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&depth_view),
-                },
-            ],
-        });
+        let rebuild = self
+            .capture_bind
+            .as_ref()
+            .is_none_or(|(s, d, _)| s != scene || d != depth);
+        if rebuild {
+            let depth_view = depth.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("ssr-depth"),
+                aspect: wgpu::TextureAspect::DepthOnly,
+                ..Default::default()
+            });
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ssr-capture-bind"),
+                layout: &self.capture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.capture_params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(scene),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.linear),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&depth_view),
+                    },
+                ],
+            });
+            self.capture_bind = Some((scene.clone(), depth.clone(), bind));
+        }
+        let (_, _, bind) = self.capture_bind.as_ref().expect("capture bind cached");
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ssr-capture"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.ssr_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.ssr_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &self.ssr_depth_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: 65000.0,
+                                g: 0.0,
+                                b: 0.0,
+                                a: 0.0,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.capture_pipeline);
-            pass.set_bind_group(0, &bind, &[]);
+            pass.set_bind_group(0, bind, &[]);
             pass.draw(0..3, 0..1);
         }
         self.captured_vp = Some((view_proj, origin));
@@ -1058,15 +1147,35 @@ impl super::shadow::ReflectResources {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: SSR_FORMAT,
+                format: SSR_FALLBACK_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             &[0u8; 8],
         );
+        let ssr_depth = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("ssr-depth-none"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SSR_DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &[0u8; 2],
+        );
         Self {
             ssr_view: ssr.create_view(&Default::default()),
+            ssr_depth_view: ssr_depth.create_view(&Default::default()),
             sampler: linear_sampler(device),
             probe_view: blank_cube_view(device, queue, wgpu::TextureViewDimension::CubeArray),
             uniform: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -82,7 +82,7 @@ use postprocess::{Postprocess, HDR_FORMAT};
 use ribbons_gpu::RibbonGpu;
 use shadow::{material_casts_shadow, ShadowGpu};
 use skinned::{
-    create_skinned_pipelines, joint_bind_layout, GpuSkinnedEntity, GpuSkinnedMesh, SkinnedPipelines,
+    create_skinned_pipelines, GpuSkinnedEntity, GpuSkinnedMesh, GpuSkinnedModel, SkinnedPipelines,
 };
 use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
 use std::collections::{HashMap, HashSet};
@@ -1032,9 +1032,9 @@ pub struct Renderer {
     gpu_batch_sources_stale: bool,
     gpu_batch_source_scratch: Vec<BatchSourceState>,
     gpu_skinned: HashMap<EntityId, GpuSkinnedEntity>,
-    /// Vertex/index buffers keyed by `Arc::as_ptr` of the shared [`AnimatedModel`].
-    /// Per model: its uploaded meshes and morph table, shared by every entity of it.
-    gpu_skinned_meshes: HashMap<usize, (Vec<GpuSkinnedMesh>, wgpu::Buffer)>,
+    /// Shared static/source buffers and morph table keyed by `Arc::as_ptr` of
+    /// the [`AnimatedModel`].
+    gpu_skinned_meshes: HashMap<usize, GpuSkinnedModel>,
     /// Per model (same key): how far its skin reaches from its joints.
     skinned_reach: HashMap<usize, Arc<skinned::SkinReach>>,
     /// Models met for the first time, prepared on a background thread.
