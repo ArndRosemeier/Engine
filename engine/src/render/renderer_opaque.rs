@@ -27,6 +27,17 @@ impl Renderer {
                 .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
                 .unwrap_or(&self.pipelines.white_albedo)
         };
+        let albedo_key_of = |entity: &Entity| {
+            entity
+                .albedo
+                .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
+                .map_or(0, |tid| tid.0 + 1)
+        };
+        let non_opaque_albedo_of = |entity: &Entity| {
+            entity
+                .albedo
+                .is_some_and(|tid| self.non_opaque_albedo.contains(&tid))
+        };
         // The GPU scene's rows go out as whole groups of its draw regions.
         let scene_region = self
             .gpu_scene
@@ -70,9 +81,11 @@ impl Renderer {
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             draws.push(OpaqueDraw {
                 albedo: albedo_of(entity),
+                albedo_key: albedo_key_of(entity),
                 material: gpu
                     .material
                     .filter(|&m| Some(m) == self.material_slot(entity.albedo)),
+                solid_depth: gpu.is_solid_depth(non_opaque_albedo_of(entity)),
                 gpu,
                 submit,
                 packed: None,
@@ -91,7 +104,9 @@ impl Renderer {
                 .expect("batch draw is synced");
             draws.push(OpaqueDraw {
                 albedo: albedo_of(entity),
+                albedo_key: albedo_key_of(entity),
                 material: None,
+                solid_depth: batch.gpu.is_solid_depth(non_opaque_albedo_of(entity)),
                 gpu: &batch.gpu,
                 submit: OpaqueSubmit::Mesh(mesh_submit(&main_cull.compacted, prototype)),
                 packed: main_cull
@@ -123,6 +138,7 @@ impl Renderer {
             OpaqueTarget::World => &self.pipelines.opaque,
         };
         let world_pass = target == OpaqueTarget::World;
+        let solid_prepass = !world_pass && world.debug_shading & 8192 == 0;
         let samples = stencil::scene_samples();
         if use_multi {
             let plan = self.plan_multi_draw(
@@ -132,6 +148,7 @@ impl Renderer {
                 scene_bind,
                 pipeline,
                 world_pass,
+                solid_prepass,
                 samples,
             );
             let pipeline = pipeline.clone();
@@ -173,6 +190,8 @@ impl Renderer {
                 }
                 .clone()
             });
+            multi.solid_prepass_pipeline =
+                solid_prepass.then(|| self.pipelines.depth_prepass_solid.clone());
             multi.groups = plan.groups;
             multi.occlusion_args = plan.occlusion_args;
             multi.culled_args = plan.culled_args;
@@ -273,6 +292,9 @@ impl Renderer {
     /// Sort a pass's opaque draws into multi-draws: groups by texture and
     /// buffers in order of first appearance, each group's direct draws in
     /// one call and its occlusion-tested draws in runs of their packed rows.
+    /// In the solid depth prepass (`solid_prepass`), solid draws across all
+    /// materials collapse into one `MultiPipe::SolidPrepass` group per
+    /// `(geometry, instance)` arena page.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn plan_multi_draw(
         &self,
@@ -282,68 +304,80 @@ impl Renderer {
         scene_bind: &wgpu::BindGroup,
         pipeline: &wgpu::RenderPipeline,
         world_pass: bool,
+        solid_prepass: bool,
         samples: u32,
     ) -> MultiPlan {
-        type Key = (
-            wgpu::BindGroup,
-            bool,
-            wgpu::Buffer,
-            wgpu::Buffer,
-            wgpu::Buffer,
-        );
+        // Lightweight integer keys: (pipeline kind, bind group id, geometry page, instance page).
+        type Key = (MultiPipe, u64, u32, u32);
+        struct GroupBinds {
+            albedo: Option<wgpu::BindGroup>,
+            pipe: MultiPipe,
+            vertex: wgpu::Buffer,
+            index: wgpu::Buffer,
+            instances: wgpu::Buffer,
+        }
         let table = self.bindless.as_ref().map(|b| &b.table);
-        // wgpu handles hash by their id, which never changes.
-        #[allow(clippy::mutable_key_type)]
         let mut index: HashMap<Key, usize> = HashMap::new();
-        let mut keys: Vec<Key> = Vec::new();
+        let mut binds: Vec<GroupBinds> = Vec::new();
         let mut direct: Vec<Vec<DrawIndexedArgs>> = Vec::new();
         let mut occluded: Vec<Vec<u32>> = Vec::new();
         let mut rest: Vec<&OpaqueDraw<'_>> = Vec::new();
         // Compacted batches with a packed row: grouped like the rest, each
         // group's rows in runs (the cull packed them in this order).
-        #[allow(clippy::mutable_key_type)]
-        let mut culled: HashMap<Key, Vec<u32>> = HashMap::new();
-        let mut culled_keys: Vec<Key> = Vec::new();
+        let mut culled_index: HashMap<Key, usize> = HashMap::new();
+        let mut culled_binds: Vec<GroupBinds> = Vec::new();
+        let mut culled_rows: Vec<Vec<u32>> = Vec::new();
         for d in draws {
             if matches!(d.submit, OpaqueSubmit::Mesh(MeshSubmit::Compacted)) {
                 match (d.packed, d.gpu.cull_target.as_ref()) {
                     (Some(row), Some(target)) if main_cull.pack.is_some() => {
-                        let key: Key = (
-                            d.albedo.clone(),
-                            false,
-                            d.gpu.vertex_buf.clone(),
-                            d.gpu.index_buf.clone(),
-                            target.compact_at().0.clone(),
-                        );
-                        culled
-                            .entry(key.clone())
-                            .or_insert_with(|| {
-                                culled_keys.push(key);
-                                Vec::new()
-                            })
-                            .push(row);
+                        let (pipe, bind_key, albedo) = if solid_prepass && d.solid_depth {
+                            (MultiPipe::SolidPrepass, 0, None)
+                        } else {
+                            (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
+                        };
+                        let key: Key = (pipe, bind_key, d.gpu.geometry.page, target.page());
+                        let at = *culled_index.entry(key).or_insert_with(|| {
+                            culled_binds.push(GroupBinds {
+                                albedo: albedo.cloned(),
+                                pipe,
+                                vertex: d.gpu.vertex_buf.clone(),
+                                index: d.gpu.index_buf.clone(),
+                                instances: target.compact_at().0.clone(),
+                            });
+                            culled_rows.push(Vec::new());
+                            culled_binds.len() - 1
+                        });
+                        culled_rows[at].push(row);
                     }
                     _ => rest.push(d),
                 }
                 continue;
             }
             let g = d.gpu;
-            // Texture arrays: every material of a sampler kind in one group.
-            let table_bind = d
+            let (pipe, bind_key, albedo) = if solid_prepass && d.solid_depth {
+                (MultiPipe::SolidPrepass, 0, None)
+            } else if let Some((tb, repeats)) = d
                 .material
-                .and_then(|slot| table.and_then(|t| t.bind_for(slot)));
-            let key: Key = (
-                table_bind.unwrap_or(d.albedo).clone(),
-                table_bind.is_some(),
-                g.vertex_buf.clone(),
-                g.index_buf.clone(),
-                g.instance_buf.clone(),
-            );
-            let at = *index.entry(key.clone()).or_insert_with(|| {
-                keys.push(key);
+                .and_then(|slot| table.and_then(|t| t.bind_for(slot).map(|b| (b, t.repeats(slot)))))
+            {
+                // Texture arrays: every material of a sampler kind in one group.
+                (MultiPipe::Bindless, u64::from(repeats), Some(tb))
+            } else {
+                (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
+            };
+            let key: Key = (pipe, bind_key, g.geometry.page, g.instance_page());
+            let at = *index.entry(key).or_insert_with(|| {
+                binds.push(GroupBinds {
+                    albedo: albedo.cloned(),
+                    pipe,
+                    vertex: g.vertex_buf.clone(),
+                    index: g.index_buf.clone(),
+                    instances: g.instance_buf.clone(),
+                });
                 direct.push(Vec::new());
                 occluded.push(Vec::new());
-                keys.len() - 1
+                binds.len() - 1
             });
             match d.submit {
                 OpaqueSubmit::Occluded(_, slot) => occluded[at].push(slot),
@@ -360,15 +394,13 @@ impl Renderer {
         let stride = std::mem::size_of::<DrawIndexedArgs>() as u64;
         let mut args = Vec::new();
         let mut groups = Vec::new();
-        for (((albedo, bindless, vertex, index, instances), own), mut slots) in
-            keys.into_iter().zip(direct).zip(occluded)
-        {
+        for ((b, own), mut slots) in binds.into_iter().zip(direct).zip(occluded) {
             let group = |source, offset, count| MultiGroup {
-                albedo: albedo.clone(),
-                bindless,
-                vertex: vertex.clone(),
-                index: index.clone(),
-                instances: instances.clone(),
+                albedo: b.albedo.clone(),
+                pipe: b.pipe,
+                vertex: b.vertex.clone(),
+                index: b.index.clone(),
+                instances: b.instances.clone(),
                 source,
                 offset,
                 count,
@@ -395,25 +427,16 @@ impl Renderer {
         }
         let mut culled_draws = 0u32;
         let mut culled_groups = Vec::new();
-        for (albedo, bindless, vertex, index, instances) in culled_keys {
-            let mut rows = culled
-                .remove(&(
-                    albedo.clone(),
-                    bindless,
-                    vertex.clone(),
-                    index.clone(),
-                    instances.clone(),
-                ))
-                .expect("every culled key has rows");
+        for (b, mut rows) in culled_binds.into_iter().zip(culled_rows) {
             rows.sort_unstable();
             for run in rows.chunk_by(|a, b| *b == a + 1) {
                 culled_draws += 1;
                 culled_groups.push(MultiGroup {
-                    albedo: albedo.clone(),
-                    bindless,
-                    vertex: vertex.clone(),
-                    index: index.clone(),
-                    instances: instances.clone(),
+                    albedo: b.albedo.clone(),
+                    pipe: b.pipe,
+                    vertex: b.vertex.clone(),
+                    index: b.index.clone(),
+                    instances: b.instances.clone(),
                     source: GroupArgs::Culled,
                     offset: u64::from(run[0]) * stride,
                     count: run.len() as u32,
@@ -424,11 +447,11 @@ impl Renderer {
         if let (Some(region), Some(scene), Some(frame)) =
             (scene_region, self.gpu_scene.as_ref(), occlusion)
         {
-            groups.extend(scene_groups(scene, frame, region));
+            groups.extend(scene_groups(scene, frame, region, solid_prepass));
         }
-        // Plain groups first, then the texture-array ones: one pipeline
-        // switch.
-        groups.sort_by_key(|g| g.bindless);
+        // Group by pipeline: SolidPrepass, then Plain, then Bindless.
+        groups.sort_by_key(|g| g.pipe);
+        culled_groups.sort_by_key(|g| g.pipe);
         // GPU-culled batches last, where their own draws used to go.
         groups.extend(culled_groups);
         let indirect_draws = rest.len() as u32 + culled_draws;
@@ -483,6 +506,7 @@ impl Renderer {
     ) {
         let depth = &self.depth_view.clone();
         let unseen = phase == PrepassPhase::Unseen;
+        let solid_prepass = world.debug_shading & 8192 == 0;
         let depth_load = if unseen {
             wgpu::LoadOp::Load
         } else {
@@ -516,7 +540,8 @@ impl Renderer {
         if unseen {
             // Phase 2: candidates not drawn in phase 1, each through its
             // occlusion draw (zero instances when hidden).
-            if let Some(multi) = self.scene_prepass(main_cull, occlusion::ArgsRegion::Phase2) {
+            if let Some(multi) = self.scene_prepass(world, main_cull, occlusion::ArgsRegion::Phase2)
+            {
                 multi.encode(&mut pass, scene_bind);
                 return;
             }
@@ -524,7 +549,7 @@ impl Renderer {
                 .occlusion
                 .as_ref()
                 .expect("the unseen prepass runs only with occlusion culling");
-            pass.set_pipeline(&self.pipelines.depth_prepass);
+            let mut bound_solid: Option<bool> = None;
             for &id in &self.draw_opaque {
                 if frame.first.contains(&id) {
                     continue;
@@ -534,11 +559,27 @@ impl Renderer {
                 };
                 let entity = world.entity(id).expect("draw list is live");
                 let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
-                let albedo = entity
-                    .albedo
-                    .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
-                    .unwrap_or(&self.pipelines.white_albedo);
-                pass.set_bind_group(1, albedo, &[]);
+                let solid = solid_prepass
+                    && gpu.is_solid_depth(
+                        entity
+                            .albedo
+                            .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
+                    );
+                if bound_solid != Some(solid) {
+                    pass.set_pipeline(if solid {
+                        &self.pipelines.depth_prepass_solid
+                    } else {
+                        &self.pipelines.depth_prepass
+                    });
+                    bound_solid = Some(solid);
+                }
+                if !solid {
+                    let albedo = entity
+                        .albedo
+                        .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
+                        .unwrap_or(&self.pipelines.white_albedo);
+                    pass.set_bind_group(1, albedo, &[]);
+                }
                 submit_occluded_draw(&mut pass, gpu, &frame.args, cslot, OPAQUE_INDIRECT_OFFSET);
             }
             return;
@@ -557,26 +598,42 @@ impl Renderer {
                 }
             }
             if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
-                let draws = self.voxel.visible_in(&self.frustum);
                 pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-                self.voxel.draw(&mut pass, &draws);
+                self.voxel.draw(&mut pass, &self.main_voxel_draws);
             }
-            if let Some(multi) = self.scene_prepass(main_cull, occlusion::ArgsRegion::Phase1) {
+            if let Some(multi) = self.scene_prepass(world, main_cull, occlusion::ArgsRegion::Phase1)
+            {
                 multi.encode(&mut pass, scene_bind);
                 return;
             }
-            pass.set_pipeline(&self.pipelines.depth_prepass);
+            let mut bound_solid: Option<bool> = None;
             for &id in &self.draw_opaque {
                 if !frame.first.contains(&id) {
                     continue;
                 }
                 let entity = world.entity(id).expect("draw list is live");
                 let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
-                let albedo = entity
-                    .albedo
-                    .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
-                    .unwrap_or(&self.pipelines.white_albedo);
-                pass.set_bind_group(1, albedo, &[]);
+                let solid = solid_prepass
+                    && gpu.is_solid_depth(
+                        entity
+                            .albedo
+                            .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
+                    );
+                if bound_solid != Some(solid) {
+                    pass.set_pipeline(if solid {
+                        &self.pipelines.depth_prepass_solid
+                    } else {
+                        &self.pipelines.depth_prepass
+                    });
+                    bound_solid = Some(solid);
+                }
+                if !solid {
+                    let albedo = entity
+                        .albedo
+                        .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
+                        .unwrap_or(&self.pipelines.white_albedo);
+                    pass.set_bind_group(1, albedo, &[]);
+                }
                 submit_mesh_draw(
                     &mut pass,
                     gpu,
@@ -596,9 +653,8 @@ impl Renderer {
         }
 
         if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
-            let draws = self.voxel.visible_in(&self.frustum);
             pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-            self.voxel.draw(&mut pass, &draws);
+            self.voxel.draw(&mut pass, &self.main_voxel_draws);
         }
 
         let bundles = self.opaque_prepass.frame.as_ref().filter(|f| {
@@ -617,7 +673,7 @@ impl Renderer {
             // Bundles leave the pass with nothing bound.
             pass.set_bind_group(0, scene_bind, &[]);
         }
-        pass.set_pipeline(&self.pipelines.depth_prepass);
+        let mut bound_solid: Option<bool> = None;
         for &id in self.draw_opaque.iter().filter(|_| bundles.is_none()) {
             if !entity_in_space(world, id, space) {
                 continue;
@@ -634,11 +690,27 @@ impl Renderer {
             }
             let entity = world.entity(id).expect("draw list is live");
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
-            let albedo = entity
-                .albedo
-                .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
-                .unwrap_or(&self.pipelines.white_albedo);
-            pass.set_bind_group(1, albedo, &[]);
+            let solid = solid_prepass
+                && gpu.is_solid_depth(
+                    entity
+                        .albedo
+                        .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
+                );
+            if bound_solid != Some(solid) {
+                pass.set_pipeline(if solid {
+                    &self.pipelines.depth_prepass_solid
+                } else {
+                    &self.pipelines.depth_prepass
+                });
+                bound_solid = Some(solid);
+            }
+            if !solid {
+                let albedo = entity
+                    .albedo
+                    .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
+                    .unwrap_or(&self.pipelines.white_albedo);
+                pass.set_bind_group(1, albedo, &[]);
+            }
             submit_mesh_draw(
                 &mut pass,
                 gpu,
@@ -659,11 +731,27 @@ impl Renderer {
                 .gpu_instance_batches
                 .get(&prototype)
                 .expect("batch draw is synced");
-            let albedo = entity
-                .albedo
-                .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
-                .unwrap_or(&self.pipelines.white_albedo);
-            pass.set_bind_group(1, albedo, &[]);
+            let solid = solid_prepass
+                && batch.gpu.is_solid_depth(
+                    entity
+                        .albedo
+                        .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
+                );
+            if bound_solid != Some(solid) {
+                pass.set_pipeline(if solid {
+                    &self.pipelines.depth_prepass_solid
+                } else {
+                    &self.pipelines.depth_prepass
+                });
+                bound_solid = Some(solid);
+            }
+            if !solid {
+                let albedo = entity
+                    .albedo
+                    .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
+                    .unwrap_or(&self.pipelines.white_albedo);
+                pass.set_bind_group(1, albedo, &[]);
+            }
             submit_batch_draw(
                 &mut pass,
                 batch,

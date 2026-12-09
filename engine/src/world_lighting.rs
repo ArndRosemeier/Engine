@@ -31,20 +31,20 @@ impl World {
         self.shadow_cascade_refresh = every.map(|n| n.clamp(1, 8));
     }
 
-    /// Cache the sun shadows of things that don't move (off by default).
+    /// Cache the sun shadows of things that don't move (on by default).
     /// Each cascade keeps a second map holding only its static casters:
     /// meshes and instance batches unchanged for half a second that don't
-    /// sway in the wind (from the third cascade on, 40 m with the default
-    /// cascades, swaying trees count as still: their sway is smaller than a
-    /// texel there), and voxel ground. While none of them changes and
-    /// the cascade stays put, that map is copied in and only moving things
-    /// (characters, crowds, vehicles, swaying plants) are drawn on top. A
-    /// caster that moves leaves the cache at once and comes back once it has
-    /// rested. Off by default: on an RTX 5070 walking through a forest,
-    /// frames that only hit the cache still drew the shadow pass in 9 ms
-    /// against 5.3 ms without it, and 2.2 against 2.05 ms in open land
-    /// (Solvane, Engine 0.200). `ENGINE_SHADOW_CACHE=1` or `=0` overrides
-    /// this for comparisons.
+    /// sway in the wind (in calm weather or from the third cascade on,
+    /// 40 m with the default cascades, swaying trees count as still: their
+    /// sway is smaller than a texel there), and voxel ground. While none of
+    /// them changes and the cascade stays anchored, that map is copied in
+    /// and only moving things (characters, crowds, vehicles, swaying plants)
+    /// are drawn on top — and when a cached cascade has no moving casters at
+    /// all, both the copy and the live render pass are skipped. Empty or
+    /// swaying-dominated near cascades automatically draw plain so hardware
+    /// depth clear stays fast. A caster that moves leaves the cache at once
+    /// and comes back once it has rested. `ENGINE_SHADOW_CACHE=0` or `=1`
+    /// overrides this for comparisons.
     pub fn set_shadow_cache(&mut self, on: bool) {
         self.shadow_cache = on;
     }

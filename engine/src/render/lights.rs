@@ -375,25 +375,37 @@ fn lamp_visibility_tap(first: i32, spot: bool, lamp_p: vec3<f32>, p: vec3<f32>) 
     return textureSampleCompareLevel(lamp_shadow_map, shadow_samp, c.xy, i32(c.w), c.z);
 }
 
-// How one lamp reaches `p`: (direction to the lamp, strength). Inverse
-// square, softened near the bulb, windowed to zero at range, narrowed by a
-// spot's cone. `soft` (m²) softens it further for things with a size: a puff
-// of smoke beside a flame is a volume, not a point touching the bulb.
-fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
+struct LampFalloff {
+    dir: vec3<f32>,
+    strength: f32,
+    dist: f32,
+};
+
+// How one lamp reaches `p`: direction to the lamp, strength, and distance.
+// Inverse square, softened near the bulb, windowed to zero at range, narrowed
+// by a spot's cone. `soft` (m²) softens it further for things with a size: a
+// puff of smoke beside a flame is a volume, not a point touching the bulb.
+fn lamp_falloff_dist(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> LampFalloff {
     let to = lamp.pos_range.xyz - p;
     let d2 = dot(to, to);
     let r = lamp.pos_range.w;
     if d2 >= r * r {
-        return vec4<f32>(0.0);
+        return LampFalloff(vec3<f32>(0.0), 0.0, 0.0);
     }
-    let l = to / max(sqrt(d2), 1e-4);
+    let dist = sqrt(d2);
+    let l = to / max(dist, 1e-4);
     let x = d2 / (r * r);
     let window = (1.0 - x * x) * (1.0 - x * x);
     var a = window / (d2 + 0.25 + soft);
     if lamp.extra.y > 0.5 {
         a *= smoothstep(lamp.dir_cos.w, lamp.extra.x, dot(-l, lamp.dir_cos.xyz));
     }
-    return vec4<f32>(l, a);
+    return LampFalloff(l, a, dist);
+}
+
+fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
+    let f = lamp_falloff_dist(lamp, p, soft);
+    return vec4<f32>(f.dir, f.strength);
 }
 
 // Radius of a lamp's glowing part, for its highlight (metres).
@@ -411,22 +423,31 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
     }
     let head = lamp_cells[cell];
     let count = head & 255u;
+    if count == 0u {
+        return vec3<f32>(0.0);
+    }
     let offset = head >> 8u;
     let roughness = clamp(roughness_in, 0.045, 1.0);
     let metallic = clamp(metallic_in, 0.0, 1.0);
     let diffuse_color = base * (1.0 - metallic);
     let f0 = mix(vec3<f32>(0.04), base, metallic);
     let nv = max(dot(n, v), 1e-4);
+    let alpha = roughness * roughness;
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let gv = nv / (nv * (1.0 - k) + k);
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i++) {
         let lamp = lamps[lamp_cells[offset + i]];
-        let falloff = lamp_falloff(lamp, p, 0.0);
-        let l = falloff.xyz;
-        var a = falloff.w;
+        let falloff = lamp_falloff_dist(lamp, p, 0.0);
+        var a = falloff.strength;
+        if a <= 1e-4 {
+            continue;
+        }
+        let l = falloff.dir;
         let nl = dot(n, l);
         // Skin takes light a little past its shadow line (see look_wrap).
         let wrap = look_wrap(nl);
-        if (nl <= 0.0 && max(wrap.r, max(wrap.g, wrap.b)) <= 0.0 && look.scatter.a <= 0.0) || a <= 1e-4 {
+        if nl <= 0.0 && max(wrap.r, max(wrap.g, wrap.b)) <= 0.0 && look.scatter.a <= 0.0 {
             continue;
         }
         if lamp.color.w >= 0.0 {
@@ -435,31 +456,93 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
                 continue;
             }
         }
-        let h = safe_half(l, v);
-        let nh = max(dot(n, h), 0.0);
-        let lh = max(dot(l, h), 0.0);
-        // A lamp is a small sphere, not a point (Karis 2013): widening the
-        // highlight by its size seen from here keeps its reflection in
-        // still water or polish a streak instead of a pinpoint, and the
-        // (alpha / widened)^2 factor keeps the light it reflects the same.
-        let alpha = roughness * roughness;
-        let reach = distance(lamp.pos_range.xyz, p);
-        let ar = min(alpha + LAMP_BULB_M / (2.0 * max(reach, 0.05)), 1.0);
-        let a2 = ar * ar;
-        let dd = nh * nh * (a2 - 1.0) + 1.0;
-        let dist = a2 / (PI * dd * dd) * (alpha / ar) * (alpha / ar);
-        let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
-        let g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
-        let f = f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - lh, 0.0), 5.0);
-        // Capped like the sun's highlight (see pbr_shade): a point lamp's
-        // mirror image on smooth paint or glass has no upper bound, and a
-        // value past the half-float range is stored as infinity.
-        let spec = min(dist * g * f / (4.0 * nv) * PI, vec3<f32>(SUN_SPEC_MAX));
         var lit = diffuse_color * wrap + look_through(base, n, v, l);
         if nl > 0.0 {
+            let h = safe_half(l, v);
+            let nh = max(dot(n, h), 0.0);
+            let lh = max(dot(l, h), 0.0);
+            // A lamp is a small sphere, not a point (Karis 2013): widening the
+            // highlight by its size seen from here keeps its reflection in
+            // still water or polish a streak instead of a pinpoint, and the
+            // (alpha / widened)^2 factor keeps the light it reflects the same.
+            let ar = min(alpha + LAMP_BULB_M / (2.0 * max(falloff.dist, 0.05)), 1.0);
+            let a2 = ar * ar;
+            let dd = nh * nh * (a2 - 1.0) + 1.0;
+            let dist = a2 / (PI * dd * dd) * (alpha / ar) * (alpha / ar);
+            let g = gv * (nl / (nl * (1.0 - k) + k));
+            let f = f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - lh, 0.0), 5.0);
+            // Capped like the sun's highlight (see pbr_shade): a point lamp's
+            // mirror image on smooth paint or glass has no upper bound, and a
+            // value past the half-float range is stored as infinity.
+            let spec = min(dist * g * f / (4.0 * nv) * PI, vec3<f32>(SUN_SPEC_MAX));
             lit += diffuse_color * nl + spec + look_sheen(n, v, l, nl) + look_strands(base, n, v, l);
         }
         sum += lit * lamp.color.rgb * a;
+    }
+    return sum;
+}
+
+// Single-pass two-sided lamp shading for thin foliage/grass blades: looks up
+// the lamp cell, evaluates falloff, and runs shadow PCF once per lamp instead
+// of calling `lamp_light` twice (for `n` and `-n`).
+fn lamp_light_two_sided(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
+        roughness_in: f32, metallic_in: f32, back_scale: f32) -> vec3<f32> {
+    if shadow.lamp_origin0.w < 0.5 {
+        return vec3<f32>(0.0);
+    }
+    let cell = lamp_cell(p);
+    if cell == 0xffffffffu {
+        return vec3<f32>(0.0);
+    }
+    let head = lamp_cells[cell];
+    let count = head & 255u;
+    if count == 0u {
+        return vec3<f32>(0.0);
+    }
+    let offset = head >> 8u;
+    let roughness = clamp(roughness_in, 0.045, 1.0);
+    let metallic = clamp(metallic_in, 0.0, 1.0);
+    let diffuse_color = base * (1.0 - metallic);
+    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let alpha = roughness * roughness;
+    let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    let nv_front = max(dot(n, v), 1e-4);
+    let nv_back = max(dot(-n, v), 1e-4);
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < count; i++) {
+        let lamp = lamps[lamp_cells[offset + i]];
+        let falloff = lamp_falloff_dist(lamp, p, 0.0);
+        var a = falloff.strength;
+        if a <= 1e-4 {
+            continue;
+        }
+        let l = falloff.dir;
+        let nl = dot(n, l);
+        let front = nl >= 0.0;
+        let side_nl = abs(nl);
+        if side_nl <= 0.0 {
+            continue;
+        }
+        let side_n = select(-n, n, front);
+        if lamp.color.w >= 0.0 {
+            a *= lamp_visibility(i32(lamp.color.w), lamp.extra.y > 0.5, lamp.pos_range.xyz, p, side_n);
+            if a <= 1e-4 {
+                continue;
+            }
+        }
+        let side_nv = select(nv_back, nv_front, front);
+        let side_scale = select(back_scale, 1.0, front);
+        let h = safe_half(l, v);
+        let nh = max(dot(side_n, h), 0.0);
+        let lh = max(dot(l, h), 0.0);
+        let ar = min(alpha + LAMP_BULB_M / (2.0 * max(falloff.dist, 0.05)), 1.0);
+        let a2 = ar * ar;
+        let dd = nh * nh * (a2 - 1.0) + 1.0;
+        let dist = a2 / (PI * dd * dd) * (alpha / ar) * (alpha / ar);
+        let g = (side_nv / (side_nv * (1.0 - k) + k)) * (side_nl / (side_nl * (1.0 - k) + k));
+        let f = f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - lh, 0.0), 5.0);
+        let spec = min(dist * g * f / (4.0 * side_nv) * PI, vec3<f32>(SUN_SPEC_MAX));
+        sum += (diffuse_color * side_nl + spec) * lamp.color.rgb * (a * side_scale);
     }
     return sum;
 }
@@ -477,6 +560,9 @@ fn lamp_scatter(p: vec3<f32>, soft: f32) -> vec3<f32> {
     }
     let head = lamp_cells[cell];
     let count = head & 255u;
+    if count == 0u {
+        return vec3<f32>(0.0);
+    }
     let offset = head >> 8u;
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i++) {

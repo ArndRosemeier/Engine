@@ -149,10 +149,13 @@ pub struct GpuFrameStats {
     pub shadow_cascades_drawn: u32,
     /// Of those, how many reused their cached static casters.
     pub shadow_cache_hits: u32,
+    /// Of those hits, how many skipped both the depth copy and the dynamic
+    /// pass (zero dynamic casters and live layer already clean).
+    pub shadow_cache_skips: u32,
     /// Of those, how many drew their static casters into the cache.
     pub shadow_cache_fills: u32,
     /// Of those, how many skipped the cache: their key changed since
-    /// their last draw.
+    /// their last draw or caching would not save work.
     pub shadow_cache_plain: u32,
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
@@ -180,10 +183,11 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
+            self.shadow_cache_skips,
             self.shadow_cache_fills,
             self.shadow_cache_plain,
             self.terrain_horizon_rebuilds,
@@ -236,9 +240,14 @@ enum OpaqueSubmit<'r> {
 /// One opaque mesh draw, with everything it binds already looked up.
 struct OpaqueDraw<'r> {
     albedo: &'r wgpu::BindGroup,
+    /// Lightweight integer key for `albedo` (0 for `white_albedo`, `tid.0 + 1`
+    /// for a mesh texture), avoiding `BindGroup` cloning in map keys.
+    albedo_key: u64,
     /// Its material-table slot, when its instances carry the current one:
     /// multi-draws then read the texture arrays instead of `albedo`.
     material: Option<u32>,
+    /// True when guaranteed never to discard in `fs_depth` (solid depth prepass).
+    solid_depth: bool,
     gpu: &'r GpuMesh,
     submit: OpaqueSubmit<'r>,
     /// Its row in the main view's packed cull args, for a compacted batch.
@@ -364,12 +373,23 @@ impl OpaqueKey {
 /// multi-draws.
 const OPAQUE_MULTI_MIN_DRAWS: usize = 64;
 
+/// Which pipeline a multi-draw group uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum MultiPipe {
+    /// Fragment-less depth prepass (`depth_prepass_solid`, group 0 only).
+    SolidPrepass,
+    /// Per-material albedo bind group (`opaque`, `opaque_nowrite`, `depth_prepass`).
+    Plain,
+    /// Texture-array material table (`bindless`).
+    Bindless,
+}
+
 /// Draws that share a texture and buffers, sent as one
 /// `multi_draw_indexed_indirect`.
 struct MultiGroup {
-    albedo: wgpu::BindGroup,
-    /// Through the texture-array pipeline (`albedo` is the material table).
-    bindless: bool,
+    /// Group 1 bind group (`None` for [`MultiPipe::SolidPrepass`]).
+    albedo: Option<wgpu::BindGroup>,
+    pipe: MultiPipe,
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -404,6 +424,8 @@ struct MultiDraw {
     pipeline: Option<wgpu::RenderPipeline>,
     /// For the groups that read the material table.
     bindless_pipeline: Option<wgpu::RenderPipeline>,
+    /// Fragment-less depth prepass for solid opaque meshes (group 0 only).
+    solid_prepass_pipeline: Option<wgpu::RenderPipeline>,
     groups: Vec<MultiGroup>,
     /// The direct draws' arguments, as last written.
     args: Option<wgpu::Buffer>,
@@ -423,18 +445,13 @@ impl MultiDraw {
         let Some(pipeline) = self.pipeline.as_ref() else {
             return 0;
         };
-        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, scene_bind, &[]);
-        let mut bound: Option<&MultiGroup> = None;
+        let mut bound_pipe: Option<MultiPipe> = None;
+        let mut bound_albedo: Option<&wgpu::BindGroup> = None;
+        let mut bound_vertex: Option<&wgpu::Buffer> = None;
+        let mut bound_instances: Option<&wgpu::Buffer> = None;
+        let mut bound_index: Option<&wgpu::Buffer> = None;
         for g in &self.groups {
-            if g.bindless && bound.is_none_or(|b| !b.bindless) {
-                let Some(bindless) = self.bindless_pipeline.as_ref() else {
-                    continue;
-                };
-                pass.set_pipeline(bindless);
-            } else if !g.bindless && bound.is_some_and(|b| b.bindless) {
-                pass.set_pipeline(pipeline);
-            }
             let args = match g.source {
                 GroupArgs::Own => self.args.as_ref(),
                 GroupArgs::Occlusion => self.occlusion_args.as_ref(),
@@ -443,17 +460,46 @@ impl MultiDraw {
             let Some(args) = args else {
                 continue;
             };
-            if bound.is_none_or(|b| b.albedo != g.albedo) {
-                pass.set_bind_group(1, &g.albedo, &[]);
+            let target_pipe = match g.pipe {
+                MultiPipe::SolidPrepass => match self.solid_prepass_pipeline.as_ref() {
+                    Some(p) => (MultiPipe::SolidPrepass, p),
+                    None => (MultiPipe::Plain, pipeline),
+                },
+                MultiPipe::Bindless => match self.bindless_pipeline.as_ref() {
+                    Some(p) => (MultiPipe::Bindless, p),
+                    None => continue,
+                },
+                MultiPipe::Plain => (MultiPipe::Plain, pipeline),
+            };
+            if bound_pipe != Some(target_pipe.0) {
+                pass.set_pipeline(target_pipe.1);
+                if bound_pipe == Some(MultiPipe::SolidPrepass)
+                    || target_pipe.0 == MultiPipe::SolidPrepass
+                {
+                    // Switching to/from the group-0-only layout invalidates group 1.
+                    bound_albedo = None;
+                }
+                bound_pipe = Some(target_pipe.0);
             }
-            if bound.is_none_or(|b| b.vertex != g.vertex) {
+            if target_pipe.0 != MultiPipe::SolidPrepass {
+                if let Some(albedo) = g.albedo.as_ref() {
+                    if bound_albedo != Some(albedo) {
+                        pass.set_bind_group(1, albedo, &[]);
+                        bound_albedo = Some(albedo);
+                    }
+                }
+            }
+            if bound_vertex != Some(&g.vertex) {
                 pass.set_vertex_buffer(0, g.vertex.slice(..));
+                bound_vertex = Some(&g.vertex);
             }
-            if bound.is_none_or(|b| b.instances != g.instances) {
+            if bound_instances != Some(&g.instances) {
                 pass.set_vertex_buffer(1, g.instances.slice(..));
+                bound_instances = Some(&g.instances);
             }
-            if bound.is_none_or(|b| b.index != g.index) {
+            if bound_index != Some(&g.index) {
                 pass.set_index_buffer(g.index.slice(..), wgpu::IndexFormat::Uint32);
+                bound_index = Some(&g.index);
             }
             match (g.draw_count, self.draw_counts.as_ref()) {
                 (Some(at), Some(counts)) => {
@@ -461,12 +507,11 @@ impl MultiDraw {
                 }
                 _ => pass.multi_draw_indexed_indirect(args, g.offset, g.count),
             }
-            bound = Some(g);
         }
         if let Some(rest) = self.rest.as_ref() {
             pass.execute_bundles(std::iter::once(rest));
             pass.set_bind_group(0, scene_bind, &[]);
-        } else if bound.is_some_and(|b| b.bindless) {
+        } else if bound_pipe.is_some_and(|p| p != MultiPipe::Plain) {
             pass.set_pipeline(pipeline);
         }
         self.groups.len() as u32
@@ -633,8 +678,6 @@ const STATIC_SHADOW_SLOT: usize = shadow::CASCADE_COUNT + lights::SHADOW_LAYERS;
 const STATIC_SHADOW_SETTLE: u64 = 30;
 /// Most `settling` entries kept before the shadow scene is built again instead.
 const SETTLING_LIMIT: usize = 1 << 17;
-/// A cached static layer is drawn anew after this many frames regardless.
-const STATIC_SHADOW_MAX_AGE: u64 = 900;
 
 /// The bundle slot's light view: its cascade or lamp layer.
 fn shadow_view_of(slot: usize) -> usize {
@@ -651,16 +694,7 @@ fn lamp_layer_of(view: usize) -> Option<usize> {
     view.checked_sub(shadow::CASCADE_COUNT)
 }
 
-/// How a sun cascade's map is drawn this frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShadowCacheUse {
-    /// Every caster straight into the map (no cache).
-    Plain,
-    /// The cached static layer is copied in; only moving casters are drawn.
-    Hit,
-    /// The static layer is drawn anew, copied in, then moving casters.
-    Miss,
-}
+use shadow::CacheAction as ShadowCacheUse;
 
 /// One shadow view's recorded casters: mesh bundles per source group, and
 /// one bundle of instance batches (which change more often).
@@ -815,6 +849,7 @@ struct BatchSlot {
     capacity: usize,
     active_count: usize,
     bounds: Option<Bounds>,
+    solid_depth: bool,
 }
 
 /// Instance ranges to cull or draw. Unused entries hold [`DEAD_INSTANCE`]
@@ -1015,9 +1050,8 @@ pub struct Renderer {
     /// Per sun cascade: goes up when a static caster in its view changes
     /// (the GPU shadow scene's part of the static cache key).
     static_caster_gen: [u64; shadow::CASCADE_COUNT],
-    /// Each sun cascade's light matrix when it was last drawn (bits): the
-    /// static cache is used only while a cascade holds still.
-    shadow_last_key: [Option<shadow::StaticShadowKey>; shadow::CASCADE_COUNT],
+    /// Per-cascade static shadow cache policy (streak tracking & thrash guard).
+    shadow_cache_policy: shadow::CascadeCachePolicy,
     /// Goes up whenever textures and materials are synced (their bind
     /// groups may be new).
     materials_synced: u64,
@@ -1055,6 +1089,9 @@ pub struct Renderer {
     /// only those cast shadows through the alpha test. Casters with an
     /// opaque texture take the plain depth pipeline, no texture bound.
     cutout_albedo: HashMap<TextureId, wgpu::BindGroup>,
+    /// The mesh albedos with any non-opaque texel (alpha < 255): those must
+    /// keep `fs_depth` in the depth prepass instead of `depth_prepass_solid`.
+    non_opaque_albedo: HashSet<TextureId>,
     audit_frame: u64,
     /// The world's re-upload requests already carried out.
     reupload_seen: (u64, u64),
@@ -1100,6 +1137,9 @@ pub struct Renderer {
     instance_scratch: Vec<InstanceRaw>,
     draw_source_epoch: u64,
     source_opaque: Vec<EntityId>,
+    /// Subset of `source_opaque` not owned by `gpu_scene`, so main-view
+    /// `collect_draws` only CPU-culls direct entities when `gpu_scene` is active.
+    source_opaque_direct: Vec<EntityId>,
     source_terrain: Vec<EntityId>,
     source_transparent: Vec<EntityId>,
     source_water: Vec<EntityId>,
@@ -1118,6 +1158,9 @@ pub struct Renderer {
     /// frame: depth prepass, world pass.
     opaque_prepass: OpaqueBundles,
     opaque_world: OpaqueBundles,
+    /// Cached main-view voxel chunk visibility shared between depth prepass
+    /// and world pass.
+    main_voxel_draws: Vec<(std::ops::Range<u32>, i32, u32)>,
     draw_opaque: Vec<EntityId>,
     draw_terrain: Vec<EntityId>,
     draw_transparent: Vec<EntityId>,
@@ -1196,6 +1239,9 @@ struct ShadowViewWork<'r> {
     index: usize,
     slot: usize,
     cache: ShadowCacheUse,
+    /// Whether this view has any dynamic casters to draw on top of a cached
+    /// static layer (when false on `Hit`/`Miss`, the live depth pass is skipped).
+    has_dynamic: bool,
     encoder: wgpu::CommandEncoder,
     skinned: Vec<&'r GpuSkinnedEntity>,
     voxel: Option<Vec<(std::ops::Range<u32>, i32, u32)>>,
@@ -1385,19 +1431,24 @@ fn entity_in_space(world: &World, id: EntityId, space: SpaceId) -> bool {
 }
 
 /// The GPU scene's groups as multi-draws over one of `frame`'s packed
-/// regions (plain groups come first).
+/// regions (solid prepass groups first when `solid_prepass` is true).
 fn scene_groups<'a>(
     scene: &'a gpu_scene::GpuScene,
     frame: &'a occlusion::OcclusionFrame,
     region: occlusion::ArgsRegion,
+    solid_prepass: bool,
 ) -> impl Iterator<Item = MultiGroup> + 'a {
-    scene
-        .groups
-        .iter()
-        .zip(0u32..)
-        .map(move |(g, i)| MultiGroup {
-            albedo: g.key.bind.clone(),
-            bindless: g.key.bindless,
+    scene.groups.iter().zip(0u32..).map(move |(g, i)| {
+        let (pipe, albedo) = if solid_prepass && g.key.solid_depth {
+            (MultiPipe::SolidPrepass, None)
+        } else if g.key.bindless {
+            (MultiPipe::Bindless, Some(g.key.bind.clone()))
+        } else {
+            (MultiPipe::Plain, Some(g.key.bind.clone()))
+        };
+        MultiGroup {
+            albedo,
+            pipe,
             vertex: g.key.vertex.clone(),
             index: g.key.index.clone(),
             instances: g.key.instances.clone(),
@@ -1408,7 +1459,8 @@ fn scene_groups<'a>(
                 .draw_counts
                 .is_some()
                 .then(|| frame.count_offset(region, i)),
-        })
+        }
+    })
 }
 
 fn mesh_submit(compacted: &HashSet<EntityId>, id: EntityId) -> MeshSubmit {
@@ -1517,6 +1569,13 @@ fn has_cutout_texels(rgba: &[u8]) -> bool {
     rgba.chunks_exact(4).any(|px| px[3] < 128)
 }
 
+/// Whether an RGBA8 texture has any texel with alpha below 255 (which
+/// `fs_depth`'s `< 0.999` check can discard, disqualifying it from
+/// `depth_prepass_solid`).
+fn has_non_opaque_texels(rgba: &[u8]) -> bool {
+    rgba.chunks_exact(4).any(|px| px[3] < 255)
+}
+
 fn caster_hash(selection: &ShadowCullSelection, space: SpaceId) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1609,6 +1668,7 @@ mod active_instance_range_tests {
             capacity,
             active_count,
             bounds: None,
+            solid_depth: true,
         }
     }
 
@@ -1625,6 +1685,22 @@ mod active_instance_range_tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn non_opaque_texel_check_catches_translucent_alpha_below_255() {
+        let opaque = [255, 255, 255, 255, 10, 20, 30, 255];
+        assert!(!has_cutout_texels(&opaque));
+        assert!(!has_non_opaque_texels(&opaque));
+
+        // Alpha 200 is not a shadow cutout (< 128) but DOES discard in fs_depth (< 0.999).
+        let semi = [255, 255, 255, 255, 10, 20, 30, 200];
+        assert!(!has_cutout_texels(&semi));
+        assert!(has_non_opaque_texels(&semi));
+
+        let cutout = [255, 255, 255, 0];
+        assert!(has_cutout_texels(&cutout));
+        assert!(has_non_opaque_texels(&cutout));
     }
 }
 

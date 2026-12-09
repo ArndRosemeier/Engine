@@ -570,7 +570,7 @@ impl Renderer {
 
         let sun = world.shadows().is_some();
         let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
-        let focus = world.camera().target();
+        let focus = shadow::cascade_focus(world.camera());
         let view_focus = self.shadow.view_cascade_focus();
         let mut sun_frustums: Vec<(usize, Frustum)> = Vec::new();
         if sun {
@@ -1190,6 +1190,7 @@ impl Renderer {
                 capacity,
                 active_count: 0,
                 bounds: None,
+                solid_depth: true,
             });
         }
         // Shrink the used end past trailing free space.
@@ -1226,6 +1227,7 @@ impl Renderer {
                 .extend(entity.instances.iter().map(|inst| {
                     InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
                 }));
+            slot.solid_depth = self.instance_scratch.iter().all(|i| i.tint[3] >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
             // Pad to the old count with dead entries so a shrink leaves no
             // stale instances behind.
@@ -1243,6 +1245,7 @@ impl Renderer {
         }
         batch.slots = kept;
         batch.rebuild_active_ranges();
+        batch.gpu.instances_solid_depth = batch.slots.iter().all(|slot| slot.solid_depth);
         batch.gpu.bounds = batch
             .slots
             .iter()
@@ -1384,6 +1387,9 @@ impl Renderer {
                     .extend(entity.instances.iter().map(|inst| {
                         InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
                     }));
+                let solid_depth = self.instance_scratch[start..]
+                    .iter()
+                    .all(|i| i.tint[3] >= 0.999);
                 let bounds = prototype_gpu.bounds_for_instances(&self.instance_scratch[start..]);
                 let capacity =
                     batch_slot_capacity(source.instance_count.max(source.instance_reserve));
@@ -1396,6 +1402,7 @@ impl Renderer {
                     capacity,
                     active_count: source.instance_count,
                     bounds,
+                    solid_depth,
                 });
             }
             // Room to grow, so streamed tiles coming and going reuse this
@@ -1411,6 +1418,7 @@ impl Renderer {
                 prototype_gpu,
                 &self.instance_scratch,
             );
+            gpu.instances_solid_depth = slots.iter().all(|slot| slot.solid_depth);
             gpu.bounds = slots
                 .iter()
                 .filter_map(|slot| slot.bounds)

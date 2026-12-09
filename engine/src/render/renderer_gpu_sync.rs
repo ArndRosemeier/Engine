@@ -17,6 +17,10 @@ impl Renderer {
     /// Bring the GPU scene's rows up to date with the live space; its row
     /// count, or `None` without a GPU scene.
     pub(super) fn sync_gpu_scene(&mut self, world: &World, space: SpaceId) -> Option<usize> {
+        if self.draw_source_epoch != self.full_syncs {
+            self.rebuild_draw_sources(world);
+            self.draw_source_epoch = self.full_syncs;
+        }
         let mut scene = self.gpu_scene.take()?;
         let stamp = gpu_scene::SceneStamp {
             render: self.full_syncs,
@@ -39,7 +43,7 @@ impl Renderer {
             if scene.worn() || !self.occlusion.fits(scene.ids.len() + rows.len()) {
                 rebuild = true;
             } else {
-                for id in removed {
+                for &id in &removed {
                     if let Some(slot) = scene.remove(id) {
                         self.occlusion.write_rows(
                             &self.queue,
@@ -50,9 +54,18 @@ impl Renderer {
                         written += 1;
                     }
                 }
+                if !self.source_opaque_direct.is_empty() && !removed.is_empty() {
+                    let gone: HashSet<EntityId> = removed.iter().copied().collect();
+                    self.source_opaque_direct.retain(|id| !gone.contains(id));
+                }
                 let start = scene.ids.len();
                 for row in rows {
                     scene.add(row);
+                }
+                for &id in &added {
+                    if !scene.slots.contains_key(&id) && !self.source_opaque_direct.contains(&id) {
+                        self.source_opaque_direct.push(id);
+                    }
                 }
                 let end = scene.ids.len();
                 if end > start {
@@ -119,11 +132,28 @@ impl Renderer {
                 );
             }
             scene.stamp = Some(stamp);
+            self.source_opaque_direct.clear();
+            self.source_opaque_direct.extend(
+                self.source_opaque
+                    .iter()
+                    .copied()
+                    .filter(|id| !scene.slots.contains_key(id)),
+            );
         }
         if scene_check() {
             if let Err(e) = scene.check(&self.scene_rows(world, space)) {
                 panic!("ENGINE_SCENE_CHECK: the GPU scene differs from a rebuild: {e}");
             }
+            let want_direct: Vec<EntityId> = self
+                .source_opaque
+                .iter()
+                .copied()
+                .filter(|id| !scene.slots.contains_key(id))
+                .collect();
+            assert_eq!(
+                self.source_opaque_direct, want_direct,
+                "ENGINE_SCENE_CHECK: source_opaque_direct drifted from source_opaque minus gpu_scene"
+            );
         }
         let rows = scene.ids.len();
         self.gpu_scene = Some(scene);
@@ -176,6 +206,11 @@ impl Renderer {
                 .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
                 .unwrap_or(&self.pipelines.white_albedo)
         });
+        let solid_depth = gpu.is_solid_depth(
+            entity
+                .albedo
+                .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
+        );
         let instance_count = if world.room_hidden(id) {
             0
         } else {
@@ -186,6 +221,7 @@ impl Renderer {
             order,
             key: gpu_scene::GroupKey {
                 bindless: table_bind.is_some(),
+                solid_depth,
                 bind: bind.clone(),
                 vertex: gpu.vertex_buf.clone(),
                 index: gpu.index_buf.clone(),
@@ -208,18 +244,22 @@ impl Renderer {
     /// The GPU scene's groups as depth-prepass multi-draws over `region`.
     pub(super) fn scene_prepass(
         &self,
+        world: &World,
         main_cull: &MainCullSelection,
         region: occlusion::ArgsRegion,
     ) -> Option<MultiDraw> {
         let scene = self.gpu_scene.as_ref()?;
         let frame = main_cull.occlusion.as_ref()?;
+        let solid_prepass = world.debug_shading & 8192 == 0;
         Some(MultiDraw {
             pipeline: Some(self.pipelines.depth_prepass.clone()),
             bindless_pipeline: self
                 .bindless
                 .as_ref()
                 .map(|b| b.pipes.depth_prepass.clone()),
-            groups: scene_groups(scene, frame, region).collect(),
+            solid_prepass_pipeline: solid_prepass
+                .then(|| self.pipelines.depth_prepass_solid.clone()),
+            groups: scene_groups(scene, frame, region, solid_prepass).collect(),
             occlusion_args: Some(frame.args.clone()),
             draw_counts: frame.draw_counts.clone(),
             ..MultiDraw::default()
@@ -348,9 +388,7 @@ impl Renderer {
         if !self.multi_draw || self.batch_opaque.is_empty() {
             return None;
         }
-        type Key = (wgpu::BindGroup, wgpu::Buffer, wgpu::Buffer, wgpu::Buffer);
-        // wgpu handles hash by their id, which never changes.
-        #[allow(clippy::mutable_key_type)]
+        type Key = (u64, u32, u32);
         let mut groups: HashMap<Key, Vec<EntityId>> = HashMap::new();
         let mut order: Vec<Key> = Vec::new();
         let mut seen = HashSet::new();
@@ -366,20 +404,15 @@ impl Renderer {
             let Some(target) = gpu.cull_target.as_ref() else {
                 continue;
             };
-            let albedo = world
+            let albedo_key = world
                 .entity(prototype)
                 .ok()
                 .and_then(|e| e.albedo)
-                .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
-                .unwrap_or(&self.pipelines.white_albedo);
-            let key: Key = (
-                albedo.clone(),
-                gpu.vertex_buf.clone(),
-                gpu.index_buf.clone(),
-                target.compact_at().0.clone(),
-            );
+                .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
+                .map_or(0, |tid| tid.0 + 1);
+            let key: Key = (albedo_key, gpu.geometry.page, target.page());
             groups
-                .entry(key.clone())
+                .entry(key)
                 .or_insert_with(|| {
                     order.push(key);
                     Vec::new()
@@ -584,7 +617,13 @@ impl Renderer {
                 }
             }
             changed.extend(scene.refresh_fixed(&self.queue, &due, |id| {
-                self.caster_settled(id) && self.gpu_meshes.get(&id).is_some_and(|g| !g.sways)
+                if !self.caster_settled(id) {
+                    shadow_scene::StaticKind::Moving
+                } else if self.gpu_meshes.get(&id).is_some_and(|g| g.sways) {
+                    shadow_scene::StaticKind::Swaying
+                } else {
+                    shadow_scene::StaticKind::Static
+                }
             }));
         }
         if scene_check() {
@@ -628,6 +667,13 @@ impl Renderer {
         let gpu = self.gpu_meshes.get(&id)?;
         let bounds = gpu.bounds?;
         let albedo = entity.albedo.and_then(|tid| self.cutout_albedo.get(&tid));
+        let static_kind = if !self.caster_settled(id) {
+            shadow_scene::StaticKind::Moving
+        } else if gpu.sways {
+            shadow_scene::StaticKind::Swaying
+        } else {
+            shadow_scene::StaticKind::Static
+        };
         Some(shadow_scene::ShadowRow {
             id,
             order,
@@ -649,7 +695,7 @@ impl Renderer {
                 first_instance: gpu.first_instance,
             },
             visible: !world.room_hidden(id),
-            fixed: self.caster_settled(id) && !gpu.sways,
+            static_kind,
         })
     }
 
@@ -765,7 +811,11 @@ impl Renderer {
         if world.instance_submit() != InstanceSubmit::GpuIndirect {
             return;
         }
-        let sun = if world.shadows().is_some() { 3 } else { 0 };
+        let sun = if world.shadows().is_some() {
+            shadow::CASCADE_COUNT
+        } else {
+            0
+        };
         // The main view culls twice with occlusion on: frustum, then depth.
         let main = if self.occlusion_active { 2 } else { 1 };
         let views = main + sun + self.shadow.lamps.frame_views.len();
@@ -849,7 +899,13 @@ impl Renderer {
         });
     }
 
-    pub(super) fn collect_draws(&mut self, world: &World, space: SpaceId, frustum_cull: bool) {
+    pub(super) fn collect_draws(
+        &mut self,
+        world: &World,
+        space: SpaceId,
+        frustum_cull: bool,
+        skip_gpu_scene: bool,
+    ) {
         if self.draw_source_epoch != self.full_syncs {
             self.rebuild_draw_sources(world);
             self.draw_source_epoch = self.full_syncs;
@@ -869,7 +925,12 @@ impl Renderer {
             gpu.instance_count > 0
                 && (!frustum_cull || gpu.bounds.is_some_and(|b| frustum.intersects(b)))
         };
-        for &id in &self.source_opaque {
+        let opaque_sources = if skip_gpu_scene && self.gpu_scene.is_some() {
+            &self.source_opaque_direct
+        } else {
+            &self.source_opaque
+        };
+        for &id in opaque_sources {
             if !entity_in_space(world, id, space) {
                 continue;
             }
@@ -877,6 +938,18 @@ impl Renderer {
             if visible(gpu) {
                 self.draw_opaque.push(id);
             }
+        }
+        // Rough front-to-back order reduces Early-Z / prepass overdraw with
+        // zero extra draw calls.
+        if self.draw_opaque.len() > 1 {
+            let eye = self.view_eye;
+            let gpu_meshes = &self.gpu_meshes;
+            self.draw_opaque.sort_by_cached_key(|&id| {
+                let d2 = gpu_meshes[&id]
+                    .bounds
+                    .map_or(0.0, |b| b.centre.distance_squared(eye));
+                d2.to_bits()
+            });
         }
         for &id in &self.source_terrain {
             if !entity_in_space(world, id, space) {
@@ -1174,10 +1247,16 @@ impl Renderer {
                     .insert(&self.queue, Some(tid), &gpu_material, repeat);
             }
             let bind = gpu_material.bind;
-            if has_cutout_texels(&world.textures()[&tid].rgba) {
+            let rgba = &world.textures()[&tid].rgba;
+            if has_cutout_texels(rgba) {
                 self.cutout_albedo.insert(tid, bind.clone());
             } else {
                 self.cutout_albedo.remove(&tid);
+            }
+            if has_non_opaque_texels(rgba) {
+                self.non_opaque_albedo.insert(tid);
+            } else {
+                self.non_opaque_albedo.remove(&tid);
             }
             self.gpu_mesh_albedo.insert(tid, bind);
         }
@@ -1185,6 +1264,8 @@ impl Renderer {
             .retain(|id, _| world.textures().contains_key(id));
         self.cutout_albedo
             .retain(|id, _| self.gpu_mesh_albedo.contains_key(id));
+        self.non_opaque_albedo
+            .retain(|id| self.gpu_mesh_albedo.contains_key(id));
         if let Some(b) = self.bindless.as_mut() {
             b.table.retain(|id| world.textures().contains_key(&id));
             let p = &self.pipelines;

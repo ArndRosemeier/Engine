@@ -15,6 +15,7 @@ struct MeshGpuSource {
     local_bounds: Option<Bounds>,
     local_box: Option<Aabb>,
     sways: bool,
+    mesh_solid_depth: bool,
     shadow_lod: Option<(u32, u32)>,
 }
 
@@ -22,6 +23,13 @@ struct MeshGpuSource {
 /// scene and shadow vertex shaders test `surface3.w`).
 pub(crate) fn vertex_sways(profile: f32) -> bool {
     profile > 7.5 && profile < 10.5
+}
+
+/// Whether a vertex's alpha or surface profile can cause `fs_depth` to discard
+/// (vertex alpha < 0.999, broadleaf/needled foliage 6..7, leaf cards 8, or far
+/// vegetation silhouettes 10).
+pub(crate) fn vertex_may_discard_depth(color_a: f32, profile: f32) -> bool {
+    color_a < 0.999 || (profile > 5.5 && !(8.5..=9.5).contains(&profile))
 }
 
 pub struct GpuMesh {
@@ -62,6 +70,13 @@ pub struct GpuMesh {
     pub xform_rev: u64,
     /// Some vertices sway in the wind: its shadow changes every frame.
     pub sways: bool,
+    /// True when no opaque vertex has alpha < 0.999 or a discarding foliage /
+    /// vegetation profile, so it can use `depth_prepass_solid` when its
+    /// instances and albedo are also solid.
+    pub mesh_solid_depth: bool,
+    /// True when every active instance has `tint[3] >= 0.999` (no alpha fade
+    /// and no negative LOD cross-fade code).
+    pub instances_solid_depth: bool,
     /// The far sun cascade's coarser cut of the mesh ([`crate::mesh::BuiltMesh::shadow_lod`]):
     /// first index in `index_buf` and index count.
     pub shadow_lod: Option<(u32, u32)>,
@@ -103,6 +118,18 @@ impl GpuMesh {
         let local_bounds = Bounds::around(&mesh.positions);
         let local_box = Aabb::around(&mesh.positions);
         let sways = vertices.iter().any(|v| vertex_sways(v.surface3[3]));
+        let opaque_index_count = mesh.opaque_index_count.min(mesh.indices.len());
+        let mesh_solid_depth = if opaque_index_count == mesh.indices.len() {
+            !vertices
+                .iter()
+                .any(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
+        } else {
+            !mesh.indices[..opaque_index_count].iter().any(|&idx| {
+                vertices
+                    .get(idx as usize)
+                    .is_some_and(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
+            })
+        };
         Self::with_buffers(
             device,
             queue,
@@ -110,11 +137,12 @@ impl GpuMesh {
             MeshGpuSource {
                 geometry,
                 index_count: mesh.indices.len(),
-                opaque_index_count: mesh.opaque_index_count.min(mesh.indices.len()),
+                opaque_index_count,
                 vertex_count: mesh.positions.len(),
                 local_bounds,
                 local_box,
                 sways,
+                mesh_solid_depth,
                 shadow_lod,
             },
             instances,
@@ -141,6 +169,7 @@ impl GpuMesh {
                 local_bounds: src.local_bounds,
                 local_box: src.local_box,
                 sways: src.sways,
+                mesh_solid_depth: src.mesh_solid_depth,
                 shadow_lod: src.shadow_lod,
             },
             instances,
@@ -162,8 +191,10 @@ impl GpuMesh {
             local_bounds,
             local_box,
             sways,
+            mesh_solid_depth,
             shadow_lod,
         } = mesh;
+        let instances_solid_depth = instances.iter().all(|i| i.tint[3] >= 0.999);
         let instance_slots = arenas
             .instances
             .alloc(device, queue, instances, instances.len());
@@ -188,10 +219,18 @@ impl GpuMesh {
             world_box: box_over(local_box, instances),
             xform_rev: 0,
             sways,
+            mesh_solid_depth,
+            instances_solid_depth,
             shadow_lod,
             last_model: None,
             material: None,
         }
+    }
+
+    /// True when this draw is guaranteed never to `discard` in `fs_depth`, so
+    /// it can use the fragment-less `depth_prepass_solid` pipeline.
+    pub fn is_solid_depth(&self, has_non_opaque_albedo: bool) -> bool {
+        self.mesh_solid_depth && self.instances_solid_depth && !has_non_opaque_albedo
     }
 
     /// Its instance slots in the arena page, in bytes (all of its room).
@@ -272,6 +311,7 @@ impl GpuMesh {
     /// Draw nothing without touching the (non-empty) instance buffer.
     pub fn clear_instances(&mut self) {
         self.instance_count = 0;
+        self.instances_solid_depth = true;
         self.bounds = None;
         self.world_box = None;
     }
@@ -299,6 +339,7 @@ impl GpuMesh {
             );
         }
         self.instance_count = instances.len();
+        self.instances_solid_depth = instances.iter().all(|i| i.tint[3] >= 0.999);
         self.bounds = spread_over(self.local_bounds, instances);
         self.world_box = box_over(self.local_box, instances);
         reallocated
@@ -321,4 +362,30 @@ fn box_over(local: Option<Aabb>, instances: &[InstanceRaw]) -> Option<Aabb> {
         .iter()
         .map(|i| local.transformed(Mat4::from_cols_array_2d(&i.model)))
         .reduce(Aabb::union)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vertex_may_discard_depth;
+
+    #[test]
+    fn vertex_may_discard_depth_matches_fs_depth_rules() {
+        // Opaque solid profiles (default 0, stone/wood/bark 1..5, trunk 9) never discard.
+        for profile in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 9.0] {
+            assert!(
+                !vertex_may_discard_depth(1.0, profile),
+                "solid profile {profile} should stay on depth_prepass_solid"
+            );
+        }
+        // Foliage / leaf cards / far silhouettes (6, 7, 8, 10) discard in fs_depth.
+        for profile in [6.0, 7.0, 8.0, 10.0] {
+            assert!(
+                vertex_may_discard_depth(1.0, profile),
+                "vegetation profile {profile} must keep fs_depth"
+            );
+        }
+        // Any vertex alpha < 0.999 discards in fs_depth.
+        assert!(vertex_may_discard_depth(0.99, 0.0));
+        assert!(vertex_may_discard_depth(0.0, 9.0));
+    }
 }

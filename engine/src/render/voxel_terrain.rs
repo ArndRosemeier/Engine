@@ -1618,36 +1618,43 @@ impl VoxelTerrainGpu {
         if !self.present {
             return Vec::new();
         }
-        let mut out: Vec<(Range<u32>, i32, u32)> = self
-            .drawn
-            .iter()
-            .filter_map(|key| {
-                let node = self.nodes.get(key)?;
-                let bounds = node.bounds?;
-                if node.indices.is_empty() || !test(bounds) {
-                    return None;
-                }
-                Some((
-                    node.indices.start as u32..node.indices.end as u32,
-                    node.vertices.start as i32,
-                    node.slot,
-                ))
-            })
-            .collect();
-        out.extend(self.far.values().filter_map(|node| {
-            (!node.hidden && test(node.bounds)).then_some({
-                (
-                    node.indices.start as u32..node.indices.end as u32,
-                    node.vertices.start as i32,
-                    node.slot,
-                )
-            })
-        }));
+        let mut out = Vec::new();
+        self.visible_into(test, &mut out);
         out
+    }
+
+    fn visible_into(&self, test: impl Fn(Bounds) -> bool, out: &mut Vec<(Range<u32>, i32, u32)>) {
+        out.clear();
+        if !self.is_drawing() {
+            return;
+        }
+        out.extend(self.drawn.iter().filter_map(|key| {
+            let node = self.nodes.get(key)?;
+            let bounds = node.bounds?;
+            if node.indices.is_empty() || !test(bounds) {
+                return None;
+            }
+            Some((
+                node.indices.start as u32..node.indices.end as u32,
+                node.vertices.start as i32,
+                node.slot,
+            ))
+        }));
+        out.extend(self.far.values().filter_map(|node| {
+            (!node.hidden && test(node.bounds)).then_some((
+                node.indices.start as u32..node.indices.end as u32,
+                node.vertices.start as i32,
+                node.slot,
+            ))
+        }));
     }
 
     pub fn visible_in(&self, frustum: &Frustum) -> Vec<(Range<u32>, i32, u32)> {
         self.visible(|b| frustum.intersects(b))
+    }
+
+    pub fn visible_in_into(&self, frustum: &Frustum, out: &mut Vec<(Range<u32>, i32, u32)>) {
+        self.visible_into(|b| frustum.intersects(b), out);
     }
 
     /// Bind the voxel buffers and draw `draws` with the pipeline already set.

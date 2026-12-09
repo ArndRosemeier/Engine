@@ -60,6 +60,15 @@ pub enum ShadowViewKind {
     Lamp,
 }
 
+/// Per-frame sun shadow static cache counters reported alongside shadow GPU timings.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShadowCacheFrameStats {
+    pub hits: u32,
+    pub skips: u32,
+    pub fills: u32,
+    pub plain: u32,
+}
+
 struct ViewQueries {
     set: wgpu::QuerySet,
     resolve: wgpu::Buffer,
@@ -68,11 +77,18 @@ struct ViewQueries {
     kinds: std::sync::Mutex<Vec<ShadowViewKind>>,
     /// The views of the frame resolved last.
     resolved: std::sync::Mutex<Vec<ShadowViewKind>>,
+    /// This frame's static shadow cache stats, latched at resolve.
+    cache_frame: std::sync::Mutex<ShadowCacheFrameStats>,
+    cache_resolved: std::sync::Mutex<ShadowCacheFrameStats>,
     /// Per cascade (0..=4) and lamps: summed ms and views drawn.
     cascade_ms: [f64; 5],
     cascade_views: [u32; 5],
     lamp_ms: f64,
     lamp_views: u32,
+    cache_hits: u32,
+    cache_skips: u32,
+    cache_fills: u32,
+    cache_plain: u32,
 }
 
 /// Stamps inside the main scene pass (needs `TIMESTAMP_QUERY_INSIDE_PASSES`),
@@ -229,10 +245,16 @@ impl GpuProfiler {
                 }),
                 kinds: Default::default(),
                 resolved: Default::default(),
+                cache_frame: Default::default(),
+                cache_resolved: Default::default(),
                 cascade_ms: [0.0; 5],
                 cascade_views: [0; 5],
                 lamp_ms: 0.0,
                 lamp_views: 0,
+                cache_hits: 0,
+                cache_skips: 0,
+                cache_fills: 0,
+                cache_plain: 0,
             },
             written: std::sync::atomic::AtomicU32::new(0),
             resolved: std::sync::atomic::AtomicBool::new(false),
@@ -242,6 +264,15 @@ impl GpuProfiler {
     pub fn timestamp(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
         encoder.write_timestamp(&self.query_set, mark as u32);
         self.written.fetch_or(1 << mark as u32, Relaxed);
+    }
+
+    /// Record this frame's sun shadow static cache hits, skips, fills, and plain draws.
+    pub fn shadow_cache_stats(&self, stats: ShadowCacheFrameStats) {
+        *self
+            .views
+            .cache_frame
+            .lock()
+            .expect("profiler shadow cache lock") = stats;
     }
 
     /// This frame's shadow views, in the order their command buffers run.
@@ -315,6 +346,18 @@ impl GpuProfiler {
             .resolved
             .lock()
             .expect("profiler resolved views lock") = kinds;
+        let cache = std::mem::take(
+            &mut *self
+                .views
+                .cache_frame
+                .lock()
+                .expect("profiler shadow cache lock"),
+        );
+        *self
+            .views
+            .cache_resolved
+            .lock()
+            .expect("profiler resolved shadow cache lock") = cache;
     }
 
     /// Read this frame's timestamps and print the running average every
@@ -361,6 +404,17 @@ impl GpuProfiler {
                 .lock()
                 .expect("profiler resolved views lock"),
         );
+        let cache = std::mem::take(
+            &mut *self
+                .views
+                .cache_resolved
+                .lock()
+                .expect("profiler resolved shadow cache lock"),
+        );
+        self.views.cache_hits += cache.hits;
+        self.views.cache_skips += cache.skips;
+        self.views.cache_fills += cache.fills;
+        self.views.cache_plain += cache.plain;
         if !kinds.is_empty() {
             let stamps = read_stamps(device, &self.views.read, VIEW_STAMPS);
             let period = f64::from(self.timestamp_period_ns) / 1_000_000.0;
@@ -424,11 +478,23 @@ impl GpuProfiler {
                     v.lamp_ms / f64::from(v.lamp_views)
                 ));
             }
+            let cache_total = v.cache_hits + v.cache_fills + v.cache_plain;
+            if cache_total > 0 {
+                let hit_pct = 100.0 * f64::from(v.cache_hits) / f64::from(cache_total);
+                line.push_str(&format!(
+                    " cache={hit_pct:.0}%(hits={},skips={},fills={},plain={})",
+                    v.cache_hits, v.cache_skips, v.cache_fills, v.cache_plain
+                ));
+            }
             eprintln!("{line}");
             v.cascade_ms = [0.0; 5];
             v.cascade_views = [0; 5];
             v.lamp_ms = 0.0;
             v.lamp_views = 0;
+            v.cache_hits = 0;
+            v.cache_skips = 0;
+            v.cache_fills = 0;
+            v.cache_plain = 0;
             self.sums_ms = [0.0; 14];
             self.frames = 0;
         }
