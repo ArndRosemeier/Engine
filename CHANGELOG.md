@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.223 (2026-12-09)
+## 0.224 (2026-12-09)
 
 - Clothes that never clip: `AnimatedModel::dress` makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; `dress::clipping` measures it.
+
+## 0.223 (2026-12-09)
+
+- Lamp shadows take turns: each face of a lamp's shadow is drawn every third frame (World::set_lamp_shadow_refresh), so four shadowed lamps no longer redraw 24 faces of a town every frame
 
 ## 0.222 (2026-12-09)
 
