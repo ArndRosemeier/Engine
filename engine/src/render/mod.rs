@@ -900,6 +900,8 @@ pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu:
 }
 
 pub struct Renderer {
+    /// Set when the driver loses the device (see `Renderer::device_lost`).
+    device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// The window's surface. Shared with a loading screen's thread
     /// (`crate::loading_screen`), which presents to it while the world
     /// loads; whoever acquires an image holds the lock until it is shown.

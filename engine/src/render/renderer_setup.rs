@@ -5,6 +5,11 @@
 use super::*;
 
 impl Renderer {
+    /// Why the GPU device was lost (a driver reset after a hang), if it was.
+    pub fn device_lost(&self) -> Option<String> {
+        self.device_lost.lock().ok().and_then(|slot| slot.clone())
+    }
+
     /// `msaa`: the game's [`crate::Settings::msaa`] (`ENGINE_MSAA` wins).
     pub async fn new(
         window: std::sync::Arc<winit::window::Window>,
@@ -170,6 +175,28 @@ impl Renderer {
                     })?
             }
         };
+        // A driver reset (a GPU hang past the operating system's timeout)
+        // loses the device: say so at once and stop the game, instead of
+        // drawing nothing for ever.
+        let device_lost: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+        {
+            let lost = device_lost.clone();
+            let gpu = adapter.get_info().name;
+            device.set_device_lost_callback(move |reason, message| {
+                if reason == wgpu::DeviceLostReason::Destroyed {
+                    return;
+                }
+                let why = format!(
+                    "the GPU ({gpu}) stopped responding and its driver reset it \
+                     (device lost: {message}). This is an engine or driver bug: \
+                     keep hitch.log and the game's output and report it"
+                );
+                eprintln!("error: {why}");
+                if let Ok(mut slot) = lost.lock() {
+                    *slot = Some(why);
+                }
+            });
+        }
 
         let hdr_features = adapter.get_texture_format_features(HDR_FORMAT);
         stencil::init_scene_samples(choose_scene_samples(&adapter, msaa));
@@ -447,6 +474,7 @@ impl Renderer {
         let cloud_shadow = cloud_shadow::CloudShadowPass::new(&device);
         let portal_sight = portal_sight::PortalSight::new(&device);
         Ok(Self {
+            device_lost,
             ground_paint,
             pipeline_cache,
             pipeline_cache_settled: false,
