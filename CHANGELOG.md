@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.224 (2026-12-09)
 
-- Clothes that never clip: `AnimatedModel::dress` makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; `dress::clipping` measures it.
+- Clothes that never clip: `AnimatedModel::dress` makes garments follow the skin under them, blends loose cloth smoothly, leaves out what an outer garment covers and what still comes through in the body's clips; `dress::clipping` measures it; `Dresser` keeps its work per garment and pair, so later outfits of a body are quick.
 
 ## 0.223 (2026-12-09)
 
