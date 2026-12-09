@@ -28,9 +28,15 @@ impl Renderer {
                 let mut counts = self.occlusion.counts();
                 counts.tris_tested += self.instance_tris.tested;
                 counts.tris_hidden += self.instance_tris.hidden();
+                let mega_batches = self
+                    .mega_instances
+                    .as_ref()
+                    .filter(|_| self.mega_active)
+                    .map_or(0, |m| m.active_batch_count());
                 let candidates = self.gpu_scene.as_ref().map_or(0, |s| s.slots.len())
                     + self.draw_opaque.len()
-                    + self.batch_opaque.len();
+                    + self.batch_opaque.len()
+                    + mega_batches;
                 self.occlusion_auto.decide(candidates, counts)
             }
         };
@@ -50,11 +56,12 @@ impl Renderer {
         self.mark_gpu(&mut encoder, Mark::Start);
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
-            self.instance_tris = self.instance_tally.collect();
+            self.instance_tris = self.instance_tally.collect().add(self.mega_tally.collect());
             self.gpu_stats.occlusion_inst_ktris = self.instance_tris.tested / 1000;
             self.gpu_stats.occlusion_inst_hidden_ktris = self.instance_tris.hidden() / 1000;
         } else {
             self.instance_tally.clear();
+            self.mega_tally.clear();
             self.instance_tris = Default::default();
         }
         self.portal_sight.collect(&self.device);
@@ -293,6 +300,7 @@ impl Renderer {
             self.acquire_interval = None;
             self.occlusion.after_submit(&self.device);
             self.instance_tally.after_submit();
+            self.mega_tally.after_submit();
             self.portal_sight.after_submit();
             if let Some(profiler) = self.gpu_profiler.as_ref() {
                 let mut encoder =
@@ -370,6 +378,7 @@ impl Renderer {
         self.postprocess.after_submit(&self.device);
         self.occlusion.after_submit(&self.device);
         self.instance_tally.after_submit();
+        self.mega_tally.after_submit();
         self.portal_sight.after_submit();
         self.cpu_spans.mark("render.submit", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {
@@ -418,8 +427,13 @@ impl Renderer {
     /// buffers, textures, mesh count, texture count). For diagnostics.
     pub fn mesh_and_texture_bytes(&self) -> (u64, u64, usize, usize) {
         // Vertices, indices and instances: the arenas' pages.
-        // The GPU cull's compact pages, args and tables.
-        let meshes: u64 = self.arenas.reserved_bytes() + self.instance_cull.reserved_bytes();
+        // The GPU cull's compact pages, args and tables, plus the mega-buffer.
+        let meshes: u64 = self.arenas.reserved_bytes()
+            + self.instance_cull.reserved_bytes()
+            + self
+                .mega_instances
+                .as_ref()
+                .map_or(0, |m| m.reserved_bytes());
         let textures: u64 = self
             .gpu_textures
             .values()
@@ -963,7 +977,8 @@ impl Renderer {
         self.cpu_spans.mark("world.probes_fx", &mut t);
         let live = world.living_in();
         let scene_rows = self.sync_gpu_scene(world, live);
-        self.collect_draws(world, live, true, scene_rows.is_some());
+        self.mega_active = self.sync_mega_instances(world, live);
+        self.collect_draws(world, live, true, scene_rows.is_some(), self.mega_active);
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
                 .visible_in_into(&self.frustum, &mut self.main_voxel_draws);
@@ -975,6 +990,12 @@ impl Renderer {
         let submit = world.instance_submit();
         let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
             let frustum = self.frustum;
+            if self.mega_active {
+                if let Some(mega) = self.mega_instances.as_mut() {
+                    mega.begin_frame();
+                }
+                self.dispatch_mega_instances(encoder, &frustum, None);
+            }
             let selection = self.select_main_culls(world, &frustum);
             self.dispatch_instance_cull(
                 encoder,
@@ -1074,6 +1095,26 @@ impl Renderer {
                 // Instanced props: compact again, now also dropping the
                 // instances hidden behind the pyramid. The prepass above
                 // drew them all; the world pass draws only these.
+                let frustum = self.frustum;
+                if self.mega_active {
+                    let (test, pyramid) = self.occlusion.test_resources();
+                    let (test, pyramid) = (test.clone(), pyramid.clone());
+                    let (hiz, args, used, slots) = {
+                        let mega = self.mega_instances.as_mut().expect("mega active");
+                        let hiz = mega.hiz_bind(&self.device, &test, &pyramid);
+                        let (args, used) = mega.args_in_use();
+                        (hiz, args.clone(), used, mega.active_batch_slots())
+                    };
+                    self.mega_tally
+                        .before(&self.device, encoder, &args, used, slots, 1);
+                    self.dispatch_mega_instances(encoder, &frustum, Some(&hiz));
+                    {
+                        let mega = self.mega_instances.as_ref().expect("mega active");
+                        let (args, used) = mega.args_in_use();
+                        let args = args.clone();
+                        self.mega_tally.after(encoder, &args, used);
+                    }
+                }
                 let mut seen = HashSet::new();
                 let batches: Vec<EntityId> = self
                     .batch_opaque
@@ -1083,30 +1124,46 @@ impl Renderer {
                     .copied()
                     .filter(|id| seen.insert(*id))
                     .collect();
-                let (test, pyramid) = self.occlusion.test_resources();
-                let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
-                let frustum = self.frustum;
-                let slots = self.instance_cull.args_slots_of(&batches);
-                {
-                    let (args, used) = self.instance_cull.args_in_use();
-                    let args = args.clone();
-                    self.instance_tally
-                        .before(&self.device, encoder, &args, used, slots);
+                if !batches.is_empty() {
+                    let (test, pyramid) = self.occlusion.test_resources();
+                    let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
+                    // Exclude prototypes already tallied by `mega_tally` (mixed
+                    // opaque+translucent batches) so triangles are counted once.
+                    let tally_batches: Vec<EntityId> = if self.mega_active {
+                        batches
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                self.mega_instances
+                                    .as_ref()
+                                    .is_none_or(|m| !m.has_batch(*id))
+                            })
+                            .collect()
+                    } else {
+                        batches.clone()
+                    };
+                    let slots = self.instance_cull.args_slots_of(&tally_batches);
+                    {
+                        let (args, used) = self.instance_cull.args_in_use();
+                        let args = args.clone();
+                        self.instance_tally
+                            .before(&self.device, encoder, &args, used, slots, 2);
+                    }
+                    self.dispatch_instance_cull(
+                        encoder,
+                        &frustum,
+                        &batches,
+                        CullView::Main,
+                        Some(&hiz),
+                        main_cull.pack.as_ref().map(|p| &p.rows),
+                    );
+                    {
+                        let (args, used) = self.instance_cull.args_in_use();
+                        let args = args.clone();
+                        self.instance_tally.after(encoder, &args, used);
+                    }
+                    main_cull.compacted.extend(batches);
                 }
-                self.dispatch_instance_cull(
-                    encoder,
-                    &frustum,
-                    &batches,
-                    CullView::Main,
-                    Some(&hiz),
-                    main_cull.pack.as_ref().map(|p| &p.rows),
-                );
-                {
-                    let (args, used) = self.instance_cull.args_in_use();
-                    let args = args.clone();
-                    self.instance_tally.after(encoder, &args, used);
-                }
-                main_cull.compacted.extend(batches);
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
         }

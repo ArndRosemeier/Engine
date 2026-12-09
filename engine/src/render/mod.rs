@@ -21,6 +21,7 @@ mod lens_gpu;
 mod lights;
 mod material;
 mod material_table;
+mod mega_instance;
 mod mipgen;
 mod occlusion;
 mod particle_sort;
@@ -161,6 +162,14 @@ pub struct GpuFrameStats {
     /// Multi-draw calls the world pass sent its opaque meshes in (0 when
     /// it drew them one by one).
     pub multi_draws: u32,
+    /// Active opaque instanced batches collapsed into the unified GPU mega-buffer.
+    pub mega_batches: u32,
+    /// World-pass `multi_draw_indexed_indirect` calls emitted for mega-buffered
+    /// instanced batches.
+    pub mega_draws: u32,
+    /// Depth-prepass `multi_draw_indexed_indirect` calls emitted for
+    /// mega-buffered instanced batches.
+    pub mega_prepass_draws: u32,
 }
 
 impl GpuFrameStats {
@@ -184,7 +193,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -206,6 +215,9 @@ impl GpuFrameStats {
             self.portal_views,
             self.portal_views_hidden,
             self.multi_draws,
+            self.mega_batches,
+            self.mega_draws,
+            self.mega_prepass_draws,
         )
     }
 }
@@ -387,6 +399,7 @@ enum MultiPipe {
 
 /// Draws that share a texture and buffers, sent as one
 /// `multi_draw_indexed_indirect`.
+#[derive(Clone)]
 struct MultiGroup {
     /// Group 1 bind group (`None` for [`MultiPipe::SolidPrepass`]).
     albedo: Option<wgpu::BindGroup>,
@@ -412,6 +425,8 @@ enum GroupArgs {
     Occlusion,
     /// The GPU instance cull's packed rows for the main view.
     Culled,
+    /// The unified GPU instance mega-buffer's indirect draw args.
+    Mega,
 }
 
 /// A pass's opaque meshes as a few multi-draws, as professional engines
@@ -419,7 +434,7 @@ enum GroupArgs {
 /// `geometry.rs`), so every mesh with the same texture in the same pages
 /// goes out in one call whose per-mesh arguments sit in a buffer. Meshes
 /// the occlusion test decides take theirs from its packed rows; GPU-culled
-/// instanced props keep their own draws (in `rest`).
+/// instanced props go through [`GroupArgs::Mega`] (or `rest` on fallback).
 #[derive(Default)]
 struct MultiDraw {
     pipeline: Option<wgpu::RenderPipeline>,
@@ -434,6 +449,8 @@ struct MultiDraw {
     occlusion_args: Option<wgpu::Buffer>,
     /// The instance cull's packed rows.
     culled_args: Option<wgpu::Buffer>,
+    /// The unified mega-buffer's indirect draw args.
+    mega_args: Option<wgpu::Buffer>,
     /// The GPU scene's draw counts.
     draw_counts: Option<wgpu::Buffer>,
     rest: Option<wgpu::RenderBundle>,
@@ -457,6 +474,7 @@ impl MultiDraw {
                 GroupArgs::Own => self.args.as_ref(),
                 GroupArgs::Occlusion => self.occlusion_args.as_ref(),
                 GroupArgs::Culled => self.culled_args.as_ref(),
+                GroupArgs::Mega => self.mega_args.as_ref(),
             };
             let Some(args) = args else {
                 continue;
@@ -474,12 +492,9 @@ impl MultiDraw {
             };
             if bound_pipe != Some(target_pipe.0) {
                 pass.set_pipeline(target_pipe.1);
-                if bound_pipe == Some(MultiPipe::SolidPrepass)
-                    || target_pipe.0 == MultiPipe::SolidPrepass
-                {
-                    // Switching to/from the group-0-only layout invalidates group 1.
-                    bound_albedo = None;
-                }
+                // Switching between SolidPrepass, Plain and Bindless changes
+                // the group-1 bind group layout.
+                bound_albedo = None;
                 bound_pipe = Some(target_pipe.0);
             }
             if target_pipe.0 != MultiPipe::SolidPrepass {
@@ -525,6 +540,7 @@ struct MultiPlan {
     args: Vec<DrawIndexedArgs>,
     occlusion_args: Option<wgpu::Buffer>,
     culled_args: Option<wgpu::Buffer>,
+    mega_args: Option<wgpu::Buffer>,
     draw_counts: Option<wgpu::Buffer>,
     rest: Option<wgpu::RenderBundle>,
     indirect_draws: u32,
@@ -1193,8 +1209,16 @@ pub struct Renderer {
     next_scene_uniform_slot: usize,
     gpu_profiler: Option<GpuProfiler>,
     instance_cull: InstanceCull,
+    /// Unified GPU mega-buffer & multi-draw manager for opaque instanced prop
+    /// batches (with `MULTI_DRAW_INDIRECT`, unless `ENGINE_MEGA_INSTANCES=0`).
+    mega_instances: Option<mega_instance::MegaInstances>,
+    /// True during this frame's main view when `mega_instances` owns opaque
+    /// instanced batches (`batch_source_opaque`).
+    mega_active: bool,
     /// What the main view's per-instance occlusion test hides.
     instance_tally: instance_tally::InstanceTally,
+    /// What the mega-buffer per-instance occlusion test hides.
+    mega_tally: instance_tally::InstanceTally,
     instance_tris: instance_tally::InstanceTris,
     /// Skips meshes hidden behind others (see `occlusion.rs`).
     occlusion: occlusion::Occlusion,

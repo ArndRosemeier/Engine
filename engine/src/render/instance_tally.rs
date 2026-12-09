@@ -18,8 +18,11 @@ struct Entry {
     buffer: wgpu::Buffer,
     /// Bytes of one copy (the buffer holds two: before and after the test).
     half: u64,
-    /// The batches' args pair indices.
+    /// The batches' args indices.
     slots: Vec<u32>,
+    /// DrawIndexedArgs entries per slot (2 for InstanceCull opaque/translucent
+    /// pairs, 1 for MegaInstances single opaque args).
+    stride: usize,
     frame: u64,
     state: Arc<AtomicU8>,
 }
@@ -36,6 +39,13 @@ impl InstanceTris {
     pub fn hidden(&self) -> u64 {
         self.tested.saturating_sub(self.kept)
     }
+
+    pub fn add(self, other: Self) -> Self {
+        Self {
+            tested: self.tested + other.tested,
+            kept: self.kept + other.kept,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +60,9 @@ pub struct InstanceTally {
 
 impl InstanceTally {
     /// Copy the args as the view test left them, before the depth test.
-    /// `used` is the bytes of args in use, `slots` the tested batches' pairs.
+    /// `used` is the bytes of args in use, `slots` the tested batches' indices,
+    /// and `stride` the `DrawIndexedArgs` entries per slot (2 for
+    /// `InstanceCull`, 1 for `MegaInstances`).
     pub fn before(
         &mut self,
         device: &wgpu::Device,
@@ -58,6 +70,7 @@ impl InstanceTally {
         args: &wgpu::Buffer,
         used: u64,
         slots: Vec<u32>,
+        stride: usize,
     ) {
         self.pending = None;
         if used == 0 || slots.is_empty() {
@@ -74,6 +87,7 @@ impl InstanceTally {
                     buffer: read_buffer(device, used),
                     half: used,
                     slots: Vec::new(),
+                    stride,
                     frame: 0,
                     state: Arc::new(AtomicU8::new(IDLE)),
                 });
@@ -90,6 +104,7 @@ impl InstanceTally {
         self.frame += 1;
         entry.frame = self.frame;
         entry.slots = slots;
+        entry.stride = stride;
         encoder.copy_buffer_to_buffer(args, 0, &entry.buffer, 0, used);
         self.pending = Some(slot);
     }
@@ -141,7 +156,7 @@ impl InstanceTally {
                     |part: &[u8]| -> Vec<DrawIndexedArgs> { bytemuck::pod_collect_to_vec(part) };
                 let before = args(&bytes[..half]);
                 let after = args(&bytes[half..2 * half]);
-                self.latest = tally(&entry.slots, &before, &after);
+                self.latest = tally(&entry.slots, entry.stride, &before, &after);
             }
             entry.buffer.unmap();
             entry.state.store(IDLE, Ordering::Release);
@@ -155,10 +170,15 @@ impl InstanceTally {
     }
 }
 
-/// Sum the opaque draws (the first of each pair) of `slots`.
-fn tally(slots: &[u32], before: &[DrawIndexedArgs], after: &[DrawIndexedArgs]) -> InstanceTris {
+/// Sum the opaque draws of `slots` (each slot is `stride` args wide).
+fn tally(
+    slots: &[u32],
+    stride: usize,
+    before: &[DrawIndexedArgs],
+    after: &[DrawIndexedArgs],
+) -> InstanceTris {
     let tris = |args: &[DrawIndexedArgs], slot: u32| -> u64 {
-        args.get(slot as usize * 2).map_or(0, |a| {
+        args.get(slot as usize * stride).map_or(0, |a| {
             u64::from(a.index_count / 3) * u64::from(a.instance_count)
         })
     };
@@ -214,9 +234,17 @@ mod tests {
             args(600, 1),
             args(0, 0),
         ];
-        let t = tally(&[0, 1], &before, &after);
+        let t = tally(&[0, 1], 2, &before, &after);
         assert_eq!(t.tested, 100 * 10 + 20 * 4);
         assert_eq!(t.kept, 100 * 4 + 20 * 4);
         assert_eq!(t.hidden(), 600);
+
+        // Stride 1 (MegaInstances: one DrawIndexedArgs per batch).
+        let mega_before = [args(300, 10), args(60, 4)];
+        let mega_after = [args(300, 3), args(60, 4)];
+        let mt = tally(&[0, 1], 1, &mega_before, &mega_after);
+        assert_eq!(mt.tested, 100 * 10 + 20 * 4);
+        assert_eq!(mt.kept, 100 * 3 + 20 * 4);
+        assert_eq!(mt.hidden(), 700);
     }
 }

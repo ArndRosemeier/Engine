@@ -113,6 +113,26 @@ impl Renderer {
                 }
             }
         }
+        if self.mega_active {
+            if let Some(mega) = self.mega_instances.as_ref() {
+                for &proto in &self.batch_source_opaque {
+                    let Some(batch) = self.gpu_instance_batches.get(&proto) else {
+                        continue;
+                    };
+                    let want_cap = u32::try_from(batch.gpu.instance_capacity.max(1))
+                        .expect("batch capacity exceeds u32");
+                    match mega.slice_of(proto) {
+                        None => out.push(format!("{}: missing from mega-buffer pool", name(proto))),
+                        Some(slice) if slice.capacity != want_cap => out.push(format!(
+                            "{}: mega-buffer slice capacity {}, batch has {want_cap}",
+                            name(proto),
+                            slice.capacity
+                        )),
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
         out
     }
 }
@@ -143,11 +163,14 @@ impl Renderer {
             self.gpu_scene.as_ref().map_or(0, |s| s.slots.len()) + self.draw_opaque.len();
         let _ = writeln!(
             f,
-            "frame {}: {} entities, {} GPU meshes, {} drawn opaque, {} problems",
+            "frame {}: {} entities, {} GPU meshes, {} drawn opaque, mega {}/{} batches/draws (prepass {}), {} problems",
             self.audit_frame,
             entities,
             self.gpu_meshes.len(),
             drawn_opaque,
+            self.gpu_stats.mega_batches,
+            self.gpu_stats.mega_draws,
+            self.gpu_stats.mega_prepass_draws,
             found.len()
         );
         for line in found.iter().take(40) {
@@ -167,6 +190,9 @@ impl Renderer {
             self.gpu_meshes
                 .retain(|id, _| world.entity(*id).is_ok_and(|e| !e.has_cpu_mesh()));
             self.gpu_instance_batches.clear();
+            if let Some(mega) = self.mega_instances.as_mut() {
+                mega.clear();
+            }
             self.gpu_batch_sources_stale = true;
             self.synced_render_epoch = u64::MAX;
             self.draw_source_epoch = u64::MAX;

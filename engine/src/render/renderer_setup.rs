@@ -130,6 +130,7 @@ impl Renderer {
                 .contains(material_table::MATERIAL_TABLE_FEATURES)
             && adapter.limits().max_binding_array_elements_per_shader_stage
                 >= material_table::MATERIAL_TABLE_ELEMENTS
+            && material_table::trusted(&adapter.get_info())
             && !material_table::disabled_by_env();
         if texture_arrays {
             required_features |= material_table::MATERIAL_TABLE_FEATURES;
@@ -370,36 +371,49 @@ impl Renderer {
         ));
         // Independent parts compile on worker threads at once: startup
         // costs about the slowest part instead of the sum of all of them.
-        let (ssao, reflect, gi, voxel, sky, instance_cull, mut postprocess, taa, occlusion) =
-            std::thread::scope(|s| {
-                let (device, queue, depth) = (&device, &queue, &depth_texture);
-                let (w, h) = (config.width, config.height);
-                let resource_layout = &shadow.resource_layout;
-                let ssao = s.spawn(move || ssao::Ssao::new(device, depth, w, h));
-                let reflect = s.spawn(move || reflect::Reflect::new(device, queue, depth, w, h));
-                let gi = s.spawn(move || gi::GiVolume::new(device, resource_layout));
-                let voxel = s.spawn(move || voxel_terrain::VoxelTerrainGpu::new(device));
-                let sky = s.spawn(move || create_sky_pipelines(device, HDR_FORMAT));
-                let cull = s.spawn(move || InstanceCull::new(device));
-                let post = s.spawn(move || Postprocess::new(device, format, w, h));
-                let occlusion = s.spawn(move || {
-                    let mut o = occlusion::Occlusion::new(device, depth.sample_count());
-                    o.resize(device, depth);
-                    o
-                });
-                let taa = taa::Taa::new(device, depth, w, h);
-                (
-                    join_worker(ssao),
-                    join_worker(reflect),
-                    join_worker(gi),
-                    join_worker(voxel),
-                    join_worker(sky),
-                    join_worker(cull),
-                    join_worker(post),
-                    taa,
-                    join_worker(occlusion),
-                )
+        let mega_on = multi_draw && !mega_instance::disabled_by_env();
+        let (
+            ssao,
+            reflect,
+            gi,
+            voxel,
+            sky,
+            instance_cull,
+            mega_instances,
+            mut postprocess,
+            taa,
+            occlusion,
+        ) = std::thread::scope(|s| {
+            let (device, queue, depth) = (&device, &queue, &depth_texture);
+            let (w, h) = (config.width, config.height);
+            let resource_layout = &shadow.resource_layout;
+            let ssao = s.spawn(move || ssao::Ssao::new(device, depth, w, h));
+            let reflect = s.spawn(move || reflect::Reflect::new(device, queue, depth, w, h));
+            let gi = s.spawn(move || gi::GiVolume::new(device, resource_layout));
+            let voxel = s.spawn(move || voxel_terrain::VoxelTerrainGpu::new(device));
+            let sky = s.spawn(move || create_sky_pipelines(device, HDR_FORMAT));
+            let cull = s.spawn(move || InstanceCull::new(device));
+            let mega = s.spawn(move || mega_on.then(|| mega_instance::MegaInstances::new(device)));
+            let post = s.spawn(move || Postprocess::new(device, format, w, h));
+            let occlusion = s.spawn(move || {
+                let mut o = occlusion::Occlusion::new(device, depth.sample_count());
+                o.resize(device, depth);
+                o
             });
+            let taa = taa::Taa::new(device, depth, w, h);
+            (
+                join_worker(ssao),
+                join_worker(reflect),
+                join_worker(gi),
+                join_worker(voxel),
+                join_worker(sky),
+                join_worker(cull),
+                join_worker(mega),
+                join_worker(post),
+                taa,
+                join_worker(occlusion),
+            )
+        });
         postprocess.set_taa_views(&device, taa.history_views());
         shadow.set_ao_view(&device, ssao.view().clone());
         shadow.set_reflection_views(
@@ -667,7 +681,10 @@ impl Renderer {
             next_scene_uniform_slot: 0,
             gpu_profiler,
             instance_cull,
+            mega_instances,
+            mega_active: false,
             instance_tally: Default::default(),
+            mega_tally: Default::default(),
             instance_tris: Default::default(),
             occlusion: {
                 let mut o = occlusion;
