@@ -57,8 +57,7 @@ struct CullParams {
     first: u32,
     count: u32,
     group_base: u32,
-    /// Instances whose bounding sphere is smaller than this (m) are dropped.
-    min_radius: f32,
+    _pad: u32,
 }
 
 /// One range of one batch's instances to test.
@@ -110,9 +109,7 @@ struct CullParams {
     first: u32,
     count: u32,
     group_base: u32,
-    // Instances whose bounding sphere is smaller than this (m) are dropped:
-    // a shadow view whose texel is larger cannot show their shadow.
-    min_radius: f32,
+    _pad: u32,
 };
 
 struct DrawArgs {
@@ -257,7 +254,7 @@ fn compact(
     );
     let world_c = (model * vec4<f32>(job.centre, 1.0)).xyz;
     let world_r = job.radius * scale;
-    if world_r < params.min_radius || !intersects_sphere(world_c, world_r) {
+    if !intersects_sphere(world_c, world_r) {
         return;
     }
     EXTRA_TEST
@@ -875,10 +872,7 @@ impl InstanceCull {
 
     /// Compact each job's instances to those in `frustum` and, with `hiz`
     /// (a [`Self::hiz_bind`] group), not hidden behind the depth pyramid.
-    /// Instances whose bounding sphere is under `min_radius` (m) are
-    /// dropped (0 keeps all): see [`shadow_min_radius`].
     /// Each batch must appear once. Returns the dispatches recorded.
-    #[allow(clippy::too_many_arguments)]
     pub fn dispatch(
         &mut self,
         device: &wgpu::Device,
@@ -887,7 +881,6 @@ impl InstanceCull {
         frustum: &Frustum,
         jobs: &[CullJob<'_>],
         hiz: Option<&wgpu::BindGroup>,
-        min_radius: f32,
     ) -> u32 {
         if jobs.is_empty() {
             return 0;
@@ -969,7 +962,7 @@ impl InstanceCull {
                 first: u32::try_from(reset_first).expect("reset row exceeds u32"),
                 count: reset_count,
                 group_base: 0,
-                min_radius: 0.0,
+                _pad: 0,
             },
         );
         for &PageRun {
@@ -990,7 +983,7 @@ impl InstanceCull {
                         first: u32::try_from(job_first + first).expect("job row exceeds u32"),
                         count: u32::try_from(count).expect("job rows exceed u32"),
                         group_base: base,
-                        min_radius,
+                        _pad: 0,
                     },
                 );
                 rows.push((page, chunk));
@@ -1009,7 +1002,7 @@ impl InstanceCull {
                     first: u32::try_from(pack_first).expect("pack row exceeds u32"),
                     count: pack_count,
                     group_base: 0,
-                    min_radius: 0.0,
+                    _pad: 0,
                 },
             );
         }
@@ -1192,20 +1185,6 @@ fn params_bind(
     })
 }
 
-/// The smallest caster worth drawing into a shadow view whose texels are
-/// `texel` metres: one whose sphere is narrower than a texel cannot cast a
-/// shadow that view can show (it only adds speckle that the filter blurs
-/// away). The far sun cascade's texels are about 1.6 m, so the bushes,
-/// stones and props of a whole forest drop out of it, while trees, houses
-/// and towers stay.
-pub fn shadow_min_radius(texel: f32) -> f32 {
-    if texel.is_finite() && texel > 0.0 {
-        texel * 0.5
-    } else {
-        0.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1214,21 +1193,12 @@ mod tests {
 
     /// CPU compact matching the WGSL `compact` keep/drop test.
     fn compact_visible(frustum: &Frustum, local: Bounds, models: &[Mat4]) -> Vec<usize> {
-        compact_visible_min(frustum, local, models, 0.0)
-    }
-
-    fn compact_visible_min(
-        frustum: &Frustum,
-        local: Bounds,
-        models: &[Mat4],
-        min_radius: f32,
-    ) -> Vec<usize> {
         models
             .iter()
             .enumerate()
             .filter(|(_, model)| {
                 let world = local.transformed(**model);
-                world.radius >= min_radius && frustum.intersects_sphere(world.centre, world.radius)
+                frustum.intersects_sphere(world.centre, world.radius)
             })
             .map(|(i, _)| i)
             .collect()
@@ -1245,33 +1215,6 @@ mod tests {
         planes
             .iter()
             .all(|p| p.truncate().dot(centre) + p.w >= -radius)
-    }
-
-    #[test]
-    #[ignore = "full"]
-    fn shadow_views_drop_casters_smaller_than_a_texel() {
-        let frustum = looking_down_negative_z();
-        let local = Bounds {
-            centre: Vec3::ZERO,
-            radius: 0.5,
-        };
-        // A pebble (0.5 m sphere), a bush (1 m) and a tree (6 m), all in view.
-        let models = [0.5f32, 2.0, 12.0].map(|s| {
-            Mat4::from_translation(Vec3::new(0.0, 0.0, -50.0)) * Mat4::from_scale(Vec3::splat(s))
-        });
-        // The far sun cascade: 1.6 m texels.
-        let min = shadow_min_radius(1.6);
-        assert_eq!(
-            compact_visible_min(&frustum, local, &models, min),
-            vec![1, 2]
-        );
-        // A near cascade (0.03 m texels) keeps them all.
-        assert_eq!(
-            compact_visible_min(&frustum, local, &models, shadow_min_radius(0.03)),
-            vec![0, 1, 2]
-        );
-        assert_eq!(shadow_min_radius(0.0), 0.0);
-        assert_eq!(shadow_min_radius(f32::NAN), 0.0);
     }
 
     fn looking_down_negative_z() -> Frustum {

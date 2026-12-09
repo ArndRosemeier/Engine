@@ -694,7 +694,6 @@ impl Renderer {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch_instance_cull(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -703,7 +702,6 @@ impl Renderer {
         view: CullView,
         hiz: Option<&wgpu::BindGroup>,
         pack: Option<&HashMap<EntityId, u32>>,
-        min_radius: f32,
     ) {
         // Each batch once: its args are reset once per view.
         let mut seen = HashSet::with_capacity(ids.len());
@@ -740,15 +738,9 @@ impl Renderer {
         if jobs.is_empty() {
             return;
         }
-        let dispatches = self.instance_cull.dispatch(
-            &self.device,
-            &self.queue,
-            encoder,
-            frustum,
-            &jobs,
-            hiz,
-            min_radius,
-        );
+        let dispatches =
+            self.instance_cull
+                .dispatch(&self.device, &self.queue, encoder, frustum, &jobs, hiz);
         let job_count = u32::try_from(jobs.len()).expect("cull dispatch count exceeds u32");
         self.gpu_stats.compute_culls += job_count;
         self.gpu_stats.cull_views += 1;
