@@ -869,8 +869,7 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
         ),
     };
     // Measuring only (not merged): ENGINE_GROUND_PROBE bits skip parts of
-    // the voxel ground shader: 1 painted sets, 2 noise, 4 sward, 8 lighting,
-    // 16 sets one mip coarser, 32 no edge warp, 64 no triplanar.
+    // the voxel ground shader: 1 painted sets, 2 noise, 4 sward, 8 lighting.
     let probe: u32 = std::env::var("ENGINE_GROUND_PROBE")
         .ok()
         .and_then(|v| v.trim().parse().ok())
@@ -2344,10 +2343,7 @@ fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f
 
 // One layer, from above on gentle ground and from the side on steep.
 fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
-    var side = 1.0 - smoothstep(0.55, 0.75, geo.y);
-    if (GROUND_PROBE & 64u) != 0u {
-        side = 0.0;
-    }
+    let side = 1.0 - smoothstep(0.55, 0.75, geo.y);
     var out: GpSample;
     if side <= 0.0 {
         out = gp_flat(i, wp.xz, geo, far, dx, dy);
@@ -2539,22 +2535,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // Painted ground: texture sets where the generator's paint maps say,
     // their edges wandering a little so no map cell shows as a line.
     if gp.info.x > 0.5 && (GROUND_PROBE & 1u) == 0u {
-        var warp = vec2<f32>(0.0);
-        if (GROUND_PROBE & 32u) == 0u {
-            warp = vec2<f32>(
-                fbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
-                fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
-            ) - 0.5;
-        }
+        let warp = vec2<f32>(
+            fbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
+            fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
+        ) - 0.5;
         let wt = gp_weights(p.xz + warp * 1.4);
         var total = 0.0;
         for (var k = 0; k < wt.n; k++) {
             total += wt.w[k];
         }
         if total > 0.004 {
-            // Probe 16: one mip coarser (half the texels read).
-            let mip = select(1.0, 2.0, (GROUND_PROBE & 16u) != 0u);
-            let s = gp_surface(p, n0, wt, dpx * mip, dpy * mip);
+            let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
             // Broad brightness drift so repeats do not line up far off.
             var painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
