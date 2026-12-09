@@ -55,6 +55,10 @@ impl Default for ClothStyle {
 /// layer's own gap: a triangle between two particles must clear them too.
 const KEEP_OUT: f32 = 0.006;
 
+/// How loose a particle is when it swings as cloth (and the body has the
+/// last word on where it is).
+const SWINGS: f32 = 0.5;
+
 /// How strongly a partly pinned point is drawn to its skinned place each
 /// pass (times how pinned it is).
 const PIN: f32 = 0.1;
@@ -804,17 +808,16 @@ impl Cloth {
                     // before the passes: the passes then keep the cloth whole.
                     now[i] = now[i].lerp(tgt[i], f * s.shape);
                 }
-                for _ in 0..s.iterations {
-                    if std::env::var_os("ORDER").is_some() {
-                        for &(a, b, rest) in &cm.edges {
-                            relax(now, &free, a, b, rest, 1.0, true);
-                        }
-                        for &(a, b, rest) in &cm.bends {
-                            relax(now, &free, a, b, rest, s.bend, false);
-                        }
-                    }
+                // The passes, then one more where only the limbs and the
+                // layers under it move cloth that swings: whatever the cut
+                // and the seams ask, a body never shows through it.
+                for it in 0..=s.iterations {
+                    let last = it == s.iterations;
                     for i in 0..now.len() {
                         let f = free[i];
+                        if last && f < SWINGS {
+                            continue;
+                        }
                         if f <= 0.0 {
                             now[i] = tgt[i];
                             if !rides[i] {
@@ -871,7 +874,10 @@ impl Cloth {
                     for (e, &(a, b, _)) in cm.edges.iter().enumerate() {
                         let (ai, bi) = (a as usize, b as usize);
                         let mask = near[ai] | near[bi];
-                        if mask == 0 || free[ai] + free[bi] <= 0.0 {
+                        if mask == 0
+                            || free[ai] + free[bi] <= 0.0
+                            || (last && free[ai].min(free[bi]) < SWINGS)
+                        {
                             continue;
                         }
                         for (c, &(ca, cb, r)) in caps_now.iter().enumerate() {
@@ -915,13 +921,13 @@ impl Cloth {
                     }
                     // Cloth does not stretch (it may bunch up): last, so what is
                     // drawn is whole even where a limb pushed hard.
-                    if std::env::var_os("ORDER").is_none() {
-                    for &(a, b, rest) in &cm.edges {
-                        relax(now, &free, a, b, rest, 1.0, true);
-                    }
-                    for &(a, b, rest) in &cm.bends {
-                        relax(now, &free, a, b, rest, s.bend, false);
-                    }
+                    if !last {
+                        for &(a, b, rest) in &cm.edges {
+                            relax(now, &free, a, b, rest, 1.0, true);
+                        }
+                        for &(a, b, rest) in &cm.bends {
+                            relax(now, &free, a, b, rest, s.bend, false);
+                        }
                     }
                 }
             }
