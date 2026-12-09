@@ -264,33 +264,6 @@ impl Renderer {
         }
         let mut t = std::time::Instant::now();
         let mut selections = self.select_shadow_culls(world, &frustums);
-        // MEASURING ONLY (revert before merge): ENGINE_FAR_PROBE 16 leaves
-        // LOD level 0 batches out of the far cascade, 32 every level but the
-        // last, 64 batches that are no LOD level.
-        let far_probe = std::env::var("ENGINE_FAR_PROBE")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        if far_probe & (16 | 32 | 64) != 0 {
-            let mut level: HashMap<EntityId, (usize, usize)> = HashMap::new();
-            for set in world.lods.values() {
-                for (k, (id, _)) in set.levels.iter().enumerate() {
-                    level.insert(*id, (k, set.levels.len()));
-                }
-            }
-            let drop = |id: &EntityId| match level.get(id) {
-                Some(&(k, n)) => {
-                    (far_probe & 16 != 0 && k == 0) || (far_probe & 32 != 0 && k + 1 < n)
-                }
-                None => far_probe & 64 != 0,
-            };
-            for (sel, &slot) in selections.iter_mut().zip(&slots) {
-                if slot == shadow::FAR_CASCADE {
-                    sel.batch_draws.retain(|d| !drop(&d.id));
-                    sel.compact_batches.retain(|id| !drop(id));
-                }
-            }
-        }
         let changed_statics = self.sync_shadow_scene(world);
         if !changed_statics.is_empty() {
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
