@@ -4,7 +4,7 @@
 //! timed (the readback waits for the GPU, so frame pacing is not
 //! representative), and the average of the last `N` frames is printed:
 //!
-//! `gpu_profile frames=N voxel=… shadow=… gi=… ao=… scene=… water=… taa=… post=… ui=… total=…`
+//! `gpu_profile frames=N voxel=… shadow=… gi=… prepass=… ao=… scene=… water=… fx=… reflect=… motion=… taa=… lens=… post=… ui=… total=…`
 //!
 //! Where the GPU can stamp inside render passes, a second line splits the
 //! scene pass: sky, land (clipmap), grass, voxel, meshes, batches (instanced
@@ -28,15 +28,24 @@ pub enum Mark {
     AoDone = 5,
     SceneDone = 6,
     WaterDone = 7,
-    WorldDone = 8,
-    PostDone = 9,
-    UiDone = 10,
+    /// Spell volumes, effect lines and particles.
+    FxDone = 8,
+    /// The screen-space reflections' copy of the frame.
+    ReflectDone = 9,
+    /// Motion vectors of moving things (with TAA).
+    MotionDone = 10,
+    TaaDone = 11,
+    /// Depth of field and motion blur.
+    WorldDone = 12,
+    PostDone = 13,
+    UiDone = 14,
 }
 
-const QUERY_COUNT: u32 = 11;
+const QUERY_COUNT: u32 = 15;
 const QUERY_BYTES: u64 = QUERY_COUNT as u64 * wgpu::QUERY_SIZE as u64;
-const PHASES: [&str; 10] = [
-    "voxel", "shadow", "gi", "prepass", "ao", "scene", "water", "taa", "post", "ui",
+const PHASES: [&str; 14] = [
+    "voxel", "shadow", "gi", "prepass", "ao", "scene", "water", "fx", "reflect", "motion", "taa",
+    "lens", "post", "ui",
 ];
 
 /// Stamps round the shadow views: one before the first, one after each.
@@ -117,7 +126,7 @@ pub struct GpuProfiler {
     read_buffer: wgpu::Buffer,
     timestamp_period_ns: f32,
     every_frames: u32,
-    sums_ms: [f64; 10],
+    sums_ms: [f64; 14],
     frames: u32,
     scene: Option<SceneQueries>,
     views: ViewQueries,
@@ -195,7 +204,7 @@ impl GpuProfiler {
             read_buffer,
             timestamp_period_ns,
             every_frames,
-            sums_ms: [0.0; 10],
+            sums_ms: [0.0; 14],
             frames: 0,
             scene,
             views: ViewQueries {
@@ -418,7 +427,7 @@ impl GpuProfiler {
             v.cascade_views = [0; 5];
             v.lamp_ms = 0.0;
             v.lamp_views = 0;
-            self.sums_ms = [0.0; 10];
+            self.sums_ms = [0.0; 14];
             self.frames = 0;
         }
     }
