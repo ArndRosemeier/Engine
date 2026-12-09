@@ -350,6 +350,7 @@ impl ClothRig {
                 particle_normals(&at, &c.tris, c.flip)
             })
             .collect();
+        #[allow(clippy::needless_range_loop)] // split_at_mut by k
         for k in 0..meshes.len() {
             let (lower, rest) = meshes.split_at_mut(k);
             let c = &mut rest[0];
@@ -682,7 +683,6 @@ impl Cloth {
             .collect();
         let s = self.style;
         let last_caps = std::mem::take(&mut self.last_caps);
-        let caps = caps;
         for (k, cm) in self.rig.meshes.iter().enumerate() {
             // Inner cloth simulated before this one: where it is now.
             for (q, sc) in skin.iter_mut().zip(&self.rig.skin_cloth) {
@@ -844,7 +844,7 @@ impl Cloth {
                             let keep = (cm.beyond[i] + KEEP_OUT).min(made);
                             if h < keep && side_ok(d, n) {
                                 now[i] += n * (keep - h);
-                                }
+                            }
                         }
                         // Out of the limbs, on the side it was on.
                         for (c, &(a, b, r)) in caps_now.iter().enumerate() {

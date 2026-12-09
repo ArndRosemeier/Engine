@@ -345,7 +345,11 @@ impl Dresser {
                     continue;
                 }
                 // (What of them is cloth depends on the other garments worn.)
-                let pk = (ikey.clone(), okey.clone(), push_key(&model, imeshes, omeshes));
+                let pk = (
+                    ikey.clone(),
+                    okey.clone(),
+                    push_key(&model, imeshes, omeshes),
+                );
                 if !self.pairs.contains_key(&pk) {
                     let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
                     self.pairs.insert(pk.clone(), cut);
@@ -1673,8 +1677,25 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
     let mut bones: Vec<usize> = by_bone.keys().copied().collect();
     bones.sort_unstable();
     for j in bones {
-        let Some(c) = main[j] else { continue };
-        let (start, end) = (at[j], at[c]);
+        let (start, end) = match (main[j], sk.parents[j]) {
+            (Some(c), _) => (at[j], at[c]),
+            // A last bone (no joint after it): on from its parent's bone as
+            // far as its skin reaches.
+            (None, Some(p)) if at[j].distance(at[p]) > 1e-4 => {
+                let axis = (at[j] - at[p]).normalize();
+                let mut along: Vec<f32> = by_bone[&j]
+                    .iter()
+                    .map(|q| (*q - at[j]).dot(axis))
+                    .filter(|t| *t > 0.0)
+                    .collect();
+                if along.len() < 20 {
+                    continue;
+                }
+                along.sort_by(f32::total_cmp);
+                (at[j], at[j] + axis * along[(along.len() - 1) * 95 / 100])
+            }
+            _ => continue,
+        };
         let length = start.distance(end);
         if length < 0.15 {
             continue;
@@ -1922,9 +1943,16 @@ fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
 /// Whether face `f` of garment `outer`, `gap` over a point of garment
 /// `inner`, swings off it as cloth: loose ([`loose_face`]), unless it lies on
 /// loose cloth, which carries it along (see [`crate::cloth`]).
-fn swings(meshes: &[SkinMesh], outer: usize, inner: usize, posed: &Posed, f: usize, gap: f32) -> bool {
-    let carried = gap <= 2.0 * crate::cloth::ON_LAYER
-        && meshes[inner].push.iter().any(|p| p[0] > 0.0);
+fn swings(
+    meshes: &[SkinMesh],
+    outer: usize,
+    inner: usize,
+    posed: &Posed,
+    f: usize,
+    gap: f32,
+) -> bool {
+    let carried =
+        gap <= 2.0 * crate::cloth::ON_LAYER && meshes[inner].push.iter().any(|p| p[0] > 0.0);
     loose_face(&meshes[outer], posed, f) && !carried
 }
 
@@ -1937,8 +1965,10 @@ const POKE: f32 = 0.015;
 /// where it was made, by at most [`POKE`]: as covered by it as the points
 /// under it (gap 0).
 fn poking(grid: &TriGrid, outer: &Posed, p: Vec3, n: Vec3) -> Option<(f32, usize)> {
-    grid.hit_where(outer, p + n * 1e-4, -n, POKE, |f| outer.face_normal(f).dot(n) > 0.0)
-        .map(|(_, f)| (0.0, f))
+    grid.hit_where(outer, p + n * 1e-4, -n, POKE, |f| {
+        outer.face_normal(f).dot(n) > 0.0
+    })
+    .map(|(_, f)| (0.0, f))
 }
 
 /// A key for what of `inner` and `outer` is loose cloth.
@@ -2191,7 +2221,9 @@ mod tests {
         joint_of: impl Fn(f32) -> [f32; 2],
         material: &str,
     ) -> SkinMesh {
-        let (rings, sides) = (8usize, 12usize);
+        // Rings about as close as a real mesh's (dressing reads the skin by
+        // its points).
+        let (rings, sides) = ((((y1 - y0) / 0.04).ceil() as usize).max(8), 12usize);
         let mut m = SkinMesh {
             positions: vec![],
             normals: vec![],
@@ -2310,8 +2342,37 @@ mod tests {
         assert_eq!(after.total(), 0, "{after}");
         // And the skin deep under the sleeve is left out; near its cuffs it stays.
         let skin_tris = dressed.meshes[0].indices.len() / 3;
-        assert!(skin_tris < 8 * 12 * 2, "covered skin is cut: {skin_tris}");
+        let whole = body().meshes[0].indices.len() / 3;
+        assert!(
+            skin_tris < whole,
+            "covered skin is cut: {skin_tris} of {whole}"
+        );
         assert!(skin_tris > 0);
+    }
+
+    #[test]
+    fn a_loose_skirt_is_cloth_that_stays_outside_a_bending_limb() {
+        // A wide tube hanging round the limb, held only at its top.
+        let body = || arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
+        let mut skirt = tube(0.09, 0.9, 1.9, sleeve_w, "skirt");
+        for (p, n) in skirt.positions.iter_mut().zip(&mut skirt.normals) {
+            if p.y > 1.8 {
+                // The waistband lies on the skin.
+                let r = Vec3::new(p.x, 0.0, p.z).normalize() * 0.056;
+                *p = Vec3::new(r.x, p.y, r.z);
+                *n = r.normalize();
+            }
+        }
+        let skirt = arm(vec![skirt]);
+        let mut dressed = body();
+        let layers = dressed
+            .dress(&[(&skirt, 1.0)], &DressStyle::skin(&["skin"]))
+            .unwrap();
+        let rig = dressed.cloth.clone().expect("the skirt is loose cloth");
+        assert!(rig.particles() > 0);
+        // Simulated through the bend, nothing of the limb comes through.
+        let after = clipping(&dressed, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
+        assert_eq!(after.total(), 0, "{after}");
     }
 
     #[test]
