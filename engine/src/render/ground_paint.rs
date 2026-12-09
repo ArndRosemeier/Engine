@@ -265,6 +265,18 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             // wild; read texel by texel).
             ground_map(17),
             ground_map(18),
+            // The ground's value-noise lattice (see GROUND_NOISE_WGSL).
+            wgpu::BindGroupLayoutEntry {
+                binding: 19,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            sampler(20),
             wgpu::BindGroupLayoutEntry {
                 binding: 15,
                 visibility: wgpu::ShaderStages::FRAGMENT,
@@ -427,6 +439,8 @@ impl SwardTex {
 
 pub(crate) struct GroundPaintGpu {
     bind: wgpu::BindGroup,
+    /// The value-noise lattice and its repeating, filtering sampler.
+    noise: (wgpu::TextureView, wgpu::Sampler),
     /// The sward's grass map and far map.
     swards: [SwardTex; 2],
     arrays: [wgpu::TextureView; 3],
@@ -462,6 +476,7 @@ impl GroundPaintGpu {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let swards = [SwardTex::new(device, 1), SwardTex::new(device, 1)];
+        let noise = noise_lattice(device, queue);
         let bind = Self::make_bind(
             device,
             layout,
@@ -471,9 +486,11 @@ impl GroundPaintGpu {
             &swards,
             &map_sampler,
             &params,
+            &noise,
         );
         Self {
             bind,
+            noise,
             swards,
             arrays,
             layer_sampler,
@@ -520,6 +537,7 @@ impl GroundPaintGpu {
         swards: &[SwardTex; 2],
         map_sampler: &wgpu::Sampler,
         params: &wgpu::Buffer,
+        noise: &(wgpu::TextureView, wgpu::Sampler),
     ) -> wgpu::BindGroup {
         fn view(binding: u32, v: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
@@ -550,6 +568,11 @@ impl GroundPaintGpu {
                 wgpu::BindGroupEntry {
                     binding: 15,
                     resource: params.as_entire_binding(),
+                },
+                view(19, &noise.0),
+                wgpu::BindGroupEntry {
+                    binding: 20,
+                    resource: wgpu::BindingResource::Sampler(&noise.1),
                 },
             ],
         })
@@ -667,9 +690,64 @@ impl GroundPaintGpu {
                 &self.swards,
                 &self.map_sampler,
                 &self.params,
+                &self.noise,
             );
         }
     }
+}
+
+/// Lattice cells along each side of the ground's noise texture.
+pub(crate) const NOISE_CELLS: u32 = 64;
+
+/// Random values at the lattice points of the ground's value noise, four
+/// independent ones per point (one scalar noise, one three-channel noise),
+/// in a repeating 3D texture. Filtered at a smoothstepped coordinate, one
+/// fetch gives what eight hashes and a trilinear blend gave before: the
+/// voxel ground's noise was a sixth of its cost (Oakhaven market, RTX 5070
+/// at 4K). Seeded, so every run draws the same ground.
+fn noise_lattice(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::TextureView, wgpu::Sampler) {
+    use wgpu::util::DeviceExt;
+    let n = NOISE_CELLS;
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        // splitmix64
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) as u8
+    };
+    let bytes: Vec<u8> = (0..n * n * n * 4).map(|_| next()).collect();
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("ground-noise-lattice"),
+            size: wgpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: n,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        &bytes,
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("ground-noise-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    (view, sampler)
 }
 
 /// Where the blades start to thin, as a share of the grass's reach.

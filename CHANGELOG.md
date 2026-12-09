@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.227 (2026-12-09)
+
+- The voxel ground's noise comes from one texture fetch instead of eight hashes: the same look, cheaper to draw
+
 ## 0.226 (2026-12-09)
 
 - Automatic occlusion culling weighs what it hides by triangles and counts instanced props (stalls, crates, plants) too, so it switches on in towns where it pays
