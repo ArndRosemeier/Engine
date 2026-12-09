@@ -1387,6 +1387,11 @@ data is on the GPU when it shows. `world.hide_loading(0.8)` gives the window
 back and fades the screen out over the world (`f.alpha`, painted on the main
 thread for those frames). `paint` runs on two threads, so it captures only
 copies; the skin gets its own memory there (`UiSkin::detached`).
+Pictures in it: `ui.skin(f.skin, f.time).image_texture(path, px, repeat)` gives
+a skin image's egui texture for meshes of your own (a tunnel in perspective
+lined with paintings, stone tiled along its walls); list those paths with
+`LoadingScreen::images(&paths, tiled)` so the main thread reads them as well and
+the fade shows them at once.
 `world.loading_stats()` says how many frames the screen showed and its longest
 wait. A screenshot (a verify shot) taken while it is up shows the screen: the
 main thread presents that one frame itself. `examples/loading_screen` blocks for 0.4 s per step under one.

@@ -502,6 +502,8 @@ impl App {
                     self.loading_fade = None;
                 }
                 if let Some(thread) = self.loading.as_ref() {
+                    // The screen's images, read here too for the fade.
+                    thread.screen.warm(ui, time);
                     if shot_due || world.has_screenshot_queued() {
                         thread
                             .screen

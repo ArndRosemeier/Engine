@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.227 (2026-12-09)
+
+- Loading screens can draw pictures in meshes of their own: SkinUi::image_texture gives a skin image's texture (tiling if asked), and LoadingScreen::images reads them on the main thread too, so the fade shows them
+
 ## 0.226 (2026-12-09)
 
 - Automatic occlusion culling weighs what it hides by triangles and counts instanced props (stalls, crates, plants) too, so it switches on in towns where it pays
