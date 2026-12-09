@@ -175,7 +175,7 @@ impl Renderer {
             );
         }
         self.mark_gpu(&mut encoder, Mark::FxDone);
-        {
+        if world.screen_space_reflections().is_some() {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
             let projection = taa::jittered(camera.projection_matrix(aspect), self.taa_jitter);
@@ -192,6 +192,8 @@ impl Renderer {
                 view_proj,
                 world.render_origin(),
             );
+        } else {
+            self.reflect.clear_captured();
         }
         self.mark_gpu(&mut encoder, Mark::ReflectDone);
         // TAA, and the upscale to the window's size when the scene is drawn
@@ -462,9 +464,13 @@ impl Renderer {
         let buffers: u64 = self
             .gpu_skinned_meshes
             .values()
-            .flat_map(|(m, _)| m)
-            .map(GpuSkinnedMesh::buffer_bytes)
+            .map(GpuSkinnedModel::buffer_bytes)
             .sum::<u64>()
+            + self
+                .gpu_skinned
+                .values()
+                .map(GpuSkinnedEntity::deformed_bytes)
+                .sum::<u64>()
             + self.crowd.buffer_bytes();
         let (n, maps) = self.skinned_maps.usage();
         (buffers, maps, n)
@@ -925,6 +931,7 @@ impl Renderer {
             &self.shadow.cloud_view,
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
+        self.encode_skinning(encoder, world);
         self.encode_shadow_pass(encoder, recorded, world);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);

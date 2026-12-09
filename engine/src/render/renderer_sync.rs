@@ -334,10 +334,21 @@ impl Renderer {
         world.finalize_animated_poses();
         let animated: Vec<(&EntityId, &crate::world::AnimatedEntity)> =
             world.animated_entities().collect();
-        // Compute world bounds in parallel for models already uploaded.
+        // Compute world bounds in parallel for models already uploaded whose
+        // pose or transform actually changed since the last bounds update.
         let skinned_reach = &self.skinned_reach;
-        let compute_bounds = |&(_, anim): &(&EntityId, &crate::world::AnimatedEntity)| {
+        let gpu_skinned = &self.gpu_skinned;
+        let compute_bounds = |&(id, anim): &(&EntityId, &crate::world::AnimatedEntity)| {
             let key = Arc::as_ptr(anim.animator.model()) as usize;
+            let pose_rev = anim.animator.pose_rev();
+            if let Some(gpu) = gpu_skinned.get(id) {
+                if gpu.model_key == key
+                    && gpu.bounds_rev == pose_rev
+                    && gpu.bounds_transform == anim.transform
+                {
+                    return Some(gpu.bounds);
+                }
+            }
             let joints = anim
                 .animator
                 .cached_skin_matrices()
@@ -353,9 +364,9 @@ impl Renderer {
                 animated.iter().map(compute_bounds).collect()
             };
         self.cpu_spans.mark("sync.poses", &mut t);
-        // A model's first drawing: its vertices, morph table, reach and
-        // map hashes are made on a background thread (SkinPrep); here only
-        // the buffers and maps go up (see the spans below).
+        // A model's first drawing: its static/source vertices, solid tags,
+        // morph table, reach and map hashes are made on a background thread
+        // (SkinPrep); here only the GPU buffers and maps go up.
         let mut new_model_ms = 0.0_f32;
         for (i, (id, anim)) in animated.into_iter().enumerate() {
             let joints = anim
@@ -380,9 +391,9 @@ impl Renderer {
                 let uploaded: Vec<GpuSkinnedMesh> = model
                     .meshes
                     .iter()
-                    .zip(prep.vertices.iter().zip(&prep.lods))
-                    .map(|(m, (vertices, lods))| {
-                        GpuSkinnedMesh::upload(
+                    .enumerate()
+                    .map(|(mi, m)| {
+                        GpuSkinnedMesh::upload_static(
                             &self.device,
                             &self.queue,
                             &self.pipelines.albedo_layout,
@@ -390,15 +401,27 @@ impl Renderer {
                             &self.pipelines.neutral_maps,
                             &mut self.skinned_maps,
                             m,
-                            m,
-                            vertices,
-                            lods,
+                            &prep.static_vertices[mi],
+                            prep.vertex_offsets[mi],
+                            prep.solid[mi],
+                            &prep.lods[mi],
                         )
                     })
                     .collect();
-                let table = skinned::upload_morph_table(&self.device, &prep.morph_table);
+                let source_buf = skinned::upload_skin_sources(&self.device, &prep.source_vertices);
+                let morph_table = skinned::upload_morph_table(&self.device, &prep.morph_table);
+                let total_vertices = u32::try_from(prep.source_vertices.len())
+                    .expect("skinned model vertex count exceeds u32");
                 new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
-                self.gpu_skinned_meshes.insert(key, (uploaded, table));
+                self.gpu_skinned_meshes.insert(
+                    key,
+                    GpuSkinnedModel {
+                        meshes: uploaded,
+                        source_buf,
+                        morph_table,
+                        total_vertices,
+                    },
+                );
                 self.skinned_reach.insert(key, prep.reach);
                 self.gpu_stats.skinned_model_uploads += 1;
             }
@@ -408,6 +431,7 @@ impl Renderer {
                     .expect("a model's reach comes with its meshes")
                     .bounds(joints, anim.transform)
             });
+            let pose_rev = anim.animator.pose_rev();
             // A new model on the same character (an outfit change): new buffers.
             if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
                 self.gpu_skinned.remove(id);
@@ -415,31 +439,23 @@ impl Renderer {
             match self.gpu_skinned.get_mut(id) {
                 Some(gpu) => {
                     gpu.bounds = bounds;
-                    gpu.update(
-                        &self.queue,
-                        anim.transform,
-                        joints,
-                        &anim.animator.shown_morph_weights(),
-                    );
-                    self.gpu_stats.skinned_pose_writes += 1;
+                    gpu.bounds_rev = pose_rev;
+                    gpu.bounds_transform = anim.transform;
                 }
                 None => {
-                    let (meshes, morphs) = self
-                        .gpu_skinned_meshes
-                        .get(&key)
-                        .expect("uploaded above")
-                        .clone();
+                    let model = self.gpu_skinned_meshes.get(&key).expect("uploaded above");
                     self.gpu_stats.skinned_new += 1;
-                    let mut gpu = GpuSkinnedEntity::from_shared_meshes(
+                    let mut gpu = GpuSkinnedEntity::from_model(
                         &self.device,
-                        &self.skinned.joint_bind_layout,
-                        meshes,
-                        &morphs,
+                        &self.skinned.compute_skin_layout,
+                        model,
                         anim.transform,
                         joints,
                         &anim.animator.shown_morph_weights(),
                     );
                     gpu.bounds = bounds;
+                    gpu.bounds_rev = pose_rev;
+                    gpu.bounds_transform = anim.transform;
                     gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
                 }
@@ -461,6 +477,104 @@ impl Renderer {
             if ms >= 0.2 {
                 self.cpu_spans.note(name, ms);
             }
+        }
+    }
+
+    /// Single-pass GPU compute skinning for every character visible in the
+    /// main view, any active sun/lamp shadow view, a portal view, or a
+    /// reflection probe capture this frame. Culled and frozen-pose characters
+    /// skip joint uploads and compute dispatches completely.
+    pub(super) fn encode_skinning(&mut self, encoder: &mut wgpu::CommandEncoder, world: &World) {
+        if self.gpu_skinned.is_empty() {
+            return;
+        }
+        let live = world.living_in();
+        let camera = Self::main_scene_camera(world);
+        let look = camera.target() - camera.eye();
+        let has_portals = world.portal_recursion() > 0
+            && look.length_squared() > 0.0
+            && world
+                .visible_portals(camera.eye(), look, live)
+                .is_ok_and(|p| !p.is_empty());
+        let probes: Vec<_> = world
+            .reflection_probe_slots()
+            .map(|(i, p, v)| (i, *p, v))
+            .collect();
+        let has_probes = !probes.is_empty() && self.reflect.will_capture(&probes);
+
+        let sun = world.shadows().is_some();
+        let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
+        let focus = world.camera().target();
+        let view_focus = self.shadow.view_cascade_focus();
+        let mut sun_frustums: Vec<(usize, Frustum)> = Vec::new();
+        if sun {
+            for c in 0..shadow::CASCADE_COUNT {
+                if c != shadow::FAR_CASCADE && self.shadow_draw[c] {
+                    sun_frustums.push((c, Frustum::from_view_projection(self.shadow_vp[c])));
+                }
+            }
+        }
+        let lamp_frustums: Vec<Frustum> = self
+            .shadow
+            .lamps
+            .frame_views
+            .iter()
+            .map(|vp| Frustum::from_view_projection(*vp))
+            .collect();
+
+        let mut dispatches: Vec<(EntityId, usize)> = Vec::new();
+        for (id, anim) in world.animated_entities() {
+            let Some(gpu) = self.gpu_skinned.get_mut(id) else {
+                continue;
+            };
+            let visible = if (has_probes && anim.space() == live) || has_portals {
+                true
+            } else if anim.space() != live || world.room_hidden(*id) {
+                false
+            } else if self.frustum.intersects(gpu.bounds) {
+                true
+            } else {
+                let t = anim.transform.w_axis.truncate();
+                let in_sun = sun_frustums.iter().any(|&(c, frustum)| {
+                    if !frustum.intersects(gpu.bounds) {
+                        return false;
+                    }
+                    if c == shadow::VIEW_CASCADE {
+                        view_focus.is_some_and(|v| t.distance(v) <= far + 16.0)
+                    } else {
+                        t.distance(focus) <= far + 16.0
+                    }
+                });
+                in_sun || lamp_frustums.iter().any(|f| f.intersects(gpu.bounds))
+            };
+            let Some(joints) = anim.animator.cached_skin_matrices() else {
+                continue;
+            };
+            let morphs = anim.animator.shown_morph_weights();
+            if let Some(slot) = gpu.prepare_frame(
+                &self.queue,
+                visible,
+                anim.transform,
+                anim.animator.pose_rev(),
+                joints,
+                &morphs,
+            ) {
+                dispatches.push((*id, slot));
+                self.gpu_stats.skinned_pose_writes += 1;
+            }
+        }
+        if dispatches.is_empty() {
+            return;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("skinned-compute"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.skinned.compute_skin);
+        for (id, slot) in dispatches {
+            let gpu = &self.gpu_skinned[&id];
+            pass.set_bind_group(0, &gpu.skin_binds[slot], &[]);
+            pass.dispatch_workgroups(gpu.total_vertices.div_ceil(skinned::SKIN_WORKGROUP), 1, 1);
         }
     }
 

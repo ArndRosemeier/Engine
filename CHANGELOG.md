@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.238 (2026-12-09)
+
+- Faster characters, occlusion pyramid, and reflections without changing visual quality: single-pass GPU compute skinning with ping-pong deformed buffers, coarse pose/upload culling, and solid submesh depth-only prepass; multi-mip LDS compute Hi-Z pyramid downsampling; leaner SSR with cached capture bindings, separate R16Float depth plane, and probe skip on clean hits
+
 ## 0.237 (2026-12-09)
 
 - Faster TAA, post-processing, SSAO, sky, GI and water without changing visual quality: zero-copy TAA/lens/post ping-pong, LDS compute TAAU with fused RCAS, parallel compute eye adaptation, Rg11b10Ufloat bloom, single-fetch screen AO, late sky and Rgba16Float hardware-filtered sky-view LUT, ping-pong GI probes with 1-tap sun visibility, and frustum early-out for water

@@ -1171,6 +1171,7 @@ impl Animator {
         if duration <= 0.0 {
             return;
         }
+        let had_fade = self.fade.is_some();
         if let Some(f) = self.fade.as_mut() {
             f.elapsed += dt;
             let d = self
@@ -1190,13 +1191,16 @@ impl Animator {
                 self.fade = None;
             }
         }
+        let prev_time = self.time;
         self.time += dt * self.rate();
         if self.looping {
             self.time = self.time.rem_euclid(duration);
         } else {
             self.time = self.time.clamp(0.0, duration);
         }
-        self.invalidate_fk();
+        if had_fade || self.time != prev_time {
+            self.invalidate_fk();
+        }
         if was_action && !self.looping && self.time >= duration {
             if let Some(state) = self.action_resume.take() {
                 self.looping = true;
@@ -1273,6 +1277,11 @@ impl Animator {
         );
         self.cache.fk_rev = if mutated_fk { 0 } else { self.fk_rev };
         self.cache.final_rev = self.pose_rev;
+    }
+
+    /// Monotonic revision bumped whenever any pose input (FK or IK) changes.
+    pub(crate) fn pose_rev(&self) -> u64 {
+        self.pose_rev
     }
 
     /// Whether [`Self::finalize_pose`] has cached the current final pose.

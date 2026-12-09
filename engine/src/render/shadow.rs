@@ -13,7 +13,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use super::skinned::SkinnedVertex;
+use super::skinned::{DeformedVertex, SkinnedInstanceRaw};
 use super::terrain_shadow::{GroundSource, HorizonMap};
 
 const _: () = assert!(MAX_JOINTS == 128);
@@ -758,34 +758,16 @@ const SKINNED_DEPTH_WGSL: &str = r#"
 
 struct VsIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) uv: vec2<f32>,
-    @location(4) joints: vec4<u32>,
-    @location(5) weights: vec4<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
-    @location(15) morph: u32,
 };
 
 @vertex
 fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var skin = mat4x4<f32>(
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-        vec4<f32>(0.0),
-    );
-    skin += bones.m[v.joints.x] * v.weights.x;
-    skin += bones.m[v.joints.y] * v.weights.y;
-    skin += bones.m[v.joints.z] * v.weights.z;
-    skin += bones.m[v.joints.w] * v.weights.w;
-    let bind = morph_vertex(v.morph, v.position, v.normal);
-    let world = model * (skin * vec4<f32>(bind.p, 1.0));
-    return cascade * world;
+    return cascade * (model * vec4<f32>(v.position, 1.0));
 }
 "#;
 
@@ -1139,6 +1121,7 @@ fn decal_entries(
 /// What the lit shaders read for reflections; see `reflect.rs`.
 pub struct ReflectResources {
     pub ssr_view: wgpu::TextureView,
+    pub ssr_depth_view: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
     pub probe_view: wgpu::TextureView,
     pub uniform: wgpu::Buffer,
@@ -1495,12 +1478,7 @@ pub(super) fn refresh_override() -> Option<u32> {
 }
 
 impl ShadowGpu {
-    pub fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        settings: ShadowSettings,
-        joint_layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, settings: ShadowSettings) -> Self {
         let map_size = settings.map_size.max(1);
         let atlas_size = settings.atlas_size.max(1);
 
@@ -1733,9 +1711,7 @@ impl ShadowGpu {
         });
         let skinned_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shadow-skinned-depth"),
-            source: wgpu::ShaderSource::Wgsl(
-                format!("{}{SKINNED_DEPTH_WGSL}", super::skinned::SKIN_WGSL).into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(SKINNED_DEPTH_WGSL.into()),
         });
 
         let mesh_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1743,12 +1719,6 @@ impl ShadowGpu {
             bind_group_layouts: &[&cascade_layout],
             push_constant_ranges: &[],
         });
-        let skinned_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("shadow-skinned-depth-layout"),
-                bind_group_layouts: &[&cascade_layout, joint_layout],
-                push_constant_ranges: &[],
-            });
 
         let depth_state = wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
@@ -1805,23 +1775,13 @@ impl ShadowGpu {
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         });
 
-        let skinned_instance = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![
-                6 => Float32x4,
-                7 => Float32x4,
-                8 => Float32x4,
-                9 => Float32x4,
-            ],
-        };
         let skinned_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shadow-skinned-depth"),
-            layout: Some(&skinned_pipeline_layout),
+            layout: Some(&mesh_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &skinned_shader,
                 entry_point: Some("vs_main"),
-                buffers: &[SkinnedVertex::LAYOUT, skinned_instance],
+                buffers: &[DeformedVertex::POS_LAYOUT, SkinnedInstanceRaw::CUR_LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: None,
@@ -1922,6 +1882,16 @@ impl ShadowGpu {
             binding: 26,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 27,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
             count: None,
         });
         entries
@@ -2067,6 +2037,10 @@ impl ShadowGpu {
             binding: 26,
             resource: wgpu::BindingResource::Sampler(&self.noise.1),
         });
+        out.push(wgpu::BindGroupEntry {
+            binding: 27,
+            resource: wgpu::BindingResource::TextureView(&self.reflect.ssr_depth_view),
+        });
         out
     }
 
@@ -2076,9 +2050,11 @@ impl ShadowGpu {
         &mut self,
         device: &wgpu::Device,
         ssr_view: wgpu::TextureView,
+        ssr_depth_view: wgpu::TextureView,
         probe_view: wgpu::TextureView,
     ) {
         self.reflect.ssr_view = ssr_view;
+        self.reflect.ssr_depth_view = ssr_depth_view;
         self.reflect.probe_view = probe_view;
         self.rebuild_resource_bind(device);
     }
@@ -2590,5 +2566,10 @@ mod tests {
             "expected 42.0 at the centre vertex, got {}",
             pixels[0]
         );
+    }
+
+    #[test]
+    fn skinned_depth_shader_is_valid_wgsl() {
+        crate::render::assert_valid_wgsl(SKINNED_DEPTH_WGSL);
     }
 }
