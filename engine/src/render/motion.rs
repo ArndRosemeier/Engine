@@ -388,13 +388,7 @@ impl Renderer {
                 &self.motion.bind,
             );
         }
-        // MEASURING ONLY (revert before merge): ENGINE_SKIN_PROBE bit 2
-        // leaves characters out of the motion pass.
-        let skin_probe = std::env::var("ENGINE_SKIN_PROBE")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .unwrap_or(0);
-        let Some(pipeline) = pipeline.filter(|_| skin_probe & 2 == 0) else {
+        let Some(pipeline) = pipeline else {
             return;
         };
         pass.set_pipeline(pipeline);
