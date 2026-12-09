@@ -72,6 +72,8 @@ struct App {
     pointer_locked: bool,
     /// The window is borderless fullscreen right now.
     fullscreen: bool,
+    /// Ctrl, Alt, Shift and the logo key as last reported by the window.
+    modifiers: winit::keyboard::ModifiersState,
     /// `ENGINE_HITCH_MS`, which wins over the world's own setting.
     hitch_ms: Option<f32>,
     /// The machine's CPU times when last read, when that was, and the
@@ -175,6 +177,7 @@ impl App {
             fps_frames: 0,
             pointer_locked: false,
             fullscreen: false,
+            modifiers: winit::keyboard::ModifiersState::empty(),
             hitch_ms: hitch_threshold_ms()?,
             machine_cpu: None,
             machine_at: now,
@@ -1015,6 +1018,26 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let WindowEvent::ModifiersChanged(m) = &event {
+            self.modifiers = m.state();
+        }
+        // Ctrl+Enter (or Alt+Enter) flips full screen. The key goes to
+        // neither egui nor the game, so a menu's "Enter confirms" or a
+        // chat line's "Enter sends" does not fire with it.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            if self.world.fullscreen_shortcut()
+                && is_fullscreen_shortcut(key.physical_key, self.modifiers)
+            {
+                if key.state == ElementState::Pressed && !key.repeat {
+                    let on = !self.world.fullscreen();
+                    self.world.set_fullscreen(on);
+                    if let Some(window) = self.window.clone() {
+                        self.apply_fullscreen(&window, on);
+                    }
+                }
+                return;
+            }
+        }
         if let (Some(window), Some(ui)) = (self.window.as_ref(), self.ui_backend.as_mut()) {
             let _consumed = ui.on_window_event(window, &event);
         }
@@ -1464,6 +1487,18 @@ fn format_error_chain(error: &EngineError) -> String {
     message
 }
 
+/// Enter (either one) with Ctrl or Alt held: the full screen shortcut.
+fn is_fullscreen_shortcut(
+    key: winit::keyboard::PhysicalKey,
+    modifiers: winit::keyboard::ModifiersState,
+) -> bool {
+    use winit::keyboard::{KeyCode, PhysicalKey};
+    matches!(
+        key,
+        PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+    ) && (modifiers.control_key() || modifiers.alt_key())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{engine_spans_line, parse_bool_env_value, run_callback_until_fatal};
@@ -1478,6 +1513,26 @@ mod tests {
         ]);
         assert_eq!(line, "  engine       render.world 9.5, sync.meshes 5.5\n");
         assert_eq!(engine_spans_line(&[("tick.sky", 0.2)]), "");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn fullscreen_shortcut_is_ctrl_or_alt_enter_only() {
+        use super::is_fullscreen_shortcut;
+        use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+        let enter = PhysicalKey::Code(KeyCode::Enter);
+        assert!(is_fullscreen_shortcut(enter, ModifiersState::CONTROL));
+        assert!(is_fullscreen_shortcut(enter, ModifiersState::ALT));
+        assert!(is_fullscreen_shortcut(
+            PhysicalKey::Code(KeyCode::NumpadEnter),
+            ModifiersState::CONTROL
+        ));
+        assert!(!is_fullscreen_shortcut(enter, ModifiersState::empty()));
+        assert!(!is_fullscreen_shortcut(enter, ModifiersState::SHIFT));
+        assert!(!is_fullscreen_shortcut(
+            PhysicalKey::Code(KeyCode::KeyF),
+            ModifiersState::CONTROL
+        ));
     }
 
     #[test]

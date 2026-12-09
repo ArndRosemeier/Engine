@@ -457,8 +457,9 @@ impl World {
     }
 
     /// Ask for the window to be borderless fullscreen (`true`) or windowed
-    /// again. Applied by the window loop after the frame; a game usually
-    /// flips it on Alt+Enter: `world.set_fullscreen(!world.fullscreen())`.
+    /// again. Applied by the window loop after the frame. The player can
+    /// also flip it with Ctrl+Enter or Alt+Enter (see
+    /// [`World::set_fullscreen_shortcut`]); `fullscreen()` follows that.
     /// Headless runs only remember it.
     pub fn set_fullscreen(&mut self, on: bool) {
         self.fullscreen = on;
@@ -466,6 +467,18 @@ impl World {
 
     pub fn fullscreen(&self) -> bool {
         self.fullscreen
+    }
+
+    /// Whether Ctrl+Enter and Alt+Enter flip full screen (on by default).
+    /// The engine takes that key press: neither egui nor `frame.input` sees
+    /// it, so Enter in a menu or chat line does not fire with it. Turn it
+    /// off when the game wants those keys for something else.
+    pub fn set_fullscreen_shortcut(&mut self, on: bool) {
+        self.fullscreen_shortcut = on;
+    }
+
+    pub fn fullscreen_shortcut(&self) -> bool {
+        self.fullscreen_shortcut
     }
 
     pub fn pointer_lock(&self) -> bool {
