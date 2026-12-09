@@ -1184,6 +1184,27 @@ world.set_animated_model(hero, Arc::new(dressed))?; // on every equip change
 A garment skinned in another rest pose, or to a joint the body lacks, is
 refused with the joint's name. Skin under a garment can be dropped by editing
 the body mesh's `indices` before the swap.
+
+**Clothes that never clip: `dress` and the clipping meter.** A garment fitted
+in the rest pose is skinned with its own weights; once the body moves, skin
+and cloth that blend their joints differently drift apart and the skin comes
+through. `AnimatedModel::dress` puts a whole outfit on so that it can't: cloth
+on the skin takes the skin's own weights (the two move as one), loose cloth
+(a skirt between the legs, a wide sleeve) blends smoothly between those parts,
+skin and inner garments an outer one covers are not drawn (except near its
+hem, cuffs and collar), and with `.checked_in(clips, steps)` whatever still
+comes through in the body's own clips is left out too. `dress::clipping`
+poses the dressed model on the CPU and counts what comes through: put it in
+a test over every body and outfit (Solvane's wardrobe gate does).
+```rust,ignore
+use engine::dress::{clipping, DressStyle};
+let mut dressed = body.clone(); // skin whole: dress before hiding skin yourself
+let style = DressStyle::skin(&["skin_body", "head"]).checked_in(&["idle", "walk"], 24);
+let layers = dressed.dress(&[(&hose, 2.15), (&tunic, 2.6)], &style)?; // (garment, layer)
+let check = clipping(&dressed, &layers, "walk", &[0.1, 0.4, 0.7])?;
+assert_eq!(check.total(), 0, "{check}");
+```
+Dressing takes a few hundred milliseconds: do it on a thread.
 `world.layer_weight(id, "upper")` says how strongly one shows. Press L in
 `examples/characters` to compare with a whole-body clip.
 
