@@ -40,19 +40,13 @@ pub struct ClothStyle {
 impl Default for ClothStyle {
     fn default() -> Self {
         ClothStyle {
-            iterations: std::env::var("CLOTH_IT")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(8),
+            iterations: 8,
             damping: 0.94,
             gravity: 9.81,
             reach: 0.3,
             bend: 0.1,
             max_step: 1.0 / 120.0,
-            shape: std::env::var("CLOTH_SHAPE")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0.03),
+            shape: 0.05,
         }
     }
 }
@@ -60,6 +54,10 @@ impl Default for ClothStyle {
 /// How far (metres) cloth stays out from the surfaces under it besides its
 /// layer's own gap: a triangle between two particles must clear them too.
 const KEEP_OUT: f32 = 0.006;
+
+/// How strongly a partly pinned point is drawn to its skinned place each
+/// pass (times how pinned it is).
+const PIN: f32 = 0.1;
 
 /// How far (metres) beyond a limb's capsule cloth counts as near it for a
 /// step.
@@ -110,6 +108,10 @@ struct ClothMesh {
     /// Per particle, per entry of `under`: how far over that point it was
     /// made (it is never pushed further out than that by it).
     under_h: Vec<Vec<f32>>,
+    /// Every skin point under any of this mesh's particles at rest (index
+    /// into the rig's skin list): what the cloth looks for under it as it
+    /// moves (a skirt swung onto the thigh rests on the thigh's front).
+    below: Vec<u32>,
     /// Per particle and collider: how far (metres) from the collider's axis
     /// it was made. A limb never pushes cloth further out than that, so the
     /// cloth's own shape is at rest where it was made (a capsule is rounder
@@ -137,6 +139,62 @@ const UNDER_REACH: f32 = 0.1;
 /// How far (metres) to the side of a skin point a particle may be and still
 /// be held out by it, plus half of how far out it is.
 const UNDER_SIDE: f32 = 0.02;
+
+/// How far (metres) round a particle at rest skin points are looked for
+/// under it as it moves: a wide skirt swung onto a thigh.
+const BELOW_REACH: f32 = 0.25;
+
+/// How far (metres) round a moving particle skin points count as under it.
+const UNDER_NOW: f32 = 0.05;
+
+/// The skin points under each particle where it is now (besides those under
+/// it at rest), with how far over them it may be pushed (no further than it
+/// was made over the skin under it at rest).
+fn under_now(
+    cm: &ClothMesh,
+    skin: &[(Vec3, Vec3)],
+    now: &[Vec3],
+    free: &[f32],
+    rides: &[bool],
+) -> Vec<Vec<(u32, f32)>> {
+    let key = |p: Vec3| {
+        (
+            (p.x / UNDER_NOW).floor() as i32,
+            (p.y / UNDER_NOW).floor() as i32,
+            (p.z / UNDER_NOW).floor() as i32,
+        )
+    };
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for &k in &cm.below {
+        cells.entry(key(skin[k as usize].0)).or_default().push(k);
+    }
+    let mut out = vec![vec![]; now.len()];
+    let mut near: Vec<(f32, u32)> = vec![];
+    for (i, &p) in now.iter().enumerate() {
+        if free[i] <= 0.0 && !rides[i] {
+            continue;
+        }
+        let (cx, cy, cz) = key(p);
+        near.clear();
+        for x in cx - 1..=cx + 1 {
+            for y in cy - 1..=cy + 1 {
+                for z in cz - 1..=cz + 1 {
+                    for &k in cells.get(&(x, y, z)).map_or(&[][..], |l| l.as_slice()) {
+                        let (q, n) = skin[k as usize];
+                        let d = p - q;
+                        if d.length() < UNDER_NOW && side_ok(d, n) {
+                            near.push((d.length(), k));
+                        }
+                    }
+                }
+            }
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let made = cm.under_h[i].iter().copied().fold(f32::MAX, f32::min);
+        out[i] = near.iter().take(4).map(|&(_, k)| (k, made)).collect();
+    }
+    out
+}
 
 /// Whether an offset `d` from a skin point with normal `n` is over that
 /// point (not far off to its side).
@@ -187,13 +245,15 @@ impl ClothRig {
                 continue;
             };
             let mine = layer_of.get(&mi).copied().unwrap_or(f32::MAX);
+            let mut below: std::collections::HashSet<u32> = Default::default();
             for (i, &v) in c.vertex.iter().enumerate() {
                 let p = m.positions[v as usize];
                 let (cx, cy, cz) = key(p);
                 let mut near: Vec<(f32, u32, f32)> = vec![];
-                for x in cx - 1..=cx + 1 {
-                    for y in cy - 1..=cy + 1 {
-                        for z in cz - 1..=cz + 1 {
+                let span = (BELOW_REACH / cell).ceil() as i32;
+                for x in cx - span..=cx + span {
+                    for y in cy - span..=cy + span {
+                        for z in cz - span..=cz + span {
                             for &k in cells.get(&(x, y, z)).map_or(&[][..], |l| l.as_slice()) {
                                 if point_layer[k as usize] >= mine {
                                     continue;
@@ -203,6 +263,13 @@ impl ClothRig {
                                 let (q, n) = (sm.positions[sv as usize], sm.normals[sv as usize]);
                                 let d = p - q;
                                 let h = d.dot(n);
+                                if d.length() < BELOW_REACH && h > 0.0 {
+                                    let at = *used.entry(k).or_insert_with(|| {
+                                        skin_list.push(points[k as usize]);
+                                        (skin_list.len() - 1) as u32
+                                    });
+                                    below.insert(at);
+                                }
                                 if d.length() < UNDER_REACH {
                                     let over = h > 0.0;
                                     near.push((d.length(), k | if over { 0 } else { 1 << 31 }, h));
@@ -238,17 +305,8 @@ impl ClothRig {
                     c.edge_clear.push(e.distance(x));
                 }
             }
-            if std::env::var_os("CLOTH_DEBUG").is_some() {
-                let with = c.under.iter().filter(|u| !u.is_empty()).count();
-                let free = c.free.iter().filter(|f| **f > 0.0).count();
-                eprintln!(
-                    "cloth {}: {} particles, {} free, {} over skin",
-                    m.material,
-                    c.vertex.len(),
-                    free,
-                    with
-                );
-            }
+            c.below = below.into_iter().collect();
+            c.below.sort_unstable();
             meshes.push((mine, c));
         }
         // Inner layers first: each rests on what is under it. Where it lies
@@ -262,6 +320,16 @@ impl ClothRig {
             .iter()
             .enumerate()
             .map(|(k, c)| (c.mesh, k))
+            .collect();
+        // Each cloth's normals at rest as the simulation reckons them, so a
+        // layer resting on it is carried on the side it lies on.
+        let rest_normals: Vec<Vec<Vec3>> = meshes
+            .iter()
+            .map(|c| {
+                let m = &model.meshes[c.mesh];
+                let at: Vec<Vec3> = c.vertex.iter().map(|&v| m.positions[v as usize]).collect();
+                particle_normals(&at, &c.tris, c.flip)
+            })
             .collect();
         for k in 0..meshes.len() {
             let (lower, rest) = meshes.split_at_mut(k);
@@ -300,9 +368,14 @@ impl ClothRig {
                                 if lower[k2].free[p2 as usize] <= 0.0 {
                                     gap = gap.min(d);
                                 }
-                                let depth = (p - q).dot(n);
+                                // Only cloth it lies outside of, whose
+                                // simulated normal faces the way its own does
+                                // (not the inside of a cuff or a hem).
+                                let rn = rest_normals[k2][p2 as usize];
+                                let depth = (p - q).dot(rn);
                                 if lower[k2].free[p2 as usize] > 0.0
                                     && d < FOLLOW_REACH
+                                    && rn.dot(n) > 0.0
                                     && depth > -0.002
                                 {
                                     on_cloth.push((d, k2 as u32, p2, depth.max(0.0)));
@@ -326,16 +399,6 @@ impl ClothRig {
                 } else {
                     c.free[i] = c.free[i].min(lies);
                 }
-            }
-        }
-        if std::env::var_os("CLOTH_DEBUG").is_some() {
-            for c in &meshes {
-                eprintln!(
-                    "rests {}: {} free, {} carried",
-                    model.meshes[c.mesh].material,
-                    c.free.iter().filter(|f| **f > 0.0).count(),
-                    c.follow.iter().filter(|f| !f.is_empty()).count()
-                );
             }
         }
         let skin_cloth = skin_list
@@ -505,6 +568,7 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
     let under_h = vec![vec![]; vertex.len()];
     let clear = vec![];
     Some(ClothMesh {
+        below: vec![],
         mesh: mi,
         under,
         under_h,
@@ -639,10 +703,13 @@ impl Cloth {
                 free[i] = 0.0;
             }
             let mut target = target;
+            let mut rides = vec![false; target.len()];
             for &(i, at) in &carried {
                 target[i] = at;
+                rides[i] = true;
             }
             let (now, was) = (&mut self.now[k], &mut self.was[k]);
+            let moved_under = under_now(cm, &skin, now, &free, &rides);
             let from_target = self
                 .last_target
                 .get(k)
@@ -718,28 +785,40 @@ impl Cloth {
                     let v = (now[i] - was[i]) * damping;
                     was[i] = now[i];
                     now[i] += v + Vec3::NEG_Y * s.gravity * h * h;
+                    // Drawn towards its skinned place (its cut) once a step,
+                    // before the passes: the passes then keep the cloth whole.
+                    now[i] = now[i].lerp(tgt[i], f * s.shape);
                 }
                 for _ in 0..s.iterations {
+                    if std::env::var_os("ORDER").is_some() {
+                        for &(a, b, rest) in &cm.edges {
+                            relax(now, &free, a, b, rest, 1.0, true);
+                        }
+                        for &(a, b, rest) in &cm.bends {
+                            relax(now, &free, a, b, rest, s.bend, false);
+                        }
+                    }
                     for i in 0..now.len() {
                         let f = free[i];
                         if f <= 0.0 {
                             now[i] = tgt[i];
-                            continue;
+                            if !rides[i] {
+                                continue;
+                            }
                         }
-                        // Drawn towards its skinned place: firmly where partly
-                        // pinned, gently (its cut) where free.
-                        now[i] = now[i].lerp(tgt[i], (1.0 - f) * 0.5 + f * s.shape);
+                        // Held to its skinned place where partly pinned.
+                        now[i] = now[i].lerp(tgt[i], (1.0 - f) * PIN);
                         // Never strays further than `reach` from it.
                         let d = now[i] - tgt[i];
                         let max = s.reach * f;
-                        if d.length() > max {
+                        if d.length() > max && !rides[i] {
                             now[i] = tgt[i] + d.normalize_or_zero() * max;
                         }
                         // Outside the skin under it.
                         for (&k, &made) in cm.under[i]
                             .iter()
                             .zip(&cm.under_h[i])
-                            .filter(|_| std::env::var_os("CLOTH_NOUNDER").is_none())
+                            .chain(moved_under[i].iter().map(|(k, h)| (k, h)))
                         {
                             let (q, n) = skin[k as usize];
                             let d = now[i] - q;
@@ -747,7 +826,7 @@ impl Cloth {
                             let keep = (cm.beyond[i] + KEEP_OUT).min(made);
                             if h < keep && side_ok(d, n) {
                                 now[i] += n * (keep - h);
-                            }
+                                }
                         }
                         // Out of the limbs, on the side it was on.
                         for (c, &(a, b, r)) in caps_now.iter().enumerate() {
@@ -821,20 +900,13 @@ impl Cloth {
                     }
                     // Cloth does not stretch (it may bunch up): last, so what is
                     // drawn is whole even where a limb pushed hard.
+                    if std::env::var_os("ORDER").is_none() {
                     for &(a, b, rest) in &cm.edges {
                         relax(now, &free, a, b, rest, 1.0, true);
                     }
                     for &(a, b, rest) in &cm.bends {
                         relax(now, &free, a, b, rest, s.bend, false);
                     }
-                }
-                for _ in 0..std::env::var("CLOTH_CLOSE")
-                    .ok()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0)
-                {
-                    for &(a, b, rest) in &cm.edges {
-                        relax(now, &free, a, b, rest, 1.0, true);
                     }
                 }
             }

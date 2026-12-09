@@ -361,6 +361,10 @@ impl Dresser {
                 }
             }
         }
+        // The cloth, whole: what is left out under other layers below is not
+        // drawn, but still holds the cloth together (a tunic's skirt hangs
+        // from its body under a jerkin).
+        let rig = crate::cloth::ClothRig::of(&model, &layers);
         for (mi, m) in model.meshes.iter_mut().enumerate() {
             let (c, t) = (covered.get(&mi), through.get(&mi));
             if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
@@ -379,7 +383,6 @@ impl Dresser {
                 .collect();
             m.indices = kept;
         }
-        let rig = crate::cloth::ClothRig::of(&model, &layers);
         model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
         Ok((model, layers))
     }
@@ -779,13 +782,11 @@ fn clipping_within(
                 .filter_map(|&v| {
                     let (p, n) = (rest[i].p[v as usize], rest[i].n[v as usize]);
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
-                        // Under loose cloth that hangs off it (simulated, see
-                        // `cloth`) nothing is left out: that cloth moves on its
-                        // own. Cloth lying on it is checked as any other.
-                        .filter(|(gap, f)| {
+                        // Under cloth that swings off it (see `cloth`) nothing
+                        // is left out: that cloth moves on its own.
+                        .filter(|&(gap, f)| {
                             !any_face
-                                || *gap <= 2.0 * crate::cloth::ON_LAYER
-                                || !loose_face(&model.meshes[outer.mesh], &rest[o], *f)
+                                || !swings(&model.meshes, outer.mesh, inner.mesh, &rest[o], f, gap)
                         })
                         .map(|(gap, _)| (v, gap))
                 })
@@ -1698,10 +1699,6 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
             if radius > 0.45 * length {
                 continue;
             }
-            // The half at the joint starts a radius in, so its round end
-            // stays on the limb and does not bulge into the hip or the
-            // shoulder above it.
-            let a = if half == 0 { (a + radius).min(b) } else { a };
             out.push((
                 r.len(),
                 Collider {
@@ -1907,16 +1904,25 @@ fn rigid_joint(m: &SkinMesh) -> Option<u16> {
     one
 }
 
-/// How far (metres) from a loose garment's openings what it covers is still
-/// drawn: as far as its hem rides up on a raised knee or a swung arm.
-const LOOSE_OPENING: f32 = 0.3;
+/// How loose ([`SkinMesh::push`]) cloth may be and still count as held: it
+/// moves (nearly) as skinned, so what it covers may be left out.
+const HELD: f32 = 0.5;
 
-/// Whether a face of a garment has loose cloth ([`SkinMesh::push`]): cloth
-/// the cloth simulation moves.
+/// Whether a face of a garment has loose cloth ([`SkinMesh::push`] above
+/// [`HELD`]): cloth the cloth simulation moves away from what it covers.
 fn loose_face(m: &SkinMesh, posed: &Posed, f: usize) -> bool {
     posed.tris[f]
         .iter()
-        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > 0.0))
+        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
+}
+
+/// Whether face `f` of garment `outer`, `gap` over a point of garment
+/// `inner`, swings off it as cloth: loose ([`loose_face`]), unless it lies on
+/// loose cloth, which carries it along (see [`crate::cloth`]).
+fn swings(meshes: &[SkinMesh], outer: usize, inner: usize, posed: &Posed, f: usize, gap: f32) -> bool {
+    let carried = gap <= 2.0 * crate::cloth::ON_LAYER
+        && meshes[inner].push.iter().any(|p| p[0] > 0.0);
+    loose_face(&meshes[outer], posed, f) && !carried
 }
 
 /// Which vertices of each layer (skin, inner garments) an outer garment
@@ -1944,17 +1950,14 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
                     continue;
                 };
                 // Under it (its inside faces us) and away from where one sees
-                // in; under loose cloth that hangs off it (which rides up as it
-                // moves) away from anywhere the cloth's edge can reach. Cloth
-                // lying on it moves with it (see `cloth`): what it covers stays
-                // covered.
+                // in. Never under cloth that swings off it: that rides up and
+                // shows what is under it (the cloth keeps out of it, see
+                // `cloth`).
                 let under = rest[o].face_normal(face).dot(n) > 0.0;
-                let hangs = gap > 2.0 * crate::cloth::ON_LAYER;
-                let margin = if hangs && loose_face(&meshes[outer.mesh], &rest[o], face) {
-                    style.opening_margin.max(LOOSE_OPENING)
-                } else {
-                    style.opening_margin
-                };
+                if swings(meshes, outer.mesh, inner.mesh, &rest[o], face, gap) {
+                    continue;
+                }
+                let margin = style.opening_margin;
                 if under && openings.further_than(p, margin) {
                     hidden[i][v as usize] = true;
                 }
