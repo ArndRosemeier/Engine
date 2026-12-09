@@ -1326,9 +1326,17 @@ impl GpuSkinnedMesh {
             indices.extend_from_slice(lod);
             levels[k + 1] = start..indices.len() as u32;
         }
+        // A mesh dressing hid whole (hose under boots and a tunic) has no
+        // triangles left; a buffer of size 0 cannot be bound, so it keeps
+        // one index it never draws.
+        let none = [0u32];
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-indices"),
-            contents: bytemuck::cast_slice(&indices),
+            contents: bytemuck::cast_slice(if indices.is_empty() {
+                &none[..]
+            } else {
+                &indices
+            }),
             usage: wgpu::BufferUsages::INDEX,
         });
         let (material, maps) = GpuMaterial::shared(

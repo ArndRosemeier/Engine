@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.242 (2026-12-09)
+
+- Characters whose dressing hides a garment whole no longer crash on their first frame (an empty index buffer)
+
 ## 0.241 (2026-12-09)
 
 - Cached static sun-shadow cascades (on by default): 3-state static/swaying/moving caster split in GPU shadow culling, zero-copy/zero-pass HitSkip when no dynamic casters are present, 1/8-radius anchor stability for mid/far cascades and rotation-stable camera focus, swaying-near-cascade and thrash guards, and per-frame cache stats in gpu_profile
