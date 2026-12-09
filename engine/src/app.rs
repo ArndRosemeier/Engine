@@ -674,6 +674,10 @@ impl App {
             if let Some(full_output) = ui_output.take() {
                 ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
             }
+            if let Some(why) = renderer.device_lost() {
+                self.stop_with(event_loop, EngineError::Gpu(why));
+                return;
+            }
             match rendered {
                 Ok(()) => {}
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {

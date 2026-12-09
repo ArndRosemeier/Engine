@@ -374,8 +374,8 @@ impl Renderer {
                 let uploaded: Vec<GpuSkinnedMesh> = model
                     .meshes
                     .iter()
-                    .zip(&prep.vertices)
-                    .map(|(m, vertices)| {
+                    .zip(prep.vertices.iter().zip(&prep.lods))
+                    .map(|(m, (vertices, lods))| {
                         GpuSkinnedMesh::upload(
                             &self.device,
                             &self.queue,
@@ -386,6 +386,7 @@ impl Renderer {
                             m,
                             m,
                             vertices,
+                            lods,
                         )
                     })
                     .collect();

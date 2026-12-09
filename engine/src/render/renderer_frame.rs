@@ -167,6 +167,7 @@ impl Renderer {
                 camera.eye(),
             );
         }
+        self.mark_gpu(&mut encoder, Mark::FxDone);
         {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
@@ -185,6 +186,7 @@ impl Renderer {
                 world.render_origin(),
             );
         }
+        self.mark_gpu(&mut encoder, Mark::ReflectDone);
         // TAA, and the upscale to the window's size when the scene is drawn
         // smaller (it runs with TAA off too, then without history).
         if taa_on || self.taa.upscaling() {
@@ -197,6 +199,7 @@ impl Renderer {
                 let prev_vp = self.taa.prev_view_projection(vp);
                 self.encode_motion(&mut encoder, world, vp, prev_vp);
             }
+            self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
             self.taa.encode(
                 &self.device,
@@ -210,7 +213,9 @@ impl Renderer {
             );
         } else {
             self.taa.reset();
+            self.mark_gpu(&mut encoder, Mark::MotionDone);
         }
+        self.mark_gpu(&mut encoder, Mark::TaaDone);
         // Depth of field and motion blur on the finished frame.
         let (dof, blur) = (world.depth_of_field(), world.motion_blur());
         if dof.is_some() || blur.is_some() {
@@ -632,6 +637,13 @@ impl Renderer {
         self.view_eye = camera.eye();
         self.scene_view_proj = vp;
         if target == SceneUniformTarget::Main {
+            // What one scene pixel spans per metre of distance, for the
+            // characters' detail levels (Renderer::skin_level_of).
+            self.skin_view = (
+                camera.eye(),
+                2.0 * (camera.fov_y_degrees().to_radians() * 0.5).tan()
+                    / self.depth_texture.height().max(1) as f32,
+            );
             self.occlusion_view_proj = vp;
         }
         let light_dir = world.light().direction.normalize_or_zero();
@@ -820,6 +832,7 @@ impl Renderer {
                         m,
                         material,
                         vertices,
+                        &[],
                     )
                 },
             );
