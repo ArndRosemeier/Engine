@@ -40,6 +40,9 @@ pub const MAX_GROUND_LAYERS: usize = 64;
 /// How many sets a paint map keeps per cell: the heaviest there.
 pub const CELL_LAYERS: usize = 4;
 
+/// How many GPU biome scatter rules one [`GroundLayers`] can hold at once.
+pub const MAX_SCATTER_RULES: usize = 16;
+
 /// The texture sets a streamed ground is painted with, in the order of
 /// [`crate::stream::WorldGenerator::paint`]'s weights.
 #[derive(Clone, Debug)]
@@ -52,6 +55,7 @@ pub struct GroundLayers {
     /// The mean linear luma of each strata layer's albedo.
     strata_luma: [f32; MAX_GROUND_LAYERS],
     stones: [Option<Stones>; MAX_GROUND_LAYERS],
+    scatter: Vec<ScatterRule>,
 }
 
 /// Loose stones lying on a layer near the camera: pebbles, grit and fist
@@ -113,6 +117,337 @@ impl Strata {
     }
 }
 
+/// Procedural biome ground-clutter archetypes placed and culled entirely on
+/// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ScatterKind {
+    /// Faceted rounded stone or pebble resting in the ground.
+    Pebble,
+    /// Slender crooked fallen branch or twig aligned to the terrain slope.
+    Twig,
+    /// Gently curled fallen leaf lying on the forest or meadow floor.
+    Leaf,
+    /// Capped woodland mushroom cluster on stems, growing upright.
+    Mushroom,
+    /// Multi-frond arched fern rosette with subtle wind sway.
+    Fern,
+    /// Upright waterside rush or reed tuft with wind sway.
+    Reed,
+}
+
+impl ScatterKind {
+    /// All six archetypes in GPU slice order.
+    pub const ALL: [ScatterKind; 6] = [
+        ScatterKind::Pebble,
+        ScatterKind::Twig,
+        ScatterKind::Leaf,
+        ScatterKind::Mushroom,
+        ScatterKind::Fern,
+        ScatterKind::Reed,
+    ];
+
+    /// Number of procedural scatter archetypes.
+    pub const COUNT: usize = Self::ALL.len();
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            ScatterKind::Pebble => 0,
+            ScatterKind::Twig => 1,
+            ScatterKind::Leaf => 2,
+            ScatterKind::Mushroom => 3,
+            ScatterKind::Fern => 4,
+            ScatterKind::Reed => 5,
+        }
+    }
+
+    /// True for thin two-sided foliage (`Leaf`, `Fern`, `Reed`); false for
+    /// closed, back-face-culled solid shapes (`Pebble`, `Twig`, `Mushroom`).
+    pub(crate) const fn is_foliage(self) -> bool {
+        matches!(
+            self,
+            ScatterKind::Leaf | ScatterKind::Fern | ScatterKind::Reed
+        )
+    }
+
+    /// How closely the archetype's up axis tilts toward the terrain normal
+    /// (0 = strictly vertical, 1 = lies flat along the slope).
+    pub(crate) const fn align_to_ground(self) -> f32 {
+        match self {
+            ScatterKind::Pebble => 0.72,
+            ScatterKind::Twig => 0.95,
+            ScatterKind::Leaf => 0.95,
+            ScatterKind::Mushroom => 0.12,
+            ScatterKind::Fern => 0.22,
+            ScatterKind::Reed => 0.08,
+        }
+    }
+}
+
+/// One data-driven rule for the GPU biome scatter layer
+/// ([`GroundLayers::with_scatter`]).
+///
+/// Each rule places instances of a [`ScatterKind`] on integer world-space grid
+/// cells around the camera where the painted ground layers, slope, altitude
+/// band, and organic patch clumping match, fading scale smoothly to zero at
+/// `reach` with zero CPU instances.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScatterRule {
+    pub kind: ScatterKind,
+    /// Bitmask of painted ground layers this rule may appear on (`1u64 << layer`;
+    /// `u64::MAX` matches any painted layer).
+    pub layer_mask: u64,
+    /// Minimum combined paint weight across matched layers (0..1).
+    pub min_layer_weight: f32,
+    /// Placement probability per grid cell (0..1).
+    pub density: f32,
+    /// World-space grid cell size in metres (at most one instance per cell).
+    pub spacing: f32,
+    /// Uniform scale multiplier range `(min, max)` on the archetype's size.
+    pub scale: (f32, f32),
+    /// Draw distance in metres (instances scale down smoothly before `reach`).
+    pub reach: f32,
+    /// Maximum terrain slope in rise per run (0.5 ≈ 27°, 1.0 = 45°).
+    pub max_slope: f32,
+    /// Allowed ground elevation band `(min_y, max_y)` in metres.
+    pub altitude: (f32, f32),
+    /// Organic clumping noise feature size in metres.
+    pub clump_scale: f32,
+    /// Organic clumping strength (0 = uniform, 1 = clustered patches).
+    pub clump_strength: f32,
+    /// Primary colour (sRGB, varied per instance and along the mesh).
+    pub color_a: crate::color::Color,
+    /// Secondary colour (sRGB, blended with `color_a`).
+    pub color_b: crate::color::Color,
+    /// Surface roughness (0.04..1.0).
+    pub roughness: f32,
+    /// Wind sway multiplier (0 for rigid items, >0 for swaying foliage).
+    pub wind: f32,
+    /// Deterministic placement seed.
+    pub seed: u32,
+    invalid_layer: bool,
+}
+
+impl ScatterRule {
+    /// A rule for `kind` with natural defaults for spacing, density, scale,
+    /// reach, slope, colours, roughness and wind sway.
+    pub fn new(kind: ScatterKind) -> Self {
+        use crate::color::rgb;
+        let (spacing, density, scale, reach, max_slope, clump, colors, roughness, wind, seed) =
+            match kind {
+                ScatterKind::Pebble => (
+                    0.45,
+                    0.45,
+                    (0.65, 1.45),
+                    20.0,
+                    0.85,
+                    (3.5, 0.45),
+                    (rgb(138, 130, 118), rgb(96, 90, 82)),
+                    0.88,
+                    0.0,
+                    0x5C10_0001,
+                ),
+                ScatterKind::Twig => (
+                    0.75,
+                    0.35,
+                    (0.70, 1.40),
+                    24.0,
+                    0.75,
+                    (5.0, 0.50),
+                    (rgb(104, 78, 54), rgb(74, 54, 38)),
+                    0.90,
+                    0.0,
+                    0x5C10_0002,
+                ),
+                ScatterKind::Leaf => (
+                    0.42,
+                    0.55,
+                    (0.70, 1.35),
+                    18.0,
+                    0.70,
+                    (4.0, 0.60),
+                    (rgb(168, 112, 46), rgb(118, 66, 30)),
+                    0.78,
+                    0.05,
+                    0x5C10_0003,
+                ),
+                ScatterKind::Mushroom => (
+                    0.85,
+                    0.28,
+                    (0.65, 1.45),
+                    22.0,
+                    0.50,
+                    (4.5, 0.72),
+                    (rgb(184, 146, 98), rgb(138, 86, 52)),
+                    0.65,
+                    0.0,
+                    0x5C10_0004,
+                ),
+                ScatterKind::Fern => (
+                    0.95,
+                    0.38,
+                    (0.70, 1.35),
+                    38.0,
+                    0.60,
+                    (7.0, 0.62),
+                    (rgb(66, 114, 44), rgb(44, 86, 32)),
+                    0.72,
+                    0.70,
+                    0x5C10_0005,
+                ),
+                ScatterKind::Reed => (
+                    0.70,
+                    0.48,
+                    (0.75, 1.35),
+                    44.0,
+                    0.42,
+                    (6.0, 0.68),
+                    (rgb(92, 118, 52), rgb(136, 126, 68)),
+                    0.74,
+                    1.00,
+                    0x5C10_0006,
+                ),
+            };
+        Self {
+            kind,
+            layer_mask: u64::MAX,
+            min_layer_weight: 0.35,
+            density,
+            spacing,
+            scale,
+            reach,
+            max_slope,
+            altitude: (-1.0e6, 1.0e6),
+            clump_scale: clump.0,
+            clump_strength: clump.1,
+            color_a: colors.0,
+            color_b: colors.1,
+            roughness,
+            wind,
+            seed,
+            invalid_layer: false,
+        }
+    }
+
+    /// Place only on painted ground layer `layer`.
+    pub fn on_layer(mut self, layer: usize) -> Self {
+        if layer < MAX_GROUND_LAYERS {
+            self.layer_mask = 1u64 << layer;
+            self.invalid_layer = false;
+        } else {
+            self.layer_mask = 0;
+            self.invalid_layer = true;
+        }
+        self
+    }
+
+    /// Place on any of the given painted ground layers.
+    pub fn on_layers(mut self, layers: &[usize]) -> Self {
+        let mut mask = 0u64;
+        let mut invalid = false;
+        for &l in layers {
+            if l < MAX_GROUND_LAYERS {
+                mask |= 1u64 << l;
+            } else {
+                invalid = true;
+            }
+        }
+        self.layer_mask = mask;
+        self.invalid_layer = invalid;
+        self
+    }
+
+    /// Place on painted layers selected by a 64-bit bitmask (`1u64 << layer`).
+    pub fn layer_mask(mut self, mask: u64) -> Self {
+        self.layer_mask = mask;
+        self.invalid_layer = false;
+        self
+    }
+
+    /// Minimum combined paint weight across matched layers (0..1).
+    pub fn min_layer_weight(mut self, weight: f32) -> Self {
+        self.min_layer_weight = weight;
+        self
+    }
+
+    /// Placement probability per cell (0..1).
+    pub fn density(mut self, density: f32) -> Self {
+        self.density = density;
+        self
+    }
+
+    /// Grid cell size in metres (`0.15..=20.0`).
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.spacing = spacing;
+        self
+    }
+
+    /// Random uniform scale range `(min, max)`.
+    pub fn scale(mut self, min: f32, max: f32) -> Self {
+        self.scale = (min, max);
+        self
+    }
+
+    /// Draw distance in metres (`0.0..=160.0`; smooth scale-down fade near edge).
+    pub fn reach(mut self, metres: f32) -> Self {
+        self.reach = metres;
+        self
+    }
+
+    /// Maximum terrain slope in rise per run (0.5 ≈ 27°, 1.0 = 45°).
+    pub fn max_slope(mut self, slope: f32) -> Self {
+        self.max_slope = slope;
+        self
+    }
+
+    /// Restrict placement to ground elevations between `min_y` and `max_y` (m).
+    pub fn altitude(mut self, min_y: f32, max_y: f32) -> Self {
+        self.altitude = (min_y, max_y);
+        self
+    }
+
+    /// Organic patch clustering: patch size `scale` (m) and `strength` (0..1).
+    pub fn clump(mut self, scale: f32, strength: f32) -> Self {
+        self.clump_scale = scale;
+        self.clump_strength = strength;
+        self
+    }
+
+    /// Primary and secondary sRGB colours varied across and within instances.
+    pub fn color(mut self, a: crate::color::Color, b: crate::color::Color) -> Self {
+        self.color_a = a;
+        self.color_b = b;
+        self
+    }
+
+    /// Surface roughness (`0.04..=1.0`).
+    pub fn roughness(mut self, roughness: f32) -> Self {
+        self.roughness = roughness;
+        self
+    }
+
+    /// Wind sway multiplier (`0.0..=5.0`).
+    pub fn wind(mut self, wind: f32) -> Self {
+        self.wind = wind;
+        self
+    }
+
+    /// Deterministic placement seed.
+    pub fn seed(mut self, seed: u32) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// Whether this rule matches painted ground layer `layer`.
+    pub fn matches_layer(&self, layer: usize) -> bool {
+        !self.invalid_layer && layer < MAX_GROUND_LAYERS && (self.layer_mask & (1u64 << layer)) != 0
+    }
+
+    /// Whether this rule will emit any cells on the GPU.
+    pub fn is_active(&self) -> bool {
+        !self.invalid_layer && self.layer_mask != 0 && self.density > 0.0 && self.reach >= 1.0
+    }
+}
+
 /// What stands on a layer and hides it from afar: grain on a field's soil,
 /// long grass on a meadow. Past `distance * 0.6` the layer's colour turns
 /// towards `color`, fully at `distance` (where the grass blades end).
@@ -146,6 +481,7 @@ impl GroundLayers {
             strata: [None; MAX_GROUND_LAYERS],
             strata_luma: [0.0; MAX_GROUND_LAYERS],
             stones: [None; MAX_GROUND_LAYERS],
+            scatter: Vec::new(),
         })
     }
 
@@ -229,8 +565,102 @@ impl GroundLayers {
         Ok(self)
     }
 
+    /// Add one GPU-driven biome scatter rule ([`ScatterRule`], up to
+    /// [`MAX_SCATTER_RULES`] per [`GroundLayers`]).
+    ///
+    /// Instances are placed, frustum-culled and drawn entirely on the GPU from
+    /// painted ground layer weights, terrain height/slope and noise clumping,
+    /// with zero CPU instances and zero GPU cost when no rules are configured.
+    pub fn with_scatter(mut self, mut rule: ScatterRule) -> EngineResult<Self> {
+        if self.scatter.len() >= MAX_SCATTER_RULES {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: at most {MAX_SCATTER_RULES} scatter rules are supported"
+            )));
+        }
+        let valid_bits = if self.layers.len() >= MAX_GROUND_LAYERS {
+            u64::MAX
+        } else {
+            (1u64 << self.layers.len()) - 1
+        };
+        let mask_ok = if rule.invalid_layer || rule.layer_mask == 0 {
+            false
+        } else if rule.layer_mask == u64::MAX {
+            rule.layer_mask = valid_bits;
+            true
+        } else {
+            (rule.layer_mask & !valid_bits) == 0
+        };
+        let params_ok = (0.0..=1.0).contains(&rule.min_layer_weight)
+            && (0.0..=1.0).contains(&rule.density)
+            && rule.spacing.is_finite()
+            && (0.15..=20.0).contains(&rule.spacing)
+            && rule.scale.0.is_finite()
+            && rule.scale.1.is_finite()
+            && rule.scale.0 > 0.0
+            && rule.scale.1 >= rule.scale.0
+            && rule.scale.1 <= 20.0
+            && rule.reach.is_finite()
+            && (0.0..=160.0).contains(&rule.reach)
+            && rule.max_slope.is_finite()
+            && rule.max_slope >= 0.0
+            && rule.altitude.0.is_finite()
+            && rule.altitude.1.is_finite()
+            && rule.altitude.0 <= rule.altitude.1
+            && rule.clump_scale.is_finite()
+            && rule.clump_scale > 0.0
+            && (0.0..=1.0).contains(&rule.clump_strength)
+            && (0.04..=1.0).contains(&rule.roughness)
+            && (0.0..=5.0).contains(&rule.wind);
+        if !mask_ok || !params_ok {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: invalid scatter rule {:?} for {} layers \
+                 (mask={:#x}, density={}, spacing={} m, scale={:?}, reach={} m)",
+                rule.kind,
+                self.layers.len(),
+                rule.layer_mask,
+                rule.density,
+                rule.spacing,
+                rule.scale,
+                rule.reach
+            )));
+        }
+        self.scatter.push(rule);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Add several GPU-driven biome scatter rules at once
+    /// ([`Self::with_scatter`]).
+    pub fn with_scatter_rules(
+        mut self,
+        rules: impl IntoIterator<Item = ScatterRule>,
+    ) -> EngineResult<Self> {
+        for rule in rules {
+            self = self.with_scatter(rule)?;
+        }
+        Ok(self)
+    }
+
     pub(crate) fn rev(&self) -> u64 {
         self.rev
+    }
+
+    pub fn scatter(&self) -> &[ScatterRule] {
+        &self.scatter
+    }
+
+    /// Whether any configured scatter rule is active (`density > 0`, `reach >= 1 m`).
+    pub fn has_scatter(&self) -> bool {
+        self.scatter.iter().any(ScatterRule::is_active)
+    }
+
+    /// Largest draw distance among active scatter rules (0 when none).
+    pub fn max_scatter_reach(&self) -> f32 {
+        self.scatter
+            .iter()
+            .filter(|r| r.is_active())
+            .map(|r| r.reach)
+            .fold(0.0f32, f32::max)
     }
 
     pub fn stones(&self) -> &[Option<Stones>; MAX_GROUND_LAYERS] {
@@ -435,5 +865,136 @@ impl PaintMap {
             }
         }
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::rgb;
+
+    fn dummy_set() -> TextureLayer {
+        TextureLayer {
+            size: 2,
+            tile_metres: 2.0,
+            albedo: vec![200; 16].into(),
+            normal: vec![128; 16].into(),
+            orm: vec![220; 16].into(),
+            normal_scale: 1.0,
+        }
+    }
+
+    #[test]
+    fn scatter_rule_builders_and_layer_matching() {
+        let r = ScatterRule::new(ScatterKind::Fern)
+            .on_layers(&[1, 3])
+            .min_layer_weight(0.4)
+            .density(0.5)
+            .spacing(0.8)
+            .scale(0.6, 1.5)
+            .reach(32.0)
+            .max_slope(0.65)
+            .altitude(2.0, 80.0)
+            .clump(6.5, 0.7)
+            .color(rgb(60, 110, 40), rgb(90, 140, 50))
+            .roughness(0.7)
+            .wind(0.8)
+            .seed(42);
+        assert!(r.is_active());
+        assert!(!r.matches_layer(0));
+        assert!(r.matches_layer(1));
+        assert!(!r.matches_layer(2));
+        assert!(r.matches_layer(3));
+        assert!(!r.matches_layer(64));
+
+        let single = ScatterRule::new(ScatterKind::Pebble).on_layer(0);
+        assert!(single.matches_layer(0));
+        assert!(!single.matches_layer(1));
+
+        let zero_density = ScatterRule::new(ScatterKind::Leaf).density(0.0);
+        assert!(!zero_density.is_active());
+    }
+
+    #[test]
+    fn ground_layers_scatter_validation_and_rev_bump() {
+        let base = GroundLayers::new(vec![dummy_set(), dummy_set(), dummy_set()]).unwrap();
+        assert!(!base.has_scatter());
+        assert_eq!(base.max_scatter_reach(), 0.0);
+        let rev0 = base.rev();
+
+        let with_one = base
+            .clone()
+            .with_scatter(
+                ScatterRule::new(ScatterKind::Pebble)
+                    .on_layer(0)
+                    .reach(25.0),
+            )
+            .unwrap();
+        assert!(with_one.has_scatter());
+        assert_eq!(with_one.scatter().len(), 1);
+        assert_eq!(with_one.max_scatter_reach(), 25.0);
+        assert_ne!(with_one.rev(), rev0);
+
+        // Wildcard u64::MAX layer_mask clamps to valid layers (0..3 -> 0b111).
+        let wildcard = base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Twig))
+            .unwrap();
+        assert_eq!(wildcard.scatter()[0].layer_mask, 0b111);
+
+        // Multiple rules via with_scatter_rules up to MAX_SCATTER_RULES.
+        let mut full = base.clone();
+        full = full
+            .with_scatter_rules(
+                (0..MAX_SCATTER_RULES).map(|i| {
+                    ScatterRule::new(ScatterKind::ALL[i % ScatterKind::COUNT]).on_layer(0)
+                }),
+            )
+            .unwrap();
+        assert_eq!(full.scatter().len(), MAX_SCATTER_RULES);
+        assert!(full
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).on_layer(0))
+            .is_err());
+
+        // Reject out-of-range layer, empty mask, bad spacing, bad scale, bad reach, bad altitude, NaN.
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).on_layer(3))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).on_layers(&[0, 64]))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).layer_mask(0))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).spacing(0.05))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).scale(1.5, 1.0))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).reach(200.0))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).altitude(10.0, 5.0))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).density(f32::NAN))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).roughness(0.01))
+            .is_err());
+        assert!(base
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).clump(0.0, 0.5))
+            .is_err());
     }
 }

@@ -568,6 +568,12 @@ impl GroundPaintGpu {
         )
     }
 
+    /// Far paint map view (`Rgba16Uint`), used by GPU biome scatter beyond the
+    /// near paint map's reach.
+    pub fn far_map_view(&self) -> &wgpu::TextureView {
+        &self.maps[1].view
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -877,5 +883,19 @@ mod tests {
 
         let s_no_sward = ParamsStamp::of(Some(&layers_a), &paint_none, None);
         assert_ne!(s0, s_no_sward, "removing sward must trigger upload");
+
+        let layers_scatter = Arc::new(
+            (*layers_a)
+                .clone()
+                .with_scatter(crate::ground_paint::ScatterRule::new(
+                    crate::ground_paint::ScatterKind::Pebble,
+                ))
+                .unwrap(),
+        );
+        let s_scatter = ParamsStamp::of(Some(&layers_scatter), &paint_none, Some(&sward_a));
+        assert_ne!(
+            s0, s_scatter,
+            "adding scatter rules must bump rev for dirty gate"
+        );
     }
 }

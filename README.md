@@ -365,8 +365,50 @@ painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amou
 much smaller; their colour). They are made on the GPU round the camera like the grass
 blades (out to about 18 m, fading out), cost no memory, gather in drifts and take the
 mix of the sets under them, and need the terrain's grass on.
+For richer biome ground clutter — pebbles, fallen twigs, curled leaves, woodland
+mushrooms, arched ferns and waterside reeds — add up to 16 GPU scatter rules
+(`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`). Each rule matches one or
+more painted layers (`on_layer`, `on_layers`, `layer_mask`, `min_layer_weight`), slopes,
+altitude bands and organic patch clumping; instances are anchored to integer world cells,
+frustum-culled and compacted in compute, drawn with indirect indexed draws (zero CPU
+instances, zero `discard` for Early-Z, zero GPU cost when no rules are configured), and
+scale smoothly to zero before `reach`:
+
+```rust,no_run
+use engine::prelude::*;
+
+fn biome_layers(turf: TextureLayer, forest: TextureLayer, shore: TextureLayer) -> EngineResult<GroundLayers> {
+    GroundLayers::new(vec![turf, forest, shore])?
+        .with_scatter(
+            ScatterRule::new(ScatterKind::Pebble)
+                .on_layer(2)
+                .density(0.45)
+                .spacing(0.45)
+                .scale(0.6, 1.4)
+                .reach(22.0)
+                .color(rgb(142, 132, 118), rgb(98, 92, 82)),
+        )?
+        .with_scatter(
+            ScatterRule::new(ScatterKind::Fern)
+                .on_layers(&[0, 1])
+                .min_layer_weight(0.35)
+                .density(0.38)
+                .spacing(0.95)
+                .clump(7.0, 0.65)
+                .reach(38.0),
+        )?
+        .with_scatter(
+            ScatterRule::new(ScatterKind::Reed)
+                .on_layer(2)
+                .altitude(-0.3, 2.0)
+                .max_slope(0.42)
+                .reach(44.0),
+        )
+}
+```
+
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
-`examples/open_world`.
+`examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`).
 
 **Mesas and buttes** (`engine::landform::Mesas`): flat tops, sheer cliffs and talus aprons,
 the profile a noise heightmap never makes. Pure maths for a generator's `height`:

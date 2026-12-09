@@ -43,6 +43,7 @@ struct Continents {
     hills: Noise,
     peaks: Noise,
     models: Models,
+    scatter: bool,
 }
 
 impl Continents {
@@ -79,6 +80,27 @@ impl WorldGenerator for Continents {
             green: smoothstep(-0.25, 0.05, rain),
             snow_line: 210.0,
         })
+    }
+
+    /// Biome paint weights when `ENGINE_OPEN_WORLD_SCATTER=1` is enabled:
+    /// 0 meadow turf, 1 woodland floor dirt, 2 coastal shingle/gravel.
+    fn paint(&self, x: f32, z: f32) -> [f32; engine::ground_paint::MAX_GROUND_LAYERS] {
+        let mut w = [0.0; engine::ground_paint::MAX_GROUND_LAYERS];
+        if !self.scatter {
+            return w;
+        }
+        let h = self.height(x, z);
+        let shore = 1.0 - smoothstep(2.5, 6.5, h);
+        let grove = smoothstep(
+            -0.15,
+            0.35,
+            self.hills.fbm2(x * 0.08, z * 0.08, 3, 2.0, 0.5),
+        );
+        let inland = 1.0 - shore;
+        w[0] = inland * (1.0 - grove * 0.65);
+        w[1] = inland * (grove * 0.65);
+        w[2] = shore;
+        w
     }
 
     fn populate(&self, tile: &mut Tile) -> EngineResult<()> {
@@ -286,6 +308,8 @@ fn main() -> EngineResult<()> {
         .unwrap_or(3);
     // Wildflower fields on the grass and rock banded red, ochre and cream.
     let colourful = setting("ENGINE_OPEN_WORLD_COLOUR").is_some();
+    // Opt-in GPU biome scatter showcase (pebbles, twigs, leaves, mushrooms, ferns, reeds).
+    let scatter_demo = setting("ENGINE_OPEN_WORLD_SCATTER").is_some();
     let hour = setting("ENGINE_SKY_HOUR")
         .and_then(|h| h.parse::<f32>().ok())
         .unwrap_or(15.5);
@@ -304,6 +328,7 @@ fn main() -> EngineResult<()> {
             shrubs: vec![],
             rocks: vec![],
         },
+        scatter: scatter_demo,
     };
     // Start on a coast: walk along +X until the ground rises out of the sea.
     let mut start = Vec3::new(0.0, 0.0, 0.0);
@@ -315,8 +340,12 @@ fn main() -> EngineResult<()> {
             break;
         }
     }
-    let mut camera =
-        FlyCamera::new(start + Vec3::new(0.0, 25.0, 0.0), 250.0, -12.0).with_speed(15.0);
+    let mut camera = if scatter_demo {
+        // Ground-level view on the coastal meadow so every scatter kind is visible up close.
+        FlyCamera::new(start + Vec3::new(0.0, 2.1, 0.0), 255.0, -18.0).with_speed(10.0)
+    } else {
+        FlyCamera::new(start + Vec3::new(0.0, 25.0, 0.0), 250.0, -12.0).with_speed(15.0)
+    };
     if let Some(speed) = auto_speed {
         camera = camera.with_speed(speed);
     }
@@ -327,20 +356,94 @@ fn main() -> EngineResult<()> {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
             world.set_view_distance(6000.0)?;
+            let scatter_layers = if scatter_demo {
+                let gl = GroundLayers::new(vec![
+                    (*texture_layer(NaturalLayer::WildGrass)).clone(),
+                    (*texture_layer(GroundLayer::Dirt)).clone(),
+                    (*texture_layer(GroundLayer::GravelPath)).clone(),
+                ])?
+                .with_scatter_rules([
+                    ScatterRule::new(ScatterKind::Pebble)
+                        .on_layers(&[1, 2])
+                        .min_layer_weight(0.25)
+                        .density(0.65)
+                        .spacing(0.45)
+                        .scale(0.8, 1.7)
+                        .reach(26.0)
+                        .color(rgb(154, 144, 128), rgb(96, 90, 82)),
+                    ScatterRule::new(ScatterKind::Twig)
+                        .on_layers(&[0, 1])
+                        .min_layer_weight(0.3)
+                        .density(0.45)
+                        .spacing(0.75)
+                        .scale(0.85, 1.55)
+                        .reach(26.0),
+                    ScatterRule::new(ScatterKind::Leaf)
+                        .on_layers(&[0, 1])
+                        .min_layer_weight(0.25)
+                        .density(0.65)
+                        .spacing(0.45)
+                        .scale(0.85, 1.5)
+                        .reach(22.0)
+                        .color(rgb(186, 118, 42), rgb(138, 64, 28)),
+                    ScatterRule::new(ScatterKind::Mushroom)
+                        .on_layers(&[0, 1])
+                        .min_layer_weight(0.3)
+                        .density(0.45)
+                        .spacing(0.8)
+                        .scale(0.95, 1.65)
+                        .clump(4.0, 0.55)
+                        .reach(24.0)
+                        .color(rgb(188, 62, 42), rgb(142, 42, 28)),
+                    ScatterRule::new(ScatterKind::Fern)
+                        .on_layers(&[0, 1])
+                        .min_layer_weight(0.3)
+                        .density(0.48)
+                        .spacing(0.9)
+                        .scale(0.85, 1.5)
+                        .clump(6.5, 0.55)
+                        .reach(40.0),
+                    ScatterRule::new(ScatterKind::Reed)
+                        .on_layers(&[0, 2])
+                        .min_layer_weight(0.25)
+                        .density(0.55)
+                        .spacing(0.85)
+                        .altitude(-0.3, 12.2)
+                        .max_slope(0.45)
+                        .clump(6.0, 0.65)
+                        .reach(46.0),
+                ])?;
+                Some(gl)
+            } else {
+                None
+            };
             let generator = Continents {
                 shape: Noise::new(seed),
                 hills: Noise::new(seed + 1),
                 peaks: Noise::new(seed + 2),
                 models: models(world)?,
+                scatter: scatter_demo,
             };
             let stream =
                 WorldStream::new(generator, StreamSettings::default()).with_terrain(move |t| {
                     // Grass blades near the camera, thinning where the ground is dry.
-                    let t = t.with_beach(2.5).with_grass(Some(Grass {
-                        height: 0.4,
-                        density: 1.5,
-                        distance: 50.0,
-                    }));
+                    let grass = if scatter_demo {
+                        Grass {
+                            height: 0.14,
+                            density: 0.6,
+                            distance: 45.0,
+                        }
+                    } else {
+                        Grass {
+                            height: 0.4,
+                            density: 1.5,
+                            distance: 50.0,
+                        }
+                    };
+                    let mut t = t.with_beach(2.5).with_grass(Some(grass));
+                    if let Some(layers) = &scatter_layers {
+                        t = t.with_ground_layers(Some(layers.clone()));
+                    }
                     if colourful {
                         t.with_flowers(1.0).with_painted_rock(1.0)
                     } else {
