@@ -248,7 +248,14 @@ impl Renderer {
         }
         self.gpu_stats.shadow_cascades_drawn =
             self.shadow_draw.iter().filter(|d| **d).count() as u32 * u32::from(sun);
+        // Lamp faces take turns (World::set_lamp_shadow_refresh); one whose
+        // layer keeps its last map is not drawn.
+        let every = shadow::refresh_override().unwrap_or(world.lamp_shadow_refresh());
+        let frame_no = self.frame_no;
         for (i, vp) in lamp_views.iter().enumerate() {
+            if !self.shadow.lamps.due(i, *vp, frame_no, every) {
+                continue;
+            }
             frustums.push(Frustum::from_view_projection(*vp));
             slots.push(CASCADES + i);
         }

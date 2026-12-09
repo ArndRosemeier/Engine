@@ -1429,7 +1429,7 @@ pub(crate) fn map_size_env() -> Option<u32> {
 }
 
 /// `ENGINE_SHADOW_REFRESH=1` draws every cascade every frame.
-fn refresh_override() -> Option<u32> {
+pub(super) fn refresh_override() -> Option<u32> {
     static ON: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var("ENGINE_SHADOW_REFRESH")

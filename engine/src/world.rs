@@ -1221,6 +1221,7 @@ pub struct World {
     shadows: Option<ShadowSettings>,
     /// Every how many frames each sun cascade is drawn anew.
     shadow_cascade_refresh: [u32; 3],
+    lamp_shadow_refresh: u32,
     shadow_cache: bool,
     /// Instanced mesh submit path. Default stays CPU so Engine demos match today.
     instance_submit: InstanceSubmit,
@@ -1469,6 +1470,7 @@ impl Default for World {
             nav: Default::default(),
             shadows: Some(ShadowSettings::default()),
             shadow_cascade_refresh: DEFAULT_SHADOW_CASCADE_REFRESH,
+            lamp_shadow_refresh: DEFAULT_LAMP_SHADOW_REFRESH,
             shadow_cache: false,
             instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
@@ -1581,6 +1583,8 @@ const TOUCHED_LIMIT: usize = 1 << 16;
 const LOD_PARALLEL_PLACES: usize = 8192;
 /// The near sun cascade every frame, the other two on alternate frames.
 pub const DEFAULT_SHADOW_CASCADE_REFRESH: [u32; 3] = [1, 2, 2];
+/// Each face of a lamp's shadow is drawn every third frame.
+pub const DEFAULT_LAMP_SHADOW_REFRESH: u32 = 3;
 /// From this many animated characters their clocks tick on the frame's
 /// threads (a clock alone is a few nanoseconds).
 const ANIM_PARALLEL_CLOCKS: usize = 512;

@@ -120,6 +120,12 @@ pub fn rain_view(centre: Vec3) -> Mat4 {
         * glam::camera::rh::view::look_at_mat4(top, c, -Vec3::Z)
 }
 
+/// Whether a shadow layer last drawn with `drawn` is drawn this frame with
+/// `vp`: every `every` frames, staggered by layer, or at once for a new view.
+fn layer_due(drawn: Option<Mat4>, vp: Mat4, layer: usize, frame_no: u64, every: u32) -> bool {
+    drawn != Some(vp) || (frame_no + layer as u64).is_multiple_of(u64::from(every.max(1)))
+}
+
 /// Choose this frame's lamps, give the most important ones shadow layers and
 /// build the cell grid. `visible` says whether a sphere touches the view.
 pub fn build_frame(
@@ -505,6 +511,9 @@ pub struct LampResources {
     pub layer_binds: Vec<wgpu::BindGroup>,
     /// This frame's shadow views (one per used layer).
     pub frame_views: Vec<Mat4>,
+    /// The view each layer was last drawn with (see
+    /// `World::set_lamp_shadow_refresh`).
+    pub drawn: Vec<Option<Mat4>>,
 }
 
 impl LampResources {
@@ -595,7 +604,19 @@ impl LampResources {
             layer_bufs,
             layer_binds,
             frame_views: Vec::new(),
+            drawn: vec![None; SHADOW_LAYERS],
         }
+    }
+
+    /// Whether layer `layer` is drawn this frame (frame `frame_no`) with
+    /// view `vp`, redrawing each layer every `every` frames (staggered by
+    /// layer) or at once when it last held another view; marks it drawn.
+    pub fn due(&mut self, layer: usize, vp: Mat4, frame_no: u64, every: u32) -> bool {
+        let due = layer_due(self.drawn[layer], vp, layer, frame_no, every);
+        if due {
+            self.drawn[layer] = Some(vp);
+        }
+        due
     }
 
     /// Upload a frame; returns the lamp count.
@@ -753,5 +774,26 @@ mod tests {
         let low = rain * Vec3::new(3.0, 0.0, 4.0).extend(1.0);
         assert!((top.x - low.x).abs() < 1e-5 && (top.y - low.y).abs() < 1e-5);
         assert!(top.z / top.w < low.z / low.w && low.z / low.w <= 1.0);
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn lamp_faces_take_turns_and_new_views_draw_at_once() {
+        let a = Mat4::from_translation(Vec3::X);
+        let b = Mat4::from_translation(Vec3::Y);
+        // A layer holding another view (or none) is drawn at once.
+        assert!(layer_due(None, a, 0, 1, 3));
+        assert!(layer_due(Some(b), a, 0, 1, 3));
+        // The same view: once in three frames, and six faces share the frames.
+        let drawn: Vec<usize> = (0..6).filter(|&l| layer_due(Some(a), a, l, 7, 3)).collect();
+        assert_eq!(drawn.len(), 2);
+        assert!((0..3).all(|f| (0..6).any(|l| layer_due(Some(a), a, l, f, 3))));
+        // Every frame with 1.
+        assert!((0..6).all(|l| layer_due(Some(a), a, l, 5, 1)));
     }
 }
