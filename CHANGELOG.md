@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.228 (2026-12-09)
+
+- Distant shadows draw trees and props with a sixth of their triangles: the far sun cascade is cheaper, same look
+
 ## 0.227 (2026-12-09)
 
 - The voxel ground's noise comes from one texture fetch instead of eight hashes: the same look, cheaper to draw
