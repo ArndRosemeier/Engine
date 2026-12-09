@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.226 (2026-12-09)
+
+- Automatic occlusion culling weighs what it hides by triangles and counts instanced props (stalls, crates, plants) too, so it switches on in towns where it pays
+- The frame-rate tuner (`set_target_fps`) lowers the render scale first, down to `set_min_render_scale` (default 0.67), and TAA upscales; it raises it again when there is room
+
 ## 0.225 (2026-12-09)
 
 - Clothes that never tear: dressing blends or restores the weights where cloth would tear (a hem between the legs, mail by the arms); dress::tears and dress::stretch measure it

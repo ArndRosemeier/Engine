@@ -1378,6 +1378,7 @@ pub struct World {
     taa: bool,
     /// Share of the window the scene is drawn at (1 = full size).
     render_scale: f32,
+    min_render_scale: f32,
     occlusion_mode: OcclusionMode,
     occlusion_stats: OcclusionStats,
     tone_map: ToneMap,
@@ -1567,6 +1568,7 @@ impl Default for World {
             quality: crate::quality::Quality::High,
             taa: true,
             render_scale: 1.0,
+            min_render_scale: crate::quality::DEFAULT_MIN_RENDER_SCALE,
             occlusion_mode: OcclusionMode::Auto,
             occlusion_stats: OcclusionStats::default(),
             tone_map: ToneMap::default(),

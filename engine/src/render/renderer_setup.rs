@@ -577,6 +577,8 @@ impl Renderer {
             next_scene_uniform_slot: 0,
             gpu_profiler,
             instance_cull,
+            instance_tally: Default::default(),
+            instance_tris: Default::default(),
             occlusion: {
                 let mut o = occlusion;
                 o.compact = draw_count;

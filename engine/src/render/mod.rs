@@ -14,6 +14,7 @@ mod gpu_scene;
 mod grass;
 mod ground_paint;
 mod instance_cull;
+mod instance_tally;
 mod lens_gpu;
 mod lights;
 mod material;
@@ -67,7 +68,7 @@ use audit::audit_note;
 use clipmap::ClipmapRenderer;
 use frustum::{Bounds, Frustum, Visibility};
 use gpu_mesh::GpuMesh;
-use gpu_profile::{GpuProfiler, Mark, SceneMark};
+use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind};
 use instance_cull::{
     ActiveInstanceRange, CullDraws, CullJob, DrawIndexedArgs, InstanceCull, OPAQUE_INDIRECT_OFFSET,
     TRANSLUCENT_INDIRECT_OFFSET, WORKGROUP,
@@ -132,6 +133,12 @@ pub struct GpuFrameStats {
     /// (from the newest answer read back, a frame or two old).
     pub occlusion_tested: u32,
     pub occlusion_hidden: u32,
+    /// Opaque instance triangles (thousands) the view test kept, and of
+    /// those the depth pyramid hid (newest answer read back).
+    pub occlusion_inst_ktris: u64,
+    pub occlusion_inst_hidden_ktris: u64,
+    /// The render scale this frame drew at, in percent.
+    pub render_scale_pct: u32,
     /// Doorways in the main view, and how many of them did not draw their
     /// far side because something hid them (see `portal_sight`).
     pub portal_views: u32,
@@ -171,7 +178,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} portal_views={} portal_views_hidden={} multi_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -186,6 +193,9 @@ impl GpuFrameStats {
             self.indirect_draws,
             self.occlusion_tested,
             self.occlusion_hidden,
+            self.occlusion_inst_ktris,
+            self.occlusion_inst_hidden_ktris,
+            self.render_scale_pct,
             self.portal_views,
             self.portal_views_hidden,
             self.multi_draws,
@@ -1113,6 +1123,9 @@ pub struct Renderer {
     next_scene_uniform_slot: usize,
     gpu_profiler: Option<GpuProfiler>,
     instance_cull: InstanceCull,
+    /// What the main view's per-instance occlusion test hides.
+    instance_tally: instance_tally::InstanceTally,
+    instance_tris: instance_tally::InstanceTris,
     /// Skips meshes hidden behind others (see `occlusion.rs`).
     occlusion: occlusion::Occlusion,
     /// Which doorways the main view can see (occlusion queries).
@@ -1161,6 +1174,8 @@ fn batch_slot_capacity(instance_count: usize) -> usize {
 /// One shadow view to record on a frame thread: its own encoder (holding
 /// its instance cull already) and what it draws besides its bundles.
 struct ShadowViewWork<'r> {
+    /// Its place among the frame's shadow views (profiler stamps).
+    index: usize,
     slot: usize,
     cache: ShadowCacheUse,
     encoder: wgpu::CommandEncoder,

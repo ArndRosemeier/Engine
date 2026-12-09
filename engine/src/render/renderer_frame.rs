@@ -18,12 +18,19 @@ impl Renderer {
         after: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Result<(), wgpu::SurfaceError> {
         self.follow_render_scale(world);
+        self.gpu_stats.render_scale_pct = (self.render_scale * 100.0).round() as u32;
         self.occlusion_active = match world.occlusion_mode() {
             crate::world::OcclusionMode::Off => false,
             crate::world::OcclusionMode::On => true,
-            crate::world::OcclusionMode::Auto => self
-                .occlusion_auto
-                .decide(self.draw_opaque.len(), self.occlusion.counts()),
+            crate::world::OcclusionMode::Auto => {
+                // Meshes and instanced batches (stalls, crates, plants) both
+                // count: the depth pyramid culls both.
+                let mut counts = self.occlusion.counts();
+                counts.tris_tested += self.instance_tris.tested;
+                counts.tris_hidden += self.instance_tris.hidden();
+                let candidates = self.draw_opaque.len() + self.batch_opaque.len();
+                self.occlusion_auto.decide(candidates, counts)
+            }
         };
         let mut t = std::time::Instant::now();
         // The scene draws into Engine's own targets, and only the last
@@ -40,6 +47,12 @@ impl Renderer {
         self.mark_gpu(&mut encoder, Mark::Start);
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
+            self.instance_tris = self.instance_tally.collect();
+            self.gpu_stats.occlusion_inst_ktris = self.instance_tris.tested / 1000;
+            self.gpu_stats.occlusion_inst_hidden_ktris = self.instance_tris.hidden() / 1000;
+        } else {
+            self.instance_tally.clear();
+            self.instance_tris = Default::default();
         }
         self.portal_sight.collect(&self.device);
         let taa_on = world.taa() && taa_env_enabled();
@@ -234,6 +247,7 @@ impl Renderer {
             self.last_acquire = None;
             self.acquire_interval = None;
             self.occlusion.after_submit(&self.device);
+            self.instance_tally.after_submit();
             self.portal_sight.after_submit();
             if let Some(profiler) = self.gpu_profiler.as_ref() {
                 let mut encoder =
@@ -297,6 +311,7 @@ impl Renderer {
         self.queue.submit(std::iter::once(encoder.finish()));
         self.postprocess.after_submit(&self.device);
         self.occlusion.after_submit(&self.device);
+        self.instance_tally.after_submit();
         self.portal_sight.after_submit();
         self.cpu_spans.mark("render.submit", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {
@@ -970,6 +985,13 @@ impl Renderer {
                 let (test, pyramid) = self.occlusion.test_resources();
                 let hiz = self.instance_cull.hiz_bind(&self.device, test, pyramid);
                 let frustum = self.frustum;
+                let slots = self.instance_cull.args_slots_of(&batches);
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally
+                        .before(&self.device, encoder, &args, used, slots);
+                }
                 self.dispatch_instance_cull(
                     encoder,
                     &frustum,
@@ -978,10 +1000,16 @@ impl Renderer {
                     Some(&hiz),
                     main_cull.pack.as_ref().map(|p| &p.rows),
                 );
+                {
+                    let (args, used) = self.instance_cull.args_in_use();
+                    let args = args.clone();
+                    self.instance_tally.after(encoder, &args, used);
+                }
                 main_cull.compacted.extend(batches);
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
         }
+        self.mark_gpu(encoder, Mark::PrepassDone);
         if let Some(ao) = ao {
             let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
             self.ssao.prepare(
