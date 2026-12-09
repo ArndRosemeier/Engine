@@ -271,23 +271,24 @@ impl Dresser {
                             m.material
                         ))
                     })?;
-                    let following = (m.joints.clone(), m.weights.clone());
-                    if !poses.is_empty() {
-                        untear(
-                            &mut m,
-                            &model.meshes[i],
-                            &poses,
-                            &self.field,
-                            self.style.follow_within,
-                            &no_caps,
-                        );
-                    }
-                    // Loose: off the skin, or (where following the skin
-                    // would tear it) no longer moving with the skin.
+                    // Loose cloth (a skirt, a robe: a good share of it off the
+                    // skin) keeps the skin's weights as the place it hangs from
+                    // and moves as cloth (`cloth`), which never stretches it.
+                    // A fitted garment (hose, sleeves) follows the skin, and
+                    // where that would tear it, untears.
                     m.push = give_way(&m, &self.field, self.style.follow_within, layer);
-                    for (v, p) in m.push.iter_mut().enumerate() {
-                        if m.joints[v] != following.0[v] || m.weights[v] != following.1[v] {
-                            p[0] = 1.0;
+                    let off = m.push.iter().filter(|p| p[0] >= 0.99).count();
+                    if (off as f32) < LOOSE_SHARE * m.positions.len() as f32 {
+                        m.push.clear();
+                        if !poses.is_empty() {
+                            untear(
+                                &mut m,
+                                &model.meshes[i],
+                                &poses,
+                                &self.field,
+                                self.style.follow_within,
+                                &no_caps,
+                            );
                         }
                     }
                     pushes.push(m.push.clone());
@@ -776,7 +777,9 @@ fn clipping_within(
                     grid.hit(&rest[o], p - n * 1e-4, n, watch_reach)
                         // Under loose cloth (simulated, see `cloth`) nothing is
                         // left out: that cloth moves on its own.
-                        .filter(|(_, f)| !any_face || !loose_face(&model.meshes[outer.mesh], &rest[o], *f))
+                        .filter(|(_, f)| {
+                            !any_face || !loose_face(&model.meshes[outer.mesh], &rest[o], *f)
+                        })
                         .map(|(gap, _)| (v, gap))
                 })
                 .collect();
@@ -1497,6 +1500,10 @@ fn neighbours(mesh: &SkinMesh, groups: &[Vec<u32>]) -> Vec<Vec<u32>> {
     }
     nbrs
 }
+
+/// A garment with less than this share of its vertices off the skin is
+/// fitted (hose, sleeves): it follows the skin and does not move as cloth.
+pub const LOOSE_SHARE: f32 = 0.1;
 
 /// How far (metres) beyond the limb's capsule a garment is pushed, per unit
 /// of its layer.

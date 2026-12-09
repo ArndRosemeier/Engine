@@ -11,6 +11,7 @@
 
 use crate::anim::{posed_colliders, AnimatedModel, SkinMesh};
 use crate::dress::skin_vertex;
+use crate::dress::Layered;
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 
@@ -31,6 +32,9 @@ pub struct ClothStyle {
     /// The longest step simulated at once (seconds); longer frames take
     /// several.
     pub max_step: f32,
+    /// How strongly loose cloth is drawn back to the shape it was made in
+    /// (its skinned place) each pass: keeps a skirt's cut, not a bell.
+    pub shape: f32,
 }
 
 impl Default for ClothStyle {
@@ -42,9 +46,14 @@ impl Default for ClothStyle {
             reach: 0.12,
             bend: 0.1,
             max_step: 1.0 / 60.0,
+            shape: 0.03,
         }
     }
 }
+
+/// How far (metres) cloth stays out from the surfaces under it besides its
+/// layer's own gap: a triangle between two particles must clear them too.
+const KEEP_OUT: f32 = 0.006;
 
 /// Steps that ease the cloth from the rest pose into the first pose.
 const WARM_UP: usize = 30;
@@ -82,10 +91,6 @@ pub struct ClothRig {
     skin: Vec<(usize, u32)>,
 }
 
-/// A garment mesh whose loose part is smaller than this share of it is
-/// fitted (hose, sleeves): it follows the skin and is not simulated.
-const LOOSE_SHARE: f32 = 0.1;
-
 /// How far (metres) round a particle at rest skin points count as under it.
 const UNDER_REACH: f32 = 0.1;
 
@@ -104,10 +109,13 @@ impl ClothRig {
     /// The loose cloth of `model`: vertices dressing marked as giving way
     /// ([`SkinMesh::push`] above 0), with the ring of vertices round them
     /// that hold them (pinned).
-    /// `skin` names the model's skin meshes, which the cloth stays outside of.
-    pub fn of(model: &AnimatedModel, skin: &[usize]) -> Self {
+    /// `layers` are the model's skin and garment meshes with their layers
+    /// (as dressing returns them): cloth stays outside the skin and every
+    /// garment under it.
+    pub fn of(model: &AnimatedModel, layers: &[Layered]) -> Self {
         // The skin's drawn points, binned for a near search.
         let mut points: Vec<(usize, u32)> = vec![];
+        let mut point_layer: Vec<f32> = vec![];
         let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
         let cell = UNDER_REACH;
         let key = |p: Vec3| {
@@ -117,25 +125,28 @@ impl ClothRig {
                 (p.z / cell).floor() as i32,
             )
         };
-        // Every skin point, drawn or not (dressing leaves covered skin out).
-        for &si in skin {
-            let m = &model.meshes[si];
+        // Every point of every layer, drawn or not (dressing leaves covered
+        // skin and cloth out).
+        let layer_of: HashMap<usize, f32> = layers.iter().map(|l| (l.mesh, l.layer)).collect();
+        for l in layers {
+            let m = &model.meshes[l.mesh];
             for (v, p) in m.positions.iter().enumerate() {
                 cells.entry(key(*p)).or_default().push(points.len() as u32);
-                points.push((si, v as u32));
+                points.push((l.mesh, v as u32));
+                point_layer.push(l.layer);
             }
         }
         let mut meshes = vec![];
         let mut used: HashMap<u32, u32> = HashMap::new();
         let mut skin_list = vec![];
         for (mi, m) in model.meshes.iter().enumerate() {
-            let loose = m.push.iter().filter(|p| p[0] >= 0.99).count();
-            if loose == 0 || (loose as f32) < LOOSE_SHARE * m.positions.len() as f32 {
+            if m.push.iter().all(|p| p[0] <= 0.0) {
                 continue;
             }
             let Some(mut c) = cloth_mesh(mi, m) else {
                 continue;
             };
+            let mine = layer_of.get(&mi).copied().unwrap_or(f32::MAX);
             for (i, &v) in c.vertex.iter().enumerate() {
                 let p = m.positions[v as usize];
                 let (cx, cy, cz) = key(p);
@@ -144,6 +155,9 @@ impl ClothRig {
                     for y in cy - 1..=cy + 1 {
                         for z in cz - 1..=cz + 1 {
                             for &k in cells.get(&(x, y, z)).map_or(&[][..], |l| l.as_slice()) {
+                                if point_layer[k as usize] >= mine {
+                                    continue;
+                                }
                                 let (si, sv) = points[k as usize];
                                 let sm = &model.meshes[si];
                                 let (q, n) = (sm.positions[sv as usize], sm.normals[sv as usize]);
@@ -402,10 +416,9 @@ impl Cloth {
                             now[i] = target[i];
                             continue;
                         }
-                        // Partly pinned: drawn towards its skinned place.
-                        if f < 1.0 {
-                            now[i] = now[i].lerp(target[i], (1.0 - f) * 0.5);
-                        }
+                        // Drawn towards its skinned place: firmly where partly
+                        // pinned, gently (its cut) where free.
+                        now[i] = now[i].lerp(target[i], (1.0 - f) * 0.5 + f * s.shape);
                         // Never strays further than `reach` from it.
                         let d = now[i] - target[i];
                         let max = cm.reach[i].min(s.reach) * f;
@@ -417,7 +430,7 @@ impl Cloth {
                             let (q, n) = skin[k as usize];
                             let d = now[i] - q;
                             let h = d.dot(n);
-                            let keep = cm.beyond[i];
+                            let keep = cm.beyond[i] + KEEP_OUT;
                             if h < keep && side_ok(d, n) {
                                 now[i] += n * (keep - h);
                             }
