@@ -234,7 +234,7 @@ impl Renderer {
         // Characters cast into the near cascades only.
         let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
         const CASCADES: usize = shadow::CASCADE_COUNT;
-        let focus = world.camera().target();
+        let focus = shadow::cascade_focus(world.camera());
         let view_focus = self.shadow.view_cascade_focus();
         let submit = world.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.
@@ -276,72 +276,172 @@ impl Renderer {
         self.cpu_spans.mark("shadows.select", &mut t);
         let default_space = world.living_in() == SpaceId::DEFAULT;
         let voxel_on = default_space && self.voxel.is_drawing();
+        // Collect visible skinned casters per view up front so the static
+        // cache knows whether a cached cascade has zero dynamic casters
+        // (allowing the dynamic LoadOp::Load pass — and on repeated clean hits,
+        // the depth copy itself — to be skipped completely).
+        let skinned_per_view: Vec<Vec<EntityId>> = frustums
+            .iter()
+            .zip(&slots)
+            .map(|(frustum, &slot)| {
+                world
+                    .animated_entities()
+                    .filter(|(id, anim)| {
+                        anim.space() == world.living_in() && !world.room_hidden(**id)
+                    })
+                    .filter(|(id, anim)| {
+                        let t = anim.transform().w_axis.truncate();
+                        // Not posed yet: nothing to draw this frame anyway.
+                        let Some(bounds) = self.gpu_skinned.get(*id).map(|g| g.bounds) else {
+                            return false;
+                        };
+                        if !frustum.intersects(bounds) {
+                            return false;
+                        }
+                        // A caster outside a cascade's box cannot shade
+                        // anything inside it: the box runs along the light.
+                        slot >= CASCADES
+                            || (slot == shadow::VIEW_CASCADE
+                                && view_focus.is_some_and(|v| t.distance(v) <= far + 16.0))
+                            || (slot < shadow::FAR_CASCADE && t.distance(focus) <= far + 16.0)
+                    })
+                    .map(|(id, _)| *id)
+                    .collect()
+            })
+            .collect();
         // Sun cascades with the static cache: static casters (not changed
         // lately, not swaying) go to their own selection, drawn into the
         // cache layer only when it is out of date.
         let caching = sun && shadow_cache_env().unwrap_or(world.shadow_cache());
         let mut uses = vec![ShadowCacheUse::Plain; slots.len()];
+        let mut has_dynamics = vec![true; slots.len()];
+        let mut still_sways = vec![false; slots.len()];
         let mut statics: Vec<(usize, ShadowCullSelection)> = Vec::new();
         if caching {
-            if self.shadow.static_cache.is_none() {
-                let size = self.shadow.depth_texture.width();
+            let size = self.shadow.depth_texture.width();
+            if self
+                .shadow
+                .static_cache
+                .as_ref()
+                .is_none_or(|c| c.texture.width() != size)
+            {
                 self.shadow.static_cache = Some(shadow::StaticShadowCache::new(&self.device, size));
             }
+            let wind_active = world.wind().abs() > 1e-4;
             for (i, &slot) in slots.iter().enumerate() {
                 if slot >= CASCADES {
                     continue;
                 }
-                // Far cascades cache swaying trees as still: their sway is
-                // smaller than a texel there, and a forest redrawn into every
-                // cascade every frame cost 8 ms of shadow pass (PyrionDesktop).
-                let still_sway = slot >= shadow_still_sway_from();
+                // Calm scenes (wind == 0) and far cascades (where sway is
+                // sub-texel) cache swaying vegetation as still.
+                let still_sway = !wind_active || slot >= shadow_still_sway_from();
+                still_sways[i] = still_sway;
                 let (fixed, moving) = self.split_static_casters(&selections[i], still_sway);
+                let scene_static = self
+                    .shadow_scene
+                    .as_ref()
+                    .map_or(0, |s| s.static_count(still_sway));
+                let voxel_in_cascade = voxel_on && slot != shadow::FAR_CASCADE;
+                let has_static = !fixed.draws.is_empty()
+                    || !fixed.batch_draws.is_empty()
+                    || scene_static > 0
+                    || voxel_in_cascade;
+                // Copying a depth layer + LoadOp::Load breaks hardware fast-clear
+                // Hi-Z for subsequent draws. In a windy near cascade dominated by
+                // alpha-tested swaying forest batches with sparse static geometry,
+                // drawing plain with LoadOp::Clear is faster on modern GPUs.
+                let moving_sway_batches = if still_sway {
+                    0
+                } else {
+                    moving
+                        .batch_draws
+                        .iter()
+                        .filter(|d| {
+                            self.gpu_instance_batches
+                                .get(&d.id)
+                                .is_some_and(|b| b.gpu.sways)
+                        })
+                        .count()
+                };
+                let worth_caching = has_static
+                    && !(moving_sway_batches > 0
+                        && scene_static < 32
+                        && fixed.draws.len() < 32
+                        && fixed.batch_draws.len() <= moving_sway_batches);
+                let moving_mode = if still_sway {
+                    shadow_scene::ViewMode::MovingNoSway
+                } else {
+                    shadow_scene::ViewMode::Moving
+                };
+                let scene_has_moving = self
+                    .shadow_scene
+                    .as_ref()
+                    .is_some_and(|s| s.has_draws_for_mode(moving_mode));
+                let has_dynamic = !moving.draws.is_empty()
+                    || !moving.batch_draws.is_empty()
+                    || !skinned_per_view[i].is_empty()
+                    || (slot < shadow::FAR_CASCADE
+                        && default_space
+                        && self.crowd.has_shadow_casters(slot))
+                    || scene_has_moving;
                 let key = shadow::StaticShadowKey {
                     vp: self.shadow_vp[slot].to_cols_array().map(f32::to_bits),
                     epoch: self.static_shadow_epoch,
-                    voxel_epoch: if voxel_on {
+                    voxel_epoch: if voxel_in_cascade {
                         self.voxel.epoch()
                     } else {
                         u64::MAX
                     },
+                    still_sway,
                     casters: caster_hash(&fixed, world.living_in())
                         ^ self.static_caster_gen[slot].wrapping_mul(0x9E37_79B9_7F4A_7C15),
                 };
-                // Filling the cache costs a second draw of every still
-                // caster, a clear and a copy. A cascade whose key changed
-                // since it was last drawn (the camera walked, streamed land
-                // came and went, a batch was rewritten) would throw that
-                // away at once: it is drawn plain, and the cache fills once
-                // the key held for one draw. Walking a forest, filling on
-                // every new key cost 9-10 ms of shadow pass against 5.5 ms
-                // plain (RTX 5070).
-                let steady = self.shadow_last_key[slot] == Some(key);
-                self.shadow_last_key[slot] = Some(key);
                 let cache = self
                     .shadow
                     .static_cache
                     .as_mut()
                     .expect("static shadow cache made above");
-                let fresh = cache.keys[slot].is_some_and(|(k, at)| {
-                    k == key && self.frame_no.saturating_sub(at) < STATIC_SHADOW_MAX_AGE
-                });
-                if !fresh && !steady {
-                    self.gpu_stats.shadow_cache_plain += 1;
-                    continue;
-                }
-                selections[i] = moving;
-                if fresh {
-                    uses[i] = ShadowCacheUse::Hit;
-                    self.gpu_stats.shadow_cache_hits += 1;
-                } else {
-                    uses[i] = ShadowCacheUse::Miss;
-                    self.gpu_stats.shadow_cache_fills += 1;
-                    cache.keys[slot] = Some((key, self.frame_no));
-                    statics.push((i, fixed));
+                let action = self.shadow_cache_policy.decide(
+                    slot,
+                    key,
+                    worth_caching,
+                    has_dynamic,
+                    cache.keys[slot],
+                    cache.active_clean[slot],
+                );
+                match action {
+                    ShadowCacheUse::Plain => {
+                        cache.active_clean[slot] = None;
+                        self.gpu_stats.shadow_cache_plain += 1;
+                    }
+                    ShadowCacheUse::HitSkip => {
+                        uses[i] = ShadowCacheUse::HitSkip;
+                        has_dynamics[i] = false;
+                        selections[i] = moving;
+                        self.gpu_stats.shadow_cache_hits += 1;
+                        self.gpu_stats.shadow_cache_skips += 1;
+                    }
+                    ShadowCacheUse::Hit => {
+                        uses[i] = ShadowCacheUse::Hit;
+                        has_dynamics[i] = has_dynamic;
+                        selections[i] = moving;
+                        cache.active_clean[slot] = (!has_dynamic).then_some(key);
+                        self.gpu_stats.shadow_cache_hits += 1;
+                    }
+                    ShadowCacheUse::Miss => {
+                        uses[i] = ShadowCacheUse::Miss;
+                        has_dynamics[i] = has_dynamic;
+                        selections[i] = moving;
+                        cache.keys[slot] = Some(key);
+                        cache.active_clean[slot] = (!has_dynamic).then_some(key);
+                        self.gpu_stats.shadow_cache_fills += 1;
+                        statics.push((i, fixed));
+                    }
                 }
             }
         } else {
             self.shadow.static_cache = None;
+            self.shadow_cache_policy.reset_all();
         }
         // Bundles: every view's (moving) casters, and the static casters of
         // the cascades drawn into the cache this frame.
@@ -366,14 +466,31 @@ impl Renderer {
             let mut views: Vec<Option<(Frustum, shadow_scene::ViewMode)>> =
                 vec![None; shadow_scene::MAX_VIEWS];
             for (i, &slot) in slots.iter().enumerate() {
-                let mode = match uses[i] {
-                    ShadowCacheUse::Plain => shadow_scene::ViewMode::All,
-                    ShadowCacheUse::Hit | ShadowCacheUse::Miss => shadow_scene::ViewMode::Moving,
-                };
-                views[slot] = Some((frustums[i], mode));
-                if uses[i] == ShadowCacheUse::Miss {
-                    views[STATIC_SHADOW_SLOT + slot] =
-                        Some((frustums[i], shadow_scene::ViewMode::Static));
+                match uses[i] {
+                    ShadowCacheUse::Plain => {
+                        views[slot] = Some((frustums[i], shadow_scene::ViewMode::All));
+                    }
+                    ShadowCacheUse::HitSkip => {}
+                    ShadowCacheUse::Hit | ShadowCacheUse::Miss => {
+                        let moving_mode = if still_sways[i] {
+                            shadow_scene::ViewMode::MovingNoSway
+                        } else {
+                            shadow_scene::ViewMode::Moving
+                        };
+                        if has_dynamics[i] && scene.has_draws_for_mode(moving_mode) {
+                            views[slot] = Some((frustums[i], moving_mode));
+                        }
+                        if uses[i] == ShadowCacheUse::Miss {
+                            let static_mode = if still_sways[i] {
+                                shadow_scene::ViewMode::StaticWithSway
+                            } else {
+                                shadow_scene::ViewMode::Static
+                            };
+                            if scene.has_draws_for_mode(static_mode) {
+                                views[STATIC_SHADOW_SLOT + slot] = Some((frustums[i], static_mode));
+                            }
+                        }
+                    }
                 }
             }
             scene.encode(&self.device, &self.queue, encoder, &views);
@@ -386,6 +503,12 @@ impl Renderer {
         recorded.push(before.finish());
         let mut views = Vec::new();
         if let Some(profiler) = self.gpu_profiler.as_ref() {
+            profiler.shadow_cache_stats(gpu_profile::ShadowCacheFrameStats {
+                hits: self.gpu_stats.shadow_cache_hits,
+                skips: self.gpu_stats.shadow_cache_skips,
+                fills: self.gpu_stats.shadow_cache_fills,
+                plain: self.gpu_stats.shadow_cache_plain,
+            });
             profiler.shadow_views(
                 slots
                     .iter()
@@ -405,7 +528,7 @@ impl Renderer {
                     profiler.shadow_view_stamp(&mut view_encoder, 0);
                 }
             }
-            if submit == InstanceSubmit::GpuIndirect {
+            if submit == InstanceSubmit::GpuIndirect && uses[i] != ShadowCacheUse::HitSkip {
                 // A cache miss also draws the static batches: cull them too.
                 let mut compact = selection.compact_batches.clone();
                 if let Some(more) = static_compact.get(&i) {
@@ -432,42 +555,32 @@ impl Renderer {
                     .count(),
             )
             .expect("shadow indirect draw count exceeds u32");
-            let skinned = world
-                .animated_entities()
-                .filter(|(id, anim)| anim.space() == world.living_in() && !world.room_hidden(**id))
-                .filter(|(id, anim)| {
-                    let t = anim.transform().w_axis.truncate();
-                    // Not posed yet: nothing to draw this frame anyway.
-                    let Some(bounds) = self.gpu_skinned.get(*id).map(|g| g.bounds) else {
-                        return false;
-                    };
-                    if !frustum.intersects(bounds) {
-                        return false;
-                    }
-                    // A caster outside a cascade's box cannot shade
-                    // anything inside it: the box runs along the light.
-                    slot >= CASCADES
-                        || (slot == shadow::VIEW_CASCADE
-                            && view_focus.is_some_and(|v| t.distance(v) <= far + 16.0))
-                        || (slot < shadow::FAR_CASCADE && t.distance(focus) <= far + 16.0)
-                })
-                .map(|(id, _)| *id)
-                .collect::<Vec<_>>();
             // Voxel ground is static: drawn with the static casters when the
             // cache is used, so not again on a hit.
             // Not into the far cascade: land far off is height-marched.
-            let voxel = (voxel_on && uses[i] != ShadowCacheUse::Hit && slot != shadow::FAR_CASCADE)
+            let voxel = (voxel_on
+                && !matches!(uses[i], ShadowCacheUse::Hit | ShadowCacheUse::HitSkip)
+                && slot != shadow::FAR_CASCADE)
                 .then(|| self.voxel.visible_in(frustum));
-            views.push((i, slot, uses[i], view_encoder, skinned, voxel));
+            views.push((
+                i,
+                slot,
+                uses[i],
+                has_dynamics[i],
+                view_encoder,
+                skinned_per_view[i].clone(),
+                voxel,
+            ));
         }
         let this = &*self;
         let views: Vec<ShadowViewWork<'_>> = views
             .into_iter()
             .map(
-                |(index, slot, cache, encoder, skinned, voxel)| ShadowViewWork {
+                |(index, slot, cache, has_dynamic, encoder, skinned, voxel)| ShadowViewWork {
                     index,
                     slot,
                     cache,
+                    has_dynamic,
                     encoder,
                     skinned: skinned
                         .iter()
@@ -482,10 +595,19 @@ impl Renderer {
                 index,
                 slot,
                 cache,
+                has_dynamic,
                 mut encoder,
                 skinned,
                 voxel,
             } = work;
+            // Clean cache hit with zero dynamic casters: live layer already
+            // holds the exact depth map — zero copy, zero render pass!
+            if cache == ShadowCacheUse::HitSkip {
+                if let Some(profiler) = this.gpu_profiler.as_ref() {
+                    profiler.shadow_view_stamp(&mut encoder, index + 1);
+                }
+                return encoder.finish();
+            }
             let (target, view_bind) = match super::lamp_layer_of(slot) {
                 None => (
                     &this.shadow.layer_views[slot],
@@ -567,6 +689,12 @@ impl Renderer {
                     &this.shadow.depth_texture,
                     slot as u32,
                 );
+                if !has_dynamic {
+                    if let Some(profiler) = this.gpu_profiler.as_ref() {
+                        profiler.shadow_view_stamp(&mut encoder, index + 1);
+                    }
+                    return encoder.finish();
+                }
                 load = wgpu::LoadOp::Load;
             }
             let mut pass = depth_pass(
@@ -595,25 +723,27 @@ impl Renderer {
             if cache == ShadowCacheUse::Plain {
                 draw_voxel(&mut pass);
             }
-            pass.set_pipeline(&this.shadow.skinned_pipeline);
-            pass.set_bind_group(0, view_bind, &[]);
-            // A sun cascade's texel decides how coarse a character may be
-            // drawn into it; lamp faces take the main view's level.
-            let texel = if slot < CASCADES {
-                this.shadow.cascade_texel(slot)
-            } else {
-                None
-            };
-            for gpu in skinned {
-                let level = match texel {
-                    Some(texel) => skinned::skin_level(texel),
-                    None => this.skin_level_of(gpu.bounds),
+            if !skinned.is_empty() {
+                pass.set_pipeline(&this.shadow.skinned_pipeline);
+                pass.set_bind_group(0, view_bind, &[]);
+                // A sun cascade's texel decides how coarse a character may be
+                // drawn into it; lamp faces take the main view's level.
+                let texel = if slot < CASCADES {
+                    this.shadow.cascade_texel(slot)
+                } else {
+                    None
                 };
-                pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
-                for mesh in &gpu.meshes {
-                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                for gpu in skinned {
+                    let level = match texel {
+                        Some(texel) => skinned::skin_level(texel),
+                        None => this.skin_level_of(gpu.bounds),
+                    };
+                    pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+                    for mesh in &gpu.meshes {
+                        pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                        pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(mesh.level(level), 0, 0..1);
+                    }
                 }
             }
             if slot < shadow::FAR_CASCADE && default_space {

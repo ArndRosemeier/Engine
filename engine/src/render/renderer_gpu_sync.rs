@@ -617,7 +617,13 @@ impl Renderer {
                 }
             }
             changed.extend(scene.refresh_fixed(&self.queue, &due, |id| {
-                self.caster_settled(id) && self.gpu_meshes.get(&id).is_some_and(|g| !g.sways)
+                if !self.caster_settled(id) {
+                    shadow_scene::StaticKind::Moving
+                } else if self.gpu_meshes.get(&id).is_some_and(|g| g.sways) {
+                    shadow_scene::StaticKind::Swaying
+                } else {
+                    shadow_scene::StaticKind::Static
+                }
             }));
         }
         if scene_check() {
@@ -661,6 +667,13 @@ impl Renderer {
         let gpu = self.gpu_meshes.get(&id)?;
         let bounds = gpu.bounds?;
         let albedo = entity.albedo.and_then(|tid| self.cutout_albedo.get(&tid));
+        let static_kind = if !self.caster_settled(id) {
+            shadow_scene::StaticKind::Moving
+        } else if gpu.sways {
+            shadow_scene::StaticKind::Swaying
+        } else {
+            shadow_scene::StaticKind::Static
+        };
         Some(shadow_scene::ShadowRow {
             id,
             order,
@@ -682,7 +695,7 @@ impl Renderer {
                 first_instance: gpu.first_instance,
             },
             visible: !world.room_hidden(id),
-            fixed: self.caster_settled(id) && !gpu.sways,
+            static_kind,
         })
     }
 
@@ -798,7 +811,11 @@ impl Renderer {
         if world.instance_submit() != InstanceSubmit::GpuIndirect {
             return;
         }
-        let sun = if world.shadows().is_some() { 3 } else { 0 };
+        let sun = if world.shadows().is_some() {
+            shadow::CASCADE_COUNT
+        } else {
+            0
+        };
         // The main view culls twice with occlusion on: frustum, then depth.
         let main = if self.occlusion_active { 2 } else { 1 };
         let views = main + sun + self.shadow.lamps.frame_views.len();

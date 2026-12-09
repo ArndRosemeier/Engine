@@ -582,7 +582,7 @@ impl Renderer {
             gpu_scene: gpu_scene_on.then(gpu_scene::GpuScene::default),
             shadow_scene,
             static_caster_gen: [0; shadow::CASCADE_COUNT],
-            shadow_last_key: [None; shadow::CASCADE_COUNT],
+            shadow_cache_policy: shadow::CascadeCachePolicy::default(),
             materials_synced: 0,
             bindless,
             gpu_instance_batches: HashMap::new(),

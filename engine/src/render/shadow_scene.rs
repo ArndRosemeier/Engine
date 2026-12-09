@@ -27,15 +27,38 @@ pub fn disabled_by_env() -> bool {
 /// lamp layers, then the cascades' static layers).
 pub const MAX_VIEWS: usize = 2 * super::shadow::CASCADE_COUNT + super::lights::SHADOW_LAYERS;
 
+/// How a shadow-casting mesh behaves for the sun's static shadow cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum StaticKind {
+    /// Moved recently: never cached in the static layer.
+    Moving = 0,
+    /// Settled, but vertices sway in wind: cached as static when wind is zero
+    /// or in far cascades where sway is sub-texel.
+    Swaying = 1,
+    /// Settled and rigid: always cached in the static layer.
+    Static = 2,
+}
+
+impl StaticKind {
+    pub fn is_cached(self) -> bool {
+        self != Self::Moving
+    }
+}
+
 /// What a view draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum ViewMode {
     All = 0,
-    /// A cached cascade's live view: casters not counted as static.
+    /// A cached cascade's live view (wind active, near cascade): moving + swaying rows (`fixed < 2`).
     Moving = 1,
-    /// A cascade's cache layer: the static casters.
+    /// A cascade's static layer (wind active, near cascade): strictly static rows (`fixed == 2`).
     Static = 2,
+    /// A cached cascade's live view (still-sway cascade or zero wind): moving rows only (`fixed == 0`).
+    MovingNoSway = 4,
+    /// A cascade's static layer (still-sway cascade or zero wind): static + swaying rows (`fixed >= 1`).
+    StaticWithSway = 5,
 }
 
 /// One row as the GPU reads it.
@@ -49,7 +72,7 @@ pub struct GpuRow {
     first_index: u32,
     base_vertex: i32,
     first_instance: u32,
-    /// 1 when the mesh counts as static for the sun's shadow cache.
+    /// [`StaticKind`] (`0` moving, `1` swaying static, `2` strictly static).
     fixed: u32,
     group: u32,
     group_start: u32,
@@ -117,7 +140,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     for (var v = 0u; v < p.views; v++) {
         let mode = p.modes[v / 4u][v % 4u];
-        if mode == 3u || (mode == 1u && r.fixed == 1u) || (mode == 2u && r.fixed == 0u) {
+        if mode == 3u
+            || (mode == 1u && r.fixed == 2u)
+            || (mode == 2u && r.fixed != 2u)
+            || (mode == 4u && r.fixed != 0u)
+            || (mode == 5u && r.fixed == 0u)
+        {
             continue;
         }
         var outside = false;
@@ -157,7 +185,7 @@ pub struct ShadowRow {
     pub bounds: Bounds,
     pub args: DrawIndexedArgs,
     pub visible: bool,
-    pub fixed: bool,
+    pub static_kind: StaticKind,
 }
 
 #[derive(Clone, Debug)]
@@ -165,8 +193,12 @@ pub struct ShadowGroup {
     pub key: ShadowKey,
     pub start: u32,
     pub len: u32,
-    /// How many of its rows are static casters.
-    pub fixed: u32,
+    /// Non-removed rows in this group (`len - removed`).
+    pub live: u32,
+    /// How many live rows are strictly static (`StaticKind::Static`).
+    pub strict_fixed: u32,
+    /// How many live rows are settled swaying (`StaticKind::Swaying`).
+    pub sway_fixed: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -182,8 +214,8 @@ pub struct ShadowScene {
     ids: Vec<EntityId>,
     /// Each id's row.
     slots: HashMap<EntityId, usize>,
-    /// Bounds and static flag per row, for the cache's change test.
-    meta: Vec<(Bounds, bool)>,
+    /// Bounds and static classification per row, for the cache's change test.
+    meta: Vec<(Bounds, StaticKind)>,
     gpu_rows: Vec<GpuRow>,
     pub groups: Vec<ShadowGroup>,
     capacity: usize,
@@ -317,16 +349,21 @@ impl ShadowScene {
         let mut group_of = Vec::with_capacity(rows.len());
         for (i, r) in rows.iter().enumerate() {
             match groups.last_mut() {
-                Some(g) if g.key == r.key => g.len += 1,
+                Some(g) if g.key == r.key => {
+                    g.len += 1;
+                    g.live += 1;
+                }
                 _ => groups.push(ShadowGroup {
                     key: r.key.clone(),
                     start: i as u32,
                     len: 1,
-                    fixed: 0,
+                    live: 1,
+                    strict_fixed: 0,
+                    sway_fixed: 0,
                 }),
             }
             let g = groups.len() - 1;
-            groups[g].fixed += u32::from(r.fixed);
+            groups[g].add_kind(r.static_kind);
             group_of.push((g as u32, groups[g].start));
         }
         let gpu_rows: Vec<GpuRow> = rows
@@ -344,14 +381,14 @@ impl ShadowScene {
                 first_index: r.args.first_index,
                 base_vertex: r.args.base_vertex,
                 first_instance: r.args.first_instance,
-                fixed: u32::from(r.fixed),
+                fixed: r.static_kind as u32,
                 group,
                 group_start,
             })
             .collect();
 
         // Static casters that changed, by id: old and new places.
-        let old: HashMap<EntityId, (GpuRow, (Bounds, bool))> = self
+        let old: HashMap<EntityId, (GpuRow, (Bounds, StaticKind))> = self
             .ids
             .iter()
             .zip(self.gpu_rows.iter().zip(&self.meta))
@@ -361,22 +398,24 @@ impl ShadowScene {
         let mut kept = 0;
         for (r, row) in rows.iter().zip(&gpu_rows) {
             match old.get(&r.id) {
-                Some((was, (bounds, fixed))) => {
+                Some((was, (bounds, was_kind))) => {
                     kept += 1;
                     let same = drawn_same(was, row);
-                    if (*fixed || r.fixed) && (!same || *fixed != r.fixed) {
+                    if (was_kind.is_cached() || r.static_kind.is_cached())
+                        && (!same || *was_kind != r.static_kind)
+                    {
                         changed.push(*bounds);
                         changed.push(r.bounds);
                     }
                 }
-                None if r.fixed => changed.push(r.bounds),
+                None if r.static_kind.is_cached() => changed.push(r.bounds),
                 None => {}
             }
         }
         if kept < old.len() {
             let now: std::collections::HashSet<EntityId> = rows.iter().map(|r| r.id).collect();
-            for (id, (_, (bounds, fixed))) in &old {
-                if *fixed && !now.contains(id) {
+            for (id, (_, (bounds, was_kind))) in &old {
+                if was_kind.is_cached() && !now.contains(id) {
                     changed.push(*bounds);
                 }
             }
@@ -417,7 +456,7 @@ impl ShadowScene {
             .enumerate()
             .map(|(i, id)| (*id, i))
             .collect();
-        self.meta = rows.iter().map(|r| (r.bounds, r.fixed)).collect();
+        self.meta = rows.iter().map(|r| (r.bounds, r.static_kind)).collect();
         self.gpu_rows = gpu_rows;
         self.groups = groups;
         self.dead = 0;
@@ -444,17 +483,22 @@ impl ShadowScene {
         assert!(slot < self.capacity, "shadow scene add past its capacity");
         let at = u32::try_from(slot).expect("shadow rows exceed u32");
         match self.groups.last_mut() {
-            Some(g) if g.key == row.key => g.len += 1,
+            Some(g) if g.key == row.key => {
+                g.len += 1;
+                g.live += 1;
+            }
             _ => self.groups.push(ShadowGroup {
                 key: row.key.clone(),
                 start: at,
                 len: 1,
-                fixed: 0,
+                live: 1,
+                strict_fixed: 0,
+                sway_fixed: 0,
             }),
         }
         let group = self.groups.len() - 1;
         let g = &mut self.groups[group];
-        g.fixed += u32::from(row.fixed);
+        g.add_kind(row.static_kind);
         let gpu = GpuRow {
             sphere: [
                 row.bounds.centre.x,
@@ -471,11 +515,11 @@ impl ShadowScene {
             first_index: row.args.first_index,
             base_vertex: row.args.base_vertex,
             first_instance: row.args.first_instance,
-            fixed: u32::from(row.fixed),
+            fixed: row.static_kind as u32,
             group: u32::try_from(group).expect("shadow groups exceed u32"),
             group_start: g.start,
         };
-        if row.fixed {
+        if row.static_kind.is_cached() {
             changed.push(row.bounds);
         }
         let stride = std::mem::size_of::<GpuRow>();
@@ -486,7 +530,7 @@ impl ShadowScene {
         );
         self.ids.push(row.id);
         self.slots.insert(row.id, slot);
-        self.meta.push((row.bounds, row.fixed));
+        self.meta.push((row.bounds, row.static_kind));
         self.gpu_rows.push(gpu);
     }
 
@@ -496,14 +540,16 @@ impl ShadowScene {
         let Some(slot) = self.slots.remove(&id) else {
             return;
         };
-        let (bounds, fixed) = self.meta[slot];
+        let (bounds, was_kind) = self.meta[slot];
         let row = &mut self.gpu_rows[slot];
-        if fixed {
+        let g = &mut self.groups[row.group as usize];
+        g.live -= 1;
+        g.remove_kind(was_kind);
+        if was_kind.is_cached() {
             changed.push(bounds);
-            self.groups[row.group as usize].fixed -= 1;
         }
-        self.meta[slot].1 = false;
-        row.fixed = 0;
+        self.meta[slot].1 = StaticKind::Moving;
+        row.fixed = StaticKind::Moving as u32;
         row.instance_count = 0;
         let stride = std::mem::size_of::<GpuRow>();
         queue.write_buffer(
@@ -530,8 +576,23 @@ impl ShadowScene {
             let rows_ok = self.gpu_rows[start..end]
                 .iter()
                 .all(|r| r.group as usize == i && r.group_start == g.start);
-            let fixed: u32 = self.gpu_rows[start..end].iter().map(|r| r.fixed).sum();
-            if start != next || !rows_ok || fixed != g.fixed {
+            let strict_fixed = self.gpu_rows[start..end]
+                .iter()
+                .filter(|r| r.fixed == StaticKind::Static as u32)
+                .count() as u32;
+            let sway_fixed = self.gpu_rows[start..end]
+                .iter()
+                .filter(|r| r.fixed == StaticKind::Swaying as u32)
+                .count() as u32;
+            let live = (start..end)
+                .filter(|&slot| self.slots.get(&self.ids[slot]) == Some(&slot))
+                .count() as u32;
+            if start != next
+                || !rows_ok
+                || strict_fixed != g.strict_fixed
+                || sway_fixed != g.sway_fixed
+                || live != g.live
+            {
                 return Err(format!("group {i} at row {start} does not match its rows"));
             }
             next = end;
@@ -566,20 +627,28 @@ impl ShadowScene {
                 || g.first_index != r.args.first_index
                 || g.base_vertex != r.args.base_vertex
                 || g.first_instance != r.args.first_instance
-                || g.fixed != u32::from(r.fixed)
-                || self.meta[slot] != (r.bounds, r.fixed)
+                || g.fixed != r.static_kind as u32
+                || self.meta[slot] != (r.bounds, r.static_kind)
             {
                 return Err(format!(
-                    "caster {}: row {g:?}, wanted {:?} fixed {}",
-                    r.id, r.bounds, r.fixed
+                    "caster {}: row {g:?}, wanted {:?} static_kind {:?}",
+                    r.id, r.bounds, r.static_kind
                 ));
             }
         }
-        let fixed: u32 = self.groups.iter().map(|g| g.fixed).sum();
-        let want = rows.iter().filter(|r| r.fixed).count() as u32;
-        if fixed != want {
+        let strict: u32 = self.groups.iter().map(|g| g.strict_fixed).sum();
+        let want_strict = rows
+            .iter()
+            .filter(|r| r.static_kind == StaticKind::Static)
+            .count() as u32;
+        let sway: u32 = self.groups.iter().map(|g| g.sway_fixed).sum();
+        let want_sway = rows
+            .iter()
+            .filter(|r| r.static_kind == StaticKind::Swaying)
+            .count() as u32;
+        if strict != want_strict || sway != want_sway {
             return Err(format!(
-                "groups count {fixed} static casters, {want} wanted"
+                "groups count ({strict}, {sway}) static/sway casters, ({want_strict}, {want_sway}) wanted"
             ));
         }
         Ok(())
@@ -625,24 +694,23 @@ impl ShadowScene {
             first_index: row.args.first_index,
             base_vertex: row.args.base_vertex,
             first_instance: row.args.first_instance,
-            fixed: u32::from(row.fixed),
+            fixed: row.static_kind as u32,
             group: was.group,
             group_start: was.group_start,
         };
-        let (bounds, fixed) = self.meta[slot];
-        if (fixed || row.fixed) && (!drawn_same(&was, &now) || fixed != row.fixed) {
+        let (bounds, was_kind) = self.meta[slot];
+        if (was_kind.is_cached() || row.static_kind.is_cached())
+            && (!drawn_same(&was, &now) || was_kind != row.static_kind)
+        {
             changed.push(bounds);
             changed.push(row.bounds);
         }
-        if fixed != row.fixed {
+        if was_kind != row.static_kind {
             let g = &mut self.groups[was.group as usize];
-            if row.fixed {
-                g.fixed += 1;
-            } else {
-                g.fixed -= 1;
-            }
+            g.remove_kind(was_kind);
+            g.add_kind(row.static_kind);
         }
-        self.meta[slot] = (row.bounds, row.fixed);
+        self.meta[slot] = (row.bounds, row.static_kind);
         if was != now {
             self.gpu_rows[slot] = now;
             let stride = std::mem::size_of::<GpuRow>();
@@ -655,13 +723,13 @@ impl ShadowScene {
         Ok(())
     }
 
-    /// Recheck whether the rows of `ids` count as static; returns the
-    /// bounds of those that changed (see [`Self::apply`]).
+    /// Recheck the static classification of `ids`; returns the bounds of those
+    /// that changed (see [`Self::apply`]).
     pub fn refresh_fixed(
         &mut self,
         queue: &wgpu::Queue,
         ids: &[EntityId],
-        mut fixed: impl FnMut(EntityId) -> bool,
+        mut kind_of: impl FnMut(EntityId) -> StaticKind,
     ) -> Vec<Bounds> {
         let mut changed = Vec::new();
         let stride = std::mem::size_of::<GpuRow>();
@@ -669,16 +737,14 @@ impl ShadowScene {
             let Some(&i) = self.slots.get(id) else {
                 continue;
             };
-            let now = fixed(*id);
-            if now != self.meta[i].1 {
+            let was = self.meta[i].1;
+            let now = kind_of(*id);
+            if now != was {
                 self.meta[i].1 = now;
-                self.gpu_rows[i].fixed = u32::from(now);
+                self.gpu_rows[i].fixed = now as u32;
                 let g = &mut self.groups[self.gpu_rows[i].group as usize];
-                if now {
-                    g.fixed += 1;
-                } else {
-                    g.fixed -= 1;
-                }
+                g.remove_kind(was);
+                g.add_kind(now);
                 changed.push(self.meta[i].0);
                 queue.write_buffer(
                     &self.rows_buf,
@@ -758,12 +824,29 @@ impl ShadowScene {
     /// moving casters skips all-static groups, a static view all-moving
     /// ones, so a cached cascade records only what can move.
     pub fn draws(&self, view: usize, g: &ShadowGroup) -> bool {
-        match self.view_modes.get(view).copied().unwrap_or(3) {
-            1 => g.fixed < g.len,
-            2 => g.fixed > 0,
-            3 => false,
-            _ => true,
-        }
+        group_draws_for_mode(self.view_modes.get(view).copied().unwrap_or(SKIP), g)
+    }
+
+    /// Whether any group can emit draws for `mode` (used to skip empty dynamic
+    /// shadow passes completely on cache hits).
+    pub fn has_draws_for_mode(&self, mode: ViewMode) -> bool {
+        let raw = mode as u32;
+        self.groups.iter().any(|g| group_draws_for_mode(raw, g))
+    }
+
+    /// Number of live rows counted as static in this scene (`still_sway`
+    /// includes settled swaying meshes).
+    pub fn static_count(&self, still_sway: bool) -> u32 {
+        self.groups
+            .iter()
+            .map(|g| {
+                if still_sway {
+                    g.strict_fixed + g.sway_fixed
+                } else {
+                    g.strict_fixed
+                }
+            })
+            .sum()
     }
 
     /// Byte offsets of view `view`'s group `g`: its first draw and its count.
@@ -775,6 +858,42 @@ impl ShadowScene {
             (base + index as u64) * 4,
         )
     }
+}
+
+impl ShadowGroup {
+    fn add_kind(&mut self, kind: StaticKind) {
+        match kind {
+            StaticKind::Moving => {}
+            StaticKind::Swaying => self.sway_fixed += 1,
+            StaticKind::Static => self.strict_fixed += 1,
+        }
+    }
+
+    fn remove_kind(&mut self, kind: StaticKind) {
+        match kind {
+            StaticKind::Moving => {}
+            StaticKind::Swaying => self.sway_fixed -= 1,
+            StaticKind::Static => self.strict_fixed -= 1,
+        }
+    }
+}
+
+fn mode_draws_counts(mode: u32, live: u32, strict_fixed: u32, sway_fixed: u32) -> bool {
+    if live == 0 {
+        return false;
+    }
+    match mode {
+        0 => true,
+        1 => strict_fixed < live,
+        2 => strict_fixed > 0,
+        4 => strict_fixed + sway_fixed < live,
+        5 => strict_fixed + sway_fixed > 0,
+        _ => false,
+    }
+}
+
+fn group_draws_for_mode(mode: u32, g: &ShadowGroup) -> bool {
+    mode_draws_counts(mode, g.live, g.strict_fixed, g.sway_fixed)
 }
 
 /// Whether two rows draw the same (the group fields aside).
@@ -809,4 +928,44 @@ fn buffers(device: &wgpu::Device, capacity: usize) -> (wgpu::Buffer, wgpu::Buffe
         mapped_at_creation: false,
     });
     (rows, args, counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cull_shader_is_valid_wgsl() {
+        let src = CULL
+            .replace("PLANES", &(MAX_VIEWS * 6).to_string())
+            .replace("MODES", &MAX_VIEWS.div_ceil(4).to_string());
+        crate::render::assert_valid_wgsl(&src);
+    }
+
+    #[test]
+    fn group_mode_filtering_matches_static_swaying_and_moving_counts() {
+        // All strictly static: skips Moving and MovingNoSway, draws Static and StaticWithSway.
+        assert!(!mode_draws_counts(ViewMode::Moving as u32, 4, 4, 0));
+        assert!(!mode_draws_counts(ViewMode::MovingNoSway as u32, 4, 4, 0));
+        assert!(mode_draws_counts(ViewMode::Static as u32, 4, 4, 0));
+        assert!(mode_draws_counts(ViewMode::StaticWithSway as u32, 4, 4, 0));
+
+        // All swaying-static trees: draws in Moving (near windy cascade), skipped in MovingNoSway
+        // (far/calm cascade), skipped in Static, drawn in StaticWithSway.
+        assert!(mode_draws_counts(ViewMode::Moving as u32, 4, 0, 4));
+        assert!(!mode_draws_counts(ViewMode::MovingNoSway as u32, 4, 0, 4));
+        assert!(!mode_draws_counts(ViewMode::Static as u32, 4, 0, 4));
+        assert!(mode_draws_counts(ViewMode::StaticWithSway as u32, 4, 0, 4));
+
+        // Mixed static + swaying + 1 moving row: draws in all active modes.
+        assert!(mode_draws_counts(ViewMode::Moving as u32, 5, 2, 2));
+        assert!(mode_draws_counts(ViewMode::MovingNoSway as u32, 5, 2, 2));
+        assert!(mode_draws_counts(ViewMode::Static as u32, 5, 2, 2));
+        assert!(mode_draws_counts(ViewMode::StaticWithSway as u32, 5, 2, 2));
+
+        // Dead group (live == 0): never draws.
+        assert!(!mode_draws_counts(ViewMode::All as u32, 0, 0, 0));
+        assert!(!mode_draws_counts(ViewMode::Moving as u32, 0, 0, 0));
+        assert!(!mode_draws_counts(SKIP, 4, 2, 1));
+    }
 }
