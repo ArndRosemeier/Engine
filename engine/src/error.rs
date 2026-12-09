@@ -51,6 +51,12 @@ pub enum EngineError {
     #[error("GPU: {0}")]
     Gpu(String),
 
+    /// A thread other than the main one panicked (a worker the game or the
+    /// engine started): a bug. The run stops instead of waiting for its
+    /// work forever.
+    #[error("{0}. This is a bug: keep the game's output and report it")]
+    ThreadPanic(String),
+
     /// The window or its drawing surface could not be made.
     #[error("window: {0}")]
     Window(String),

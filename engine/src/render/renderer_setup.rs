@@ -66,6 +66,19 @@ impl Renderer {
                     .into(),
             ));
         }
+        if adapter.get_info().backend == wgpu::Backend::Dx12
+            && matches!(dx12_options().dx12.shader_compiler, wgpu::Dx12Compiler::Fxc)
+        {
+            // FXC, Windows' old built-in compiler, refuses the lit shader's
+            // loops ("unable to unroll loop"): fail here, not on a worker
+            // compiling pipelines behind the loading screen.
+            return Err(EngineError::Gpu(
+                "DirectX 12 needs Microsoft's DXC shader compiler: put dxcompiler.dll \
+                 and dxil.dll (github.com/microsoft/DirectXShaderCompiler releases) in a \
+                 folder and set ENGINE_DXC_DIR to it, or unset WGPU_BACKEND to run on Vulkan"
+                    .into(),
+            ));
+        }
         let mut gpu_profile_interval = GpuProfiler::requested_interval();
         let portal_depth = wgpu::Features::DEPTH32FLOAT_STENCIL8;
         // Portals and room culling need a stencil next to 32-bit depth. A GPU
