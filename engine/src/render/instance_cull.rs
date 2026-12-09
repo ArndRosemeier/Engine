@@ -445,6 +445,7 @@ pub struct InstanceCull {
     reset_pipeline: wgpu::ComputePipeline,
     pack_pipeline: wgpu::ComputePipeline,
     hiz_layout: wgpu::BindGroupLayout,
+    hiz_cache: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::BindGroup)>,
     params_layout: wgpu::BindGroupLayout,
     tables_layout: wgpu::BindGroupLayout,
     /// Uniform rows, one per dispatch (dynamic offsets).
@@ -625,6 +626,7 @@ impl InstanceCull {
             reset_pipeline,
             pack_pipeline,
             hiz_layout,
+            hiz_cache: None,
             params_layout,
             tables_layout,
             params,
@@ -800,13 +802,19 @@ impl InstanceCull {
     }
 
     /// The occlusion pass's uniform and depth pyramid, for [`Self::dispatch`].
+    /// Reuses the cached bind group while `test` and `pyramid` are unchanged.
     pub fn hiz_bind(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         test: &wgpu::Buffer,
         pyramid: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        if let Some((cached_test, cached_pyramid, bind)) = &self.hiz_cache {
+            if cached_test == test && cached_pyramid == pyramid {
+                return bind.clone();
+            }
+        }
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("instance-cull-hiz"),
             layout: &self.hiz_layout,
             entries: &[
@@ -819,7 +827,9 @@ impl InstanceCull {
                     resource: wgpu::BindingResource::TextureView(pyramid),
                 },
             ],
-        })
+        });
+        self.hiz_cache = Some((test.clone(), pyramid.clone(), bind.clone()));
+        bind
     }
 
     /// The bind group of `page`'s compact page with this frame's tables.

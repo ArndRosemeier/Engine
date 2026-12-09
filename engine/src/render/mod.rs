@@ -1153,9 +1153,6 @@ pub struct Renderer {
     occlusion_view_proj: glam::Mat4,
     /// This frame filled depth before the world pass (for AO or occlusion).
     prepass_done: bool,
-    /// This frame's skinning matrices, one list per animated entity in
-    /// `World::animated_entities` order (kept to reuse the memory).
-    poses: Vec<Vec<glam::Mat4>>,
     /// Last frame after overlay passes (egui). For capture_png.
     last_color: Option<wgpu::Texture>,
     /// Keep a copy of the next presented frame for `capture_png`. Copying the

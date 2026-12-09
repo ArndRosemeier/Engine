@@ -667,7 +667,6 @@ impl Renderer {
             occlusion_active: false,
             occlusion_view_proj: glam::Mat4::IDENTITY,
             prepass_done: false,
-            poses: Vec::new(),
             last_color: None,
             capture_next_frame: false,
             fx_volumes,

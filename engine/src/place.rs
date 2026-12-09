@@ -160,7 +160,7 @@ impl Place {
 }
 
 /// One GPU instance: model matrix plus linear RGBA multiply tint.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshInstance {
     pub transform: Mat4,
     pub tint: Color,

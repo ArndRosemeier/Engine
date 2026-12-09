@@ -515,6 +515,33 @@ pub(crate) struct Physics {
     /// Colliders of the cheap solids near bodies and characters, and when
     /// each was last near one.
     solid_colliders: HashMap<crate::solids::SolidKey, Tile>,
+    /// All tracked body ids, kept sorted by `EntityId::raw()`.
+    body_ids: Vec<EntityId>,
+    /// Dynamic and kinematic body ids, kept sorted by `EntityId::raw()`.
+    moving_bodies: Vec<EntityId>,
+    /// Dynamic body ids, kept sorted by `EntityId::raw()`.
+    dynamic_bodies: Vec<EntityId>,
+    /// Temporary rubble body ids, kept sorted by `EntityId::raw()`.
+    temporary_bodies: Vec<EntityId>,
+    /// Dirty-gating state for `update_solids`.
+    solids_rev: u64,
+    solids_last_clock: f32,
+    solids_probes: Vec<(RigidBodyHandle, Vec3, f32, f32)>,
+    solids_has_expiring: bool,
+}
+
+#[inline]
+fn insert_sorted(list: &mut Vec<EntityId>, id: EntityId) {
+    if let Err(pos) = list.binary_search_by_key(&id.raw(), |e| e.raw()) {
+        list.insert(pos, id);
+    }
+}
+
+#[inline]
+fn remove_sorted(list: &mut Vec<EntityId>, id: EntityId) {
+    if let Ok(pos) = list.binary_search_by_key(&id.raw(), |e| e.raw()) {
+        list.remove(pos);
+    }
 }
 
 impl std::fmt::Debug for Physics {
@@ -616,6 +643,14 @@ impl Physics {
             characters: HashMap::new(),
             field: None,
             solid_colliders: HashMap::new(),
+            body_ids: Vec::new(),
+            moving_bodies: Vec::new(),
+            dynamic_bodies: Vec::new(),
+            temporary_bodies: Vec::new(),
+            solids_rev: u64::MAX,
+            solids_last_clock: -TILE_KEEP_S,
+            solids_probes: Vec::new(),
+            solids_has_expiring: false,
         }
     }
 
@@ -798,12 +833,38 @@ impl Physics {
                 field_accel: Vec3::ZERO,
             },
         );
+        insert_sorted(&mut self.body_ids, id);
+        if body.kind != BodyKind::Fixed {
+            insert_sorted(&mut self.moving_bodies, id);
+        } else {
+            remove_sorted(&mut self.moving_bodies, id);
+        }
+        if body.kind == BodyKind::Dynamic {
+            insert_sorted(&mut self.dynamic_bodies, id);
+        } else {
+            remove_sorted(&mut self.dynamic_bodies, id);
+        }
+        if temporary.is_some() {
+            insert_sorted(&mut self.temporary_bodies, id);
+        } else {
+            remove_sorted(&mut self.temporary_bodies, id);
+        }
         Ok(())
     }
 
     pub fn remove(&mut self, id: EntityId) {
         if let Some(t) = self.bodies.remove(&id) {
             self.world.remove_body_with_colliders(t.handle, true);
+            remove_sorted(&mut self.body_ids, id);
+            if t.kind != BodyKind::Fixed {
+                remove_sorted(&mut self.moving_bodies, id);
+            }
+            if t.kind == BodyKind::Dynamic {
+                remove_sorted(&mut self.dynamic_bodies, id);
+            }
+            if t.temporary.is_some() {
+                remove_sorted(&mut self.temporary_bodies, id);
+            }
         }
         self.sinking.retain(|s| s.id != id);
     }
@@ -1038,13 +1099,14 @@ impl Physics {
             return out;
         }
         // Forget bodies whose entities are gone; follow ones the game moved.
-        let mut ids: Vec<EntityId> = self.bodies.keys().copied().collect();
-        ids.sort_by_key(|id| id.raw());
-        for id in ids {
+        let mut idx = 0;
+        while idx < self.body_ids.len() {
+            let id = self.body_ids[idx];
             let Some(m) = transform_of(id) else {
                 self.remove(id);
                 continue;
             };
+            idx += 1;
             let t = &self.bodies[&id];
             if m == t.written {
                 continue;
@@ -1092,8 +1154,10 @@ impl Physics {
             self.apply_water(around, &mut out.splashes);
             self.apply_field();
             self.step_characters(h, around.water_level, &mut out.splashes);
-            for t in self.bodies.values_mut() {
-                t.prev = t.cur;
+            for &id in &self.moving_bodies {
+                if let Some(t) = self.bodies.get_mut(&id) {
+                    t.prev = t.cur;
+                }
             }
             for r in self.ragdolls_mut() {
                 r.prev_cur();
@@ -1107,9 +1171,11 @@ impl Physics {
             self.world.step_with_events(&(), &events);
             self.collect_impacts(events, &before);
             self.update_triggers();
-            for t in self.bodies.values_mut() {
-                if let Some(b) = self.world.bodies.get(t.handle) {
-                    t.cur = (b.translation(), *b.rotation());
+            for &id in &self.moving_bodies {
+                if let Some(t) = self.bodies.get_mut(&id) {
+                    if let Some(b) = self.world.bodies.get(t.handle) {
+                        t.cur = (b.translation(), *b.rotation());
+                    }
                 }
             }
             self.read_ragdolls();
@@ -1122,38 +1188,41 @@ impl Physics {
         self.drop_broken_joints();
 
         // Rubble whose time is up starts sinking.
-        let mut done = Vec::new();
-        for (id, t) in self.bodies.iter_mut() {
-            t.age += dt;
-            if let Some(tmp) = t.temporary {
-                if t.age > tmp.keep {
-                    done.push(*id);
+        if !self.temporary_bodies.is_empty() {
+            let mut done = Vec::new();
+            for &id in &self.temporary_bodies {
+                if let Some(t) = self.bodies.get_mut(&id) {
+                    t.age += dt;
+                    if let Some(tmp) = t.temporary {
+                        if t.age > tmp.keep {
+                            done.push(id);
+                        }
+                    }
                 }
             }
-        }
-        done.sort_by_key(|id| id.raw());
-        for id in done {
-            self.remove(id);
-            self.sinking.push(Sinking {
-                id,
-                left: SINK_SECONDS,
-            });
+            for id in done {
+                self.remove(id);
+                self.sinking.push(Sinking {
+                    id,
+                    left: SINK_SECONDS,
+                });
+            }
         }
 
         // Draw between the last two steps.
         let alpha = (self.accumulator / h).clamp(0.0, 1.0);
         self.alpha = alpha;
         out.characters = self.character_places(alpha);
-        for (id, t) in self.bodies.iter_mut() {
-            if t.kind == BodyKind::Fixed {
+        for &id in &self.moving_bodies {
+            let Some(t) = self.bodies.get_mut(&id) else {
                 continue;
-            }
+            };
             let p = t.prev.0.lerp(t.cur.0, alpha);
             let r = t.prev.1.slerp(t.cur.1, alpha);
             let m = Mat4::from_scale_rotation_translation(t.scale, r, p);
             if m != t.written {
                 t.written = m;
-                out.moved.push((*id, m));
+                out.moved.push((id, m));
             }
         }
         out
@@ -1162,13 +1231,13 @@ impl Physics {
     /// Draw every moving body at its last step (no interpolation).
     fn show_current(&mut self) -> Vec<(EntityId, Mat4)> {
         let mut out = Vec::new();
-        for (id, t) in self.bodies.iter_mut() {
-            if t.kind == BodyKind::Fixed {
+        for &id in &self.moving_bodies {
+            let Some(t) = self.bodies.get_mut(&id) else {
                 continue;
-            }
+            };
             let m = Mat4::from_scale_rotation_translation(t.scale, t.cur.1, t.cur.0);
             t.written = m;
-            out.push((*id, m));
+            out.push((id, m));
         }
         out
     }
@@ -1223,9 +1292,15 @@ impl Physics {
 
     /// Buoyancy, drag and current for bodies in water.
     fn apply_water(&mut self, around: &Surroundings, splashes: &mut Vec<Splash>) {
+        if self.dynamic_bodies.is_empty() {
+            return;
+        }
         let world_g = -self.settings.gravity.y;
         let has_field = self.field.is_some();
-        for t in self.bodies.values_mut() {
+        for &id in &self.dynamic_bodies {
+            let Some(t) = self.bodies.get_mut(&id) else {
+                continue;
+            };
             // Water is level in y: with a field, buoyancy answers its
             // downward part (from the body's last step).
             let g = if has_field {
@@ -1233,9 +1308,6 @@ impl Physics {
             } else {
                 world_g
             };
-            if t.kind != BodyKind::Dynamic {
-                continue;
-            }
             let Some(b) = self.world.bodies.get_mut(t.handle) else {
                 continue;
             };
@@ -1472,23 +1544,60 @@ impl Physics {
                 let keys: Vec<_> = self.solid_colliders.keys().copied().collect();
                 self.drop_solid_colliders(keys);
             }
+            self.solids_rev = u64::MAX;
+            self.solids_probes.clear();
+            self.solids_has_expiring = false;
             return;
         };
         let h = 1.0 / self.settings.steps_per_second;
-        let near = |handles: Vec<RigidBodyHandle>, reach: f32| {
-            handles.into_iter().map(move |handle| (handle, reach))
-        };
-        let dynamic: Vec<RigidBodyHandle> = self
-            .bodies
-            .values()
-            .filter(|t| t.kind == BodyKind::Dynamic)
-            .map(|t| t.handle)
-            .collect();
-        let handles = near(dynamic, SOLID_BODY_REACH_M)
-            .chain(near(self.ragdoll_handles(), SOLID_BODY_REACH_M))
-            .chain(near(self.character_handles(), SOLID_CHARACTER_REACH_M));
+        let now = self.clock;
+        let mut probes: Vec<(RigidBodyHandle, Vec3, f32, f32)> =
+            Vec::with_capacity(self.dynamic_bodies.len() + self.characters.len());
+        for &id in &self.dynamic_bodies {
+            if let Some(t) = self.bodies.get(&id) {
+                if let Some(b) = self.world.bodies.get(t.handle) {
+                    let pad = b.linvel().abs().max_element() * h * 2.0;
+                    probes.push((t.handle, b.translation(), SOLID_BODY_REACH_M, pad));
+                }
+            }
+        }
+        for handle in self.ragdoll_handles() {
+            if let Some(b) = self.world.bodies.get(handle) {
+                let pad = b.linvel().abs().max_element() * h * 2.0;
+                probes.push((handle, b.translation(), SOLID_BODY_REACH_M, pad));
+            }
+        }
+        for handle in self.character_handles() {
+            if let Some(b) = self.world.bodies.get(handle) {
+                let pad = b.linvel().abs().max_element() * h * 2.0;
+                probes.push((handle, b.translation(), SOLID_CHARACTER_REACH_M, pad));
+            }
+        }
+        let steady = crate::verify::steady_frames();
+        let tol_sq = if steady { 0.0 } else { 0.25 * 0.25 };
+        let same_probes = probes.len() == self.solids_probes.len()
+            && probes.iter().zip(&self.solids_probes).all(
+                |((h1, p1, r1, pad1), (h2, p2, r2, pad2))| {
+                    h1 == h2
+                        && r1 == r2
+                        && (if steady {
+                            *pad1 == *pad2
+                        } else {
+                            *pad1 <= *pad2 + 0.05
+                        })
+                        && p1.distance_squared(*p2) <= tol_sq
+                },
+            );
+        if solids.rev() == self.solids_rev
+            && same_probes
+            && !self.solids_has_expiring
+            && (self.solid_colliders.is_empty() || now - self.solids_last_clock < TILE_KEEP_S * 0.5)
+        {
+            return;
+        }
+
         let mut needed: Vec<crate::solids::SolidKey> = Vec::new();
-        for (handle, reach) in handles {
+        for &(handle, _, raw_reach, _) in &probes {
             let Some(b) = self.world.bodies.get(handle) else {
                 continue;
             };
@@ -1500,13 +1609,17 @@ impl Physics {
                 continue;
             };
             let aabb = c.compute_aabb();
-            let reach = Vec3::splat(reach) + b.linvel().abs() * h * 2.0;
+            let reach = Vec3::splat(raw_reach) + b.linvel().abs() * h * 2.0;
             let (lo, hi) = (aabb.mins - reach, aabb.maxs + reach);
-            solids.each_in(Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z), |key, s| {
-                let (y0, y1) = s.y_range();
-                let (b0, b1) = s.bounds_xz();
-                let near = b1.x >= lo.x && b0.x <= hi.x && b1.y >= lo.z && b0.y <= hi.z;
-                if near && y1 >= lo.y && y0 <= hi.y && solids.wants_collider(key) {
+            solids.each_in_stored(Vec2::new(lo.x, lo.z), Vec2::new(hi.x, hi.z), |key, s| {
+                if !s.has_collider
+                    && s.max_xz.x >= lo.x
+                    && s.min_xz.x <= hi.x
+                    && s.max_xz.y >= lo.z
+                    && s.min_xz.y <= hi.z
+                    && s.y_hi >= lo.y
+                    && s.y_lo <= hi.y
+                {
                     needed.push(key);
                 }
             });
@@ -1514,7 +1627,6 @@ impl Physics {
         // In key order, so the same world makes the same colliders.
         needed.sort_unstable();
         needed.dedup();
-        let now = self.clock;
         for key in needed {
             if let Some(t) = self.solid_colliders.get_mut(&key) {
                 t.last_needed = now;
@@ -1560,6 +1672,10 @@ impl Physics {
         if !gone.is_empty() {
             self.drop_solid_colliders(gone);
         }
+        self.solids_rev = solids.rev();
+        self.solids_last_clock = now;
+        self.solids_probes = probes;
+        self.solids_has_expiring = self.solid_colliders.values().any(|t| t.last_needed < now);
     }
 
     /// Takes the colliders of these solids away and wakes what rested on them.

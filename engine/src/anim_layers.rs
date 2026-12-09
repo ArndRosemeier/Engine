@@ -400,17 +400,25 @@ impl Animator {
             out: None,
             rest: 0.0,
         });
+        self.invalidate_fk();
         Ok(())
     }
 
     /// Fade the layer called `layer` out over `fade` seconds (0: at once).
     pub fn stop_layer(&mut self, layer: &str, fade: f32) {
         let fade = if fade.is_finite() { fade.max(0.0) } else { 0.0 };
+        let mut changed = false;
         for l in self.layers.iter_mut().filter(|l| l.name == layer) {
             l.start_fade_out(fade);
+            changed = true;
         }
         if fade == 0.0 {
+            let before = self.layers.len();
             self.layers.retain(|l| l.name != layer);
+            changed |= self.layers.len() != before;
+        }
+        if changed {
+            self.invalidate_fk();
         }
     }
 
@@ -428,21 +436,33 @@ impl Animator {
     /// it too (0..1): an upper-body swing taken by the whole body while
     /// the character stands.
     pub(crate) fn set_layer_rest(&mut self, layer: &str, clip: usize, rest: f32) {
+        let rest = rest.clamp(0.0, 1.0);
+        let mut changed = false;
         for l in self
             .layers
             .iter_mut()
             .filter(|l| l.name == layer && l.clip == clip)
         {
-            l.rest = rest.clamp(0.0, 1.0);
+            if l.rest != rest {
+                l.rest = rest;
+                changed = true;
+            }
+        }
+        if changed {
+            self.invalidate_fk();
         }
     }
 
     pub(crate) fn tick_layers(&mut self, dt: f32) {
+        if self.layers.is_empty() {
+            return;
+        }
         let model = self.model().clone();
         self.layers.retain_mut(|l| {
             let d = model.clips.get(l.clip).map_or(0.0, |c| c.duration);
             l.tick(dt, d)
         });
+        self.invalidate_fk();
     }
 
     /// Lays the layers over `locals` (the base clips' pose).

@@ -16,6 +16,17 @@ const DRY_SECONDS: f32 = 600.0;
 const PUDDLE_SECONDS: f32 = 150.0;
 const PUDDLE_DRY_SECONDS: f32 = 1200.0;
 
+/// Inputs already folded into the world's lighting by [`World::tick_sky`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyTickKey {
+    pub(crate) sky: crate::sky::PhysicalSky,
+    pub(crate) eye: Vec3,
+    pub(crate) time: f32,
+    pub(crate) view_distance: f32,
+    pub(crate) moons_rev: u64,
+    pub(crate) atmo_rev: u64,
+}
+
 impl World {
     pub fn bloom(&self) -> BloomSettings {
         self.bloom
@@ -155,7 +166,14 @@ impl World {
     /// frame for a running day. `None` hands sun, sky and haze back to the
     /// game, as they were last set.
     pub fn set_physical_sky(&mut self, sky: Option<crate::sky::PhysicalSky>) {
+        if self.physical_sky == sky && (sky.is_none() || self.sky_ticked.is_some()) {
+            return;
+        }
         self.physical_sky = sky;
+        if sky.is_none() {
+            self.sky_ticked = None;
+            return;
+        }
         self.tick_sky();
     }
 
@@ -195,6 +213,8 @@ impl World {
             }
         }
         self.atmo_sky_light = None;
+        self.sky_atmo_rev = self.sky_atmo_rev.wrapping_add(1);
+        self.sky_ticked = None;
         self.tick_sky();
         Ok(())
     }
@@ -300,6 +320,8 @@ impl World {
             m.validate()?;
         }
         self.moons = moons;
+        self.sky_moons_rev = self.sky_moons_rev.wrapping_add(1);
+        self.sky_ticked = None;
         Ok(())
     }
 
@@ -528,8 +550,32 @@ impl World {
     /// and exposure. Runs every frame before rendering.
     pub(crate) fn tick_sky(&mut self) {
         let Some(sky) = self.physical_sky else {
+            self.sky_ticked = None;
             return;
         };
+        let atmo_pending = self
+            .atmosphere
+            .as_deref()
+            .is_some_and(crate::atmosphere::AtmosphereState::has_pending);
+        let (eye, time) = if !self.moons.is_empty() {
+            (self.camera.eye(), self.time())
+        } else if self.atmosphere.is_some() {
+            (Vec3::new(0.0, self.camera.eye().y.max(0.0), 0.0), 0.0)
+        } else {
+            (Vec3::ZERO, 0.0)
+        };
+        let key = SkyTickKey {
+            sky,
+            eye,
+            time,
+            view_distance: self.view_distance,
+            moons_rev: self.sky_moons_rev,
+            atmo_rev: self.sky_atmo_rev,
+        };
+        if !atmo_pending && self.sky_ticked == Some(key) {
+            return;
+        }
+        self.sky_ticked = Some(key);
         // Moonlight through the clouds as the sky draws them from here.
         let moons = sky.moon_views_seen_from(&self.moons, self.camera.eye(), self.time());
         let l = sky.lighting_with(&moons);

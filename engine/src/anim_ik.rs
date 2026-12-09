@@ -592,7 +592,8 @@ impl UpperIk {
                     s.max_yaw_deg,
                     s.max_pitch_deg,
                 );
-                let shares = vec![1.0; torso.spine.len()];
+                let shares_buf = [1.0f32; 16];
+                let shares = &shares_buf[..torso.spine.len().min(shares_buf.len())];
                 // Twice: turning the spine moves the pointer (a hand held
                 // out to the side), so a second pass settles it.
                 for _ in 0..2 {
@@ -600,8 +601,8 @@ impl UpperIk {
                         skeleton,
                         locals,
                         global,
-                        &torso.spine,
-                        &shares,
+                        &torso.spine[..shares.len()],
+                        shares,
                         aim.pointer,
                         target,
                         w,
@@ -623,26 +624,33 @@ impl UpperIk {
                 );
                 // An aim already turned the spine: the head does the rest.
                 let spine_share = if self.aim.is_some() { 0.0 } else { s.spine };
-                let mut joints = Vec::new();
-                let mut shares = Vec::new();
+                let mut joints_buf = [0usize; 32];
+                let mut shares_buf = [0.0f32; 32];
+                let mut count = 0usize;
                 if spine_share > 0.0 {
                     let n = torso.spine.len().max(1) as f32;
                     for &j in &torso.spine {
-                        joints.push(j);
-                        shares.push(spine_share / n);
+                        if count < joints_buf.len() {
+                            joints_buf[count] = j;
+                            shares_buf[count] = spine_share / n;
+                            count += 1;
+                        }
                     }
                 }
-                let n = torso.neck.len() as f32;
+                let n = torso.neck.len().max(1) as f32;
                 for &j in &torso.neck {
-                    joints.push(j);
-                    shares.push((1.0 - spine_share) / n);
+                    if count < joints_buf.len() {
+                        joints_buf[count] = j;
+                        shares_buf[count] = (1.0 - spine_share) / n;
+                        count += 1;
+                    }
                 }
                 turn_chain(
                     skeleton,
                     locals,
                     global,
-                    &joints,
-                    &shares,
+                    &joints_buf[..count],
+                    &shares_buf[..count],
                     (torso.head, torso.head_forward),
                     target,
                     w,
@@ -651,9 +659,13 @@ impl UpperIk {
         }
         // Hands reaching for points first: a hand reaching for a joint may
         // reach for the other hand.
-        let mut order: Vec<&HandState> = self.hands.iter().flatten().collect();
-        order.sort_by_key(|s| s.joint.is_some());
-        for s in order {
+        let mut order: [Option<&HandState>; 2] = [self.hands[0].as_ref(), self.hands[1].as_ref()];
+        if let (Some(a), Some(b)) = (order[0], order[1]) {
+            if a.joint.is_some() && b.joint.is_none() {
+                order.swap(0, 1);
+            }
+        }
+        for s in order.into_iter().flatten() {
             let w = s.ease.weight;
             if w <= 1e-4 {
                 continue;

@@ -329,32 +329,39 @@ impl Renderer {
         self.skinned_reach.retain(|k, _| live_models.contains(k));
         self.skin_prep.retain(|k| live_models.contains(k));
 
-        // Every pose first, on the frame's threads when there are several
-        // (each reads only its own animator), then the uploads in order.
+        // Finalize any animated entities whose pose changed after `tick_animations`
+        // (e.g. ragdolls or late mutations); already-finalized entities are O(1) skips.
+        world.finalize_animated_poses();
         let animated: Vec<(&EntityId, &crate::world::AnimatedEntity)> =
             world.animated_entities().collect();
-        if self.poses.len() < animated.len() {
-            self.poses.resize_with(animated.len(), Vec::new);
-        }
-        let poses = &mut self.poses[..animated.len()];
-        let pose = |scratch: &mut crate::anim::PoseScratch, i: usize, out: &mut Vec<glam::Mat4>| {
-            animated[i].1.animator.write_pose(scratch, out);
+        // Compute world bounds in parallel for models already uploaded.
+        let skinned_reach = &self.skinned_reach;
+        let compute_bounds = |&(_, anim): &(&EntityId, &crate::world::AnimatedEntity)| {
+            let key = Arc::as_ptr(anim.animator.model()) as usize;
+            let joints = anim
+                .animator
+                .cached_skin_matrices()
+                .expect("finalize_animated_poses populated skin matrices");
+            skinned_reach
+                .get(&key)
+                .map(|reach| reach.bounds(joints, anim.transform))
         };
-        if animated.len() >= crate::world::ANIM_PARALLEL_POSES {
-            crate::parallel::frame_each_mut(poses, crate::anim::PoseScratch::default, pose);
-        } else {
-            let mut scratch = crate::anim::PoseScratch::default();
-            for (i, out) in poses.iter_mut().enumerate() {
-                pose(&mut scratch, i, out);
-            }
-        }
+        let precomputed_bounds: Vec<Option<Bounds>> =
+            if animated.len() >= crate::world::ANIM_PARALLEL_POSES {
+                crate::parallel::frame_map(&animated, compute_bounds)
+            } else {
+                animated.iter().map(compute_bounds).collect()
+            };
         self.cpu_spans.mark("sync.poses", &mut t);
         // A model's first drawing: its vertices, morph table, reach and
         // map hashes are made on a background thread (SkinPrep); here only
         // the buffers and maps go up (see the spans below).
         let mut new_model_ms = 0.0_f32;
         for (i, (id, anim)) in animated.into_iter().enumerate() {
-            let joints = std::mem::take(&mut self.poses[i]);
+            let joints = anim
+                .animator
+                .cached_skin_matrices()
+                .expect("finalize_animated_poses populated skin matrices");
             let key = Arc::as_ptr(anim.animator.model()) as usize;
             if !self.gpu_skinned_meshes.contains_key(&key) {
                 let model = Arc::clone(anim.animator.model());
@@ -365,7 +372,6 @@ impl Renderer {
                     // Not made yet: the character shows from the frame it
                     // is (after an outfit change it keeps the old look).
                     self.gpu_stats.skinned_waiting += 1;
-                    self.poses[i] = joints;
                     continue;
                 }
                 let prep = self.skin_prep.take(&key).expect("ready");
@@ -396,11 +402,12 @@ impl Renderer {
                 self.skinned_reach.insert(key, prep.reach);
                 self.gpu_stats.skinned_model_uploads += 1;
             }
-            let bounds = self
-                .skinned_reach
-                .get(&key)
-                .expect("a model's reach comes with its meshes")
-                .bounds(&joints, anim.transform);
+            let bounds = precomputed_bounds[i].unwrap_or_else(|| {
+                self.skinned_reach
+                    .get(&key)
+                    .expect("a model's reach comes with its meshes")
+                    .bounds(joints, anim.transform)
+            });
             // A new model on the same character (an outfit change): new buffers.
             if self.gpu_skinned.get(id).is_some_and(|g| g.model_key != key) {
                 self.gpu_skinned.remove(id);
@@ -411,7 +418,7 @@ impl Renderer {
                     gpu.update(
                         &self.queue,
                         anim.transform,
-                        &joints,
+                        joints,
                         &anim.animator.shown_morph_weights(),
                     );
                     self.gpu_stats.skinned_pose_writes += 1;
@@ -429,7 +436,7 @@ impl Renderer {
                         meshes,
                         &morphs,
                         anim.transform,
-                        &joints,
+                        joints,
                         &anim.animator.shown_morph_weights(),
                     );
                     gpu.bounds = bounds;
@@ -437,7 +444,6 @@ impl Renderer {
                     self.gpu_skinned.insert(*id, gpu);
                 }
             }
-            self.poses[i] = joints;
         }
         self.cpu_spans.mark("sync.skinned", &mut t);
         // Parts of sync.skinned when a model was drawn for the first time.

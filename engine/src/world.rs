@@ -1165,6 +1165,10 @@ pub struct World {
     sky: Option<Sky>,
     /// Time of day and weather driving sun, sky, haze and exposure.
     physical_sky: Option<crate::sky::PhysicalSky>,
+    /// Last inputs already applied by `tick_sky` (avoids running twice when `set_physical_sky` ran this frame).
+    sky_ticked: Option<world_sky::SkyTickKey>,
+    sky_moons_rev: u64,
+    sky_atmo_rev: u64,
     /// The physically based air under the physical sky, with its tables.
     atmosphere: Option<Box<crate::atmosphere::AtmosphereState>>,
     /// Volumetric clouds in place of the physical sky's flat ones.
@@ -1444,6 +1448,9 @@ impl Default for World {
             haze: None,
             sky: None,
             physical_sky: None,
+            sky_ticked: None,
+            sky_moons_rev: 0,
+            sky_atmo_rev: 0,
             atmosphere: None,
             volumetric_clouds: None,
             atmo_sky_light: None,
@@ -1690,6 +1697,7 @@ impl World {
         self.spawned.clear();
         self.fresh.clear();
         self.despawned.clear();
+        self.ground.mark_rebuild();
         self.render_epoch = self
             .render_epoch
             .checked_add(1)
@@ -1715,6 +1723,9 @@ impl World {
     /// nothing that decides how or whether it is drawn (see `touched`).
     fn touch(&mut self, id: EntityId) {
         self.scene_epoch += 1;
+        if !self.lod_members.contains_key(&id) {
+            self.ground.mark_dirty(id);
+        }
         // A world no renderer reads (tests, tools) must not pile them up:
         // past a bound, a full resync is cheaper anyway.
         if self.touched.len() >= TOUCHED_LIMIT {
@@ -1741,6 +1752,7 @@ impl World {
     /// Notes a plain mesh just spawned (see `spawned`).
     #[track_caller]
     pub(super) fn spawned_plain(&mut self, id: EntityId) {
+        self.ground.mark_dirty(id);
         if self.spawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
@@ -1753,6 +1765,7 @@ impl World {
     /// Notes a plain mesh just despawned (see `despawned`).
     #[track_caller]
     pub(super) fn despawned_plain(&mut self, id: EntityId) {
+        self.ground.mark_dirty(id);
         if self.despawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
@@ -1768,6 +1781,7 @@ impl World {
     #[track_caller]
     pub(super) fn redraw(&mut self, id: EntityId) {
         self.scene_epoch += 1;
+        self.ground.mark_dirty(id);
         if !self.fresh.contains(&id) {
             self.bump_render_epoch();
         }

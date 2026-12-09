@@ -881,6 +881,12 @@ impl World {
     pub fn joint_position(&self, id: EntityId, joint: &str) -> Option<Vec3> {
         let e = self.animated_entity(id).ok()?;
         let index = e.animator.model().skeleton.joint_index(joint)?;
+        if let Some(globals) = e.animator.cached_globals() {
+            return Some(
+                e.transform
+                    .transform_point3(globals.get(index)?.w_axis.truncate()),
+            );
+        }
         let globals = e.animator.joint_globals();
         Some(
             e.transform
@@ -892,13 +898,20 @@ impl World {
     /// are now (works for people and four-legged beasts alike).
     fn fx_body(&self, id: EntityId) -> Option<(Vec3, f32)> {
         let e = self.animated_entity(id).ok()?;
-        let globals = e.animator.joint_globals();
+        let owned;
+        let globals = match e.animator.cached_globals() {
+            Some(g) => g,
+            None => {
+                owned = e.animator.joint_globals();
+                &owned
+            }
+        };
         if globals.is_empty() {
             return None;
         }
         let mut lo = Vec3::splat(f32::MAX);
         let mut hi = Vec3::splat(f32::MIN);
-        for g in &globals {
+        for g in globals {
             let p = e.transform.transform_point3(g.w_axis.truncate());
             lo = lo.min(p);
             hi = hi.max(p);

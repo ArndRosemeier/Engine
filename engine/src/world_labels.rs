@@ -57,12 +57,7 @@ impl World {
     /// behind the camera.
     pub fn screen_point(&self, at: impl Into<Vec3>, width: f32, height: f32) -> Option<Vec2> {
         let (w, h) = (width.max(1.0), height.max(1.0));
-        let clip = self.camera.view_projection(w / h) * at.into().extend(1.0);
-        if clip.w <= 1e-4 {
-            return None;
-        }
-        let ndc = clip.truncate() / clip.w;
-        Some(Vec2::new((ndc.x + 1.0) * 0.5 * w, (1.0 - ndc.y) * 0.5 * h))
+        project_point(self.camera.view_projection(w / h), at.into(), w, h)
     }
 
     pub(crate) fn age_float_texts(&mut self, dt: f32) {
@@ -77,8 +72,13 @@ impl World {
     /// update, so they use this frame's camera).
     pub(crate) fn draw_labels(&mut self, ctx: &egui::Context, dt: f32) {
         self.age_float_texts(dt);
+        if self.float_texts.is_empty() && self.query::<Label>().next().is_none() {
+            self.labels_on_screen = 0;
+            return;
+        }
         let screen = ctx.screen_rect();
-        let (w, h) = (screen.width(), screen.height());
+        let (w, h) = (screen.width().max(1.0), screen.height().max(1.0));
+        let vp = self.camera.view_projection(w / h);
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Background,
             egui::Id::new("engine_labels"),
@@ -96,7 +96,7 @@ impl World {
             if dist > label.max_distance {
                 continue;
             }
-            let Some(p) = self.screen_point(at, w, h).filter(|p| on_screen(*p)) else {
+            let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) else {
                 continue;
             };
             if label.hidden_by_walls {
@@ -123,7 +123,7 @@ impl World {
         }
         for f in &self.float_texts {
             let (at, alpha) = f.now();
-            if let Some(p) = self.screen_point(at, w, h).filter(|p| on_screen(*p)) {
+            if let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) {
                 crate::hud::shadowed_text(
                     &painter,
                     to_screen(p),
@@ -137,4 +137,14 @@ impl World {
         }
         self.labels_on_screen = shown;
     }
+}
+
+#[inline]
+fn project_point(vp: Mat4, at: Vec3, w: f32, h: f32) -> Option<Vec2> {
+    let clip = vp * at.extend(1.0);
+    if clip.w <= 1e-4 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(Vec2::new((ndc.x + 1.0) * 0.5 * w, (1.0 - ndc.y) * 0.5 * h))
 }

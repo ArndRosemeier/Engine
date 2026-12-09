@@ -181,7 +181,11 @@ impl World {
         let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         set.places = crate::lod::instances_from(places);
         set.assigned_for = None;
+        set.assigned_zone = None;
         set.update_bounds();
+        if let Some(&(e0, _)) = set.levels.first() {
+            self.ground.mark_dirty(e0);
+        }
         Ok(())
     }
 
@@ -245,6 +249,9 @@ impl World {
         set.assigned_for = None;
         set.assigned_zone = None;
         set.update_bounds();
+        if let Some(&(e0, _)) = set.levels.first() {
+            self.ground.mark_dirty(e0);
+        }
     }
 
     /// Move attached LOD sets with their parents; drop those whose parent
@@ -642,7 +649,7 @@ impl World {
         };
         let was_empty = e.instances.is_empty();
         let now_empty = instances.is_empty();
-        if was_empty && now_empty {
+        if (was_empty && now_empty) || e.instances == instances {
             return;
         }
         e.instances = instances;
@@ -772,5 +779,44 @@ impl World {
             panic!("hitch ms must be finite and > 0, got {ms}");
         }
         self.hitch_ms = ms;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::color::Color;
+    use crate::lod::LodLevel;
+    use crate::mesh::Shape;
+
+    #[test]
+    fn lod_unchanged_level_skips_instance_epoch_bump() {
+        let mut world = World::new();
+        let near = Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), Color::WHITE).unwrap();
+        let far = Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), Color::WHITE).unwrap();
+        let lod = world
+            .spawn_lod_at(
+                vec![LodLevel::new(near, 20.0), LodLevel::new(far, 100.0)],
+                &[Place::new(0.0, 0.0, 5.0), Place::new(0.0, 0.0, 50.0)],
+            )
+            .unwrap();
+        world.tick_lods();
+        let level0 = world.lod_levels(lod).unwrap()[0];
+        let snapshot = world.entities[&level0].instances.clone();
+        assert_eq!(snapshot.len(), 1);
+        let epoch_before = world.instance_epoch;
+        world.replace_instances(level0, snapshot);
+        assert_eq!(
+            world.instance_epoch, epoch_before,
+            "identical LOD instance list must not bump instance_epoch"
+        );
+        // Changing the list must still bump instance_epoch.
+        world.replace_instances(
+            level0,
+            vec![MeshInstance::from_matrix(
+                Place::new(1.0, 0.0, 5.0).to_matrix(),
+            )],
+        );
+        assert_eq!(world.instance_epoch, epoch_before + 1);
     }
 }

@@ -459,6 +459,8 @@ mod tests {
     #[test]
     fn checks_fail_the_run_and_values_are_kept() {
         let mut world = World::new();
+        world.set_verifying(true);
+        assert!(world.is_verifying());
         assert!(world.check("fine", true));
         assert!(!world.check("broken", false));
         world.report("score", 42);
@@ -491,5 +493,21 @@ mod tests {
         let wall = json["wall_seconds"].as_f64().unwrap();
         assert!((loading + after - wall).abs() < 1e-9);
         std::fs::remove_dir_all(&v.dir).ok();
+    }
+
+    #[test]
+    fn report_is_noop_outside_verify_and_check_reuses_keys() {
+        let mut world = World::new();
+        world.set_verifying(false);
+        assert!(!world.is_verifying());
+        world.report("score", 99);
+        assert!(world.verify_log().values.is_empty());
+        assert!(world.check("steady", true));
+        assert!(world.check("steady", true));
+        assert!(!world.check("steady", false));
+        let state = &world.verify_log().checks["steady"];
+        assert_eq!(state.runs, 3);
+        assert_eq!(state.failures, 1);
+        assert!(!state.ok);
     }
 }
