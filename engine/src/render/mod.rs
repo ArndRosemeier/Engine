@@ -68,7 +68,7 @@ use audit::audit_note;
 use clipmap::ClipmapRenderer;
 use frustum::{Bounds, Frustum, Visibility};
 use gpu_mesh::GpuMesh;
-use gpu_profile::{GpuProfiler, Mark, SceneMark};
+use gpu_profile::{GpuProfiler, Mark, SceneMark, ShadowViewKind};
 use instance_cull::{
     ActiveInstanceRange, CullDraws, CullJob, DrawIndexedArgs, InstanceCull, OPAQUE_INDIRECT_OFFSET,
     TRANSLUCENT_INDIRECT_OFFSET, WORKGROUP,
@@ -1174,6 +1174,8 @@ fn batch_slot_capacity(instance_count: usize) -> usize {
 /// One shadow view to record on a frame thread: its own encoder (holding
 /// its instance cull already) and what it draws besides its bundles.
 struct ShadowViewWork<'r> {
+    /// Its place among the frame's shadow views (profiler stamps).
+    index: usize,
     slot: usize,
     cache: ShadowCacheUse,
     encoder: wgpu::CommandEncoder,

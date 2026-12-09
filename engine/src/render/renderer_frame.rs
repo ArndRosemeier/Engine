@@ -1009,6 +1009,7 @@ impl Renderer {
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
         }
+        self.mark_gpu(encoder, Mark::PrepassDone);
         if let Some(ao) = ao {
             let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
             self.ssao.prepare(

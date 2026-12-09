@@ -385,10 +385,26 @@ impl Renderer {
         let before = std::mem::replace(encoder, new_encoder(&self.device, "after-shadows"));
         recorded.push(before.finish());
         let mut views = Vec::new();
+        if let Some(profiler) = self.gpu_profiler.as_ref() {
+            profiler.shadow_views(
+                slots
+                    .iter()
+                    .map(|&slot| match super::lamp_layer_of(slot) {
+                        None => ShadowViewKind::Cascade(slot),
+                        Some(_) => ShadowViewKind::Lamp,
+                    })
+                    .collect(),
+            );
+        }
         for (i, ((frustum, selection), &slot)) in
             frustums.iter().zip(selections).zip(&slots).enumerate()
         {
             let mut view_encoder = new_encoder(&self.device, "shadow-view");
+            if i == 0 {
+                if let Some(profiler) = self.gpu_profiler.as_ref() {
+                    profiler.shadow_view_stamp(&mut view_encoder, 0);
+                }
+            }
             if submit == InstanceSubmit::GpuIndirect {
                 // A cache miss also draws the static batches: cull them too.
                 let mut compact = selection.compact_batches.clone();
@@ -438,24 +454,28 @@ impl Renderer {
             // Not into the far cascade: land far off is height-marched.
             let voxel = (voxel_on && uses[i] != ShadowCacheUse::Hit && slot != shadow::FAR_CASCADE)
                 .then(|| self.voxel.visible_in(frustum));
-            views.push((slot, uses[i], view_encoder, skinned, voxel));
+            views.push((i, slot, uses[i], view_encoder, skinned, voxel));
         }
         let this = &*self;
         let views: Vec<ShadowViewWork<'_>> = views
             .into_iter()
-            .map(|(slot, cache, encoder, skinned, voxel)| ShadowViewWork {
-                slot,
-                cache,
-                encoder,
-                skinned: skinned
-                    .iter()
-                    .filter_map(|id| this.gpu_skinned.get(id))
-                    .collect(),
-                voxel,
-            })
+            .map(
+                |(index, slot, cache, encoder, skinned, voxel)| ShadowViewWork {
+                    index,
+                    slot,
+                    cache,
+                    encoder,
+                    skinned: skinned
+                        .iter()
+                        .filter_map(|id| this.gpu_skinned.get(id))
+                        .collect(),
+                    voxel,
+                },
+            )
             .collect();
         let record = |work: ShadowViewWork<'_>| -> wgpu::CommandBuffer {
             let ShadowViewWork {
+                index,
                 slot,
                 cache,
                 mut encoder,
@@ -586,6 +606,9 @@ impl Renderer {
                 this.crowd.draw_shadow(&mut pass, view_bind, slot);
             }
             drop(pass);
+            if let Some(profiler) = this.gpu_profiler.as_ref() {
+                profiler.shadow_view_stamp(&mut encoder, index + 1);
+            }
             encoder.finish()
         };
         // The buffers come back in the views' order whatever thread finished first.
