@@ -171,7 +171,7 @@ struct GrassParams {
 @group(3) @binding(0) var ground_map: texture_2d<f32>;
 // The painted ground (struct GroundPaint), for grass in the joints of a set.
 @group(3) @binding(1) var gpg_relief: texture_2d_array<f32>;
-@group(3) @binding(2) var gpg_near: texture_2d_array<u32>;
+@group(3) @binding(2) var gpg_near: texture_2d<u32>;
 @group(3) @binding(3) var gpg_layer_sampler: sampler;
 @group(3) @binding(4) var gpg_map_sampler: sampler;
 @group(3) @binding(5) var<uniform> gpg: GroundPaint;

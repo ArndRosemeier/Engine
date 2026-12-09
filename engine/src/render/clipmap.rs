@@ -709,7 +709,7 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
                 },
                 count: None,
@@ -1814,7 +1814,7 @@ fn clipmap_source() -> String {
         super::lights::LAMP_EVAL_WGSL,
         super::ground_paint::GROUND_PAINT_WGSL,
         super::grass::GRASS_WGSL,
-        super::decals::decal_wgsl(1, 19, 16, true),
+        super::decals::decal_wgsl(1, 19, 23, 16, true),
     )
 }
 

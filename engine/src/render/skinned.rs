@@ -317,7 +317,7 @@ fn eye_texture_uv(uv: vec2<f32>, center: vec2<f32>) -> vec2<f32> {
 // The eye's texture coordinate and shade at one point of its surface (the
 // cornea and white). The UV's gradient on the surface comes from screen
 // derivatives (the cotangent frame), so world offsets turn into UV ones.
-fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> EyeSurface {
+fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, dp_x: vec3<f32>, dp_y: vec3<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>) -> EyeSurface {
     var out: EyeSurface;
     out.occlusion = 1.0;
     // The iris's radius on the mesh, in UV.
@@ -328,8 +328,6 @@ fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_
     out.uv = eye_texture_uv(uv, center);
     let d = uv - center;
     let r = length(d) / radius;
-    let dp_x = dpdx(p);
-    let dp_y = dpdy(p);
     let c_y = cross(dp_y, n);
     let c_x = cross(n, dp_x);
     let det = dot(dp_x, c_y);
@@ -375,6 +373,11 @@ fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, duv_x: vec2<f32>, duv_
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // Derivatives in uniform control flow before the alpha discard below.
+    let dp_x = dpdx(in.world_p);
+    let dp_y = dpdy(in.world_p);
+    let duv_x = dpdx(in.uv);
+    let duv_y = dpdy(in.uv);
     var geo_n = safe_normal(in.world_n);
     if (!front) {
         geo_n = -geo_n;
@@ -382,45 +385,21 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Eyes: the normal faces the viewer whichever way the triangle winds
     // (exports often wind some of an eye's triangles the other way round,
     // and a normal turned inward lights them as white splinters).
+    var tex_uv = in.uv;
+    var eye_occ = 1.0;
+    var catchlight = vec3<f32>(0.0);
     if mat.eye_shape.x > 0.0 {
         geo_n = safe_normal(in.world_n);
         if dot(geo_n, u.eye - in.world_p) < 0.0 {
             geo_n = -geo_n;
         }
-    }
-    let n = mapped_normal(geo_n, in.world_p, in.uv);
-    let orm = material_orm(in.uv);
-    let l = normalize(u.light_dir);
-    let ndl = max(dot(n, l), 0.0);
-    let wrap = ndl * 0.5 + 0.5;
-    // The material's look (skin, hair, cloth) for every light below.
-    // Light scatters a few millimetres under skin, so the soft band it makes
-    // at the shadow line is wide where the skin curves tightly (nose, ears,
-    // lips: it shows) and narrow on a flat cheek. Curvature from how fast the
-    // normal turns per metre on screen, full at a 1 cm radius.
-    let curvature = length(fwidth(geo_n)) / max(length(fwidth(in.world_p)), 1e-6);
-    look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
-    look.sheen = mat.sheen;
-    look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
-    if mat.strand.x > 0.0 {
-        look.strand = vec4<f32>(uv_direction(n, in.world_p, in.uv, mat.strand.y), mat.strand.x);
-    }
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
-    // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
-    // where the bent view ray meets it; a dark limbal ring; the lids shade
-    // the white; the cornea is a wet mirror.
-    let duv_x = dpdx(in.uv);
-    let duv_y = dpdy(in.uv);
-    var tex_uv = in.uv;
-    var eye_occ = 1.0;
-    var roughness = mat.roughness * orm.y;
-    var catchlight = vec3<f32>(0.0);
-    if mat.eye_shape.x > 0.0 {
+        // Eyes (SurfaceLook::eye): the iris lies under the cornea, so it is read
+        // where the bent view ray meets it; a dark limbal ring; the lids shade
+        // the white; the cornea is a wet mirror.
         let eye_n = geo_n;
-        let e = eye_surface(in.uv, in.world_p, eye_n, duv_x, duv_y);
+        let e = eye_surface(in.uv, in.world_p, eye_n, dp_x, dp_y, duv_x, duv_y);
         tex_uv = e.uv;
         eye_occ = e.occlusion;
-        roughness = 0.04;
         look.coat = mat.strand.z;
         // The catchlight: the bright sky above and behind the viewer seen in
         // the cornea's mirror, a soft disc where the surface faces halfway
@@ -432,9 +411,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let disc = smoothstep(0.975, 0.988, nh);
         catchlight = u.sky_up * (0.5 * mat.strand.z * disc * e.occlusion);
     }
+    // Light scatters a few millimetres under skin, so the soft band it makes
+    // at the shadow line is wide where the skin curves tightly (nose, ears,
+    // lips: it shows) and narrow on a flat cheek. Curvature from how fast the
+    // normal turns per metre on screen, full at a 1 cm radius. Computed only
+    // for materials that scatter (mat.scatter is uniform).
+    var curvature = 0.0;
+    if any(mat.scatter.rgb > vec3<f32>(0.0)) {
+        curvature = length(fwidth(geo_n)) / max(length(abs(dp_x) + abs(dp_y)), 1e-6);
+    }
     let texel = textureSampleGrad(albedo_tex, albedo_sampler, tex_uv, duv_x, duv_y);
     var base = in.color * texel;
-    base = vec4<f32>(base.rgb * eye_occ, base.a);
     // Under MSAA alpha becomes coverage (soft lashes, hair cards). Without it
     // the cut moves per pixel and frame (hashed alpha), so TAA blends a
     // strand's soft edge and thin tip instead of cutting it at half: hair
@@ -447,12 +434,36 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if base.a < cut {
         discard;
     }
+    base = vec4<f32>(base.rgb * eye_occ, base.a);
+    let lod_k = exp2(u.weathering.w);
+    let duv_x_lod = duv_x * lod_k;
+    let duv_y_lod = duv_y * lod_k;
+    var n = geo_n;
+    if mat.has_normal >= 0.5 || mat.strand.x > 0.0 {
+        let frame = cotangent_frame(geo_n, dp_x, dp_y, duv_x, duv_y);
+        if mat.has_normal >= 0.5 {
+            n = mapped_normal_frame(geo_n, in.uv, frame, duv_x_lod, duv_y_lod).xyz;
+        }
+        if mat.strand.x > 0.0 {
+            look.strand = vec4<f32>(uv_direction_frame(n, frame, mat.strand.y), mat.strand.x);
+        }
+    }
+    let orm = material_orm_grad(in.uv, duv_x_lod, duv_y_lod);
+    let roughness = select(mat.roughness * orm.y, 0.04, mat.eye_shape.x > 0.0);
+    // The material's look (skin, hair, cloth) for every light below.
+    look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
+    look.sheen = mat.sheen;
+    look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
+    let l = normalize(u.light_dir);
+    let ndl = max(dot(n, l), 0.0);
+    let wrap = ndl * 0.5 + 0.5;
+    let vis = sun_visibility(in.world_p, geo_n, u.eye);
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,
             mat.metallic * orm.z, vis, sun_diffuse, orm.x * eye_occ)
         + base.rgb * torch_light(in.world_p, n)
-        + material_emission(in.uv)
+        + material_emission_grad(in.uv, duv_x_lod, duv_y_lod)
         + catchlight;
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
 }
@@ -557,6 +568,8 @@ fn skinned_source(samples: u32) -> String {
 
 pub struct SkinnedPipelines {
     pub opaque: wgpu::RenderPipeline,
+    /// After a depth prepass: same shading, depth test only (restores Early-Z).
+    pub opaque_nowrite: wgpu::RenderPipeline,
     pub opaque_portal: wgpu::RenderPipeline,
     /// Depth-only twin of `opaque` for the depth prepass.
     pub depth_prepass: wgpu::RenderPipeline,
@@ -676,6 +689,11 @@ pub fn create_skinned_pipelines(
         super::stencil::scene_depth_stencil_unmasked(),
         true,
     );
+    let opaque_nowrite = make(
+        "skinned-opaque-nowrite",
+        super::stencil::scene_depth_stencil_unmasked_write(false),
+        true,
+    );
     let opaque_portal = make(
         "skinned-opaque-portal",
         super::stencil::scene_depth_stencil_masked(),
@@ -732,6 +750,7 @@ pub fn create_skinned_pipelines(
 
     SkinnedPipelines {
         opaque,
+        opaque_nowrite,
         opaque_portal,
         depth_prepass,
         velocity,

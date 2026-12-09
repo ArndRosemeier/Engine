@@ -483,10 +483,10 @@ impl Renderer {
     ) {
         let depth = &self.depth_view.clone();
         let unseen = phase == PrepassPhase::Unseen;
-        let (depth_load, stencil_load) = if unseen {
-            (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+        let depth_load = if unseen {
+            wgpu::LoadOp::Load
         } else {
-            (wgpu::LoadOp::Clear(DEPTH_CLEAR), wgpu::LoadOp::Clear(0))
+            wgpu::LoadOp::Clear(DEPTH_CLEAR)
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(if unseen {
@@ -502,8 +502,8 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: stencil::has_stencil().then_some(wgpu::Operations {
-                    load: stencil_load,
-                    store: wgpu::StoreOp::Store,
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
                 }),
             }),
             occlusion_query_set: None,
@@ -559,7 +559,6 @@ impl Renderer {
             if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
                 let draws = self.voxel.visible_in(&self.frustum);
                 pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-                pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
                 self.voxel.draw(&mut pass, &draws);
             }
             if let Some(multi) = self.scene_prepass(main_cull, occlusion::ArgsRegion::Phase1) {
@@ -599,7 +598,6 @@ impl Renderer {
         if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
             let draws = self.voxel.visible_in(&self.frustum);
             pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
-            pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
             self.voxel.draw(&mut pass, &draws);
         }
 

@@ -1087,10 +1087,10 @@ impl Renderer {
         // With a prepass the world pass keeps its depth: hidden fragments
         // then fail the depth test before any shading runs.
         let own_depth = world.debug_shading & 65536 != 0;
-        let (depth_load, stencil_load) = if (self.prepass_done || occluding) && !own_depth {
-            (wgpu::LoadOp::Load, wgpu::LoadOp::Load)
+        let depth_load = if (self.prepass_done || occluding) && !own_depth {
+            wgpu::LoadOp::Load
         } else {
-            (wgpu::LoadOp::Clear(DEPTH_CLEAR), wgpu::LoadOp::Clear(0))
+            wgpu::LoadOp::Clear(DEPTH_CLEAR)
         };
 
         let clear = world.clear_color().to_vec3();
@@ -1118,8 +1118,8 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: stencil::has_stencil().then_some(wgpu::Operations {
-                    load: stencil_load,
-                    store: wgpu::StoreOp::Store,
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
                 }),
             }),
             occlusion_query_set: portal_queries.as_ref(),

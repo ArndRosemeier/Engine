@@ -878,6 +878,7 @@ impl WaterGpu {
         }
 
         // 2. The surface, then the open sea around it.
+        let need_under = eye_surface > frame.eye.y - 2.0 && in_water;
         let has_sea = water.sea().is_some();
         if on_gpu || !self.draw.is_empty() || has_sea || !self.far.is_empty() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -894,7 +895,11 @@ impl WaterGpu {
                     view: &targets.water_depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
+                        store: if need_under {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -935,7 +940,7 @@ impl WaterGpu {
         }
 
         // 3. Under water: fog by distance through water.
-        if eye_surface > frame.eye.y - 2.0 && in_water {
+        if need_under {
             copy_scene(encoder);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-under"),
