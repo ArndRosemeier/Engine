@@ -90,6 +90,12 @@ step and resource limits; each is documented on the struct, and bad values
 are reported by name before the window opens. The `World` setters change them
 while the game runs.
 
+Ctrl+Enter (or Alt+Enter) switches every game between windowed and borderless
+full screen. The engine takes that key press, so Enter in a menu or chat line
+does not fire with it; `world.fullscreen()` follows the switch,
+`world.set_fullscreen(on)` sets it from the game, and
+`world.set_fullscreen_shortcut(false)` turns the shortcut off.
+
 The quickest real start is to copy [`examples/starter`](examples/starter) into
 your project: it is about a hundred lines and shows terrain, scattering, LOD,
 the sky, quality settings and the fly camera together.
