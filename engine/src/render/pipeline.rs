@@ -2148,6 +2148,61 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 @group(2) @binding(15) var<uniform> gp: GroundPaint;
 @group(2) @binding(17) var sward_near_map: texture_2d<f32>;
 @group(2) @binding(18) var sward_far_map: texture_2d<f32>;
+@group(2) @binding(19) var gnoise_tex: texture_3d<f32>;
+@group(2) @binding(20) var gnoise_smp: sampler;
+
+// The ground's value noise: the same smoothstepped trilinear blend of random
+// lattice values as value3 / value3v, but the lattice is a repeating
+// 64-cell texture and the hardware does the blend (one fetch, not eight
+// hashes). Taken at level 0 and with the cell wrapped first, so far-off
+// coordinates keep their precision.
+fn gvalue4(p: vec3<f32>) -> vec4<f32> {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let c = i - 64.0 * floor(i / 64.0);
+    return textureSampleLevel(gnoise_tex, gnoise_smp, (c + u + 0.5) / 64.0, 0.0);
+}
+
+// fbm3_lod and fbm3v_lod on the lattice texture (same octaves, gains and
+// level of detail).
+fn gfbm3_lod(p: vec3<f32>, gain: f32, foot: f32) -> f32 {
+    var q = p;
+    var amplitude = 0.5;
+    var total = 0.0;
+    var freq = 1.0;
+    for (var octave = 0; octave < 4; octave++) {
+        let keep = 1.0 - smoothstep(0.25, 0.5, freq * foot);
+        if keep <= 0.0 {
+            total += 0.5 * amplitude * (1.0 - pow(gain, f32(4 - octave))) / (1.0 - gain);
+            break;
+        }
+        total += mix(0.5, gvalue4(q).r, keep) * amplitude;
+        q = q * 2.03 + vec3<f32>(17.1, 9.4, 3.7);
+        amplitude *= gain;
+        freq *= 2.03;
+    }
+    return total / 0.5;
+}
+
+fn gfbm3v_lod(p: vec3<f32>, gain: f32, foot: f32) -> vec3<f32> {
+    var q = p;
+    var amplitude = 0.5;
+    var total = vec3<f32>(0.0);
+    var freq = 1.0;
+    for (var octave = 0; octave < 4; octave++) {
+        let keep = 1.0 - smoothstep(0.25, 0.5, freq * foot);
+        if keep <= 0.0 {
+            total += vec3<f32>(0.5 * amplitude * (1.0 - pow(gain, f32(4 - octave))) / (1.0 - gain));
+            break;
+        }
+        total += mix(vec3<f32>(0.5), gvalue4(q).gba, keep) * amplitude;
+        q = q * 2.03 + vec3<f32>(17.1, 9.4, 3.7);
+        amplitude *= gain;
+        freq *= 2.03;
+    }
+    return total / 0.5;
+}
 
 // How much brighter the blades read than flat ground of the same albedo.
 const SWARD_MATCH: f32 = 0.92;
@@ -2320,7 +2375,7 @@ fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f
         return albedo;
     }
     // Beds undulate a little along the face and vary in thickness.
-    let wob = (fbm3_lod(vec3<f32>(wp.x * 0.004, 3.0, wp.z * 0.004), 0.5, 0.0) - 0.5) * st.x * 2.5;
+    let wob = (gfbm3_lod(vec3<f32>(wp.x * 0.004, 3.0, wp.z * 0.004), 0.5, 0.0) - 0.5) * st.x * 2.5;
     var y = (wp.y + wob) / st.x;
     y = y + 0.45 * sin(y * 0.61);
     let band = floor(y);
@@ -2411,11 +2466,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
     let foot = max(length(dpdx(p)), length(dpdy(p)));
-    let broad = fbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
+    let broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
     // Colour grain and the bumped normal from one three-channel noise.
-    let grain = fbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+    let grain = gfbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
     let fine = grain.x;
-    let strata = fbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
+    let strata = gfbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
     // Texture gradients for the painted ground, taken in uniform control flow.
     let dpx = dpdx(p);
@@ -2449,7 +2504,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let dug = clamp(in.uv.y, 0.0, 1.0);
     let painted = fract(in.surface5.w) / 0.99 * (1.0 - dug);
     if painted > 0.0 {
-        let bed = p.y * 0.045 + (fbm3_lod(p * 0.013 + vec3<f32>(seed, 2.0, 7.0), 0.5, foot * 0.013) - 0.5) * 0.9;
+        let bed = p.y * 0.045 + (gfbm3_lod(p * 0.013 + vec3<f32>(seed, 2.0, 7.0), 0.5, foot * 0.013) - 0.5) * 0.9;
         let k = fract(bed);
         let band = floor(bed);
         let h1 = fract(sin(band * 12.9898 + seed) * 43758.5453);
@@ -2499,9 +2554,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         if amount > 0.0 {
             let near = 1.0 - smoothstep(0.01, 0.12, foot);
-            let dots = smoothstep(0.5, 0.62, fbm3_lod(p * 13.0 + vec3<f32>(seed, 1.0, 4.0), 0.5, foot * 13.0));
+            let dots = smoothstep(0.5, 0.62, gfbm3_lod(p * 13.0 + vec3<f32>(seed, 1.0, 4.0), 0.5, foot * 13.0));
             // Never a coat of paint: grass shows between the drifts.
-            let drifts = smoothstep(0.3, 0.7, fbm3_lod(p * 0.45 + vec3<f32>(7.0, seed, 2.0), 0.5, foot * 0.45));
+            let drifts = smoothstep(0.3, 0.7, gfbm3_lod(p * 0.45 + vec3<f32>(7.0, seed, 2.0), 0.5, foot * 0.45));
             // Far off the colour thins into the haze of the grass.
             let far = 1.0 - 0.5 * smoothstep(1.5, 8.0, foot);
             // Mottled, not a flat coat: thick here, thin there.
@@ -2524,8 +2579,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // their edges wandering a little so no map cell shows as a line.
     if gp.info.x > 0.5 {
         let warp = vec2<f32>(
-            fbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
-            fbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
+            gfbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
+            gfbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
         ) - 0.5;
         let wt = gp_weights(p.xz + warp * 1.4);
         var total = 0.0;
