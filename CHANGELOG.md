@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.240 (2026-12-09)
+
+- Faster depth prepass, grass, loose stones, GPU-scene culling, ground paint, voxel visibility and lamp shading without changing how anything looks: fragment-less solid static depth prepass, compute-culled grass with Early-Z solid/cutout split and indexed back-face-culled loose stones, single-pass two-sided lamp shading on grass, direct-only CPU culling when the GPU scene is active with front-to-back sorting and integer multi-draw keys, dirty-gated ground paint uniform uploads, cached per-frame voxel chunk visibility, and faster lamp loops
+
 ## 0.239 (2026-12-09)
 
 - Loose cloth moves as cloth: dressing marks garments mostly off the skin as cloth, and the renderer simulates them (Verlet with constraints, two substeps a frame) against capsules fitted round the limbs and against the skin and garments underneath, so skirts, robes and hems swing with the stride and stay outside the legs for every garment at once. Garment parts poking through as authored are hidden under what covers them (boots over hose, gloves under mail). Cloth is simulated within 25 m of the camera and rides on the skin beyond.

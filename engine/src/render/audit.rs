@@ -139,13 +139,15 @@ impl Renderer {
             return;
         };
         let entities = world.entities().count();
+        let drawn_opaque =
+            self.gpu_scene.as_ref().map_or(0, |s| s.slots.len()) + self.draw_opaque.len();
         let _ = writeln!(
             f,
             "frame {}: {} entities, {} GPU meshes, {} drawn opaque, {} problems",
             self.audit_frame,
             entities,
             self.gpu_meshes.len(),
-            self.draw_opaque.len(),
+            drawn_opaque,
             found.len()
         );
         for line in found.iter().take(40) {
@@ -176,6 +178,7 @@ impl Renderer {
             self.gpu_textures.clear();
             self.gpu_mesh_albedo.clear();
             self.cutout_albedo.clear();
+            self.non_opaque_albedo.clear();
             self.gpu_materials.clear();
             self.synced_resource_epoch = u64::MAX;
             self.terrain_bundle_ids.clear();

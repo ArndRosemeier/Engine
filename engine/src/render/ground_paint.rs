@@ -423,6 +423,66 @@ impl SwardTex {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct SwardStamp {
+    near_key: usize,
+    near_meta: [u32; 4],
+    far_key: usize,
+    far_meta: [u32; 4],
+    dry: [u32; 3],
+    outer: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ParamsStamp {
+    layers_rev: u64,
+    paint_keys: [usize; 3],
+    paint_meta: [[u32; 4]; 3],
+    sward: Option<SwardStamp>,
+}
+
+impl ParamsStamp {
+    fn of(
+        layers: Option<&Arc<GroundLayers>>,
+        paint: &[Option<Arc<PaintMap>>; 3],
+        sward: Option<&Sward<'_>>,
+    ) -> Self {
+        let map_meta = |m: &Option<Arc<PaintMap>>| {
+            m.as_ref().map_or([0; 4], |m| {
+                [
+                    m.origin.x.to_bits(),
+                    m.origin.y.to_bits(),
+                    m.cell.to_bits(),
+                    m.n,
+                ]
+            })
+        };
+        let gm_meta = |m: &crate::ground_map::GroundMap| {
+            [
+                m.origin.x.to_bits(),
+                m.origin.y.to_bits(),
+                m.cell.to_bits(),
+                m.n,
+            ]
+        };
+        Self {
+            layers_rev: layers.map_or(0, |l| l.rev()),
+            paint_keys: std::array::from_fn(|i| {
+                paint[i].as_ref().map_or(0, |m| Arc::as_ptr(m) as usize)
+            }),
+            paint_meta: std::array::from_fn(|i| map_meta(&paint[i])),
+            sward: sward.map(|s| SwardStamp {
+                near_key: Arc::as_ptr(s.near) as usize,
+                near_meta: gm_meta(s.near),
+                far_key: s.far.map_or(0, |m| Arc::as_ptr(m) as usize),
+                far_meta: s.far.map_or([0; 4], |m| gm_meta(m)),
+                dry: [s.dry[0].to_bits(), s.dry[1].to_bits(), s.dry[2].to_bits()],
+                outer: s.outer.to_bits(),
+            }),
+        }
+    }
+}
+
 pub(crate) struct GroundPaintGpu {
     bind: wgpu::BindGroup,
     /// The sward's grass map and far map.
@@ -432,8 +492,11 @@ pub(crate) struct GroundPaintGpu {
     map_sampler: wgpu::Sampler,
     maps: [MapTex; 3],
     params: wgpu::Buffer,
-    /// The texture sets uploaded (Arc address), 0 for none.
-    layers_for: usize,
+    /// The texture sets uploaded (`GroundLayers::rev`), 0 for none.
+    layers_for: u64,
+    /// Last inputs uploaded to `params`, to skip rebuilding & uploading the
+    /// 8,320-byte uniform when nothing changed.
+    params_stamp: Option<ParamsStamp>,
     /// Goes up whenever a texture or map is replaced, so binds made from
     /// them elsewhere (the grass) know to rebuild.
     generation: u64,
@@ -479,6 +542,7 @@ impl GroundPaintGpu {
             maps,
             params,
             layers_for: 0,
+            params_stamp: None,
             generation: 1,
         }
     }
@@ -574,11 +638,11 @@ impl GroundPaintGpu {
                 rebind |= self.swards[1].sync(device, queue, far);
             }
         }
-        let layers_key = layers.map_or(0, |l| Arc::as_ptr(l) as usize);
-        if layers_key != self.layers_for {
+        let layers_rev = layers.map_or(0, |l| l.rev());
+        if layers_rev != self.layers_for {
             let sets = layers.map_or(&[][..], |l| l.layers());
             self.arrays = super::clipmap::layer_arrays(device, queue, sets, "ground-paint-layers");
-            self.layers_for = layers_key;
+            self.layers_for = layers_rev;
             rebind = true;
         }
         for (level, map) in paint.iter().enumerate() {
@@ -595,65 +659,69 @@ impl GroundPaintGpu {
             }
             self.maps[level].for_map = key;
         }
-        let mut p = ParamsUniform::zeroed();
-        let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
-        if let Some(l) = painted {
-            p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
-            for (i, t) in l.layers().iter().enumerate() {
-                p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
-                p.normal_scale[i / 4][i % 4] = t.normal_scale;
-            }
-            for (i, &j) in l.joints().iter().enumerate() {
-                p.joints[i / 4][i % 4] = j;
-                if j > 0.0 {
-                    p.info[1] = 1.0;
+        let stamp = ParamsStamp::of(layers, paint, sward.as_ref());
+        if self.params_stamp != Some(stamp) {
+            let mut p = ParamsUniform::zeroed();
+            let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
+            if let Some(l) = painted {
+                p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
+                for (i, t) in l.layers().iter().enumerate() {
+                    p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
+                    p.normal_scale[i / 4][i % 4] = t.normal_scale;
                 }
-            }
-            for (i, st) in l.strata().iter().enumerate() {
-                if let Some(st) = st {
-                    let luma = l.strata_luma()[i];
-                    p.strata[i] = [st.bed_m, st.strength, st.on_slopes, luma.max(0.01)];
-                    for (k, c) in st.beds.iter().enumerate() {
-                        p.beds[i * 4 + k] = [c.r, c.g, c.b, 1.0];
+                for (i, &j) in l.joints().iter().enumerate() {
+                    p.joints[i / 4][i % 4] = j;
+                    if j > 0.0 {
+                        p.info[1] = 1.0;
                     }
-                    p.info[2] = 1.0;
                 }
-            }
-            for (i, st) in l.stones().iter().enumerate() {
-                if let Some(st) = st {
-                    p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];
-                    p.stone_size[i / 4][i % 4] = st.size;
+                for (i, st) in l.strata().iter().enumerate() {
+                    if let Some(st) = st {
+                        let luma = l.strata_luma()[i];
+                        p.strata[i] = [st.bed_m, st.strength, st.on_slopes, luma.max(0.01)];
+                        for (k, c) in st.beds.iter().enumerate() {
+                            p.beds[i * 4 + k] = [c.r, c.g, c.b, 1.0];
+                        }
+                        p.info[2] = 1.0;
+                    }
                 }
-            }
-            for (i, c) in l.crops().iter().enumerate() {
-                if let Some(c) = c {
-                    p.crop[i] = [c.color.r, c.color.g, c.color.b, c.distance];
+                for (i, st) in l.stones().iter().enumerate() {
+                    if let Some(st) = st {
+                        p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];
+                        p.stone_size[i / 4][i % 4] = st.size;
+                    }
                 }
+                for (i, c) in l.crops().iter().enumerate() {
+                    if let Some(c) = c {
+                        p.crop[i] = [c.color.r, c.color.g, c.color.b, c.distance];
+                    }
+                }
+                let at = |m: &Option<Arc<PaintMap>>| {
+                    m.as_ref()
+                        .map_or([0.0; 4], |m| [m.origin.x, m.origin.y, m.cell, m.n as f32])
+                };
+                p.near = at(&paint[0]);
+                p.far = at(&paint[1]);
+                p.view = at(&paint[2]);
             }
-            let at = |m: &Option<Arc<PaintMap>>| {
-                m.as_ref()
-                    .map_or([0.0; 4], |m| [m.origin.x, m.origin.y, m.cell, m.n as f32])
-            };
-            p.near = at(&paint[0]);
-            p.far = at(&paint[1]);
-            p.view = at(&paint[2]);
+            if let Some(s) = &sward {
+                let at =
+                    |m: &crate::ground_map::GroundMap| [m.origin.x, m.origin.y, m.cell, m.n as f32];
+                p.sward_near = at(s.near);
+                p.sward_far = s.far.map_or([0.0; 4], |m| at(m));
+                p.sward_dry = [s.dry[0], s.dry[1], s.dry[2], f32::from_bits(SWARD_SEED)];
+                p.sward_band = [
+                    s.outer * SWARD_THIN_FROM,
+                    s.outer,
+                    SWARD_STRENGTH,
+                    s.outer * SWARD_GONE_AT,
+                ];
+            } else {
+                p.sward_dry[3] = f32::from_bits(SWARD_SEED);
+            }
+            queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
+            self.params_stamp = Some(stamp);
         }
-        if let Some(s) = &sward {
-            let at =
-                |m: &crate::ground_map::GroundMap| [m.origin.x, m.origin.y, m.cell, m.n as f32];
-            p.sward_near = at(s.near);
-            p.sward_far = s.far.map_or([0.0; 4], |m| at(m));
-            p.sward_dry = [s.dry[0], s.dry[1], s.dry[2], f32::from_bits(SWARD_SEED)];
-            p.sward_band = [
-                s.outer * SWARD_THIN_FROM,
-                s.outer,
-                SWARD_STRENGTH,
-                s.outer * SWARD_GONE_AT,
-            ];
-        } else {
-            p.sward_dry[3] = f32::from_bits(SWARD_SEED);
-        }
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&p));
         if rebind {
             self.generation += 1;
             self.bind = Self::make_bind(
@@ -735,3 +803,79 @@ pub(crate) const SWARD_GONE_AT: f32 = 4.0;
 const SWARD_STRENGTH: f32 = 0.85;
 
 use bytemuck::Zeroable;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground_map::GroundMap;
+    use glam::Vec2;
+
+    fn dummy_layer() -> crate::texgen::TextureLayer {
+        crate::texgen::TextureLayer {
+            size: 2,
+            tile_metres: 2.0,
+            albedo: vec![255; 16].into(),
+            normal: vec![128; 16].into(),
+            orm: vec![200; 16].into(),
+            normal_scale: 1.0,
+        }
+    }
+
+    fn dummy_ground_map(origin: Vec2) -> Arc<GroundMap> {
+        Arc::new(GroundMap {
+            origin,
+            cell: 1.0,
+            n: 2,
+            data: vec![[0.0, 1.0, 0.0, 0.0]; 4],
+        })
+    }
+
+    #[test]
+    fn params_stamp_dirty_gate_detects_all_changes_and_skips_unchanged() {
+        let layers_a = Arc::new(GroundLayers::new(vec![dummy_layer()]).unwrap());
+        let layers_b = Arc::new((*layers_a).clone().with_joints(0, 0.5).unwrap());
+        let paint_none: [Option<Arc<PaintMap>>; 3] = [None, None, None];
+        let near = dummy_ground_map(Vec2::ZERO);
+        let near_moved = dummy_ground_map(Vec2::new(2.0, 0.0));
+        let sward_a = Sward {
+            near: &near,
+            far: None,
+            dry: [0.4, 0.3, 0.2],
+            outer: 60.0,
+        };
+        let sward_a_same = Sward {
+            near: &near,
+            far: None,
+            dry: [0.4, 0.3, 0.2],
+            outer: 60.0,
+        };
+        let sward_outer_changed = Sward {
+            near: &near,
+            far: None,
+            dry: [0.4, 0.3, 0.2],
+            outer: 75.0,
+        };
+        let sward_near_moved = Sward {
+            near: &near_moved,
+            far: None,
+            dry: [0.4, 0.3, 0.2],
+            outer: 60.0,
+        };
+
+        let s0 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a));
+        let s1 = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_a_same));
+        assert_eq!(s0, s1, "identical inputs must skip ParamsUniform upload");
+
+        let s_layers = ParamsStamp::of(Some(&layers_b), &paint_none, Some(&sward_a));
+        assert_ne!(s0, s_layers, "layers rev bump must trigger upload");
+
+        let s_outer = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_outer_changed));
+        assert_ne!(s0, s_outer, "sward outer change must trigger upload");
+
+        let s_near = ParamsStamp::of(Some(&layers_a), &paint_none, Some(&sward_near_moved));
+        assert_ne!(s0, s_near, "sward near map replacement must trigger upload");
+
+        let s_no_sward = ParamsStamp::of(Some(&layers_a), &paint_none, None);
+        assert_ne!(s0, s_no_sward, "removing sward must trigger upload");
+    }
+}

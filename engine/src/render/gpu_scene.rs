@@ -40,6 +40,8 @@ pub fn draw_counts_trusted(info: &wgpu::AdapterInfo) -> bool {
 pub struct GroupKey {
     /// Drawn through the texture-array pipeline (`bind` is the table).
     pub bindless: bool,
+    /// Eligible for fragment-less `depth_prepass_solid` in the depth prepass.
+    pub solid_depth: bool,
     pub bind: wgpu::BindGroup,
     pub vertex: wgpu::Buffer,
     pub index: wgpu::Buffer,
@@ -115,10 +117,18 @@ impl GpuScene {
             let at = first.entry(&r.key).or_insert(r.order);
             *at = (*at).min(r.order);
         }
-        let mut sort: Vec<(bool, u32, u32, usize)> = rows
+        let mut sort: Vec<(bool, bool, u32, u32, usize)> = rows
             .iter()
             .enumerate()
-            .map(|(i, r)| (r.key.bindless, first[&r.key], r.order, i))
+            .map(|(i, r)| {
+                (
+                    !r.key.solid_depth,
+                    r.key.bindless,
+                    first[&r.key],
+                    r.order,
+                    i,
+                )
+            })
             .collect();
         drop(first);
         sort.sort_unstable();

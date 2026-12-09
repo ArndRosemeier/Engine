@@ -305,6 +305,11 @@ impl CullTarget {
         (&self.compact, self.compact_bytes.start)
     }
 
+    /// Integer page index of the compact buffer, for lightweight map keys.
+    pub fn page(&self) -> u32 {
+        self.page
+    }
+
     /// Indirect args: [`OPAQUE_INDIRECT_OFFSET`] or
     /// [`TRANSLUCENT_INDIRECT_OFFSET`] into the batch's pair.
     pub fn args(&self, offset: u64) -> (&wgpu::Buffer, u64) {

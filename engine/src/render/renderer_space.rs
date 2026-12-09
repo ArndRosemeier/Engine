@@ -64,7 +64,6 @@ impl Renderer {
         // The voxel ground (a streamed world's land) also through portals:
         // the frustum is then the view through the opening.
         if space == SpaceId::DEFAULT && self.voxel.is_drawing() {
-            let draws = self.voxel.visible_in(&self.frustum);
             pass.set_pipeline(if portal_mask {
                 &self.pipelines.voxel_portal
             } else if nowrite {
@@ -74,7 +73,12 @@ impl Renderer {
             });
             pass.set_bind_group(1, &self.pipelines.white_albedo, &[]);
             pass.set_bind_group(2, self.ground_paint.bind(), &[]);
-            self.voxel.draw(pass, &draws);
+            if stamp {
+                self.voxel.draw(pass, &self.main_voxel_draws);
+            } else {
+                let draws = self.voxel.visible_in(&self.frustum);
+                self.voxel.draw(pass, &draws);
+            }
         }
 
         self.mark_scene(pass, stamp, SceneMark::Voxel);

@@ -2813,6 +2813,10 @@ pub struct Pipelines {
     /// Depth-only pass over fully opaque texels (foliage cutouts stay out:
     /// their soft alpha-to-coverage edges must not hide what is behind them).
     pub depth_prepass: wgpu::RenderPipeline,
+    /// Depth-only pass for solid opaque meshes (no cutout, foliage, or LOD
+    /// fade): no fragment shader and group-0-only layout so all materials in
+    /// the same arena page collapse into one multi-draw.
+    pub depth_prepass_solid: wgpu::RenderPipeline,
     /// Lamplight in the air over the sky (drawn just after the sky, so
     /// surfaces drawn later cover it; they add their own air light), and
     /// its portal-masked twin.
@@ -3060,6 +3064,7 @@ pub fn create_pipelines(
         voxel_nowrite,
         voxel_portal,
         depth_prepass,
+        depth_prepass_solid,
         voxel_depth_prepass,
     ) = std::thread::scope(|s| {
         let opaque = s.spawn(|| {
@@ -3152,6 +3157,29 @@ pub fn create_pipelines(
             )
         });
         let depth_prepass = s.spawn(|| depth_prepass_for("opaque-depth-prepass", &MESH_BUFFERS));
+        let depth_prepass_solid = s.spawn(|| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("opaque-depth-prepass-solid"),
+                layout: Some(&voxel_depth_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &MESH_BUFFERS,
+                    compilation_options: Default::default(),
+                },
+                fragment: None,
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked_write(true)),
+                multisample: super::stencil::scene_multisample(false),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        });
         let voxel_depth_prepass = s.spawn(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("voxel-depth-prepass"),
@@ -3185,6 +3213,7 @@ pub fn create_pipelines(
             super::join_worker(voxel_nowrite),
             super::join_worker(voxel_portal),
             super::join_worker(depth_prepass),
+            super::join_worker(depth_prepass_solid),
             super::join_worker(voxel_depth_prepass),
         )
     });
@@ -3201,6 +3230,7 @@ pub fn create_pipelines(
         opaque_portal,
         transparent_portal,
         depth_prepass,
+        depth_prepass_solid,
         air_sky,
         air_sky_portal,
         scene_uniforms,
