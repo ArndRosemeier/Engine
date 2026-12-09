@@ -222,6 +222,9 @@ pub(crate) struct Rooms {
     /// Set by the renderer while it draws views other than the camera's
     /// (reflection probes), which must see every room.
     pub bypass: std::sync::atomic::AtomicBool,
+    /// Monotonic revision bumped whenever room visibility, room culling,
+    /// bypass state, or room membership changes.
+    pub vis_rev: std::sync::atomic::AtomicU64,
 }
 
 impl Rooms {
@@ -230,6 +233,15 @@ impl Rooms {
             enabled: true,
             ..Default::default()
         }
+    }
+
+    pub fn bump_vis_rev(&self) {
+        self.vis_rev
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn vis_rev(&self) -> u64 {
+        self.vis_rev.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn add_room(&mut self, room: Room, owner: Option<u64>) -> RoomId {
@@ -247,6 +259,7 @@ impl Rooms {
             }
         };
         self.visible[i as usize] = true;
+        self.bump_vis_rev();
         RoomId(i)
     }
 
@@ -265,6 +278,7 @@ impl Rooms {
         self.rooms[id.0 as usize] = None;
         self.visible[id.0 as usize] = true;
         self.free_rooms.push(id.0);
+        self.bump_vis_rev();
     }
 
     pub fn add_opening(

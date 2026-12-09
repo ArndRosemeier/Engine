@@ -23,9 +23,9 @@ impl Renderer {
             resource: self.materials_synced,
             table: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
+            room_vis: world.room_vis_rev(),
         };
-        // Rooms hide and show meshes from frame to frame.
-        let mut rebuild = scene.stamp != Some(stamp) || world.rooms_culling();
+        let mut rebuild = scene.stamp != Some(stamp);
         let removed = std::mem::take(&mut self.scene_removed);
         let added = std::mem::take(&mut self.scene_added);
         let mut written = 0;
@@ -519,8 +519,9 @@ impl Renderer {
             render: self.full_syncs,
             resource: self.materials_synced,
             space,
+            room_vis: world.room_vis_rev(),
         };
-        let mut rebuild = scene.stamp != Some(stamp) || world.rooms_culling();
+        let mut rebuild = scene.stamp != Some(stamp);
         let mut changed = Vec::new();
         let removed = std::mem::take(&mut self.shadow_removed);
         let added = std::mem::take(&mut self.shadow_added);

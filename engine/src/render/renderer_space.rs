@@ -267,6 +267,8 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Terrain);
         pass.set_pipeline(if portal_mask {
             &self.skinned.opaque_portal
+        } else if nowrite {
+            &self.skinned.opaque_nowrite
         } else {
             &self.skinned.opaque
         });

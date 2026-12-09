@@ -41,9 +41,15 @@ struct GpuDecal {
 const _: () = assert!(std::mem::size_of::<GpuDecal>() == 80);
 
 /// WGSL for the decal bindings in `group` from `first` (uniform, grid,
-/// images); `sampler` is the binding of a linear clamping sampler, declared
-/// here when `declare_sampler`.
-pub fn decal_wgsl(group: u32, first: u32, sampler: u32, declare_sampler: bool) -> String {
+/// albedo array) plus `material_binding` (material array); `sampler` is the
+/// binding of a linear clamping sampler, declared here when `declare_sampler`.
+pub fn decal_wgsl(
+    group: u32,
+    first: u32,
+    material_binding: u32,
+    sampler: u32,
+    declare_sampler: bool,
+) -> String {
     let samp = if declare_sampler {
         format!("@group({group}) @binding({sampler}) var reflect_samp: sampler;\n")
     } else {
@@ -52,7 +58,8 @@ pub fn decal_wgsl(group: u32, first: u32, sampler: u32, declare_sampler: bool) -
     format!(
         "{samp}@group({group}) @binding({}) var<uniform> decal_list: DecalList;
 @group({group}) @binding({}) var decal_grid: texture_2d<u32>;
-@group({group}) @binding({}) var decal_images: texture_2d_array<f32>;
+@group({group}) @binding({}) var decal_albedo: texture_2d_array<f32>;
+@group({group}) @binding({material_binding}) var decal_material: texture_2d_array<f32>;
 {}",
         first,
         first + 1,
@@ -89,19 +96,21 @@ fn decal_texel(i: u32) -> u32 {
 fn apply_decals(p: vec3<f32>, n: vec3<f32>, base: vec3<f32>, roughness: f32,
         metallic: f32, eye: vec3<f32>) -> DecalSurface {
     var s = DecalSurface(base, n, roughness, metallic, vec3<f32>(0.0));
-    if decal_texel(3u) == 0u {
+    if shadow.decal_origin.w < 0.5 {
         return s;
     }
-    let origin = vec3<f32>(bitcast<f32>(decal_texel(0u)), bitcast<f32>(decal_texel(1u)),
-        bitcast<f32>(decal_texel(2u)));
+    let origin = shadow.decal_origin.xyz;
     let g = vec3<i32>(floor((p - origin) / 4.0));
     let dims = vec3<i32>(32, 16, 32);
     if any(g < vec3<i32>(0)) || any(g >= dims) {
         return s;
     }
     let head = decal_texel(4u + u32((g.y * dims.z + g.z) * dims.x + g.x));
-    let first = head >> 8u;
     let count = head & 255u;
+    if count == 0u {
+        return s;
+    }
+    let first = head >> 8u;
     let dist = distance(p, eye);
     for (var k = 0u; k < count; k++) {
         let d = decal_list.d[decal_texel(first + k)];
@@ -118,15 +127,15 @@ fn apply_decals(p: vec3<f32>, n: vec3<f32>, base: vec3<f32>, roughness: f32,
         let uv = vec2<f32>(local.x * 0.5 + 0.5, 0.5 - local.y * 0.5);
         // About one texel per pixel: a pixel spans ~dist * 0.0015 m.
         let lod = clamp(log2(max(dist * 0.0015 * d.params.w, 1e-4)), 0.0, 8.0);
-        let layer = i32(d.params.x) * 2;
-        let a = textureSampleLevel(decal_images, reflect_samp, uv, layer, lod);
+        let layer = i32(d.params.x);
+        let a = textureSampleLevel(decal_albedo, reflect_samp, uv, layer, lod);
         let depth_fade = 1.0 - pow(abs(local.z), 6.0);
         let alpha = a.a * d.params.y * smoothstep(0.1, 0.35, facing) * depth_fade;
         if alpha <= 0.003 {
             continue;
         }
-        let m = textureSampleLevel(decal_images, reflect_samp, uv, layer + 1, lod);
-        let albedo = pow(a.rgb, vec3<f32>(2.2)) * d.tint.rgb;
+        let m = textureSampleLevel(decal_material, reflect_samp, uv, layer, lod);
+        let albedo = a.rgb * d.tint.rgb;
         s.base = mix(s.base, albedo, alpha);
         // Tangent frame from the box's own axes.
         let tx = normalize(d.r0.xyz - n * dot(d.r0.xyz, n));
@@ -147,8 +156,10 @@ pub struct DecalGpu {
     pub uniform: wgpu::Buffer,
     grid: wgpu::Texture,
     pub grid_view: wgpu::TextureView,
-    images: wgpu::Texture,
-    pub images_view: wgpu::TextureView,
+    albedo: wgpu::Texture,
+    pub albedo_view: wgpu::TextureView,
+    material: wgpu::Texture,
+    pub material_view: wgpu::TextureView,
     /// Custom images uploaded so far.
     uploaded_custom: usize,
     /// Whether the last upload had decals (to clear the count once).
@@ -183,30 +194,38 @@ impl DecalGpu {
             &vec![0u8; ROW * ROWS * 4],
         );
         let grid_view = grid.create_view(&Default::default());
-        let images = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("decal-images"),
-            size: wgpu::Extent3d {
-                width: DECAL_TEXELS as u32,
-                height: DECAL_TEXELS as u32,
-                depth_or_array_layers: 2 * MAX_DECAL_KINDS as u32,
-            },
-            mip_level_count: MIPS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let images_view = images.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        });
+        let make_array = |label: &str, format: wgpu::TextureFormat| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: DECAL_TEXELS as u32,
+                    height: DECAL_TEXELS as u32,
+                    depth_or_array_layers: MAX_DECAL_KINDS as u32,
+                },
+                mip_level_count: MIPS,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            });
+            (tex, view)
+        };
+        let (albedo, albedo_view) = make_array("decal-albedo", wgpu::TextureFormat::Rgba8UnormSrgb);
+        let (material, material_view) =
+            make_array("decal-material", wgpu::TextureFormat::Rgba8Unorm);
         let gpu = Self {
             uniform,
             grid,
             grid_view,
-            images,
-            images_view,
+            albedo,
+            albedo_view,
+            material,
+            material_view,
             uploaded_custom: 0,
             had_decals: false,
         };
@@ -217,19 +236,23 @@ impl DecalGpu {
     }
 
     fn upload_image(&self, queue: &wgpu::Queue, layer: usize, image: &DecalImage) {
-        for (k, pixels) in [&image.albedo, &image.material].into_iter().enumerate() {
+        let targets = [
+            (&self.albedo, &image.albedo, true),
+            (&self.material, &image.material, false),
+        ];
+        for (texture, pixels, weighted) in targets {
             // Alpha-weighted box filter for albedo so edges do not darken.
             let mut level = pixels.clone();
             let mut size = DECAL_TEXELS;
             for mip in 0..MIPS {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
-                        texture: &self.images,
+                        texture,
                         mip_level: mip,
                         origin: wgpu::Origin3d {
                             x: 0,
                             y: 0,
-                            z: (layer * 2 + k) as u32,
+                            z: layer as u32,
                         },
                         aspect: wgpu::TextureAspect::All,
                     },
@@ -248,14 +271,15 @@ impl DecalGpu {
                 if size == 1 {
                     break;
                 }
-                level = downsample(&level, size, k == 0);
+                level = downsample(&level, size, weighted);
                 size /= 2;
             }
         }
     }
 
-    /// Upload this frame's decals and their grid.
-    pub fn upload(&mut self, queue: &wgpu::Queue, world: &World, eye: Vec3) {
+    /// Upload this frame's decals and their grid. Returns `(origin.xyz, count)`
+    /// for [`super::shadow::ShadowUniforms::decal_origin`].
+    pub fn upload(&mut self, queue: &wgpu::Queue, world: &World, eye: Vec3) -> [f32; 4] {
         let images = world.decal_images();
         while self.uploaded_custom < images.len() {
             let layer = DecalKind::Custom(self.uploaded_custom as u16).layer();
@@ -286,7 +310,7 @@ impl DecalGpu {
                 );
                 self.had_decals = false;
             }
-            return;
+            return [0.0; 4];
         }
         self.had_decals = true;
         let mut gpu = Vec::with_capacity(draws.len());
@@ -315,6 +339,12 @@ impl DecalGpu {
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&gpu));
         let texels = build_grid(eye, &spheres);
+        let origin_and_count = [
+            f32::from_bits(texels[0]),
+            f32::from_bits(texels[1]),
+            f32::from_bits(texels[2]),
+            spheres.len() as f32,
+        ];
         let rows = texels.len().div_ceil(ROW);
         let mut padded = texels;
         padded.resize(rows * ROW, 0);
@@ -337,6 +367,7 @@ impl DecalGpu {
                 depth_or_array_layers: 1,
             },
         );
+        origin_and_count
     }
 }
 

@@ -92,6 +92,8 @@ pub struct ShadowUniforms {
     pub light_vp4: [[f32; 4]; 4],
     /// Its centre x and z, radius and one texel (m).
     pub view_cascade: [f32; 4],
+    /// Decal grid origin (xyz) and active decal count (w; 0 skips decal grid).
+    pub decal_origin: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -208,6 +210,7 @@ struct ShadowUniforms {
     cloud2: vec4<f32>,
     light_vp4: mat4x4<f32>,
     view_cascade: vec4<f32>,
+    decal_origin: vec4<f32>,
 };
 "#
     };
@@ -509,8 +512,8 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
     // The far view's cascade (4) is sized like the third near one.
     let texel = select(shadow.cascade_texel[min(layer, 3)], shadow.view_cascade.w, layer == 4);
     let bias_p = world_p + n * max(0.04 * f32(min(layer, 2) + 1), texel * 1.2);
-    let clip = cascade_vp(layer) * vec4(bias_p, 1.0);
-    let ndc = clip.xyz / max(clip.w, 1e-6);
+    // Orthographic cascade: clip.w is always 1.
+    let ndc = (cascade_vp(layer) * vec4(bias_p, 1.0)).xyz;
     let uv = vec2(ndc.x * 0.5 + 0.5, -ndc.y * 0.5 + 0.5);
     if uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
@@ -588,10 +591,16 @@ fn sun_visibility(world_p: vec3<f32>, n: vec3<f32>, eye: vec3<f32>) -> f32 {
     let soft = 1.0 + shadow.cloud2.y * (1.0 - cloud);
     var vis = 1.0;
     if (shadow.flags & 1u) != 0u {
-        vis = min(vis, csm_visibility(world_p, n, eye, soft));
+        vis = csm_visibility(world_p, n, eye, soft);
+        if vis <= 0.0 {
+            return 0.0;
+        }
     }
     if (shadow.flags & 32u) != 0u {
         vis = min(vis, view_visibility(world_p, n, soft));
+        if vis <= 0.0 {
+            return 0.0;
+        }
     }
     if (shadow.flags & 8u) != 0u {
         vis = min(vis, height_visibility(world_p));
@@ -779,7 +788,7 @@ fn lamp_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
+fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 24] {
     [
         wgpu::BindGroupLayoutEntry {
             binding: base,
@@ -899,7 +908,7 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
             },
             count: None,
         },
-        // Decals (see `decals.rs`): the list, its grid, the images.
+        // Decals (see `decals.rs`): the list, its grid, the albedo array.
         wgpu::BindGroupLayoutEntry {
             binding: base + 19,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -937,6 +946,17 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 23] {
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        // Decal material array (linear Rgba8Unorm: normal xy, roughness, metalness).
+        wgpu::BindGroupLayoutEntry {
+            binding: base + 23,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
                 multisampled: false,
             },
             count: None,
@@ -1069,7 +1089,11 @@ struct ResourceViews<'a> {
     cloud: &'a wgpu::TextureView,
 }
 
-fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntry<'_>; 3] {
+fn decal_entries(
+    d: &super::decals::DecalGpu,
+    base: u32,
+    material_binding: u32,
+) -> [wgpu::BindGroupEntry<'_>; 4] {
     [
         wgpu::BindGroupEntry {
             binding: base,
@@ -1081,7 +1105,11 @@ fn decal_entries(d: &super::decals::DecalGpu, base: u32) -> [wgpu::BindGroupEntr
         },
         wgpu::BindGroupEntry {
             binding: base + 2,
-            resource: wgpu::BindingResource::TextureView(&d.images_view),
+            resource: wgpu::BindingResource::TextureView(&d.albedo_view),
+        },
+        wgpu::BindGroupEntry {
+            binding: material_binding,
+            resource: wgpu::BindingResource::TextureView(&d.material_view),
         },
     ]
 }
@@ -1189,7 +1217,7 @@ fn create_resource_bind(
         ]
         .into_iter()
         .chain(v.reflect.entries(15))
-        .chain(decal_entries(v.decals, 19))
+        .chain(decal_entries(v.decals, 19, 23))
         .chain([wgpu::BindGroupEntry {
             binding: 22,
             resource: wgpu::BindingResource::TextureView(v.cloud),
@@ -1233,6 +1261,9 @@ pub struct ShadowGpu {
     #[allow(dead_code)]
     cloud_texture: wgpu::Texture,
     pub cloud_view: wgpu::TextureView,
+    /// Shared 64^3 value-noise lattice texture and repeating linear sampler
+    /// bound in scene group 0 (bindings 25 & 26).
+    noise: (wgpu::TextureView, wgpu::Sampler),
     gi_views: [wgpu::TextureView; 3],
     pub reflect: ReflectResources,
     pub decals: super::decals::DecalGpu,
@@ -1603,6 +1634,7 @@ impl ShadowGpu {
         });
         let lamps = super::lights::LampResources::new(device, &cascade_layout, &element_states);
         let (cloud_texture, cloud_view) = super::cloud_shadow::create_map(device);
+        let noise = super::ground_paint::noise_lattice(device, queue);
         let resource_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow-resource-layout"),
             entries: &resource_layout_entries(0),
@@ -1803,6 +1835,7 @@ impl ShadowGpu {
             ao_sampler,
             cloud_texture,
             cloud_view,
+            noise,
             gi_views,
             reflect,
             decals,
@@ -1847,6 +1880,22 @@ impl ShadowGpu {
             count: None,
         }];
         entries.extend(resource_layout_entries(1));
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 25,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 26,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        });
         entries
     }
 
@@ -1962,10 +2011,18 @@ impl ShadowGpu {
             },
         ];
         out.extend(self.reflect.entries(16));
-        out.extend(decal_entries(&self.decals, 20));
+        out.extend(decal_entries(&self.decals, 20, 24));
         out.push(wgpu::BindGroupEntry {
             binding: 23,
             resource: wgpu::BindingResource::TextureView(&self.cloud_view),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 25,
+            resource: wgpu::BindingResource::TextureView(&self.noise.0),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 26,
+            resource: wgpu::BindingResource::Sampler(&self.noise.1),
         });
         out
     }
@@ -2056,7 +2113,7 @@ impl ShadowGpu {
             |p, r| view.intersects_sphere(p, r),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
-        self.decals.upload(queue, world, eye);
+        uniforms.decal_origin = self.decals.upload(queue, world, eye);
         uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
