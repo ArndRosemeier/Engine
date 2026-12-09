@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.243 (2026-12-09)
+
+- Ctrl+Enter (or Alt+Enter) switches any game between windowed and full screen; Enter alone in menus doesn't fire with it
+
 ## 0.242 (2026-12-09)
 
 - Characters whose dressing hides a garment whole no longer crash on their first frame (an empty index buffer)
