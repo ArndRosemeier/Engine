@@ -749,6 +749,22 @@ impl World {
         self.hitch_log.as_deref()
     }
 
+    /// Where a crash report goes when the run has to stop because the
+    /// engine cannot go on (the GPU driver reset, a worker thread
+    /// panicked, GPU memory ran out): `crash-<unix seconds>.txt` with the
+    /// error, GPU and driver, versions, camera place and the last frames'
+    /// timings; on Windows a message box tells the player where it is
+    /// (not in verify runs, nor with `ENGINE_NO_DIALOGS=1`). The folder
+    /// the game runs from to start with; a game puts it beside its saves.
+    /// `None`: no report.
+    pub fn set_crash_reports(&mut self, dir: Option<PathBuf>) {
+        self.crash_reports = dir;
+    }
+
+    pub fn crash_reports(&self) -> Option<&Path> {
+        self.crash_reports.as_deref()
+    }
+
     /// Log frames whose work (and the time between frames) takes `ms` or
     /// longer; 33 to start with. `ENGINE_HITCH_MS` overrides it.
     pub fn set_hitch_ms(&mut self, ms: f32) {

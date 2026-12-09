@@ -1816,6 +1816,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | Variable | Effect |
 |---|---|
 | `ENGINE_WIDTH`, `ENGINE_HEIGHT` | Window size (default 1920 x 1080) |
+| `ENGINE_NO_DIALOGS=1` | No message box when the engine has to stop (GPU driver reset, a worker thread panicked): for test loops. The crash report (`World::set_crash_reports`, `crash-<time>.txt` in the folder the game runs from by default) is still written |
 | `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
 | `ENGINE_SCREENSHOT=out.png` | Save frame `ENGINE_SCREENSHOT_FRAME` (default 3) to a PNG and exit |
 | `ENGINE_SCREENSHOT_WAIT=1` | Wait for `world.mark_ready()` before counting screenshot frames |
