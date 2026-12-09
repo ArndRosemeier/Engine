@@ -1326,9 +1326,12 @@ impl GpuSkinnedMesh {
             indices.extend_from_slice(lod);
             levels[k + 1] = start..indices.len() as u32;
         }
+        // A mesh with no triangles left (every one hidden under a garment)
+        // still needs a buffer to bind: wgpu refuses a slice of an empty one.
+        // Its levels stay empty, so the padding is never drawn.
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-indices"),
-            contents: bytemuck::cast_slice(&indices),
+            contents: bytemuck::cast_slice(index_bytes(&indices)),
             usage: wgpu::BufferUsages::INDEX,
         });
         let (material, maps) = GpuMaterial::shared(
@@ -1362,6 +1365,17 @@ impl GpuSkinnedMesh {
     /// Video memory of the vertex and index buffers (bytes).
     pub fn buffer_bytes(&self) -> u64 {
         self.vertex_buf.size() + self.index_buf.size()
+    }
+}
+
+/// The indices to upload: never empty, because a slice of an empty buffer
+/// panics in wgpu (the padding triangle is outside every level's range).
+fn index_bytes(indices: &[u32]) -> &[u32] {
+    const PAD: [u32; 3] = [0, 0, 0];
+    if indices.is_empty() {
+        &PAD
+    } else {
+        indices
     }
 }
 
@@ -1949,6 +1963,12 @@ mod tests {
         for samples in [1, 4] {
             crate::render::assert_valid_wgsl(&skinned_source(samples));
         }
+    }
+
+    #[test]
+    fn a_mesh_with_every_triangle_hidden_still_uploads_indices() {
+        assert_eq!(index_bytes(&[]).len(), 3);
+        assert_eq!(index_bytes(&[4, 5, 6]), &[4, 5, 6]);
     }
 
     #[test]
