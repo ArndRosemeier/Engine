@@ -493,6 +493,8 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Stumps and fallen logs among the trees, in each species' own bark (`stump_model`, `log_model`) | README "Engine modules" (`vegetation`), `examples/open_world` |
 | Ferns (bracken) on forest floors and shady banks (`fern_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=3`) |
 | Reeds (bulrushes) in the shallows of lakes and ponds (`reed_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=5`) |
+| Hedgerows along fields and lanes: clipped or grown out, on an earth bank, in blossom, sections that join without a seam along a line, with solids (`hedge_model`, `Hedge`, `HedgeModel::places_along`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=7`) |
+| Weeping willows whose tresses hang to the ground, near and far (`TreeSpecies::Willow`) | `examples/vegetation` (`ENGINE_VEG_NEW=6`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |

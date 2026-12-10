@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.256 (2026-12-10)
+
+- Weeping willows that weep (tresses of hanging strands to the ground, near and far) and hedgerows: clipped or grown-out hedge sections, on an earth bank or in blossom, that join along a line (hedge_model, places_along, solids)
+
 ## 0.255 (2026-12-10)
 
 - Cloth simulation overhaul (Phase 3): automatic low-res meshopt proxy simulation cages (~180 particles, 5x-9x reduction, ~11x speedup) with joint-aware attribute preservation, barycentric + normal-offset skin-wrap bindings, GPU skin-wrap in cs_skin, and 5x-10x smaller per-frame cloth_buf uploads
