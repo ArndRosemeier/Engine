@@ -34,10 +34,17 @@ pub enum TreeSpecies {
     /// for half its height, under an open, clumpy crown of drooping limbs
     /// that turn up at the tips into tufts of long needles.
     Ponderosa,
+    /// Stone pine (umbrella pine): a tall bare reddish stem, often leaning
+    /// or forked high up, under one wide, flat, dense umbrella of dark
+    /// needle tufts.
+    StonePine,
+    /// Olive: a short, thick, twisted grey trunk, low and wide, under a
+    /// loose, airy crown of small silver-grey-green leaves.
+    Olive,
 }
 
 impl TreeSpecies {
-    pub const ALL: [TreeSpecies; 17] = [
+    pub const ALL: [TreeSpecies; 19] = [
         TreeSpecies::Plane,
         TreeSpecies::Linden,
         TreeSpecies::Maple,
@@ -55,6 +62,8 @@ impl TreeSpecies {
         TreeSpecies::Spruce,
         TreeSpecies::Fir,
         TreeSpecies::Ponderosa,
+        TreeSpecies::StonePine,
+        TreeSpecies::Olive,
     ];
 
     pub fn name(self) -> &'static str {
@@ -76,6 +85,8 @@ impl TreeSpecies {
             TreeSpecies::Spruce => "spruce",
             TreeSpecies::Fir => "fir",
             TreeSpecies::Ponderosa => "ponderosa",
+            TreeSpecies::StonePine => "stone_pine",
+            TreeSpecies::Olive => "olive",
         }
     }
 
@@ -89,6 +100,7 @@ impl TreeSpecies {
                 | TreeSpecies::Spruce
                 | TreeSpecies::Fir
                 | TreeSpecies::Ponderosa
+                | TreeSpecies::StonePine
         )
     }
 }
@@ -684,6 +696,148 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             autumn: [0.15, 0.27, 0.13],
             evergreen: true,
             cross: 2,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::StonePine) => SpeciesCfg {
+            // A tall bare stem that forks high up into a few long limbs,
+            // spreading into one wide, flat-topped umbrella of needle tufts.
+            height: (13.0, 17.5),
+            trunk_r: 0.5,
+            bark: 4,
+            leaf_cell: 8,
+            cards: Some(4200),
+            leaf_size: 0.9,
+            density: 6.5,
+            leaf_start: 0.35,
+            card_mode: CardMode::Tuft,
+            width: 9.0,
+            crown_base: 0.77,
+            // A shallow dish: narrow where the limbs leave the stem, full
+            // width just under a flat top.
+            prof: |t| {
+                (0.25 + 0.75 * t.powf(0.8)).min(1.0) * (1.0 - t.powf(4.0)).max(0.0).powf(0.35)
+            },
+            trunk_top: 0.75,
+            trunk_up: 0.0,
+            trunk_curve: 0.12,
+            lean: 0.1,
+            flare: 0.25,
+            lobes: 0.06,
+            levels: vec![
+                Level {
+                    start: 1.0,
+                    end: 1.0,
+                    whorl: Some(4),
+                    angle: 62.0,
+                    angle_var: 10.0,
+                    len: 1.0,
+                    len_ref: LenRef::Width,
+                    rr: 0.68,
+                    segs: 7,
+                    radial: 6,
+                    up: -0.02,
+                    curve: 0.3,
+                    ..lv((5, 6))
+                },
+                Level {
+                    start: 0.3,
+                    end: 0.98,
+                    angle: 72.0,
+                    angle_var: 14.0,
+                    len: 0.5,
+                    rr: 0.5,
+                    segs: 4,
+                    radial: 4,
+                    up: 0.0,
+                    curve: 0.3,
+                    ..lv((7, 9))
+                },
+                Level {
+                    start: 0.25,
+                    end: 1.0,
+                    angle: 50.0,
+                    angle_var: 16.0,
+                    len: 0.42,
+                    rr: 0.55,
+                    segs: 2,
+                    radial: 3,
+                    up: 0.06,
+                    curve: 0.3,
+                    ..lv((4, 6))
+                },
+            ],
+            far_color: [0.14, 0.25, 0.12],
+            autumn: [0.14, 0.25, 0.12],
+            evergreen: true,
+            cross: 2,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::Olive) => SpeciesCfg {
+            // Low and wide: a short, thick, gnarled trunk splitting into a
+            // few twisting limbs, under a loose crown you see light through.
+            height: (5.0, 7.0),
+            trunk_r: 0.42,
+            bark: 10,
+            leaf_cell: 22,
+            cards: Some(800),
+            leaf_size: 0.95,
+            density: 4.0,
+            leaf_start: 0.3,
+            width: 3.8,
+            crown_base: 0.3,
+            prof: |t| sin_prof(t, 0.7, 0.55),
+            trunk_top: 0.32,
+            trunk_up: 0.0,
+            trunk_curve: 0.55,
+            lean: 0.18,
+            flare: 0.6,
+            lobes: 0.28,
+            levels: vec![
+                Level {
+                    start: 1.0,
+                    end: 1.0,
+                    whorl: Some(3),
+                    angle: 42.0,
+                    angle_var: 18.0,
+                    len: 1.2,
+                    len_ref: LenRef::Width,
+                    rr: 0.72,
+                    segs: 7,
+                    radial: 7,
+                    up: 0.08,
+                    curve: 0.9,
+                    ..lv((3, 4))
+                },
+                Level {
+                    start: 0.2,
+                    end: 0.98,
+                    angle: 55.0,
+                    angle_var: 20.0,
+                    len: 0.55,
+                    rr: 0.5,
+                    segs: 4,
+                    radial: 4,
+                    up: 0.04,
+                    curve: 0.8,
+                    ..lv((6, 8))
+                },
+                Level {
+                    start: 0.3,
+                    end: 1.0,
+                    angle: 50.0,
+                    angle_var: 18.0,
+                    len: 0.42,
+                    rr: 0.55,
+                    segs: 2,
+                    radial: 3,
+                    up: 0.0,
+                    curve: 0.5,
+                    ..lv((3, 4))
+                },
+            ],
+            far_color: [0.46, 0.5, 0.38],
+            autumn: [0.46, 0.5, 0.38],
+            evergreen: true,
             ..base
         },
         Kind::Tree(TreeSpecies::Spruce) => SpeciesCfg {
