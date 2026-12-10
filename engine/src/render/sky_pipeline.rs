@@ -957,8 +957,12 @@ fn debris_shard(g: vec2<f32>, salt: f32, chance: f32, size: f32, direction: vec3
 
 // The debris of a broken moon: a ribbon of dust and tumbling shards along
 // its path, horizon to horizon, densest round the moon, lit by the sun (a
-// bright and a dark side) and still faintly there by day.
+// bright and a dark side) and still faintly there by day: by day only a
+// soft ghost of the dust, no shards and no streaks (specks in a day sky
+// read as stars, a streaked lane as the Milky Way).
 fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
+    // Full at night, a ghost of itself by day.
+    let night = smoothstep(0.3, 1.5, s.moon_bright);
     var add = vec3<f32>(0.0);
     for (var i = 0; i < i32(s.moon_info.x); i++) {
         let density = s.moon_broken[i].x;
@@ -988,7 +992,7 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         let veil = exp(-x * x / 0.5);
         let thin = density * (0.25 + 0.75 * near);
         // Dust: fine streaks drawn out along the orbit, in clumps.
-        let streak = 0.45 + 0.55 * pnoise(vec2<f32>(along * 60.0, x * 9.0 + seed));
+        let streak = mix(1.0, 0.45 + 0.55 * pnoise(vec2<f32>(along * 60.0, x * 9.0 + seed)), night);
         let clumps = 0.4 + 0.6 * pnoise(vec2<f32>(along * 7.0, x * 1.5 + seed * 2.0));
         let dust = (core * (0.55 + 0.9 * near) * streak + veil * 0.55 * clumps) * thin;
         // Shards: countless specks, broken stones all along the band and
@@ -1008,10 +1012,9 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
         // Dust scatters most opposite the sun, like the moon's own phase.
         let phase = 0.35 + 0.65 * (1.0 - dot(direction, s.sun_dir)) * 0.5;
         let bright = s.moons[i * 3 + 1].w;
-        add += vec3<f32>(0.82, 0.87, 0.97) * tint * bright * (dust * 0.8 * phase + shard);
+        add += vec3<f32>(0.82, 0.87, 0.97) * tint * bright * (dust * 0.8 * phase + shard * night * night);
     }
-    // Full at night, a ghost of itself by day; behind thick overcast, gone.
-    let night = smoothstep(0.3, 1.5, s.moon_bright);
+    // Behind thick overcast, gone.
     let shown = mix(0.2, 1.0, night) * (1.0 - s.overcast) * smoothstep(-0.01, 0.03, direction.y);
     return color_in + add * shown;
 }
