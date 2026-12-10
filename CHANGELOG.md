@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.254 (2026-12-10)
+
+- Colour mixer in the grade (ColorMix): strength and hue per colour range, so a look can calm the sky and lift golds and greens
+
 ## 0.253 (2026-12-10)
 
 - Cloth simulation overhaul (Phases 1 & 2): XPBD + Long-Range Attachment tethers, Max-Distance + Backstop spheres, tapered-capsule colliders, underlying-surface dressing clearance + Garment::rigid()/cloth(), GPU cloth normal blending in cs_skin, and frustum/room/top-6 visibility budget restoring Wave 5 frozen-pose skip
