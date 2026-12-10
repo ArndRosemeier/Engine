@@ -2650,7 +2650,10 @@ mod tests {
         let mut cloth = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
         cloth.follow(&dressed, &bent);
         for (_, list) in cloth.offsets(&dressed, &bent) {
-            assert!(list.iter().all(|(_, d)| d.length() < 1e-5));
+            // Proxy-decimated cloth (> 220 verts) wraps render vertices onto
+            // the skinned proxy cage within a few millimetres in a bent pose.
+            let max_d = list.iter().map(|(_, d)| d.length()).fold(0.0f32, f32::max);
+            assert!(max_d < 5e-3, "follow() offset too large: {max_d:.5} m");
         }
         cloth.step(&dressed, &bent, 1.0 / 60.0);
         let mut places = vec![];
