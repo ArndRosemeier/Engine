@@ -1,5 +1,5 @@
-//! The vegetation's procedural textures, one atlas for every species: a 4x5
-//! leaf atlas of twig clusters (the top 1280 rows) above a bark atlas of
+//! The vegetation's procedural textures, one atlas for every species: a 4x6
+//! leaf atlas of twig clusters (the top 1536 rows) above a bark atlas of
 //! [`BARK_STRIPS`] strips in two rows (the bottom 1024 rows), plus the matching normal
 //! map (flat under the leaves). A port of AssetGenerator's
 //! `packages/vegetation/src/textures.ts`; the leaves are drawn with
@@ -22,7 +22,7 @@ pub const ATLAS_W: u32 = 1024;
 /// Leaf atlas: [`LEAF_ROWS`] rows of four 256-texel cells.
 pub const LEAF_H: u32 = 256 * LEAF_ROWS;
 /// Rows of leaf cells (four cells to a row).
-pub const LEAF_ROWS: u32 = 5;
+pub const LEAF_ROWS: u32 = 6;
 /// Leaf cells in the atlas.
 pub const LEAF_CELLS: u32 = 4 * LEAF_ROWS;
 pub const BARK_H: u32 = 1024;
@@ -1598,6 +1598,46 @@ fn leaf_atlas() -> Vec<u8> {
             g.restore();
         }
     });
+    // 20 hanging moss (old man's beard): fine grey-green threads hanging
+    // from the card's top (the cell's bottom), tangled and thinning out.
+    let mut r = rng.fork("moss");
+    cell(&mut g, 20, &mut |g| {
+        for _ in 0..44 {
+            // A beard: long in the middle, short at the sides, the threads
+            // drawing in as they hang (an icicle of strands, so the card
+            // never reads as a block, even in small mips).
+            let x0 = r.range(-100.0, 100.0) * r.range(0.4, 1.0);
+            let mid = (1.0 - (x0 / 104.0).abs()).powf(0.8);
+            let len = (0.18 + 0.8 * mid * r.range(0.55, 1.0)) * 248.0;
+            let col = with_jitter([84.0, 14.0, 40.0], &mut r, 14.0, 6.0, 8.0);
+            let w = r.range(1.6, 3.2);
+            let (phase, amp) = (r.range(0.0, 6.0), r.range(2.0, 6.0));
+            let drift = -x0 * r.range(0.1, 0.35);
+            let at = |t: f32| (x0 + drift * t + amp * (t * 9.0 + phase).sin(), -t * len);
+            let n = 16;
+            for i in 0..n {
+                let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+                let a = 1.0 - t0 * 0.45;
+                g.line(
+                    at(t0),
+                    at(t1),
+                    hsla(col, a, -t0 * 6.0),
+                    w * (1.0 - t0 * 0.5),
+                );
+                // Short fibrils off the thread.
+                if i % 3 == 1 {
+                    let (px, py) = at(t0);
+                    let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    g.line(
+                        (px, py),
+                        (px + s * r.range(4.0, 11.0), py + r.range(2.0, 8.0)),
+                        hsla(col, a * 0.8, 4.0),
+                        w * 0.6,
+                    );
+                }
+            }
+        }
+    });
     // 12-13 palm frond (two cells wide), 14-15 dead frond.
     for (ci, dead) in [(12u32, false), (14, true)] {
         let (cx, cy) = ((ci % 4) as f32 * C, (ci / 4) as f32 * C);
@@ -1685,6 +1725,11 @@ pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.7, 0.32, 0.12, 1.0],
     [0.9, 0.62, 0.12, 1.0],
     [0.62, 0.5, 0.2, 1.0],
+    // 20 hanging moss (never turns), 21-23 free.
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
 ];
 
 #[cfg(test)]
@@ -1697,8 +1742,9 @@ mod tests {
         let a = atlas();
         assert_eq!(a.color.len(), (ATLAS_W * ATLAS_H * 4) as usize);
         assert_eq!(a.normal.len(), a.color.len());
-        // Every leaf cell has a drawn twig cluster: some opaque texels.
-        for cell in 0..LEAF_CELLS {
+        // Every leaf cell in use (21-23 are free) has a drawn twig cluster:
+        // some opaque texels.
+        for cell in 0..21 {
             let (cx, cy) = ((cell % 4) * 256, (cell / 4) * 256);
             let mut opaque = 0;
             for y in cy + 8..cy + 248 {

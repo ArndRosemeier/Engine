@@ -132,6 +132,266 @@ pub fn tree_model_in_bloom(
     )
 }
 
+/// An old, worn, unhealthy look for a tree or shrub: the opposite of
+/// pristine. Fen and swamp oaks hung with moss, half-dead willows, dead
+/// snags, mossy deadwood. All parts are 0..1; [`Decay::default`] changes
+/// nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Decay {
+    /// Hanging moss (old man's beard) in grey-green beards from the limbs.
+    pub moss: f32,
+    /// Moss and lichen on the bark: green on the tops of limbs and the
+    /// trunk's foot, pale grey-green crusts in blotches elsewhere.
+    pub lichen: f32,
+    /// Share of the leaves gone, in ragged holes; 1 is a dead, bare snag.
+    pub sparse: f32,
+    /// Foliage turned sickly: yellow-olive and brown-tinged, not fresh green.
+    pub sickly: f32,
+    /// Optional crown colour as for [`tree_model_in_bloom`].
+    pub bloom: Option<Bloom>,
+}
+
+impl Decay {
+    /// A fen tree: hung with moss, lichened, its crown thin and sickly.
+    pub fn fen() -> Self {
+        Self {
+            moss: 0.8,
+            lichen: 0.8,
+            sparse: 0.62,
+            sickly: 0.7,
+            bloom: None,
+        }
+    }
+
+    /// A dead snag: no leaves, lichen-crusted, a few moss beards.
+    pub fn dead() -> Self {
+        Self {
+            moss: 0.15,
+            lichen: 1.0,
+            sparse: 1.0,
+            sickly: 0.0,
+            bloom: None,
+        }
+    }
+}
+
+/// [`tree_model`] worn by `decay`: moss, lichen, a thin and sickly crown,
+/// or dead. The same tree as [`tree_model`] gives (same species and
+/// variant), so a decayed wood and a healthy one share their shapes.
+pub fn tree_model_decayed(
+    species: TreeSpecies,
+    variant: u32,
+    decay: &Decay,
+) -> EngineResult<TreeModel> {
+    decayed(
+        Kind::Tree(species),
+        variant % 64,
+        species.is_conifer(),
+        decay,
+    )
+}
+
+/// [`shrub_model`] worn by `decay`.
+pub fn shrub_model_decayed(variant: u32, decay: &Decay) -> EngineResult<TreeModel> {
+    decayed(Kind::Shrub, variant % 64, false, decay)
+}
+
+/// [`stump_model`] or [`log_model`] (`log`) green with moss and lichen
+/// (`lichen` 0..1).
+pub fn deadwood_model_mossy(
+    species: TreeSpecies,
+    variant: u32,
+    log: bool,
+    lichen: f32,
+) -> EngineResult<TreeModel> {
+    let ([mut near, mut mid, mut far], height, radius) =
+        grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
+    for p in [&mut near, &mut mid, &mut far] {
+        lichen_bark(p, lichen, variant, true);
+    }
+    let empty = grow::Part::default();
+    let mesh = |p: &grow::Part| textured_mesh(p, &empty, 0, 0.0, None);
+    Ok(TreeModel {
+        near: mesh(&near)?,
+        mid: mesh(&mid)?,
+        far: mesh(&far)?,
+        height,
+        trunk_radius: radius,
+        crown_radius: radius,
+    })
+}
+
+fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<TreeModel> {
+    let unit = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let (moss, lichen, sparse, sickly) =
+        (unit(d.moss), unit(d.lichen), unit(d.sparse), unit(d.sickly));
+    let bloom = d
+        .bloom
+        .filter(|b| b.share.is_finite() && b.share > 0.0 && b.color.iter().all(|c| c.is_finite()))
+        // Sickly: most tufts wear a dull yellow-olive all year, the rest
+        // stay a darkened green (the leaf's light and dark are kept).
+        .or_else(|| {
+            (sickly > 0.0).then_some(Bloom {
+                color: [0.42, 0.4, 0.22],
+                share: 0.3 + 0.6 * sickly,
+            })
+        });
+    let palm = kind == Kind::Tree(TreeSpecies::Palm);
+    let mut g = grow::grow(kind, variant, if palm { 0.0 } else { moss });
+    let dead = sparse >= 0.97;
+    // Bark: moss and lichen.
+    for p in [&mut g.near.wood, &mut g.mid_wood] {
+        lichen_bark(p, lichen, variant, false);
+    }
+    if let Some((w, _)) = &mut g.far_curtains {
+        lichen_bark(w, lichen, variant, false);
+    }
+    // Crown: holes, sickly colour.
+    if !palm {
+        for p in [&mut g.near.leaves, &mut g.mid_leaves] {
+            thin_cards(p, sparse, variant);
+        }
+        if let Some((_, l)) = &mut g.far_curtains {
+            thin_cards(l, sparse, variant);
+        }
+    }
+    let sick = |c: &mut [f32; 3], k: f32| {
+        // Toward a dull olive-brown: darker, less green (the green of a
+        // yellow leaf drops more than its red), its blue kept, so a bright
+        // yellow-green greys rather than turning golden.
+        let t = [0.84, 0.64, 0.8];
+        for (v, m) in c.iter_mut().zip(t) {
+            *v *= 1.0 + (m - 1.0) * k;
+        }
+    };
+    for p in [&mut g.near.leaves, &mut g.mid_leaves] {
+        for v in &mut p.verts {
+            sick(&mut v.color, sickly * (0.75 + 0.5 * v.tint));
+        }
+    }
+    if let Some((_, l)) = &mut g.far_curtains {
+        for v in &mut l.verts {
+            sick(&mut v.color, sickly * (0.75 + 0.5 * v.tint));
+        }
+    }
+    for v in g.near.far.verts.iter_mut().filter(|v| v.kind > 0.5) {
+        sick(&mut v.color, sickly);
+        // A thin crown far off: darker, the sky and limbs show through.
+        for c in &mut v.color {
+            *c *= 1.0 - 0.25 * sparse;
+        }
+    }
+    let leaf_cell = match kind {
+        Kind::Tree(TreeSpecies::Palm) => 12,
+        _ => species::species_cfg(kind, variant).leaf_cell,
+    };
+    let translucency = if conifer { 0.35 } else { 0.85 };
+    let (moss_near, moss_mid) = match &g.moss {
+        Some((n, m)) => (Some(n), Some(m)),
+        None => (None, None),
+    };
+    let mesh = |wood: &grow::Part, leaves: &grow::Part, moss: Option<&grow::Part>| {
+        textured_mesh_core(
+            wood,
+            leaves,
+            leaf_cell,
+            translucency,
+            bloom,
+            0.78,
+            None,
+            moss,
+        )
+    };
+    let near = mesh(&g.near.wood, &g.near.leaves, moss_near)?;
+    let mid = mesh(&g.mid_wood, &g.mid_leaves, moss_mid)?;
+    let far = if let Some((wood, leaves)) = &g.far_curtains {
+        mesh(wood, leaves, None)?
+    } else if dead {
+        // Bare: the trunk and main limbs, no crown hull.
+        mesh(&g.mid_wood, &grow::Part::default(), None)?
+    } else {
+        far_mesh(&g.near.far)?
+    };
+    Ok(TreeModel {
+        near,
+        mid,
+        far,
+        height: g.near.height,
+        trunk_radius: g.near.trunk_radius,
+        crown_radius: g.near.crown_radius,
+    })
+}
+
+/// Drop a `share` of the leaf cards (four corners each) in ragged holes:
+/// clumped by a noise over the crown, so whole tufts go, not every other
+/// leaf.
+fn thin_cards(part: &mut grow::Part, share: f32, seed: u32) {
+    if share <= 0.0 || !part.verts.len().is_multiple_of(4) || part.tris.len() != part.verts.len() {
+        return;
+    }
+    let cards = part.verts.len() / 4;
+    let mut keep = vec![false; cards];
+    for (c, k) in keep.iter_mut().enumerate() {
+        let p = part.verts[c * 4].p;
+        let n = rng::noise3(seed ^ 0x5AE5, p * 0.45) * 0.5 + 0.5;
+        let r = rng::noise3(seed ^ 0x5AE6, p * 3.1) * 0.5 + 0.5;
+        *k = n * 0.7 + r * 0.3 >= share;
+    }
+    let mut out = grow::Part::default();
+    let mut map = vec![u32::MAX; part.verts.len()];
+    for (c, _) in keep.iter().enumerate().filter(|(_, k)| **k) {
+        for (i, m) in map.iter_mut().enumerate().skip(c * 4).take(4) {
+            *m = out.verts.len() as u32;
+            out.verts.push(part.verts[i]);
+        }
+    }
+    for t in &part.tris {
+        if t.iter().all(|&i| map[i as usize] != u32::MAX) {
+            out.tris.push(t.map(|i| map[i as usize]));
+        }
+    }
+    *part = out;
+}
+
+/// Tint bark with moss and lichen (`amount` 0..1): moss green on the tops
+/// of limbs and round the foot, pale grey-green lichen crusts in blotches.
+/// `lying`: a log or stump, mossed all over its top.
+fn lichen_bark(part: &mut grow::Part, amount: f32, seed: u32, lying: bool) {
+    if amount <= 0.0 {
+        return;
+    }
+    // Moss lifts green out of brown bark (a plain dark green would only
+    // blacken it).
+    let moss = [0.85, 1.55, 0.5];
+    // Vertex colours are f32: a pale crust may lighten the dark bark.
+    let lichen = [1.55, 1.65, 1.35];
+    for v in &mut part.verts {
+        let up = v.n.y.max(0.0);
+        let foot = (1.0 - v.p.y / 2.5).clamp(0.0, 1.0);
+        let patch = rng::noise3(seed ^ 0x3055, v.p * 1.6) * 0.5 + 0.5;
+        let fine = rng::noise3(seed ^ 0x3056, v.p * 5.0) * 0.5 + 0.5;
+        let m = ((up * if lying { 1.3 } else { 0.9 } + foot * 0.6) * (0.5 + patch) - 0.35)
+            .clamp(0.0, 1.0)
+            * amount;
+        let l = (smooth(0.45, 0.7, patch * 0.6 + fine * 0.4) * amount * (1.0 - m)).clamp(0.0, 1.0);
+        for i in 0..3 {
+            let c = 1.0 + (moss[i] - 1.0) * m;
+            v.color[i] *= c * (1.0 + (lichen[i] - 1.0) * l);
+        }
+    }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// A tree stump of `species`: its bark, flared at the foot, 0.35 to 0.9 m
 /// high, cut a little aslant with the growth rings showing. `variant`
 /// picks one of many. Place it on the ground like a tree; it is low enough
@@ -207,7 +467,7 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
             color: b.color.map(|c| c.clamp(0.0, 1.0)),
             share: b.share.min(1.0),
         });
-    let mut g = grow::grow(kind, variant);
+    let mut g = grow::grow(kind, variant, 0.0);
     if let Some(b) = bloom {
         // The far hull is plain vertex colour: paint its canopy (kind 1).
         let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
@@ -337,10 +597,12 @@ fn textured_mesh_with(
         bloom,
         leaf_roughness,
         None,
+        None,
     )
 }
 
 /// [`textured_mesh_with`] and a solid `core` drawn like a far hull.
+#[allow(clippy::too_many_arguments)]
 fn textured_mesh_core(
     wood: &Part,
     leaves: &Part,
@@ -349,6 +611,7 @@ fn textured_mesh_core(
     bloom: Option<Bloom>,
     leaf_roughness: f32,
     core: Option<&Part>,
+    moss: Option<&Part>,
 ) -> EngineResult<Mesh> {
     let mut mesh = Mesh::new();
     let mut surfaces = Vec::new();
@@ -383,6 +646,16 @@ fn textured_mesh_core(
             )
         },
     )?;
+    if let Some(moss) = moss {
+        // Hanging moss: grey all year, a little light through it.
+        push_part(
+            &mut mesh,
+            &mut surfaces,
+            moss,
+            |v| [v.uv[0], v.uv[1] * atlas::LEAF_V_SCALE],
+            |v| surface(PROFILE_LEAF, v, 0.9, 0.5, [0.0; 3], 0.0),
+        )?;
+    }
     if let Some(core) = core {
         push_part(
             &mut mesh,
@@ -415,7 +688,7 @@ fn textured_mesh_core(
 /// A hedge's mesh: bark stems and leaf cards (textured) round a solid
 /// core in the far hull's plain shading.
 fn hedge_mesh(wood: &Part, leaves: &Part, core: &Part, bloom: Option<Bloom>) -> EngineResult<Mesh> {
-    textured_mesh_core(wood, leaves, 17, 0.7, bloom, 0.78, Some(core))
+    textured_mesh_core(wood, leaves, 17, 0.7, bloom, 0.78, Some(core), None)
 }
 
 fn far_mesh(far: &Part) -> EngineResult<Mesh> {

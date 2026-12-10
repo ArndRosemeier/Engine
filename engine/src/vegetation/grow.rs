@@ -1546,9 +1546,12 @@ pub(crate) struct GrownLods {
     /// Weeping crowns: the far level is a few wide curtain cards on the
     /// trunk (textured), not a hull, so a far willow still weeps.
     pub far_curtains: Option<(Part, Part)>,
+    /// Hanging moss on the limbs (near, mid), when asked for.
+    pub moss: Option<(Part, Part)>,
 }
 
-pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
+/// `moss`: how much hanging moss the limbs carry (0 none .. 1 shrouded).
+pub(crate) fn grow(kind: Kind, variant: u32, moss: f32) -> GrownLods {
     if kind == Kind::Tree(super::TreeSpecies::Palm) {
         let (near, mid_wood) = build_palm(variant);
         let mid_leaves = near.leaves.clone();
@@ -1557,6 +1560,7 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
             mid_wood,
             mid_leaves,
             far_curtains: None,
+            moss: None,
         };
     }
     let cfg = species_cfg(kind, variant);
@@ -1574,6 +1578,12 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
             build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.06),
         )
     });
+    let moss = (moss > 0.0).then(|| {
+        (
+            build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
+            build_moss(&sk, moss, &mut rng.fork("moss"), 0.5),
+        )
+    });
     let height = sk.height.max(leaves.max_y());
     GrownLods {
         near: Grown {
@@ -1587,7 +1597,68 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
         mid_wood,
         mid_leaves,
         far_curtains,
+        moss,
     }
+}
+
+/// The leaf cell of hanging moss.
+pub(super) const CELL_MOSS: u32 = 20;
+
+/// Hanging moss (old man's beard): beards of grey-green threads hanging
+/// from the limbs, one to three cards long, thicker towards the inside of
+/// the crown and on the lower limbs. `amount` 0..1; `keep` as for leaves.
+fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
+    let mut part = Part::default();
+    let env = sk.env;
+    let grow = (1.0 / keep).powf(0.5);
+    for b in sk.branches.iter().filter(|b| b.level >= 1) {
+        let len = b.len();
+        let want = len * amount.clamp(0.0, 1.0) * 1.3 * if b.level == 1 { 1.4 } else { 1.0 };
+        let mut n = want.floor() as u32;
+        if rng.float() < want.fract() {
+            n += 1;
+        }
+        for _ in 0..n {
+            let t = rng.range(0.15, 1.0);
+            let kept = rng.float() < keep;
+            let (p, tan, r) = b.sample(t);
+            let mut out = Vec3::new(p.x - env.cx, 0.0, p.z - env.cz);
+            let dist = out.length() / env.rx.max(0.1);
+            out = out.normalize_or(Vec3::X);
+            let side = tan.cross(UP).normalize_or(out.cross(UP));
+            let cards = 1;
+            let w = rng.range(0.55, 0.95);
+            let jitter = rng.on_sphere() * 0.12;
+            let tint = rng.float();
+            let flip = rng.chance(0.5);
+            let mut q = p - UP * r;
+            let w0 = ((b.d0 + t * len) / sk.max_path).max(0.4);
+            for k in 0..cards {
+                let h = rng.range(1.3, 3.4);
+                let down = (-UP + jitter).normalize();
+                let occ = 0.35 * (1.0 - dist.clamp(0.0, 1.0));
+                if kept && q.y - h * 0.5 > 0.3 {
+                    add_card(
+                        &mut part,
+                        q,
+                        down,
+                        side,
+                        w * (1.0 - 0.22 * k as f32) * if keep < 1.0 { grow } else { 1.0 },
+                        h,
+                        CELL_MOSS,
+                        (out + UP * 0.3).normalize(),
+                        out,
+                        (w0 + 0.15 * k as f32).min(1.0),
+                        tint,
+                        occ,
+                        flip,
+                    );
+                }
+                q += down * h * 0.85;
+            }
+        }
+    }
+    part
 }
 
 // -------------------------------------------------------------------------
