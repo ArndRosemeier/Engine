@@ -205,7 +205,7 @@ impl SkinnedInstanceRaw {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SkinParams {
-    /// x: total vertex count, y: morph target count, z/w: unused.
+    /// x: total vertex count, y: morph target count, z: `cloth_blend` bits (`f32::to_bits`), w: unused.
     pub info: [u32; 4],
     /// Morph target weights, four per entry.
     pub morph_weights: [[f32; 4]; MAX_MORPH_TARGETS / 4],
@@ -220,12 +220,17 @@ const _: () = assert!(std::mem::size_of::<SkinParams>() == SKIN_HEADER_BYTES + M
 impl SkinParams {
     /// Full identity-padded initial buffer contents (used once on creation so
     /// unused joint slots stay identity forever).
-    pub fn initial(vertex_count: u32, joints: &[Mat4], morph_weights: &[f32]) -> Self {
+    pub fn initial(
+        vertex_count: u32,
+        joints: &[Mat4],
+        morph_weights: &[f32],
+        cloth_blend: f32,
+    ) -> Self {
         let mut out = Self::zeroed();
         for slot in out.joints.iter_mut() {
             *slot = Mat4::IDENTITY.to_cols_array_2d();
         }
-        out.fill_active(vertex_count, joints, morph_weights);
+        out.fill_active(vertex_count, joints, morph_weights, cloth_blend);
         out
     }
 
@@ -236,9 +241,15 @@ impl SkinParams {
         vertex_count: u32,
         joints: &[Mat4],
         morph_weights: &[f32],
+        cloth_blend: f32,
     ) -> usize {
         let mcount = morph_weights.len().min(MAX_MORPH_TARGETS);
-        self.info = [vertex_count, mcount as u32, 0, 0];
+        self.info = [
+            vertex_count,
+            mcount as u32,
+            cloth_blend.clamp(0.0, 1.0).to_bits(),
+            0,
+        ];
         self.morph_weights = [[0.0; 4]; MAX_MORPH_TARGETS / 4];
         for (i, &w) in morph_weights.iter().take(mcount).enumerate() {
             self.morph_weights[i / 4][i % 4] = w;
@@ -289,7 +300,8 @@ struct DeformedVertex {
 @group(0) @binding(2) var<storage, read> morph_table: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read_write> dst: array<DeformedVertex>;
 // Loose cloth (see `cloth.rs`): each source vertex's slot in `cloth`, where
-// the character's simulation put it (model space), or none.
+// the character's simulation put it (model space: two vec4s per particle,
+// position at `slot * 2` and normal at `slot * 2 + 1`), or none.
 @group(0) @binding(4) var<storage, read> cloth_slot: array<u32>;
 @group(0) @binding(5) var<storage, read> cloth: array<vec4<f32>>;
 
@@ -330,10 +342,21 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
         skin += params.joints[j3] * v.weights.w;
     }
     var sp = (skin * vec4<f32>(p, 1.0)).xyz;
-    let sn = (skin * vec4<f32>(n, 0.0)).xyz;
+    var sn = (skin * vec4<f32>(n, 0.0)).xyz;
     let slot = cloth_slot[i];
-    if slot != 0xffffffffu {
-        sp = cloth[slot].xyz;
+    let blend = bitcast<f32>(params.info.z);
+    if slot != 0xffffffffu && blend > 0.0 {
+        let base_slot = slot * 2u;
+        let cp = cloth[base_slot].xyz;
+        let cn = cloth[base_slot + 1u].xyz;
+        sp = mix(sp, cp, blend);
+        if dot(cn, cn) > 1e-8 {
+            let sn_len = length(sn);
+            let sn_u = select(cn, sn / sn_len, sn_len > 1e-6);
+            let blended = mix(sn_u, cn, blend);
+            let b_len = length(blended);
+            sn = select(sn_u, blended / b_len, b_len > 1e-6);
+        }
     }
     dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
 }
@@ -1776,11 +1799,16 @@ pub struct GpuSkinnedEntity {
     pub deformed: [wgpu::Buffer; 2],
     /// Compute bind group for writing `deformed[0]` or `deformed[1]`.
     pub skin_binds: [wgpu::BindGroup; 2],
-    /// Where the character's loose cloth is (model space), one `vec4` per
-    /// particle, read by `cs_skin`.
+    /// Where the character's loose cloth is (model space), two `vec4`s per
+    /// particle (`pos`, `normal`), read by `cs_skin`.
     pub cloth_buf: wgpu::Buffer,
-    /// Counts cloth uploads, so a frame whose cloth moved skins anew.
+    /// Counts cloth uploads / blend transitions, so a frame whose cloth moved
+    /// skins anew while inactive (`cloth_blend == 0`) characters keep Wave 5's
+    /// frozen-pose skip intact.
     pub cloth_rev: u64,
+    /// Current `[0.0, 1.0]` blend factor between bone-skinned and simulated
+    /// cloth in `cs_skin`.
+    pub cloth_blend: f32,
     /// Ping-pong, frozen-pose, and visibility-reentry tracking.
     pub(crate) state: SkinFrameState,
     /// Reusable CPU staging buffer for partial `SkinParams` writes.
@@ -1808,15 +1836,17 @@ impl GpuSkinnedEntity {
             model.total_vertices,
             joints,
             morph_weights,
+            0.0,
         ));
         let skin_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-params"),
             contents: bytemuck::bytes_of(params.as_ref()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        // Two vec4<f32> entries (position + normal) per particle = 32 bytes.
         let cloth_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("skinned-cloth"),
-            size: u64::from(model.cloth_particles.max(1)) * 16,
+            size: u64::from(model.cloth_particles.max(1)) * 32,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1882,6 +1912,7 @@ impl GpuSkinnedEntity {
             skin_binds,
             cloth_buf,
             cloth_rev: 0,
+            cloth_blend: 0.0,
             state: SkinFrameState::new(transform),
             params_scratch: params,
         }
@@ -1926,9 +1957,12 @@ impl GpuSkinnedEntity {
         if self.total_vertices == 0 {
             return None;
         }
-        let bytes_len = self
-            .params_scratch
-            .fill_active(self.total_vertices, joints, morph_weights);
+        let bytes_len = self.params_scratch.fill_active(
+            self.total_vertices,
+            joints,
+            morph_weights,
+            self.cloth_blend,
+        );
         let bytes = bytemuck::bytes_of(self.params_scratch.as_ref());
         queue.write_buffer(&self.skin_buf, 0, &bytes[..bytes_len]);
         Some(slot)
@@ -2025,11 +2059,12 @@ mod tests {
     fn skin_params_writes_only_active_joint_prefix() {
         let joint0 = Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0));
         let joint1 = Mat4::from_translation(Vec3::new(2.0, 0.0, 0.0));
-        let mut params = SkinParams::initial(120, &[joint0, joint1], &[0.5]);
-        let bytes = params.fill_active(120, &[joint0, joint1], &[0.5]);
+        let mut params = SkinParams::initial(120, &[joint0, joint1], &[0.5], 0.0);
+        let bytes = params.fill_active(120, &[joint0, joint1], &[0.5], 0.75);
         assert_eq!(bytes, SKIN_HEADER_BYTES + 2 * 64);
         assert_eq!(params.info[0], 120);
         assert_eq!(params.info[1], 1);
+        assert_eq!(f32::from_bits(params.info[2]), 0.75);
         assert_eq!(params.morph_weights[0][0], 0.5);
         // Unused slot stays identity from initial().
         assert_eq!(Mat4::from_cols_array_2d(&params.joints[2]), Mat4::IDENTITY);
