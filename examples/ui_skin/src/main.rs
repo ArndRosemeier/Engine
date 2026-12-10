@@ -1121,6 +1121,33 @@ fn main() -> EngineResult<()> {
             game.xp,
             10,
         );
+        // The menu bar: one button per window, between the portrait and
+        // the compass, its key under it and in the tooltip.
+        let windows = [
+            (View::Inventory, Glyph::Bag, "Inventory", "I"),
+            (
+                View::Journal,
+                Glyph::Image("img/it_scroll.webp"),
+                "Journal",
+                "J",
+            ),
+            (View::Map, Glyph::Image("img/it_amulet.webp"), "Map", "M"),
+            (View::Menu, Glyph::Text("N"), "New character", "N"),
+        ];
+        let icons: Vec<MenuIcon> = windows
+            .iter()
+            .map(|(v, glyph, name, key)| MenuIcon {
+                glyph: *glyph,
+                name,
+                key,
+                open: game.view == *v,
+            })
+            .collect();
+        let layout = MenuBarLayout::fit(icons.len(), 230.0, cx - 170.0, 30.0, 17.0);
+        if let Some(i) = ui.menu_bar("menu_bar", &layout, &icons).clicked {
+            let v = windows[i].0;
+            game.view = if game.view == v { View::Hud } else { v };
+        }
         let bag_btn = ui.round_button(
             "bags",
             ui.at(Anchor::BottomRight, vec2(80.0, 80.0)),

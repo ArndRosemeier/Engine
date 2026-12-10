@@ -18,6 +18,7 @@
 
 mod maps;
 mod menu;
+mod menu_bar;
 mod ornament;
 mod pages;
 mod paint;
@@ -29,6 +30,7 @@ mod widgets;
 
 pub use maps::MapPin;
 pub use menu::{ButtonKind, FieldHit};
+pub use menu_bar::{MenuBarHit, MenuBarLayout, MenuIcon};
 pub use pages::{Book, InkMark, InkWords, ItemHit, Orrery, SlotView};
 pub use paint::Xf;
 pub use skin::{Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
