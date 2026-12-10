@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.249 (2026-12-10)
+
+- A menu bar for game windows: a slim brass rail of small glass buttons, one per window, each with its key under it and in a tooltip (ui.menu_bar, MenuIcon, MenuBarLayout); examples/ui_skin shows it
+
 ## 0.248 (2026-12-10)
 
 - Pocket worlds behind a rift: custom materials and particles now draw in views through portal openings (ParticleEmitter::in_space), Mesh::rift_opening/rift_outline for a torn opening, Mesh::opening_opacity for see-through openings (TAA-blended), openings never cast shadows, World::set_portal_enabled no longer rebuilds the renderer (switch rifts per cast); example rift_planes

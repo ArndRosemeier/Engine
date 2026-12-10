@@ -1421,7 +1421,12 @@ on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
 halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
 `ui.round_button(..)`, `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
-`ui.toast(..)`; for pages `ui.dim`, `ui.glass_panel`, `ui.orrery` with
+`ui.toast(..)`, `ui.menu_bar(id, &MenuBarLayout::fit(n, left, right, y,
+radius), &[MenuIcon { glyph, name, key, open }])` (a slim brass rail with one
+small glass button per game window hanging from it, its key under it and
+"Name (Key)" in a tooltip, the open window's button lit; returns the clicked
+and hovered button: players click instead of learning keys, and learn the
+keys as they go); for pages `ui.dim`, `ui.glass_panel`, `ui.orrery` with
 `ui.hex_slot` and `ui.item_cell` (drag and drop: `dropped_from` names the
 slot an item came from), `ui.book` with `ui.ink_text`, `ink_label`,
 `ink_image`, `ink_stroke` and `ink_rule`, which write themselves in when the
