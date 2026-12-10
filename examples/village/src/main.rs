@@ -295,6 +295,7 @@ impl WorldGenerator for TownLand {
         Some(GroundCover {
             green: self.town.paint(x as f64, z as f64).green,
             snow_line: 1.0e6,
+            soil: 0.0,
         })
     }
 

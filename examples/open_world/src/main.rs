@@ -79,6 +79,7 @@ impl WorldGenerator for Continents {
         Some(GroundCover {
             green: smoothstep(-0.25, 0.05, rain),
             snow_line: 210.0,
+            soil: 0.0,
         })
     }
 

@@ -394,10 +394,13 @@ impl SwardTex {
             *self = Self::new(device, map.n);
         }
         let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        // r: the soil (how much the painted ground keeps its own colour).
+        let soil = |i: usize| map.soil.get(i).copied().unwrap_or(0.0);
         let bytes: Vec<[u8; 4]> = map
             .data
             .iter()
-            .map(|g| [0, to_u8(g[1]), to_u8(g[2]), to_u8(g[3])])
+            .enumerate()
+            .map(|(i, g)| [to_u8(soil(i)), to_u8(g[1]), to_u8(g[2]), to_u8(g[3])])
             .collect();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -833,6 +836,7 @@ mod tests {
             cell: 1.0,
             n: 2,
             data: vec![[0.0, 1.0, 0.0, 0.0]; 4],
+            soil: vec![],
         })
     }
 

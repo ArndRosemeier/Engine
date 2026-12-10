@@ -59,6 +59,7 @@ impl WorldGenerator for Land {
         Some(GroundCover {
             green: 1.0 - 0.75 * self.wood(x),
             snow_line: 1.0e4,
+            soil: 0.0,
         })
     }
 
