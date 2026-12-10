@@ -138,6 +138,59 @@ type Influences = ([u16; 4], [f32; 4]);
 /// An inner layer under an outer one: (outer, inner, watched vertices with their rest gap).
 type Watch = (usize, usize, Vec<(u32, f32)>);
 
+/// One garment to dress onto a body via [`Dresser::dress_garments`].
+///
+/// By default (`cloth` unset), loose fabric is detected automatically from
+/// clearance over the underlying dressed surface (bare skin + inner fitted
+/// layers). Use [`.rigid()`](Self::rigid) or [`.cloth(false)`](Self::cloth)
+/// for plate armour, pauldrons, belts, and helmets that must stay bone-skinned
+/// without cloth simulation.
+#[derive(Clone, Copy, Debug)]
+pub struct Garment<'a> {
+    /// Stable garment id used by [`Dresser`] to cache skin-following weights.
+    pub key: &'a str,
+    /// Garment model skinned in the body's rest pose.
+    pub model: &'a AnimatedModel,
+    /// Layer order above 0 (higher is further out).
+    pub layer: f32,
+    /// Explicit cloth override: `None` auto-detects loose fabric, `Some(false)`
+    /// forces rigid/fitted bone skinning, `Some(true)` enables cloth on any
+    /// vertices with positive clearance over the underlying surface.
+    pub simulate_cloth: Option<bool>,
+}
+
+impl<'a> Garment<'a> {
+    /// A garment with automatic loose-cloth detection.
+    pub fn new(key: &'a str, model: &'a AnimatedModel, layer: f32) -> Self {
+        Self {
+            key,
+            model,
+            layer,
+            simulate_cloth: None,
+        }
+    }
+
+    /// Mark this garment as rigid (armour plate, pauldrons, belts, helmets):
+    /// it follows the skeleton cleanly without cloth simulation.
+    pub fn rigid(mut self) -> Self {
+        self.simulate_cloth = Some(false);
+        self
+    }
+
+    /// Explicitly enable (`true`) or disable (`false`) cloth simulation for
+    /// this garment.
+    pub fn cloth(mut self, enabled: bool) -> Self {
+        self.simulate_cloth = Some(enabled);
+        self
+    }
+}
+
+impl<'a> From<(&'a str, &'a AnimatedModel, f32)> for Garment<'a> {
+    fn from((key, model, layer): (&'a str, &'a AnimatedModel, f32)) -> Self {
+        Self::new(key, model, layer)
+    }
+}
+
 /// Dresses one body in outfit after outfit, keeping what it worked out per
 /// garment (how it follows the skin) and per pair of layers (what the outer
 /// one covers, what comes through it in the checked clips), so a new outfit
@@ -148,12 +201,14 @@ pub struct Dresser {
     style: DressStyle,
     skin_meshes: Vec<usize>,
     field: SkinField,
-    /// Capsules round the body's limbs that push loose cloth out.
+    /// Tapered capsules round the body's limbs and torso that push loose cloth out.
     colliders: Vec<Collider>,
-    /// Per garment key: each mesh's joints and weights once it follows the skin.
+    /// Per garment key: raw skin-followed weights per mesh (before untearing).
     followed: HashMap<String, Vec<Vec<Influences>>>,
-    /// Per garment key: how far each vertex of each mesh gives way to the colliders.
-    pushes: HashMap<String, Vec<Vec<[f32; 2]>>>,
+    /// Per garment key: untorn weights per mesh, lazily cached when fitted/rigid.
+    untorn: HashMap<String, Vec<Vec<Influences>>>,
+    /// Per garment key: whether each mesh is held by a single rigid joint.
+    rigid_joints: HashMap<String, Vec<bool>>,
     /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
     pairs: HashMap<(String, String, u64), PairCut>,
 }
@@ -200,7 +255,8 @@ impl Dresser {
             field,
             colliders,
             followed: HashMap::new(),
-            pushes: HashMap::new(),
+            untorn: HashMap::new(),
+            rigid_joints: HashMap::new(),
             pairs: HashMap::new(),
         })
     }
@@ -210,6 +266,16 @@ impl Dresser {
     pub fn dress(
         &mut self,
         garments: &[(&str, &AnimatedModel, f32)],
+    ) -> EngineResult<(AnimatedModel, Vec<Layered>)> {
+        let items: Vec<Garment<'_>> = garments.iter().copied().map(Garment::from).collect();
+        self.dress_garments(&items)
+    }
+
+    /// The body dressed in [`Garment`] entries (supporting explicit `.rigid()`
+    /// / `.cloth(bool)` control), returning the dressed model and its layers.
+    pub fn dress_garments(
+        &mut self,
+        garments: &[Garment<'_>],
     ) -> EngineResult<(AnimatedModel, Vec<Layered>)> {
         let mut model = (*self.body).clone();
         model.colliders = self.colliders.clone();
@@ -223,34 +289,21 @@ impl Dresser {
             })
             .collect();
         let mut order: Vec<usize> = (0..garments.len()).collect();
-        order.sort_by(|a, b| garments[*a].2.total_cmp(&garments[*b].2));
+        order.sort_by(|a, b| garments[*a].layer.total_cmp(&garments[*b].layer));
         // Each garment on, following the skin; which meshes are whose.
         let mut groups: Vec<(String, f32, Vec<usize>)> =
             vec![(String::new(), 0.0, self.skin_meshes.clone())];
-        // The body's checked clips posed (a few times each), for tears.
-        let mut poses: Vec<Vec<Mat4>> = vec![];
-        if garments
-            .iter()
-            .any(|(k, _, _)| !self.followed.contains_key(*k))
-        {
-            for (clip, steps) in &self.style.check_clips {
-                if let Some(c) = self.body.clips.iter().position(|c| c.name == *clip) {
-                    let len = self.body.clips[c].duration;
-                    let n = (*steps).max(1);
-                    for k in 0..n {
-                        poses.push(sample_joint_matrices(
-                            &self.body,
-                            c,
-                            len * k as f32 / n as f32,
-                        ));
-                    }
-                }
-            }
-        }
+        // Lazily sampled check poses, only needed when untearing an uncached fitted garment.
+        let mut poses: Option<Vec<Vec<Mat4>>> = None;
+        // Underlying fitted surface built up layer by layer (bare skin is queried via
+        // `self.field`; lower-layer fitted garments are accumulated here so outer armour,
+        // belts, and overlays measure clearance against what they actually rest on).
+        let mut under_surface = SurfaceField::new(0.02);
         // Untearing measures the cloth as skinned (the cloth simulation
         // keeps loose cloth out of the limbs).
         for g in order {
-            let (key, part, layer) = garments[g];
+            let item = garments[g];
+            let (key, part, layer) = (item.key, item.model, item.layer);
             if layer <= 0.0 || !layer.is_finite() {
                 return Err(EngineError::InvalidValue(format!(
                     "dress: garment `{key}` has layer {layer}; layers of garments are above 0"
@@ -258,42 +311,22 @@ impl Dresser {
             }
             let first = model.meshes.len();
             model.attach_meshes(part)?;
+            let count = model.meshes.len() - first;
             if !self.followed.contains_key(key) {
-                let mut weights = vec![];
-                let mut pushes = vec![];
-                for i in first..model.meshes.len() {
-                    let mut m = model.meshes[i].clone();
-                    follow_skin(&mut m, &self.field, &self.style).map_err(|e| {
-                        EngineError::InvalidValue(format!(
-                            "dress: garment `{key}` (`{}`): {e}",
-                            m.material
-                        ))
-                    })?;
-                    // Loose cloth (a skirt, a robe: a good share of it off the
-                    // skin) keeps the skin's weights as the place it hangs from
-                    // and moves as cloth (`cloth`), which never stretches it.
-                    // A fitted garment (hose, sleeves) follows the skin, and
-                    // where that would tear it, untears.
-                    m.push = give_way(&m, &self.field, self.style.follow_within, layer);
-                    let off = m.push.iter().filter(|p| p[0] >= 0.99).count();
-                    if rigid_joint(&model.meshes[i]).is_some() {
-                        // A rigid piece (a helmet, a hood held by the head):
-                        // it moves with its one bone as it was made.
-                        m = model.meshes[i].clone();
-                        m.push.clear();
-                    } else if (off as f32) < LOOSE_SHARE * m.positions.len() as f32 {
-                        m.push.clear();
-                        if !poses.is_empty() {
-                            untear(
-                                &mut m,
-                                &model.meshes[i],
-                                &poses,
-                                &self.field,
-                                self.style.follow_within,
-                            );
-                        }
+                let mut weights = Vec::with_capacity(count);
+                let mut rigids = Vec::with_capacity(count);
+                for orig in &model.meshes[first..] {
+                    let is_rigid = rigid_joint(orig).is_some();
+                    rigids.push(is_rigid);
+                    let mut m = orig.clone();
+                    if !is_rigid {
+                        follow_skin(&mut m, &self.field, &self.style).map_err(|e| {
+                            EngineError::InvalidValue(format!(
+                                "dress: garment `{key}` (`{}`): {e}",
+                                m.material
+                            ))
+                        })?;
                     }
-                    pushes.push(m.push.clone());
                     weights.push(
                         m.joints
                             .iter()
@@ -303,31 +336,141 @@ impl Dresser {
                     );
                 }
                 self.followed.insert(key.to_string(), weights);
-                self.pushes.insert(key.to_string(), pushes);
+                self.rigid_joints.insert(key.to_string(), rigids);
             }
-            let weights = &self.followed[key];
-            if weights.len() != model.meshes.len() - first {
+            if self.followed[key].len() != count {
                 return Err(EngineError::InvalidValue(format!(
                     "dress: garment `{key}` is not the garment dressed under that key before"
                 )));
             }
             for (k, i) in (first..model.meshes.len()).enumerate() {
-                let m = &mut model.meshes[i];
-                if weights[k].len() != m.positions.len() {
+                if self.followed[key][k].len() != model.meshes[i].positions.len() {
                     return Err(EngineError::InvalidValue(format!(
                         "dress: garment `{key}` is not the garment dressed under that key before"
                     )));
                 }
-                for (v, (j, w)) in weights[k].iter().enumerate() {
+            }
+            // Decide per mesh whether it is rigid/fitted or loose cloth by
+            // measuring clearance against bare skin + inner fitted layers.
+            let mut mesh_pushes: Vec<Vec<[f32; 2]>> = Vec::with_capacity(count);
+            let mut needs_untorn = false;
+            for (k, i) in (first..model.meshes.len()).enumerate() {
+                let is_rigid_joint = self.rigid_joints[key][k];
+                let push = if is_rigid_joint || item.simulate_cloth == Some(false) {
+                    if !is_rigid_joint {
+                        needs_untorn = true;
+                    }
+                    Vec::new()
+                } else {
+                    let p = give_way(
+                        &model.meshes[i],
+                        &self.field,
+                        &under_surface,
+                        self.style.follow_within,
+                        layer,
+                    );
+                    let is_loose = match item.simulate_cloth {
+                        Some(true) => p.iter().any(|v| v[0] > 0.0),
+                        Some(false) => false,
+                        None => {
+                            let off = p.iter().filter(|v| v[0] >= 0.99).count();
+                            (off as f32) >= LOOSE_SHARE * model.meshes[i].positions.len() as f32
+                        }
+                    };
+                    if is_loose {
+                        p
+                    } else {
+                        needs_untorn = true;
+                        Vec::new()
+                    }
+                };
+                mesh_pushes.push(push);
+            }
+            if needs_untorn && !self.untorn.contains_key(key) {
+                let sampled = poses.get_or_insert_with(|| {
+                    let mut out = vec![];
+                    for (clip, steps) in &self.style.check_clips {
+                        if let Some(c) = self.body.clips.iter().position(|c| c.name == *clip) {
+                            let len = self.body.clips[c].duration;
+                            let n = (*steps).max(1);
+                            for k in 0..n {
+                                out.push(sample_joint_matrices(
+                                    &self.body,
+                                    c,
+                                    len * k as f32 / n as f32,
+                                ));
+                            }
+                        }
+                    }
+                    out
+                });
+                let mut untorn_weights = Vec::with_capacity(count);
+                for (k, i) in (first..model.meshes.len()).enumerate() {
+                    if self.rigid_joints[key][k] || sampled.is_empty() {
+                        untorn_weights.push(self.followed[key][k].clone());
+                        continue;
+                    }
+                    let mut m = model.meshes[i].clone();
+                    for (v, (j, w)) in self.followed[key][k].iter().enumerate() {
+                        m.joints[v] = *j;
+                        m.weights[v] = *w;
+                    }
+                    untear(
+                        &mut m,
+                        &model.meshes[i],
+                        sampled,
+                        &self.field,
+                        self.style.follow_within,
+                    );
+                    untorn_weights.push(
+                        m.joints
+                            .iter()
+                            .copied()
+                            .zip(m.weights.iter().copied())
+                            .collect(),
+                    );
+                }
+                self.untorn.insert(key.to_string(), untorn_weights);
+            }
+            for (k, i) in (first..model.meshes.len()).enumerate() {
+                let m = &mut model.meshes[i];
+                let push = std::mem::take(&mut mesh_pushes[k]);
+                let weights = if push.is_empty() && !self.rigid_joints[key][k] {
+                    self.untorn
+                        .get(key)
+                        .map(|u| &u[k])
+                        .unwrap_or(&self.followed[key][k])
+                } else {
+                    &self.followed[key][k]
+                };
+                for (v, (j, w)) in weights.iter().enumerate() {
                     m.joints[v] = *j;
                     m.weights[v] = *w;
                 }
-                m.push = self.pushes[key][k].clone();
+                m.push = push;
                 layers.push(Layered {
                     mesh: i,
                     layer,
                     garment: Some(g),
                 });
+            }
+            // Record this garment's fitted / non-swinging vertices in the underlying
+            // surface so outer garments (belts, cuirasses, pauldrons) measure their
+            // clearance against the layer they actually sit on.
+            for m in &model.meshes[first..] {
+                let mut drawn = vec![false; m.positions.len()];
+                for &idx in &m.indices {
+                    drawn[idx as usize] = true;
+                }
+                for (v, &p) in m.positions.iter().enumerate() {
+                    if !drawn[v] {
+                        continue;
+                    }
+                    let fitted = m.push.get(v).is_none_or(|x| x[0] < 0.5);
+                    if fitted {
+                        under_surface.insert(p);
+                    }
+                }
             }
             groups.push((
                 key.to_string(),
@@ -1360,6 +1503,96 @@ impl SkinField {
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.truncate(k);
     }
+
+    /// Distance to the nearest skin point within `max` (or `max` if none).
+    fn nearest_dist(&self, p: Vec3, max: f32) -> f32 {
+        let mut best2 = max * max;
+        let c = key(p, self.cell);
+        let mut ring: i32 = 0;
+        loop {
+            for x in -ring..=ring {
+                for y in -ring..=ring {
+                    for z in -ring..=ring {
+                        if x.abs().max(y.abs()).max(z.abs()) != ring {
+                            continue;
+                        }
+                        if let Some(list) = self.cells.get(&(c.0 + x, c.1 + y, c.2 + z)) {
+                            for &i in list {
+                                let d2 = (self.p[i as usize] - p).length_squared();
+                                if d2 < best2 {
+                                    best2 = d2;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let sure = ring as f32 * self.cell;
+            if best2 <= sure * sure || sure > max {
+                break;
+            }
+            ring += 1;
+        }
+        best2.sqrt()
+    }
+}
+
+/// Lightweight spatial grid of points from lower-layer fitted garments so outer
+/// garments measure clearance against the actual underlying dressed surface.
+struct SurfaceField {
+    p: Vec<Vec3>,
+    cell: f32,
+    cells: HashMap<(i32, i32, i32), Vec<u32>>,
+}
+
+impl SurfaceField {
+    fn new(cell: f32) -> Self {
+        Self {
+            p: Vec::new(),
+            cell,
+            cells: HashMap::new(),
+        }
+    }
+
+    fn insert(&mut self, p: Vec3) {
+        let idx = self.p.len() as u32;
+        self.p.push(p);
+        self.cells.entry(key(p, self.cell)).or_default().push(idx);
+    }
+
+    fn nearest_dist(&self, p: Vec3, max: f32) -> f32 {
+        if self.p.is_empty() {
+            return max;
+        }
+        let mut best2 = max * max;
+        let c = key(p, self.cell);
+        let mut ring: i32 = 0;
+        loop {
+            for x in -ring..=ring {
+                for y in -ring..=ring {
+                    for z in -ring..=ring {
+                        if x.abs().max(y.abs()).max(z.abs()) != ring {
+                            continue;
+                        }
+                        if let Some(list) = self.cells.get(&(c.0 + x, c.1 + y, c.2 + z)) {
+                            for &i in list {
+                                let d2 = (self.p[i as usize] - p).length_squared();
+                                if d2 < best2 {
+                                    best2 = d2;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let sure = ring as f32 * self.cell;
+            if best2 <= sure * sure || sure > max {
+                break;
+            }
+            ring += 1;
+        }
+        best2.sqrt()
+    }
 }
 
 /// How close (metres) inner cloth or skin may come to an outer layer in the
@@ -1596,31 +1829,49 @@ pub const LOOSE_SHARE: f32 = 0.1;
 const GIVE_WAY_STEP: f32 = 0.003;
 
 /// How each vertex of a garment gives way to the colliders: not at all on
-/// the skin (within `on_skin`, it moves with the skin), fully from twice
-/// that out; `layer` is the garment's layer.
-fn give_way(mesh: &SkinMesh, skin: &SkinField, on_skin: f32, layer: f32) -> Vec<[f32; 2]> {
+/// the underlying dressed surface (bare skin + inner fitted layers within
+/// `on_skin`), fully from twice that out; `layer` is the garment's layer.
+fn give_way(
+    mesh: &SkinMesh,
+    skin: &SkinField,
+    under: &SurfaceField,
+    on_skin: f32,
+    layer: f32,
+) -> Vec<[f32; 2]> {
     // Each layer further out a little further from the limb, so the layers
     // keep their order where the limb pushes them.
     let beyond = GIVE_WAY_STEP * layer;
-    let mut near = vec![];
     mesh.positions
         .iter()
         .map(|&p| {
-            skin.nearest(p, 1, MAX_REACH, &mut near);
-            let d = near.first().map_or(MAX_REACH, |n| n.0);
-            // 0 on the skin, 1 from twice that out, smooth between.
+            let d_skin = skin.nearest_dist(p, MAX_REACH);
+            let d = d_skin.min(under.nearest_dist(p, d_skin));
+            // 0 on the underlying surface, 1 from twice that out, smooth between.
             let t = ((d - on_skin) / on_skin).clamp(0.0, 1.0);
             [t * t * (3.0 - 2.0 * t), beyond]
         })
         .collect()
 }
 
-/// Capsules round the body's limbs, from the skeleton: each bone from a joint
-/// to its furthest child (thigh to knee, knee to ankle, shoulder to elbow,
-/// elbow to wrist) at least 15 cm long, with the skin that joint and its
-/// side joints (twist bones) move; two capsules per bone, one per half, each
-/// as thick as the skin round it reaches. Bones thicker than long (a torso)
-/// get none. The [`crate::anim::MAX_COLLIDERS`] biggest.
+/// Target cap on auto-fitted tapered capsules per humanoid skeleton
+/// (pelvis, chest, L/R thigh, L/R calf, optional upper arms/head).
+const FIT_COLLIDER_CAP: usize = 10;
+
+/// Eccentricity-safe radius for one end of a bone segment: circular limbs use
+/// the 95th percentile directly, while elliptical torso sections are clamped
+/// near the median so capsules never bulge in front of the chest or belly.
+fn fit_end_radius(rs: &mut [f32]) -> f32 {
+    rs.sort_by(f32::total_cmp);
+    let r95 = rs[(rs.len() - 1) * 95 / 100];
+    let r50 = rs[rs.len() / 2];
+    r95.min(r50 * 1.15)
+}
+
+/// Tapered capsules round the body's limbs and torso, from the skeleton: each
+/// bone from a joint to its furthest child (pelvis, chest, thigh to knee, knee
+/// to ankle, shoulder to elbow) gets one smooth tapered capsule (`radius_a` at
+/// its proximal end, `radius_b` at its distal end) instead of overlapping
+/// uniform cylinder pairs, eliminating mid-bone seam pinching.
 fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
     let sk = &body.skeleton;
     let n = sk.joint_names.len();
@@ -1673,7 +1924,7 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
             }
         }
     }
-    let mut out: Vec<(usize, Collider)> = vec![];
+    let mut out: Vec<(f32, Collider)> = vec![];
     let mut bones: Vec<usize> = by_bone.keys().copied().collect();
     bones.sort_unstable();
     for j in bones {
@@ -1697,45 +1948,65 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
             _ => continue,
         };
         let length = start.distance(end);
-        if length < 0.15 {
+        if length < 0.10 {
             continue;
         }
         let axis = (end - start) / length;
         let pts = &by_bone[&j];
-        for half in 0..2 {
-            let (a, b) = (length * 0.5 * half as f32, length * 0.5 * (half + 1) as f32);
-            let mut r: Vec<f32> = pts
-                .iter()
-                .filter_map(|&p| {
-                    let d = p - start;
-                    let s = d.dot(axis);
-                    (s >= a && s <= b).then(|| (d - axis * s).length())
-                })
-                .collect();
-            if r.len() < 20 {
+        let half = length * 0.5;
+        let mut r_prox: Vec<f32> = Vec::new();
+        let mut r_dist: Vec<f32> = Vec::new();
+        for &p in pts {
+            let d = p - start;
+            let s = d.dot(axis);
+            if s < 0.0 || s > length {
                 continue;
             }
-            r.sort_by(f32::total_cmp);
-            // As thick as the skin round it reaches (a limb's front and back
-            // included), so cloth pushed to it clears the skin.
-            let radius = r[(r.len() - 1) * 95 / 100];
-            // Thicker than long: a torso, not a limb.
-            if radius > 0.45 * length {
-                continue;
+            let rad = (d - axis * s).length();
+            if s <= half {
+                r_prox.push(rad);
+            } else {
+                r_dist.push(rad);
             }
-            out.push((
-                r.len(),
-                Collider {
-                    joint: j as u16,
-                    a: start + axis * a,
-                    b: start + axis * b,
-                    radius,
-                },
-            ));
         }
+        if r_prox.len() + r_dist.len() < 20 {
+            continue;
+        }
+        let (r_a, r_b) = match (r_prox.len() >= 5, r_dist.len() >= 5) {
+            (true, true) => (fit_end_radius(&mut r_prox), fit_end_radius(&mut r_dist)),
+            (true, false) => {
+                let r = fit_end_radius(&mut r_prox);
+                (r, r)
+            }
+            (false, true) => {
+                let r = fit_end_radius(&mut r_dist);
+                (r, r)
+            }
+            (false, false) => {
+                r_prox.extend_from_slice(&r_dist);
+                let r = fit_end_radius(&mut r_prox);
+                (r, r)
+            }
+        };
+        let max_r = r_a.max(r_b);
+        if max_r < 0.015 || max_r > 1.2 * length {
+            continue;
+        }
+        // Keep taper well-defined (neither end sphere completely engulfs the other).
+        let (r_a, r_b) = if (r_a - r_b).abs() >= length * 0.9 {
+            let mid = (r_a + r_b) * 0.5;
+            (mid, mid)
+        } else {
+            (r_a, r_b)
+        };
+        let area_score = length * (r_a + r_b);
+        out.push((
+            area_score,
+            Collider::tapered(j as u16, start, r_a, end, r_b),
+        ));
     }
-    out.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.joint.cmp(&y.1.joint)));
-    out.truncate(crate::anim::MAX_COLLIDERS);
+    out.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.joint.cmp(&y.1.joint)));
+    out.truncate(FIT_COLLIDER_CAP.min(crate::anim::MAX_COLLIDERS));
     out.into_iter().map(|(_, c)| c).collect()
 }
 
@@ -2392,5 +2663,44 @@ mod tests {
         let mut body = arm(vec![tube(0.05, 0.0, 2.0, skin_w, "cloth")]);
         let err = body.dress(&[], &DressStyle::skin(&["skin"])).unwrap_err();
         assert!(err.to_string().contains("no skin mesh"), "{err}");
+    }
+
+    // Over budget: end-to-end Dresser check proving outer armour over inner layers and Garment::rigid() never simulate as cloth.
+    #[test]
+    fn outer_armour_over_inner_layer_and_explicit_rigid_are_not_cloth() {
+        // Bare skin tube at r = 0.050 spanning both joints around knee y = 1.0.
+        let body = Arc::new(arm(vec![tube(0.050, 0.7, 1.3, skin_w, "skin")]));
+        // Inner fitted tunic at r = 0.064 (14 mm from skin -> fitted, not cloth).
+        let tunic = arm(vec![tube(0.064, 0.85, 1.15, sleeve_w, "tunic")]);
+        // Outer cuirass/belt at r = 0.081 (17 mm from tunic, 31 mm from bare skin!).
+        // Against bare skin alone, 31 mm > 30 mm would misclassify 100% as free cloth.
+        // Against the underlying dressed surface, 17 mm gives push[0] ~= 0.05 < 0.99 -> NOT cloth!
+        let cuirass = arm(vec![tube(0.081, 0.9, 1.1, sleeve_w, "cuirass")]);
+
+        let mut style = DressStyle::skin(&["skin"]);
+        style.smoothing_steps = 1;
+        style.cover_reach = 0.001;
+        let mut dresser = Dresser::new(Arc::clone(&body), style).unwrap();
+        // Verify 1 tapered capsule per bone segment (root->knee and knee->end = 2, not 4).
+        assert_eq!(dresser.colliders.len(), 2);
+
+        let (dressed, _) = dresser
+            .dress(&[("tunic", &tunic, 1.0), ("cuirass", &cuirass, 2.0)])
+            .unwrap();
+        assert!(
+            dressed.cloth.is_none(),
+            "outer armour sitting tightly over inner layers must not simulate as cloth"
+        );
+
+        // Even a very wide garment (r = 0.10, 50 mm from bare skin) marked `.rigid()`
+        // must never simulate as cloth.
+        let wide_plate = arm(vec![tube(0.10, 0.9, 1.1, sleeve_w, "plate")]);
+        let (rigid_dressed, _) = dresser
+            .dress_garments(&[Garment::new("plate", &wide_plate, 2.0).rigid()])
+            .unwrap();
+        assert!(
+            rigid_dressed.cloth.is_none(),
+            "Garment::rigid() must opt out of cloth simulation"
+        );
     }
 }

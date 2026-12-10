@@ -373,73 +373,159 @@ impl Renderer {
                 animated.iter().map(compute_bounds).collect()
             };
         self.cpu_spans.mark("sync.poses", &mut t);
-        // Loose cloth: each dressed character's steps with its new pose, on
-        // the frame's threads (a tunic's skirt is about a thousand
-        // particles). Characters further from the camera than CLOTH_NEAR
-        // (with a few metres' grace before they stop) only carry their
-        // cloth on their skin: the swing does not show there, and a crowd
-        // would cost milliseconds a head.
+        // Loose cloth: simulate only the top nearest visible characters inside
+        // CLOTH_NEAR (frustum-culled, live space, not room-hidden), blending
+        // smoothly over distance and activation time. Inactive / far / culled
+        // characters skip CPU cloth and GPU uploads completely and do not bump
+        // `cloth_rev`, preserving Wave 5's frozen-pose skip.
         self.cloths.retain(|id, _| world.contains_animated(*id));
-        self.cloth_warming.retain(|id| world.contains_animated(*id));
-        self.cloth_warm
-            .retain(|(id, _)| world.contains_animated(*id));
-        let eye = world.camera().eye();
-        let mut cloth_jobs: Vec<(usize, crate::cloth::Cloth, bool)> = vec![];
+        let live_space = world.living_in();
+        let cloth_cam = Self::main_scene_camera(world);
+        let eye = cloth_cam.eye();
+        let cloth_aspect = self
+            .view_aspect
+            .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
+        let cloth_frustum = Frustum::from_view_projection(cloth_cam.view_projection(cloth_aspect));
+
+        let mut candidates: Vec<(usize, f32)> = Vec::new();
+        let mut visible_flags: Vec<bool> = vec![false; animated.len()];
+        let mut far_dists: Vec<f32> = vec![f32::MAX; animated.len()];
+        for (i, (id, anim)) in animated.iter().enumerate() {
+            let model = anim.animator.model();
+            if model.cloth.is_none() {
+                self.cloths.remove(*id);
+                continue;
+            }
+            let key = Arc::as_ptr(model) as usize;
+            if !self.gpu_skinned_meshes.contains_key(&key) {
+                continue;
+            }
+            let pos = anim.transform.w_axis.truncate();
+            let far = pos.distance(eye);
+            far_dists[i] = far;
+            let bounds = precomputed_bounds[i]
+                .map(|b| Bounds {
+                    centre: b.centre,
+                    radius: b.radius + 0.5,
+                })
+                .unwrap_or(Bounds {
+                    centre: pos + glam::Vec3::Y,
+                    radius: 1.5,
+                });
+            let visible = anim.space() == live_space
+                && !world.room_hidden(**id)
+                && cloth_frustum.intersects(bounds);
+            visible_flags[i] = visible;
+            if !visible {
+                continue;
+            }
+            let was_active = self
+                .cloths
+                .get(id)
+                .is_some_and(|e| e.model_key == key && e.active);
+            if far < CLOTH_NEAR || (was_active && far < CLOTH_NEAR + CLOTH_GRACE) {
+                let rank_dist = if was_active {
+                    far - CLOTH_RANK_HYSTERESIS
+                } else {
+                    far
+                };
+                candidates.push((i, rank_dist));
+            }
+        }
+        candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+        candidates.truncate(CLOTH_MAX_ACTIVE);
+
+        // Jobs for characters that need cloth simulation this frame:
+        // (animated_idx, ClothEntry, needs_initial_follow)
+        let mut cloth_jobs: Vec<(usize, ClothEntry, bool)> = Vec::new();
+        let mut cloth_resets: HashSet<usize> = HashSet::new();
         for (i, (id, anim)) in animated.iter().enumerate() {
             let model = anim.animator.model();
             let Some(rig) = &model.cloth else {
-                self.cloths.remove(*id);
                 continue;
             };
             let key = Arc::as_ptr(model) as usize;
-            let (mut cloth, was_near, fresh) = match self.cloths.remove(*id) {
-                Some((k, c, near)) if k == key => (c, near, false),
+            if !self.gpu_skinned_meshes.contains_key(&key) {
+                continue;
+            }
+            let is_winner = candidates.iter().any(|&(ci, _)| ci == i);
+            let visible = visible_flags[i];
+            let far = far_dists[i];
+            let target_blend = if is_winner {
+                cloth_distance_blend(far)
+            } else {
+                0.0
+            };
+            let existing = self.cloths.get(id).filter(|e| e.model_key == key);
+            let cur_blend = existing.map_or(0.0, |e| e.blend);
+
+            if !is_winner && (!visible || cur_blend <= 0.0) {
+                // Offscreen/culled or already fully faded out: zero CPU work.
+                if let Some(entry) = self.cloths.get_mut(id) {
+                    if entry.model_key == key {
+                        entry.active = false;
+                        if entry.blend > 0.0 {
+                            entry.blend = 0.0;
+                            cloth_resets.insert(i);
+                        }
+                    } else {
+                        self.cloths.remove(*id);
+                        cloth_resets.insert(i);
+                    }
+                } else if self
+                    .gpu_skinned
+                    .get(id)
+                    .is_some_and(|g| g.cloth_blend > 0.0)
+                {
+                    cloth_resets.insert(i);
+                }
+                continue;
+            }
+
+            let next_blend = step_cloth_blend(cur_blend, target_blend, particle_dt);
+            if next_blend <= 0.0 {
+                if let Some(entry) = self.cloths.get_mut(id) {
+                    entry.active = false;
+                    entry.blend = 0.0;
+                }
+                cloth_resets.insert(i);
+                continue;
+            }
+
+            let (mut entry, needs_follow) = match self.cloths.remove(*id) {
+                Some(e) if e.model_key == key => {
+                    let reenter = !e.active && e.blend <= 0.0;
+                    (e, reenter)
+                }
                 _ => (
-                    crate::cloth::Cloth::new(Arc::clone(rig), crate::cloth::ClothStyle::default()),
-                    false,
+                    ClothEntry {
+                        model_key: key,
+                        cloth: crate::cloth::Cloth::new(
+                            Arc::clone(rig),
+                            crate::cloth::ClothStyle::default(),
+                        ),
+                        active: false,
+                        blend: 0.0,
+                    },
                     true,
                 ),
             };
-            let far = anim.transform.w_axis.truncate().distance(eye);
-            let mut near = far < CLOTH_NEAR || (was_near && far < CLOTH_NEAR + CLOTH_GRACE);
-            // New cloth eases in from the rest pose (tens of steps, tens of
-            // milliseconds): that is done beside the frame, and the cloth
-            // rides on the skin until it is ready.
-            if near && (fresh || self.cloth_warming.contains(*id)) {
-                let job = (**id, key);
-                let (model, rig) = (Arc::clone(model), Arc::clone(rig));
-                let pose = anim
-                    .animator
-                    .cached_skin_matrices()
-                    .expect("finalize_animated_poses populated skin matrices")
-                    .to_vec();
-                let ready = self.cloth_warm.ready(job, move || {
-                    let mut c = crate::cloth::Cloth::new(rig, crate::cloth::ClothStyle::default());
-                    c.step(&model, &pose, 0.0);
-                    c
-                });
-                if ready {
-                    cloth = self.cloth_warm.take(&job).expect("ready");
-                    self.cloth_warming.remove(*id);
-                } else {
-                    self.cloth_warming.insert(**id);
-                    near = false;
-                }
-            }
-            cloth_jobs.push((i, cloth, near));
+            entry.active = is_winner;
+            entry.blend = next_blend;
+            cloth_jobs.push((i, entry, needs_follow));
         }
+
         if !cloth_jobs.is_empty() {
             let animated = &animated;
-            let step = |_: &mut (), _: usize, job: &mut (usize, crate::cloth::Cloth, bool)| {
+            let step = |_: &mut (), _: usize, job: &mut (usize, ClothEntry, bool)| {
                 let anim = &animated[job.0].1.animator;
                 let pose = anim
                     .cached_skin_matrices()
                     .expect("finalize_animated_poses populated skin matrices");
                 if job.2 {
-                    job.1.step(anim.model(), pose, particle_dt);
-                } else {
-                    job.1.follow(anim.model(), pose);
+                    job.1.cloth.follow(anim.model(), pose);
                 }
+                job.1.cloth.step(anim.model(), pose, particle_dt);
             };
             if cloth_jobs.len() > 1 {
                 crate::parallel::frame_each_mut(&mut cloth_jobs, || (), step);
@@ -447,9 +533,9 @@ impl Renderer {
                 step(&mut (), 0, &mut cloth_jobs[0]);
             }
         }
-        let mut cloth_of: HashMap<usize, (crate::cloth::Cloth, bool)> = cloth_jobs
+        let mut cloth_of: HashMap<usize, ClothEntry> = cloth_jobs
             .into_iter()
-            .map(|(i, c, near)| (i, (c, near)))
+            .map(|(i, entry, _)| (i, entry))
             .collect();
         self.cpu_spans.mark("sync.cloth", &mut t);
         // A model's first drawing: its static/source vertices, solid tags,
@@ -468,6 +554,10 @@ impl Renderer {
                     .skin_prep
                     .ready(key, move || skinned::SkinPrep::of(&model))
                 {
+                    // Preserve any active cloth state while SkinPrep completes.
+                    if let Some(entry) = cloth_of.remove(&i) {
+                        self.cloths.insert(*id, entry);
+                    }
                     // Not made yet: the character shows from the frame it
                     // is (after an outfit change it keeps the old look).
                     self.gpu_stats.skinned_waiting += 1;
@@ -551,17 +641,26 @@ impl Renderer {
                     self.gpu_skinned.insert(*id, gpu);
                 }
             }
-            if let Some((cloth, near)) = cloth_of.remove(&i) {
+            if let Some(entry) = cloth_of.remove(&i) {
                 let gpu = self.gpu_skinned.get_mut(id).expect("made above");
+                let prev_blend = gpu.cloth_blend;
                 let mut places = std::mem::take(&mut self.cloth_places);
-                cloth.write_positions(&mut places);
-                if !places.is_empty() && places.len() * 16 <= gpu.cloth_buf.size() as usize {
+                entry.cloth.write_particles(&mut places);
+                let byte_len = places.len() * 16;
+                let uploaded = !places.is_empty() && byte_len <= gpu.cloth_buf.size() as usize;
+                if uploaded {
                     self.queue
                         .write_buffer(&gpu.cloth_buf, 0, bytemuck::cast_slice(&places));
-                    gpu.cloth_rev = gpu.cloth_rev.wrapping_add(1);
                 }
+                gpu.cloth_blend = entry.blend;
+                apply_cloth_rev(prev_blend, entry.blend, uploaded, &mut gpu.cloth_rev);
                 self.cloth_places = places;
-                self.cloths.insert(*id, (key, cloth, near));
+                self.cloths.insert(*id, entry);
+            } else if cloth_resets.contains(&i) {
+                let gpu = self.gpu_skinned.get_mut(id).expect("made above");
+                let prev_blend = gpu.cloth_blend;
+                gpu.cloth_blend = 0.0;
+                apply_cloth_rev(prev_blend, 0.0, false, &mut gpu.cloth_rev);
             }
         }
         self.cpu_spans.mark("sync.skinned", &mut t);
@@ -1523,7 +1622,100 @@ impl Renderer {
 }
 
 /// How near the camera (metres) a character's loose cloth is simulated;
-/// further away it rides on the skin.
-const CLOTH_NEAR: f32 = 25.0;
-/// How much further a simulated character may go before it stops.
-const CLOTH_GRACE: f32 = 5.0;
+/// further away it rides purely on GPU bone skinning with zero CPU/GPU cost.
+const CLOTH_NEAR: f32 = 12.0;
+/// Distance (metres) where simulated cloth begins fading smoothly toward bone skinning.
+const CLOTH_FADE_START: f32 = 10.0;
+/// Hysteresis grace (metres) for active characters finishing their fade-out.
+const CLOTH_GRACE: f32 = 2.0;
+/// Maximum number of nearest visible characters simulating cloth at once.
+const CLOTH_MAX_ACTIVE: usize = 6;
+/// Smooth activation / fade-out duration (seconds) for `cloth_blend`.
+const CLOTH_BLEND_TIME: f32 = 0.25;
+/// Small ranking hysteresis (metres) preventing slot-boundary thrashing.
+const CLOTH_RANK_HYSTERESIS: f32 = 0.5;
+
+/// Smooth distance factor in `[0.0, 1.0]`: `1.0` inside `CLOTH_FADE_START`
+/// (10 m), ramping linearly down to `0.0` at `CLOTH_NEAR` (12 m).
+fn cloth_distance_blend(dist: f32) -> f32 {
+    ((CLOTH_NEAR - dist) / (CLOTH_NEAR - CLOTH_FADE_START)).clamp(0.0, 1.0)
+}
+
+/// Steps `cur` toward `target` at rate `dt / CLOTH_BLEND_TIME`.
+fn step_cloth_blend(cur: f32, target: f32, dt: f32) -> f32 {
+    let target = target.clamp(0.0, 1.0);
+    if dt <= 0.0 || CLOTH_BLEND_TIME <= 0.0 {
+        return cur.clamp(0.0, 1.0);
+    }
+    let step = (dt / CLOTH_BLEND_TIME).min(1.0);
+    if target > cur {
+        (cur + step).min(target)
+    } else {
+        (cur - step).max(target)
+    }
+}
+
+/// Updates `rev` only when simulated cloth is active (`next_blend > 0`) or
+/// transitions back to `0.0` from `> 0.0`. Staying at `cloth_blend == 0.0`
+/// never bumps `rev`, preserving Wave 5's frozen-pose skip.
+fn apply_cloth_rev(prev_blend: f32, next_blend: f32, uploaded: bool, rev: &mut u64) -> bool {
+    if next_blend > 0.0 {
+        if uploaded || (next_blend - prev_blend).abs() > 1e-6 {
+            *rev = rev.wrapping_add(1);
+            return true;
+        }
+        false
+    } else if prev_blend > 0.0 {
+        *rev = rev.wrapping_add(1);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+mod cloth_sync_tests {
+    use super::*;
+
+    #[test]
+    fn inactive_cloth_blend_zero_preserves_frozen_pose_rev() {
+        let mut rev = 7u64;
+        // Repeated inactive frames (`cloth_blend == 0.0`) must never bump `cloth_rev`.
+        for _ in 0..10 {
+            assert!(!apply_cloth_rev(0.0, 0.0, false, &mut rev));
+            assert_eq!(rev, 7);
+        }
+        // Active upload bumps `cloth_rev`.
+        assert!(apply_cloth_rev(0.0, 0.25, true, &mut rev));
+        assert_eq!(rev, 8);
+        assert!(apply_cloth_rev(0.25, 0.5, true, &mut rev));
+        assert_eq!(rev, 9);
+        // Transitioning back to `0.0` bumps `cloth_rev` once to restore bone skinning.
+        assert!(apply_cloth_rev(0.5, 0.0, false, &mut rev));
+        assert_eq!(rev, 10);
+        // Subsequent `0.0` frames stay frozen (zero bumps).
+        assert!(!apply_cloth_rev(0.0, 0.0, false, &mut rev));
+        assert_eq!(rev, 10);
+    }
+
+    #[test]
+    fn cloth_blend_ramps_smoothly_over_distance_and_time() {
+        assert_eq!(cloth_distance_blend(5.0), 1.0);
+        assert_eq!(cloth_distance_blend(10.0), 1.0);
+        assert!((cloth_distance_blend(11.0) - 0.5).abs() < 1e-6);
+        assert_eq!(cloth_distance_blend(12.0), 0.0);
+        assert_eq!(cloth_distance_blend(20.0), 0.0);
+
+        // Temporal ramp takes 0.25 s from 0 -> 1.
+        let mut b = 0.0;
+        for _ in 0..5 {
+            b = step_cloth_blend(b, 1.0, 0.05);
+        }
+        assert!((b - 1.0).abs() < 1e-5, "expected 1.0 after 0.25s, got {b}");
+        let mid = step_cloth_blend(0.0, 1.0, 0.125);
+        assert!(
+            (mid - 0.5).abs() < 1e-5,
+            "expected 0.5 at half ramp, got {mid}"
+        );
+    }
+}

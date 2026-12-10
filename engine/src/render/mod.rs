@@ -956,6 +956,14 @@ pub(crate) fn lock_surface(s: &SharedSurface) -> std::sync::MutexGuard<'_, wgpu:
     s.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Per-character loose cloth runtime state and smooth `[0, 1]` blend factor.
+pub(super) struct ClothEntry {
+    pub model_key: usize,
+    pub cloth: crate::cloth::Cloth,
+    pub active: bool,
+    pub blend: f32,
+}
+
 pub struct Renderer {
     /// NVIDIA's diagnostic checkpoints, when the driver has them: where the
     /// GPU was when its device was lost (see gpu_checkpoints.rs).
@@ -1086,16 +1094,10 @@ pub struct Renderer {
     gpu_batch_sources_stale: bool,
     gpu_batch_source_scratch: Vec<BatchSourceState>,
     gpu_skinned: HashMap<EntityId, GpuSkinnedEntity>,
-    /// Each dressed character's loose cloth in motion, with the model it
-    /// belongs to (`Arc::as_ptr`) and whether it was near enough to
-    /// simulate last frame; stepped as it is drawn.
-    cloths: HashMap<EntityId, (usize, crate::cloth::Cloth, bool)>,
-    /// New cloth easing in from the rest pose, made beside the frame
-    /// (per character and model).
-    cloth_warm: crate::parallel::Beside<(EntityId, usize), crate::cloth::Cloth>,
-    /// Characters whose cloth is being eased in.
-    cloth_warming: HashSet<EntityId>,
-    /// Scratch: one character's cloth places for the GPU.
+    /// Each dressed character's loose cloth state (`ClothEntry`), keyed by
+    /// entity id; stepped only for the top nearest visible characters.
+    cloths: HashMap<EntityId, ClothEntry>,
+    /// Scratch: one character's cloth `(pos, normal)` pairs for the GPU.
     cloth_places: Vec<[f32; 4]>,
     /// Shared static/source buffers and morph table keyed by `Arc::as_ptr` of
     /// the [`AnimatedModel`].
