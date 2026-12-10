@@ -348,6 +348,17 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
                 0.55 - late * 0.15 - check * 0.4,
             ]
         }
+        10 => {
+            // Olive: grey, deeply furrowed, the furrows twisting round the
+            // trunk (u shifted by v, a whole turn per strip, so it tiles).
+            let tw = u + v;
+            let warp = pfbm(101, tw * 5.0, v * 4.0, 5, 4, 2) * 0.5;
+            let (f1, f2, _) = pworley(102, tw * 6.0 + warp, v * 9.0, 6, 9, 0.9);
+            let crack = smooth(0.0, 0.2, f2 - f1);
+            let fine = pfbm(103, u * 34.0, v * 50.0, 34, 50, 3);
+            let h = crack * 0.8 + fine * 0.2;
+            [mix(0.12, 0.47, h), mix(0.12, 0.46, h), mix(0.1, 0.41, h), h]
+        }
         _ => {
             // Ginkgo / shrub: grey, fine furrows.
             let n = pfbm(81, u * 14.0, v * 7.0, 14, 7, 4);
@@ -394,7 +405,7 @@ fn bark_textures() -> (Vec<u8>, Vec<u8>) {
         }
     }
     const STRENGTH: [f32; BARK_STRIPS as usize] = [
-        3.5, 5.0, 1.2, 1.2, 4.0, 3.0, 3.5, 2.5, 4.5, 2.0, 2.5, 2.5, 2.5, 2.5, 2.5, 2.5,
+        3.5, 5.0, 1.2, 1.2, 4.0, 3.0, 3.5, 2.5, 4.5, 2.0, 4.5, 2.5, 2.5, 2.5, 2.5, 2.5,
     ];
     let mut nor = vec![0u8; w * BARK_H as usize * 4];
     let sw = sw as i32;
@@ -1687,6 +1698,46 @@ fn leaf_atlas() -> Vec<u8> {
             }
         }
     });
+    // 22 olive: small narrow leaves, grey-green above and silver below,
+    // in loose sprays with light between them.
+    let mut r = rng.fork("olive");
+    cell(&mut g, 22, &mut |g| {
+        for (dx, bend, len, col) in [
+            (-58.0, -0.16, 0.7, [78.0, 16.0, 44.0]),
+            (58.0, 0.16, 0.7, [84.0, 10.0, 60.0]),
+            (-18.0, -0.05, 0.92, [80.0, 14.0, 50.0]),
+            (22.0, 0.06, 0.85, [86.0, 9.0, 64.0]),
+        ] {
+            g.save();
+            g.translate(dx, 0.0);
+            draw_twig(
+                g,
+                &mut r,
+                &Twig {
+                    nodes: 9,
+                    twig_len: len,
+                    bend,
+                    spread: (35.0, 60.0),
+                    opposite: true,
+                    petiole: 0.0,
+                    size: (0.75, 1.0),
+                    twig_w: 1.8,
+                    leaf: Leaf::Oval {
+                        col,
+                        len: 30.0,
+                        width: 6.5,
+                        hw: |t| (PI * t).sin().max(0.0).powf(0.8),
+                        teeth: 0.0,
+                        tooth_amp: 0.0,
+                        veins: 0,
+                    },
+                    twig_col: [30.0, 10.0, 34.0],
+                    ..TWIG
+                },
+            );
+            g.restore();
+        }
+    });
     // 12-13 palm frond (two cells wide), 14-15 dead frond.
     for (ci, dead) in [(12u32, false), (14, true)] {
         let (cx, cy) = ((ci % 4) as f32 * C, (ci / 4) as f32 * C);
@@ -1774,7 +1825,7 @@ pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.7, 0.32, 0.12, 1.0],
     [0.9, 0.62, 0.12, 1.0],
     [0.62, 0.5, 0.2, 1.0],
-    // 20-21 hanging moss (never turns), 22-23 free.
+    // 20-21 hanging moss (never turns), 22 olive (evergreen), 23 free.
     [0.0; 4],
     [0.0; 4],
     [0.0; 4],

@@ -496,6 +496,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Hedgerows along fields and lanes: clipped or grown out, on an earth bank, in blossom, sections that join without a seam along a line, with solids (`hedge_model`, `Hedge`, `HedgeModel::places_along`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=7`) |
 | Fen and swamp trees the opposite of pristine: hung with moss, lichen-crusted, thin sickly crowns, dead snags, mossy logs (`tree_model_decayed`, `Decay::fen()`, `Decay::dead()`, `deadwood_model_mossy`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=9`) |
 | Weeping willows whose tresses hang to the ground, near and far (`TreeSpecies::Willow`) | `examples/vegetation` (`ENGINE_VEG_NEW=6`) |
+| Mediterranean trees: umbrella-crowned stone pines and silver-green, twisted olives (`TreeSpecies::StonePine`, `TreeSpecies::Olive`) | `examples/vegetation` (`ENGINE_VEG_NEW=12`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
