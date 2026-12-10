@@ -17,6 +17,11 @@
 //!   garment covers in the rest pose (and that lie further than a margin from
 //!   its openings: the hem, cuffs, collar) are left out, so a stride under a
 //!   skirt cannot show the hose through it.
+//! - **No tucks.** Where a garment's own cloth folds back under itself (two
+//!   panels overlapping at a seam, one turned inside out), the faces that
+//!   lie on the garment's own cloth and face against the cloth round them
+//!   are turned out. Left turned in, they would flicker through as a light
+//!   streak.
 //!
 //! [`clipping`] is the check: it poses the dressed model at given times of a
 //! clip, on the CPU, and counts the inner vertices (skin or garments) that
@@ -154,6 +159,8 @@ pub struct Dresser {
     followed: HashMap<String, Vec<Vec<Influences>>>,
     /// Per garment key: how far each vertex of each mesh gives way to the colliders.
     pushes: HashMap<String, Vec<Vec<[f32; 2]>>>,
+    /// Per garment key: each mesh's tucked faces (see [`tucks`]).
+    tucked: HashMap<String, Vec<Vec<u32>>>,
     /// Per (inner key, outer key; "" is the skin): what to leave out of the inner layer.
     pairs: HashMap<(String, String, u64), PairCut>,
 }
@@ -201,6 +208,7 @@ impl Dresser {
             colliders,
             followed: HashMap::new(),
             pushes: HashMap::new(),
+            tucked: HashMap::new(),
             pairs: HashMap::new(),
         })
     }
@@ -302,6 +310,10 @@ impl Dresser {
                             .collect(),
                     );
                 }
+                let tucked = (first..model.meshes.len())
+                    .map(|i| tucks(&model.meshes[i]))
+                    .collect();
+                self.tucked.insert(key.to_string(), tucked);
                 self.followed.insert(key.to_string(), weights);
                 self.pushes.insert(key.to_string(), pushes);
             }
@@ -334,6 +346,12 @@ impl Dresser {
                 layer,
                 (first..model.meshes.len()).collect(),
             ));
+        }
+        // Tucks turned out before anything reads the garments' faces.
+        for (key, _, meshes) in &groups[1..] {
+            for (k, &mi) in meshes.iter().enumerate() {
+                untuck(&mut model.meshes[mi], &self.tucked[key][k]);
+            }
         }
         hold_between(&mut model, &layers);
         // Every pair of layers: what the outer one takes out of the inner one.
@@ -370,7 +388,13 @@ impl Dresser {
         // The cloth, whole: what is left out under other layers below is not
         // drawn, but still holds the cloth together (a tunic's skirt hangs
         // from its body under a jerkin).
-        let rig = crate::cloth::ClothRig::of(&model, &layers);
+        let mut tucked: HashMap<usize, Vec<u32>> = HashMap::new();
+        for (key, _, meshes) in &groups[1..] {
+            for (k, &mi) in meshes.iter().enumerate() {
+                tucked.insert(mi, self.tucked[key][k].clone());
+            }
+        }
+        let rig = crate::cloth::ClothRig::of_tucked(&model, &layers, &tucked);
         for (mi, m) in model.meshes.iter_mut().enumerate() {
             let (c, t) = (covered.get(&mi), through.get(&mi));
             if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
@@ -1359,6 +1383,123 @@ impl SkinField {
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.truncate(k);
+    }
+}
+
+/// How near (metres) a face may lie on another face of its garment, turned
+/// the other way, for [`tucks`] to take the two for doubled cloth.
+const TUCK: f32 = 0.004;
+
+/// How far round (metres) a tuck looks at its garment's other faces to tell
+/// which way the cloth there faces.
+const TUCK_AROUND: f32 = 0.06;
+
+/// A garment's tucks: faces with a face of the same mesh turned the other
+/// way lying on them (within [`TUCK`]) that face against the cloth round
+/// them (the faces within [`TUCK_AROUND`] that lie on nothing). That is
+/// cloth folded back or turned in where two panels overlap at a seam:
+/// drawn from both sides, the two fight and the face turned in flickers
+/// through as a light streak (see [`untuck`]). Where the cloth round is
+/// all double (a glove's lining in its shell) nothing is a tuck.
+/// Faces in their order in the mesh's indices.
+fn tucks(mesh: &SkinMesh) -> Vec<u32> {
+    let posed = Posed::rest(mesh);
+    let grid = TriGrid::new(&posed, TUCK * 2.0);
+    let count = posed.tris.len();
+    let normal: Vec<Vec3> = (0..count).map(|f| posed.face_normal(f)).collect();
+    let centre: Vec<Vec3> = posed
+        .tris
+        .iter()
+        .map(|t| t.iter().map(|&v| posed.p[v as usize]).sum::<Vec3>() / 3.0)
+        .collect();
+    let area: Vec<f32> = posed
+        .tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|v| posed.p[v as usize]);
+            (b - a).cross(c - a).length()
+        })
+        .collect();
+    // Faces with a face turned the other way lying on them.
+    let doubled: Vec<bool> = (0..count)
+        .map(|f| {
+            let (n, tri) = (normal[f], posed.tris[f]);
+            n != Vec3::ZERO
+                && grid
+                    .hit_where(&posed, centre[f] - n * TUCK, n, TUCK * 2.0, |g| {
+                        g != f
+                            && !posed.tris[g].iter().any(|v| tri.contains(v))
+                            && normal[g].dot(n) < -0.7
+                    })
+                    .is_some()
+        })
+        .collect();
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for f in (0..count).filter(|&f| !doubled[f]) {
+        cells
+            .entry(key(centre[f], TUCK_AROUND))
+            .or_default()
+            .push(f as u32);
+    }
+    let mut out = vec![];
+    for f in (0..count).filter(|&f| doubled[f]) {
+        let c = key(centre[f], TUCK_AROUND);
+        let (mut round, mut weight) = (Vec3::ZERO, 0.0);
+        for x in -1..=1 {
+            for y in -1..=1 {
+                for z in -1..=1 {
+                    for &g in cells
+                        .get(&(c.0 + x, c.1 + y, c.2 + z))
+                        .into_iter()
+                        .flatten()
+                    {
+                        let g = g as usize;
+                        if centre[g].distance(centre[f]) <= TUCK_AROUND {
+                            round += normal[g] * area[g];
+                            weight += area[g];
+                        }
+                    }
+                }
+            }
+        }
+        if weight > 0.0 && normal[f].dot(round / weight) < -0.3 {
+            out.push(f as u32);
+        }
+    }
+    out
+}
+
+/// Turns `faces` (from [`tucks`]) out, so they face and are lit like the
+/// cloth over them (where a swing opens the fold they show as that cloth),
+/// and gives their vertices normals from the faces round them as they now are.
+fn untuck(mesh: &mut SkinMesh, faces: &[u32]) {
+    if faces.is_empty() {
+        return;
+    }
+    let mut touched = vec![false; mesh.positions.len()];
+    for &f in faces {
+        let t = 3 * f as usize;
+        mesh.indices.swap(t + 1, t + 2);
+        for &v in &mesh.indices[t..t + 3] {
+            touched[v as usize] = true;
+        }
+    }
+    let mut sum = vec![Vec3::ZERO; mesh.positions.len()];
+    for tri in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|v| v as usize);
+        if !(touched[a] || touched[b] || touched[c]) {
+            continue;
+        }
+        let p = &mesh.positions;
+        let n = (p[b] - p[a]).cross(p[c] - p[a]);
+        for v in [a, b, c] {
+            sum[v] += n;
+        }
+    }
+    for (v, s) in sum.iter().enumerate() {
+        if touched[v] && *s != Vec3::ZERO && v < mesh.normals.len() {
+            mesh.normals[v] = s.normalize();
+        }
     }
 }
 
@@ -2385,6 +2526,35 @@ mod tests {
         let mut places = vec![];
         cloth.write_positions(&mut places);
         assert!(places.iter().flatten().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn cloth_folded_back_under_itself_is_turned_out() {
+        let mut sleeve = tube(0.12, 0.2, 1.8, skin_w, "sleeve");
+        let whole = sleeve.indices.len() / 3;
+        // A tuck: a strip of the sleeve folded back under it, turned in.
+        let strip: Vec<u32> = sleeve.indices[..3 * 24].to_vec();
+        let base = sleeve.positions.len() as u32;
+        for v in 0..base as usize {
+            let (p, n) = (sleeve.positions[v], sleeve.normals[v]);
+            sleeve.positions.push(p - n * 0.001);
+            sleeve.normals.push(-n);
+            sleeve.colors.push(Vec4::ONE);
+            sleeve.uvs.push([0.0, 0.0]);
+            sleeve.joints.push(sleeve.joints[v]);
+            sleeve.weights.push(sleeve.weights[v]);
+        }
+        for t in strip.chunks_exact(3) {
+            sleeve
+                .indices
+                .extend([t[0] + base, t[2] + base, t[1] + base]);
+        }
+        let found = tucks(&sleeve);
+        let expected: Vec<u32> = (whole as u32..whole as u32 + 24).collect();
+        assert_eq!(found, expected, "only the folded strip is a tuck");
+        untuck(&mut sleeve, &found);
+        assert!(tucks(&sleeve).is_empty(), "turned out, none is left");
     }
 
     #[test]

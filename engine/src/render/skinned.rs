@@ -289,7 +289,8 @@ struct DeformedVertex {
 @group(0) @binding(2) var<storage, read> morph_table: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read_write> dst: array<DeformedVertex>;
 // Loose cloth (see `cloth.rs`): each source vertex's slot in `cloth`, where
-// the character's simulation put it (model space), or none.
+// the character's simulation put it (model space), or none. Two entries per
+// slot: the place, then the cloth's normal there now (zero: keep the skin's).
 @group(0) @binding(4) var<storage, read> cloth_slot: array<u32>;
 @group(0) @binding(5) var<storage, read> cloth: array<vec4<f32>>;
 
@@ -330,10 +331,14 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
         skin += params.joints[j3] * v.weights.w;
     }
     var sp = (skin * vec4<f32>(p, 1.0)).xyz;
-    let sn = (skin * vec4<f32>(n, 0.0)).xyz;
+    var sn = (skin * vec4<f32>(n, 0.0)).xyz;
     let slot = cloth_slot[i];
     if slot != 0xffffffffu {
-        sp = cloth[slot].xyz;
+        sp = cloth[2u * slot].xyz;
+        let cn = cloth[2u * slot + 1u].xyz;
+        if dot(cn, cn) > 0.25 {
+            sn = cn;
+        }
     }
     dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
 }
@@ -1776,8 +1781,8 @@ pub struct GpuSkinnedEntity {
     pub deformed: [wgpu::Buffer; 2],
     /// Compute bind group for writing `deformed[0]` or `deformed[1]`.
     pub skin_binds: [wgpu::BindGroup; 2],
-    /// Where the character's loose cloth is (model space), one `vec4` per
-    /// particle, read by `cs_skin`.
+    /// Where the character's loose cloth is and which way it faces (model
+    /// space), two `vec4`s per particle, read by `cs_skin`.
     pub cloth_buf: wgpu::Buffer,
     /// Counts cloth uploads, so a frame whose cloth moved skins anew.
     pub cloth_rev: u64,
@@ -1816,7 +1821,7 @@ impl GpuSkinnedEntity {
         });
         let cloth_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("skinned-cloth"),
-            size: u64::from(model.cloth_particles.max(1)) * 16,
+            size: u64::from(model.cloth_particles.max(1)) * 32,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

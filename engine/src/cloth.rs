@@ -106,6 +106,9 @@ struct ClothMesh {
     edges: Vec<(u32, u32, f32)>,
     /// Second neighbours (across a triangle pair) with their rest length.
     bends: Vec<(u32, u32, f32)>,
+    /// Edges of doubled cloth and its stitches: held unstretched even after
+    /// a limb pushed (an overlap at a seam stays shut between the legs).
+    held: Vec<(u32, u32, f32)>,
     /// Per particle: skin points under it at rest (index into the rig's
     /// skin list), which it stays outside of.
     under: Vec<Vec<u32>>,
@@ -296,6 +299,17 @@ impl ClothRig {
     /// (as dressing returns them): cloth stays outside the skin and every
     /// garment under it.
     pub fn of(model: &AnimatedModel, layers: &[Layered]) -> Self {
+        Self::of_tucked(model, layers, &HashMap::new())
+    }
+
+    /// [`Self::of`], with each mesh's doubled cloth (faces lying on cloth of
+    /// their own garment, from dressing): held where it lies, so the cloth
+    /// never unfolds an overlap at a seam.
+    pub(crate) fn of_tucked(
+        model: &AnimatedModel,
+        layers: &[Layered],
+        tucked: &HashMap<usize, Vec<u32>>,
+    ) -> Self {
         // The skin's drawn points, binned for a near search.
         let mut points: Vec<(usize, u32)> = vec![];
         let mut point_layer: Vec<f32> = vec![];
@@ -326,7 +340,8 @@ impl ClothRig {
             if m.push.iter().all(|p| p[0] <= 0.0) {
                 continue;
             }
-            let Some(mut c) = cloth_mesh(mi, m) else {
+            let none = vec![];
+            let Some(mut c) = cloth_mesh(mi, m, tucked.get(&mi).unwrap_or(&none)) else {
                 continue;
             };
             let mine = layer_of.get(&mi).copied().unwrap_or(f32::MAX);
@@ -555,7 +570,7 @@ impl ClothRig {
     }
 }
 
-fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
+fn cloth_mesh(mi: usize, m: &SkinMesh, tucked: &[u32]) -> Option<ClothMesh> {
     // One particle per place (seam twins share it).
     let mut place: HashMap<(i64, i64, i64), u32> = HashMap::new();
     let mut vertex = vec![];
@@ -577,16 +592,25 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
             }
         }
     }
-    for v in 0..m.positions.len() {
-        if !wanted[v] || !drawn[v] {
-            continue;
-        }
+    let place_of = |v: usize| {
         let p = m.positions[v];
-        let k = (
+        (
             (p.x * 1e4).round() as i64,
             (p.y * 1e4).round() as i64,
             (p.z * 1e4).round() as i64,
-        );
+        )
+    };
+    // Seam twins go together: one of them cloth and the other on the skin
+    // would open the seam as the cloth swings.
+    let wanted_at: std::collections::HashSet<(i64, i64, i64)> = (0..m.positions.len())
+        .filter(|&v| wanted[v] && drawn[v])
+        .map(place_of)
+        .collect();
+    for (v, &shown) in drawn.iter().enumerate() {
+        let k = place_of(v);
+        if !shown || !wanted_at.contains(&k) {
+            continue;
+        }
         let push = m.push.get(v).copied().unwrap_or([0.0, 0.0]);
         let id = *place.entry(k).or_insert_with(|| {
             vertex.push(v as u32);
@@ -626,7 +650,26 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
         .map(|&(a, b)| (a, b, rest(a, b)))
         .filter(|e| e.2 > 1e-5)
         .collect();
+    let mut held = stitches(m, &vertex, &of_vertex, &edge_set, tucked);
+    for &f in tucked {
+        let t = 3 * f as usize;
+        let Some(tri) = m.indices.get(t..t + 3) else {
+            continue;
+        };
+        for k in 0..3 {
+            if let (Some(&a), Some(&b)) = (of_vertex.get(&tri[k]), of_vertex.get(&tri[(k + 1) % 3]))
+            {
+                if a != b {
+                    held.push((a.min(b), a.max(b), rest(a, b)));
+                }
+            }
+        }
+    }
+    held.sort_by_key(|e| (e.0, e.1));
+    held.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
+    edges.extend(held.iter().copied());
     edges.sort_by_key(|e| (e.0, e.1));
+    edges.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
     let mut bends: Vec<(u32, u32, f32)> = tri_of_edge
         .values()
         .filter(|o| o.len() == 2 && o[0] != o[1])
@@ -677,7 +720,101 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
         of_vertex,
         edges,
         bends,
+        held,
     })
+}
+
+/// How near (metres) two particles of doubled cloth lie for a stitch.
+const STITCH: f32 = 0.006;
+
+/// Stitches (edges) that hold doubled cloth (`tucked` faces, which lie on
+/// cloth of the same mesh) to the cloth it lies on: each particle of such a
+/// face to the nearest particle within [`STITCH`] that shares no face with
+/// it, at the distance they were made at. Without them a swing unfolds the
+/// overlap (two panels at a seam), and the cloth turned in shows.
+fn stitches(
+    m: &SkinMesh,
+    vertex: &[u32],
+    of_vertex: &HashMap<u32, u32>,
+    edge_set: &HashMap<(u32, u32), ()>,
+    tucked: &[u32],
+) -> Vec<(u32, u32, f32)> {
+    if tucked.is_empty() {
+        return vec![];
+    }
+    let at = |p: u32| m.positions[vertex[p as usize] as usize];
+    let cell = |p: Vec3| {
+        (
+            (p.x / STITCH).floor() as i32,
+            (p.y / STITCH).floor() as i32,
+            (p.z / STITCH).floor() as i32,
+        )
+    };
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    for p in 0..vertex.len() as u32 {
+        cells.entry(cell(at(p))).or_default().push(p);
+    }
+    // Particles that share a face.
+    let mut faces_of: HashMap<u32, Vec<[u32; 3]>> = HashMap::new();
+    for t in m.indices.chunks_exact(3) {
+        if let (Some(&a), Some(&b), Some(&c)) = (
+            of_vertex.get(&t[0]),
+            of_vertex.get(&t[1]),
+            of_vertex.get(&t[2]),
+        ) {
+            for p in [a, b, c] {
+                faces_of.entry(p).or_default().push([a, b, c]);
+            }
+        }
+    }
+    let mut out = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for &f in tucked {
+        let t = 3 * f as usize;
+        let Some(tri) = m.indices.get(t..t + 3) else {
+            continue;
+        };
+        for v in tri {
+            let Some(&a) = of_vertex.get(v) else {
+                continue;
+            };
+            if !seen.insert(a) {
+                continue;
+            }
+            let shares = |b: u32| {
+                faces_of
+                    .get(&a)
+                    .is_some_and(|fs| fs.iter().any(|f| f.contains(&b)))
+            };
+            let c = cell(at(a));
+            let mut best: Option<(f32, u32)> = None;
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    for z in -1..=1 {
+                        for &b in cells
+                            .get(&(c.0 + x, c.1 + y, c.2 + z))
+                            .into_iter()
+                            .flatten()
+                        {
+                            let d = at(a).distance(at(b));
+                            if b != a
+                                && d < STITCH
+                                && !shares(b)
+                                && !edge_set.contains_key(&(a.min(b), a.max(b)))
+                                && best.is_none_or(|(e, _)| d < e)
+                            {
+                                best = Some((d, b));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((d, b)) = best {
+                out.push((a.min(b), a.max(b), d));
+            }
+        }
+    }
+    out
 }
 
 /// One character's cloth in motion.
@@ -1040,6 +1177,10 @@ impl Cloth {
                         for &(a, b, rest) in &cm.bends {
                             relax(now, &free, a, b, rest, s.bend, false);
                         }
+                    } else {
+                        for &(a, b, rest) in &cm.held {
+                            relax(now, &free, a, b, rest, 1.0, true);
+                        }
                     }
                 }
             }
@@ -1078,12 +1219,19 @@ impl Cloth {
             .collect()
     }
 
-    /// Every particle's place (model space, w 1) in slot order
-    /// ([`ClothRig::slots`]), for the GPU.
+    /// Every particle's place (model space, w 1) and then its normal (w 0;
+    /// zero before the first step) in slot order ([`ClothRig::slots`]): two
+    /// entries per particle, for the GPU. Swinging cloth is lit by the shape
+    /// it has now, not by the one it was made in.
     pub fn write_positions(&self, out: &mut Vec<[f32; 4]>) {
         out.clear();
-        for now in &self.now {
-            out.extend(now.iter().map(|p| [p.x, p.y, p.z, 1.0]));
+        for (k, now) in self.now.iter().enumerate() {
+            let normals = self.normals.get(k).filter(|n| n.len() == now.len());
+            for (i, p) in now.iter().enumerate() {
+                let n = normals.map_or(Vec3::ZERO, |n| n[i]);
+                out.push([p.x, p.y, p.z, 1.0]);
+                out.push([n.x, n.y, n.z, 0.0]);
+            }
         }
     }
 
