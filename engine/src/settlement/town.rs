@@ -540,6 +540,9 @@ pub enum RoofCover {
     Turf,
     /// Copper sheet gone green, with standing seams.
     Copper,
+    /// Flat: packed earth and stone slabs on heavy beams behind a parapet,
+    /// the beams' ends jutting out of the walls under it (orc fortresses).
+    Flat,
 }
 
 /// How a building is built.
@@ -613,6 +616,19 @@ pub struct Culture {
     pub spires: f64,
     /// What its town walls are built of.
     pub rampart: Rampart,
+    /// Courses of a second stone laid through its stone walls, banding them
+    /// (one picked per building); empty: none.
+    pub bands: Vec<Rgb>,
+    /// How many buildings have a ragged hide awning on poles over the door (0..1).
+    pub awnings: f64,
+    /// Hide colours for awnings and banners.
+    pub hides: Vec<Rgb>,
+    /// A war town ([`super::fortress`]): a keep on the high ground in any town
+    /// of village size or more, a duelling arena in the market in place of
+    /// the well and stalls, braziers, banners, chained standing stones at the
+    /// gates and skulls on stakes along the streets; every building (temple
+    /// and keep too) in its people's stone under its people's roofs.
+    pub fortress: bool,
 }
 
 /// How one building looks beyond its plan: rolled from its seed by its
@@ -655,6 +671,10 @@ pub struct Style {
     /// Whose quarter it stands in: 0 the town's own people, `i` the site's
     /// `districts[i - 1]`.
     pub people: usize,
+    /// Courses of this second stone through its stone walls.
+    pub band: Option<Rgb>,
+    /// A ragged hide awning of this colour on poles over its door.
+    pub awning: Option<Rgb>,
 }
 
 impl Default for Culture {
@@ -690,6 +710,37 @@ impl Culture {
             pointed: false,
             spires: 0.0,
             rampart: Rampart::Stone,
+            bands: Vec::new(),
+            awnings: 0.0,
+            hides: Vec::new(),
+            fortress: false,
+        }
+    }
+
+    /// Orc war towns (Grom-Vash): low, thick-walled blocks of dark basalt
+    /// banded with courses of red sandstone under flat roofs behind
+    /// parapets, beam ends jutting from the walls, ragged dark-red hide
+    /// awnings over the doors; a stepped keep, a duelling arena in the
+    /// market, braziers, banners and chained standing stones
+    /// ([`Culture::fortress`]); a stone wall when walled.
+    pub fn orc_fortress() -> Self {
+        Culture {
+            name: "orc_fortress".into(),
+            covers: vec![(RoofCover::Flat, 1.0)],
+            max_floors: 2,
+            walls: vec![(WallKind::Stone, 1.0)],
+            paints: vec![[70, 52, 42], [58, 46, 40], [84, 60, 44]],
+            timbers: vec![[70, 54, 42], [62, 48, 38], [78, 58, 44]],
+            shutters: Some(0.0),
+            jetties: false,
+            stones: vec![[78, 72, 70], [70, 66, 66], [86, 78, 74], [64, 60, 60]],
+            ashlar: true,
+            heavy: true,
+            bands: vec![[170, 92, 66], [156, 84, 62], [182, 104, 74]],
+            awnings: 0.7,
+            hides: vec![[122, 38, 32], [104, 34, 30], [136, 52, 38], [92, 40, 34]],
+            fortress: true,
+            ..Culture::human()
         }
     }
 
@@ -1031,6 +1082,8 @@ pub struct TownPlan {
     /// (empty unless [`TownSite::farmland`]); the farms' buildings are in
     /// `buildings`, their tracks in `streets`, their fixtures in `fixtures`.
     pub farmland: Farmland,
+    /// A war town's arena and dressing ([`Culture::fortress`]).
+    pub fortress: Option<super::fortress::FortressPlan>,
 }
 
 /// A yard forge's half width along the wall and its flue's top (m).
@@ -1477,7 +1530,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     // A capital's seat of rule takes walled grounds of its own near the market too.
     let mut seat_grounds: Option<Shape> = None;
     let mut srr = rng.fork(&["seat".into()]);
-    if s.seat {
+    if s.seat || (site.culture.fortress && site.size >= 2.0) {
         let mut cands: Vec<Shape> = plots
             .iter()
             .filter(|b| near(b) < 0.45 && shape_area(b) > 1600.0 * K * K)
@@ -1874,9 +1927,13 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     }
     let [mx, mz] = poly_centroid(&market);
     let (a, b, c) = (fr.range(-3.0, 3.0), fr.range(-3.0, 3.0), fr.range(-PI, PI));
-    fx.add(&buildings, FixtureKind::Well, mx + a, mz + b, c, None);
+    // A war town's market is its duelling arena (planned last, over the whole plan).
+    let war = site.culture.fortress;
+    if !war {
+        fx.add(&buildings, FixtureKind::Well, mx + a, mz + b, c, None);
+    }
     let mn = market.len() / 2;
-    if s.stalls {
+    if s.stalls && !war {
         for i in 0..mn {
             let (ax, az) = (market[i * 2], market[i * 2 + 1]);
             let (bx, bz) = (market[((i + 1) % mn) * 2], market[((i + 1) % mn) * 2 + 1]);
@@ -1909,7 +1966,9 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         }
     }
     let (a, b, c) = (fr.range(-6.0, 6.0), fr.range(-6.0, 6.0), fr.range(-PI, PI));
-    fx.add(&buildings, FixtureKind::Bench, mx + a, mz + b, c, None);
+    if !war {
+        fx.add(&buildings, FixtureKind::Bench, mx + a, mz + b, c, None);
+    }
     for bi in 0..buildings.len() {
         let bd = &buildings[bi];
         let [dx, dz, yaw] = bd.door;
@@ -2243,11 +2302,21 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         if culture.max_floors > 0 && b.trade != "ruler" {
             b.floors = b.floors.min(culture.max_floors);
         }
+        if culture.fortress {
+            // Every building in the people's stone under the people's roofs, temple and keep too.
+            b.wall = WallKind::Stone;
+            if let Some(&(c, _)) = culture.covers.first() {
+                b.cover = c;
+            }
+        }
         b.style = style_of(b, culture);
         b.style.people = people;
+        if b.cover == RoofCover::Flat {
+            b.pitch = 0.0;
+        }
     }
 
-    TownPlan {
+    let mut plan = TownPlan {
         seed,
         centre: [cx, cz],
         radius,
@@ -2267,7 +2336,12 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         harbour,
         wall,
         farmland,
+        fortress: None,
+    };
+    if plan.culture.fortress {
+        plan.fortress = Some(super::fortress::plan_fortress(&plan, site.height));
     }
+    plan
 }
 
 /// Replaces `blk` in `plots` with what is left of it outside `yard`.
@@ -2857,7 +2931,8 @@ pub fn make_building(
 /// people choose. A smithy keeps its walls: its forge was set along them.
 fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
     let mut st = Style::default();
-    if b.form != BuildingForm::Framed || b.kind == BuildingKind::Temple || b.trade == "ruler" {
+    let own_way = b.kind == BuildingKind::Temple || b.trade == "ruler";
+    if b.form != BuildingForm::Framed || (own_way && !culture.fortress) {
         return st;
     }
     let mut r = Rng::new(b.seed ^ 0xc0a5_7a1e);
@@ -2904,6 +2979,18 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
     st.heavy = culture.heavy;
     st.pointed = culture.pointed;
     st.spires = r.chance(culture.spires);
+    // (Rolled last, from their own stream, so other peoples' buildings roll as before.)
+    let mut rb = Rng::new(b.seed ^ 0xba4d_ed01);
+    if !culture.bands.is_empty() {
+        st.band = Some(
+            culture.bands[(rb.float() * culture.bands.len() as f64) as usize % culture.bands.len()],
+        );
+    }
+    if !culture.hides.is_empty() && rb.chance(culture.awnings) {
+        st.awning = Some(
+            culture.hides[(rb.float() * culture.hides.len() as f64) as usize % culture.hides.len()],
+        );
+    }
     // A warehouse hauls its goods up its front, whoever built it.
     if b.trade == "warehouse" {
         // Its gable to the quay, steep enough for the hoist beam under its peak.

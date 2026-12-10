@@ -41,6 +41,7 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Rock => NaturalLayer::RockFace.into(),
         BuildingMat::Flags => MedievalLayer::Flagstone.into(),
         BuildingMat::Basalt => FacadeLayer::Granite.into(),
+        BuildingMat::Blockwork => MedievalLayer::Blockwork.into(),
     }
 }
 
@@ -102,6 +103,8 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         // Walked on: no moss, a little lichen, salt and wet stains.
         BuildingMat::Flags => (0.0, 0.05, 0.35),
         BuildingMat::Basalt => (0.12, 0.06, 0.4),
+        // Dry red-crag country: dust in the joints, hardly any moss.
+        BuildingMat::Blockwork => (0.0, 0.0, 0.25),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
@@ -172,6 +175,10 @@ pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineRes
 /// The town's ivy, grown ([`spawn_town_ivy`]): each building's model and where it is placed.
 fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
     let mut ids = Vec::new();
+    // Nothing climbs the walls of a war town in the dry crags.
+    if plan.culture.fortress {
+        return Ok(ids);
+    }
     for b in &plan.buildings {
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
         if super::building::wobble(1, b.seed) * 0.5 + 0.5 > chance {
@@ -489,6 +496,42 @@ pub fn town_pieces_with(
                         near,
                         far,
                         weather: 1.0,
+                        inside: false,
+                    })
+                    .collect()
+            })
+            .collect();
+        pieces.extend(per_cell.into_iter().flatten());
+    }
+    // A war town's arena and dressing, cut into the same cells.
+    if let Some(fp) = &plan.fortress {
+        let mut fcells: Vec<(i64, i64)> = fp
+            .pieces
+            .iter()
+            .map(|p| key(p.x, p.z))
+            .chain(fp.arena.iter().map(|a| key(a.x, a.z)))
+            .collect();
+        fcells.sort_unstable();
+        fcells.dedup();
+        let per_cell: Vec<Vec<TownPiece>> = fcells
+            .par_iter()
+            .map(|&(i, j)| {
+                let (ox, oz) = ((i as f64 + 0.5) * cell, (j as f64 + 0.5) * cell);
+                let origin = [ox, height(ox, oz), oz];
+                let take = |x: f64, z: f64| key(x, z) == (i, j);
+                let near = super::fortress::fortress_mesh(plan, fp, height, origin, true, &take);
+                let far = super::fortress::fortress_mesh(plan, fp, height, origin, false, &take);
+                let (near, far) = (split_by_mat(&near), split_by_mat(&far));
+                near.into_iter()
+                    .zip(far)
+                    .enumerate()
+                    .filter(|(_, (n, f))| !n.index.is_empty() || !f.index.is_empty())
+                    .map(|(k, (near, far))| TownPiece {
+                        origin,
+                        mat: BuildingMat::ALL[k],
+                        near,
+                        far,
+                        weather: 0.6,
                         inside: false,
                     })
                     .collect()

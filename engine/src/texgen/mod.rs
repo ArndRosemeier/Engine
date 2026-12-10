@@ -350,6 +350,7 @@ layers! {
         Hide = ("hide", medieval::hide, 2.4, 1.0, 30.0, [0.006, 0.03]),
         /// Dark wrought iron, rusting (cages, chains, bands).
         Iron = ("iron", medieval::iron, 1.2, 1.0, 20.0, [0.004, 0.02]),
+        Blockwork = ("blockwork", medieval::blockwork, 4.8, 1.0, 40.0, [0.012, 0.05]),
     }
 }
 

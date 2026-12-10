@@ -80,6 +80,9 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
     if let Some(w) = &plan.wall {
         wall_boxes(w, &mut out);
     }
+    if let Some(f) = &plan.fortress {
+        out.extend(f.solids());
+    }
     // The farms' paddock fences (a box from post to post, open at the gate)
     // and the stacks of hay.
     for p in &plan.farmland.props {

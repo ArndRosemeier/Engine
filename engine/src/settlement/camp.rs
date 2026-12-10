@@ -861,7 +861,7 @@ fn megalith(o: &mut Out, x: f64, y: f64, z: f64, h: f64, w: f64, seed: u32) {
 }
 
 /// An iron-cage brazier on three legs, coals heaped in it.
-fn brazier(o: &mut Out, x: f64, y: f64, z: f64, seed: u32) {
+pub(crate) fn brazier(o: &mut Out, x: f64, y: f64, z: f64, seed: u32) {
     let iron = [130, 120, 116];
     let (r0, y0, y1) = (0.36, y + 0.45, y + 1.15);
     for k in 0..3 {
@@ -1465,190 +1465,184 @@ pub fn camp_mesh(
     }
     for (i, p) in plan.pieces.iter().enumerate() {
         let seed = plan.seed ^ (i as u32).wrapping_mul(0x9e37);
-        let (x, y, z, yaw) = (p.x, p.y, p.z, p.yaw);
-        let o = &mut o;
-        match p.kind {
-            CampThing::Totem => bivouac::totem(o, x, y, z, yaw, seed, detail),
-            CampThing::Seat => bivouac::seat(o, x, y, z, yaw, p.size, seed),
-            CampThing::Bedroll => bivouac::bedroll(o, x, z, yaw, height, seed, detail),
-            CampThing::Spears => bivouac::spears(o, x, y, z, seed),
-            CampThing::BonePile => {}
-            CampThing::Megalith => megalith(o, x, y, z, 3.6 + 0.6 * wobble(1, seed), 0.75, seed),
-            CampThing::Brazier => brazier(o, x, y, z, seed),
-            CampThing::Skull => {
+        piece_mesh(&mut o, p, seed, height, detail);
+    }
+    o.m
+}
+
+/// One camp piece's triangles into `o` (world positions in its frame).
+pub(crate) fn piece_mesh(o: &mut Out, p: &CampPiece, seed: u32, height: GroundFn, detail: bool) {
+    let (x, y, z, yaw) = (p.x, p.y, p.z, p.yaw);
+    match p.kind {
+        CampThing::Totem => bivouac::totem(o, x, y, z, yaw, seed, detail),
+        CampThing::Seat => bivouac::seat(o, x, y, z, yaw, p.size, seed),
+        CampThing::Bedroll => bivouac::bedroll(o, x, z, yaw, height, seed, detail),
+        CampThing::Spears => bivouac::spears(o, x, y, z, seed),
+        CampThing::BonePile => {}
+        CampThing::Megalith => megalith(o, x, y, z, 3.6 + 0.6 * wobble(1, seed), 0.75, seed),
+        CampThing::Brazier => brazier(o, x, y, z, seed),
+        CampThing::Skull => {
+            o.tube(
+                [x, y - 0.3, z],
+                [x, y + 1.7, z],
+                0.04,
+                5,
+                0.0,
+                0,
+                M::Oak,
+                WOOD,
+            );
+            o.ball([x, y + 1.78, z], [0.11, 0.13, 0.14], 4, M::Plaster, BONE);
+            o.ball(
+                at(x, y + 1.66, z, yaw, 0.0, 0.08),
+                [0.07, 0.05, 0.07],
+                3,
+                M::Plaster,
+                shade(BONE, 0.9),
+            );
+        }
+        CampThing::Bonfire => {
+            let n = 14;
+            for k in 0..n {
+                let a = TAU * k as f64 / n as f64;
+                let rr = p.size;
+                o.ball(
+                    [x + rr * a.cos(), y + 0.08, z + rr * a.sin()],
+                    [0.22, 0.16, 0.2],
+                    4,
+                    M::Rock,
+                    shade(STONE, 0.6 + 0.2 * wobble(k, seed)),
+                );
+            }
+            o.ball(
+                [x, y - 0.02, z],
+                [p.size * 0.85, 0.06, p.size * 0.85],
+                6,
+                M::Rock,
+                [50, 44, 40],
+            );
+            for k in 0..7 {
+                let a = TAU * k as f64 / 7.0 + 0.3 * wobble(k, seed);
                 o.tube(
-                    [x, y - 0.3, z],
-                    [x, y + 1.7, z],
-                    0.04,
+                    [x + 0.85 * a.cos(), y, z + 0.85 * a.sin()],
+                    [x + 0.1 * a.cos(), y + 1.3, z + 0.1 * a.sin()],
+                    0.08,
                     5,
-                    0.0,
-                    0,
+                    0.1,
+                    k,
+                    M::Rock,
+                    CHARRED,
+                );
+            }
+        }
+        CampThing::Pit => {
+            let rr = p.size;
+            let n = 16;
+            // A low bank of earth and stones, a rail fence on it, bone totems.
+            for k in 0..n {
+                let (a0, a1) = (TAU * k as f64 / n as f64, TAU * (k + 1) as f64 / n as f64);
+                let q = |a: f64, d: f64, hh: f64| [x + d * a.cos(), y + hh, z + d * a.sin()];
+                o.tube(
+                    q(a0, rr + 0.3, 0.1),
+                    q(a1, rr + 0.3, 0.1),
+                    0.35,
+                    6,
+                    0.25,
+                    seed ^ k,
+                    M::Rock,
+                    [150, 128, 110],
+                );
+                o.tube(
+                    q(a0, rr + 0.55, -0.4),
+                    q(a0, rr + 0.55, 1.25),
+                    0.07,
+                    5,
+                    0.05,
+                    k,
                     M::Oak,
                     WOOD,
                 );
-                o.ball([x, y + 1.78, z], [0.11, 0.13, 0.14], 4, M::Plaster, BONE);
-                o.ball(
-                    at(x, y + 1.66, z, yaw, 0.0, 0.08),
-                    [0.07, 0.05, 0.07],
-                    3,
-                    M::Plaster,
-                    shade(BONE, 0.9),
-                );
-            }
-            CampThing::Bonfire => {
-                let n = 14;
-                for k in 0..n {
-                    let a = TAU * k as f64 / n as f64;
-                    let rr = p.size;
-                    o.ball(
-                        [x + rr * a.cos(), y + 0.08, z + rr * a.sin()],
-                        [0.22, 0.16, 0.2],
-                        4,
-                        M::Rock,
-                        shade(STONE, 0.6 + 0.2 * wobble(k, seed)),
-                    );
-                }
-                o.ball(
-                    [x, y - 0.02, z],
-                    [p.size * 0.85, 0.06, p.size * 0.85],
-                    6,
-                    M::Rock,
-                    [50, 44, 40],
-                );
-                for k in 0..7 {
-                    let a = TAU * k as f64 / 7.0 + 0.3 * wobble(k, seed);
+                for hh in [0.65, 1.15] {
                     o.tube(
-                        [x + 0.85 * a.cos(), y, z + 0.85 * a.sin()],
-                        [x + 0.1 * a.cos(), y + 1.3, z + 0.1 * a.sin()],
-                        0.08,
+                        q(a0, rr + 0.55, hh),
+                        q(a1, rr + 0.55, hh),
+                        0.05,
                         5,
                         0.1,
-                        k,
-                        M::Rock,
-                        CHARRED,
+                        k + 40,
+                        M::Oak,
+                        WOOD,
                     );
                 }
-            }
-            CampThing::Pit => {
-                let rr = p.size;
-                let n = 16;
-                // A low bank of earth and stones, a rail fence on it, bone totems.
-                for k in 0..n {
-                    let (a0, a1) = (TAU * k as f64 / n as f64, TAU * (k + 1) as f64 / n as f64);
-                    let q = |a: f64, d: f64, hh: f64| [x + d * a.cos(), y + hh, z + d * a.sin()];
+                if k % 4 == 1 {
+                    let b = q(a0, rr + 0.9, 0.0);
                     o.tube(
-                        q(a0, rr + 0.3, 0.1),
-                        q(a1, rr + 0.3, 0.1),
-                        0.35,
-                        6,
-                        0.25,
-                        seed ^ k,
-                        M::Rock,
-                        [150, 128, 110],
-                    );
-                    o.tube(
-                        q(a0, rr + 0.55, -0.4),
-                        q(a0, rr + 0.55, 1.25),
-                        0.07,
+                        sub(b, [0.0, 0.3, 0.0]),
+                        add(b, [0.0, 2.2, 0.0]),
+                        0.06,
                         5,
-                        0.05,
+                        0.1,
                         k,
                         M::Oak,
                         WOOD,
                     );
-                    for hh in [0.65, 1.15] {
-                        o.tube(
-                            q(a0, rr + 0.55, hh),
-                            q(a1, rr + 0.55, hh),
-                            0.05,
-                            5,
-                            0.1,
-                            k + 40,
-                            M::Oak,
-                            WOOD,
-                        );
-                    }
-                    if k % 4 == 1 {
-                        let b = q(a0, rr + 0.9, 0.0);
-                        o.tube(
-                            sub(b, [0.0, 0.3, 0.0]),
-                            add(b, [0.0, 2.2, 0.0]),
-                            0.06,
-                            5,
-                            0.1,
-                            k,
-                            M::Oak,
-                            WOOD,
-                        );
-                        o.ball(
-                            add(b, [0.0, 2.3, 0.0]),
-                            [0.12, 0.14, 0.15],
-                            4,
-                            M::Plaster,
-                            BONE,
-                        );
-                        o.tube(
-                            add(b, [0.0, 1.9, 0.0]),
-                            add(b, [0.3 * a0.cos(), 2.4, 0.3 * a0.sin()]),
-                            0.035,
-                            4,
-                            0.0,
-                            0,
-                            M::Plaster,
-                            BONE,
-                        );
-                    }
-                }
-                o.ball(
-                    [x, y - 0.03, z],
-                    [rr * 0.98, 0.05, rr * 0.98],
-                    8,
-                    M::Rock,
-                    [176, 140, 110],
-                );
-            }
-            CampThing::Tower => {
-                let (hh, half) = (7.5, 1.3);
-                let deck = 6.0;
-                let mut corners = Vec::new();
-                for (sa, sf) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                    let foot = at(x, y - 0.4, z, yaw, sa * half * 1.25, sf * half * 1.25);
-                    let top = at(x, y + hh, z, yaw, sa * half, sf * half);
-                    o.tube(foot, top, 0.14, 7, 0.06, seed, M::Oak, WOOD);
-                    spike(
-                        o,
-                        top,
-                        add(top, [0.0, 0.4, 0.0]),
-                        0.14,
-                        7,
-                        M::Oak,
-                        shade(WOOD, 0.8),
+                    o.ball(
+                        add(b, [0.0, 2.3, 0.0]),
+                        [0.12, 0.14, 0.15],
+                        4,
+                        M::Plaster,
+                        BONE,
                     );
-                    corners.push((sa, sf));
-                }
-                // Cross braces on each face, the deck, a rail, a ladder.
-                for k in 0..4 {
-                    let (a0, f0) = corners[k];
-                    let (a1, f1) = corners[(k + 1) % 4];
-                    for (y0, y1) in [(0.3, 3.0), (3.0, 0.3), (3.2, 5.8), (5.8, 3.2)] {
-                        let w0 = half * (1.25 - 0.25 * y0 / hh);
-                        let w1 = half * (1.25 - 0.25 * y1 / hh);
-                        o.tube(
-                            at(x, y + y0, z, yaw, a0 * w0, f0 * w0),
-                            at(x, y + y1, z, yaw, a1 * w1, f1 * w1),
-                            0.06,
-                            5,
-                            0.05,
-                            k as u32,
-                            M::Oak,
-                            WOOD,
-                        );
-                    }
-                    let w = half * (1.25 - 0.25 * (deck + 1.0) / hh) + 0.05;
                     o.tube(
-                        at(x, y + deck + 1.0, z, yaw, a0 * w, f0 * w),
-                        at(x, y + deck + 1.0, z, yaw, a1 * w, f1 * w),
-                        0.05,
+                        add(b, [0.0, 1.9, 0.0]),
+                        add(b, [0.3 * a0.cos(), 2.4, 0.3 * a0.sin()]),
+                        0.035,
+                        4,
+                        0.0,
+                        0,
+                        M::Plaster,
+                        BONE,
+                    );
+                }
+            }
+            o.ball(
+                [x, y - 0.03, z],
+                [rr * 0.98, 0.05, rr * 0.98],
+                8,
+                M::Rock,
+                [176, 140, 110],
+            );
+        }
+        CampThing::Tower => {
+            let (hh, half) = (7.5, 1.3);
+            let deck = 6.0;
+            let mut corners = Vec::new();
+            for (sa, sf) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let foot = at(x, y - 0.4, z, yaw, sa * half * 1.25, sf * half * 1.25);
+                let top = at(x, y + hh, z, yaw, sa * half, sf * half);
+                o.tube(foot, top, 0.14, 7, 0.06, seed, M::Oak, WOOD);
+                spike(
+                    o,
+                    top,
+                    add(top, [0.0, 0.4, 0.0]),
+                    0.14,
+                    7,
+                    M::Oak,
+                    shade(WOOD, 0.8),
+                );
+                corners.push((sa, sf));
+            }
+            // Cross braces on each face, the deck, a rail, a ladder.
+            for k in 0..4 {
+                let (a0, f0) = corners[k];
+                let (a1, f1) = corners[(k + 1) % 4];
+                for (y0, y1) in [(0.3, 3.0), (3.0, 0.3), (3.2, 5.8), (5.8, 3.2)] {
+                    let w0 = half * (1.25 - 0.25 * y0 / hh);
+                    let w1 = half * (1.25 - 0.25 * y1 / hh);
+                    o.tube(
+                        at(x, y + y0, z, yaw, a0 * w0, f0 * w0),
+                        at(x, y + y1, z, yaw, a1 * w1, f1 * w1),
+                        0.06,
                         5,
                         0.05,
                         k as u32,
@@ -1656,395 +1650,404 @@ pub fn camp_mesh(
                         WOOD,
                     );
                 }
-                let w = half * (1.25 - 0.25 * deck / hh) + 0.25;
-                let (c0, c1) = (at(x, y, z, yaw, -w, -w), at(x, y, z, yaw, w, w));
-                o.cube(
-                    c0[0].min(c1[0]),
-                    c0[0].max(c1[0]),
-                    y + deck - 0.15,
-                    y + deck,
-                    c0[2].min(c1[2]),
-                    c0[2].max(c1[2]),
+                let w = half * (1.25 - 0.25 * (deck + 1.0) / hh) + 0.05;
+                o.tube(
+                    at(x, y + deck + 1.0, z, yaw, a0 * w, f0 * w),
+                    at(x, y + deck + 1.0, z, yaw, a1 * w, f1 * w),
+                    0.05,
+                    5,
+                    0.05,
+                    k as u32,
                     M::Oak,
                     WOOD,
-                    true,
                 );
-                for s in [-0.3, 0.3] {
-                    o.tube(
-                        at(x, y - 0.1, z, yaw, s, half * 1.25 + 1.6),
-                        at(x, y + deck, z, yaw, s, half * 1.05 + 0.1),
-                        0.04,
-                        5,
-                        0.0,
-                        0,
-                        M::Oak,
-                        POLE,
-                    );
-                }
-                for k in 1..16 {
-                    let t = k as f64 / 16.0;
-                    let f = half * 1.25 + 1.6 + (half * 1.05 + 0.1 - half * 1.25 - 1.6) * t;
-                    o.tube(
-                        at(x, y + deck * t, z, yaw, -0.3, f),
-                        at(x, y + deck * t, z, yaw, 0.3, f),
-                        0.025,
-                        4,
-                        0.0,
-                        0,
-                        M::Oak,
-                        POLE,
-                    );
-                }
-                // A hide roof over the deck.
-                let roof = CampTent {
-                    x,
-                    z,
-                    y: y + hh - 0.6,
-                    yaw,
-                    kind: TentKind::Ridge,
-                    half_w: half + 0.2,
-                    half_l: half + 0.1,
-                    height: 1.3,
-                    clan: 0,
-                };
-                ridge_tent(o, &roof, false);
             }
-            CampThing::Pen => {
-                let (hl, hw) = (p.size, 2.6);
-                let corners: [(f64, f64); 5] =
-                    [(-hw, -hl), (hw, -hl), (hw, hl), (-hw, hl), (-hw, -hl)];
-                for k in 0..4 {
-                    let (a0, f0) = corners[k];
-                    let (a1, f1) = corners[k + 1];
-                    let len = (a1 - a0).hypot(f1 - f0);
-                    let posts = (len / 1.8).ceil() as usize;
-                    for j in 0..posts {
-                        let (t0, t1) = (j as f64 / posts as f64, (j + 1) as f64 / posts as f64);
-                        // A gap for the gate, facing the camp.
-                        if k == 2 && j == posts / 2 {
-                            continue;
-                        }
-                        let pa = at(x, y, z, yaw, a0 + (a1 - a0) * t0, f0 + (f1 - f0) * t0);
-                        let pb = at(x, y, z, yaw, a0 + (a1 - a0) * t1, f0 + (f1 - f0) * t1);
-                        o.tube(
-                            sub(pa, [0.0, 0.3, 0.0]),
-                            add(pa, [0.0, 1.35, 0.0]),
-                            0.07,
-                            5,
-                            0.05,
-                            j as u32,
-                            M::Oak,
-                            WOOD,
-                        );
-                        for hh in [0.45, 0.85, 1.25] {
-                            o.tube(
-                                add(pa, [0.0, hh, 0.0]),
-                                add(pb, [0.0, hh, 0.0]),
-                                0.045,
-                                5,
-                                0.1,
-                                j as u32 + 5,
-                                M::Oak,
-                                POLE,
-                            );
-                        }
-                    }
-                }
-                for k in 0..3u32 {
-                    let c = at(
-                        x,
-                        y,
-                        z,
-                        yaw,
-                        -1.2 + 1.2 * k as f64,
-                        -hl + 0.8 + 0.4 * wobble(k, seed),
-                    );
-                    o.cube(
-                        c[0] - 0.45,
-                        c[0] + 0.45,
-                        y,
-                        y + 0.45,
-                        c[2] - 0.3,
-                        c[2] + 0.3,
-                        M::Thatch,
-                        HAY,
-                        false,
-                    );
-                }
-            }
-            CampThing::Banner => banner(o, x, y, z, yaw, seed),
-            CampThing::Rack => {
-                for s in [-1.0, 1.0] {
-                    let foot0 = at(x, y - 0.1, z, yaw, s * 1.0, -0.35);
-                    let foot1 = at(x, y - 0.1, z, yaw, s * 1.0, 0.35);
-                    let top = at(x, y + 1.4, z, yaw, s * 1.0, 0.0);
-                    o.tube(foot0, top, 0.05, 5, 0.0, 0, M::Oak, WOOD);
-                    o.tube(foot1, top, 0.05, 5, 0.0, 0, M::Oak, WOOD);
-                }
+            let w = half * (1.25 - 0.25 * deck / hh) + 0.25;
+            let (c0, c1) = (at(x, y, z, yaw, -w, -w), at(x, y, z, yaw, w, w));
+            o.cube(
+                c0[0].min(c1[0]),
+                c0[0].max(c1[0]),
+                y + deck - 0.15,
+                y + deck,
+                c0[2].min(c1[2]),
+                c0[2].max(c1[2]),
+                M::Oak,
+                WOOD,
+                true,
+            );
+            for s in [-0.3, 0.3] {
                 o.tube(
-                    at(x, y + 1.35, z, yaw, -1.1, 0.0),
-                    at(x, y + 1.35, z, yaw, 1.1, 0.0),
-                    0.05,
+                    at(x, y - 0.1, z, yaw, s, half * 1.25 + 1.6),
+                    at(x, y + deck, z, yaw, s, half * 1.05 + 0.1),
+                    0.04,
                     5,
                     0.0,
                     0,
                     M::Oak,
-                    WOOD,
-                );
-                for k in 0..5u32 {
-                    let s = -0.8 + 0.4 * k as f64;
-                    let foot = at(x, y, z, yaw, s, 0.35);
-                    let lean = at(x, y + 1.35, z, yaw, s + 0.05, 0.05);
-                    if k % 2 == 0 {
-                        // A spear.
-                        let tip = add(lean, scale(normalise(sub(lean, foot)), 0.9));
-                        o.tube(foot, tip, 0.025, 4, 0.0, 0, M::Oak, POLE);
-                        spike(
-                            o,
-                            tip,
-                            add(tip, scale(normalise(sub(lean, foot)), 0.35)),
-                            0.04,
-                            4,
-                            M::Iron,
-                            [150, 140, 130],
-                        );
-                    } else {
-                        // An axe: haft and a heavy head.
-                        let top = add(lean, scale(normalise(sub(lean, foot)), 0.25));
-                        o.tube(foot, top, 0.03, 4, 0.0, 0, M::Oak, WOOD);
-                        let hd = at(top[0], top[1] - 0.15, top[2], yaw, 0.0, 0.12);
-                        o.cube(
-                            hd[0] - 0.05,
-                            hd[0] + 0.05,
-                            hd[1] - 0.12,
-                            hd[1] + 0.12,
-                            hd[2] - 0.14,
-                            hd[2] + 0.14,
-                            M::Iron,
-                            [140, 132, 126],
-                            true,
-                        );
-                    }
-                }
-            }
-            CampThing::Drying => {
-                for s in [-1.0, 1.0] {
-                    o.tube(
-                        at(x, y - 0.3, z, yaw, s * 1.1, 0.0),
-                        at(x, y + 2.0, z, yaw, s * 1.1, 0.0),
-                        0.06,
-                        5,
-                        0.05,
-                        1,
-                        M::Oak,
-                        WOOD,
-                    );
-                }
-                o.tube(
-                    at(x, y + 1.9, z, yaw, -1.3, 0.0),
-                    at(x, y + 1.9, z, yaw, 1.3, 0.0),
-                    0.05,
-                    5,
-                    0.05,
-                    2,
-                    M::Oak,
-                    WOOD,
-                );
-                o.tube(
-                    at(x, y + 0.35, z, yaw, -1.1, 0.0),
-                    at(x, y + 0.35, z, yaw, 1.1, 0.0),
-                    0.04,
-                    5,
-                    0.05,
-                    3,
-                    M::Oak,
-                    WOOD,
-                );
-                let pts: Vec<Vec<V3>> = (0..=3)
-                    .map(|i| {
-                        let t = i as f64 / 3.0;
-                        (0..=4)
-                            .map(|j| {
-                                let s = -0.95 + 1.9 * j as f64 / 4.0;
-                                let pinch = 0.15 * (1.0 - (2.0 * t - 1.0).abs()) * (s * 2.0).abs();
-                                at(
-                                    x,
-                                    y + 1.85 - 1.4 * t,
-                                    z,
-                                    yaw,
-                                    s * (1.0 - pinch),
-                                    0.03 * (t * 7.0 + s).sin(),
-                                )
-                            })
-                            .collect()
-                    })
-                    .collect();
-                sheet(
-                    o,
-                    &pts,
-                    at(x, y + 1.0, z, yaw, 0.0, -1.0),
-                    M::Hide,
-                    &|_, _| [206, 170, 140],
+                    POLE,
                 );
             }
-            CampThing::Spit => {
-                let n = 9;
-                for k in 0..n {
-                    let a = TAU * k as f64 / n as f64;
-                    o.ball(
-                        [x + 0.6 * a.cos(), y + 0.06, z + 0.6 * a.sin()],
-                        [0.15, 0.11, 0.14],
-                        3,
-                        M::Rock,
-                        shade(STONE, 0.6),
-                    );
-                }
-                o.ball([x, y - 0.02, z], [0.5, 0.05, 0.5], 5, M::Rock, [50, 44, 40]);
-                for s in [-1.0, 1.0] {
-                    let base = at(x, y - 0.2, z, yaw, s * 0.95, 0.0);
-                    let fork = at(x, y + 0.95, z, yaw, s * 0.95, 0.0);
-                    o.tube(base, fork, 0.04, 5, 0.0, 0, M::Oak, WOOD);
-                    o.tube(
-                        fork,
-                        add(fork, at(0.0, 0.25, 0.0, yaw, 0.0, 0.15)),
-                        0.03,
-                        4,
-                        0.0,
-                        0,
-                        M::Oak,
-                        WOOD,
-                    );
-                    o.tube(
-                        fork,
-                        add(fork, at(0.0, 0.25, 0.0, yaw, 0.0, -0.15)),
-                        0.03,
-                        4,
-                        0.0,
-                        0,
-                        M::Oak,
-                        WOOD,
-                    );
-                }
+            for k in 1..16 {
+                let t = k as f64 / 16.0;
+                let f = half * 1.25 + 1.6 + (half * 1.05 + 0.1 - half * 1.25 - 1.6) * t;
                 o.tube(
-                    at(x, y + 1.0, z, yaw, -1.2, 0.0),
-                    at(x, y + 1.0, z, yaw, 1.2, 0.0),
+                    at(x, y + deck * t, z, yaw, -0.3, f),
+                    at(x, y + deck * t, z, yaw, 0.3, f),
                     0.025,
                     4,
                     0.0,
                     0,
-                    M::Iron,
-                    [130, 120, 116],
+                    M::Oak,
+                    POLE,
                 );
-                o.ball(
-                    [x, y + 0.95, z],
-                    [0.45, 0.2, 0.2],
-                    5,
-                    M::Hide,
-                    [150, 80, 60],
-                );
-                for k in 0..3 {
-                    let a = TAU * k as f64 / 3.0;
-                    o.tube(
-                        [x + 0.4 * a.cos(), y, z + 0.4 * a.sin()],
-                        [x - 0.1 * a.cos(), y + 0.25, z - 0.1 * a.sin()],
-                        0.06,
-                        5,
-                        0.1,
-                        k,
-                        M::Rock,
-                        CHARRED,
-                    );
-                }
             }
-            CampThing::Drum => {
-                let (a, b) = (
-                    at(x, y + 0.85, z, yaw, -0.35, 0.0),
-                    at(x, y + 0.85, z, yaw, 0.35, 0.0),
-                );
-                o.tube(a, b, 0.5, 12, 0.0, 0, M::Oak, [150, 110, 80]);
-                for (e, d) in [(a, -1.0), (b, 1.0)] {
-                    let n = at(0.0, 0.0, 0.0, yaw, d, 0.0);
-                    o.tube(
-                        e,
-                        add(e, scale(n, 0.02)),
-                        0.52,
-                        12,
-                        0.0,
-                        0,
-                        M::Hide,
-                        HIDES[2],
-                    );
-                }
-                for s in [-1.0, 1.0] {
-                    for f in [-0.3, 0.3] {
-                        o.tube(
-                            at(x, y - 0.1, z, yaw, s * 0.3, f),
-                            at(x, y + 0.5, z, yaw, s * 0.25, f * 0.5),
-                            0.04,
-                            4,
-                            0.0,
-                            0,
-                            M::Oak,
-                            WOOD,
-                        );
-                    }
-                }
-            }
-            CampThing::Barrels => {
-                for k in 0..3u32 {
-                    if wobble(k + 70, seed) < -0.5 {
+            // A hide roof over the deck.
+            let roof = CampTent {
+                x,
+                z,
+                y: y + hh - 0.6,
+                yaw,
+                kind: TentKind::Ridge,
+                half_w: half + 0.2,
+                half_l: half + 0.1,
+                height: 1.3,
+                clan: 0,
+            };
+            ridge_tent(o, &roof, false);
+        }
+        CampThing::Pen => {
+            let (hl, hw) = (p.size, 2.6);
+            let corners: [(f64, f64); 5] = [(-hw, -hl), (hw, -hl), (hw, hl), (-hw, hl), (-hw, -hl)];
+            for k in 0..4 {
+                let (a0, f0) = corners[k];
+                let (a1, f1) = corners[k + 1];
+                let len = (a1 - a0).hypot(f1 - f0);
+                let posts = (len / 1.8).ceil() as usize;
+                for j in 0..posts {
+                    let (t0, t1) = (j as f64 / posts as f64, (j + 1) as f64 / posts as f64);
+                    // A gap for the gate, facing the camp.
+                    if k == 2 && j == posts / 2 {
                         continue;
                     }
-                    let c = at(x, y, z, yaw, -0.55 + 0.55 * k as f64, 0.2 * wobble(k, seed));
+                    let pa = at(x, y, z, yaw, a0 + (a1 - a0) * t0, f0 + (f1 - f0) * t0);
+                    let pb = at(x, y, z, yaw, a0 + (a1 - a0) * t1, f0 + (f1 - f0) * t1);
                     o.tube(
-                        c,
-                        add(c, [0.0, 0.85, 0.0]),
-                        0.3,
-                        10,
-                        0.0,
-                        0,
+                        sub(pa, [0.0, 0.3, 0.0]),
+                        add(pa, [0.0, 1.35, 0.0]),
+                        0.07,
+                        5,
+                        0.05,
+                        j as u32,
                         M::Oak,
-                        [170, 130, 96],
+                        WOOD,
                     );
-                    for hh in [0.15, 0.7] {
+                    for hh in [0.45, 0.85, 1.25] {
                         o.tube(
-                            add(c, [0.0, hh, 0.0]),
-                            add(c, [0.0, hh + 0.05, 0.0]),
-                            0.315,
-                            10,
-                            0.0,
-                            0,
-                            M::Iron,
-                            [120, 110, 104],
+                            add(pa, [0.0, hh, 0.0]),
+                            add(pb, [0.0, hh, 0.0]),
+                            0.045,
+                            5,
+                            0.1,
+                            j as u32 + 5,
+                            M::Oak,
+                            POLE,
                         );
                     }
                 }
             }
-            CampThing::Logs => {
-                for k in 0..6u32 {
-                    let row = if k < 3 {
-                        0.0
-                    } else if k < 5 {
-                        1.0
-                    } else {
-                        2.0
-                    };
-                    let off = [-0.32, 0.0, 0.32, -0.16, 0.16, 0.0][k as usize];
-                    let a = at(x, y + 0.16 + row * 0.27, z, yaw, -1.1, off);
-                    let b = at(
-                        x,
-                        y + 0.16 + row * 0.27,
-                        z,
-                        yaw,
-                        1.1 + 0.15 * wobble(k, seed),
-                        off,
+            for k in 0..3u32 {
+                let c = at(
+                    x,
+                    y,
+                    z,
+                    yaw,
+                    -1.2 + 1.2 * k as f64,
+                    -hl + 0.8 + 0.4 * wobble(k, seed),
+                );
+                o.cube(
+                    c[0] - 0.45,
+                    c[0] + 0.45,
+                    y,
+                    y + 0.45,
+                    c[2] - 0.3,
+                    c[2] + 0.3,
+                    M::Thatch,
+                    HAY,
+                    false,
+                );
+            }
+        }
+        CampThing::Banner => banner(o, x, y, z, yaw, seed),
+        CampThing::Rack => {
+            for s in [-1.0, 1.0] {
+                let foot0 = at(x, y - 0.1, z, yaw, s * 1.0, -0.35);
+                let foot1 = at(x, y - 0.1, z, yaw, s * 1.0, 0.35);
+                let top = at(x, y + 1.4, z, yaw, s * 1.0, 0.0);
+                o.tube(foot0, top, 0.05, 5, 0.0, 0, M::Oak, WOOD);
+                o.tube(foot1, top, 0.05, 5, 0.0, 0, M::Oak, WOOD);
+            }
+            o.tube(
+                at(x, y + 1.35, z, yaw, -1.1, 0.0),
+                at(x, y + 1.35, z, yaw, 1.1, 0.0),
+                0.05,
+                5,
+                0.0,
+                0,
+                M::Oak,
+                WOOD,
+            );
+            for k in 0..5u32 {
+                let s = -0.8 + 0.4 * k as f64;
+                let foot = at(x, y, z, yaw, s, 0.35);
+                let lean = at(x, y + 1.35, z, yaw, s + 0.05, 0.05);
+                if k % 2 == 0 {
+                    // A spear.
+                    let tip = add(lean, scale(normalise(sub(lean, foot)), 0.9));
+                    o.tube(foot, tip, 0.025, 4, 0.0, 0, M::Oak, POLE);
+                    spike(
+                        o,
+                        tip,
+                        add(tip, scale(normalise(sub(lean, foot)), 0.35)),
+                        0.04,
+                        4,
+                        M::Iron,
+                        [150, 140, 130],
                     );
-                    o.tube(a, b, 0.15, 7, 0.06, k, M::Oak, POLE);
+                } else {
+                    // An axe: haft and a heavy head.
+                    let top = add(lean, scale(normalise(sub(lean, foot)), 0.25));
+                    o.tube(foot, top, 0.03, 4, 0.0, 0, M::Oak, WOOD);
+                    let hd = at(top[0], top[1] - 0.15, top[2], yaw, 0.0, 0.12);
+                    o.cube(
+                        hd[0] - 0.05,
+                        hd[0] + 0.05,
+                        hd[1] - 0.12,
+                        hd[1] + 0.12,
+                        hd[2] - 0.14,
+                        hd[2] + 0.14,
+                        M::Iron,
+                        [140, 132, 126],
+                        true,
+                    );
                 }
             }
         }
+        CampThing::Drying => {
+            for s in [-1.0, 1.0] {
+                o.tube(
+                    at(x, y - 0.3, z, yaw, s * 1.1, 0.0),
+                    at(x, y + 2.0, z, yaw, s * 1.1, 0.0),
+                    0.06,
+                    5,
+                    0.05,
+                    1,
+                    M::Oak,
+                    WOOD,
+                );
+            }
+            o.tube(
+                at(x, y + 1.9, z, yaw, -1.3, 0.0),
+                at(x, y + 1.9, z, yaw, 1.3, 0.0),
+                0.05,
+                5,
+                0.05,
+                2,
+                M::Oak,
+                WOOD,
+            );
+            o.tube(
+                at(x, y + 0.35, z, yaw, -1.1, 0.0),
+                at(x, y + 0.35, z, yaw, 1.1, 0.0),
+                0.04,
+                5,
+                0.05,
+                3,
+                M::Oak,
+                WOOD,
+            );
+            let pts: Vec<Vec<V3>> = (0..=3)
+                .map(|i| {
+                    let t = i as f64 / 3.0;
+                    (0..=4)
+                        .map(|j| {
+                            let s = -0.95 + 1.9 * j as f64 / 4.0;
+                            let pinch = 0.15 * (1.0 - (2.0 * t - 1.0).abs()) * (s * 2.0).abs();
+                            at(
+                                x,
+                                y + 1.85 - 1.4 * t,
+                                z,
+                                yaw,
+                                s * (1.0 - pinch),
+                                0.03 * (t * 7.0 + s).sin(),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            sheet(
+                o,
+                &pts,
+                at(x, y + 1.0, z, yaw, 0.0, -1.0),
+                M::Hide,
+                &|_, _| [206, 170, 140],
+            );
+        }
+        CampThing::Spit => {
+            let n = 9;
+            for k in 0..n {
+                let a = TAU * k as f64 / n as f64;
+                o.ball(
+                    [x + 0.6 * a.cos(), y + 0.06, z + 0.6 * a.sin()],
+                    [0.15, 0.11, 0.14],
+                    3,
+                    M::Rock,
+                    shade(STONE, 0.6),
+                );
+            }
+            o.ball([x, y - 0.02, z], [0.5, 0.05, 0.5], 5, M::Rock, [50, 44, 40]);
+            for s in [-1.0, 1.0] {
+                let base = at(x, y - 0.2, z, yaw, s * 0.95, 0.0);
+                let fork = at(x, y + 0.95, z, yaw, s * 0.95, 0.0);
+                o.tube(base, fork, 0.04, 5, 0.0, 0, M::Oak, WOOD);
+                o.tube(
+                    fork,
+                    add(fork, at(0.0, 0.25, 0.0, yaw, 0.0, 0.15)),
+                    0.03,
+                    4,
+                    0.0,
+                    0,
+                    M::Oak,
+                    WOOD,
+                );
+                o.tube(
+                    fork,
+                    add(fork, at(0.0, 0.25, 0.0, yaw, 0.0, -0.15)),
+                    0.03,
+                    4,
+                    0.0,
+                    0,
+                    M::Oak,
+                    WOOD,
+                );
+            }
+            o.tube(
+                at(x, y + 1.0, z, yaw, -1.2, 0.0),
+                at(x, y + 1.0, z, yaw, 1.2, 0.0),
+                0.025,
+                4,
+                0.0,
+                0,
+                M::Iron,
+                [130, 120, 116],
+            );
+            o.ball(
+                [x, y + 0.95, z],
+                [0.45, 0.2, 0.2],
+                5,
+                M::Hide,
+                [150, 80, 60],
+            );
+            for k in 0..3 {
+                let a = TAU * k as f64 / 3.0;
+                o.tube(
+                    [x + 0.4 * a.cos(), y, z + 0.4 * a.sin()],
+                    [x - 0.1 * a.cos(), y + 0.25, z - 0.1 * a.sin()],
+                    0.06,
+                    5,
+                    0.1,
+                    k,
+                    M::Rock,
+                    CHARRED,
+                );
+            }
+        }
+        CampThing::Drum => {
+            let (a, b) = (
+                at(x, y + 0.85, z, yaw, -0.35, 0.0),
+                at(x, y + 0.85, z, yaw, 0.35, 0.0),
+            );
+            o.tube(a, b, 0.5, 12, 0.0, 0, M::Oak, [150, 110, 80]);
+            for (e, d) in [(a, -1.0), (b, 1.0)] {
+                let n = at(0.0, 0.0, 0.0, yaw, d, 0.0);
+                o.tube(
+                    e,
+                    add(e, scale(n, 0.02)),
+                    0.52,
+                    12,
+                    0.0,
+                    0,
+                    M::Hide,
+                    HIDES[2],
+                );
+            }
+            for s in [-1.0, 1.0] {
+                for f in [-0.3, 0.3] {
+                    o.tube(
+                        at(x, y - 0.1, z, yaw, s * 0.3, f),
+                        at(x, y + 0.5, z, yaw, s * 0.25, f * 0.5),
+                        0.04,
+                        4,
+                        0.0,
+                        0,
+                        M::Oak,
+                        WOOD,
+                    );
+                }
+            }
+        }
+        CampThing::Barrels => {
+            for k in 0..3u32 {
+                if wobble(k + 70, seed) < -0.5 {
+                    continue;
+                }
+                let c = at(x, y, z, yaw, -0.55 + 0.55 * k as f64, 0.2 * wobble(k, seed));
+                o.tube(
+                    c,
+                    add(c, [0.0, 0.85, 0.0]),
+                    0.3,
+                    10,
+                    0.0,
+                    0,
+                    M::Oak,
+                    [170, 130, 96],
+                );
+                for hh in [0.15, 0.7] {
+                    o.tube(
+                        add(c, [0.0, hh, 0.0]),
+                        add(c, [0.0, hh + 0.05, 0.0]),
+                        0.315,
+                        10,
+                        0.0,
+                        0,
+                        M::Iron,
+                        [120, 110, 104],
+                    );
+                }
+            }
+        }
+        CampThing::Logs => {
+            for k in 0..6u32 {
+                let row = if k < 3 {
+                    0.0
+                } else if k < 5 {
+                    1.0
+                } else {
+                    2.0
+                };
+                let off = [-0.32, 0.0, 0.32, -0.16, 0.16, 0.0][k as usize];
+                let a = at(x, y + 0.16 + row * 0.27, z, yaw, -1.1, off);
+                let b = at(
+                    x,
+                    y + 0.16 + row * 0.27,
+                    z,
+                    yaw,
+                    1.1 + 0.15 * wobble(k, seed),
+                    off,
+                );
+                o.tube(a, b, 0.15, 7, 0.06, k, M::Oak, POLE);
+            }
+        }
     }
-    o.m
 }
 
 #[cfg(test)]
