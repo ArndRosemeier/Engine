@@ -327,10 +327,12 @@ GI, shadows, physics and navigation see the streamed ground like any other.
 the camera is there; `stream.set_focus(Some(player))` loads around a player
 instead of the camera; `stream.stats()` counts what is loaded;
 `.with_terrain(|t| t.with_beach(2.0))` styles the ground. Deserts, steppe and
-snowy peaks: return a `GroundCover { green, snow_line }` from the generator's
+snowy peaks: return a `GroundCover { green, snow_line, soil }` from the generator's
 `ground_cover(x, z)` (`green` 1 is grass, 0 bare ground in the colour set with
 `t.with_dry_ground(rgb(196, 170, 120))`; snow lies above `snow_line`), and
-near and far ground both show it. `t.with_flowers(1.0)` grows wildflower
+near and far ground both show it. On painted ground, `soil` 1 keeps the
+ground's own painted colour between thin grass instead of that one dry
+colour (a bog's dark peat, red earth, black ash; 0 as before). `t.with_flowers(1.0)` grows wildflower
 fields on the grass (a wash of scarlet, gold, violet, pink or cream from afar,
 dots close by; `flower_field(x, z)` gives the same amount and colour on the CPU,
 so a game can stand real flowers in them), and `t.with_painted_rock(1.0)` bands
@@ -390,7 +392,8 @@ much smaller; their colour). They are made on the GPU round the camera like the 
 blades (out to about 18 m, fading out), cost no memory, gather in drifts and take the
 mix of the sets under them, and need the terrain's grass on.
 For richer biome ground clutter — pebbles, fallen twigs, curled leaves, woodland
-mushrooms, arched ferns and waterside reeds — add up to 16 GPU scatter rules
+mushrooms, arched ferns, waterside reeds and fen tussocks (a moss cushion under a tuft of
+sedge, `ScatterKind::Tussock`) — add up to 16 GPU scatter rules
 (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`). Each rule matches one or
 more painted layers (`on_layer`, `on_layers`, `layer_mask`, `min_layer_weight`), slopes,
 altitude bands and organic patch clumping; instances are anchored to integer world cells,
@@ -1831,7 +1834,7 @@ driver compile. Nothing to call: it is automatic.
 
 | Module | Makes |
 |---|---|
-| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Seventeen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark), and `Ponderosa` (a tall orange-plated stem, bare below, under an open crown of needle tufts; `examples/vegetation` `ENGINE_VEG_NEW=4`)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year. `stump_model(species, variant)` and `log_model(species, variant)`: deadwood in that tree's own bark, cut ends with growth rings (a stump stands with its foot in the ground; a log lies along +x, so give it a yaw), still in the wind. `fern_model(variant)`: a knee-high bracken rosette of arching fronds for forest floors and shady banks. `reed_model(variant)`: a clump of reeds (bulrushes), tall blades and a few brown seed heads, for the shallows of still water (stand it where the water is 0 to 0.5 m deep; `ENGINE_VEG_NEW=5`) |
+| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Seventeen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark), and `Ponderosa` (a tall orange-plated stem, bare below, under an open crown of needle tufts; `examples/vegetation` `ENGINE_VEG_NEW=4`)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year. `stump_model(species, variant)` and `log_model(species, variant)`: deadwood in that tree's own bark, cut ends with growth rings (a stump stands with its foot in the ground; a log lies along +x, so give it a yaw), still in the wind. `fern_model(variant)`: a knee-high bracken rosette of arching fronds for forest floors and shady banks. `reed_model(variant)`: a clump of reeds (bulrushes), tall blades and a few brown seed heads, for the shallows of still water (stand it where the water is 0 to 0.5 m deep; `ENGINE_VEG_NEW=5`). The `Willow` weeps: tresses of thin leafy strands hang from its arching limbs nearly to the ground, the hem ragged and the trunk showing between them, near and far (`ENGINE_VEG_NEW=6`). `hedge_model(&Hedge::trimmed(), variant)` (or `Hedge::wild()`, `.bank(0.6)` for an earth bank, `.bloom(Bloom::new(rgb(246, 242, 228), 0.3))` for hawthorn in flower, `.height(h)`): a hedgerow section along x that joins its neighbours without a seam (a dark core under leaf cards, bare stems at the foot, leaves over open ends); `HedgeModel::places_along(&line, ground)` fills a line with sections, `place_between(from, to)` sets one between two points on the ground, `solid(&place)` stops walkers (`ENGINE_VEG_NEW=7` and `8`). Trees the opposite of pristine: `tree_model_decayed(species, variant, &Decay::fen())` hangs long grey-green moss beards from the limbs, greens the tops of the bark with moss and crusts it with pale lichen, and leaves a thin, ragged, dull yellow-olive crown; `Decay::dead()` is a bare lichen-crusted snag; set `moss`, `lichen`, `sparse` (0 full .. 1 bare) and `sickly` yourself for anything between (`shrub_model_decayed` for bushes). `deadwood_model_mossy(species, variant, log, lichen)`: stumps and logs mossed over (`ENGINE_VEG_NEW=9`, a fen wood) |
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |

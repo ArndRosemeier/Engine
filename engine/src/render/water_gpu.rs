@@ -44,7 +44,7 @@ struct Params {
     eye_water: [f32; 4],
     /// Open sea: level, sea time, mean depth, 1 if there is a sea.
     sea: [f32; 4],
-    /// Region max x, max z, simulation time, unused.
+    /// Region max x, max z, simulation time, reflection strength.
     region_max: [f32; 4],
     /// Swell trains: height (ramped), period, direction degrees, 0.
     swell: [[f32; 4]; SWELLS],
@@ -821,7 +821,7 @@ impl WaterGpu {
                 region.max_xz().x,
                 region.max_xz().y,
                 water.time() as f32,
-                0.0,
+                look.reflections.clamp(0.0, 1.0),
             ],
             swell: {
                 let mut out = [[0.0; 4]; SWELLS];
@@ -1734,7 +1734,8 @@ fn water_colour(in: VsOut) -> vec4<f32> {
         let nv = max(dot(n, v), 0.0);
         // A film over grass and stones is broken up, not a mirror.
         let sheet = smoothstep(0.02, 0.3, min(in.depth, pix_depth));
-        let fresnel = (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * mix(0.25, 1.0, sheet);
+        // Scum and film on still bog water: less mirror, more of its own colour.
+        let fresnel = (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * mix(0.25, 1.0, sheet) * wp.region_max.w;
 
         // Sun glint (GGX).
         var spec = vec3<f32>(0.0);

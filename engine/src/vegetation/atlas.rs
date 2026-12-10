@@ -1,5 +1,5 @@
-//! The vegetation's procedural textures, one atlas for every species: a 4x4
-//! leaf atlas of twig clusters (the top 1024 rows) above a bark atlas of
+//! The vegetation's procedural textures, one atlas for every species: a 4x6
+//! leaf atlas of twig clusters (the top 1536 rows) above a bark atlas of
 //! [`BARK_STRIPS`] strips in two rows (the bottom 1024 rows), plus the matching normal
 //! map (flat under the leaves). A port of AssetGenerator's
 //! `packages/vegetation/src/textures.ts`; the leaves are drawn with
@@ -19,7 +19,12 @@ const DEG: f32 = PI / 180.0;
 
 /// Atlas size in texels.
 pub const ATLAS_W: u32 = 1024;
-pub const LEAF_H: u32 = 1024;
+/// Leaf atlas: [`LEAF_ROWS`] rows of four 256-texel cells.
+pub const LEAF_H: u32 = 256 * LEAF_ROWS;
+/// Rows of leaf cells (four cells to a row).
+pub const LEAF_ROWS: u32 = 6;
+/// Leaf cells in the atlas.
+pub const LEAF_CELLS: u32 = 4 * LEAF_ROWS;
 pub const BARK_H: u32 = 1024;
 /// Height of one bark strip (a row of the bark atlas).
 const STRIP_H: u32 = BARK_H / (BARK_STRIPS / BARK_COLS);
@@ -1436,6 +1441,252 @@ fn leaf_atlas() -> Vec<u8> {
             g.restore();
         }
     });
+    // 16 willow: long thin strands hanging from the card's top (the cell's
+    // bottom is where a strand hangs from), narrow pale leaves along them.
+    let mut r = rng.fork("willow");
+    cell(&mut g, 16, &mut |g| {
+        for (dx, bend, len) in [
+            (-78.0, -0.05, 0.9),
+            (-40.0, 0.04, 0.97),
+            (-8.0, -0.03, 0.94),
+            (26.0, 0.05, 0.99),
+            (62.0, -0.04, 0.92),
+            (92.0, 0.02, 0.8),
+        ] {
+            g.save();
+            g.translate(dx, 0.0);
+            draw_twig(
+                g,
+                &mut r,
+                &Twig {
+                    nodes: 26,
+                    twig_len: len,
+                    bend,
+                    spread: (12.0, 32.0),
+                    petiole: 0.0,
+                    size: (0.75, 1.05),
+                    twig_w: 1.4,
+                    start_t: 0.04,
+                    twig_col: [60.0, 30.0, 34.0],
+                    leaf: Leaf::Oval {
+                        col: [76.0, 46.0, 40.0],
+                        len: 30.0,
+                        width: 6.5,
+                        hw: |t| (PI * t.powf(0.7)).sin().max(0.0).powf(0.8),
+                        teeth: 0.0,
+                        tooth_amp: 0.0,
+                        veins: 0,
+                    },
+                    ..TWIG
+                },
+            );
+            g.restore();
+        }
+    });
+    // 17 hedge (hawthorn and blackthorn): dense sprays of small toothed
+    // leaves fanning over the whole cell, so a clipped face reads solid.
+    let mut r = rng.fork("hawthorn");
+    cell(&mut g, 17, &mut |g| {
+        for (i, a) in [-62.0f32, -40.0, -20.0, -4.0, 12.0, 30.0, 50.0, 66.0]
+            .iter()
+            .enumerate()
+        {
+            g.save();
+            g.translate((i as f32 - 3.5) * 9.0, 0.0);
+            g.rotate(*a * DEG);
+            draw_twig(
+                g,
+                &mut r,
+                &Twig {
+                    nodes: 11,
+                    twig_len: 0.86 - (a.abs() / 66.0) * 0.18,
+                    bend: if *a < 0.0 { -0.05 } else { 0.05 },
+                    spread: (35.0, 80.0),
+                    petiole: 3.0,
+                    size: (0.8, 1.0),
+                    twig_w: 2.2,
+                    start_t: 0.08,
+                    twig_col: [24.0, 22.0, 22.0],
+                    leaf: Leaf::Oval {
+                        col: [96.0, 44.0, 30.0],
+                        len: 24.0,
+                        width: 19.0,
+                        hw: |t| {
+                            (PI * t.powf(0.6)).sin().max(0.0).powf(0.8)
+                                * (0.7 + 0.3 * (t * PI * 3.0).sin().abs())
+                        },
+                        teeth: 10.0,
+                        tooth_amp: 0.18,
+                        veins: 2,
+                    },
+                    ..TWIG
+                },
+            );
+            g.restore();
+        }
+    });
+    // 18 hedge (hazel and field maple): rounder, larger leaves, a lighter green.
+    let mut r = rng.fork("hazel");
+    cell(&mut g, 18, &mut |g| {
+        for (i, a) in [-50.0f32, -24.0, 0.0, 24.0, 50.0].iter().enumerate() {
+            g.save();
+            g.translate((i as f32 - 2.0) * 14.0, 0.0);
+            g.rotate(*a * DEG);
+            draw_twig(
+                g,
+                &mut r,
+                &Twig {
+                    nodes: 7,
+                    twig_len: 0.82 - (a.abs() / 50.0) * 0.12,
+                    bend: if *a < 0.0 { -0.06 } else { 0.06 },
+                    spread: (45.0, 80.0),
+                    petiole: 6.0,
+                    size: (0.75, 1.0),
+                    twig_w: 2.6,
+                    start_t: 0.12,
+                    twig_col: [26.0, 25.0, 26.0],
+                    leaf: Leaf::Oval {
+                        col: [86.0, 42.0, 34.0],
+                        len: 40.0,
+                        width: 34.0,
+                        hw: |t| (PI * t.powf(0.85)).sin().max(0.0).powf(0.6),
+                        teeth: 16.0,
+                        tooth_amp: 0.1,
+                        veins: 3,
+                    },
+                    ..TWIG
+                },
+            );
+            g.restore();
+        }
+    });
+    // 19 bank herbs: grass blades and a few broad weed leaves, for the foot
+    // of a hedge bank.
+    let mut r = rng.fork("bank");
+    cell(&mut g, 19, &mut |g| {
+        for _ in 0..70 {
+            let x = r.range(-115.0, 115.0);
+            let h = r.range(90.0, 240.0);
+            let lean = r.range(-28.0, 28.0);
+            let w = r.range(2.0, 4.5);
+            let col = with_jitter([82.0, 40.0, 30.0], &mut r, 10.0, 8.0, 7.0);
+            let blade = [
+                (x - w, 0.0),
+                (x + lean * 0.5 + w * 0.6, -h * 0.55),
+                (x + lean, -h),
+                (x + lean * 0.5 - w * 0.2, -h * 0.55),
+                (x + w * 0.4, 0.0),
+            ];
+            if let Some(path) = Canvas::poly_path(&blade) {
+                g.fill_path(&path, hsla(col, 1.0, 0.0));
+            }
+        }
+        for (dx, a) in [(-60.0f32, -25.0f32), (20.0, 10.0), (75.0, 30.0)] {
+            g.save();
+            g.translate(dx, 0.0);
+            g.rotate(a * DEG);
+            Leaf::Oval {
+                col: [92.0, 38.0, 26.0],
+                len: 80.0,
+                width: 40.0,
+                hw: ov,
+                teeth: 8.0,
+                tooth_amp: 0.12,
+                veins: 3,
+            }
+            .draw(g, 1.0, &mut r);
+            g.restore();
+        }
+    });
+    // 20 hanging moss (old man's beard, Spanish moss): a few separate
+    // strands of thin threads hanging from the card's top (the cell's
+    // bottom), fraying apart and tapering to ragged tips, with clear gaps
+    // between them so the sky shows through. Pale grey-green, lighter than
+    // the bark, so the beards read as moss and not as shadow.
+    let mut r = rng.fork("moss");
+    cell(&mut g, 20, &mut |g| {
+        // Enough thread in each strand that small mips (the shader boosts
+        // their alpha) keep the beard, and gaps between strands up close.
+        let strands = 8;
+        for s in 0..strands {
+            let x0 = -96.0 + 192.0 * (s as f32 + r.range(0.35, 0.65)) / strands as f32;
+            let mid = (1.0 - (x0 / 112.0).abs()).powf(0.6);
+            let reach = (0.3 + 0.62 * mid * r.range(0.5, 1.0)) * 248.0;
+            let col = with_jitter([92.0, 10.0, 40.0], &mut r, 12.0, 4.0, 6.0);
+            let threads = r.int(3, 5);
+            for _ in 0..threads {
+                let len = reach * r.range(0.4, 1.0);
+                let x = x0 + r.range(-5.0, 5.0);
+                let fray = r.range(-1.0, 1.0) * r.range(4.0, 10.0);
+                let w = r.range(1.6, 2.6);
+                let (phase, amp) = (r.range(0.0, 6.0), r.range(1.0, 3.0));
+                let at = |t: f32| (x + fray * t * t + amp * (t * 8.0 + phase).sin(), -t * len);
+                let n = 14;
+                for i in 0..n {
+                    let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+                    let a = 1.0 - t0 * 0.5;
+                    g.line(
+                        at(t0),
+                        at(t1),
+                        hsla(col, a, -t0 * 4.0),
+                        w * (1.0 - t0 * 0.8),
+                    );
+                    // A few short fibrils off the thread.
+                    if i % 4 == 2 {
+                        let (px, py) = at(t0);
+                        let d = if r.chance(0.5) { 1.0 } else { -1.0 };
+                        g.line(
+                            (px, py),
+                            (px + d * r.range(3.0, 7.0), py + r.range(2.0, 6.0)),
+                            hsla(col, a * 0.7, 4.0),
+                            w * 0.5,
+                        );
+                    }
+                }
+            }
+        }
+    });
+    // 21 hanging moss seen from afar: the same beards as 20 drawn dense,
+    // threads close together, so the few wide far cards keep their mass
+    // in small mips (the open strands of 20 would fade there).
+    let mut r = rng.fork("moss far");
+    cell(&mut g, 21, &mut |g| {
+        for _ in 0..44 {
+            // A beard: long in the middle, short at the sides, the threads
+            // drawing in as they hang (an icicle of strands, so the card
+            // never reads as a block, even in small mips).
+            let x0 = r.range(-100.0, 100.0) * r.range(0.4, 1.0);
+            let mid = (1.0 - (x0 / 104.0).abs()).powf(0.8);
+            let len = (0.18 + 0.8 * mid * r.range(0.55, 1.0)) * 248.0;
+            let col = with_jitter([90.0, 11.0, 38.0], &mut r, 12.0, 4.0, 6.0);
+            let w = r.range(1.6, 3.2);
+            let (phase, amp) = (r.range(0.0, 6.0), r.range(2.0, 6.0));
+            let drift = -x0 * r.range(0.1, 0.35);
+            let at = |t: f32| (x0 + drift * t + amp * (t * 9.0 + phase).sin(), -t * len);
+            let n = 16;
+            for i in 0..n {
+                let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+                let a = 1.0 - t0 * 0.45;
+                g.line(
+                    at(t0),
+                    at(t1),
+                    hsla(col, a, -t0 * 6.0),
+                    w * (1.0 - t0 * 0.5),
+                );
+                // Short fibrils off the thread.
+                if i % 3 == 1 {
+                    let (px, py) = at(t0);
+                    let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    g.line(
+                        (px, py),
+                        (px + s * r.range(4.0, 11.0), py + r.range(2.0, 8.0)),
+                        hsla(col, a * 0.8, 4.0),
+                        w * 0.6,
+                    );
+                }
+            }
+        }
+    });
     // 12-13 palm frond (two cells wide), 14-15 dead frond.
     for (ci, dead) in [(12u32, false), (14, true)] {
         let (cx, cy) = ((ci % 4) as f32 * C, (ci / 4) as f32 * C);
@@ -1501,7 +1752,7 @@ fn leaf_atlas() -> Vec<u8> {
 }
 
 /// Autumn colour per leaf-atlas cell (sRGB; alpha 0 = never turns).
-pub(crate) const AUTUMN: [[f32; 4]; 16] = [
+pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.62, 0.42, 0.12, 1.0],
     [0.85, 0.7, 0.18, 1.0],
     [0.85, 0.22, 0.06, 1.0],
@@ -1518,6 +1769,16 @@ pub(crate) const AUTUMN: [[f32; 4]; 16] = [
     [0.0; 4],
     [0.0; 4],
     [0.0; 4],
+    // 16 willow strands, 17 hedge (hawthorn), 18 hedge field maple, 19 bank herbs.
+    [0.95, 0.82, 0.22, 1.0],
+    [0.7, 0.32, 0.12, 1.0],
+    [0.9, 0.62, 0.12, 1.0],
+    [0.62, 0.5, 0.2, 1.0],
+    // 20-21 hanging moss (never turns), 22-23 free.
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
+    [0.0; 4],
 ];
 
 #[cfg(test)]
@@ -1530,8 +1791,9 @@ mod tests {
         let a = atlas();
         assert_eq!(a.color.len(), (ATLAS_W * ATLAS_H * 4) as usize);
         assert_eq!(a.normal.len(), a.color.len());
-        // Every leaf cell has a drawn twig cluster: some opaque texels.
-        for cell in 0..16u32 {
+        // Every leaf cell in use (21-23 are free) has a drawn twig cluster:
+        // some opaque texels.
+        for cell in 0..21 {
             let (cx, cy) = ((cell % 4) * 256, (cell / 4) * 256);
             let mut opaque = 0;
             for y in cy + 8..cy + 248 {

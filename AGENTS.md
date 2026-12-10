@@ -435,7 +435,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Terrain you can dig | README "Destruction", `examples/voxel_destruction` |
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |
-| GPU-driven biome ground clutter (pebbles, twigs, leaves, mushrooms, ferns, reeds) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
+| GPU-driven biome ground clutter (pebbles, twigs, leaves, mushrooms, ferns, reeds, fen tussocks) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
 | Mesas, buttes and canyon country: flat tops, sheer banded cliffs, talus (`landform::Mesas`, `GroundLayers::with_strata`) | README "Mesas and buttes" (after painted ground) |
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
@@ -481,7 +481,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Spell effects: fireballs, frost, shadow curses, heals, lightning, sigils, looks on bodies, sounds (effects as JSON) | README "Spell effects", `examples/spell_fx` |
 | Field walls of stacked stones (dry-stone walls with coping) | `examples/drystone_walls` |
 | Towns and villages: streets, plots, houses, trades and fixtures from a seed; walls; the fields, farms and paddocks round them (`TownSite::farmland`) | `examples/village` |
-| An orc war town (Grom-Vash): banded basalt blockwork under flat crenellated roofs, a stepped keep, a duelling arena in the market, braziers, banners and chained standing stones at the gates (`Culture::orc_fortress`, `settlement::fortress`, `TownPlan::fortress`: `fires()`, `solids()`) | `examples/village` (`VILLAGE_CULTURE=orc_fortress VILLAGE_SIZE=3`, views `arena`, `keep`, `aerial`) |
+| An orc war town (Grom-Vash): banded basalt blockwork under flat crenellated roofs, a stepped keep, a duelling arena in the market, braziers, banners, bone totems, litter of bones, fallen blocks and dry scrub down the streets, chained standing stones at the gates (`Culture::orc_fortress`, `settlement::fortress`, `TownPlan::fortress`: `fires()`, `solids()`) | `examples/village` (`VILLAGE_CULTURE=orc_fortress VILLAGE_SIZE=3`, views `arena`, `keep`, `lane`, `aerial`) |
 | A small open camp for mobs, bandits or hunters: cook fire, hide lean-tos, bone totem, and the spots where its people sit, sleep and keep watch (`camp::plan_bivouac`, `CampPlan::spots`, `solids`) | README "Towns" (`settlement`), `examples/village` (`VILLAGE_CULTURE=bivouac`) |
 | Inside a town's inns, shops and temples: furnished rooms you walk into, at game size (`settlement::interior`, `TownLook::interiors`); a town's houses, walls and furniture as colliders (`draw::spawn_town_solids`); a town built in the background and handed over a few pieces a frame (`draw::prepare_town`, `PreparedTown::spawn_some`) | `examples/village` (`VILLAGE_VIEW` inn, hearth, kitchen, shop, temple or walkin) |
 | Shadows near and far: contact shadows, towers casting a kilometre away | `examples/shadows` |
@@ -493,6 +493,9 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Stumps and fallen logs among the trees, in each species' own bark (`stump_model`, `log_model`) | README "Engine modules" (`vegetation`), `examples/open_world` |
 | Ferns (bracken) on forest floors and shady banks (`fern_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=3`) |
 | Reeds (bulrushes) in the shallows of lakes and ponds (`reed_model`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=5`) |
+| Hedgerows along fields and lanes: clipped or grown out, on an earth bank, in blossom, sections that join without a seam along a line, with solids (`hedge_model`, `Hedge`, `HedgeModel::places_along`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=7`) |
+| Fen and swamp trees the opposite of pristine: hung with moss, lichen-crusted, thin sickly crowns, dead snags, mossy logs (`tree_model_decayed`, `Decay::fen()`, `Decay::dead()`, `deadwood_model_mossy`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=9`) |
+| Weeping willows whose tresses hang to the ground, near and far (`TreeSpecies::Willow`) | `examples/vegetation` (`ENGINE_VEG_NEW=6`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |

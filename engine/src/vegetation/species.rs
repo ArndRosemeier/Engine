@@ -161,6 +161,9 @@ pub(crate) enum CardMode {
     Flat,
     Up,
     Tuft,
+    /// Curtains: chains of tall cards hanging from the leafy branches
+    /// nearly to the ground (weeping willow).
+    Hang,
 }
 
 #[derive(Clone, Debug)]
@@ -1092,30 +1095,26 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             ..base
         },
         Kind::Tree(TreeSpecies::Willow) => SpeciesCfg {
-            // Weeping: stout limbs arch out, long thin branchlets hang from
-            // them in curtains nearly to the ground.
-            height: (10.0, 13.0),
-            trunk_r: 0.4,
+            // Weeping: stout limbs climb and arch out, and from all their
+            // outer twigs hang curtains of thin leafy strands nearly to the
+            // ground, so the tree is a green fountain, not a ball.
+            height: (9.0, 12.0),
+            trunk_r: 0.42,
             bark: 1,
-            leaf_cell: 4,
-            cards: Some(2300),
-            leaf_size: 1.0,
-            density: 7.5,
-            leaf_start: 0.1,
-            width: 6.4,
-            crown_base: 0.05,
-            // A dome whose sides hang straight down.
-            prof: |t| {
-                if t < 0.55 {
-                    1.0
-                } else {
-                    (1.0 - ((t - 0.55) / 0.45).powi(2)).max(0.0).sqrt()
-                }
-            },
-            trunk_top: 0.4,
+            leaf_cell: 16,
+            card_mode: CardMode::Hang,
+            cards: Some(2600),
+            leaf_size: 1.05,
+            density: 6.0,
+            leaf_start: 0.15,
+            width: 7.4,
+            crown_base: 0.35,
+            // A dome over the arching limbs; the curtains hang below it.
+            prof: |t| sin_prof(t, 0.6, 0.45),
+            trunk_top: 0.32,
             trunk_up: 0.0,
-            trunk_curve: 0.12,
-            lean: 0.06,
+            trunk_curve: 0.14,
+            lean: 0.07,
             flare: 0.4,
             lobes: 0.08,
             levels: vec![
@@ -1123,48 +1122,33 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                     start: 1.0,
                     end: 1.0,
                     whorl: Some(5),
-                    angle: 38.0,
+                    angle: 34.0,
                     angle_var: 10.0,
-                    len: 1.1,
+                    len: 1.15,
                     len_ref: LenRef::Width,
-                    rr: 0.68,
+                    rr: 0.66,
                     segs: 8,
                     radial: 7,
-                    up: 0.02,
-                    curve: 0.25,
+                    up: -0.06,
+                    curve: 0.22,
                     ..lv((4, 5))
                 },
                 Level {
-                    start: 0.3,
+                    start: 0.25,
                     end: 1.0,
-                    angle: 60.0,
+                    angle: 55.0,
                     angle_var: 16.0,
-                    len: 0.5,
+                    len: 0.55,
                     rr: 0.45,
-                    segs: 4,
+                    segs: 5,
                     radial: 4,
-                    up: -0.05,
+                    up: -0.22,
                     curve: 0.3,
                     ..lv((7, 9))
                 },
-                // The curtains.
-                Level {
-                    start: 0.15,
-                    end: 1.0,
-                    angle: 82.0,
-                    angle_var: 10.0,
-                    len: 1.5,
-                    len_ref: LenRef::Width,
-                    rr: 0.4,
-                    segs: 9,
-                    radial: 3,
-                    up: -1.6,
-                    curve: 0.05,
-                    ..lv((10, 13))
-                },
             ],
-            leaf_levels: Some(vec![3]),
-            far_color: [0.4, 0.5, 0.2],
+            leaf_levels: Some(vec![1, 2]),
+            far_color: [0.52, 0.6, 0.24],
             autumn: [0.86, 0.74, 0.24],
             ..base
         },

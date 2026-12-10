@@ -133,17 +133,21 @@ pub enum ScatterKind {
     Fern,
     /// Upright waterside rush or reed tuft with wind sway.
     Reed,
+    /// A fen tussock: a low cushion of moss under a tuft of arching sedge,
+    /// its outer blades flopped over and straw-dead at the tips.
+    Tussock,
 }
 
 impl ScatterKind {
-    /// All six archetypes in GPU slice order.
-    pub const ALL: [ScatterKind; 6] = [
+    /// All seven archetypes in GPU slice order.
+    pub const ALL: [ScatterKind; 7] = [
         ScatterKind::Pebble,
         ScatterKind::Twig,
         ScatterKind::Leaf,
         ScatterKind::Mushroom,
         ScatterKind::Fern,
         ScatterKind::Reed,
+        ScatterKind::Tussock,
     ];
 
     /// Number of procedural scatter archetypes.
@@ -157,15 +161,16 @@ impl ScatterKind {
             ScatterKind::Mushroom => 3,
             ScatterKind::Fern => 4,
             ScatterKind::Reed => 5,
+            ScatterKind::Tussock => 6,
         }
     }
 
-    /// True for thin two-sided foliage (`Leaf`, `Fern`, `Reed`); false for
+    /// True for thin two-sided foliage (`Leaf`, `Fern`, `Reed`, `Tussock`); false for
     /// closed, back-face-culled solid shapes (`Pebble`, `Twig`, `Mushroom`).
     pub(crate) const fn is_foliage(self) -> bool {
         matches!(
             self,
-            ScatterKind::Leaf | ScatterKind::Fern | ScatterKind::Reed
+            ScatterKind::Leaf | ScatterKind::Fern | ScatterKind::Reed | ScatterKind::Tussock
         )
     }
 
@@ -179,6 +184,7 @@ impl ScatterKind {
             ScatterKind::Mushroom => 0.12,
             ScatterKind::Fern => 0.22,
             ScatterKind::Reed => 0.08,
+            ScatterKind::Tussock => 0.3,
         }
     }
 }
@@ -305,6 +311,18 @@ impl ScatterRule {
                     0.74,
                     1.00,
                     0x5C10_0006,
+                ),
+                ScatterKind::Tussock => (
+                    1.1,
+                    0.5,
+                    (0.75, 1.45),
+                    42.0,
+                    0.55,
+                    (6.5, 0.62),
+                    (rgb(70, 84, 44), rgb(132, 118, 70)),
+                    0.86,
+                    0.55,
+                    0x5C10_0007,
                 ),
             };
         Self {

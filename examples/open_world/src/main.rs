@@ -79,6 +79,7 @@ impl WorldGenerator for Continents {
         Some(GroundCover {
             green: smoothstep(-0.25, 0.05, rain),
             snow_line: 210.0,
+            soil: 0.0,
         })
     }
 
@@ -412,6 +413,13 @@ fn main() -> EngineResult<()> {
                         .max_slope(0.45)
                         .clump(6.0, 0.65)
                         .reach(46.0),
+                    ScatterRule::new(ScatterKind::Tussock)
+                        .on_layers(&[0])
+                        .min_layer_weight(0.4)
+                        .density(0.4)
+                        .max_slope(0.4)
+                        .clump(7.0, 0.7)
+                        .reach(42.0),
                 ])?;
                 Some(gl)
             } else {

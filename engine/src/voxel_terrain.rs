@@ -45,6 +45,12 @@ pub struct GroundCover {
     /// Height (world y) above which the ground lies under snow; a very
     /// large value for no snow.
     pub snow_line: f32,
+    /// On painted ground ([`VoxelTerrain::with_ground_layers`]): how much
+    /// the ground between thin grass keeps its own painted colour (1)
+    /// rather than the terrain's one dry colour (0). For a bog of dark peat
+    /// and moss, red earth or black ash under sparse grass, where the one
+    /// dry colour (sand or straw) would read wrong.
+    pub soil: f32,
 }
 
 impl GroundCover {
@@ -52,6 +58,7 @@ impl GroundCover {
     pub const GRASS: Self = Self {
         green: 1.0,
         snow_line: 1.0e9,
+        soil: 0.0,
     };
 }
 

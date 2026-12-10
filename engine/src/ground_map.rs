@@ -17,6 +17,10 @@ pub struct GroundMap {
     /// field) and wild (0 grazed .. 1 long grass and wildflowers) per
     /// sample, row by row.
     pub data: Vec<[f32; 4]>,
+    /// How much the ground keeps its painted colour under thin grass
+    /// ([`crate::voxel_terrain::GroundCover::soil`]) per sample; empty: 0
+    /// everywhere.
+    pub soil: Vec<f32>,
 }
 
 impl GroundMap {
@@ -45,6 +49,22 @@ impl GroundMap {
         cell: f32,
         sample: &(dyn Fn(f32, f32) -> [f32; 4] + Sync),
     ) -> Self {
+        let mut map = Self::build_with_soil(center, half, cell, &|x, z| {
+            let [h, g, c, w] = sample(x, z);
+            [h, g, c, w, 0.0]
+        });
+        map.soil.clear();
+        map
+    }
+
+    /// Like [`Self::build_with`], with the soil
+    /// ([`crate::voxel_terrain::GroundCover::soil`]) as a fifth value.
+    pub fn build_with_soil(
+        center: Vec2,
+        half: f32,
+        cell: f32,
+        sample: &(dyn Fn(f32, f32) -> [f32; 5] + Sync),
+    ) -> Self {
         use rayon::prelude::*;
         let cell = cell.max(0.05);
         // Snap to the grid so samples stay put in the world as it moves, and
@@ -52,12 +72,12 @@ impl GroundMap {
         let origin = ((center - Vec2::splat(half)) / cell).floor() * cell;
         let span = (center + Vec2::splat(half) - origin).max_element();
         let n = ((span / cell).ceil() as u32 + 1).clamp(2, 1024);
-        let data = (0..n * n)
+        let both: Vec<([f32; 4], f32)> = (0..n * n)
             .into_par_iter()
             .map(|i| {
                 let x = origin.x + (i % n) as f32 * cell;
                 let z = origin.y + (i / n) as f32 * cell;
-                let [h, green, grain, wild] = sample(x, z);
+                let [h, green, grain, wild, soil] = sample(x, z);
                 let unit = |v: f32| {
                     if v.is_finite() {
                         v.clamp(0.0, 1.0)
@@ -65,19 +85,24 @@ impl GroundMap {
                         0.0
                     }
                 };
-                [
-                    if h.is_finite() { h } else { 0.0 },
-                    unit(green),
-                    unit(grain),
-                    unit(wild),
-                ]
+                (
+                    [
+                        if h.is_finite() { h } else { 0.0 },
+                        unit(green),
+                        unit(grain),
+                        unit(wild),
+                    ],
+                    unit(soil),
+                )
             })
             .collect();
+        let (data, soil) = both.into_iter().unzip();
         Self {
             origin,
             cell,
             n,
             data,
+            soil,
         }
     }
 
@@ -252,5 +277,17 @@ mod land_top_tests {
         assert_eq!(top.sample(-3.0, 0.0), Some(0.0));
         assert_eq!(top.sample(-20.0, 0.0), Some(100.0));
         assert_eq!(top.sample(200.0, 0.0), None);
+    }
+
+    #[test]
+    fn the_soil_rides_along_with_the_cover() {
+        let map = GroundMap::build_with_soil(Vec2::ZERO, 4.0, 2.0, &|x, _| {
+            [0.0, 0.5, 0.0, 0.0, if x < 0.0 { 1.0 } else { 0.0 }]
+        });
+        assert_eq!(map.soil.len(), map.data.len());
+        assert_eq!(map.soil[0], 1.0);
+        assert_eq!(*map.soil.last().unwrap(), 0.0);
+        let plain = GroundMap::build_with(Vec2::ZERO, 4.0, 2.0, &|_, _| [0.0, 0.5, 0.0, 0.0]);
+        assert!(plain.soil.is_empty());
     }
 }

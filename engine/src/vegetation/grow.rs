@@ -62,7 +62,7 @@ impl Part {
         });
         (self.verts.len() - 1) as u32
     }
-    fn tri(&mut self, a: u32, b: u32, c: u32) {
+    pub(super) fn tri(&mut self, a: u32, b: u32, c: u32) {
         self.tris.push([a, b, c]);
     }
     pub fn max_y(&self) -> f32 {
@@ -548,6 +548,23 @@ fn tube(
     }
 }
 
+/// A bark tube through `pts` tapering from `r0` to `r1` (stems of shrubs
+/// and hedges), swaying by `wind` at its far end.
+pub(super) fn tube_along(
+    part: &mut Part,
+    pts: &[Vec3],
+    r0: f32,
+    r1: f32,
+    strip: u32,
+    radial: u32,
+    wind: f32,
+) {
+    let b = Branch::new(pts.to_vec(), r0, r1, 1, 0.0, 1.0);
+    let max_path = b.len().max(1e-3) / wind.max(1e-3);
+    let seed = (pts[0].x * 97.0).abs() as u32;
+    tube(part, &b, radial, strip, max_path, None, None, seed);
+}
+
 fn build_wood(cfg: &SpeciesCfg, sk: &Skeleton, seed: u32, max_level: usize) -> Part {
     let mut part = Part::default();
     for (i, b) in sk.branches.iter().enumerate() {
@@ -594,7 +611,7 @@ fn cell_uv(cell: u32, u: f32, v: f32, wide_cells: f32) -> [f32; 2] {
     let m = 0.006;
     [
         (cx + m + u * (wide_cells - 2.0 * m)) / ATLAS_GRID as f32,
-        (cy + 1.0 - m - v * (1.0 - 2.0 * m)) / ATLAS_GRID as f32,
+        (cy + 1.0 - m - v * (1.0 - 2.0 * m)) / super::atlas::LEAF_ROWS as f32,
     ]
 }
 
@@ -638,6 +655,9 @@ pub(super) fn add_card(
 
 /// `keep`: fraction of tufts kept (coarser levels), each grown to hold the leaf area.
 fn build_leaves(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> Part {
+    if cfg.card_mode == CardMode::Hang {
+        return build_curtains(cfg, sk, rng, keep);
+    }
     let mut part = Part::default();
     let env = sk.env;
     let leaf_levels = cfg
@@ -694,7 +714,7 @@ fn build_leaves(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> Pa
                         (UP * 0.9 + tan * 0.6 + outward * 0.3 + rng.on_sphere() * 0.45).normalize();
                     (axis, rng.on_sphere())
                 }
-                CardMode::Cluster => {
+                CardMode::Cluster | CardMode::Hang => {
                     let rnd = rng.on_sphere();
                     let axis = (tan * 0.55 + outward * 0.5 + rnd * 0.75 + UP * 0.25).normalize();
                     (axis, UP * 0.7 + sph * 0.5 + rng.on_sphere() * 0.8)
@@ -817,6 +837,117 @@ fn build_leaves(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> Pa
                 (t * tl / sk.max_path).max(0.3),
                 0.95,
             );
+        }
+    }
+    part
+}
+
+/// A weeping crown: from the leafy branches hang tresses, each a bunch of
+/// chains of tall cards (strands drawn base up in the cell, so a card's
+/// top is where it hangs from), the first card leaning out over the dome,
+/// the rest falling nearly straight. Each tress has its own hem, lower on
+/// the outside (0.3 m) than near the trunk (3 m), its middle strands
+/// longest, so the hem is ragged and the trunk shows between tresses.
+/// About `cfg.cards` cards in all; `keep` < 1 keeps that share of the
+/// chains, each wider, and every chain draws the same random numbers either
+/// way, so the coarser levels hang in the same places.
+fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> Part {
+    let mut part = Part::default();
+    let env = sk.env;
+    let leaf_levels = cfg
+        .leaf_levels
+        .clone()
+        .unwrap_or_else(|| vec![cfg.levels.len()]);
+    let card_w = cfg.leaf_size * 0.95;
+    let card_h = cfg.leaf_size * 2.0;
+    let step = card_h * 0.82;
+    let horiz = |p: Vec3| Vec3::new(p.x - env.cx, 0.0, p.z - env.cz);
+    // The tresses: one per leafy branch, from its outer part, about seven
+    // strands to a metre.
+    struct Tress {
+        from: Vec<(Vec3, f32, f32)>,
+        hem: f32,
+        bare: bool,
+    }
+    let mut tresses: Vec<Tress> = Vec::new();
+    for b in sk
+        .branches
+        .iter()
+        .filter(|b| leaf_levels.contains(&b.level))
+    {
+        let len = b.len();
+        let start = cfg.leaf_start.max(if b.children > 0 { 0.55 } else { 0.0 });
+        let n = ((len * (1.0 - start) * 7.0).ceil() as u32).max(1);
+        let mut from = Vec::new();
+        for i in 0..n {
+            let t = start + (1.0 - start) * ((i as f32 + 0.5) / n as f32);
+            let (p, _, _) = b.sample(t);
+            let along = (i as f32 + 0.5) / n as f32;
+            from.push((p, ((b.d0 + t * len) / sk.max_path).max(0.35), along));
+        }
+        let (tip, _, _) = b.sample(1.0);
+        let dist = (horiz(tip).length() / env.rx.max(0.1)).clamp(0.0, 1.0);
+        let hem = 0.3 + 2.7 * (1.0 - dist).powf(1.5) + rng.range(0.0, 0.9);
+        // A few tresses never formed: gaps to see the trunk through.
+        let bare = rng.chance(0.14) || (dist < 0.35 && rng.chance(0.7));
+        tresses.push(Tress { from, hem, bare });
+    }
+    let cards_of = |y: f32, hem: f32| ((y - hem) / step).ceil().max(1.0);
+    let total: f32 = tresses
+        .iter()
+        .filter(|t| !t.bare)
+        .flat_map(|t| t.from.iter().map(move |(p, _, _)| cards_of(p.y, t.hem)))
+        .sum();
+    let share = (cfg.cards.unwrap_or(2000) as f32 / total.max(1.0)).min(1.0);
+    let grow = (1.0 / keep).powf(0.5);
+    for tress in &tresses {
+        for &(p0, w0, along) in &tress.from {
+            let hangs = !tress.bare && rng.float() < share;
+            let kept = rng.float() < keep;
+            // The middle of a tress hangs longest.
+            let hem = tress.hem + 0.9 * (2.0 * along - 1.0).powi(2) + rng.range(-0.25, 0.35);
+            let jitter = rng.on_sphere() * 0.1;
+            let tint = rng.float();
+            let flip = rng.chance(0.5);
+            let turn = rng.range(-0.6, 0.6);
+            let reach = rng.range(0.0, 0.3);
+            let mut out = horiz(p0);
+            let dist = out.length() / env.rx.max(0.1);
+            out = out.normalize_or(Vec3::X);
+            let side = Quat::from_axis_angle(UP, turn) * out.cross(UP);
+            // Outer strands lean out first, inner ones fall straight.
+            let mut arch = 0.85 * dist.clamp(0.2, 1.0);
+            let mut q = p0 + out * reach;
+            let mut k = 0;
+            while q.y > hem && k < 14 {
+                let h = card_h * rng.range(0.85, 1.15) * if keep < 1.0 { grow.sqrt() } else { 1.0 };
+                let down = (-UP * (1.0 - arch) + out * arch + jitter).normalize();
+                let (env_n, d) = env.shade(q);
+                let sph = (out * 0.8 + UP * 0.25 + env_n * 0.4).normalize();
+                let occ = (0.7 * (1.0 - smoothstep(0.25, 1.0, d.max(dist)))
+                    + 0.2 * (1.0 - (q.y / env.base.max(1.0)).clamp(0.0, 1.0)))
+                .clamp(0.0, 1.0);
+                if hangs && kept {
+                    add_card(
+                        &mut part,
+                        q,
+                        down,
+                        side,
+                        card_w * if keep < 1.0 { grow } else { 1.0 },
+                        h,
+                        cfg.leaf_cell,
+                        sph,
+                        out,
+                        (w0 + k as f32 * 0.12).min(1.0),
+                        tint,
+                        occ,
+                        flip,
+                    );
+                }
+                q += down * h * 0.82;
+                arch *= 0.45;
+                k += 1;
+            }
         }
     }
     part
@@ -1412,9 +1543,15 @@ pub(crate) struct GrownLods {
     /// Coarser wood (trunk and main limbs) and every other leaf tuft, larger.
     pub mid_wood: Part,
     pub mid_leaves: Part,
+    /// Weeping crowns: the far level is a few wide curtain cards on the
+    /// trunk (textured), not a hull, so a far willow still weeps.
+    pub far_curtains: Option<(Part, Part)>,
+    /// Hanging moss on the limbs (near, mid, far), when asked for.
+    pub moss: Option<(Part, Part, Part)>,
 }
 
-pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
+/// `moss`: how much hanging moss the limbs carry (0 none .. 1 shrouded).
+pub(crate) fn grow(kind: Kind, variant: u32, moss: f32) -> GrownLods {
     if kind == Kind::Tree(super::TreeSpecies::Palm) {
         let (near, mid_wood) = build_palm(variant);
         let mid_leaves = near.leaves.clone();
@@ -1422,6 +1559,8 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
             near,
             mid_wood,
             mid_leaves,
+            far_curtains: None,
+            moss: None,
         };
     }
     let cfg = species_cfg(kind, variant);
@@ -1433,6 +1572,30 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
     let far = build_far(&cfg, &sk, &leaves);
     let mid_wood = build_wood(&cfg, &sk, seed, cfg.levels.len().saturating_sub(1).max(1));
     let mid_leaves = build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.5);
+    // Far off, a weeping crown and a worn (mossed) one are a few cards on
+    // the bare limbs, not a hull: a hull reads as a round, healthy ball.
+    let far_curtains = (cfg.card_mode == CardMode::Hang || moss > 0.0).then(|| {
+        (
+            build_wood(
+                &cfg,
+                &sk,
+                seed,
+                if cfg.card_mode == CardMode::Hang {
+                    0
+                } else {
+                    1
+                },
+            ),
+            build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.06),
+        )
+    });
+    let moss = (moss > 0.0).then(|| {
+        (
+            build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
+            build_moss(&sk, moss, &mut rng.fork("moss"), 0.5),
+            build_moss(&sk, moss, &mut rng.fork("moss"), 0.15),
+        )
+    });
     let height = sk.height.max(leaves.max_y());
     GrownLods {
         near: Grown {
@@ -1445,7 +1608,92 @@ pub(crate) fn grow(kind: Kind, variant: u32) -> GrownLods {
         },
         mid_wood,
         mid_leaves,
+        far_curtains,
+        moss,
     }
+}
+
+/// The leaf cell of hanging moss.
+pub(super) const CELL_MOSS: u32 = 20;
+/// The dense moss cell for far cards.
+pub(super) const CELL_MOSS_FAR: u32 = 21;
+
+/// Hanging moss (old man's beard): beards of grey-green threads hanging
+/// from the limbs, one to three cards long, thicker towards the inside of
+/// the crown and on the lower limbs. `amount` 0..1; `keep` as for leaves.
+fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
+    let mut part = Part::default();
+    let env = sk.env;
+    let grow = (1.0 / keep).powf(0.5);
+    // Every limb drips: beards all along the main limbs and branches (and
+    // the upper trunk), so a shrouded tree reads as a dark shaggy mass.
+    for b in sk.branches.iter() {
+        let len = b.len();
+        let per_m = match b.level {
+            0 => 0.8,
+            1 => 4.2,
+            _ => 3.0,
+        };
+        let want = len * amount.clamp(0.0, 1.0) * per_m;
+        let mut n = want.floor() as u32;
+        if rng.float() < want.fract() {
+            n += 1;
+        }
+        for _ in 0..n {
+            let t = rng.range(if b.level == 0 { 0.45 } else { 0.1 }, 1.0);
+            let kept = rng.float() < keep;
+            let (p, tan, r) = b.sample(t);
+            let mut out = Vec3::new(p.x - env.cx, 0.0, p.z - env.cz);
+            let dist = out.length() / env.rx.max(0.1);
+            out = out.normalize_or(Vec3::X);
+            let side = tan.cross(UP).normalize_or(out.cross(UP));
+            // Narrow beards, two cards crossed so a beard has body from
+            // every side and never reads as a flat flag.
+            // (Far cards stay wide, with the dense cell.)
+            let w = if keep < 0.5 {
+                rng.range(0.6, 1.05) * grow
+            } else {
+                rng.range(0.32, 0.55) * if keep < 1.0 { grow } else { 1.0 }
+            };
+            let jitter = rng.on_sphere() * 0.12;
+            let tint = rng.float();
+            let flip = rng.chance(0.5);
+            let q = p - UP * r;
+            let w0 = ((b.d0 + t * len) / sk.max_path).max(0.4);
+            // Long beards, cut short above the ground.
+            let h = rng.range(1.6, 4.4).min(q.y - 0.35);
+            let down = (-UP + jitter).normalize();
+            let across = down.cross(side).normalize_or(out);
+            let occ = 0.18 * (1.0 - dist.clamp(0.0, 1.0));
+            if kept && h > 0.5 {
+                for (k, card_side) in
+                    [side, across]
+                        .into_iter()
+                        .enumerate()
+                        .take(if keep < 0.5 { 1 } else { 2 })
+                {
+                    // The crossed card a little narrower and shorter.
+                    let s = 1.0 - 0.2 * k as f32;
+                    add_card(
+                        &mut part,
+                        q,
+                        down,
+                        card_side,
+                        w * s,
+                        h * s,
+                        if keep < 0.5 { CELL_MOSS_FAR } else { CELL_MOSS },
+                        (out + UP * 0.3).normalize(),
+                        out,
+                        w0,
+                        tint,
+                        occ,
+                        flip ^ (k == 1),
+                    );
+                }
+            }
+        }
+    }
+    part
 }
 
 // -------------------------------------------------------------------------

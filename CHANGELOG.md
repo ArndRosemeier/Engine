@@ -7,6 +7,42 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.264 (2026-12-10)
+
+- Fen moss up close: beards of separate thin strands you see through, two crossed narrow cards, a lighter grey-green than the bark; distant trees keep a dense moss card. Vegetation view ENGINE_VEG_NEW=11 looks up into a fen oak.
+
+## 0.263 (2026-12-10)
+
+- Water can mirror less: WaterLook::reflections (1 = clean water; the swamp preset 0.55) for scummy bog pools whose murky colour shows even at a low angle
+
+## 0.262 (2026-12-10)
+
+- Fen trees shrouded in moss: long dark grey-green beards hang all along every limb and the upper trunk (far off too), the crown thinner, so a fen oak reads as a dark shaggy mass
+
+## 0.261 (2026-12-10)
+
+- Fen tussocks: a dark, lumpy moss cushion mostly hidden under denser, duller sedge (no sun glowing through); worn trees far off keep a few thin sickly cards on bare limbs instead of a round green hull
+
+## 0.260 (2026-12-10)
+
+- By day the Pale Crown's debris is only a soft ghost of a ribbon: no star-like shards, no Milky-Way streaks in an afternoon sky
+
+## 0.259 (2026-12-10)
+
+- Fen trees the opposite of pristine: hanging moss beards, moss and lichen on bark, thin sickly yellow-olive crowns, dead lichen-crusted snags and mossy logs (tree_model_decayed, Decay); fen tussocks (moss cushion and sedge) as a GPU ground scatter kind (ScatterKind::Tussock)
+
+## 0.258 (2026-12-10)
+
+- Ground under thin grass can keep its own painted colour (GroundCover::soil), for bogs, red earth and ash
+
+## 0.257 (2026-12-10)
+
+- War towns lie littered: bones, fallen blocks and dry scrub down every street, more bone totems; village view lane
+
+## 0.256 (2026-12-10)
+
+- Weeping willows that weep (tresses of hanging strands to the ground, near and far) and hedgerows: clipped or grown-out hedge sections, on an earth bank or in blossom, that join along a line (hedge_model, places_along, solids)
+
 ## 0.255 (2026-12-10)
 
 - Cloth simulation overhaul (Phase 3): automatic low-res meshopt proxy simulation cages (~180 particles, 5x-9x reduction, ~11x speedup) with joint-aware attribute preservation, barycentric + normal-offset skin-wrap bindings, GPU skin-wrap in cs_skin, and 5x-10x smaller per-frame cloth_buf uploads

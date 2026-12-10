@@ -9,7 +9,12 @@
 //! `ENGINE_ROCKS_CLOSE=1` looks at the rocks up close, `ENGINE_VEG_NEW=1` at
 //! the newest species (spruce and fir) and `ENGINE_VEG_NEW=2` at the trees in bloom,
 //! `ENGINE_VEG_NEW=3` at a patch of ferns, `ENGINE_VEG_NEW=4` at the ponderosa pines,
-//! `ENGINE_VEG_NEW=5` at a bed of reeds.
+//! `ENGINE_VEG_NEW=5` at a bed of reeds, `ENGINE_VEG_NEW=6` at weeping willows,
+//! `ENGINE_VEG_NEW=7` at hedgerows (clipped, grown out on a bank, in blossom)
+//! `ENGINE_VEG_NEW=8` at the willows and hedges from further off and
+//! `ENGINE_VEG_NEW=9` at a fen wood: mossy, sickly oaks and willows, dead
+//! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
+//! the fen wood far off and `ENGINE_VEG_NEW=11` up into a fen oak's moss.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -97,6 +102,90 @@ fn main() -> EngineResult<()> {
                     .collect::<EngineResult<Vec<Place>>>()?;
                 let id = world.spawn_lod(reed_model(v)?.lod_levels())?;
                 world.set_lod_places(id, &reeds)?;
+            }
+            // Weeping willows (view ENGINE_VEG_NEW=6).
+            for (i, (x, z)) in [(400.0, 34.0), (416.0, 44.0), (386.0, 48.0)]
+                .into_iter()
+                .enumerate()
+            {
+                let model = tree_model(TreeSpecies::Willow, 20 + i as u32)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 120.0)?])?;
+            }
+            // Hedgerows (view ENGINE_VEG_NEW=7): a clipped one, a grown-out
+            // one on a bank, and one in blossom turning a corner.
+            let lines: [(Hedge, Vec<Vec3>); 3] = [
+                (
+                    Hedge::trimmed(),
+                    vec![Vec3::new(440.0, 0.0, 14.0), Vec3::new(480.0, 0.0, 14.0)],
+                ),
+                (
+                    Hedge::wild().bank(0.6),
+                    vec![Vec3::new(436.0, 0.0, 24.0), Vec3::new(484.0, 0.0, 24.0)],
+                ),
+                (
+                    Hedge::wild().bloom(Bloom::new(rgb(246, 242, 228), 0.35)),
+                    vec![
+                        Vec3::new(440.0, 0.0, 36.0),
+                        Vec3::new(470.0, 0.0, 36.0),
+                        Vec3::new(476.0, 0.0, 60.0),
+                    ],
+                ),
+            ];
+            for (hedge, line) in lines {
+                for v in 0..3u32 {
+                    let model = hedge_model(&hedge, v)?;
+                    let mine: Vec<Place> = model
+                        .places_along(&line, |_, _| 0.0)
+                        .into_iter()
+                        .skip(v as usize)
+                        .step_by(3)
+                        .collect();
+                    let id = world.spawn_lod(model.lod_levels())?;
+                    world.set_lod_places(id, &mine)?;
+                }
+            }
+            // A fen wood (view ENGINE_VEG_NEW=9): worn, mossy, sickly, dead.
+            let fen = [
+                (TreeSpecies::Oak, Decay::fen(), 499.0, 36.0),
+                (
+                    TreeSpecies::Willow,
+                    Decay {
+                        sparse: 0.25,
+                        ..Decay::fen()
+                    },
+                    512.0,
+                    38.0,
+                ),
+                (TreeSpecies::Oak, Decay::dead(), 524.0, 36.0),
+                (TreeSpecies::Oak, Decay::fen(), 536.0, 38.0),
+                (TreeSpecies::Spruce, Decay::dead(), 548.0, 36.0),
+                (
+                    TreeSpecies::Birch,
+                    Decay {
+                        sparse: 0.6,
+                        ..Decay::fen()
+                    },
+                    560.0,
+                    38.0,
+                ),
+            ];
+            for (i, (species, decay, x, z)) in fen.into_iter().enumerate() {
+                let model = tree_model_decayed(species, 30 + i as u32, &decay)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 77.0)?])?;
+            }
+            for (i, (log, x, z)) in [
+                (true, 526.0, 20.0),
+                (false, 540.0, 22.0),
+                (true, 512.0, 24.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let model = deadwood_model_mossy(TreeSpecies::Oak, i as u32, log, 1.0)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 50.0)?])?;
             }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
@@ -190,7 +279,25 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "5" {
+            if which == "11" {
+                // Under a fen oak, looking up into its moss beards.
+                world.look_first_person(Vec3::new(533.0, 2.5, 28.0), 20.0, 18.0);
+            } else if which == "10" {
+                // The fen wood far off: thin, sickly crowns, not green balls.
+                world.look_first_person(Vec3::new(530.0, 6.0, -190.0), 0.0, 1.5);
+            } else if which == "9" {
+                // The fen wood.
+                world.look_first_person(Vec3::new(530.0, 4.0, -6.0), 0.0, 6.0);
+            } else if which == "8" {
+                // Willows and hedges from further off, a little above.
+                world.look_first_person(Vec3::new(432.0, 9.0, -40.0), 0.0, -8.0);
+            } else if which == "7" {
+                // Hedgerows from standing height.
+                world.look_first_person(Vec3::new(431.0, 2.2, 2.0), 52.0, -6.0);
+            } else if which == "6" {
+                // Weeping willows, whole.
+                world.look_first_person(Vec3::new(402.0, 2.0, 6.0), 0.0, 8.0);
+            } else if which == "5" {
                 // Reeds from standing height.
                 world.look_first_person(Vec3::new(340.0, 1.6, 4.0), 0.0, -6.0);
             } else if which == "4" {

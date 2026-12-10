@@ -2177,7 +2177,7 @@ impl WorldStream {
                 })
             };
             self.pool.spawn(move || {
-                let map = crate::ground_map::GroundMap::build_with(c, half, cell, &|x, z| {
+                let map = crate::ground_map::GroundMap::build_with_soil(c, half, cell, &|x, z| {
                     let h = gen.height(x, z);
                     // No grass under water: it stops at the waterline.
                     let dry = gen.water_level(x, z).map_or(1.0, |level| {
@@ -2185,7 +2185,8 @@ impl WorldStream {
                         t * t * (3.0 - 2.0 * t)
                     });
                     let beach = off_beach(h) * dry;
-                    let green = match gen.ground_cover(x, z) {
+                    let cover = gen.ground_cover(x, z);
+                    let green = match cover {
                         Some(g) if h > g.snow_line => 0.0,
                         Some(g) => g.green,
                         None => 1.0,
@@ -2195,6 +2196,7 @@ impl WorldStream {
                         beach * green,
                         beach * gen.grain(x, z),
                         beach * gen.wild(x, z),
+                        cover.map_or(0.0, |g| g.soil),
                     ]
                 });
                 let _ = tx.send(JobOut::Ground { level, map });
@@ -2581,6 +2583,7 @@ mod tests {
             Some(GroundCover {
                 green: (1.0 - x / 1000.0).clamp(0.0, 1.0),
                 snow_line: 5.0,
+                soil: 0.0,
             })
         }
     }
