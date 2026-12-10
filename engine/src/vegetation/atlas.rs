@@ -1609,7 +1609,7 @@ fn leaf_atlas() -> Vec<u8> {
             let x0 = r.range(-100.0, 100.0) * r.range(0.4, 1.0);
             let mid = (1.0 - (x0 / 104.0).abs()).powf(0.8);
             let len = (0.18 + 0.8 * mid * r.range(0.55, 1.0)) * 248.0;
-            let col = with_jitter([84.0, 14.0, 40.0], &mut r, 14.0, 6.0, 8.0);
+            let col = with_jitter([82.0, 12.0, 31.0], &mut r, 14.0, 5.0, 6.0);
             let w = r.range(1.6, 3.2);
             let (phase, amp) = (r.range(0.0, 6.0), r.range(2.0, 6.0));
             let drift = -x0 * r.range(0.1, 0.35);

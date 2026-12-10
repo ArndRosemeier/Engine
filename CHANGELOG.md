@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.262 (2026-12-10)
+
+- Fen trees shrouded in moss: long dark grey-green beards hang all along every limb and the upper trunk (far off too), the crown thinner, so a fen oak reads as a dark shaggy mass
+
 ## 0.261 (2026-12-10)
 
 - Fen tussocks: a dark, lumpy moss cushion mostly hidden under denser, duller sedge (no sun glowing through); worn trees far off keep a few thin sickly cards on bare limbs instead of a round green hull
