@@ -222,6 +222,10 @@ impl World {
         Ok(())
     }
 
+    /// Open or shut a portal's view (and its crossing). Cheap enough to do
+    /// every cast: the openings stay what they are (holes, never drawn as
+    /// meshes), so the renderer's lists need no rebuild; link the openings
+    /// you need once with [`Self::create_portal`] and switch them here.
     pub fn set_portal_enabled(&mut self, id: PortalId, enabled: bool) -> EngineResult<()> {
         let portal = self
             .portals
@@ -229,7 +233,6 @@ impl World {
             .find(|p| p.id == id)
             .ok_or_else(|| EngineError::InvalidValue(format!("unknown portal {id:?}")))?;
         portal.set_enabled(enabled);
-        self.bump_render_epoch();
         Ok(())
     }
 

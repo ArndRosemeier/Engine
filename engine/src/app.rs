@@ -795,6 +795,7 @@ impl App {
                     hidden: gpu.occlusion_hidden,
                     doorways: gpu.portal_views,
                     doorways_hidden: gpu.portal_views_hidden,
+                    doorway_particle_views: gpu.portal_particle_views,
                 });
             let mut notes = self.world.take_hitch_spans();
             let loads = crate::cpu_trace::take_main_thread_loads();

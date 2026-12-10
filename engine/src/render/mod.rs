@@ -28,6 +28,7 @@ mod particle_sort;
 mod particles_gpu;
 mod pipeline;
 pub(crate) use ground_paint::SWARD_GONE_AT;
+pub(crate) use particles_gpu::PARTICLE_SPACE_LIMIT;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
 mod motion;
 pub(crate) mod pipeline_cache;
@@ -147,6 +148,8 @@ pub struct GpuFrameStats {
     /// far side because something hid them (see `portal_sight`).
     pub portal_views: u32,
     pub portal_views_hidden: u32,
+    /// Portal views into another space that drew that space's particles.
+    pub portal_particle_views: u32,
     /// Sun cascades drawn anew this frame (0 to 3).
     pub shadow_cascades_drawn: u32,
     /// Of those, how many reused their cached static casters.

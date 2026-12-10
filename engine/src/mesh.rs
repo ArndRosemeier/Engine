@@ -1078,6 +1078,85 @@ impl Mesh {
         Ok(mesh)
     }
 
+    /// How much of the far side a portal opening shows, 0..1 (default 1).
+    /// Below 1 the view through it is see-through: the opening marks a
+    /// share of its pixels in a pattern that moves every frame, and TAA
+    /// blends them with what stands behind it (a rift one still sees the
+    /// target through). Without TAA the pattern shows as a fine dither.
+    pub fn opening_opacity(mut self, opacity: f32) -> EngineResult<Self> {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(EngineError::InvalidMesh(
+                "opening opacity must be between 0 and 1".into(),
+            ));
+        }
+        for c in &mut self.colors {
+            c.w = opacity;
+        }
+        Ok(self)
+    }
+
+    /// The edge of a torn opening (see [`Self::rift_opening`]): points in
+    /// the x/y plane, clockwise seen from `+Z`. Grow it for a rim round the
+    /// opening.
+    pub fn rift_outline(width: f32, height: f32, jag: f32, seed: u32) -> EngineResult<Vec<Vec3>> {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Err(EngineError::InvalidMesh(
+                "rift width and height must be finite and > 0".into(),
+            ));
+        }
+        if !jag.is_finite() || !(0.0..=0.5).contains(&jag) {
+            return Err(EngineError::InvalidMesh(
+                "rift jag must be between 0 and 0.5".into(),
+            ));
+        }
+        fn hash(mut x: u32) -> f32 {
+            x ^= x >> 16;
+            x = x.wrapping_mul(0x7feb_352d);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x846c_a68b);
+            x ^= x >> 16;
+            x as f32 / u32::MAX as f32
+        }
+        const SIDES: u32 = 48;
+        Ok((0..SIDES)
+            .map(|i| {
+                let a = i as f32 / SIDES as f32 * std::f32::consts::TAU;
+                // A lens: wide in the middle, pinched to points at top and bottom.
+                let (sx, cy) = (a.sin(), a.cos());
+                let lens = (1.0 - cy.abs()).powf(0.35) * 0.95 + 0.05;
+                let tear =
+                    1.0 - jag * hash(seed.wrapping_mul(0x9e37_79b9) ^ i.wrapping_mul(0x85eb_ca6b));
+                Vec3::new(
+                    sx * lens * tear * width * 0.5,
+                    cy * tear.sqrt() * height * 0.5,
+                    0.0,
+                )
+            })
+            .collect())
+    }
+
+    /// A torn opening for a portal: a tall lens with a ragged edge, facing
+    /// `+Z` like [`Self::opening`]. `jag` is how ragged the edge is (0 smooth,
+    /// 0.3 strongly torn), `seed` picks the tear. Give both ends of a portal
+    /// the same mesh and scale them together to open and close it.
+    pub fn rift_opening(width: f32, height: f32, jag: f32, seed: u32) -> EngineResult<Self> {
+        let outline = Self::rift_outline(width, height, jag, seed)?;
+        let mut mesh = Self::new();
+        let centre = mesh.add_point((0.0, 0.0, 0.0))?;
+        let mut rim = Vec::with_capacity(outline.len());
+        for p in outline {
+            rim.push(mesh.add_point(p)?);
+        }
+        for &p in rim.iter().chain([centre].iter()) {
+            mesh.set_point_color(p, Color::rgb(0, 0, 0))?;
+        }
+        for i in 0..rim.len() {
+            // Counter-clockwise seen from +Z: the outline runs clockwise.
+            mesh.add_triangle(centre, rim[(i + 1) % rim.len()], rim[i])?;
+        }
+        Ok(mesh)
+    }
+
     pub fn point_count(&self) -> usize {
         self.points.len()
     }
@@ -2137,6 +2216,31 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[cfg(test)]
+mod rift_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn a_rift_is_a_closed_lens_facing_z_and_opacity_reaches_every_point() {
+        let m = Mesh::rift_opening(1.6, 2.6, 0.22, 7).unwrap();
+        let built = m.build();
+        // Every triangle faces +Z (counter-clockwise seen from the front).
+        for t in built.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| built.positions[i as usize]);
+            assert!((b - a).cross(c - a).z > 0.0, "a rift triangle faces away");
+        }
+        let (w, h) = crate::portal::opening_extents(&built);
+        assert!(
+            w > 0.5 && w <= 0.8 && h > 1.0 && h <= 1.3,
+            "extents {w} x {h}"
+        );
+        let see = m.opening_opacity(0.6).unwrap();
+        assert!(see.colors.iter().all(|c| (c.w - 0.6).abs() < 1e-6));
+        assert!(Mesh::rift_opening(1.0, 1.0, 0.7, 1).is_err());
+    }
 }
 
 #[cfg(test)]

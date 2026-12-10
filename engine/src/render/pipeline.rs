@@ -3466,12 +3466,17 @@ pub fn create_bindless_pipelines(
     }
 }
 
-/// A custom material's GPU side: its two pipelines (solid and blended) and
+/// A custom material's GPU side: its pipelines (solid and blended, each also
+/// stencil-masked for portal views) and
 /// the uniform buffer holding its four params.
 pub struct GpuCustomMaterial {
     pub revision: u64,
     pub opaque: wgpu::RenderPipeline,
     pub blend: wgpu::RenderPipeline,
+    /// The same two, drawn only inside a portal opening (stencil-masked),
+    /// for a space seen through a doorway or a rift.
+    pub opaque_portal: wgpu::RenderPipeline,
+    pub blend_portal: wgpu::RenderPipeline,
     pub params: wgpu::Buffer,
     pub bind: wgpu::BindGroup,
 }
@@ -3510,7 +3515,7 @@ pub fn create_custom_material(
         bind_group_layouts: &[scene_layouts[0], scene_layouts[1], params_layout],
         push_constant_ranges: &[],
     });
-    let make = |blend: wgpu::BlendState, solid: bool| {
+    let make = |blend: wgpu::BlendState, solid: bool, masked: bool| {
         let constants: &[(&str, f64)] = if solid {
             &[("CUSTOM_MATERIAL", 1.0)]
         } else {
@@ -3548,7 +3553,11 @@ pub fn create_custom_material(
                 cull_mode: if solid { Some(wgpu::Face::Back) } else { None },
                 ..Default::default()
             },
-            depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked_write(solid)),
+            depth_stencil: Some(if masked {
+                super::stencil::scene_depth_stencil_masked_write(solid)
+            } else {
+                super::stencil::scene_depth_stencil_unmasked_write(solid)
+            }),
             multisample: super::stencil::scene_multisample(false),
             multiview: None,
             cache: crate::render::pipeline_cache::get(device).as_ref(),
@@ -3569,8 +3578,10 @@ pub fn create_custom_material(
     });
     GpuCustomMaterial {
         revision: 0,
-        opaque: make(wgpu::BlendState::REPLACE, true),
-        blend: make(wgpu::BlendState::ALPHA_BLENDING, false),
+        opaque: make(wgpu::BlendState::REPLACE, true, false),
+        blend: make(wgpu::BlendState::ALPHA_BLENDING, false, false),
+        opaque_portal: make(wgpu::BlendState::REPLACE, true, true),
+        blend_portal: make(wgpu::BlendState::ALPHA_BLENDING, false, true),
         params,
         bind,
     }

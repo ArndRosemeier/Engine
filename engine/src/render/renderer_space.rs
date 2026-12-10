@@ -293,11 +293,15 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Skinned);
 
         // Solid meshes with a game's custom material: each with its own
-        // pipeline and params, the whole mesh (not in portal views yet).
-        if !portal_mask {
+        // pipeline and params, the whole mesh; in portal views the
+        // stencil-masked twin, so a pocket space behind a rift keeps its looks.
+        {
             for i in 0..self.draw_custom.len() {
                 let draw = self.draw_custom[i];
                 let (TransparentDraw::Mesh(id) | TransparentDraw::Batch(id)) = draw;
+                if !entity_in_space(world, id, space) {
+                    continue;
+                }
                 let entity = world.entity(id).expect("draw list is live");
                 let Some(SurfaceMaterialRef::Custom(mid)) = entity.material else {
                     continue;
@@ -309,7 +313,11 @@ impl Renderer {
                     .albedo
                     .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
                     .unwrap_or(&self.pipelines.white_albedo);
-                pass.set_pipeline(&custom.opaque);
+                pass.set_pipeline(if portal_mask {
+                    &custom.opaque_portal
+                } else {
+                    &custom.opaque
+                });
                 pass.set_bind_group(1, albedo, &[]);
                 pass.set_bind_group(2, &custom.bind, &[]);
                 match draw {
@@ -424,8 +432,12 @@ impl Renderer {
                     pass.set_bind_group(1, albedo, &[]);
                     if let Some(SurfaceMaterialRef::Custom(mid)) = entity.material {
                         // A see-through custom material: its own pipeline, whole mesh.
-                        if let (false, Some(custom)) = (portal_mask, self.gpu_custom.get(&mid)) {
-                            pass.set_pipeline(&custom.blend);
+                        if let Some(custom) = self.gpu_custom.get(&mid) {
+                            pass.set_pipeline(if portal_mask {
+                                &custom.blend_portal
+                            } else {
+                                &custom.blend
+                            });
                             pass.set_bind_group(2, &custom.bind, &[]);
                             submit_mesh_draw(
                                 pass,
@@ -476,8 +488,12 @@ impl Renderer {
                         .unwrap_or(&self.pipelines.white_albedo);
                     pass.set_bind_group(1, albedo, &[]);
                     if let Some(SurfaceMaterialRef::Custom(mid)) = entity.material {
-                        if let (false, Some(custom)) = (portal_mask, self.gpu_custom.get(&mid)) {
-                            pass.set_pipeline(&custom.blend);
+                        if let Some(custom) = self.gpu_custom.get(&mid) {
+                            pass.set_pipeline(if portal_mask {
+                                &custom.blend_portal
+                            } else {
+                                &custom.blend
+                            });
                             pass.set_bind_group(2, &custom.bind, &[]);
                             submit_batch_draw(
                                 pass,

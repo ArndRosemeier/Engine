@@ -1884,6 +1884,9 @@ pub struct OcclusionStats {
     /// their far side because something hid the opening.
     pub doorways: u32,
     pub doorways_hidden: u32,
+    /// Views through a doorway or rift into another space that drew that
+    /// space's particles this frame.
+    pub doorway_particle_views: u32,
 }
 
 /// When occlusion culling runs ([`World::set_occlusion_mode`]).

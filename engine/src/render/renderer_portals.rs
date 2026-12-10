@@ -287,6 +287,23 @@ impl Renderer {
         // view above put this level's draw lists back when it was done.
         pass.set_stencil_reference(u32::from(level));
         self.draw_space_see_through(pass, world, space, main_cull, view, scene);
+
+        // Particles of a space seen through an opening (a pocket world's
+        // motes and embers): drawn here, inside the opening, with this
+        // view's camera. The main space's own particles draw after the scene.
+        if level > 0 && space != world.living_in() && self.particles.is_active() {
+            let aspect = self
+                .view_aspect
+                .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
+            let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
+            pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
+            if self
+                .particles
+                .draw_in_portal(&self.queue, pass, view_proj, camera.eye(), space)
+            {
+                self.gpu_stats.portal_particle_views += 1;
+            }
+        }
     }
 
     /// The frustum of `virt` (the camera through a portal) narrowed to the
