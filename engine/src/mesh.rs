@@ -1095,6 +1095,29 @@ impl Mesh {
         Ok(self)
     }
 
+    /// Like [`Self::opening_opacity`], but clearer in the middle: points at
+    /// the opening's centre (its origin, as in [`Self::rift_opening`]) show
+    /// `centre` of the far side, every other point `edge`, blended across
+    /// the faces. A rift that shows its plane strongly at the tear and lets
+    /// the target through in the middle.
+    pub fn opening_opacity_centre(mut self, centre: f32, edge: f32) -> EngineResult<Self> {
+        for v in [centre, edge] {
+            if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+                return Err(EngineError::InvalidMesh(
+                    "opening opacity must be between 0 and 1".into(),
+                ));
+            }
+        }
+        for (p, c) in self.points.iter().zip(&mut self.colors) {
+            c.w = if p.length_squared() < 1e-8 {
+                centre
+            } else {
+                edge
+            };
+        }
+        Ok(self)
+    }
+
     /// The edge of a torn opening (see [`Self::rift_opening`]): points in
     /// the x/y plane, clockwise seen from `+Z`. Grow it for a rim round the
     /// opening.
@@ -2237,8 +2260,11 @@ mod rift_tests {
             w > 0.5 && w <= 0.8 && h > 1.0 && h <= 1.3,
             "extents {w} x {h}"
         );
-        let see = m.opening_opacity(0.6).unwrap();
+        let see = m.clone().opening_opacity(0.6).unwrap();
         assert!(see.colors.iter().all(|c| (c.w - 0.6).abs() < 1e-6));
+        let clear = m.clone().opening_opacity_centre(0.4, 0.9).unwrap();
+        assert!((clear.colors[0].w - 0.4).abs() < 1e-6, "the centre");
+        assert!(clear.colors[1..].iter().all(|c| (c.w - 0.9).abs() < 1e-6));
         assert!(Mesh::rift_opening(1.0, 1.0, 0.7, 1).is_err());
     }
 }

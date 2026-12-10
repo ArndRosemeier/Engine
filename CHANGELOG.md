@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.249 (2026-12-10)
+
+- Rift openings strong at the tear and clear in the middle (Mesh::opening_opacity_centre); opening opacity blends across faces
+
 ## 0.248 (2026-12-10)
 
 - Pocket worlds behind a rift: custom materials and particles now draw in views through portal openings (ParticleEmitter::in_space), Mesh::rift_opening/rift_outline for a torn opening, Mesh::opening_opacity for see-through openings (TAA-blended), openings never cast shadows, World::set_portal_enabled no longer rebuilds the renderer (switch rifts per cast); example rift_planes
