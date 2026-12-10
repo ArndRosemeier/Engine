@@ -43,6 +43,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+mod wrap;
+
 /// How [`AnimatedModel::dress`] puts garments on.
 #[derive(Clone, Debug)]
 pub struct DressStyle {
@@ -201,6 +203,9 @@ pub struct Dresser {
     style: DressStyle,
     skin_meshes: Vec<usize>,
     field: SkinField,
+    /// The skin as triangles with smoothed normals: fitted garments are
+    /// wrapped on it in strict layer order ([`wrap`]).
+    surface: wrap::SkinSurface,
     /// Tapered capsules round the body's limbs and torso that push loose cloth out.
     colliders: Vec<Collider>,
     /// Per garment key: raw skin-followed weights per mesh (before untearing).
@@ -248,11 +253,13 @@ impl Dresser {
         }
         let field = SkinField::new(&body.meshes, &skin_meshes, body.skeleton.joint_names.len());
         let colliders = fit_colliders(&body, &skin_meshes);
+        let surface = wrap::SkinSurface::new(&body.meshes, &skin_meshes, &body.skeleton);
         Ok(Dresser {
             body,
             style,
             skin_meshes,
             field,
+            surface,
             colliders,
             followed: HashMap::new(),
             untorn: HashMap::new(),
@@ -295,10 +302,19 @@ impl Dresser {
             vec![(String::new(), 0.0, self.skin_meshes.clone())];
         // Lazily sampled check poses, only needed when untearing an uncached fitted garment.
         let mut poses: Option<Vec<Vec<Mat4>>> = None;
-        // Underlying fitted surface built up layer by layer (bare skin is queried via
-        // `self.field`; lower-layer fitted garments are accumulated here so outer armour,
-        // belts, and overlays measure clearance against what they actually rest on).
-        let mut under_surface = SurfaceField::new(0.02);
+        // How high the layers dressed so far stand over each skin point: the
+        // next layer is wrapped above them.
+        let mut worn = wrap::Worn::new(&self.surface);
+        let rest_caps: Vec<crate::anim::PosedCollider> = self
+            .colliders
+            .iter()
+            .map(|c| crate::anim::PosedCollider {
+                a: c.a,
+                b: c.b,
+                r_a: c.radius_a,
+                r_b: c.radius_b,
+            })
+            .collect();
         // Untearing measures the cloth as skinned (the cloth simulation
         // keeps loose cloth out of the limbs).
         for g in order {
@@ -353,6 +369,8 @@ impl Dresser {
             // Decide per mesh whether it is rigid/fitted or loose cloth by
             // measuring clearance against bare skin + inner fitted layers.
             let mut mesh_pushes: Vec<Vec<[f32; 2]>> = Vec::with_capacity(count);
+            // Where each point of each mesh lies on the body (see `wrap`).
+            let mut mesh_spots: Vec<Vec<Option<wrap::Spot>>> = vec![vec![]; count];
             let mut needs_untorn = false;
             for (k, i) in (first..model.meshes.len()).enumerate() {
                 let is_rigid_joint = self.rigid_joints[key][k];
@@ -362,13 +380,15 @@ impl Dresser {
                     }
                     Vec::new()
                 } else {
-                    let p = give_way(
-                        &model.meshes[i],
-                        &self.field,
-                        &under_surface,
-                        self.style.follow_within,
-                        layer,
+                    let sp = wrap::spots(&self.surface, &worn, &model.meshes[i].positions);
+                    let p = wrap::give_way(
+                        &self.surface,
+                        &worn,
+                        &sp,
+                        GIVE_WAY_STEP * layer,
+                        &model.meshes[i].positions,
                     );
+                    mesh_spots[k] = sp;
                     let is_loose = match item.simulate_cloth {
                         Some(true) => p.iter().any(|v| v[0] > 0.0),
                         Some(false) => false,
@@ -434,7 +454,7 @@ impl Dresser {
             }
             for (k, i) in (first..model.meshes.len()).enumerate() {
                 let m = &mut model.meshes[i];
-                let push = std::mem::take(&mut mesh_pushes[k]);
+                let mut push = std::mem::take(&mut mesh_pushes[k]);
                 let weights = if push.is_empty() && !self.rigid_joints[key][k] {
                     self.untorn
                         .get(key)
@@ -447,6 +467,30 @@ impl Dresser {
                     m.joints[v] = *j;
                     m.weights[v] = *w;
                 }
+                // Wrap what lies on the body (all of a fitted mesh, the held
+                // part of loose cloth) on the skin, above the layers under it.
+                if !self.rigid_joints[key][k] {
+                    let sp = &mesh_spots[k];
+                    if sp.is_empty() {
+                        // Not measured above (a rigid garment): measured here.
+                        mesh_spots[k] = wrap::spots(&self.surface, &worn, &m.positions);
+                    }
+                    let sp = &mesh_spots[k];
+                    wrap::wrap_mesh(m, &self.surface, &worn, sp, |v| {
+                        push.get(v).is_none_or(|x| x[0] < 1.0)
+                    });
+                    // Loose cloth keeps out beyond the layers under it, not
+                    // only beyond the limbs (a skirt over hose).
+                    for (v, x) in push.iter_mut().enumerate() {
+                        if x[0] > 0.0 {
+                            if let Some(f) =
+                                wrap::floor_beyond(&self.surface, &worn, &rest_caps, sp[v])
+                            {
+                                x[1] = x[1].max(f + wrap::LAYER_GAP);
+                            }
+                        }
+                    }
+                }
                 m.push = push;
                 layers.push(Layered {
                     mesh: i,
@@ -454,24 +498,11 @@ impl Dresser {
                     garment: Some(g),
                 });
             }
-            // Record this garment's fitted / non-swinging vertices in the underlying
-            // surface so outer garments (belts, cuirasses, pauldrons) measure their
-            // clearance against the layer they actually sit on.
-            for m in &model.meshes[first..] {
-                let mut drawn = vec![false; m.positions.len()];
-                for &idx in &m.indices {
-                    drawn[idx as usize] = true;
-                }
-                for (v, &p) in m.positions.iter().enumerate() {
-                    if !drawn[v] {
-                        continue;
-                    }
-                    let fitted = m.push.get(v).is_none_or(|x| x[0] < 0.5);
-                    if fitted {
-                        under_surface.insert(p);
-                    }
-                }
-            }
+            let garment: Vec<&SkinMesh> = (0..count)
+                .filter(|&k| !self.rigid_joints[key][k])
+                .map(|k| &model.meshes[first + k])
+                .collect();
+            wrap::raise_floors(&self.surface, &mut worn, &garment);
             groups.push((
                 key.to_string(),
                 layer,
@@ -1391,7 +1422,7 @@ impl TriGrid {
     }
 }
 
-fn key(p: Vec3, cell: f32) -> (i32, i32, i32) {
+pub(crate) fn key(p: Vec3, cell: f32) -> (i32, i32, i32) {
     let k = (p / cell).floor();
     (k.x as i32, k.y as i32, k.z as i32)
 }
@@ -1502,96 +1533,6 @@ impl SkinField {
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.truncate(k);
-    }
-
-    /// Distance to the nearest skin point within `max` (or `max` if none).
-    fn nearest_dist(&self, p: Vec3, max: f32) -> f32 {
-        let mut best2 = max * max;
-        let c = key(p, self.cell);
-        let mut ring: i32 = 0;
-        loop {
-            for x in -ring..=ring {
-                for y in -ring..=ring {
-                    for z in -ring..=ring {
-                        if x.abs().max(y.abs()).max(z.abs()) != ring {
-                            continue;
-                        }
-                        if let Some(list) = self.cells.get(&(c.0 + x, c.1 + y, c.2 + z)) {
-                            for &i in list {
-                                let d2 = (self.p[i as usize] - p).length_squared();
-                                if d2 < best2 {
-                                    best2 = d2;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            let sure = ring as f32 * self.cell;
-            if best2 <= sure * sure || sure > max {
-                break;
-            }
-            ring += 1;
-        }
-        best2.sqrt()
-    }
-}
-
-/// Lightweight spatial grid of points from lower-layer fitted garments so outer
-/// garments measure clearance against the actual underlying dressed surface.
-struct SurfaceField {
-    p: Vec<Vec3>,
-    cell: f32,
-    cells: HashMap<(i32, i32, i32), Vec<u32>>,
-}
-
-impl SurfaceField {
-    fn new(cell: f32) -> Self {
-        Self {
-            p: Vec::new(),
-            cell,
-            cells: HashMap::new(),
-        }
-    }
-
-    fn insert(&mut self, p: Vec3) {
-        let idx = self.p.len() as u32;
-        self.p.push(p);
-        self.cells.entry(key(p, self.cell)).or_default().push(idx);
-    }
-
-    fn nearest_dist(&self, p: Vec3, max: f32) -> f32 {
-        if self.p.is_empty() {
-            return max;
-        }
-        let mut best2 = max * max;
-        let c = key(p, self.cell);
-        let mut ring: i32 = 0;
-        loop {
-            for x in -ring..=ring {
-                for y in -ring..=ring {
-                    for z in -ring..=ring {
-                        if x.abs().max(y.abs()).max(z.abs()) != ring {
-                            continue;
-                        }
-                        if let Some(list) = self.cells.get(&(c.0 + x, c.1 + y, c.2 + z)) {
-                            for &i in list {
-                                let d2 = (self.p[i as usize] - p).length_squared();
-                                if d2 < best2 {
-                                    best2 = d2;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            let sure = ring as f32 * self.cell;
-            if best2 <= sure * sure || sure > max {
-                break;
-            }
-            ring += 1;
-        }
-        best2.sqrt()
     }
 }
 
@@ -1824,34 +1765,9 @@ fn neighbours(mesh: &SkinMesh, groups: &[Vec<u32>]) -> Vec<Vec<u32>> {
 /// fitted (hose, sleeves): it follows the skin and does not move as cloth.
 pub const LOOSE_SHARE: f32 = 0.1;
 
-/// How far (metres) beyond the limb's capsule a garment is pushed, per unit
+/// How far (metres) beyond the limb's capsule loose cloth keeps, per unit
 /// of its layer.
 const GIVE_WAY_STEP: f32 = 0.003;
-
-/// How each vertex of a garment gives way to the colliders: not at all on
-/// the underlying dressed surface (bare skin + inner fitted layers within
-/// `on_skin`), fully from twice that out; `layer` is the garment's layer.
-fn give_way(
-    mesh: &SkinMesh,
-    skin: &SkinField,
-    under: &SurfaceField,
-    on_skin: f32,
-    layer: f32,
-) -> Vec<[f32; 2]> {
-    // Each layer further out a little further from the limb, so the layers
-    // keep their order where the limb pushes them.
-    let beyond = GIVE_WAY_STEP * layer;
-    mesh.positions
-        .iter()
-        .map(|&p| {
-            let d_skin = skin.nearest_dist(p, MAX_REACH);
-            let d = d_skin.min(under.nearest_dist(p, d_skin));
-            // 0 on the underlying surface, 1 from twice that out, smooth between.
-            let t = ((d - on_skin) / on_skin).clamp(0.0, 1.0);
-            [t * t * (3.0 - 2.0 * t), beyond]
-        })
-        .collect()
-}
 
 /// Target cap on auto-fitted tapered capsules per humanoid skeleton
 /// (pelvis, chest, L/R thigh, L/R calf, optional upper arms/head).
@@ -2199,6 +2115,10 @@ fn rigid_joint(m: &SkinMesh) -> Option<u16> {
     one
 }
 
+/// How far (metres) from its openings swinging cloth covers what is under it
+/// in every pose, so that it may be left out.
+const UNDER_SWINGING: f32 = 0.3;
+
 /// How loose ([`SkinMesh::push`]) cloth may be and still count as held: it
 /// moves (nearly) as skinned, so what it covers may be left out.
 const HELD: f32 = 0.5;
@@ -2250,6 +2170,10 @@ fn push_key(model: &AnimatedModel, inner: &[usize], outer: &[usize]) -> u64 {
         for p in &model.meshes[i].push {
             (p[0] > 0.0).hash(&mut h);
             p[0].to_bits().hash(&mut h);
+        }
+        // Wrapping places a garment by what is worn under it.
+        for p in &model.meshes[i].positions {
+            p.to_array().map(f32::to_bits).hash(&mut h);
         }
     }
     h.finish()
@@ -2346,10 +2270,16 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
                 // shows what is under it (the cloth keeps out of it, see
                 // `cloth`).
                 let under = rest[o].face_normal(face).dot(n) > 0.0;
-                if swings(meshes, outer.mesh, inner.mesh, &rest[o], face, gap) {
-                    continue;
-                }
-                let margin = style.opening_margin;
+                // Deep under swinging cloth (a robe's hips over hose) it
+                // never rides up that far.
+                let margin = if swings(meshes, outer.mesh, inner.mesh, &rest[o], face, gap) {
+                    if pokes {
+                        continue;
+                    }
+                    UNDER_SWINGING
+                } else {
+                    style.opening_margin
+                };
                 if under && (pokes || openings.further_than(p, margin)) {
                     hidden[i][v as usize] = true;
                 }
@@ -2619,6 +2549,36 @@ mod tests {
             "covered skin is cut: {skin_tris} of {whole}"
         );
         assert!(skin_tris > 0);
+    }
+
+    // Over budget: dressing two layers and posing them over a bend is the smallest proof that layers keep their order in motion.
+    #[test]
+    fn two_sleeves_keep_their_order_when_the_limb_bends() {
+        // Two thin sleeves 3 mm apart, each weighted its own way: posed, the
+        // inner one comes through the outer one at the bend.
+        let inner_w = |y: f32| {
+            let t = ((y - 0.9) / 0.1).clamp(0.0, 1.0);
+            [1.0 - t, t]
+        };
+        let outer_w = |y: f32| {
+            let t = ((y - 1.0) / 0.3).clamp(0.0, 1.0);
+            [1.0 - t, t]
+        };
+        let inner = arm(vec![tube(0.053, 0.3, 1.7, inner_w, "shirt")]);
+        let outer = arm(vec![tube(0.056, 0.4, 1.6, outer_w, "coat")]);
+        let mut body = arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]);
+        let layers = body
+            .dress(
+                &[(&inner, 1.0), (&outer, 2.0)],
+                &DressStyle::skin(&["skin"]),
+            )
+            .unwrap();
+        // Draw every layer whole (dressing leaves out what is covered) and
+        // measure: nothing comes through anything in the bend.
+        body.meshes[1].indices = inner.meshes[0].indices.clone();
+        body.meshes[2].indices = outer.meshes[0].indices.clone();
+        let through = clipping(&body, &layers, "bend", &[0.0, 0.5, 1.0]).unwrap();
+        assert_eq!(through.total(), 0, "{through}");
     }
 
     #[test]
