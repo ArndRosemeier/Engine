@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.263 (2026-12-10)
+
+- Water can mirror less: WaterLook::reflections (1 = clean water; the swamp preset 0.55) for scummy bog pools whose murky colour shows even at a low angle
+
 ## 0.262 (2026-12-10)
 
 - Fen trees shrouded in moss: long dark grey-green beards hang all along every limb and the upper trunk (far off too), the crown thinner, so a fen oak reads as a dark shaggy mass
