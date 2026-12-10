@@ -1205,6 +1205,7 @@ fn disabled_portal_openings_remain_stencil_only() {
     let portal = world
         .create_portal(outside, inside, crate::PortalSettings::TELEPORTING)
         .unwrap();
+    let epoch = world.render_epoch();
     world.set_portal_enabled(portal, false).unwrap();
     assert!(world.is_portal_surface(outside));
     assert!(world.is_portal_surface(inside));
@@ -1212,6 +1213,9 @@ fn disabled_portal_openings_remain_stencil_only() {
         .visible_portals(Vec3::Z, -Vec3::Z, crate::SpaceId::DEFAULT)
         .unwrap()
         .is_empty());
+    // Switching a portal is cheap: no full renderer rebuild (rifts switch per cast).
+    world.set_portal_enabled(portal, true).unwrap();
+    assert_eq!(world.render_epoch(), epoch);
 }
 /// A doorway that works from both sides: two portals back to back.
 fn two_sided_doorway(world: &mut crate::World) -> [crate::EntityId; 4] {
