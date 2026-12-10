@@ -112,6 +112,12 @@ pub(crate) const ON_LAYER: f32 = 0.015;
 /// besides the gap it was made with.
 const FOLLOW_GAP: f32 = 0.002;
 
+/// Radius (metres) of the tightest limb a proxy cage wraps round, for how
+/// far its faces cut inside it.
+const LIMB_CURVE: f32 = 0.06;
+/// At most this much (metres) is kept out for that.
+const MAX_CHORD_SAG: f32 = 0.025;
+
 /// Easing steps when starting directly from rest pose into a non-rest pose.
 const WARM_UP: usize = 8;
 
@@ -163,6 +169,11 @@ impl ClothBind {
     /// Binding flag for a direct 1:1 particle lookup (`tri[0]`).
     pub const FLAG_DIRECT: u32 = 1;
 
+    /// Binding flag: `tri` names particles of the whole rig (another mesh's
+    /// cloth: outer cloth drawn over the inner cloth it rides on), not of
+    /// its own mesh.
+    pub const FLAG_RIG: u32 = 2;
+
     /// Unbound vertex (follows bone skinning only).
     pub const NONE: Self = Self {
         tri: [NO_CLOTH_PARTICLE; 3],
@@ -199,7 +210,7 @@ impl ClothBind {
     /// Shifts all bound particle indices by `base` (mesh offset inside `cloth_buf`).
     #[inline]
     pub const fn offset_by(self, base: u32) -> Self {
-        if !self.is_bound() {
+        if !self.is_bound() || self.flags & Self::FLAG_RIG != 0 {
             return self;
         }
         Self {
@@ -549,6 +560,7 @@ impl ClothRig {
             // Recompute geodesic max_dist / tethers if inner-layer clamping pinned more vertices.
             recompute_geodesic_constraints(c);
         }
+        draw_over_inner_cloth(model, &mut meshes);
         ClothRig { meshes }
     }
 
@@ -590,7 +602,13 @@ impl ClothRig {
                 return cm
                     .binds
                     .iter()
-                    .map(|(&v, b)| (v, base + b.primary_particle()))
+                    .map(|(&v, b)| {
+                        if b.flags & ClothBind::FLAG_RIG != 0 {
+                            (v, b.primary_particle())
+                        } else {
+                            (v, base + b.primary_particle())
+                        }
+                    })
                     .collect();
             }
             base += cm.vertex.len() as u32;
@@ -972,7 +990,7 @@ fn build_proxy_cage(
     let mut proxy_vertex = Vec::new();
     let mut proxy_pos = Vec::new();
     let mut proxy_free = Vec::new();
-    let mut proxy_beyond = Vec::new();
+    let mut proxy_beyond: Vec<f32> = Vec::new();
     for s in 0..src_n {
         if used[s] {
             src_to_proxy[s] = proxy_vertex.len() as u32;
@@ -1004,6 +1022,20 @@ fn build_proxy_cage(
             ]
         })
         .collect();
+    // A coarse cage's faces cut the corners of the limbs it wraps round (a
+    // chord inside the curve): each particle keeps out by that much more.
+    let mut longest = vec![0.0f32; proxy_pos.len()];
+    for t in &proxy_tris {
+        for k in 0..3 {
+            let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let l = proxy_pos[a].distance(proxy_pos[b]);
+            longest[a] = longest[a].max(l);
+            longest[b] = longest[b].max(l);
+        }
+    }
+    for (b, l) in proxy_beyond.iter_mut().zip(&longest) {
+        *b += (l * l / (8.0 * LIMB_CURVE)).min(MAX_CHORD_SAG);
+    }
 
     // Determine consistent outward winding and smooth rest normals on proxy.
     let mut proxy_normals = vec![Vec3::ZERO; proxy_n];
@@ -1937,6 +1969,22 @@ impl Cloth {
     /// evaluated via skin-wrap bindings (omitting pinned `free_weight == 0`
     /// vertices so callers use exact bone skinning at the pinned seam).
     pub fn positions(&self) -> Vec<(usize, Vec<(u32, Vec3)>)> {
+        let all_now: Vec<Vec3> = self.now.iter().flatten().copied().collect();
+        let all_n: Vec<Vec3> = self
+            .rig
+            .meshes
+            .iter()
+            .enumerate()
+            .flat_map(|(k, cm)| {
+                (0..cm.vertex.len()).map(move |i| {
+                    self.normals
+                        .get(k)
+                        .and_then(|n| n.get(i))
+                        .copied()
+                        .unwrap_or(Vec3::ZERO)
+                })
+            })
+            .collect();
         self.rig
             .meshes
             .iter()
@@ -1949,7 +1997,14 @@ impl Cloth {
                     cm.binds
                         .iter()
                         .filter(|(_, bind)| bind.bary_off[3] > 0.0)
-                        .map(|(&v, bind)| (v, eval_cloth_bind(bind, now, nrms).0))
+                        .map(|(&v, bind)| {
+                            let at = if bind.flags & ClothBind::FLAG_RIG != 0 {
+                                eval_cloth_bind(bind, &all_now, &all_n)
+                            } else {
+                                eval_cloth_bind(bind, now, nrms)
+                            };
+                            (v, at.0)
+                        })
                         .collect(),
                 )
             })
@@ -2148,6 +2203,117 @@ pub(crate) fn tapered_capsule_push(
     side_dir: Vec3,
 ) -> Option<(Vec3, Vec3)> {
     PreppedCapsule::from_posed(col).push(p, keep, side_dir)
+}
+
+/// How far (metres) over inner cloth an outer cloth's vertex may stand and
+/// still be drawn on the inner cloth.
+const DRAW_OVER_REACH: f32 = 0.05;
+
+/// Outer cloth that rides on inner cloth (a mail skirt over a gambeson's) is
+/// drawn on the inner cloth's own particles, at a height over every vertex
+/// of the inner cloth there: both are drawn from the same particles, so the
+/// inner one never comes through, however coarse the cages.
+fn draw_over_inner_cloth(model: &AnimatedModel, meshes: &mut [ClothMesh]) {
+    let mut bases = Vec::with_capacity(meshes.len());
+    let mut base = 0u32;
+    for cm in meshes.iter() {
+        bases.push(base);
+        base += cm.vertex.len() as u32;
+    }
+    // Rest particles, normals and per-particle floors (the height of the
+    // mesh's own drawn vertices over them) of each cloth mesh.
+    let rest: Vec<(Vec<Vec3>, Vec<Vec3>, Vec<f32>)> = meshes
+        .iter()
+        .map(|cm| {
+            let m = &model.meshes[cm.mesh];
+            let p: Vec<Vec3> = cm.vertex.iter().map(|&v| m.positions[v as usize]).collect();
+            let mut n = Vec::new();
+            particle_normals_into(&p, &cm.tris, cm.flip, &mut n);
+            let mut floor = vec![0.0f32; p.len()];
+            for b in cm.binds.values() {
+                if b.flags & ClothBind::FLAG_DIRECT != 0 || !b.is_bound() {
+                    continue;
+                }
+                for k in 0..3 {
+                    let f = &mut floor[b.tri[k] as usize];
+                    *f = f.max(b.bary_off[2]);
+                }
+            }
+            (p, n, floor)
+        })
+        .collect();
+    for k in 0..meshes.len() {
+        let m = &model.meshes[meshes[k].mesh];
+        let mut changed = vec![];
+        for (&v, bind) in &meshes[k].binds {
+            if !bind.is_bound() || bind.flags & ClothBind::FLAG_RIG != 0 {
+                continue;
+            }
+            // Only where all its particles ride on inner cloth.
+            let parts: &[u32] = if bind.flags & ClothBind::FLAG_DIRECT != 0 {
+                &bind.tri[..1]
+            } else {
+                &bind.tri[..]
+            };
+            if parts
+                .iter()
+                .any(|&i| meshes[k].follow[i as usize].is_empty())
+            {
+                continue;
+            }
+            let carrier = meshes[k].follow[bind.primary_particle() as usize]
+                .iter()
+                .max_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|f| f.0 as usize);
+            let Some(ko) = carrier.filter(|&ko| ko != k) else {
+                continue;
+            };
+            let (ip, inr, ifloor) = &rest[ko];
+            let p = m.positions[v as usize];
+            let mut best: Option<(f32, usize, Vec3, f32, f32)> = None;
+            for (ti, t) in meshes[ko].tris.iter().enumerate() {
+                let (q, u, w) = closest_point_on_triangle(
+                    p,
+                    ip[t[0] as usize],
+                    ip[t[1] as usize],
+                    ip[t[2] as usize],
+                );
+                let d = p.distance_squared(q);
+                if best.is_none_or(|b| d < b.0) {
+                    best = Some((d, ti, q, u, w));
+                }
+            }
+            let Some((_, ti, q, u, w)) = best else {
+                continue;
+            };
+            let t = meshes[ko].tris[ti];
+            let b0 = 1.0 - u - w;
+            let n = (inr[t[0] as usize] * b0 + inr[t[1] as usize] * u + inr[t[2] as usize] * w)
+                .normalize_or_zero();
+            if n.length_squared() < 0.25 {
+                continue;
+            }
+            let off = (p - q).dot(n);
+            let floor =
+                ifloor[t[0] as usize] * b0 + ifloor[t[1] as usize] * u + ifloor[t[2] as usize] * w;
+            if off > floor + DRAW_OVER_REACH || off < -DRAW_OVER_REACH {
+                continue;
+            }
+            let off = off.max(floor + FOLLOW_GAP);
+            let g = bases[ko];
+            changed.push((
+                v,
+                ClothBind {
+                    tri: [g + t[0], g + t[1], g + t[2]],
+                    flags: ClothBind::FLAG_RIG,
+                    bary_off: [u, w, off, bind.bary_off[3]],
+                },
+            ));
+        }
+        for (v, b) in changed {
+            meshes[k].binds.insert(v, b);
+        }
+    }
 }
 
 /// Writes each particle's unit normal from the triangles round it into `out`

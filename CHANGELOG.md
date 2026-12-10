@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.266 (2026-12-10)
+
+- Clothes no longer clip in motion: fitted garments are pinned to the body in strict layer order when dressing (no simulation, nothing per frame); only hems off the legs are cloth, outer cloth drawn on the inner cloth
+
 ## 0.265 (2026-12-10)
 
 - Stone pines and olives: two Mediterranean tree species (TreeSpecies::StonePine, TreeSpecies::Olive) with an olive bark and leaf cell; vegetation view ENGINE_VEG_NEW=12.
