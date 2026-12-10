@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.249 (2026-12-10)
+## 0.250 (2026-12-10)
 
 - A menu bar for game windows: a slim brass rail of small glass buttons, one per window, each with its key under it and in a tooltip (ui.menu_bar, MenuIcon, MenuBarLayout); examples/ui_skin shows it
+
+## 0.249 (2026-12-10)
+
+- Rift openings strong at the tear and clear in the middle (Mesh::opening_opacity_centre); opening opacity blends across faces
 
 ## 0.248 (2026-12-10)
 
