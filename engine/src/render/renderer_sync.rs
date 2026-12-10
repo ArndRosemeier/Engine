@@ -588,7 +588,7 @@ impl Renderer {
                     .collect();
                 let source_buf = skinned::upload_skin_sources(&self.device, &prep.source_vertices);
                 let morph_table = skinned::upload_morph_table(&self.device, &prep.morph_table);
-                let cloth_slots = skinned::upload_cloth_slots(&self.device, &prep.cloth_slots);
+                let cloth_binds = skinned::upload_cloth_binds(&self.device, &prep.cloth_binds);
                 let total_vertices = u32::try_from(prep.source_vertices.len())
                     .expect("skinned model vertex count exceeds u32");
                 new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
@@ -598,7 +598,7 @@ impl Renderer {
                         meshes: uploaded,
                         source_buf,
                         morph_table,
-                        cloth_slots,
+                        cloth_binds,
                         cloth_particles: prep.cloth_particles,
                         total_vertices,
                     },

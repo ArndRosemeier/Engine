@@ -85,6 +85,11 @@ const KEEP_OUT: f32 = 0.006;
 /// chords clear curved limbs without expensive edge-vs-capsule solves.
 const CAPSULE_MARGIN: f32 = 0.005;
 
+/// Additional tapered-capsule clearance (metres) for decimated proxy cages
+/// whose coarser triangle edges have slightly larger chord sagitta across
+/// curved thighs/knees (still clamped by `rest_sd` so rest fit never puffs).
+const PROXY_CAPSULE_EXTRA: f32 = 0.006;
+
 /// Default radius (metres) of per-particle backstop spheres (matches typical
 /// limb/torso curvature so backstops curve naturally behind the cloth).
 const BACKSTOP_RADIUS: f32 = 0.08;
@@ -114,26 +119,158 @@ const WARM_UP: usize = 8;
 /// when baking backstop sphere clearance.
 const UNDER_REACH: f32 = 0.10;
 
-/// One mesh's loose cloth.
+/// Loose cloth regions with more welded vertices than this are automatically
+/// decimated via `meshopt` into a compact proxy simulation cage; smaller
+/// meshes keep exact 1:1 particles.
+const PROXY_THRESHOLD: usize = 220;
+
+/// Target proxy particle count when decimating a dense loose cloth region.
+const PROXY_TARGET_VERTS: usize = 180;
+
+/// Maximum proxy particles tolerated after the `LockBorder` pass before
+/// retrying with pinned-only vertex locks (e.g. a dense free hem border).
+const PROXY_MAX_VERTS: usize = 220;
+
+/// Maximum rest-pose surface distance (metres) allowed when binding a render
+/// vertex to its nearest proxy triangle before falling back cleanly to 1:1.
+const PROXY_MAX_BIND_DIST: f32 = 0.05;
+
+/// Maximum normal offset (metres) baked into a skin-wrap binding.
+const MAX_NORMAL_OFFSET: f32 = 0.03;
+
+/// Sentinel particle index in [`ClothBind::tri`] meaning a vertex is not bound
+/// to cloth simulation.
+pub const NO_CLOTH_PARTICLE: u32 = u32::MAX;
+
+/// Per-render-vertex binding into the simulated cloth particle buffer
+/// (`cloth_buf`), read by `cs_skin` on the GPU and evaluated identically on
+/// the CPU for dress/clipping meters.
+///
+/// Matches the 32-byte, 16-byte-aligned WGSL `ClothBind` layout:
+/// - `tri`: three proxy particle indices `[p0, p1, p2]` (`tri[0] == NO_CLOTH_PARTICLE`
+///   for non-cloth vertices).
+/// - `flags`: bit 0 (`FLAG_DIRECT`) marks a direct 1:1 binding to `tri[0]`.
+/// - `bary_off`: `[u, v, normal_offset, free_weight]` with `w = 1 - u - v`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ClothBind {
+    pub tri: [u32; 3],
+    pub flags: u32,
+    pub bary_off: [f32; 4],
+}
+
+impl ClothBind {
+    /// Binding flag for a direct 1:1 particle lookup (`tri[0]`).
+    pub const FLAG_DIRECT: u32 = 1;
+
+    /// Unbound vertex (follows bone skinning only).
+    pub const NONE: Self = Self {
+        tri: [NO_CLOTH_PARTICLE; 3],
+        flags: 0,
+        bary_off: [0.0; 4],
+    };
+
+    /// Direct 1:1 binding to particle `slot`.
+    #[inline]
+    pub const fn direct(slot: u32, free_weight: f32) -> Self {
+        Self {
+            tri: [slot, slot, slot],
+            flags: Self::FLAG_DIRECT,
+            bary_off: [0.0, 0.0, 0.0, free_weight],
+        }
+    }
+
+    /// Barycentric + normal-offset skin-wrap binding to proxy triangle `tri`.
+    #[inline]
+    pub const fn wrap(tri: [u32; 3], u: f32, v: f32, normal_offset: f32, free_weight: f32) -> Self {
+        Self {
+            tri,
+            flags: 0,
+            bary_off: [u, v, normal_offset, free_weight],
+        }
+    }
+
+    /// Whether this vertex is bound to a cloth particle or proxy triangle.
+    #[inline]
+    pub const fn is_bound(&self) -> bool {
+        self.tri[0] != NO_CLOTH_PARTICLE
+    }
+
+    /// Shifts all bound particle indices by `base` (mesh offset inside `cloth_buf`).
+    #[inline]
+    pub const fn offset_by(self, base: u32) -> Self {
+        if !self.is_bound() {
+            return self;
+        }
+        Self {
+            tri: [self.tri[0] + base, self.tri[1] + base, self.tri[2] + base],
+            flags: self.flags,
+            bary_off: self.bary_off,
+        }
+    }
+
+    /// Proxy particle with the largest barycentric weight in this binding.
+    #[inline]
+    pub fn primary_particle(&self) -> u32 {
+        if self.flags & Self::FLAG_DIRECT != 0 {
+            return self.tri[0];
+        }
+        let u = self.bary_off[0];
+        let v = self.bary_off[1];
+        let w = 1.0 - u - v;
+        if w >= u && w >= v {
+            self.tri[0]
+        } else if u >= v {
+            self.tri[1]
+        } else {
+            self.tri[2]
+        }
+    }
+}
+
+/// Evaluates a mesh-local [`ClothBind`] against simulated proxy `positions`
+/// and `normals`, returning `(wrapped_pos, wrapped_normal)` using the exact
+/// formula executed by `cs_skin` on the GPU.
+#[inline]
+pub fn eval_cloth_bind(bind: &ClothBind, positions: &[Vec3], normals: &[Vec3]) -> (Vec3, Vec3) {
+    let i0 = bind.tri[0] as usize;
+    if bind.flags & ClothBind::FLAG_DIRECT != 0 {
+        return (positions[i0], normals[i0]);
+    }
+    let i1 = bind.tri[1] as usize;
+    let i2 = bind.tri[2] as usize;
+    let u = bind.bary_off[0];
+    let v = bind.bary_off[1];
+    let w = 1.0 - u - v;
+    let off = bind.bary_off[2];
+    let n = (normals[i0] * w + normals[i1] * u + normals[i2] * v).normalize_or_zero();
+    let p = positions[i0] * w + positions[i1] * u + positions[i2] * v + n * off;
+    (p, n)
+}
+
+/// One mesh's loose cloth (either a compact decimated proxy cage or 1:1
+/// particles for small cloth regions).
 #[derive(Clone, Debug)]
 struct ClothMesh {
     mesh: usize,
+    /// Whether this mesh uses a decimated proxy cage (`true`) or 1:1 particles.
+    is_proxy: bool,
     /// Per particle: the particles of inner loose cloth (earlier in the rig)
     /// that carry it, with `(cloth_mesh_idx, particle_idx, weight, depth)`.
     follow: Vec<Vec<(u32, u32, f32, f32)>>,
-    /// Triangles between particles (as drawn), for the cloth's normals.
+    /// Triangles between simulated particles, for smooth particle normals.
     tris: Vec<[u32; 3]>,
     /// Whether the triangles wind against the mesh's normals.
     flip: bool,
-    /// Each particle's mesh vertex (one per place: seam twins share one).
+    /// Each simulated particle's representative render mesh vertex.
     vertex: Vec<u32>,
-    /// How loose each particle is (0 pinned to its skinned pose, 1 free).
+    /// How loose each simulated particle is (0 pinned to its skinned pose, 1 free).
     free: Vec<f32>,
     /// How far beyond the limbs' capsules each particle is kept (metres).
     beyond: Vec<f32>,
-    /// Each mesh vertex's particle, for the vertices that have one.
-    of_vertex: HashMap<u32, u32>,
-    /// Edges between particles with their rest length.
+    /// Per bound render vertex: mesh-local skin-wrap binding into `0..vertex.len()`.
+    binds: HashMap<u32, ClothBind>,
+    /// Edges between simulated particles with their rest length.
     edges: Vec<(u32, u32, f32)>,
     /// Second neighbours (across a triangle pair) with their rest length.
     bends: Vec<(u32, u32, f32)>,
@@ -166,11 +303,22 @@ pub struct ClothRig {
 impl ClothRig {
     /// The loose cloth of `model`: vertices dressing marked as giving way
     /// ([`SkinMesh::push`] above 0), with the ring of vertices round them
-    /// that hold them (pinned).
+    /// that hold them (pinned). Dense cloth meshes (`> 220` welded vertices)
+    /// are automatically decimated into a compact proxy simulation cage with
+    /// barycentric + normal-offset skin-wrap bindings for every render vertex.
     /// `layers` are the model's skin and garment meshes with their layers
     /// (as dressing returns them): used once at bake time to compute
     /// per-particle backstop clearances and inner-cloth riding weights.
     pub fn of(model: &AnimatedModel, layers: &[Layered]) -> Self {
+        Self::build(model, layers, true)
+    }
+
+    #[cfg(test)]
+    fn of_without_proxy(model: &AnimatedModel, layers: &[Layered]) -> Self {
+        Self::build(model, layers, false)
+    }
+
+    fn build(model: &AnimatedModel, layers: &[Layered], allow_proxy: bool) -> Self {
         let mut points: Vec<(usize, u32)> = vec![];
         let mut point_layer: Vec<f32> = vec![];
         let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
@@ -202,12 +350,18 @@ impl ClothRig {
                 r_b: c.radius_b,
             })
             .collect();
+        let joint_pos: Vec<Vec3> = model
+            .skeleton
+            .inverse_bind
+            .iter()
+            .map(|ib| ib.inverse().w_axis.truncate())
+            .collect();
         let mut meshes = vec![];
         for (mi, m) in model.meshes.iter().enumerate() {
             if m.push.iter().all(|p| p[0] <= 0.0) {
                 continue;
             }
-            let Some(mut c) = cloth_mesh(mi, m) else {
+            let Some(mut c) = cloth_mesh(mi, m, &joint_pos, allow_proxy) else {
                 continue;
             };
             let mine = layer_of.get(&mi).copied().unwrap_or(f32::MAX);
@@ -291,6 +445,8 @@ impl ClothRig {
             let (lower, rest) = meshes.split_at_mut(k);
             let c = &mut rest[0];
             let m = &model.meshes[c.mesh];
+            let orig_free = c.free.clone();
+            let mut free_changed = false;
             for (i, &v) in c.vertex.iter().enumerate() {
                 if c.free[i] <= 0.0 {
                     continue;
@@ -313,10 +469,11 @@ impl ClothRig {
                                 let Some(&k2) = index_of.get(&si).filter(|k2| **k2 < k) else {
                                     continue;
                                 };
-                                let Some(&p2) = lower[k2].of_vertex.get(&sv) else {
+                                let Some(bind2) = lower[k2].binds.get(&sv) else {
                                     gap = gap.min(d);
                                     continue;
                                 };
+                                let p2 = bind2.primary_particle();
                                 if lower[k2].free[p2 as usize] <= 0.0 {
                                     gap = gap.min(d);
                                 }
@@ -335,18 +492,58 @@ impl ClothRig {
                 }
                 let lies = ((gap - ON_LAYER) / ON_LAYER).clamp(0.0, 1.0);
                 on_cloth.sort_by(|a, b| a.0.total_cmp(&b.0));
-                if on_cloth
+                // Deduplicate proxy particles so outer cloth averages up to 3
+                // distinct inner proxy particles instead of repeating one.
+                let mut deduped: Vec<(f32, u32, u32, f32)> = Vec::with_capacity(3);
+                for cand in on_cloth {
+                    if !deduped.iter().any(|x| x.1 == cand.1 && x.2 == cand.2) {
+                        deduped.push(cand);
+                        if deduped.len() == 3 {
+                            break;
+                        }
+                    }
+                }
+                if deduped
                     .first()
                     .is_some_and(|n| n.0 <= gap && n.0 < 2.0 * ON_LAYER)
                 {
-                    on_cloth.truncate(3);
-                    let sum: f32 = on_cloth.iter().map(|n| 1.0 / (n.0 + 0.005)).sum();
-                    c.follow[i] = on_cloth
+                    let sum: f32 = deduped.iter().map(|n| 1.0 / (n.0 + 0.005)).sum();
+                    c.follow[i] = deduped
                         .iter()
                         .map(|n| (n.1, n.2, 1.0 / (n.0 + 0.005) / sum, n.3))
                         .collect();
                 } else {
-                    c.free[i] = c.free[i].min(lies);
+                    let clamped = c.free[i].min(lies);
+                    if (clamped - c.free[i]).abs() > 1e-6 {
+                        c.free[i] = clamped;
+                        free_changed = true;
+                    }
+                }
+            }
+            if free_changed {
+                let scale: Vec<f32> = orig_free
+                    .iter()
+                    .zip(&c.free)
+                    .map(|(&o, &n)| {
+                        if o > 1e-6 {
+                            (n / o).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        }
+                    })
+                    .collect();
+                for bind in c.binds.values_mut() {
+                    let s = if bind.flags & ClothBind::FLAG_DIRECT != 0 {
+                        scale[bind.tri[0] as usize]
+                    } else {
+                        let u = bind.bary_off[0];
+                        let v = bind.bary_off[1];
+                        let w = 1.0 - u - v;
+                        w * scale[bind.tri[0] as usize]
+                            + u * scale[bind.tri[1] as usize]
+                            + v * scale[bind.tri[2] as usize]
+                    };
+                    bind.bary_off[3] *= s;
                 }
             }
             // Recompute geodesic max_dist / tethers if inner-layer clamping pinned more vertices.
@@ -360,19 +557,41 @@ impl ClothRig {
         self.meshes.is_empty()
     }
 
-    /// How many particles it simulates.
+    /// How many simulated particles (proxy or 1:1) this rig owns across all meshes.
     pub fn particles(&self) -> usize {
         self.meshes.iter().map(|m| m.vertex.len()).sum()
     }
 
-    /// Mesh `mesh`'s vertices that the cloth moves, each with its slot in
-    /// [`Cloth::write_particles`] / [`Cloth::write_positions`] (empty for a
-    /// mesh without cloth).
-    pub fn slots(&self, mesh: usize) -> HashMap<u32, u32> {
-        let mut base = 0;
+    /// Mesh `mesh`'s bound render vertices, each with its GPU-ready
+    /// [`ClothBind`] (particle indices shifted into the model's `cloth_buf`).
+    /// Empty for a mesh without loose cloth.
+    pub fn binds(&self, mesh: usize) -> HashMap<u32, ClothBind> {
+        let mut base = 0u32;
         for cm in &self.meshes {
             if cm.mesh == mesh {
-                return cm.of_vertex.iter().map(|(&v, &p)| (v, base + p)).collect();
+                return cm
+                    .binds
+                    .iter()
+                    .map(|(&v, &b)| (v, b.offset_by(base)))
+                    .collect();
+            }
+            base += cm.vertex.len() as u32;
+        }
+        HashMap::new()
+    }
+
+    /// Mesh `mesh`'s vertices that the cloth moves, each with its primary slot
+    /// in [`Cloth::write_particles`] / [`Cloth::write_positions`] (empty for a
+    /// mesh without cloth).
+    pub fn slots(&self, mesh: usize) -> HashMap<u32, u32> {
+        let mut base = 0u32;
+        for cm in &self.meshes {
+            if cm.mesh == mesh {
+                return cm
+                    .binds
+                    .iter()
+                    .map(|(&v, b)| (v, base + b.primary_particle()))
+                    .collect();
             }
             base += cm.vertex.len() as u32;
         }
@@ -440,20 +659,533 @@ fn recompute_geodesic_constraints(cm: &mut ClothMesh) {
     }
 }
 
-fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
-    // One particle per place (seam twins share it).
+/// Closest point on triangle `(a, b, c)` to `p`, returning `(point, u, v)`
+/// where `point = (1 - u - v) * a + u * b + v * c` with `u, v >= 0, u + v <= 1`.
+#[inline]
+fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> (Vec3, f32, f32) {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, 0.0, 0.0);
+    }
+
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, 1.0, 0.0);
+    }
+
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let denom = d1 - d3;
+        let u = if denom > 1e-12 { d1 / denom } else { 0.0 };
+        return (a + ab * u, u, 0.0);
+    }
+
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, 0.0, 1.0);
+    }
+
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let denom = d2 - d6;
+        let v = if denom > 1e-12 { d2 / denom } else { 0.0 };
+        return (a + ac * v, 0.0, v);
+    }
+
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let denom = (d4 - d3) + (d5 - d6);
+        let t = if denom > 1e-12 {
+            (d4 - d3) / denom
+        } else {
+            0.0
+        };
+        return (b + (c - b) * t, 1.0 - t, t);
+    }
+
+    let denom = va + vb + vc;
+    if denom <= 1e-12 {
+        return (a, 0.0, 0.0);
+    }
+    let inv = 1.0 / denom;
+    let u = (vb * inv).clamp(0.0, 1.0);
+    let v = (vc * inv).clamp(0.0, 1.0 - u);
+    (a + ab * u + ac * v, u, v)
+}
+
+type SpringEdge = (u32, u32, f32);
+
+/// Builds deterministic sorted stretch edges and second-neighbour bend pairs
+/// from triangle connectivity `tris` and rest positions `pos`.
+fn build_edges_and_bends(tris: &[[u32; 3]], pos: &[Vec3]) -> (Vec<SpringEdge>, Vec<SpringEdge>) {
+    let mut edge_set: HashMap<(u32, u32), ()> = HashMap::new();
+    let mut tri_of_edge: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+    for t in tris {
+        for k in 0..3 {
+            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            if a != b {
+                let key = (a.min(b), a.max(b));
+                edge_set.insert(key, ());
+                tri_of_edge.entry(key).or_default().push(c);
+            }
+        }
+    }
+    let rest = |a: u32, b: u32| pos[a as usize].distance(pos[b as usize]);
+    let mut edges: Vec<SpringEdge> = edge_set
+        .keys()
+        .map(|&(a, b)| (a, b, rest(a, b)))
+        .filter(|e| e.2 > 1e-5)
+        .collect();
+    edges.sort_by_key(|e| (e.0, e.1));
+    let mut bends: Vec<SpringEdge> = tri_of_edge
+        .values()
+        .filter(|o| o.len() == 2 && o[0] != o[1])
+        .map(|o| (o[0].min(o[1]), o[0].max(o[1])))
+        .map(|(a, b)| (a, b, rest(a, b)))
+        .filter(|e| e.2 > 1e-5)
+        .collect();
+    bends.sort_by_key(|e| (e.0, e.1));
+    bends.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
+    (edges, bends)
+}
+
+/// Decimated proxy cage + per-source-vertex skin-wrap bindings.
+struct ProxyCage {
+    vertex: Vec<u32>,
+    free: Vec<f32>,
+    beyond: Vec<f32>,
+    tris: Vec<[u32; 3]>,
+    flip: bool,
+    src_binds: Vec<ClothBind>,
+}
+
+/// Attempts to decimate a dense welded cloth region (`src_pos.len() > PROXY_THRESHOLD`)
+/// into a compact `~140..220`-particle proxy simulation cage via `meshopt` and
+/// precompute barycentric + normal-offset skin-wrap bindings for every welded
+/// source vertex. Returns `None` if simplification cannot preserve clean,
+/// non-degenerate topology, letting the caller fall back seamlessly to 1:1.
+fn build_proxy_cage(
+    m: &SkinMesh,
+    joint_pos: &[Vec3],
+    src_vertex: &[u32],
+    src_pos: &[Vec3],
+    src_free: &[f32],
+    src_beyond: &[f32],
+    src_tris: &[[u32; 3]],
+) -> Option<ProxyCage> {
+    let src_n = src_pos.len();
+    if src_n <= PROXY_THRESHOLD || src_tris.len() < 32 {
+        return None;
+    }
+
+    // Flat index buffer for meshopt.
+    let mut flat_indices: Vec<u32> = Vec::with_capacity(src_tris.len() * 3);
+    let mut edge_count: HashMap<(u32, u32), u32> = HashMap::new();
+    for &[a, b, c] in src_tris {
+        flat_indices.extend_from_slice(&[a, b, c]);
+        for &(u, v) in &[(a, b), (b, c), (c, a)] {
+            *edge_count.entry((u.min(v), u.max(v))).or_insert(0) += 1;
+        }
+    }
+    let mut is_border = vec![false; src_n];
+    for (&(a, b), &cnt) in &edge_count {
+        if cnt == 1 {
+            is_border[a as usize] = true;
+            is_border[b as usize] = true;
+        }
+    }
+    let border_count = is_border.iter().filter(|&&b| b).count();
+    let pinned_locks: Vec<bool> = src_free.iter().map(|&f| f <= 0.0).collect();
+    let pinned_count = pinned_locks.iter().filter(|&&p| p).count();
+
+    let bytes: &[u8] = bytemuck::cast_slice(src_pos);
+    let adapter = meshopt::VertexDataAdapter::new(bytes, 12, 0).ok()?;
+    let scale = meshopt::simplify_scale(&adapter).max(1e-4);
+
+    // Per-vertex attributes: normalized weighted joint centroid + free weight.
+    // Preserves proxy rings across bending joints (hips, knees, elbows) and
+    // along the pinned-to-free transition instead of collapsing straight
+    // cylinders across a joint bend.
+    let mut attrs: Vec<f32> = Vec::with_capacity(src_n * 4);
+    for (s, &v) in src_vertex.iter().enumerate() {
+        let vi = v as usize;
+        let mut bone_p = Vec3::ZERO;
+        if let (Some(js), Some(ws)) = (m.joints.get(vi), m.weights.get(vi)) {
+            for k in 0..4 {
+                if ws[k] > 0.0 {
+                    if let Some(&jp) = joint_pos.get(js[k] as usize) {
+                        bone_p += jp * ws[k];
+                    }
+                }
+            }
+        }
+        let bp = bone_p / scale;
+        attrs.extend_from_slice(&[bp.x, bp.y, bp.z, src_free[s]]);
+    }
+    let attr_weights = [1.5f32, 1.5, 1.5, 0.5];
+    let attr_stride = std::mem::size_of::<[f32; 4]>();
+
+    let count_unique_verts = |indices: &[u32]| -> usize {
+        let mut used = vec![false; src_n];
+        let mut n = 0usize;
+        for t in indices.as_chunks::<3>().0 {
+            let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            if a == b || b == c || a == c || a >= src_n || b >= src_n || c >= src_n {
+                continue;
+            }
+            if (src_pos[b] - src_pos[a])
+                .cross(src_pos[c] - src_pos[a])
+                .length_squared()
+                <= 1e-16
+            {
+                continue;
+            }
+            for idx in [a, b, c] {
+                if !used[idx] {
+                    used[idx] = true;
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+
+    // Pass 1: LockBorder + pinned vertex locks + Regularize + skin-weight
+    // attributes so the waist seam stays welded, joint bends stay articulated,
+    // and interior proxy triangles have uniform size for smooth XPBD folds.
+    let target_tris_locked = (2 * PROXY_TARGET_VERTS)
+        .saturating_sub(border_count)
+        .max(48);
+    let mut best_indices = meshopt::simplify_with_attributes_and_locks(
+        &flat_indices,
+        &adapter,
+        &attrs,
+        &attr_weights,
+        attr_stride,
+        &pinned_locks,
+        target_tris_locked * 3,
+        0.35,
+        meshopt::SimplifyOptions::LockBorder | meshopt::SimplifyOptions::Regularize,
+        None,
+    );
+    let mut best_verts = count_unique_verts(&best_indices);
+
+    // Pass 2: If dense free hem borders kept the proxy above PROXY_MAX_VERTS,
+    // keep pinned seam vertices strictly locked while allowing free borders to
+    // simplify cleanly.
+    if best_verts > PROXY_MAX_VERTS || best_verts == 0 {
+        let target_tris_pinned = (2 * PROXY_TARGET_VERTS)
+            .saturating_sub(pinned_count.min(PROXY_TARGET_VERTS))
+            .max(48);
+        let alt = meshopt::simplify_with_attributes_and_locks(
+            &flat_indices,
+            &adapter,
+            &attrs,
+            &attr_weights,
+            attr_stride,
+            &pinned_locks,
+            target_tris_pinned * 3,
+            0.35,
+            meshopt::SimplifyOptions::Regularize,
+            None,
+        );
+        let alt_verts = count_unique_verts(&alt);
+        if alt_verts >= 12 && (best_verts == 0 || alt_verts < best_verts) {
+            best_indices = alt;
+            best_verts = alt_verts;
+        }
+    }
+
+    // Pass 3: If even the pinned ring itself exceeds PROXY_MAX_VERTS (e.g. a
+    // very dense 300-vertex waist seam), lock every stride-th pinned vertex so
+    // the seam stays anchored while reaching the target proxy budget.
+    if (best_verts > PROXY_MAX_VERTS || best_verts == 0) && pinned_count > PROXY_MAX_VERTS / 2 {
+        let stride = (pinned_count / (PROXY_MAX_VERTS / 2).max(1)).max(2);
+        let mut seen_pin = 0usize;
+        let sparse_locks: Vec<bool> = pinned_locks
+            .iter()
+            .map(|&p| {
+                if p {
+                    let keep = seen_pin.is_multiple_of(stride);
+                    seen_pin += 1;
+                    keep
+                } else {
+                    false
+                }
+            })
+            .collect();
+        let target_tris = (2 * PROXY_TARGET_VERTS)
+            .saturating_sub(PROXY_TARGET_VERTS / 3)
+            .max(48);
+        let alt = meshopt::simplify_with_attributes_and_locks(
+            &flat_indices,
+            &adapter,
+            &attrs,
+            &attr_weights,
+            attr_stride,
+            &sparse_locks,
+            target_tris * 3,
+            0.35,
+            meshopt::SimplifyOptions::Regularize,
+            None,
+        );
+        let alt_verts = count_unique_verts(&alt);
+        if alt_verts >= 12 && (best_verts == 0 || alt_verts < best_verts) {
+            best_indices = alt;
+        }
+    }
+
+    // Filter non-degenerate triangles and compact referenced proxy vertices in
+    // deterministic ascending source-vertex order.
+    let mut valid_src_tris: Vec<[u32; 3]> = Vec::with_capacity(best_indices.len() / 3);
+    let mut used = vec![false; src_n];
+    for t in best_indices.as_chunks::<3>().0 {
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        if a == b || b == c || a == c || a >= src_n || b >= src_n || c >= src_n {
+            continue;
+        }
+        if (src_pos[b] - src_pos[a])
+            .cross(src_pos[c] - src_pos[a])
+            .length_squared()
+            <= 1e-16
+        {
+            continue;
+        }
+        valid_src_tris.push([t[0], t[1], t[2]]);
+        used[a] = true;
+        used[b] = true;
+        used[c] = true;
+    }
+    if valid_src_tris.is_empty() {
+        return None;
+    }
+
+    let mut src_to_proxy = vec![NO_CLOTH_PARTICLE; src_n];
+    let mut proxy_vertex = Vec::new();
+    let mut proxy_pos = Vec::new();
+    let mut proxy_free = Vec::new();
+    let mut proxy_beyond = Vec::new();
+    for s in 0..src_n {
+        if used[s] {
+            src_to_proxy[s] = proxy_vertex.len() as u32;
+            proxy_vertex.push(src_vertex[s]);
+            proxy_pos.push(src_pos[s]);
+            proxy_free.push(src_free[s]);
+            proxy_beyond.push(src_beyond[s]);
+        }
+    }
+    let proxy_n = proxy_vertex.len();
+    // Require meaningful reduction and valid pinned/free anchors.
+    if proxy_n < 3 || proxy_n * 5 >= src_n * 4 {
+        return None;
+    }
+    if pinned_count > 0 && !proxy_free.iter().any(|&f| f <= 0.0) {
+        return None;
+    }
+    if !proxy_free.iter().any(|&f| f > 0.0) {
+        return None;
+    }
+
+    let proxy_tris: Vec<[u32; 3]> = valid_src_tris
+        .into_iter()
+        .map(|[a, b, c]| {
+            [
+                src_to_proxy[a as usize],
+                src_to_proxy[b as usize],
+                src_to_proxy[c as usize],
+            ]
+        })
+        .collect();
+
+    // Determine consistent outward winding and smooth rest normals on proxy.
+    let mut proxy_normals = vec![Vec3::ZERO; proxy_n];
+    particle_normals_into(&proxy_pos, &proxy_tris, false, &mut proxy_normals);
+    let agree: f32 = proxy_normals
+        .iter()
+        .zip(&proxy_vertex)
+        .map(|(n, &v)| n.dot(m.normals[v as usize]))
+        .sum();
+    let proxy_flip = agree < 0.0;
+    if proxy_flip {
+        for n in &mut proxy_normals {
+            *n = -*n;
+        }
+    }
+    let valid_n = proxy_normals
+        .iter()
+        .filter(|n| n.is_finite() && n.length_squared() > 0.25)
+        .count();
+    if valid_n * 10 < proxy_n * 9 {
+        return None;
+    }
+
+    // Precompute proxy triangle bounding spheres and outward face normals for
+    // fast closest-triangle skin-wrap binding.
+    let flip_sign = if proxy_flip { -1.0 } else { 1.0 };
+    struct TriInfo {
+        tri: [u32; 3],
+        a: Vec3,
+        b: Vec3,
+        c: Vec3,
+        center: Vec3,
+        radius: f32,
+        face_n: Vec3,
+    }
+    let tri_infos: Vec<TriInfo> = proxy_tris
+        .iter()
+        .map(|&tri| {
+            let a = proxy_pos[tri[0] as usize];
+            let b = proxy_pos[tri[1] as usize];
+            let c = proxy_pos[tri[2] as usize];
+            let center = (a + b + c) * (1.0 / 3.0);
+            let radius = center
+                .distance(a)
+                .max(center.distance(b))
+                .max(center.distance(c));
+            let face_n = (b - a).cross(c - a).normalize_or_zero() * flip_sign;
+            TriInfo {
+                tri,
+                a,
+                b,
+                c,
+                center,
+                radius,
+                face_n,
+            }
+        })
+        .collect();
+
+    let mut src_binds = Vec::with_capacity(src_n);
+    let max_bind_d2 = PROXY_MAX_BIND_DIST * PROXY_MAX_BIND_DIST;
+    for s in 0..src_n {
+        let free_w = src_free[s].clamp(0.0, 1.0);
+        let direct_p = src_to_proxy[s];
+        if direct_p != NO_CLOTH_PARTICLE {
+            src_binds.push(ClothBind::direct(direct_p, free_w));
+            continue;
+        }
+        let p = src_pos[s];
+        let src_n = m.normals[src_vertex[s] as usize].normalize_or_zero();
+        let has_src_n = src_n.length_squared() > 0.25;
+
+        let mut best_same_d2 = f32::MAX;
+        let mut best_same_d = f32::MAX;
+        let mut best_same: Option<(usize, Vec3, f32, f32)> = None;
+
+        let mut best_any_d2 = f32::MAX;
+        let mut best_any_d = f32::MAX;
+        let mut best_any: Option<(usize, Vec3, f32, f32)> = None;
+
+        for (ti, info) in tri_infos.iter().enumerate() {
+            let same_side = !has_src_n || info.face_n.dot(src_n) >= -0.1;
+            let bound_d = if same_side {
+                best_same_d.max(best_any_d)
+            } else {
+                best_any_d
+            };
+            if bound_d < f32::MAX {
+                let lim = bound_d + info.radius;
+                if (p - info.center).length_squared() >= lim * lim {
+                    continue;
+                }
+            }
+            let (q, u, v) = closest_point_on_triangle(p, info.a, info.b, info.c);
+            let d2 = p.distance_squared(q);
+            if d2 < best_any_d2 {
+                best_any_d2 = d2;
+                best_any_d = d2.sqrt();
+                best_any = Some((ti, q, u, v));
+            }
+            if same_side && d2 < best_same_d2 {
+                best_same_d2 = d2;
+                best_same_d = d2.sqrt();
+                best_same = Some((ti, q, u, v));
+            }
+        }
+
+        let chosen = if best_same_d2 <= max_bind_d2 {
+            best_same
+        } else {
+            best_any
+        };
+        let (ti, q, mut u, mut v) = chosen?;
+        if p.distance_squared(q) > max_bind_d2 {
+            return None;
+        }
+        let info = &tri_infos[ti];
+        let [p0, p1, p2] = info.tri;
+        let (n0, n1, n2) = (
+            proxy_normals[p0 as usize],
+            proxy_normals[p1 as usize],
+            proxy_normals[p2 as usize],
+        );
+        let eval_off = |u: f32, v: f32, q: Vec3| -> (f32, Vec3) {
+            let w = 1.0 - u - v;
+            let cn = (n0 * w + n1 * u + n2 * v).normalize_or_zero();
+            let off = if cn.length_squared() > 0.25 {
+                (p - q).dot(cn).clamp(-MAX_NORMAL_OFFSET, MAX_NORMAL_OFFSET)
+            } else {
+                0.0
+            };
+            (off, q + cn * off)
+        };
+        let (mut off, recon) = eval_off(u, v, q);
+        // 1-step normal-ray refinement eliminates residual tangential error
+        // between flat triangle normal and smooth interpolated proxy normal.
+        let mut best_err2 = p.distance_squared(recon);
+        if best_err2 > 1e-10 {
+            let w = 1.0 - u - v;
+            let cn = (n0 * w + n1 * u + n2 * v).normalize_or_zero();
+            if cn.length_squared() > 0.25 {
+                let (q2, u2, v2) = closest_point_on_triangle(p - cn * off, info.a, info.b, info.c);
+                let (off2, recon2) = eval_off(u2, v2, q2);
+                let err2 = p.distance_squared(recon2);
+                if err2 < best_err2 {
+                    u = u2;
+                    v = v2;
+                    off = off2;
+                    best_err2 = err2;
+                }
+            }
+        }
+        if !best_err2.is_finite() {
+            return None;
+        }
+        src_binds.push(ClothBind::wrap(info.tri, u, v, off, free_w));
+    }
+
+    Some(ProxyCage {
+        vertex: proxy_vertex,
+        free: proxy_free,
+        beyond: proxy_beyond,
+        tris: proxy_tris,
+        flip: proxy_flip,
+        src_binds,
+    })
+}
+
+fn cloth_mesh(mi: usize, m: &SkinMesh, joint_pos: &[Vec3], allow_proxy: bool) -> Option<ClothMesh> {
+    // One welded source vertex per 3D place (UV-seam twins share it).
     let mut place: HashMap<(i64, i64, i64), u32> = HashMap::new();
-    let mut vertex = vec![];
-    let mut free = vec![];
-    let mut beyond = vec![];
-    let mut of_vertex = HashMap::new();
+    let mut src_vertex = vec![];
+    let mut src_free = vec![];
+    let mut src_beyond = vec![];
+    let mut src_of_vertex = HashMap::new();
     let mut drawn = vec![false; m.positions.len()];
     for &i in &m.indices {
         drawn[i as usize] = true;
     }
     // Loose vertices and their neighbours (the pins that hold them).
     let mut wanted = vec![false; m.positions.len()];
-    for t in m.indices.chunks_exact(3) {
+    for t in m.indices.as_chunks::<3>().0 {
         if t.iter()
             .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > 0.0))
         {
@@ -474,89 +1206,98 @@ fn cloth_mesh(mi: usize, m: &SkinMesh) -> Option<ClothMesh> {
         );
         let push = m.push.get(v).copied().unwrap_or([0.0, 0.0]);
         let id = *place.entry(k).or_insert_with(|| {
-            vertex.push(v as u32);
-            free.push(push[0]);
-            beyond.push(push[1]);
-            (vertex.len() - 1) as u32
+            src_vertex.push(v as u32);
+            src_free.push(push[0]);
+            src_beyond.push(push[1]);
+            (src_vertex.len() - 1) as u32
         });
         // Twins: the loosest decides.
-        free[id as usize] = free[id as usize].max(push[0]);
-        of_vertex.insert(v as u32, id);
+        src_free[id as usize] = src_free[id as usize].max(push[0]);
+        src_of_vertex.insert(v as u32, id);
     }
-    if vertex.is_empty() {
+    if src_vertex.is_empty() {
         return None;
     }
-    let mut edge_set: HashMap<(u32, u32), ()> = HashMap::new();
-    let mut tri_of_edge: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
-    for t in m.indices.chunks_exact(3) {
-        let ids: [Option<u32>; 3] = [
-            of_vertex.get(&t[0]).copied(),
-            of_vertex.get(&t[1]).copied(),
-            of_vertex.get(&t[2]).copied(),
-        ];
-        for k in 0..3 {
-            let (a, b, c) = (ids[k], ids[(k + 1) % 3], ids[(k + 2) % 3]);
-            if let (Some(a), Some(b)) = (a, b) {
-                if a != b {
-                    let key = (a.min(b), a.max(b));
-                    edge_set.insert(key, ());
-                    if let Some(c) = c {
-                        tri_of_edge.entry(key).or_default().push(c);
-                    }
-                }
-            }
-        }
-    }
-    let rest = |a: u32, b: u32| {
-        m.positions[vertex[a as usize] as usize].distance(m.positions[vertex[b as usize] as usize])
-    };
-    let mut edges: Vec<(u32, u32, f32)> = edge_set
-        .keys()
-        .map(|&(a, b)| (a, b, rest(a, b)))
-        .filter(|e| e.2 > 1e-5)
+    let src_pos: Vec<Vec3> = src_vertex
+        .iter()
+        .map(|&v| m.positions[v as usize])
         .collect();
-    edges.sort_by_key(|e| (e.0, e.1));
-    let mut bends: Vec<(u32, u32, f32)> = tri_of_edge
-        .values()
-        .filter(|o| o.len() == 2 && o[0] != o[1])
-        .map(|o| (o[0].min(o[1]), o[0].max(o[1])))
-        .map(|(a, b)| (a, b, rest(a, b)))
-        .filter(|e| e.2 > 1e-5)
-        .collect();
-    bends.sort_by_key(|e| (e.0, e.1));
-    bends.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
-    let mut tris = vec![];
-    for t in m.indices.chunks_exact(3) {
+    let mut src_tris = vec![];
+    for t in m.indices.as_chunks::<3>().0 {
         if let (Some(&a), Some(&b), Some(&c)) = (
-            of_vertex.get(&t[0]),
-            of_vertex.get(&t[1]),
-            of_vertex.get(&t[2]),
+            src_of_vertex.get(&t[0]),
+            src_of_vertex.get(&t[1]),
+            src_of_vertex.get(&t[2]),
         ) {
             if a != b && b != c && a != c {
-                tris.push([a, b, c]);
+                src_tris.push([a, b, c]);
             }
         }
     }
-    // Which way the triangles wind against the mesh's own normals.
-    let rest_pos: Vec<Vec3> = vertex.iter().map(|&v| m.positions[v as usize]).collect();
-    let mut made = vec![Vec3::ZERO; rest_pos.len()];
-    particle_normals_into(&rest_pos, &tris, false, &mut made);
-    let agree: f32 = made
-        .iter()
-        .zip(&vertex)
-        .map(|(n, &v)| n.dot(m.normals[v as usize]))
-        .sum();
-    let flip = agree < 0.0;
+
+    let proxy = if allow_proxy && src_vertex.len() > PROXY_THRESHOLD {
+        build_proxy_cage(
+            m,
+            joint_pos,
+            &src_vertex,
+            &src_pos,
+            &src_free,
+            &src_beyond,
+            &src_tris,
+        )
+    } else {
+        None
+    };
+
+    let (is_proxy, vertex, free, beyond, tris, flip, binds) = if let Some(proxy) = proxy {
+        let mut binds = HashMap::with_capacity(src_of_vertex.len());
+        for (v, s) in src_of_vertex {
+            binds.insert(v, proxy.src_binds[s as usize]);
+        }
+        (
+            true,
+            proxy.vertex,
+            proxy.free,
+            proxy.beyond,
+            proxy.tris,
+            proxy.flip,
+            binds,
+        )
+    } else {
+        // Direct 1:1 particles (small cloth regions or clean fallback).
+        let mut made = vec![Vec3::ZERO; src_pos.len()];
+        particle_normals_into(&src_pos, &src_tris, false, &mut made);
+        let agree: f32 = made
+            .iter()
+            .zip(&src_vertex)
+            .map(|(n, &v)| n.dot(m.normals[v as usize]))
+            .sum();
+        let flip = agree < 0.0;
+        let mut binds = HashMap::with_capacity(src_of_vertex.len());
+        for (v, s) in src_of_vertex {
+            binds.insert(
+                v,
+                ClothBind::direct(s, src_free[s as usize].clamp(0.0, 1.0)),
+            );
+        }
+        (
+            false, src_vertex, src_free, src_beyond, src_tris, flip, binds,
+        )
+    };
+
+    let sim_pos: Vec<Vec3> = vertex.iter().map(|&v| m.positions[v as usize]).collect();
+    let (edges, bends) = build_edges_and_bends(&tris, &sim_pos);
     let np = vertex.len();
     let mut cm = ClothMesh {
         mesh: mi,
+        is_proxy,
         follow: vec![vec![]; np],
         tris,
         flip,
         vertex,
         free,
         beyond,
-        of_vertex,
+        binds,
         edges,
         bends,
         max_dist: vec![0.0; np],
@@ -890,10 +1631,16 @@ impl Cloth {
                 // particle before moving limbs (bounding-sphere broadphase
                 // rejects far capsules in 3 FLOPs; side never drops to zero,
                 // preventing opposite-side flips).
+                let capsule_margin = CAPSULE_MARGIN
+                    + if cm.is_proxy {
+                        PROXY_CAPSULE_EXTRA
+                    } else {
+                        0.0
+                    };
                 for (i, &q) in now.iter().enumerate() {
                     scratch.near[i] = 0;
                     let fallback = scratch.tgt_n[i];
-                    let reach = NEAR_LIMB + cm.beyond[i] + CAPSULE_MARGIN;
+                    let reach = NEAR_LIMB + cm.beyond[i] + capsule_margin;
                     for c in 0..nc {
                         let cw = scratch.prep_was[c];
                         let cn = scratch.prep_now[c];
@@ -1070,7 +1817,7 @@ impl Cloth {
                             bits &= bits - 1;
                             let col = scratch.prep_now[c];
                             let rest_sd = cm.clear.get(i * nc + c).copied().unwrap_or(f32::MAX);
-                            let keep = (cm.beyond[i] + CAPSULE_MARGIN).min(rest_sd);
+                            let keep = (cm.beyond[i] + capsule_margin).min(rest_sd);
                             let side = scratch.sides[i * nc + c];
                             if let Some((pushed, push_n)) = col.push(now[i], keep, side) {
                                 now[i] = pushed;
@@ -1122,8 +1869,14 @@ impl Cloth {
         self.prev_h = h;
     }
 
+    /// Number of simulated particles (proxy or 1:1) written by
+    /// [`Cloth::write_particles`] / [`Cloth::write_positions`].
+    pub fn particle_count(&self) -> usize {
+        self.rig.particles()
+    }
+
     /// Where the cloth is: per mesh of the model, (vertex, offset from its
-    /// skinned place) for every vertex the cloth moves.
+    /// skinned place) for every render vertex the cloth moves.
     pub fn offsets(&self, model: &AnimatedModel, mats: &[Mat4]) -> Vec<(usize, Vec<(u32, Vec3)>)> {
         self.rig
             .meshes
@@ -1131,12 +1884,20 @@ impl Cloth {
             .enumerate()
             .map(|(k, cm)| {
                 let m = &model.meshes[cm.mesh];
+                let now = &self.now[k];
+                let nrms = &self.normals[k];
                 let list = cm
-                    .of_vertex
+                    .binds
                     .iter()
-                    .map(|(&v, &p)| {
+                    .map(|(&v, bind)| {
                         let skinned = skin_vertex(m, v as usize, mats).0;
-                        (v, self.now[k][p as usize] - skinned)
+                        let w = bind.bary_off[3];
+                        if w <= 0.0 {
+                            (v, Vec3::ZERO)
+                        } else {
+                            let wrapped = eval_cloth_bind(bind, now, nrms).0;
+                            (v, (wrapped - skinned) * w)
+                        }
                     })
                     .collect();
                 (cm.mesh, list)
@@ -1144,8 +1905,7 @@ impl Cloth {
             .collect()
     }
 
-    /// Every particle's place (model space, w 1) in slot order
-    /// ([`ClothRig::slots`]).
+    /// Every simulated particle's place (model space, w 1) in slot order.
     pub fn write_positions(&self, out: &mut Vec<[f32; 4]>) {
         out.clear();
         for now in &self.now {
@@ -1153,8 +1913,9 @@ impl Cloth {
         }
     }
 
-    /// Every particle's `(position, normal)` pair in slot order for `cs_skin`:
-    /// two `vec4<f32>` entries per particle (`[px, py, pz, 1.0]`, `[nx, ny, nz, 0.0]`).
+    /// Every simulated particle's `(position, normal)` pair in slot order for
+    /// `cs_skin`: two `vec4<f32>` entries per particle (`[px, py, pz, 1.0]`,
+    /// `[nx, ny, nz, 0.0]`).
     pub fn write_particles(&self, out: &mut Vec<[f32; 4]>) {
         out.clear();
         for (k, now) in self.now.iter().enumerate() {
@@ -1172,18 +1933,23 @@ impl Cloth {
         &self.rig
     }
 
-    /// Where each vertex the cloth moves is (model space), per mesh.
+    /// Where each render vertex the cloth moves is (model space), per mesh,
+    /// evaluated via skin-wrap bindings (omitting pinned `free_weight == 0`
+    /// vertices so callers use exact bone skinning at the pinned seam).
     pub fn positions(&self) -> Vec<(usize, Vec<(u32, Vec3)>)> {
         self.rig
             .meshes
             .iter()
             .enumerate()
             .map(|(k, cm)| {
+                let now = &self.now[k];
+                let nrms = &self.normals[k];
                 (
                     cm.mesh,
-                    cm.of_vertex
+                    cm.binds
                         .iter()
-                        .map(|(&v, &p)| (v, self.now[k][p as usize]))
+                        .filter(|(_, bind)| bind.bary_off[3] > 0.0)
+                        .map(|(&v, bind)| (v, eval_cloth_bind(bind, now, nrms).0))
                         .collect(),
                 )
             })
@@ -1671,7 +2437,7 @@ mod tests {
         cloth.write_particles(&mut packed);
         assert_eq!(packed.len(), rig.particles() * 2);
         assert!(packed.iter().flatten().all(|x| x.is_finite()));
-        for pair in packed.chunks_exact(2) {
+        for pair in packed.as_chunks::<2>().0 {
             assert_eq!(pair[0][3], 1.0);
             assert_eq!(pair[1][3], 0.0);
             let n_len = Vec3::new(pair[1][0], pair[1][1], pair[1][2]).length();
@@ -1682,11 +2448,7 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "full"]
-    fn cloth_1000_particle_step_is_fast_and_stable() {
-        // 32x32 cylindrical skirt (~1,056 particles, ~3,100 edges) + 8 tapered capsules.
-        let (cols, rows) = (32usize, 32usize);
+    fn cylindrical_skirt_model(cols: usize, rows: usize) -> (AnimatedModel, Vec<Layered>) {
         let mut body = SkinMesh {
             positions: vec![],
             normals: vec![],
@@ -1841,6 +2603,168 @@ mod tests {
                 garment: Some(0),
             },
         ];
+        (model, layers)
+    }
+
+    // Over budget: meshopt proxy decimation and rest-pose skin-wrap verification across a 1,056-vertex skirt (~10 ms).
+    #[test]
+    fn proxy_decimation_reduces_dense_skirt_preserves_pins_and_wraps_accurately() {
+        assert_eq!(std::mem::size_of::<ClothBind>(), 32);
+        // 32x32 cylindrical skirt: 32 * 33 = 1,056 welded vertices (1,089 render vertices).
+        let (model, layers) = cylindrical_skirt_model(32, 32);
+        let rig = std::sync::Arc::new(ClothRig::of(&model, &layers));
+        assert!(!rig.is_empty());
+        let cm = &rig.meshes[0];
+        assert!(cm.is_proxy, "1,056-vertex skirt must build a proxy cage");
+        let proxy_n = rig.particles();
+        assert!(
+            (120..=240).contains(&proxy_n),
+            "expected ~140-220 proxy particles, got {proxy_n}"
+        );
+        assert!(
+            1056 / proxy_n >= 4,
+            "expected >=4x particle reduction from 1056, got {proxy_n}"
+        );
+        // Pinned boundary vertices must remain pinned (`free == 0`).
+        let proxy_pinned = cm.free.iter().filter(|&&f| f <= 0.0).count();
+        assert!(
+            proxy_pinned >= 16,
+            "expected pinned waist ring preserved, got {proxy_pinned}"
+        );
+        // Every proxy triangle must be non-degenerate.
+        let skirt = &model.meshes[cm.mesh];
+        let proxy_pos: Vec<Vec3> = cm
+            .vertex
+            .iter()
+            .map(|&v| skirt.positions[v as usize])
+            .collect();
+        for &[a, b, c] in &cm.tris {
+            let area2 = (proxy_pos[b as usize] - proxy_pos[a as usize])
+                .cross(proxy_pos[c as usize] - proxy_pos[a as usize])
+                .length_squared();
+            assert!(area2 > 1e-12, "degenerate proxy triangle [{a}, {b}, {c}]");
+        }
+        let mut proxy_nrms = vec![Vec3::ZERO; proxy_n];
+        particle_normals_into(&proxy_pos, &cm.tris, cm.flip, &mut proxy_nrms);
+        assert!(proxy_nrms.iter().all(|n| n.is_finite() && n.length() > 0.9));
+
+        // Rest-pose skin-wrap accuracy for ALL render vertices must be < 2 mm.
+        let binds = rig.binds(cm.mesh);
+        assert_eq!(binds.len(), skirt.positions.len());
+        let mut max_err = 0.0f32;
+        for (v, &orig_p) in skirt.positions.iter().enumerate() {
+            let bind = binds[&(v as u32)];
+            assert!(bind.is_bound());
+            if skirt.push[v][0] <= 0.0 {
+                assert_eq!(
+                    bind.bary_off[3], 0.0,
+                    "pinned render vertex {v} must have free_weight == 0"
+                );
+            }
+            let (wrapped, wn) = eval_cloth_bind(&bind, &proxy_pos, &proxy_nrms);
+            assert!(wrapped.is_finite() && wn.is_finite());
+            max_err = max_err.max(wrapped.distance(orig_p));
+        }
+        assert!(
+            max_err < 0.002,
+            "skin-wrap rest-pose reconstruction error too large: {:.4} m",
+            max_err
+        );
+
+        let mut cloth = Cloth::new(std::sync::Arc::clone(&rig), ClothStyle::default());
+        assert_eq!(cloth.particle_count(), proxy_n);
+        let mats = [Mat4::IDENTITY, Mat4::IDENTITY];
+        cloth.follow(&model, &mats);
+        let mut packed = Vec::new();
+        cloth.write_particles(&mut packed);
+        assert_eq!(packed.len(), proxy_n * 2);
+        assert!(packed.iter().flatten().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    fn small_cloth_mesh_uses_exact_one_to_one_bindings() {
+        let (model, layers) = hanging_strip_model();
+        let rig = ClothRig::of(&model, &layers);
+        assert!(!rig.is_empty());
+        let cm = &rig.meshes[0];
+        assert!(
+            !cm.is_proxy,
+            "small <=220 particle cloth must stay 1:1 without decimation"
+        );
+        assert_eq!(rig.particles(), 63);
+        let mesh = &model.meshes[cm.mesh];
+        let binds = rig.binds(cm.mesh);
+        assert_eq!(binds.len(), mesh.positions.len());
+        for (&v, bind) in &binds {
+            assert_ne!(
+                bind.flags & ClothBind::FLAG_DIRECT,
+                0,
+                "vertex {v} must take exact 1:1 direct path"
+            );
+            assert_eq!(bind.bary_off[0], 0.0);
+            assert_eq!(bind.bary_off[1], 0.0);
+            assert_eq!(bind.bary_off[2], 0.0);
+        }
+    }
+
+    // Over budget: meshopt proxy decimation plus 16-frame XPBD bend collision check on proxy particles and wrapped render vertices (~12 ms).
+    #[test]
+    fn proxy_cloth_stays_outside_bending_tapered_capsule_with_smooth_wrap() {
+        // 20x20 cylindrical skirt (400 welded verts > PROXY_THRESHOLD -> proxy cage).
+        let (model, layers) = cylindrical_skirt_model(20, 20);
+        let rig = std::sync::Arc::new(ClothRig::of(&model, &layers));
+        assert!(rig.meshes[0].is_proxy);
+        let mut cloth = Cloth::new(std::sync::Arc::clone(&rig), ClothStyle::default());
+        // Step through a 30-degree thigh swing and verify both proxy particles
+        // and skin-wrapped render vertices stay outside all tapered limb capsules.
+        let frames = 16usize;
+        for f in 0..frames {
+            let t = (f as f32 / (frames - 1) as f32) * 0.5;
+            let mats = crate::anim::sample_joint_matrices(&model, 0, t);
+            cloth.step(&model, &mats, 1.0 / 60.0);
+            let caps = crate::anim::posed_colliders(&model.colliders, &mats);
+            let cm = &rig.meshes[0];
+            for (i, &p) in cloth.now[0].iter().enumerate() {
+                assert!(p.is_finite());
+                if cm.free[i] <= 0.0 {
+                    continue;
+                }
+                for col in &caps {
+                    let (sd, _) = tapered_capsule_sd_and_normal(p, *col, cloth.normals[0][i]);
+                    assert!(
+                        sd >= -2e-3,
+                        "frame {f} proxy particle {i} clipped tapered capsule (sd={sd})"
+                    );
+                }
+            }
+            if f % 4 == 0 || f + 1 == frames {
+                for (&v, bind) in &cm.binds {
+                    if bind.bary_off[3] <= 0.0 {
+                        continue;
+                    }
+                    let (wp, wn) = eval_cloth_bind(bind, &cloth.now[0], &cloth.normals[0]);
+                    assert!(wp.is_finite() && wn.is_finite());
+                    assert!(
+                        (wn.length() - 1.0).abs() < 1e-3,
+                        "wrapped normal at vertex {v} not unit length: {}",
+                        wn.length()
+                    );
+                    for col in &caps {
+                        let (sd, _) = tapered_capsule_sd_and_normal(wp, *col, wn);
+                        assert!(
+                            sd >= -3e-3,
+                            "frame {f} wrapped render vertex {v} clipped tapered capsule (sd={sd})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn cloth_1000_particle_step_is_fast_and_stable() {
+        let (model, layers) = cylindrical_skirt_model(32, 32);
         let rig = std::sync::Arc::new(ClothRig::of(&model, &layers));
         let mut cloth = Cloth::new(std::sync::Arc::clone(&rig), ClothStyle::default());
         let poses: Vec<Vec<Mat4>> = (0..60)
@@ -1854,11 +2778,61 @@ mod tests {
         }
         let per_frame_ms = start.elapsed().as_secs_f64() * 1000.0 / frames as f64;
         eprintln!(
-            "cloth bench: {} particles, {} edges, 8 tapered capsules -> {:.3} ms/frame",
+            "cloth bench (proxy): {} particles, {} edges, 8 tapered capsules -> {:.3} ms/frame",
             rig.particles(),
             rig.meshes[0].edges.len(),
             per_frame_ms
         );
         assert!(cloth.now[0].iter().all(|p| p.is_finite()));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn proxy_1500_vertex_skirt_benchmark_beats_full_res() {
+        // 40x38 cylindrical skirt: 40 * 39 = 1,560 welded vertices (~3,040 tris).
+        let (model, layers) = cylindrical_skirt_model(40, 38);
+        let poses: Vec<Vec<Mat4>> = (0..60)
+            .map(|f| crate::anim::sample_joint_matrices(&model, 0, f as f32 / 60.0))
+            .collect();
+        let frames = 120usize;
+
+        let full_rig = std::sync::Arc::new(ClothRig::of_without_proxy(&model, &layers));
+        let mut full_cloth = Cloth::new(std::sync::Arc::clone(&full_rig), ClothStyle::default());
+        full_cloth.follow(&model, &poses[0]);
+        let t0 = std::time::Instant::now();
+        for f in 0..frames {
+            full_cloth.step(&model, &poses[f % poses.len()], 1.0 / 60.0);
+        }
+        let full_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+
+        let proxy_rig = std::sync::Arc::new(ClothRig::of(&model, &layers));
+        assert!(proxy_rig.meshes[0].is_proxy);
+        let mut proxy_cloth = Cloth::new(std::sync::Arc::clone(&proxy_rig), ClothStyle::default());
+        proxy_cloth.follow(&model, &poses[0]);
+        let t1 = std::time::Instant::now();
+        for f in 0..frames {
+            proxy_cloth.step(&model, &poses[f % poses.len()], 1.0 / 60.0);
+        }
+        let proxy_ms = t1.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+
+        let speedup = full_ms / proxy_ms.max(1e-6);
+        eprintln!(
+            "1560-vert skirt bench: full={} particles ({:.3} ms/frame) vs proxy={} particles ({:.3} ms/frame) -> {:.1}x speedup",
+            full_rig.particles(),
+            full_ms,
+            proxy_rig.particles(),
+            proxy_ms,
+            speedup
+        );
+        assert!(
+            proxy_rig.particles() * 5 <= full_rig.particles(),
+            "expected >=5x particle reduction on 1,560-vert skirt ({} -> {})",
+            full_rig.particles(),
+            proxy_rig.particles()
+        );
+        assert!(
+            speedup >= 3.0,
+            "expected >=3x speedup from proxy cage, got {speedup:.2}x ({full_ms:.3} -> {proxy_ms:.3} ms/frame)"
+        );
     }
 }
