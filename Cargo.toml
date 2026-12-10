@@ -63,6 +63,7 @@ members = [
     "examples/critters",
     "examples/loading_screen",
     "examples/cliff_faces",
+    "examples/rift_planes",
 ]
 default-members = ["engine"]
 

@@ -845,7 +845,9 @@ impl Renderer {
             // As `rebuild_draw_sources` and `rebuild_shadow_sources` sort it.
             let has_opaque = gpu.opaque_index_count > 0;
             let has_xlucent = gpu.opaque_index_count < gpu.index_count;
+            // An opening is a hole, not a wall: it never casts a shadow.
             let casts = entity.casts_shadow()
+                && !world.is_portal_surface(id)
                 && material_casts_shadow(entity.material())
                 && gpu.instance_count > 0
                 && has_opaque

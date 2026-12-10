@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.248 (2026-12-10)
+
+- Pocket worlds behind a rift: custom materials and particles now draw in views through portal openings (ParticleEmitter::in_space), Mesh::rift_opening/rift_outline for a torn opening, Mesh::opening_opacity for see-through openings (TAA-blended), openings never cast shadows, World::set_portal_enabled no longer rebuilds the renderer (switch rifts per cast); example rift_planes
+
 ## 0.247 (2026-12-09)
 
 - Mega-buffer GPU-driven indirect instancing for opaque prop batches: unified GPU instance mega-buffer with incremental range-allocator patching and GPU-to-GPU growth, single-pass compute frustum + Hi-Z + room-visibility culling and compaction, multi-draw indirect collapsing across depth_prepass_solid and world passes, audit/stats reporting, and llvmpipe texture-array partial-quad guard
