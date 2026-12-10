@@ -13,7 +13,8 @@
 //! `ENGINE_VEG_NEW=7` at hedgerows (clipped, grown out on a bank, in blossom)
 //! `ENGINE_VEG_NEW=8` at the willows and hedges from further off and
 //! `ENGINE_VEG_NEW=9` at a fen wood: mossy, sickly oaks and willows, dead
-//! snags, mossy logs and stumps (`tree_model_decayed`).
+//! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
+//! the fen wood far off and `ENGINE_VEG_NEW=11` up into a fen oak's moss.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -278,7 +279,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "10" {
+            if which == "11" {
+                // Under a fen oak, looking up into its moss beards.
+                world.look_first_person(Vec3::new(533.0, 2.5, 28.0), 20.0, 18.0);
+            } else if which == "10" {
                 // The fen wood far off: thin, sickly crowns, not green balls.
                 world.look_first_person(Vec3::new(530.0, 6.0, -190.0), 0.0, 1.5);
             } else if which == "9" {

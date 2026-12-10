@@ -1615,6 +1615,8 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32) -> GrownLods {
 
 /// The leaf cell of hanging moss.
 pub(super) const CELL_MOSS: u32 = 20;
+/// The dense moss cell for far cards.
+pub(super) const CELL_MOSS_FAR: u32 = 21;
 
 /// Hanging moss (old man's beard): beards of grey-green threads hanging
 /// from the limbs, one to three cards long, thicker towards the inside of
@@ -1645,36 +1647,49 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
             let dist = out.length() / env.rx.max(0.1);
             out = out.normalize_or(Vec3::X);
             let side = tan.cross(UP).normalize_or(out.cross(UP));
-            let cards = 1;
-            let w = rng.range(0.6, 1.05);
+            // Narrow beards, two cards crossed so a beard has body from
+            // every side and never reads as a flat flag.
+            // (Far cards stay wide, with the dense cell.)
+            let w = if keep < 0.5 {
+                rng.range(0.6, 1.05) * grow
+            } else {
+                rng.range(0.32, 0.55) * if keep < 1.0 { grow } else { 1.0 }
+            };
             let jitter = rng.on_sphere() * 0.12;
             let tint = rng.float();
             let flip = rng.chance(0.5);
-            let mut q = p - UP * r;
+            let q = p - UP * r;
             let w0 = ((b.d0 + t * len) / sk.max_path).max(0.4);
-            for k in 0..cards {
-                // Long beards, cut short above the ground.
-                let h = rng.range(1.6, 4.4).min(q.y - 0.35);
-                let down = (-UP + jitter).normalize();
-                let occ = 0.35 * (1.0 - dist.clamp(0.0, 1.0));
-                if kept && h > 0.5 {
+            // Long beards, cut short above the ground.
+            let h = rng.range(1.6, 4.4).min(q.y - 0.35);
+            let down = (-UP + jitter).normalize();
+            let across = down.cross(side).normalize_or(out);
+            let occ = 0.18 * (1.0 - dist.clamp(0.0, 1.0));
+            if kept && h > 0.5 {
+                for (k, card_side) in
+                    [side, across]
+                        .into_iter()
+                        .enumerate()
+                        .take(if keep < 0.5 { 1 } else { 2 })
+                {
+                    // The crossed card a little narrower and shorter.
+                    let s = 1.0 - 0.2 * k as f32;
                     add_card(
                         &mut part,
                         q,
                         down,
-                        side,
-                        w * (1.0 - 0.22 * k as f32) * if keep < 1.0 { grow } else { 1.0 },
-                        h,
-                        CELL_MOSS,
+                        card_side,
+                        w * s,
+                        h * s,
+                        if keep < 0.5 { CELL_MOSS_FAR } else { CELL_MOSS },
                         (out + UP * 0.3).normalize(),
                         out,
-                        (w0 + 0.15 * k as f32).min(1.0),
+                        w0,
                         tint,
                         occ,
-                        flip,
+                        flip ^ (k == 1),
                     );
                 }
-                q += down * h * 0.85;
             }
         }
     }
