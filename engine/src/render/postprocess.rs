@@ -1519,6 +1519,6 @@ mod grade_tests {
         assert!(warm.x > warm.z);
         let luma = warm.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
         assert!((luma - 1.0).abs() < 1e-5);
-        assert_eq!(std::mem::size_of::<super::PostprocessUniform>(), 80);
+        assert_eq!(std::mem::size_of::<super::PostprocessUniform>(), 144);
     }
 }
