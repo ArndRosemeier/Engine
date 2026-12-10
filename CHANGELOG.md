@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.264 (2026-12-10)
+
+- Fen moss up close: beards of separate thin strands you see through, two crossed narrow cards, a lighter grey-green than the bark; distant trees keep a dense moss card. Vegetation view ENGINE_VEG_NEW=11 looks up into a fen oak.
+
 ## 0.263 (2026-12-10)
 
 - Water can mirror less: WaterLook::reflections (1 = clean water; the swamp preset 0.55) for scummy bog pools whose murky colour shows even at a low angle
