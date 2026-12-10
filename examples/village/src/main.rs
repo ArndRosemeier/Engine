@@ -22,7 +22,8 @@
 //! shingle roofs and a palisade with timber towers and beacons (views `gate`,
 //! `walk` on the wall walk, `wallair`); a capital (`VILLAGE_SIZE=4`) gets
 //! its stone wall (same views), and `VILLAGE_WALL=stone|palisade` walls any
-//! town; `orc` lays out a war-camp; `bivouac` a scouting party's open
+//! town; `orc_fortress` builds an orc war town (views `arena`, `keep`, `lane`
+//! down a street, `VILLAGE_LANE_UP` metres up, `aerial`); `orc` lays out a war-camp; `bivouac` a scouting party's open
 //! camp (a cook fire, hide lean-tos, a bone totem; `VILLAGE_SIZE` lean-tos;
 //! posts stand where its people sit, sleep and keep watch; views `camp`,
 //! `fire` and `aerial`). `VILLAGE_GROUND=painted` lays
@@ -1043,6 +1044,8 @@ fn main() -> EngineResult<()> {
                         world.add_lamp(Lamp::fire(at + Vec3::Y * 0.3).intensity(4.0).range(8.0))?;
                     }
                     world.report("fortress pieces", fp.pieces.len());
+                    world.report("fortress litter", fp.litter.len());
+
                     world.report("arena", fp.arena.is_some());
                     world.check("the war town has an arena", fp.arena.is_some());
                     world.check(
@@ -1367,6 +1370,27 @@ fn main() -> EngineResult<()> {
                                 Vec3::new(ex as f32, height(ex, ez) as f32 + 2.2, ez as f32);
                             scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 3.5, dz as f32);
                         }
+                    }
+                } else if view == "lane" {
+                    // A war town's street, halfway out: down it, through its litter.
+                    let mid = |s: &engine::settlement::town::TownStreet| {
+                        let n = s.pts.len() / 2;
+                        let (x, z) = (s.pts[n / 2 * 2], s.pts[n / 2 * 2 + 1]);
+                        ((x - mx).hypot(z - mz) - plan.radius * 0.5).abs()
+                    };
+                    let st = (plan.streets.iter().filter(|s| s.pts.len() >= 10))
+                        .min_by(|a, b| mid(a).total_cmp(&mid(b)));
+                    if let Some(st) = st {
+                        let n = st.pts.len() / 2;
+                        let (i, j) = (n / 2, (n / 2 + 3).min(n - 1));
+                        let (ex, ez) = (st.pts[i * 2], st.pts[i * 2 + 1]);
+                        let (ax, az) = (st.pts[j * 2], st.pts[j * 2 + 1]);
+                        let up: f32 = std::env::var("VILLAGE_LANE_UP")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1.8);
+                        scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + up, ez as f32);
+                        scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 0.6, az as f32);
                     }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;

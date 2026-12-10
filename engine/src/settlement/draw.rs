@@ -510,6 +510,7 @@ pub fn town_pieces_with(
             .iter()
             .map(|p| key(p.x, p.z))
             .chain(fp.arena.iter().map(|a| key(a.x, a.z)))
+            .chain(fp.litter.iter().map(|l| key(l.x, l.z)))
             .collect();
         fcells.sort_unstable();
         fcells.dedup();
