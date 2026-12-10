@@ -15,11 +15,13 @@
 
 mod atlas;
 mod grow;
+mod hedge;
 mod ivy;
 mod ledge;
 pub(crate) mod rng;
 mod species;
 
+pub use hedge::{hedge_model, Hedge, HedgeModel, HedgeStyle};
 pub use ivy::{Ivy, IvyGrowth, IvyModel};
 pub use ledge::{Ledge, LedgeGrowth, LedgeModel};
 pub use species::TreeSpecies;
@@ -227,7 +229,10 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
     let translucency = if conifer { 0.35 } else { 0.85 };
     let near = textured_mesh(&g.near.wood, &g.near.leaves, leaf_cell, translucency, bloom)?;
     let mid = textured_mesh(&g.mid_wood, &g.mid_leaves, leaf_cell, translucency, bloom)?;
-    let far = far_mesh(&g.near.far)?;
+    let far = match &g.far_curtains {
+        Some((wood, leaves)) => textured_mesh(wood, leaves, leaf_cell, translucency, bloom)?,
+        None => far_mesh(&g.near.far)?,
+    };
     Ok(TreeModel {
         near,
         mid,
@@ -324,6 +329,27 @@ fn textured_mesh_with(
     bloom: Option<Bloom>,
     leaf_roughness: f32,
 ) -> EngineResult<Mesh> {
+    textured_mesh_core(
+        wood,
+        leaves,
+        leaf_cell,
+        translucency,
+        bloom,
+        leaf_roughness,
+        None,
+    )
+}
+
+/// [`textured_mesh_with`] and a solid `core` drawn like a far hull.
+fn textured_mesh_core(
+    wood: &Part,
+    leaves: &Part,
+    leaf_cell: u32,
+    translucency: f32,
+    bloom: Option<Bloom>,
+    leaf_roughness: f32,
+    core: Option<&Part>,
+) -> EngineResult<Mesh> {
     let mut mesh = Mesh::new();
     let mut surfaces = Vec::new();
     push_part(
@@ -338,7 +364,7 @@ fn textured_mesh_with(
     // the tufts.
     let aut = match bloom {
         Some(b) => [b.color[0], b.color[1], b.color[2], 2.0 + b.share],
-        None => atlas::AUTUMN[leaf_cell as usize % 16],
+        None => atlas::AUTUMN[(leaf_cell % atlas::LEAF_CELLS) as usize],
     };
     let autumn = [linear(aut[0]), linear(aut[1]), linear(aut[2])];
     push_part(
@@ -357,6 +383,15 @@ fn textured_mesh_with(
             )
         },
     )?;
+    if let Some(core) = core {
+        push_part(
+            &mut mesh,
+            &mut surfaces,
+            core,
+            |_| [0.0, 0.0],
+            |v| surface(PROFILE_FAR, v, 0.9, 0.0, v.autumn, v.deciduous),
+        )?;
+    }
     mesh.set_surface_overrides(surfaces);
     let a = atlas::atlas();
     mesh.set_albedo_map(AlbedoMap {
@@ -375,6 +410,12 @@ fn textured_mesh_with(
         ..MaterialMaps::default()
     })?;
     Ok(mesh)
+}
+
+/// A hedge's mesh: bark stems and leaf cards (textured) round a solid
+/// core in the far hull's plain shading.
+fn hedge_mesh(wood: &Part, leaves: &Part, core: &Part, bloom: Option<Bloom>) -> EngineResult<Mesh> {
+    textured_mesh_core(wood, leaves, 17, 0.7, bloom, 0.78, Some(core))
 }
 
 fn far_mesh(far: &Part) -> EngineResult<Mesh> {
@@ -402,9 +443,12 @@ mod tests {
             let m = tree_model(s, 1).expect("tree grows");
             let (near, mid, far) = (m.near.face_count(), m.mid.face_count(), m.far.face_count());
             assert!(near > mid && mid > far, "{s:?}: {near} > {mid} > {far}");
-            assert!(far < 700, "{s:?} far hull has {far} faces");
+            // A willow's far level is a few curtain cards (it weeps far off too).
+            let max_far = if s == TreeSpecies::Willow { 1100 } else { 700 };
+            assert!(far < max_far, "{s:?} far hull has {far} faces");
             assert!((4.5..25.0).contains(&m.height), "{s:?} height {}", m.height);
-            assert!(m.near.albedo().is_some() && m.far.albedo().is_none());
+            assert!(m.near.albedo().is_some());
+            assert_eq!(m.far.albedo().is_none(), s != TreeSpecies::Willow, "{s:?}");
             let (lo, hi) = m.near.bounds().expect("bounds");
             assert!(lo.y < 0.0 && hi.y > 4.0, "{s:?} spans the ground up");
         }
