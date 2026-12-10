@@ -1546,8 +1546,8 @@ pub(crate) struct GrownLods {
     /// Weeping crowns: the far level is a few wide curtain cards on the
     /// trunk (textured), not a hull, so a far willow still weeps.
     pub far_curtains: Option<(Part, Part)>,
-    /// Hanging moss on the limbs (near, mid), when asked for.
-    pub moss: Option<(Part, Part)>,
+    /// Hanging moss on the limbs (near, mid, far), when asked for.
+    pub moss: Option<(Part, Part, Part)>,
 }
 
 /// `moss`: how much hanging moss the limbs carry (0 none .. 1 shrouded).
@@ -1593,6 +1593,7 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32) -> GrownLods {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),
             build_moss(&sk, moss, &mut rng.fork("moss"), 0.5),
+            build_moss(&sk, moss, &mut rng.fork("moss"), 0.15),
         )
     });
     let height = sk.height.max(leaves.max_y());
@@ -1622,15 +1623,22 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
     let mut part = Part::default();
     let env = sk.env;
     let grow = (1.0 / keep).powf(0.5);
-    for b in sk.branches.iter().filter(|b| b.level >= 1) {
+    // Every limb drips: beards all along the main limbs and branches (and
+    // the upper trunk), so a shrouded tree reads as a dark shaggy mass.
+    for b in sk.branches.iter() {
         let len = b.len();
-        let want = len * amount.clamp(0.0, 1.0) * 1.3 * if b.level == 1 { 1.4 } else { 1.0 };
+        let per_m = match b.level {
+            0 => 0.8,
+            1 => 4.2,
+            _ => 3.0,
+        };
+        let want = len * amount.clamp(0.0, 1.0) * per_m;
         let mut n = want.floor() as u32;
         if rng.float() < want.fract() {
             n += 1;
         }
         for _ in 0..n {
-            let t = rng.range(0.15, 1.0);
+            let t = rng.range(if b.level == 0 { 0.45 } else { 0.1 }, 1.0);
             let kept = rng.float() < keep;
             let (p, tan, r) = b.sample(t);
             let mut out = Vec3::new(p.x - env.cx, 0.0, p.z - env.cz);
@@ -1638,17 +1646,18 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
             out = out.normalize_or(Vec3::X);
             let side = tan.cross(UP).normalize_or(out.cross(UP));
             let cards = 1;
-            let w = rng.range(0.55, 0.95);
+            let w = rng.range(0.6, 1.05);
             let jitter = rng.on_sphere() * 0.12;
             let tint = rng.float();
             let flip = rng.chance(0.5);
             let mut q = p - UP * r;
             let w0 = ((b.d0 + t * len) / sk.max_path).max(0.4);
             for k in 0..cards {
-                let h = rng.range(1.3, 3.4);
+                // Long beards, cut short above the ground.
+                let h = rng.range(1.6, 4.4).min(q.y - 0.35);
                 let down = (-UP + jitter).normalize();
                 let occ = 0.35 * (1.0 - dist.clamp(0.0, 1.0));
-                if kept && q.y - h * 0.5 > 0.3 {
+                if kept && h > 0.5 {
                     add_card(
                         &mut part,
                         q,

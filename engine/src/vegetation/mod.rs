@@ -157,7 +157,7 @@ impl Decay {
         Self {
             moss: 0.8,
             lichen: 0.8,
-            sparse: 0.62,
+            sparse: 0.75,
             sickly: 0.7,
             bloom: None,
         }
@@ -319,9 +319,9 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
         _ => species::species_cfg(kind, variant).leaf_cell,
     };
     let translucency = if conifer { 0.35 } else { 0.85 };
-    let (moss_near, moss_mid) = match &g.moss {
-        Some((n, m)) => (Some(n), Some(m)),
-        None => (None, None),
+    let (moss_near, moss_mid, moss_far) = match &g.moss {
+        Some((n, m, f)) => (Some(n), Some(m), Some(f)),
+        None => (None, None, None),
     };
     let mesh = |wood: &grow::Part, leaves: &grow::Part, moss: Option<&grow::Part>| {
         textured_mesh_core(
@@ -341,8 +341,8 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
         // Bare: the trunk and main limbs, no crown hull.
         mesh(&g.mid_wood, &grow::Part::default(), None)?
     } else if let Some((wood, leaves)) = &g.far_curtains {
-        // A few thinned, sickly cards on the limbs.
-        mesh(wood, leaves, None)?
+        // A few thinned, sickly cards on the limbs, and the moss beards.
+        mesh(wood, leaves, moss_far)?
     } else {
         far_mesh(&g.near.far)?
     };
