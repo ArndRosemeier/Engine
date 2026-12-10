@@ -52,7 +52,7 @@ struct VsIn {
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) @interpolate(flat) opacity: f32,
+    @location(0) opacity: f32,
 };
 
 @vertex
