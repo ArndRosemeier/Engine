@@ -1050,6 +1050,13 @@ over `blend` metres, and it eases toward the camera's place over
 `set_zone_transition(seconds)` (2.5 by default), so flying from one zone into
 another blends over a few seconds with no pop. Overlapping volumes stack by
 `.priority(n)`. See `examples/fog_volumes`.
+A grade's `colors` field is a colour mixer (`ColorMix`): a strength and a
+hue shift for each of six colour ranges (red, gold, yellow-green, green,
+cyan, blue; `COLOR_MIX_HUES`), so a grade can calm an electric sky, lift
+golds and deepen greens without touching the rest:
+`ColorGrade { colors: ColorMix { saturation: [0.9, 1.2, 0.95, 1.15, 0.7, 0.7],
+hue_deg: [0.0, -5.0, -4.0, 0.0, 0.0, 0.0] }, ..ColorGrade::NEUTRAL }`. It works
+in Oklab after tone mapping, so lightness stays.
 
 **Lamps:** `world.add_lamp(Lamp::fire(pos))?`, `Lamp::street_lamp(pos)`, or
 `Lamp::point(pos, color, intensity, range)` and

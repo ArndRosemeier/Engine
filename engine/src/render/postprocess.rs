@@ -67,6 +67,24 @@ struct PostprocessUniform {
     saturation: f32,
     highlights: [f32; 3],
     vignette: f32,
+    /// Colour mixer strengths (ranges 0..6, the last two of the second
+    /// vec4 unused).
+    mix_sat: [[f32; 4]; 2],
+    /// Colour mixer hue shifts in radians; `mix_hue[1][3]` is 1 when the
+    /// mixer is on.
+    mix_hue: [[f32; 4]; 2],
+}
+
+/// The colour mixer's uniform values: strengths and hue shifts (radians),
+/// with the "on" flag in the last slot.
+fn mix_uniform(m: &crate::grading::ColorMix) -> ([[f32; 4]; 2], [[f32; 4]; 2]) {
+    let s = m.saturation;
+    let h = m.hue_deg.map(f32::to_radians);
+    let on = if m.is_neutral() { 0.0 } else { 1.0 };
+    (
+        [[s[0], s[1], s[2], s[3]], [s[4], s[5], 1.0, 1.0]],
+        [[h[0], h[1], h[2], h[3]], [h[4], h[5], 0.0, on]],
+    )
 }
 
 #[repr(C)]
@@ -789,6 +807,7 @@ impl Postprocess {
         let bloom_on = settings.enabled() && settings.intensity() > 0.0;
         let texel = |(w, h): (u32, u32)| [1.0 / w as f32, 1.0 / h as f32];
         let base_exposure = settings.exposure() * grade.exposure.exp2();
+        let (mix_sat, mix_hue) = mix_uniform(&grade.colors);
         let base = PostprocessUniform {
             threshold: settings.threshold(),
             knee: settings.soft_knee(),
@@ -812,6 +831,8 @@ impl Postprocess {
             saturation: grade.saturation,
             highlights: grade.highlights.to_array(),
             vignette: grade.vignette,
+            mix_sat,
+            mix_hue,
         };
         if let PostSource::External {
             slot,
@@ -961,6 +982,8 @@ fn make_uniform(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
             saturation: 1.0,
             highlights: [1.0; 3],
             vignette: 0.0,
+            mix_sat: [[1.0; 4]; 2],
+            mix_hue: [[0.0; 4]; 2],
         }),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     })
@@ -1243,7 +1266,8 @@ fn cs_eye_reduce(@builtin(local_invocation_index) li: u32) {
 const SHADER: &str = r#"
 const AGX_EXPOSURE:f32=1.25;
 struct Params { threshold:f32, knee:f32, intensity:f32, exposure:f32, texel_size:vec2<f32>, tone_map:f32, sharpen:f32,
-    balance:vec3<f32>, contrast:f32, shadows:vec3<f32>, saturation:f32, highlights:vec3<f32>, vignette:f32 };
+    balance:vec3<f32>, contrast:f32, shadows:vec3<f32>, saturation:f32, highlights:vec3<f32>, vignette:f32,
+    mix_sat:array<vec4<f32>,2>, mix_hue:array<vec4<f32>,2> };
 @group(0) @binding(0) var primary_tex:texture_2d<f32>;
 @group(0) @binding(1) var secondary_tex:texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler:sampler;
@@ -1382,6 +1406,32 @@ fn agx(color:vec3<f32>)->vec3<f32> {
     if p.tone_map>0.5 { c=agx(hdr*AGX_EXPOSURE); } else { c=aces(hdr); }
     return vec4(grade(c,v.uv),1.0);
 }
+// The colour mixer (ColorMix::at): chroma and hue per hue range, in Oklab.
+fn color_mix(c:vec3<f32>)->vec3<f32> {
+    let lms=pow(max(mat3x3<f32>(vec3(0.4122214708,0.2119034982,0.0883024619),vec3(0.5363325363,0.6806995451,0.2817188376),
+        vec3(0.0514459929,0.1073969566,0.6299787005))*c,vec3(0.0)),vec3(1.0/3.0));
+    let lab=mat3x3<f32>(vec3(0.2104542553,1.9779984951,0.0259040371),vec3(0.7936177850,-2.4285922050,0.7827717662),
+        vec3(-0.0040720468,0.4505937099,-0.8086757660))*lms;
+    let chroma=length(lab.yz);
+    if chroma < 1e-5 { return c; }
+    let hue=atan2(lab.z,lab.y);
+    let centres=array<f32,6>(0.5235988,1.3089969,1.9198622,2.5307274,3.4906585,4.5378561);
+    var sum=0.0; var s=0.0; var h=0.0;
+    for (var i=0; i<6; i++) {
+        let d=atan2(sin(hue-centres[i]),cos(hue-centres[i]));
+        let x=clamp(d/0.9599311,-1.0,1.0);
+        let w=pow(cos(x*1.5707963),2.0);
+        sum+=w; s+=w*(p.mix_sat[i/4][i%4]-1.0); h+=w*p.mix_hue[i/4][i%4];
+    }
+    let n=max(sum,1.0);
+    let c2=chroma*max(1.0+s/n,0.0); let h2=hue+h/n;
+    let lab2=vec3(lab.x,c2*cos(h2),c2*sin(h2));
+    let lms2=mat3x3<f32>(vec3(1.0,1.0,1.0),vec3(0.3963377774,-0.1055613458,-0.0894841775),
+        vec3(0.2158037573,-0.0638541728,-1.2914855480))*lab2;
+    let l3=lms2*lms2*lms2;
+    return max(mat3x3<f32>(vec3(4.0767416621,-1.2684380046,-0.0041960863),vec3(-3.3077115913,2.6097574011,-0.7034186147),
+        vec3(0.2309699292,-0.3413193965,1.7076147010))*l3,vec3(0.0));
+}
 // The look after tone mapping (linear 0..1): contrast around mid grey,
 // saturation, shadow and highlight tints, vignette. Neutral leaves c as is.
 fn grade(c_in:vec3<f32>, uv:vec2<f32>)->vec3<f32> {
@@ -1391,6 +1441,7 @@ fn grade(c_in:vec3<f32>, uv:vec2<f32>)->vec3<f32> {
     }
     let l=dot(c,vec3(0.2126,0.7152,0.0722));
     c=max(mix(vec3(l),c,p.saturation),vec3(0.0));
+    if p.mix_hue[1].w > 0.5 { c=color_mix(c); }
     let w=smoothstep(0.05,0.6,l);
     c=c*mix(p.shadows,p.highlights,w);
     if p.vignette > 0.0 {

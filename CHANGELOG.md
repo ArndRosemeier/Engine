@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.253 (2026-12-10)
+
+- Colour mixer in the grade (ColorMix): strength and hue per colour range, so a look can calm the sky and lift golds and greens
+
 ## 0.252 (2026-12-10)
 
 - Orc war towns (Grom-Vash): Culture::orc_fortress builds banded basalt blockwork under flat crenellated roofs with beam ends, hide awnings and hangings, a stepped keep with fire-cage towers, a duelling arena of stone terraces in the market (open where the streets come in), braziers, banners, skulls on stakes, racks, chained standing stones at the gates and bones strewn round them; new Blockwork material, RoofCover::Flat, settlement::fortress. Village example VILLAGE_CULTURE=orc_fortress (views arena, keep).

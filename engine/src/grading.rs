@@ -47,6 +47,65 @@ pub struct ColorGrade {
     pub highlights: Vec3,
     /// Darkened corners, 0..1.
     pub vignette: f32,
+    /// Strength and hue per colour range (a colour mixer): calm a sky,
+    /// lift golds, deepen greens without touching the rest.
+    pub colors: ColorMix,
+}
+
+/// The colour ranges of a [`ColorMix`], by their hue in Oklab (degrees).
+pub const COLOR_MIX_HUES: [(&str, f32); 6] = [
+    ("red", 30.0),
+    ("gold", 75.0),
+    ("yellow-green", 110.0),
+    ("green", 145.0),
+    ("cyan", 200.0),
+    ("blue", 260.0),
+];
+
+/// A colour mixer: for each range of [`COLOR_MIX_HUES`] (red, gold,
+/// yellow-green, green, cyan, blue) a strength (chroma multiplier, 1 none)
+/// and a hue shift in degrees (positive turns red towards gold, gold
+/// towards green ...). Each range fades out 55 degrees from its centre, so
+/// neighbouring ranges blend and colours between them (purple) stay as
+/// they are. Works on the tone-mapped image in Oklab, so lightness is kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorMix {
+    pub saturation: [f32; 6],
+    pub hue_deg: [f32; 6],
+}
+
+impl ColorMix {
+    pub const NEUTRAL: Self = Self {
+        saturation: [1.0; 6],
+        hue_deg: [0.0; 6],
+    };
+
+    pub fn is_neutral(&self) -> bool {
+        self.saturation.iter().all(|s| (s - 1.0).abs() < 1e-4)
+            && self.hue_deg.iter().all(|h| h.abs() < 1e-3)
+    }
+
+    /// The chroma multiplier and hue shift (degrees) this mixer gives a
+    /// colour of Oklab hue `hue_deg` (the shader's `color_mix`, for tests).
+    pub fn at(&self, hue_deg: f32) -> (f32, f32) {
+        let (mut sum, mut s, mut h) = (0.0, 0.0, 0.0);
+        for (i, (_, centre)) in COLOR_MIX_HUES.iter().enumerate() {
+            let d = (hue_deg - centre + 540.0).rem_euclid(360.0) - 180.0;
+            let x = (d / 55.0).clamp(-1.0, 1.0);
+            let w = (x * std::f32::consts::FRAC_PI_2).cos().powi(2);
+            sum += w;
+            s += w * (self.saturation[i] - 1.0);
+            h += w * self.hue_deg[i];
+        }
+        let n = sum.max(1.0);
+        (1.0 + s / n, h / n)
+    }
+}
+
+impl Default for ColorMix {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
 }
 
 impl Default for ColorGrade {
@@ -66,6 +125,7 @@ impl ColorGrade {
         shadows: Vec3::ONE,
         highlights: Vec3::ONE,
         vignette: 0.0,
+        colors: ColorMix::NEUTRAL,
     };
 
     /// Golden and lush: a hopeful, sunny district.
@@ -93,6 +153,7 @@ impl ColorGrade {
             shadows: Vec3::new(0.95, 0.9, 0.78),
             highlights: Vec3::new(1.02, 0.98, 0.82),
             vignette: 0.35,
+            colors: ColorMix::NEUTRAL,
         }
     }
 
@@ -131,10 +192,13 @@ impl ColorGrade {
             || !ok(self.vignette, 0.0, 1.0)
             || !tints_ok(self.shadows)
             || !tints_ok(self.highlights)
+            || !self.colors.saturation.iter().all(|&s| ok(s, 0.0, 4.0))
+            || !self.colors.hue_deg.iter().all(|&h| ok(h, -60.0, 60.0))
         {
             return Err(EngineError::InvalidValue(
                 "colour grade out of range (exposure -8..8, contrast and saturation 0..4, \
-                 temperature, tint -1..1, vignette 0..1, tints 0..4)"
+                 temperature, tint -1..1, vignette 0..1, tints 0..4, colour mixer strengths 0..4 \
+                 and hue shifts -60..60)"
                     .into(),
             ));
         }
@@ -155,6 +219,14 @@ impl ColorGrade {
             shadows: self.shadows * layer.shadows,
             highlights: self.highlights * layer.highlights,
             vignette: self.vignette + layer.vignette * (1.0 - self.vignette),
+            colors: ColorMix {
+                saturation: std::array::from_fn(|i| {
+                    self.colors.saturation[i] * layer.colors.saturation[i]
+                }),
+                hue_deg: std::array::from_fn(|i| {
+                    (self.colors.hue_deg[i] + layer.colors.hue_deg[i]).clamp(-60.0, 60.0)
+                }),
+            },
         }
     }
 
@@ -170,6 +242,14 @@ impl ColorGrade {
             shadows: self.shadows.lerp(other.shadows, t),
             highlights: self.highlights.lerp(other.highlights, t),
             vignette: f(self.vignette, other.vignette),
+            colors: ColorMix {
+                saturation: std::array::from_fn(|i| {
+                    f(self.colors.saturation[i], other.colors.saturation[i])
+                }),
+                hue_deg: std::array::from_fn(|i| {
+                    f(self.colors.hue_deg[i], other.colors.hue_deg[i])
+                }),
+            },
         }
     }
 }
@@ -504,6 +584,51 @@ mod tests {
             g.tick(Vec3::new(-50.0, 0.0, 0.0), dt);
         }
         assert!((g.compose(haze).0.saturation - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn color_mix_weighs_ranges() {
+        let n = ColorMix::NEUTRAL;
+        assert!(n.is_neutral());
+        for h in [0.0, 75.0, 180.0, 330.0] {
+            let (s, sh) = n.at(h);
+            assert!((s - 1.0).abs() < 1e-6 && sh.abs() < 1e-6);
+        }
+        let m = ColorMix {
+            saturation: [1.0, 1.2, 1.0, 1.0, 1.0, 0.7],
+            hue_deg: [0.0, -5.0, 0.0, 0.0, 0.0, 0.0],
+        };
+        // Ranges overlap their neighbours, so a centre gets most, not all.
+        let (s, h) = m.at(75.0);
+        assert!(s > 1.1 && s < 1.2 && h < -2.5 && h > -5.0, "{s} {h}");
+        assert!(m.at(260.0).0 < 0.8);
+        let all = ColorMix {
+            saturation: [1.3; 6],
+            ..ColorMix::NEUTRAL
+        };
+        assert!((all.at(120.0).0 - 1.3).abs() < 1e-4);
+        // Purple, far from every range, is left alone; neighbours blend.
+        let (s330, h330) = m.at(330.0);
+        assert!((s330 - 1.0).abs() < 1e-5 && h330.abs() < 1e-4);
+        let mid = m.at(92.5).0;
+        assert!(mid > 1.0 && mid < 1.2, "{mid}");
+        assert!(ColorGrade {
+            colors: ColorMix {
+                hue_deg: [90.0; 6],
+                ..ColorMix::NEUTRAL
+            },
+            ..ColorGrade::NEUTRAL
+        }
+        .validate()
+        .is_err());
+        let w = ColorGrade {
+            colors: m,
+            ..ColorGrade::NEUTRAL
+        };
+        let half = ColorGrade::NEUTRAL.lerp(&w, 0.5);
+        assert!((half.colors.saturation[1] - 1.1).abs() < 1e-5);
+        assert_eq!(ColorGrade::NEUTRAL.layered(&w).colors, m);
     }
 
     #[test]
