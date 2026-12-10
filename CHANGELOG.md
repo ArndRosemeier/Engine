@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.257 (2026-12-10)
+
+- War towns lie littered: bones, fallen blocks and dry scrub down every street, more bone totems; village view lane
+
 ## 0.256 (2026-12-10)
 
 - Weeping willows that weep (tresses of hanging strands to the ground, near and far) and hedgerows: clipped or grown-out hedge sections, on an earth bank or in blossom, that join along a line (hedge_model, places_along, solids)

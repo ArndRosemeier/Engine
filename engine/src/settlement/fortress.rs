@@ -440,8 +440,22 @@ pub struct FortressPlan {
     pub arena: Option<Arena>,
     /// Braziers, banners, standing stones, skulls on stakes, drums, racks.
     pub pieces: Vec<CampPiece>,
+    /// Litter at the street sides and the walls' feet: bones, fallen
+    /// blocks and dry red scrub (drawn near only; nothing to walk round).
+    pub litter: Vec<Litter>,
     /// Seed of its looks.
     pub seed: u32,
+}
+
+/// A patch of litter in a war town: bones, a fallen block or two, scrub.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Litter {
+    pub x: f64,
+    pub z: f64,
+    /// How far it spreads (m).
+    pub spread: f64,
+    /// Dry scrub grows in it (it lies against a wall, out of the way).
+    pub scrub: bool,
 }
 
 impl FortressPlan {
@@ -738,10 +752,12 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
                     az + uz * s + ux * half * side,
                 );
                 let roll = r.float();
-                let (kind, room) = if roll < 0.3 {
+                let (kind, room) = if roll < 0.26 {
                     (CampThing::Skull, 0.2)
-                } else if roll < 0.62 {
+                } else if roll < 0.52 {
                     (CampThing::Brazier, 0.35)
+                } else if roll < 0.64 {
+                    (CampThing::Totem, 0.35)
                 } else if roll < 0.78 {
                     (CampThing::Rack, 0.6)
                 } else if roll < 0.9 {
@@ -765,7 +781,132 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
             walked = s - l;
         }
     }
+
+    // 5. Litter: at both street sides every few metres, bones and fallen
+    // blocks; the patches tight against a wall grow dry scrub.
+    for st in &plan.streets {
+        let pts = &st.pts;
+        for i in 0..pts.len().saturating_sub(2) / 2 {
+            let (ax, az, bx, bz) = (pts[i * 2], pts[i * 2 + 1], pts[i * 2 + 2], pts[i * 2 + 3]);
+            let l = (bx - ax).hypot(bz - az);
+            if l < 0.01 {
+                continue;
+            }
+            let (ux, uz) = ((bx - ax) / l, (bz - az) / l);
+            let mut s = r.range(0.0, 5.0);
+            while s < l {
+                for side in [-1.0, 1.0] {
+                    if r.chance(0.25) {
+                        continue;
+                    }
+                    let off = st.width / 2.0 + r.range(0.3, 4.5);
+                    let (x, z) = (ax + ux * s - uz * off * side, az + uz * s + ux * off * side);
+                    let inside =
+                        (x - plan.centre[0]).hypot(z - plan.centre[1]) < plan.radius * 1.02;
+                    let in_building = buildings.iter().any(|b| {
+                        (b.cx - x).hypot(b.cz - z) < b.hu.hypot(b.hv) + 1.5
+                            && (point_in_poly(&b.poly, x, z) || dist_to_poly(&b.poly, x, z) < 0.3)
+                    });
+                    let by_wall = buildings.iter().any(|b| {
+                        (b.cx - x).hypot(b.cz - z) < b.hu.hypot(b.hv) + 3.0
+                            && dist_to_poly(&b.poly, x, z) < 4.0
+                    });
+                    let in_arena = fp
+                        .arena
+                        .as_ref()
+                        .is_some_and(|a| (a.x - x).hypot(a.z - z) < a.outer() + 0.8);
+                    if inside && !in_building && !in_arena {
+                        fp.litter.push(Litter {
+                            x,
+                            z,
+                            spread: r.range(0.6, 1.4),
+                            scrub: r.chance(if by_wall { 0.75 } else { 0.3 }),
+                        });
+                    }
+                }
+                s += r.range(2.5, 5.0);
+            }
+        }
+    }
     fp
+}
+
+/// Dry scrub: a knee-high clump of dry brush with red-brown twigs out of it.
+fn scrub(o: &mut Out, x: f64, z: f64, height: &dyn Fn(f64, f64) -> f64, seed: u32) {
+    let y = height(x, z);
+    let twig: Rgb = [112, 62, 40];
+    let brush: Rgb = [150, 104, 70];
+    for k in 0..2 + seed % 2 {
+        let a = PI * wobble(k + 200, seed);
+        let d = 0.25 * k as f64;
+        let r = 0.3 + 0.18 * (wobble(k + 210, seed) * 0.5 + 0.5);
+        let c = brush.map(|v| (v as f64 * (0.8 + 0.2 * wobble(k + 220, seed))) as u8);
+        o.ball(
+            [x + a.cos() * d, y + r * 0.45, z + a.sin() * d],
+            [r, r * 0.7, r * 0.9],
+            5,
+            M::Thatch,
+            c,
+        );
+    }
+    let n = 10 + (seed % 6);
+    for k in 0..n {
+        let a = PI * wobble(k, seed ^ 0x5c);
+        let lean = 0.35 + 0.35 * (wobble(k + 40, seed) * 0.5 + 0.5);
+        let tall = 0.4 + 0.5 * (wobble(k + 80, seed) * 0.5 + 0.5);
+        let top = [
+            x + a.cos() * lean * tall,
+            y + tall,
+            z + a.sin() * lean * tall,
+        ];
+        let c = twig.map(|v| (v as f64 * (0.8 + 0.25 * wobble(k + 9, seed))) as u8);
+        o.tube([x, y - 0.02, z], top, 0.018, 3, 0.0, 0, M::Oak, c);
+        // A side twig from halfway up.
+        let mid = [(x + top[0]) / 2.0, (y + top[1]) / 2.0, (z + top[2]) / 2.0];
+        let b = a + 0.9 * wobble(k + 120, seed);
+        let side = [
+            mid[0] + b.cos() * 0.22,
+            mid[1] + 0.16,
+            mid[2] + b.sin() * 0.22,
+        ];
+        o.tube(mid, side, 0.011, 3, 0.0, 0, M::Oak, c);
+    }
+}
+
+/// A fallen block or two from the walls, half sunk in the dust.
+fn fallen_blocks(
+    o: &mut Out,
+    x: f64,
+    z: f64,
+    height: &dyn Fn(f64, f64) -> f64,
+    colors: (Rgb, Rgb),
+    seed: u32,
+) {
+    let n = 1 + (seed % 2);
+    for k in 0..n {
+        let a = PI * wobble(k, seed ^ 0xfa);
+        let (bx, bz) = (x + a.cos() * 0.5 * k as f64, z + a.sin() * 0.5 * k as f64);
+        let y = height(bx, bz);
+        let w = 0.3 + 0.25 * (wobble(k + 5, seed) * 0.5 + 0.5);
+        let h = 0.25 + 0.15 * (wobble(k + 6, seed) * 0.5 + 0.5);
+        let d = 0.25 + 0.15 * (wobble(k + 7, seed) * 0.5 + 0.5);
+        let c = if wobble(k + 8, seed) > 0.3 {
+            colors.1
+        } else {
+            colors.0
+        };
+        o.cube(
+            bx - w,
+            bx + w,
+            y - 0.06,
+            y + h,
+            bz - d,
+            bz + d,
+            M::Blockwork,
+            c,
+            false,
+        );
+    }
 }
 
 /// Two chained standing stones flanking each gate outside, braziers before them.
@@ -1072,6 +1213,22 @@ pub fn fortress_mesh(
             strewn(&mut o, p.x, p.z, spread, n, height, seed);
         }
     }
+    if detail {
+        for (i, l) in fp.litter.iter().enumerate() {
+            if !take(l.x, l.z) {
+                continue;
+            }
+            let seed = fp.seed ^ 0x1177 ^ (i as u32).wrapping_mul(0x85eb);
+            let n = 4 + seed % 5;
+            strewn(&mut o, l.x, l.z, l.spread, n, height, seed);
+            if seed % 5 < 2 {
+                fallen_blocks(&mut o, l.x, l.z, height, (stone, band), seed);
+            }
+            if l.scrub {
+                scrub(&mut o, l.x, l.z, height, seed);
+            }
+        }
+    }
     o.m
 }
 
@@ -1124,6 +1281,22 @@ mod tests {
             .count();
         assert_eq!(stones, 2 * plan.wall.as_ref().unwrap().gates.len());
         assert!(!fp.fires().is_empty() && !fp.solids().is_empty());
+        // Litter down the streets, some of it scrub against the walls.
+        assert!(
+            fp.litter.len() > 50,
+            "{} patches of litter",
+            fp.litter.len()
+        );
+        assert!(fp.litter.iter().any(|l| l.scrub));
+        assert!(fp.pieces.iter().any(|p| p.kind == CampThing::Totem));
+        let l = &fp.litter[0];
+        let take = |x: f64, z: f64| (x - l.x).hypot(z - l.z) < 0.01;
+        let near = fortress_mesh(&plan, fp, &flat, [l.x, 0.0, l.z], true, &take);
+        assert!(
+            near.triangle_count() > 20,
+            "{} triangles",
+            near.triangle_count()
+        );
         // Same plan, same dressing.
         assert_eq!(plan_town(&site).fortress, plan.fortress);
     }
