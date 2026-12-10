@@ -1156,8 +1156,8 @@ fn vs_main(v: VsIn) -> VsOut {
 // surface3.xyz = linear autumn (or bloom) colour, surface4.w = turns in autumn
 // (1) or wears the colour all year (2 + share of the tufts),
 // surface.w = leaf translucency.
-const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2304.0);
-const VEG_LEAF_V: f32 = 0.5555556;
+const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2560.0);
+const VEG_LEAF_V: f32 = 0.6;
 const VEG_ALPHA_TEST: f32 = 0.45;
 
 fn veg_noise(x: vec3<f32>) -> f32 {

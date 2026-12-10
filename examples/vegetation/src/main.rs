@@ -11,7 +11,9 @@
 //! `ENGINE_VEG_NEW=3` at a patch of ferns, `ENGINE_VEG_NEW=4` at the ponderosa pines,
 //! `ENGINE_VEG_NEW=5` at a bed of reeds, `ENGINE_VEG_NEW=6` at weeping willows,
 //! `ENGINE_VEG_NEW=7` at hedgerows (clipped, grown out on a bank, in blossom)
-//! and `ENGINE_VEG_NEW=8` at the willows and hedges from further off.
+//! `ENGINE_VEG_NEW=8` at the willows and hedges from further off and
+//! `ENGINE_VEG_NEW=9` at a fen wood: mossy, sickly oaks and willows, dead
+//! snags, mossy logs and stumps (`tree_model_decayed`).
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -142,6 +144,48 @@ fn main() -> EngineResult<()> {
                     world.set_lod_places(id, &mine)?;
                 }
             }
+            // A fen wood (view ENGINE_VEG_NEW=9): worn, mossy, sickly, dead.
+            let fen = [
+                (TreeSpecies::Oak, Decay::fen(), 499.0, 36.0),
+                (
+                    TreeSpecies::Willow,
+                    Decay {
+                        sparse: 0.25,
+                        ..Decay::fen()
+                    },
+                    512.0,
+                    38.0,
+                ),
+                (TreeSpecies::Oak, Decay::dead(), 524.0, 36.0),
+                (TreeSpecies::Oak, Decay::fen(), 536.0, 38.0),
+                (TreeSpecies::Spruce, Decay::dead(), 548.0, 36.0),
+                (
+                    TreeSpecies::Birch,
+                    Decay {
+                        sparse: 0.6,
+                        ..Decay::fen()
+                    },
+                    560.0,
+                    38.0,
+                ),
+            ];
+            for (i, (species, decay, x, z)) in fen.into_iter().enumerate() {
+                let model = tree_model_decayed(species, 30 + i as u32, &decay)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 77.0)?])?;
+            }
+            for (i, (log, x, z)) in [
+                (true, 526.0, 20.0),
+                (false, 540.0, 22.0),
+                (true, 512.0, 24.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let model = deadwood_model_mossy(TreeSpecies::Oak, i as u32, log, 1.0)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 50.0)?])?;
+            }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
                 for seed in 0..2u32 {
@@ -234,7 +278,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "8" {
+            if which == "9" {
+                // The fen wood.
+                world.look_first_person(Vec3::new(530.0, 4.0, -6.0), 0.0, 6.0);
+            } else if which == "8" {
                 // Willows and hedges from further off, a little above.
                 world.look_first_person(Vec3::new(432.0, 9.0, -40.0), 0.0, -8.0);
             } else if which == "7" {
