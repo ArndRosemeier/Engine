@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.251 (2026-12-10)
+
+- A new haze or air no longer stalls a frame: Engine builds the new sky in the background and keeps the last one meanwhile (about 13 ms on the main thread each time before)
+
 ## 0.250 (2026-12-10)
 
 - A menu bar for game windows: a slim brass rail of small glass buttons, one per window, each with its key under it and in a tooltip (ui.menu_bar, MenuIcon, MenuBarLayout); examples/ui_skin shows it

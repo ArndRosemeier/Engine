@@ -530,13 +530,35 @@ pub struct AtmosphereState {
     version: u64,
     /// The sky being worked out in the background, for the key it holds.
     pending: Option<Arc<SkyJob>>,
+    /// Air set by [`AtmosphereState::set_atmosphere`] whose tables are still
+    /// being built in the background (the frame keeps the last sky).
+    wanted: Option<Atmosphere>,
 }
 
 /// One sky worked out off the frame.
 #[derive(Debug)]
 struct SkyJob {
     key: (Vec3, f32),
-    done: OnceLock<AtmosphereLight>,
+    /// The sky, and the tables it came from when the job changed the air.
+    done: OnceLock<(AtmosphereLight, Option<Arc<Tables>>)>,
+}
+
+/// Tables for `air`, reusing `base`'s when only the eye-side settings
+/// (distance scale, sun strength) differ.
+fn tables_for(base: &Tables, air: Atmosphere) -> Tables {
+    let same_tables = Atmosphere {
+        distance_scale: base.air.distance_scale,
+        sun_illuminance: base.air.sun_illuminance,
+        ..air
+    } == base.air;
+    if same_tables {
+        Tables {
+            air,
+            ..base.clone()
+        }
+    } else {
+        Tables::new(air)
+    }
 }
 
 /// The sun moves farther than this between two skies, or the eye climbs
@@ -552,32 +574,45 @@ impl AtmosphereState {
             light: None,
             version: 0,
             pending: None,
+            wanted: None,
         }
     }
 
     pub fn atmosphere(&self) -> Atmosphere {
-        self.tables.air
+        self.wanted.unwrap_or(self.tables.air)
     }
 
     /// Change the air, keeping the tables when only the eye-side settings
-    /// (distance scale, sun strength) differ.
+    /// (distance scale, sun strength) differ. Once a sky is shown, the new
+    /// tables and sky are worked out in the background and come in a few
+    /// frames later (a game easing its haze over region borders would
+    /// otherwise stall a frame for each step).
     pub fn set_atmosphere(&mut self, air: Atmosphere) {
-        let old = self.tables.air;
-        if air == old {
+        if air == self.atmosphere() {
             return;
         }
-        let same_tables = Atmosphere {
-            distance_scale: old.distance_scale,
-            sun_illuminance: old.sun_illuminance,
-            ..air
-        } == old;
-        if same_tables {
-            Arc::make_mut(&mut self.tables).air = air;
-        } else {
-            self.tables = Arc::new(Tables::new(air));
+        match self.key {
+            Some(key) if self.light.is_some() && !crate::verify::steady_frames() => {
+                self.wanted = Some(air);
+                let job = Arc::new(SkyJob {
+                    key,
+                    done: OnceLock::new(),
+                });
+                let (base, work) = (self.tables.clone(), job.clone());
+                crate::parallel::background_pool().spawn(move || {
+                    let tables = Arc::new(tables_for(&base, air));
+                    let light = compute(&tables, work.key.0, work.key.1);
+                    let _ = work.done.set((light, Some(tables)));
+                });
+                self.pending = Some(job);
+            }
+            _ => {
+                self.tables = Arc::new(tables_for(&self.tables, air));
+                self.wanted = None;
+                self.key = None;
+                self.pending = None;
+            }
         }
-        self.key = None;
-        self.pending = None;
     }
 
     pub fn light(&self) -> Option<&AtmosphereLight> {
@@ -600,9 +635,13 @@ impl AtmosphereState {
         // A finished background sky comes in first.
         if let Some(job) = self.pending.as_ref().filter(|j| j.done.get().is_some()) {
             let key = job.key;
-            let light = job.done.get().cloned();
+            let (light, tables) = job.done.get().cloned().expect("checked above");
             self.pending = None;
-            self.install(light.expect("checked above"), key);
+            if let Some(tables) = tables {
+                self.tables = tables;
+                self.wanted = None;
+            }
+            self.install(light, key);
         }
         let fresh_cos = 0.05_f32.to_radians().cos();
         let fresh = self.key.is_some_and(|k| near(k, fresh_cos, 50.0));
@@ -610,6 +649,10 @@ impl AtmosphereState {
             let small = self.key.is_some_and(|k| near(k, JUMP_COS, JUMP_ALTITUDE_M));
             if self.light.is_none() || !small || crate::verify::steady_frames() {
                 self.pending = None;
+                // A jump while new air is still being built: build it here.
+                if let Some(air) = self.wanted.take() {
+                    self.tables = Arc::new(tables_for(&self.tables, air));
+                }
                 let light = compute(&self.tables, sun, alt);
                 self.install(light, (sun, alt));
             } else if self.pending.is_none() {
@@ -619,7 +662,9 @@ impl AtmosphereState {
                 });
                 let (tables, work) = (self.tables.clone(), job.clone());
                 crate::parallel::background_pool().spawn(move || {
-                    let _ = work.done.set(compute(&tables, work.key.0, work.key.1));
+                    let _ = work
+                        .done
+                        .set((compute(&tables, work.key.0, work.key.1), None));
                 });
                 self.pending = Some(job);
             }
@@ -840,6 +885,40 @@ mod tests {
         // A jump (the hour set by hand) is worked out at once.
         let jumped = s.update(sun_at(60.0), 10.0).version;
         assert!(jumped > new);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn new_air_is_worked_out_off_the_frame() {
+        let mut s = AtmosphereState::new(Atmosphere::earth());
+        let first = s.update(sun_at(30.0), 10.0).version;
+        let hazy = Atmosphere::earth().haze(8.0);
+        // New tables and a new sky: the frame keeps the last sky and goes on.
+        let start = std::time::Instant::now();
+        s.set_atmosphere(hazy);
+        assert_eq!(s.update(sun_at(30.0), 10.0).version, first);
+        assert!(
+            start.elapsed() < std::time::Duration::from_millis(5),
+            "the frame waited"
+        );
+        assert_eq!(s.atmosphere(), hazy, "the new air is reported at once");
+        let mut new = first;
+        for _ in 0..400 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            new = s.update(sun_at(30.0), 10.0).version;
+            if new != first {
+                break;
+            }
+        }
+        assert!(new > first, "the background sky never came");
+        let want = compute(&Tables::new(hazy), sun_at(30.0), 10.0);
+        assert!((luma(s.light().unwrap().irradiance_up) - luma(want.irradiance_up)).abs() < 1e-4);
+        // Air set and a jump at once: the jump uses the new air.
+        let clear = Atmosphere::earth().haze(0.5);
+        s.set_atmosphere(clear);
+        s.update(sun_at(60.0), 10.0);
+        let want = compute(&Tables::new(clear), sun_at(60.0), 10.0);
+        assert!((luma(s.light().unwrap().irradiance_up) - luma(want.irradiance_up)).abs() < 1e-4);
     }
 
     #[test]
