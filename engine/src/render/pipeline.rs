@@ -2259,6 +2259,16 @@ fn sward_map(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(cover, smoothstep(0.0, 0.6, g.g), g.b, smoothstep(0.0, 4.0, inside));
 }
 
+// How much painted ground keeps its own colour under thin grass (the map's
+// red), 0 outside the map.
+fn sward_soil(tex: texture_2d<f32>, m: vec4<f32>, xz: vec2<f32>) -> f32 {
+    if m.w < 2.0 {
+        return 0.0;
+    }
+    let f = (xz - m.xy) / m.z;
+    return textureSampleLevel(tex, gp_map_sampler, (f + 0.5) / m.w, 0.0).r;
+}
+
 struct GpSample {
     albedo: vec3<f32>,
     n: vec3<f32>,
@@ -2727,11 +2737,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             var cover = near.x;
             var leafy = near.y;
             var sw_grain = near.z;
+            var soil = sward_soil(sward_near_map, gp.sward_near, p.xz);
             if near.w < 1.0 {
                 let far = sward_map(sward_far_map, gp.sward_far, p.xz);
                 cover = mix(far.x * far.w, near.x, near.w);
                 leafy = mix(far.y, near.y, near.w);
                 sw_grain = mix(far.z * far.w, near.z, near.w);
+                soil = mix(sward_soil(sward_far_map, gp.sward_far, p.xz) * far.w, soil, near.w);
             }
             // Like the blades: none on steep faces.
             cover *= smoothstep(0.66, 0.8, n0.y) * (1.0 - dug) * (1.0 - snow_w);
@@ -2740,12 +2752,15 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 // they thin it takes the sward's colour as the blades show it.
                 let band = smoothstep(gp.sward_band.x * 0.6, gp.sward_band.y * 0.95, eye_d);
                 let sw_seed = bitcast<u32>(gp.sward_dry.w);
-                var sward = sward_green(p.xz, cover, leafy, gp.sward_dry.rgb, sw_seed);
+                // Where the generator asks (soil), the dry ground between thin
+                // grass is the painted ground itself, not the one dry colour.
+                let dry_ground = mix(gp.sward_dry.rgb, base, soil);
+                var sward = sward_green(p.xz, cover, leafy, dry_ground, sw_seed);
                 if sw_grain > 0.001 {
                     sward = mix(sward, sward_straw(p.xz, 0.55, sw_seed), sw_grain);
                 }
                 let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
-                sward = mix(sward, dryish, 0.45 * sward_clump(p.xz, sw_seed) + 0.03);
+                sward = mix(sward, dryish, (0.45 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
                 sward *= 0.88 + 0.24 * (sward_patches(p.xz, sw_seed) * 0.5 + 0.5);
                 // The blades' own light (wrapped, lit through) over the ground's,
                 // and the dark floor of the sward under them.
