@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.259 (2026-12-10)
+
+- Fen trees the opposite of pristine: hanging moss beards, moss and lichen on bark, thin sickly yellow-olive crowns, dead lichen-crusted snags and mossy logs (tree_model_decayed, Decay); fen tussocks (moss cushion and sedge) as a GPU ground scatter kind (ScatterKind::Tussock)
+
 ## 0.258 (2026-12-10)
 
 - Ground under thin grass can keep its own painted colour (GroundCover::soil), for bogs, red earth and ash
