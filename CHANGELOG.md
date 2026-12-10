@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.260 (2026-12-10)
+
+- By day the Pale Crown's debris is only a soft ghost of a ribbon: no star-like shards, no Milky-Way streaks in an afternoon sky
+
 ## 0.259 (2026-12-10)
 
 - Fen trees the opposite of pristine: hanging moss beards, moss and lichen on bark, thin sickly yellow-olive crowns, dead lichen-crusted snags and mossy logs (tree_model_decayed, Decay); fen tussocks (moss cushion and sedge) as a GPU ground scatter kind (ScatterKind::Tussock)
