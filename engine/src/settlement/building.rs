@@ -42,10 +42,13 @@ pub enum BuildingMat {
     Flags = 14,
     /// Dark cut stone (dwarves' basalt): takes little lichen.
     Basalt = 15,
+    /// Huge roughly squared blocks with deep joints (orc fortresses); pale,
+    /// so the tint gives basalt or red sandstone.
+    Blockwork = 16,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 16;
+pub const BUILDING_MAT_COUNT: usize = 17;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -66,6 +69,7 @@ impl BuildingMat {
         BuildingMat::Rock,
         BuildingMat::Flags,
         BuildingMat::Basalt,
+        BuildingMat::Blockwork,
     ];
 }
 
@@ -313,6 +317,8 @@ fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
     );
     let shutters = st.shutters.unwrap_or(shutters);
     let jetty = if st.no_jetty { 0.0 } else { jetty };
+    // Banded fortress blocks: few windows, far apart.
+    let bay = if st.band.is_some() { bay * 1.8 } else { bay };
     Look {
         wash,
         timber,
@@ -529,7 +535,12 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
         }
         // Dwarves build in dark cut basalt, top to bottom.
         let mat = if b.style.heavy && matches!(mat, BuildingMat::Rubble | BuildingMat::Ashlar) {
-            BuildingMat::Basalt
+            // (Orcs lay theirs in huge blocks, banded.)
+            if b.style.band.is_some() {
+                BuildingMat::Blockwork
+            } else {
+                BuildingMat::Basalt
+            }
         } else {
             mat
         };
@@ -789,6 +800,7 @@ pub fn eave_of(b: &TownBuilding) -> f64 {
     match b.cover {
         RoofCover::Thatch => 0.6,
         RoofCover::Turf => 0.5,
+        RoofCover::Flat => 0.0,
         _ => 0.42,
     }
 }
@@ -1728,8 +1740,8 @@ fn wall(
     }
     let (frame_mat, frame_tint) = if m == BuildingMat::Plaster {
         (BuildingMat::Oak, l.timber)
-    } else if m == BuildingMat::Basalt {
-        (BuildingMat::Basalt, l.stone)
+    } else if m == BuildingMat::Basalt || m == BuildingMat::Blockwork {
+        (m, l.stone)
     } else {
         (BuildingMat::Ashlar, l.stone)
     };
@@ -2067,6 +2079,7 @@ fn cover_mat(c: RoofCover) -> BuildingMat {
         RoofCover::Turf => BuildingMat::Turf,
         // Smooth sheet: the light layer takes the green.
         RoofCover::Copper => BuildingMat::Plaster,
+        RoofCover::Flat => BuildingMat::Basalt,
     }
 }
 
@@ -2075,6 +2088,7 @@ pub fn roof_thick(b: &TownBuilding) -> f64 {
     match b.cover {
         RoofCover::Thatch => 0.38,
         RoofCover::Turf => 0.3,
+        RoofCover::Flat => super::fortress::SLAB,
         _ => 0.14,
     }
 }
@@ -2100,6 +2114,20 @@ fn roof(
     l: &Look,
     detail: bool,
 ) {
+    if b.cover == RoofCover::Flat {
+        super::fortress::flat_roof(
+            o,
+            (a0, a1, b0, b1),
+            y,
+            l.stone,
+            b.style.band,
+            l.timber,
+            true,
+            b.seed,
+            detail,
+        );
+        return;
+    }
     let m = cover_mat(b.cover);
     let thick = roof_thick(b);
     let eave = eave_of(b);
@@ -2544,6 +2572,7 @@ fn roof(
                     roll(o, e, 0.08, 0.0, m, seam);
                 }
             }
+            RoofCover::Flat => {}
             RoofCover::Turf => {
                 // Sod laid over boards: the grass hangs over the edges in a
                 // lumpy roll, and a heap of it along the ridge.
@@ -2861,6 +2890,97 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
         street_life(o, b, s);
     }
     people_dressing(o, b, s, l, detail);
+    if let Some(band) = b.style.band {
+        if b.wall == WallKind::Stone {
+            super::fortress::band_courses(o, s, band);
+        }
+    }
+    if let (Some(hide), true) = (b.style.awning, detail) {
+        let st = &s.storeys[0];
+        if let Some(d) = st.walls[0].opens.iter().find(|q| q.door) {
+            let w = &st.walls[0];
+            super::fortress::door_awning(
+                o,
+                (w.a0 + d.s0, w.a0 + d.s1),
+                st.front,
+                (st.y0 + d.t1 + 0.55).min(st.y1 - 0.1),
+                hide,
+                l.timber,
+                b.seed,
+            );
+        }
+    }
+    if let (Some(hide), true, Some(_)) = (b.style.awning, detail, b.style.band) {
+        // Ragged hides hung down the front from the parapet.
+        let st = s.storeys.last().expect("a storey");
+        let w = &st.walls[0];
+        let n = if (w.a1 - w.a0).abs() > 9.0 { 2 } else { 1 };
+        for k in 0..n {
+            let a = w.a0 + (w.a1 - w.a0) * (k as f64 + 1.0) / (n as f64 + 1.0);
+            super::fortress::hanging_hide(o, a, st.front, s.top, hide, b.seed ^ (k as u32 * 77));
+        }
+    }
+    if b.trade == "ruler" && b.cover == RoofCover::Flat {
+        // The keep's upper tier: a stepped block on the hall's roof, behind its own parapet.
+        let inset = (b.hu.min(s.back - s.front) * 0.28).clamp(2.0, 5.0);
+        let (a0, a1, b0, b1) = (-hu + inset, hu - inset, s.front + inset, s.back - inset);
+        let y0 = s.top + super::fortress::SLAB;
+        let y1 = y0 + b.floor_h * 1.1;
+        o.cube(
+            a0,
+            a1,
+            y0,
+            y1,
+            b0,
+            b1,
+            BuildingMat::Blockwork,
+            l.stone,
+            false,
+        );
+        if let Some(band) = b.style.band {
+            for (c0, c1) in [(y0 + 0.0, y0 + 0.45), (y1 - 0.65, y1 - 0.2)] {
+                o.cube(
+                    a0 - 0.05,
+                    a1 + 0.05,
+                    c0,
+                    c1,
+                    b0 - 0.05,
+                    b1 + 0.05,
+                    BuildingMat::Blockwork,
+                    band,
+                    false,
+                );
+            }
+        }
+        if detail {
+            // Slit windows, dark, two to a side.
+            for k in [-1.0, 1.0] {
+                let a = (a0 + a1) / 2.0 + k * (a1 - a0) * 0.22;
+                o.cube(
+                    a - 0.18,
+                    a + 0.18,
+                    y0 + 1.2,
+                    y1 - 1.0,
+                    b0 - 0.02,
+                    b0 + 0.02,
+                    BuildingMat::Iron,
+                    [26, 22, 20],
+                    false,
+                );
+            }
+        }
+        super::fortress::flat_roof(
+            o,
+            (a0, a1, b0, b1),
+            y1,
+            l.stone,
+            b.style.band,
+            l.timber,
+            true,
+            b.seed ^ 0x7e7,
+            detail,
+        );
+    }
     let form = RoofForm {
         along_u: b.ridge_along_u,
         hip: b.roof == RoofKind::Hip,
@@ -3863,7 +3983,11 @@ fn balcony(o: &mut Out, bc: &Balcony, st: &HouseStorey, l: &Look, detail: bool) 
 fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bool) {
     let (hu, hv, l) = (b.hu, b.hv, &s.look);
     let plinth_down = b.floor_y - b.ground_y + 0.3;
-    let stone = BuildingMat::Ashlar;
+    let stone = if b.style.band.is_some() {
+        BuildingMat::Blockwork
+    } else {
+        BuildingMat::Ashlar
+    };
     o.cube(
         -hu - 0.15,
         hu + 0.15,
@@ -3958,6 +4082,27 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
                 l.stone,
             );
         }
+    }
+    if b.cover == RoofCover::Flat {
+        // A war people's sanctuary: the drum ends flat, fire cages round its rim.
+        let y = sa.h + 0.3;
+        for k in 0..n {
+            let ([a0, b0], [a1, b1]) = (ring(rr, k), ring(rr, k + 1));
+            o.tri(
+                [[a0, y, b0], [a1, y, b1], [0.0, y, 0.0]],
+                [0.0, 1.0, 0.0],
+                [[a0, b0], [a1, b1], [0.0, 0.0]],
+                BuildingMat::Blockwork,
+                l.stone,
+            );
+        }
+        if detail {
+            for k in 0..4 {
+                let [a, bb] = ring(rr - 0.7, k * n / 4);
+                super::camp::brazier(o, a, y, bb, b.seed ^ k as u32);
+            }
+        }
+        return;
     }
     let bands = if detail { 5 } else { 3 };
     let rise = rr * 0.9;
@@ -4134,6 +4279,11 @@ fn portico(o: &mut Out, b: &TownBuilding, l: &Look, detail: bool) {
 /// What makes a great hall a seat of rule: corner towers with merlons and slate caps, banners by the door.
 fn seat_of_rule(o: &mut Out, b: &TownBuilding, s: &HouseShape, detail: bool) {
     let stone = s.look.stone;
+    let tower_mat = if b.style.band.is_some() {
+        BuildingMat::Blockwork
+    } else {
+        BuildingMat::Ashlar
+    };
     let down = b.floor_y - b.ground_y + 0.3;
     let h = TOWER_HALF;
     for (ta, tb, top) in ruler_towers(b) {
@@ -4144,7 +4294,7 @@ fn seat_of_rule(o: &mut Out, b: &TownBuilding, s: &HouseShape, detail: bool) {
             top,
             tb - h,
             tb + h,
-            BuildingMat::Ashlar,
+            tower_mat,
             stone,
             false,
         );
@@ -4166,12 +4316,19 @@ fn seat_of_rule(o: &mut Out, b: &TownBuilding, s: &HouseShape, detail: bool) {
                         top + 0.9,
                         tb + b0,
                         tb + b1,
-                        BuildingMat::Ashlar,
+                        tower_mat,
                         stone,
                         false,
                     );
                 }
             }
+        }
+        if b.cover == RoofCover::Flat {
+            // A fire cage on the tower's flat top, behind its merlons.
+            if detail {
+                super::camp::brazier(o, ta, top, tb, b.seed ^ (ta.to_bits() as u32));
+            }
+            continue;
         }
         let cap_h = 3.2;
         let y = top;

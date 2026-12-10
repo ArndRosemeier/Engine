@@ -231,7 +231,7 @@ pub(crate) fn flagstone(t: &mut Tex) {
             streaks: 0.0,
             rough: 0.78,
             rough_joint: 0.98,
-            erosion: 0.35,
+            erosion: 0.12,
             extra: None,
         },
     );
@@ -493,4 +493,36 @@ pub(crate) fn iron(t: &mut Tex) {
             hammer * 0.0015 - pit * 0.002 + rust * 0.0008,
         );
     });
+}
+
+/// Blockwork: huge roughly squared blocks in courses of different heights,
+/// chipped arrises, deep dark joints; pale, so a tint gives basalt or red
+/// sandstone (orc fortresses).
+pub(crate) fn blockwork(t: &mut Tex) {
+    stone_blocks(
+        t,
+        &StoneOpts {
+            seed: 7301,
+            layout: random_courses(t.w, &[0.28, 0.21, 0.27, 0.24], 0.3, 0.62, 7302),
+            joint: 0.012,
+            depth: 0.02,
+            bevel: 0.022,
+            ragged: 0.01,
+            bulge: 0.016,
+            rough3d: 0.012,
+            base: rgb(206, 200, 192),
+            vary: 0.16,
+            hue: 0.03,
+            grain: 0.1,
+            bedding: 0.8,
+            mortar: rgb(96, 88, 80),
+            joint_dirt: 0.75,
+            soot: 0.25,
+            streaks: 0.2,
+            rough: 0.9,
+            rough_joint: 0.97,
+            erosion: 0.12,
+            extra: None,
+        },
+    );
 }

@@ -633,6 +633,14 @@ fn main() -> EngineResult<()> {
                         height: 4.6,
                         every: 38.0,
                     });
+                } else if culture == "orc_fortress" {
+                    // Grom-Vash: an orc war town of banded basalt in a stone wall.
+                    site.culture = Culture::orc_fortress();
+                    site.wall = Some(WallRules {
+                        out: 10.0,
+                        height: 8.0,
+                        every: 50.0,
+                    });
                 } else if culture == "halfling" {
                     site.culture = Culture::halfling();
                 } else if culture == "coastal" {
@@ -744,9 +752,17 @@ fn main() -> EngineResult<()> {
                 };
                 if !painted {
                     let (mut meadow, mut market) = ground(&plan, plan.radius * 1.7, 1.5)?;
-                    meadow.paint_all(rgb(255, 255, 255));
-                    texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
-                    texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
+                    if plan.culture.fortress {
+                        // Red-crag dust: trodden clay round a war town, packed earth in its market.
+                        meadow.paint_all(rgb(232, 170, 140));
+                        texture_layer(NaturalLayer::Clay).apply_triplanar(&mut meadow)?;
+                        market.paint_all(rgb(220, 168, 140));
+                        texture_layer(GroundLayer::Dirt).apply_triplanar(&mut market)?;
+                    } else {
+                        meadow.paint_all(rgb(255, 255, 255));
+                        texture_layer(NaturalLayer::WildGrass).apply_triplanar(&mut meadow)?;
+                        texture_layer(MedievalLayer::Cobbles).apply_triplanar(&mut market)?;
+                    }
                     let g = world.spawn(meadow);
                     world.add_body(g, Body::fixed().shape(BodyShape::Mesh))?;
                     let m = world.spawn(market);
@@ -1017,6 +1033,24 @@ fn main() -> EngineResult<()> {
                     world.check("the walled town has gates", !w.gates.is_empty());
                 }
 
+                // A war town's braziers burn.
+                if let Some(fp) = &plan.fortress {
+                    for f in fp.fires() {
+                        let at = Vec3::new(f[0] as f32, f[1] as f32 + 0.2, f[2] as f32);
+                        world
+                            .particles_mut()
+                            .start(ParticleEmitter::flames(at, 0.45))?;
+                        world.add_lamp(Lamp::fire(at + Vec3::Y * 0.3).intensity(4.0).range(8.0))?;
+                    }
+                    world.report("fortress pieces", fp.pieces.len());
+                    world.report("arena", fp.arena.is_some());
+                    world.check("the war town has an arena", fp.arena.is_some());
+                    world.check(
+                        "the war town has a keep",
+                        plan.buildings.iter().any(|b| b.trade == "ruler"),
+                    );
+                }
+
                 // Smoke from every other chimney: cooking fires and the smithy.
                 for (i, c) in chimney_tops(&plan).into_iter().enumerate() {
                     if i % 2 == 0 {
@@ -1030,7 +1064,14 @@ fn main() -> EngineResult<()> {
                 // Trees round the village: oaks, limes and birches in clumps,
                 // off the streets and out of the plots.
                 let trees = trees_round(&plan)?;
-                let kinds = if culture == "frontier" {
+                let kinds = if culture == "orc_fortress" {
+                    [
+                        (TreeSpecies::Juniper, 0),
+                        (TreeSpecies::Juniper, 1),
+                        (TreeSpecies::Juniper, 2),
+                        (TreeSpecies::Juniper, 3),
+                    ]
+                } else if culture == "frontier" {
                     [
                         (TreeSpecies::Spruce, 0),
                         (TreeSpecies::Fir, 1),
@@ -1302,6 +1343,30 @@ fn main() -> EngineResult<()> {
                         scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 28.0, ez as f32);
                         let (ax, az) = (yx - ox * 50.0, yz - oz * 50.0);
                         scene.at = Vec3::new(ax as f32, height(ax, az) as f32, az as f32);
+                    }
+                } else if view == "arena" || view == "keep" {
+                    // A war town: from a street mouth across the arena to the keep, or
+                    // before the keep's door.
+                    let keep = plan.buildings.iter().find(|b| b.trade == "ruler");
+                    let arena = plan.fortress.as_ref().and_then(|f| f.arena.clone());
+                    if let (Some(b), Some(a)) = (keep, arena) {
+                        let [dx, dz, _] = b.door;
+                        if view == "keep" {
+                            let (ox, oz) = (-b.vx, -b.vz);
+                            let (ex, ez) = (dx + ox * 16.0 + oz * 4.0, dz + oz * 16.0 - ox * 4.0);
+                            scene.eye =
+                                Vec3::new(ex as f32, height(ex, ez) as f32 + 1.8, ez as f32);
+                            scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 6.0, dz as f32);
+                        } else {
+                            // Beyond the arena from the keep, looking at the keep over it.
+                            let (kx, kz) = (dx - a.x, dz - a.z);
+                            let l = kx.hypot(kz).max(1e-3);
+                            let back = a.outer() + 7.0;
+                            let (ex, ez) = (a.x - kx / l * back, a.z - kz / l * back);
+                            scene.eye =
+                                Vec3::new(ex as f32, height(ex, ez) as f32 + 2.2, ez as f32);
+                            scene.at = Vec3::new(dx as f32, b.floor_y as f32 + 3.5, dz as f32);
+                        }
                     }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;
