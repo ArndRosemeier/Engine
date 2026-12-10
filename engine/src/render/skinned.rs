@@ -9,6 +9,7 @@
 //! pre-skinned vertex streams directly without re-skinning.
 
 use crate::anim::{AnimatedModel, SkinMesh, MAX_JOINTS, MAX_MORPH_TARGETS};
+use crate::cloth::ClothBind;
 use crate::render::frustum::Bounds;
 use crate::render::material::{GpuMaterial, MapCache, NeutralMaps, SharedMap};
 use bytemuck::{Pod, Zeroable};
@@ -33,8 +34,6 @@ pub struct SkinnedVertex {
 
 /// `SkinnedVertex::morph` of a vertex no morph target moves.
 pub const NO_MORPH: u32 = u32::MAX;
-/// A vertex's cloth slot when the cloth simulation does not move it.
-pub const NO_CLOTH: u32 = u32::MAX;
 
 impl SkinnedVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
@@ -295,14 +294,19 @@ struct DeformedVertex {
     nz: f32,
 };
 
+struct ClothBind {
+    tri: vec4<u32>,
+    bary_off: vec4<f32>,
+};
+
 @group(0) @binding(0) var<uniform> params: SkinParams;
 @group(0) @binding(1) var<storage, read> src: array<SkinSource>;
 @group(0) @binding(2) var<storage, read> morph_table: array<vec4<u32>>;
 @group(0) @binding(3) var<storage, read_write> dst: array<DeformedVertex>;
-// Loose cloth (see `cloth.rs`): each source vertex's slot in `cloth`, where
-// the character's simulation put it (model space: two vec4s per particle,
-// position at `slot * 2` and normal at `slot * 2 + 1`), or none.
-@group(0) @binding(4) var<storage, read> cloth_slot: array<u32>;
+// Loose cloth (see `cloth.rs`): each source vertex's skin-wrap binding into
+// `cloth` (compact proxy simulation particles in model space: two vec4s per
+// particle, position at `p * 2` and smooth outward normal at `p * 2 + 1`).
+@group(0) @binding(4) var<storage, read> cloth_binds: array<ClothBind>;
 @group(0) @binding(5) var<storage, read> cloth: array<vec4<f32>>;
 
 @compute @workgroup_size(64)
@@ -343,19 +347,44 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     var sp = (skin * vec4<f32>(p, 1.0)).xyz;
     var sn = (skin * vec4<f32>(n, 0.0)).xyz;
-    let slot = cloth_slot[i];
     let blend = bitcast<f32>(params.info.z);
-    if slot != 0xffffffffu && blend > 0.0 {
-        let base_slot = slot * 2u;
-        let cp = cloth[base_slot].xyz;
-        let cn = cloth[base_slot + 1u].xyz;
-        sp = mix(sp, cp, blend);
-        if dot(cn, cn) > 1e-8 {
-            let sn_len = length(sn);
-            let sn_u = select(cn, sn / sn_len, sn_len > 1e-6);
-            let blended = mix(sn_u, cn, blend);
-            let b_len = length(blended);
-            sn = select(sn_u, blended / b_len, b_len > 1e-6);
+    if blend > 0.0 && i < arrayLength(&cloth_binds) {
+        let cb = cloth_binds[i];
+        let p0_idx = cb.tri.x;
+        let eff_blend = blend * cb.bary_off.w;
+        if p0_idx != 0xffffffffu && eff_blend > 0.0 {
+            var cp: vec3<f32>;
+            var cn: vec3<f32>;
+            if (cb.tri.w & 1u) != 0u {
+                let b0 = p0_idx * 2u;
+                cp = cloth[b0].xyz;
+                cn = cloth[b0 + 1u].xyz;
+            } else {
+                let b0 = p0_idx * 2u;
+                let b1 = cb.tri.y * 2u;
+                let b2 = cb.tri.z * 2u;
+                let u = cb.bary_off.x;
+                let v_b = cb.bary_off.y;
+                let w_b = 1.0 - u - v_b;
+                let p0 = cloth[b0].xyz;
+                let n0 = cloth[b0 + 1u].xyz;
+                let p1 = cloth[b1].xyz;
+                let n1 = cloth[b1 + 1u].xyz;
+                let p2 = cloth[b2].xyz;
+                let n2 = cloth[b2 + 1u].xyz;
+                let n_sum = n0 * w_b + n1 * u + n2 * v_b;
+                let n_len = length(n_sum);
+                cn = select(vec3<f32>(0.0), n_sum / n_len, n_len > 1e-6);
+                cp = p0 * w_b + p1 * u + p2 * v_b + cn * cb.bary_off.z;
+            }
+            sp = mix(sp, cp, eff_blend);
+            if dot(cn, cn) > 1e-8 {
+                let sn_len = length(sn);
+                let sn_u = select(cn, sn / sn_len, sn_len > 1e-6);
+                let blended = mix(sn_u, cn, eff_blend);
+                let b_len = length(blended);
+                sn = select(sn_u, blended / b_len, b_len > 1e-6);
+            }
         }
     }
     dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
@@ -471,12 +500,14 @@ pub fn upload_skin_sources(device: &wgpu::Device, sources: &[SkinSourceVertex]) 
     })
 }
 
-/// Upload a model's per-source-vertex cloth slots (one [`NO_CLOTH`] for none).
-pub fn upload_cloth_slots(device: &wgpu::Device, slots: &[u32]) -> wgpu::Buffer {
-    let none = [NO_CLOTH];
-    let data = if slots.is_empty() { &none[..] } else { slots };
+/// Upload a model's per-source-vertex cloth skin-wrap bindings (a 1-element
+/// 32-byte dummy when the model has no cloth, so non-cloth models pay zero
+/// per-vertex storage overhead).
+pub fn upload_cloth_binds(device: &wgpu::Device, binds: &[ClothBind]) -> wgpu::Buffer {
+    let none = [ClothBind::NONE];
+    let data = if binds.is_empty() { &none[..] } else { binds };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("skinned-cloth-slots"),
+        label: Some("skinned-cloth-binds"),
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::STORAGE,
     })
@@ -1405,9 +1436,10 @@ pub struct GpuSkinnedModel {
     /// every submesh, read by `cs_skin`.
     pub source_buf: wgpu::Buffer,
     pub morph_table: wgpu::Buffer,
-    /// Each packed source vertex's cloth slot, or [`NO_CLOTH`].
-    pub cloth_slots: wgpu::Buffer,
-    /// How many cloth particles the model's simulation has.
+    /// Per-source-vertex cloth skin-wrap bindings (1-element 32-byte dummy
+    /// when the model has no cloth).
+    pub cloth_binds: wgpu::Buffer,
+    /// How many simulated cloth particles (proxy or 1:1) the model has.
     pub cloth_particles: u32,
     pub total_vertices: u32,
 }
@@ -1420,7 +1452,7 @@ impl GpuSkinnedModel {
             .sum::<u64>()
             + self.source_buf.size()
             + self.morph_table.size()
-            + self.cloth_slots.size()
+            + self.cloth_binds.size()
     }
 }
 
@@ -1490,8 +1522,8 @@ pub struct SkinPrep {
     /// Each mesh's coarser detail levels (see [`skin_lods`]).
     pub lods: Vec<Vec<Vec<u32>>>,
     pub morph_table: Vec<[u32; 4]>,
-    /// Each source vertex's cloth slot, or [`NO_CLOTH`].
-    pub cloth_slots: Vec<u32>,
+    /// Per-source-vertex cloth skin-wrap bindings (empty when the model has no cloth).
+    pub cloth_binds: Vec<ClothBind>,
     pub cloth_particles: u32,
     pub reach: Arc<SkinReach>,
 }
@@ -1504,16 +1536,20 @@ impl SkinPrep {
         let mut source_vertices = Vec::new();
         let mut vertex_offsets = Vec::with_capacity(model.meshes.len());
         let mut solid = Vec::with_capacity(model.meshes.len());
-        let mut cloth_slots = Vec::new();
+        let has_cloth = model.cloth.as_ref().is_some_and(|c| !c.is_empty());
+        let mut cloth_binds = Vec::new();
         for (mi, (m, r)) in model.meshes.iter().zip(&rows).enumerate() {
-            let slots = model
-                .cloth
-                .as_ref()
-                .map(|c| c.slots(mi))
-                .unwrap_or_default();
-            cloth_slots.extend(
-                (0..m.positions.len() as u32).map(|v| slots.get(&v).copied().unwrap_or(NO_CLOTH)),
-            );
+            if has_cloth {
+                let binds = model
+                    .cloth
+                    .as_ref()
+                    .map(|c| c.binds(mi))
+                    .unwrap_or_default();
+                cloth_binds.extend(
+                    (0..m.positions.len() as u32)
+                        .map(|v| binds.get(&v).copied().unwrap_or(ClothBind::NONE)),
+                );
+            }
             let offset = u32::try_from(source_vertices.len())
                 .expect("skinned model vertex count exceeds u32");
             vertex_offsets.push(offset);
@@ -1529,7 +1565,7 @@ impl SkinPrep {
             solid,
             lods,
             morph_table,
-            cloth_slots,
+            cloth_binds,
             cloth_particles: model.cloth.as_ref().map_or(0, |c| c.particles() as u32),
             reach: Arc::new(SkinReach::of(model)),
         }
@@ -1887,7 +1923,7 @@ impl GpuSkinnedEntity {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: model.cloth_slots.as_entire_binding(),
+                        resource: model.cloth_binds.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,

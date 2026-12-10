@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.255 (2026-12-10)
+
+- Cloth simulation overhaul (Phase 3): automatic low-res meshopt proxy simulation cages (~180 particles, 5x-9x reduction, ~11x speedup) with joint-aware attribute preservation, barycentric + normal-offset skin-wrap bindings, GPU skin-wrap in cs_skin, and 5x-10x smaller per-frame cloth_buf uploads
+
 ## 0.254 (2026-12-10)
 
 - Colour mixer in the grade (ColorMix): strength and hue per colour range, so a look can calm the sky and lift golds and greens
