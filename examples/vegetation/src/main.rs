@@ -14,7 +14,8 @@
 //! `ENGINE_VEG_NEW=8` at the willows and hedges from further off and
 //! `ENGINE_VEG_NEW=9` at a fen wood: mossy, sickly oaks and willows, dead
 //! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
-//! the fen wood far off and `ENGINE_VEG_NEW=11` up into a fen oak's moss.
+//! the fen wood far off, `ENGINE_VEG_NEW=11` up into a fen oak's moss and
+//! `ENGINE_VEG_NEW=12` at stone pines and olives.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -187,6 +188,23 @@ fn main() -> EngineResult<()> {
                 let id = world.spawn_lod(model.lod_levels())?;
                 world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 50.0)?])?;
             }
+            // A Mediterranean grove (view ENGINE_VEG_NEW=12): stone pines
+            // behind, olives in front.
+            for (i, (species, x, z)) in [
+                (TreeSpecies::StonePine, 604.0, 52.0),
+                (TreeSpecies::StonePine, 624.0, 58.0),
+                (TreeSpecies::StonePine, 640.0, 48.0),
+                (TreeSpecies::Olive, 608.0, 26.0),
+                (TreeSpecies::Olive, 618.0, 30.0),
+                (TreeSpecies::Olive, 630.0, 25.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let model = tree_model(species, 40 + i as u32)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 97.0)?])?;
+            }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
                 for seed in 0..2u32 {
@@ -279,7 +297,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "11" {
+            if which == "12" {
+                // The Mediterranean grove: olives in front, stone pines behind.
+                world.look_first_person(Vec3::new(620.0, 2.2, 6.0), 0.0, 9.0);
+            } else if which == "11" {
                 // Under a fen oak, looking up into its moss beards.
                 world.look_first_person(Vec3::new(533.0, 2.5, 28.0), 20.0, 18.0);
             } else if which == "10" {
