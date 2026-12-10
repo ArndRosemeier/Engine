@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.261 (2026-12-10)
+
+- Fen tussocks: a dark, lumpy moss cushion mostly hidden under denser, duller sedge (no sun glowing through); worn trees far off keep a few thin sickly cards on bare limbs instead of a round green hull
+
 ## 0.260 (2026-12-10)
 
 - By day the Pale Crown's debris is only a soft ghost of a ribbon: no star-like shards, no Milky-Way streaks in an afternoon sky

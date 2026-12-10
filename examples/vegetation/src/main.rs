@@ -278,7 +278,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "9" {
+            if which == "10" {
+                // The fen wood far off: thin, sickly crowns, not green balls.
+                world.look_first_person(Vec3::new(530.0, 6.0, -190.0), 0.0, 1.5);
+            } else if which == "9" {
                 // The fen wood.
                 world.look_first_person(Vec3::new(530.0, 4.0, -6.0), 0.0, 6.0);
             } else if which == "8" {
