@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.249 (2026-12-10)
+
+- Garments where the cloth doubles over at a seam (a tunic's front panels overlapping) no longer show a light streak: dressing turns the cloth that faces in back out and the cloth simulation holds the overlap shut, and swinging cloth is lit by the shape it has now
+
 ## 0.248 (2026-12-10)
 
 - Pocket worlds behind a rift: custom materials and particles now draw in views through portal openings (ParticleEmitter::in_space), Mesh::rift_opening/rift_outline for a torn opening, Mesh::opening_opacity for see-through openings (TAA-blended), openings never cast shadows, World::set_portal_enabled no longer rebuilds the renderer (switch rifts per cast); example rift_planes
