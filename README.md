@@ -298,6 +298,30 @@ linked to each other. Each side then looks and walks through its own face
 (in from behind comes out behind the far end), and a view through one face
 never looks back through the other (`PORTAL_WORLD_VIEW=behind`).
 
+**Pocket worlds behind a rift** (a spell that shows the plane its magic
+comes from): make the pocket a named space (`world.space("veil_of_flame")?`)
+and spawn into it with `world.place_in(space, mesh, place)`. A named space
+draws no sky and no ground, so give it a backdrop (an inside-out dome with a
+custom material) and a few pieces; nothing else is paid for. Custom materials
+(solid and see-through) and particles draw in views through openings:
+give a pocket's emitters `ParticleEmitter::in_space(space)` and they draw only
+in views of that space, through the rift and not in the meadow. The opening
+at the caster is `Mesh::rift_opening(width, height, jag, seed)` (a torn lens;
+`Mesh::rift_outline` gives its edge for a rim), joined to an opening in the
+pocket with `PortalSettings::VIEW_ONLY`. Scale both ends together to open and
+close it, and turn only the caster's end to face the camera: the pocket is
+then always seen from the front. `Mesh::opening_opacity(0.6)` makes an
+opening see-through (the caster still sees the target behind the rift): it
+marks that share of its pixels in a pattern that moves every frame, and TAA
+blends them (without TAA it shows as a fine dither). The rift shows a cone of about 20 degrees
+down the pocket opening's `+Z`, so build the pocket as a set along that line
+(a focal piece at 20 to 30 m, framing pieces near the edges). In a view
+through an opening, see-through sprites keep the previous frame's
+far-to-near order, and particle soft edges are off (the depth test is hard).
+`occlusion_stats().doorway_particle_views` counts views that drew a pocket's
+particles. See `examples/rift_planes` (`RIFT_PLANE=flame|astral`). Not yet
+through an opening: FX lines and FX volumes.
+
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
 the camera is there; `stream.set_focus(Some(player))` loads around a player
@@ -1878,6 +1902,7 @@ cargo run --release -p <name>
 | `critters` | Small life: butterflies, moths at lamps, songbird flocks that lift off, fireflies and midges |
 | `loading_screen` | A loading screen that keeps moving on its own thread while the game loads in big blocking steps |
 | `cliff_faces` | Gorge walls in beds and jointed blocks: rock on steep streamed ground (CliffFace) |
+| `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

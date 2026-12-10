@@ -181,6 +181,7 @@ impl Renderer {
                 self.pipelines.scene_bind_group(self.main_uniform_slot),
                 view_proj,
                 camera.eye(),
+                world.living_in(),
             );
         }
         self.mark_gpu(&mut encoder, Mark::FxDone);

@@ -15,9 +15,23 @@ pub struct PortalGpu {
     pub depth_clear: wgpu::RenderPipeline,
 }
 
+/// An opening whose points have alpha below 1 marks only part of its pixels,
+/// in a pattern that moves every frame: TAA blends the far side with what is
+/// behind the opening, so a rift is see-through (`Mesh::opening_opacity`).
+/// The stencil marked here is unmarked by the same pattern in the same frame.
 const MESH_FS: &str = r#"
 @fragment
-fn fs_main() {}
+fn fs_main(in: VsOut) {
+    if (in.opacity < 0.999) {
+        // Interleaved gradient noise, shifted each frame.
+        let frame = floor(u.time * 60.0);
+        let p = in.clip.xy + vec2<f32>(5.588238, 5.588238) * (frame % 64.0);
+        let n = fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+        if (n >= in.opacity) {
+            discard;
+        }
+    }
+}
 "#;
 
 const MESH_VS: &str = r#"
@@ -38,6 +52,7 @@ struct VsIn {
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) opacity: f32,
 };
 
 @vertex
@@ -47,6 +62,7 @@ fn vs_main(v: VsIn) -> VsOut {
     let world = model * vec4<f32>(v.position, 1.0) + vec4<f32>(outward * STENCIL_NUDGE_M, 0.0);
     var out: VsOut;
     out.clip = u.view_proj * world;
+    out.opacity = clamp(v.color.a, 0.0, 1.0);
     return out;
 }
 "#;

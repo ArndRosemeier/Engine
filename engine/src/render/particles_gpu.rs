@@ -98,8 +98,19 @@ const _: () = assert!(size_of::<SimRaw>() == 176);
 struct DrawRaw {
     inv_vp: [[f32; 4]; 4],
     eye: [f32; 3],
-    _pad: f32,
+    /// Only particles of this space draw.
+    space: u32,
+    /// 1 inside a portal view: the depth attachment tests, no depth texture.
+    portal: u32,
+    _pad: [u32; 3],
 }
+const _: () = assert!(size_of::<DrawRaw>() == 96);
+/// Portal views per frame that can show particles (one uniform slot each).
+pub(crate) const PORTAL_PARTICLE_VIEWS: usize = 8;
+/// Dynamic uniform offsets must be multiples of 256.
+const PORTAL_VIEW_STRIDE: u64 = 256;
+/// Space ids that fit in a particle's flags (bits 20..28).
+pub(crate) const PARTICLE_SPACE_LIMIT: u32 = 256;
 
 #[derive(Clone, Copy, Debug)]
 struct EmitterRuntime {
@@ -137,6 +148,9 @@ pub struct ParticleGpu {
     chunk_render: wgpu::RenderPipeline,
     alpha_render: wgpu::RenderPipeline,
     additive_render: wgpu::RenderPipeline,
+    /// The same draws inside a portal opening (stencil-masked, depth-tested
+    /// against the attachment), for particles of the space behind it.
+    portal: PortalParticles,
     sort: ParticleSort,
     runtimes: Vec<Option<EmitterRuntime>>,
     /// Parity of the alive list the next simulation reads.
@@ -153,6 +167,79 @@ pub struct ParticleGpu {
     depth_size: (u32, u32),
     reset_lists: bool,
     one_shot_serial: u32,
+}
+
+/// Particle draws in portal views: their own layout (a dynamic view uniform
+/// and a stand-in depth texture, as the real one is the pass's attachment).
+struct PortalParticles {
+    layout: wgpu::BindGroupLayout,
+    views: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    chunk: wgpu::RenderPipeline,
+    alpha: wgpu::RenderPipeline,
+    additive: wgpu::RenderPipeline,
+    /// Slots used this frame.
+    used: usize,
+}
+
+fn stand_in_depth(device: &wgpu::Device, samples: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("particle-portal-stand-in-depth"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+fn portal_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    particles: &wgpu::Buffer,
+    lists: &wgpu::Buffer,
+    views: &wgpu::Buffer,
+    sorted: &wgpu::Buffer,
+    samples: u32,
+) -> wgpu::BindGroup {
+    let depth = stand_in_depth(device, samples);
+    let depth_view = depth.create_view(&Default::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("particle-portal-bind"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: particles.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: lists.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: views,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(size_of::<DrawRaw>() as u64),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&depth_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: sorted.as_entire_binding(),
+            },
+        ],
+    })
 }
 
 impl ParticleGpu {
@@ -354,8 +441,113 @@ impl ParticleGpu {
                 alpha: wgpu::BlendComponent::REPLACE,
             }),
         );
+        let portal_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("particle-portal-layout"),
+            entries: &[
+                storage_entry(0, vs, true),
+                storage_entry(1, vs, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: vs | fs,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<DrawRaw>() as u64),
+                    },
+                    count: None,
+                },
+                depth_entry(3, fs),
+                storage_entry(4, vs, true),
+            ],
+        });
+        let portal_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("particle-portal-pipeline-layout"),
+                bind_group_layouts: &[scene, &portal_layout],
+                push_constant_ranges: &[],
+            });
+        let portal_render = |label: &str,
+                             vs: &str,
+                             fs: &str,
+                             blend: Option<wgpu::BlendState>,
+                             depth_write: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&portal_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &render_module,
+                    entry_point: Some(vs),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &render_module,
+                    entry_point: Some(fs),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::COLOR,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(super::stencil::scene_depth_stencil_masked_write(
+                    depth_write,
+                )),
+                multisample: super::stencil::scene_multisample(false),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            })
+        };
+        let additive_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::REPLACE,
+        };
+        let portal_views = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("particle-portal-views"),
+            size: PORTAL_VIEW_STRIDE * PORTAL_PARTICLE_VIEWS as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut sort = ParticleSort::new(device, MAX_PARTICLES);
         sort.bind(device, &particles, &lists, &args, &draw_uniform);
+        let portal = PortalParticles {
+            bind: portal_bind(
+                device,
+                &portal_layout,
+                &particles,
+                &lists,
+                &portal_views,
+                sort.sorted(),
+                depth.sample_count(),
+            ),
+            layout: portal_layout,
+            views: portal_views,
+            chunk: portal_render("particle-portal-chunks", "vs_chunk", "fs_chunk", None, true),
+            alpha: portal_render(
+                "particle-portal-alpha",
+                "vs_alpha",
+                "fs_alpha",
+                Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                false,
+            ),
+            additive: portal_render(
+                "particle-portal-additive",
+                "vs_additive",
+                "fs_additive",
+                Some(additive_blend),
+                false,
+            ),
+            used: 0,
+        };
         let (compute_bind, render_bind) = make_binds(
             device,
             &compute_layout,
@@ -386,6 +578,7 @@ impl ParticleGpu {
             chunk_render,
             alpha_render,
             additive_render,
+            portal,
             sort,
             runtimes: vec![None; MAX_PARTICLE_EMITTERS],
             cur: 0,
@@ -421,6 +614,15 @@ impl ParticleGpu {
         );
         self.compute_bind = c;
         self.render_bind = r;
+        self.portal.bind = portal_bind(
+            device,
+            &self.portal.layout,
+            &self.particles,
+            &self.lists,
+            &self.portal.views,
+            self.sort.sorted(),
+            depth.sample_count(),
+        );
         self.depth_size = (depth.width(), depth.height());
         self.last_view = None;
     }
@@ -646,6 +848,7 @@ impl ParticleGpu {
     /// Draw the particles over the finished scene (`target` is the
     /// single-sample scene colour, `depth` sized). `view_proj` and `eye` are
     /// this frame's camera; they also feed next frame's collisions.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_draw(
         &mut self,
         queue: &wgpu::Queue,
@@ -654,7 +857,9 @@ impl ParticleGpu {
         scene: &wgpu::BindGroup,
         view_proj: Mat4,
         eye: Vec3,
+        space: crate::portal::SpaceId,
     ) {
+        self.portal.used = 0;
         self.last_view = Some(View {
             vp: view_proj,
             eye,
@@ -669,7 +874,9 @@ impl ParticleGpu {
             bytemuck::bytes_of(&DrawRaw {
                 inv_vp: view_proj.inverse().to_cols_array_2d(),
                 eye: eye.into(),
-                _pad: 0.0,
+                space: space.raw(),
+                portal: 0,
+                _pad: [0; 3],
             }),
         );
         self.sort.encode(encoder);
@@ -695,6 +902,54 @@ impl ParticleGpu {
         pass.draw_indirect(&self.args, 32);
         pass.set_pipeline(&self.additive_render);
         pass.draw_indirect(&self.args, 48);
+    }
+}
+
+impl ParticleGpu {
+    /// Whether any particle may be alive this frame.
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Draw the particles of `space` inside the portal opening the pass's
+    /// stencil reference marks, seen by the camera whose scene uniforms are
+    /// bound as group 0 (`view_proj`, `eye`). This frame's simulation ran
+    /// before the pass; see-through sprites keep last frame's far-to-near
+    /// order (the sort runs with the main particle pass). Returns false when
+    /// out of slots.
+    pub(crate) fn draw_in_portal(
+        &mut self,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        view_proj: Mat4,
+        eye: Vec3,
+        space: crate::portal::SpaceId,
+    ) -> bool {
+        if !self.active || self.portal.used >= PORTAL_PARTICLE_VIEWS {
+            return false;
+        }
+        let slot = self.portal.used;
+        self.portal.used += 1;
+        let offset = slot as u64 * PORTAL_VIEW_STRIDE;
+        queue.write_buffer(
+            &self.portal.views,
+            offset,
+            bytemuck::bytes_of(&DrawRaw {
+                inv_vp: view_proj.inverse().to_cols_array_2d(),
+                eye: eye.into(),
+                space: space.raw(),
+                portal: 1,
+                _pad: [0; 3],
+            }),
+        );
+        pass.set_bind_group(1, &self.portal.bind, &[offset as u32]);
+        pass.set_pipeline(&self.portal.chunk);
+        pass.draw_indirect(&self.args, 16);
+        pass.set_pipeline(&self.portal.alpha);
+        pass.draw_indirect(&self.args, 32);
+        pass.set_pipeline(&self.portal.additive);
+        pass.draw_indirect(&self.args, 48);
+        true
     }
 }
 
@@ -853,7 +1108,8 @@ fn to_raw(e: ParticleEmitter, generation: u32) -> EmitterRaw {
         flags: silhouette_code(e.silhouette())
             | (size_over_life << 8)
             | (force_kind << 12)
-            | (blend << 16),
+            | (blend << 16)
+            | ((e.space().raw() & (PARTICLE_SPACE_LIMIT - 1)) << 20),
         shape: match e.shape() {
             ParticleShape::Point => 0,
             ParticleShape::Sphere => 1,
@@ -1071,7 +1327,7 @@ fn render_wgsl(depth_type: &str) -> String {
 }
 
 const RENDER_WGSL: &str = r#"
-struct DrawView { inv_vp:mat4x4<f32>, eye:vec3<f32>, pad:f32 };
+struct DrawView { inv_vp:mat4x4<f32>, eye:vec3<f32>, space:u32, portal:u32, pad0:u32, pad1:u32, pad2:u32 };
 @group(1) @binding(0) var<storage,read> particles:array<Particle>;
 @group(1) @binding(1) var<storage,read> lists:array<u32>;
 @group(1) @binding(2) var<uniform> view:DrawView;
@@ -1118,8 +1374,10 @@ struct SpriteOut {
   @location(7) lighting:f32,
 };
 fn quad_vertex(i:u32)->vec2<f32>{return array<vec2<f32>,6>(vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(-1.0,1.0),vec2(-1.0,1.0),vec2(1.0,-1.0),vec2(1.0,1.0))[i];}
+fn in_view_space(flags:u32)->bool { return ((flags>>20u)&255u)==view.space; }
 fn sprite(vi:u32,pid:u32)->SpriteOut {
   let p=particles[pid]; let corner=quad_vertex(vi);
+  if(!in_view_space(p.p6.y)){ var gone:SpriteOut; gone.clip=vec4(2.0,2.0,2.0,1.0); return gone; }
   let age=clamp(p.p0.w/max(p.p1.w,0.001),0.0,1.0);
   let flags=p.p6.y; let profile=(flags>>8u)&15u; var life_scale=1.0;
   if(profile==1u){life_scale=sin(age*3.14159265);}
@@ -1190,7 +1448,9 @@ fn silhouette_value(i:SpriteOut)->vec2<f32>{
 fn shade(i:SpriteOut)->vec4<f32>{
   let fwd=forward();
   let lin=dot(i.center-u.eye,fwd);
-  let soft=clamp((scene_depth(i.clip)-lin)/max(i.radius*0.7,0.03),0.0,1.0);
+  // In a portal view the depth attachment tests instead (no soft edge).
+  var soft=1.0;
+  if(view.portal==0u){ soft=clamp((scene_depth(i.clip)-lin)/max(i.radius*0.7,0.03),0.0,1.0); }
   let near=clamp((lin-0.15)/(i.radius+0.2),0.0,1.0);
   let mv=silhouette_value(i);
   var rgb=i.color.rgb*mv.y;
@@ -1253,15 +1513,17 @@ fn chunk_corner(k:u32,seed:u32,scale:vec3<f32>,axis:vec3<f32>,angle:f32)->vec3<f
   var out:ChunkOut;
   out.world=p.p0.xyz+local;
   out.clip=u.view_proj*vec4(out.world,1.0);
-  if(size<=0.0){out.clip=vec4(2.0,2.0,2.0,1.0);}
+  if(size<=0.0 || !in_view_space(p.p6.y)){out.clip=vec4(2.0,2.0,2.0,1.0);}
   out.color=mix(unpack4x8unorm(p.p5.x),unpack4x8unorm(p.p5.y),random(seed,0x77u)).rgb;
   out.normal=n;
   return out;
 }
 @fragment fn fs_chunk(i:ChunkOut)->@location(0) vec4<f32>{
   if(dot(i.normal,u.eye-i.world)<0.0){discard;}
-  let d=textureLoad(depth_tex,vec2<i32>(i.clip.xy),0);
-  if(d>i.clip.z){discard;}
+  if(view.portal==0u){
+    let d=textureLoad(depth_tex,vec2<i32>(i.clip.xy),0);
+    if(d>i.clip.z){discard;}
+  }
   let ndl=max(dot(i.normal,normalize(u.light_dir)),0.0);
   let lamps=lamp_light(vec3(1.0),i.normal,normalize(u.eye-i.world),i.world,1.0,0.0);
   let light=sky_light(i.normal)+ndl*(1.0-u.ambient)*u.light_color+lamps;

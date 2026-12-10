@@ -162,6 +162,9 @@ jobs:
       - name: "cliff_faces (Gorge walls in beds and jointed blocks: rock on steep stream)"
         run: python3 tools/verify.py cliff_faces --frames 600 --width 640 --height 360
 
+      - name: "rift_planes (A spell rift: a torn opening at a caster shows a small anima)"
+        run: python3 tools/verify.py rift_planes --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

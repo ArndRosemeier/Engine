@@ -101,6 +101,7 @@ pub struct ParticleEmitter {
     collision: Option<ParticleCollision>,
     spin: f32,
     lighting: Option<f32>,
+    space: crate::portal::SpaceId,
 }
 
 /// How particles hit the ground and other scene surfaces (anything drawn
@@ -149,7 +150,18 @@ impl ParticleEmitter {
             collision: None,
             spin: 0.0,
             lighting: None,
+            space: crate::portal::SpaceId::DEFAULT,
         }
+    }
+    /// The space the particles live in (default: the outdoor space). They
+    /// draw only in views of that space: a pocket space's motes show through
+    /// a portal into it, not in the room the camera stands in.
+    pub fn in_space(mut self, space: crate::portal::SpaceId) -> Self {
+        self.space = space;
+        self
+    }
+    pub(crate) fn space(self) -> crate::portal::SpaceId {
+        self.space
     }
     /// Random extra start speed per axis (m/s), on top of the velocity.
     /// Without it the jitter is a quarter of the spread.
@@ -313,6 +325,13 @@ impl ParticleEmitter {
             return Err(EngineError::InvalidValue(
                 "invalid particle emitter profile".into(),
             ));
+        }
+        if self.space.raw() >= crate::render::PARTICLE_SPACE_LIMIT {
+            return Err(EngineError::InvalidValue(format!(
+                "particles can live in the first {} spaces only (space {})",
+                crate::render::PARTICLE_SPACE_LIMIT,
+                self.space.raw()
+            )));
         }
         Ok(self)
     }
