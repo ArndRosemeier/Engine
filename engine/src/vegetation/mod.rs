@@ -149,6 +149,10 @@ pub struct Decay {
     pub sickly: f32,
     /// Optional crown colour as for [`tree_model_in_bloom`].
     pub bloom: Option<Bloom>,
+    /// Fire scars: the bark charred black from the foot up to about this
+    /// height in metres, with a ragged edge (a wood a fire swept through).
+    /// 0 is none.
+    pub char_m: f32,
 }
 
 impl Decay {
@@ -160,6 +164,7 @@ impl Decay {
             sparse: 0.75,
             sickly: 0.7,
             bloom: None,
+            char_m: 0.0,
         }
     }
 
@@ -171,6 +176,7 @@ impl Decay {
             sparse: 1.0,
             sickly: 0.0,
             bloom: None,
+            char_m: 0.0,
         }
     }
 }
@@ -221,6 +227,40 @@ pub fn deadwood_model_mossy(
     })
 }
 
+/// [`stump_model`] or [`log_model`] (`log`) burnt: a stump charred black
+/// up to about `char_m` metres, a log blackened in long patches over about
+/// `char_m / 3` of its bark (1.5 m chars half of it). Lichen as for
+/// [`deadwood_model_mossy`].
+pub fn deadwood_model_charred(
+    species: TreeSpecies,
+    variant: u32,
+    log: bool,
+    char_m: f32,
+    lichen: f32,
+) -> EngineResult<TreeModel> {
+    let char_m = if char_m.is_finite() {
+        char_m.max(0.0)
+    } else {
+        0.0
+    };
+    let ([mut near, mut mid, mut far], height, radius) =
+        grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
+    for p in [&mut near, &mut mid, &mut far] {
+        lichen_bark(p, lichen, variant, true);
+        char_bark(p, char_m, variant, log);
+    }
+    let empty = grow::Part::default();
+    let mesh = |p: &grow::Part| textured_mesh(p, &empty, 0, 0.0, None);
+    Ok(TreeModel {
+        near: mesh(&near)?,
+        mid: mesh(&mid)?,
+        far: mesh(&far)?,
+        height,
+        trunk_radius: radius,
+        crown_radius: radius,
+    })
+}
+
 fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<TreeModel> {
     let unit = |v: f32| {
         if v.is_finite() {
@@ -246,12 +286,20 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     let mut g = grow::grow(kind, variant, if palm { 0.0 } else { moss });
     let dead = sparse >= 0.97;
     // Bark: moss and lichen.
+    let char_m = if d.char_m.is_finite() {
+        d.char_m.max(0.0)
+    } else {
+        0.0
+    };
     for p in [&mut g.near.wood, &mut g.mid_wood] {
         lichen_bark(p, lichen, variant, false);
+        char_bark(p, char_m, variant, false);
     }
     if let Some((w, _)) = &mut g.far_curtains {
         lichen_bark(w, lichen, variant, false);
+        char_bark(w, char_m, variant, false);
     }
+    char_bark(&mut g.near.far, char_m, variant, false);
     // Crown: holes, sickly colour.
     if !palm {
         for p in [&mut g.near.leaves, &mut g.mid_leaves] {
@@ -411,6 +459,36 @@ fn lichen_bark(part: &mut grow::Part, amount: f32, seed: u32, lying: bool) {
         for i in 0..3 {
             let c = 1.0 + (moss[i] - 1.0) * m;
             v.color[i] *= c * (1.0 + (lichen[i] - 1.0) * l);
+        }
+    }
+}
+
+/// Fire-blackened bark: standing wood up to about `char_m` (a ragged edge,
+/// higher on one side, as a fire leans with the wind), lying wood in long
+/// patches over `char_m / 3` of it. Vertex colours multiply the bark
+/// texture, so even white birch goes to charcoal.
+fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
+    if char_m <= 0.0 {
+        return;
+    }
+    let coal = [0.07, 0.065, 0.06];
+    let share = (char_m / 3.0).min(1.0);
+    for v in &mut part.verts {
+        if v.kind > 0.5 {
+            continue; // the crown of the far hull
+        }
+        let c = if lying {
+            let patch =
+                rng::noise3(seed ^ 0xc4a8, v.p * glam::Vec3::new(0.6, 1.8, 1.8)) * 0.5 + 0.5;
+            smooth(1.0 - share, 1.08 - share, patch)
+        } else {
+            let ragged = rng::noise3(seed ^ 0xc4a7, v.p * glam::Vec3::new(2.2, 0.8, 2.2));
+            let side = (v.p.x * 0.8 + v.p.z * 0.6).clamp(-1.0, 1.0) * 0.25;
+            let top = char_m * (1.0 + 0.35 * ragged + side);
+            1.0 - smooth(top - 0.25, top + 0.1, v.p.y)
+        };
+        for (x, k) in v.color.iter_mut().zip(coal) {
+            *x *= 1.0 + (k - 1.0) * c;
         }
     }
 }
@@ -878,5 +956,45 @@ mod tests {
         assert_eq!(t.len(), 3);
         assert!(s[0].max_distance < t[0].max_distance);
         assert!(crate::lod::LodSet::validate_levels(&t).is_ok());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_fire_chars_the_foot_of_the_trunk_not_the_crown_height() {
+        let mut p = grow::Part::default();
+        for y in [0.1f32, 0.6, 1.0, 3.0, 6.0] {
+            p.verts.push(VegVertex {
+                p: glam::Vec3::new(0.05, y, 0.0),
+                n: glam::Vec3::X,
+                uv: [0.0; 2],
+                wind: 0.0,
+                tint: 0.0,
+                occ: 0.0,
+                color: [1.0; 3],
+                autumn: [1.0; 3],
+                kind: 0.0,
+                deciduous: 0.0,
+            });
+        }
+        char_bark(&mut p, 1.5, 7, false);
+        let lum = |i: usize| p.verts[i].color.iter().sum::<f32>() / 3.0;
+        assert!(
+            lum(0) < 0.15 && lum(1) < 0.15,
+            "foot charred: {} {}",
+            lum(0),
+            lum(1)
+        );
+        assert!(
+            lum(3) > 0.99 && lum(4) > 0.99,
+            "above the scorch: {}",
+            lum(3)
+        );
+        // Nothing charred when there was no fire.
+        let mut q = p.clone();
+        for v in &mut q.verts {
+            v.color = [1.0; 3];
+        }
+        char_bark(&mut q, 0.0, 7, false);
+        assert!(q.verts.iter().all(|v| v.color == [1.0; 3]));
     }
 }

@@ -170,6 +170,18 @@ fn main() -> EngineResult<()> {
                     560.0,
                     38.0,
                 ),
+                // A birch a fire swept through: charred black at the foot.
+                (
+                    TreeSpecies::Birch,
+                    Decay {
+                        sparse: 0.6,
+                        sickly: 0.3,
+                        char_m: 1.6,
+                        ..Decay::default()
+                    },
+                    572.0,
+                    36.0,
+                ),
             ];
             for (i, (species, decay, x, z)) in fen.into_iter().enumerate() {
                 let model = tree_model_decayed(species, 30 + i as u32, &decay)?;

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.267 (2026-12-10)
+
+- Fire-charred woods: Decay::char_m blackens a tree's bark from the foot up, deadwood_model_charred burns stumps and logs
+
 ## 0.266 (2026-12-10)
 
 - Clothes no longer clip in motion: fitted garments are pinned to the body in strict layer order when dressing (no simulation, nothing per frame); only hems off the legs are cloth, outer cloth drawn on the inner cloth
