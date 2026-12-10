@@ -1572,9 +1572,20 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32) -> GrownLods {
     let far = build_far(&cfg, &sk, &leaves);
     let mid_wood = build_wood(&cfg, &sk, seed, cfg.levels.len().saturating_sub(1).max(1));
     let mid_leaves = build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.5);
-    let far_curtains = (cfg.card_mode == CardMode::Hang).then(|| {
+    // Far off, a weeping crown and a worn (mossed) one are a few cards on
+    // the bare limbs, not a hull: a hull reads as a round, healthy ball.
+    let far_curtains = (cfg.card_mode == CardMode::Hang || moss > 0.0).then(|| {
         (
-            build_wood(&cfg, &sk, seed, 0),
+            build_wood(
+                &cfg,
+                &sk,
+                seed,
+                if cfg.card_mode == CardMode::Hang {
+                    0
+                } else {
+                    1
+                },
+            ),
             build_leaves(&cfg, &sk, &mut rng.fork("leaves"), 0.06),
         )
     });

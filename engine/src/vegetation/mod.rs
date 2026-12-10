@@ -280,12 +280,39 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
             sick(&mut v.color, sickly * (0.75 + 0.5 * v.tint));
         }
     }
+    // The far hull: the crown's colour (bloom or sickly olive, as the near
+    // tufts wear it), darker, and drawn in toward the stem as the crown
+    // thins, so a sickly tree far off is no round healthy ball.
+    let canopy: Vec<glam::Vec3> = g
+        .near
+        .far
+        .verts
+        .iter()
+        .filter(|v| v.kind > 0.5)
+        .map(|v| v.p)
+        .collect();
+    let centre = canopy.iter().copied().sum::<glam::Vec3>() / canopy.len().max(1) as f32;
+    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let green = species::species_cfg(kind, variant).far_color.map(linear);
+    let k = 0.85 * lum(green).max(1e-3).recip();
     for v in g.near.far.verts.iter_mut().filter(|v| v.kind > 0.5) {
-        sick(&mut v.color, sickly);
-        // A thin crown far off: darker, the sky and limbs show through.
-        for c in &mut v.color {
-            *c *= 1.0 - 0.25 * sparse;
+        match bloom {
+            Some(b) => {
+                let light = (lum(v.color) * k).min(1.6);
+                for (c, p) in v.color.iter_mut().zip(b.color.map(linear)) {
+                    *c += (p * light - *c) * b.share.min(1.0);
+                }
+                v.deciduous = 0.0;
+            }
+            None => sick(&mut v.color, sickly),
         }
+        for c in &mut v.color {
+            *c *= 1.0 - 0.3 * sparse;
+        }
+        let shrink = 1.0 - 0.35 * sparse;
+        v.p.x = centre.x + (v.p.x - centre.x) * shrink;
+        v.p.z = centre.z + (v.p.z - centre.z) * shrink;
+        v.p.y = centre.y + (v.p.y - centre.y) * (1.0 - 0.15 * sparse);
     }
     let leaf_cell = match kind {
         Kind::Tree(TreeSpecies::Palm) => 12,
@@ -310,11 +337,12 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
     };
     let near = mesh(&g.near.wood, &g.near.leaves, moss_near)?;
     let mid = mesh(&g.mid_wood, &g.mid_leaves, moss_mid)?;
-    let far = if let Some((wood, leaves)) = &g.far_curtains {
-        mesh(wood, leaves, None)?
-    } else if dead {
+    let far = if dead {
         // Bare: the trunk and main limbs, no crown hull.
         mesh(&g.mid_wood, &grow::Part::default(), None)?
+    } else if let Some((wood, leaves)) = &g.far_curtains {
+        // A few thinned, sickly cards on the limbs.
+        mesh(wood, leaves, None)?
     } else {
         far_mesh(&g.near.far)?
     };

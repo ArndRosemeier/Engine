@@ -723,21 +723,31 @@ fn build_reed(b: &mut MeshBuilder) {
 fn build_tussock(b: &mut MeshBuilder) {
     // The cushion: a low lumpy dome of moss (the foot colour, `color_a`,
     // unmoved by wind), a little wider than the tuft.
-    let segs = 11;
-    let rings = [(0.0f32, 0.15f32), (0.13, 0.12), (0.24, 0.06), (0.31, -0.03)];
+    let segs = 13;
+    let rings = [
+        (0.0f32, 0.09f32),
+        (0.1, 0.085),
+        (0.19, 0.045),
+        (0.26, -0.03),
+    ];
     let mut ids: Vec<Vec<u16>> = Vec::new();
     for (ri, &(r, y)) in rings.iter().enumerate() {
         let n = if ri == 0 { 1 } else { segs };
         let mut ring = Vec::new();
         for k in 0..n {
             let a = k as f32 / segs as f32 * std::f32::consts::TAU;
-            let lump = 1.0 + 0.16 * (a * 3.0 + ri as f32).sin() + 0.08 * (a * 5.0).cos();
-            let p = Vec3::new(a.cos() * r * lump, y * lump.sqrt(), a.sin() * r * lump);
+            // Broken and lumpy: hummocks and dips round the ring, a ragged rim.
+            let kf = k as f32;
+            let lump = 1.0
+                + 0.22 * (a * 3.0 + ri as f32 * 1.7).sin()
+                + 0.14 * (a * 7.0 + 1.3).cos()
+                + 0.1 * (kf * 2.7 + ri as f32 * 4.1).sin();
+            let p = Vec3::new(a.cos() * r * lump, y * lump * lump, a.sin() * r * lump);
             let nrm = Vec3::new(p.x * 1.4, 0.35, p.z * 1.4).normalize_or(Vec3::Y);
             ring.push(b.push_vert(
                 p,
                 nrm,
-                [0.08, 0.0, 0.35 + 0.65 * (1.0 - ri as f32 / 3.0), 0.15],
+                [0.08, 0.0, 0.35 + 0.65 * (1.0 - ri as f32 / 3.0), -0.6],
             ));
         }
         ids.push(ring);
@@ -754,9 +764,9 @@ fn build_tussock(b: &mut MeshBuilder) {
     // The sedge: a fountain of narrow blades, the inner ones upright, the
     // outer ones flopped over (green at the foot to straw at the tips,
     // `color_b`).
-    for i in 0..34 {
+    for i in 0..44 {
         let fi = i as f32;
-        let outer = i % 3 != 0;
+        let outer = i % 2 == 0;
         let yaw = fi * 2.399 + 0.2 * (fi * 1.9).sin();
         let (len, height, droop) = if outer {
             (
@@ -771,8 +781,9 @@ fn build_tussock(b: &mut MeshBuilder) {
                 0.1,
             )
         };
-        let base = Vec3::new(yaw.cos() * 0.05, 0.08, yaw.sin() * 0.05);
-        b.add_arched_blade(yaw, len, height, 0.011, 0.004, droop, base, 0.6);
+        let base = Vec3::new(yaw.cos() * 0.06, 0.05, yaw.sin() * 0.06);
+        // Little light through: sedge is tough and dull, not a glowing leaf.
+        b.add_arched_blade(yaw, len, height, 0.011, 0.004, droop, base, 0.25);
     }
 }
 
@@ -1250,6 +1261,11 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
     if v.attr.w <= -0.75 {
         // Pale cream-tan mushroom stem / gill underside.
         col = mix(vec3<f32>(0.58, 0.50, 0.36), inst.color_a_rough.rgb, 0.22);
+        trans = 0.0;
+    } else if v.attr.w <= -0.45 {
+        // Moss cushion under a tussock: the foot colour, much darker and
+        // duller, no light through it.
+        col = inst.color_a_rough.rgb * vec3<f32>(0.42, 0.44, 0.36);
         trans = 0.0;
     } else if v.attr.w < -0.1 {
         // Dark russet-brown cattail seed head.
