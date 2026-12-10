@@ -605,8 +605,6 @@ impl Renderer {
             gpu_batch_source_scratch: Vec::new(),
             gpu_skinned: HashMap::new(),
             cloths: HashMap::new(),
-            cloth_warm: crate::parallel::Beside::new(),
-            cloth_warming: HashSet::new(),
             cloth_places: Vec::new(),
             gpu_skinned_meshes: HashMap::new(),
             skinned_reach: HashMap::new(),

@@ -189,31 +189,81 @@ pub struct AnimatedModel {
 /// How many [`Collider`]s a model may have.
 pub const MAX_COLLIDERS: usize = 16;
 
-/// A capsule that moves with one joint (a thigh, a shin) and pushes loose
-/// cloth out: the segment `a`..`b` in the model's bind pose and its radius,
-/// in metres.
+/// A tapered capsule that moves with one joint (a thigh, a shin, a torso) and
+/// pushes loose cloth out: the segment `a`..`b` in the model's bind pose and
+/// its radii `radius_a` at `a` and `radius_b` at `b`, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Collider {
     pub joint: u16,
     pub a: Vec3,
     pub b: Vec3,
-    pub radius: f32,
+    pub radius_a: f32,
+    pub radius_b: f32,
+}
+
+impl Collider {
+    /// A uniform capsule (same radius at both ends).
+    pub fn capsule(joint: u16, a: Vec3, b: Vec3, radius: f32) -> Self {
+        Self {
+            joint,
+            a,
+            b,
+            radius_a: radius,
+            radius_b: radius,
+        }
+    }
+
+    /// A tapered capsule with radius `radius_a` at `a` and `radius_b` at `b`.
+    pub fn tapered(joint: u16, a: Vec3, radius_a: f32, b: Vec3, radius_b: f32) -> Self {
+        Self {
+            joint,
+            a,
+            b,
+            radius_a,
+            radius_b,
+        }
+    }
+
+    /// The larger of the two end radii.
+    pub fn max_radius(&self) -> f32 {
+        self.radius_a.max(self.radius_b)
+    }
+}
+
+/// A posed tapered capsule in model space: endpoints `a`..`b` and end radii
+/// `r_a` at `a`, `r_b` at `b`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosedCollider {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub r_a: f32,
+    pub r_b: f32,
+}
+
+/// Writes the model's colliders in pose `mats` ([`sample_joint_matrices`])
+/// into `out` without reallocating when `out` already has capacity.
+pub fn posed_colliders_into(colliders: &[Collider], mats: &[Mat4], out: &mut Vec<PosedCollider>) {
+    out.clear();
+    for c in colliders.iter().take(MAX_COLLIDERS) {
+        let m = mats
+            .get(c.joint as usize)
+            .copied()
+            .unwrap_or(Mat4::IDENTITY);
+        out.push(PosedCollider {
+            a: m.transform_point3(c.a),
+            b: m.transform_point3(c.b),
+            r_a: c.radius_a,
+            r_b: c.radius_b,
+        });
+    }
 }
 
 /// The model's colliders in a pose (`mats` from [`sample_joint_matrices`]):
-/// each segment's ends where its joint puts them, and its radius.
-pub fn posed_colliders(colliders: &[Collider], mats: &[Mat4]) -> Vec<(Vec3, Vec3, f32)> {
-    colliders
-        .iter()
-        .take(MAX_COLLIDERS)
-        .map(|c| {
-            let m = mats
-                .get(c.joint as usize)
-                .copied()
-                .unwrap_or(Mat4::IDENTITY);
-            (m.transform_point3(c.a), m.transform_point3(c.b), c.radius)
-        })
-        .collect()
+/// each segment's ends where its joint puts them, and its end radii.
+pub fn posed_colliders(colliders: &[Collider], mats: &[Mat4]) -> Vec<PosedCollider> {
+    let mut out = Vec::with_capacity(colliders.len().min(MAX_COLLIDERS));
+    posed_colliders_into(colliders, mats, &mut out);
+    out
 }
 
 impl AnimatedModel {

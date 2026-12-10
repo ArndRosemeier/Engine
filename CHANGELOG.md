@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.253 (2026-12-10)
+
+- Cloth simulation overhaul (Phases 1 & 2): XPBD + Long-Range Attachment tethers, Max-Distance + Backstop spheres, tapered-capsule colliders, underlying-surface dressing clearance + Garment::rigid()/cloth(), GPU cloth normal blending in cs_skin, and frustum/room/top-6 visibility budget restoring Wave 5 frozen-pose skip
+
 ## 0.252 (2026-12-10)
 
 - Orc war towns (Grom-Vash): Culture::orc_fortress builds banded basalt blockwork under flat crenellated roofs with beam ends, hide awnings and hangings, a stepped keep with fire-cage towers, a duelling arena of stone terraces in the market (open where the streets come in), braziers, banners, skulls on stakes, racks, chained standing stones at the gates and bones strewn round them; new Blockwork material, RoofCover::Flat, settlement::fortress. Village example VILLAGE_CULTURE=orc_fortress (views arena, keep).
