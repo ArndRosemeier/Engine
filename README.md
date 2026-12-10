@@ -327,10 +327,12 @@ GI, shadows, physics and navigation see the streamed ground like any other.
 the camera is there; `stream.set_focus(Some(player))` loads around a player
 instead of the camera; `stream.stats()` counts what is loaded;
 `.with_terrain(|t| t.with_beach(2.0))` styles the ground. Deserts, steppe and
-snowy peaks: return a `GroundCover { green, snow_line }` from the generator's
+snowy peaks: return a `GroundCover { green, snow_line, soil }` from the generator's
 `ground_cover(x, z)` (`green` 1 is grass, 0 bare ground in the colour set with
 `t.with_dry_ground(rgb(196, 170, 120))`; snow lies above `snow_line`), and
-near and far ground both show it. `t.with_flowers(1.0)` grows wildflower
+near and far ground both show it. On painted ground, `soil` 1 keeps the
+ground's own painted colour between thin grass instead of that one dry
+colour (a bog's dark peat, red earth, black ash; 0 as before). `t.with_flowers(1.0)` grows wildflower
 fields on the grass (a wash of scarlet, gold, violet, pink or cream from afar,
 dots close by; `flower_field(x, z)` gives the same amount and colour on the CPU,
 so a game can stand real flowers in them), and `t.with_painted_rock(1.0)` bands
