@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.273 (2026-12-11)
+
+- Living lights and strange minerals: glow-jellies and wisps that carry their own light, glow-worm ceilings, glowing braided veins over any rock, geodes and crystal clusters (example glow_cave)
+
 ## 0.272 (2026-12-11)
 
 - A town's mesh memory really leaves: when the mesh arena gives a page back, the draw lists, bundles and shadow views holding its buffers are recorded anew (census gpu_pages_live_mib, checked by examples/town_churn). Painted ground layers are stored as BC7 too. Software renderers skip texture compression unless ENGINE_TEXTURE_COMPRESSION=1
