@@ -92,6 +92,7 @@ mod world_resources;
 mod world_sim;
 #[path = "world_sky.rs"]
 mod world_sky;
+pub use world_sky::{RainBreach, RainBreachId};
 #[path = "world_solids.rs"]
 mod world_solids;
 #[path = "world_spaces.rs"]
@@ -1183,6 +1184,15 @@ pub struct World {
     weather_rain: Option<(crate::particles::EmitterId, f32)>,
     /// Whether the weather's rain draws falling rain (default on).
     rain_particles: bool,
+    /// Active storm lightning flashes (mutated only via `World::trigger_lightning` / `tick_lightning`).
+    lightnings: Vec<world_sky::ActiveLightning>,
+    /// True after a frame with active lightning so `tick_sky` runs once more to restore baseline light.
+    lightning_was_active: bool,
+    /// Managed broken-window rain breaches (mutated only via `World::add_rain_breach` / `remove_rain_breach` / `tick_rain`).
+    rain_breaches: std::collections::BTreeMap<RainBreachId, world_sky::ManagedRainBreach>,
+    next_rain_breach: u64,
+    /// Optional explicit outdoor rain intensity driving rain breaches (`None` falls back to `sky.weather.rain`).
+    rain_breach_rain: Option<f32>,
     /// How wet surfaces are, 0..1, and how full their puddles (see
     /// `World::tick_wetness`); a fixed value from `set_wetness` overrides
     /// the weather. `wet_settled` is false until the first tick with a
@@ -1460,6 +1470,11 @@ impl Default for World {
             moons: Vec::new(),
             weather_rain: None,
             rain_particles: true,
+            lightnings: Vec::new(),
+            lightning_was_active: false,
+            rain_breaches: std::collections::BTreeMap::new(),
+            next_rain_breach: 0,
+            rain_breach_rain: None,
             wetness: 0.0,
             puddles: 0.0,
             wetness_fixed: None,

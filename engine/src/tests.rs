@@ -5692,3 +5692,146 @@ fn ground_stones_are_checked_and_found() {
         .with_stones(0, Stones::new(0.5, f32::NAN, red))
         .is_err());
 }
+
+#[test]
+fn lightning_tick_sky_attenuates_with_distance_and_restores_after_expiry() {
+    use crate::sky::{Lightning, PhysicalSky, SkyWeather};
+    let mut world = crate::world::World::new();
+    world.set_physical_sky(Some(
+        PhysicalSky::at_hour(0.0).with_weather(SkyWeather::STORM),
+    ));
+    world.tick_sky();
+    let base_color = world.light().color;
+    let base_ambient = world.light().ambient;
+    let base_exposure = world.bloom().exposure();
+
+    // Distant flash beyond light_range_m: sky sees it, local walls do not.
+    world
+        .trigger_lightning(
+            Lightning::at((0.0, 320.0, 900.0))
+                .intensity(1.5)
+                .light_range(420.0),
+        )
+        .unwrap();
+    world.tick_lightning(0.022);
+    world.tick_sky();
+    assert!(world.lightning_level() > 0.8);
+    assert!(
+        (world.light().color - base_color).length() < 1e-4,
+        "distant flash must not light local walls"
+    );
+    assert!((world.bloom().exposure() - base_exposure).abs() < 1e-5);
+
+    // Expire distant flash and trigger a close flash directly overhead with a forked bolt.
+    world.tick_lightning(1.0);
+    world.tick_sky();
+    assert_eq!(world.lightning_level(), 0.0);
+
+    world
+        .trigger_lightning(
+            Lightning::at((0.0, 280.0, 10.0))
+                .intensity(1.4)
+                .light_range(420.0)
+                .with_bolt(42),
+        )
+        .unwrap();
+    assert!(
+        world.fx_lines().len() >= 3,
+        "forked bolt should spawn trunk + branches"
+    );
+    world.tick_lightning(0.022);
+    world.tick_sky();
+    assert!(
+        world.light().color.length() > base_color.length() + 0.3,
+        "close flash must pulse directional light: base={base_color:?} now={:?}",
+        world.light().color
+    );
+    assert!(world.light().ambient > base_ambient + 0.05);
+    assert!(
+        (world.bloom().exposure() - base_exposure).abs() < 1e-5,
+        "flash must not destabilise bloom exposure"
+    );
+
+    // Past bolt_life (~0.55 * 0.36 = 0.198 s), bolt lines are cleaned up while flash still fades.
+    world.tick_lightning(0.20);
+    assert_eq!(
+        world.fx_lines().len(),
+        0,
+        "bolt fx lines must be cleaned up once bolt fades"
+    );
+    assert!(world.lightning_level() > 0.0);
+
+    // Past full duration, baseline lighting restores cleanly.
+    world.tick_lightning(0.5);
+    world.tick_sky();
+    assert_eq!(world.lightning_level(), 0.0);
+    assert!((world.light().color - base_color).length() < 1e-4);
+    assert!((world.light().ambient - base_ambient).abs() < 1e-4);
+}
+
+#[test]
+fn rain_breaches_keep_emitting_indoors_and_stop_when_removed_or_dry() {
+    use crate::sky::{PhysicalSky, SkyWeather};
+    use crate::world::RainBreach;
+    let mut world = crate::world::World::new();
+    world.set_physical_sky(Some(
+        PhysicalSky::at_hour(0.0).with_weather(SkyWeather::STORM),
+    ));
+    let id = world
+        .add_rain_breach(RainBreach::new(
+            (2.0, 3.0, 0.0),
+            (1.0, 0.0, 0.0),
+            (1.4, 2.2),
+        ))
+        .unwrap();
+    assert!(world
+        .add_rain_breach(RainBreach::new(
+            (0.0, 0.0, 0.0),
+            (0.0, 0.0, 0.0),
+            (1.0, 1.0)
+        ))
+        .is_err());
+
+    // Outdoors: global rain + breach = 2 emitters.
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 2);
+
+    // Indoors: turn off global rain particles; breach keeps blowing storm rain!
+    world.set_rain_particles(false);
+    world.tick_rain().unwrap();
+    assert_eq!(
+        world.particles_mut().running(),
+        1,
+        "breach emitter must stay active when global rain particles are off"
+    );
+
+    // Explicit indoor override: even with sky.weather.rain == 0, set_rain_breaches_rain drives breaches.
+    world.set_physical_sky(Some(PhysicalSky::at_hour(0.0)));
+    world.set_rain_breaches_rain(0.85);
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 1);
+
+    // Rain stops -> breach stops cleanly.
+    world.set_rain_breaches_rain(0.0);
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 0);
+
+    // Turn rain back on, then remove the breach -> emitter stops immediately.
+    world.set_rain_breaches_rain(1.0);
+    world.tick_rain().unwrap();
+    assert_eq!(world.particles_mut().running(), 1);
+    assert!(world.remove_rain_breach(id));
+    assert!(!world.remove_rain_breach(id));
+    assert_eq!(world.particles_mut().running(), 0);
+}
+
+#[test]
+#[ignore = "full"]
+fn stock_thunder_variants_are_audible_and_finite() {
+    use crate::audio::{Sound, Stock};
+    for v in 0..3 {
+        let s = Sound::stock(Stock::Thunder, v);
+        assert_eq!(s.sample_rate(), 48_000);
+        assert!(s.duration() >= 4.0);
+    }
+}

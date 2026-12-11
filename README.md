@@ -390,7 +390,8 @@ Caves and dug passages under the land wear their own rock, not the paint of the 
 the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
 4 m under the land's top (fully from 8 m; it needs a streamed world with caves, which knows the
 land's top). Give the walls layer strata for bedded rock. In the open and on cliffs the paint
-map rules as before.
+map rules as before. The floors layer, alone with nothing over it, is broken up close by patches
+of itself at another scale, so its tiles do not show as a grid.
 A layer can carry loose stones near the camera, real little stones lying on it, not
 painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
 0.15 a scatter, 0.5 a stony floor, 1 a scree; the largest stones' size in metres, most are
@@ -766,6 +767,22 @@ the oldest make room. See `examples/decals`.
 `rain` above 0) also makes rain fall around the camera, heavier the stronger
 the rain; it follows the camera and stops when the weather clears.
 `world.set_rain_particles(false)` keeps only what rain does to the sky.
+Indoors, broken windows can still blow slanted rain into a room even when
+global rain particles are off: register openings with
+`world.add_rain_breach(RainBreach::new(center, inward_dir, size_wh))?` (remove
+with `remove_rain_breach`, or override their outdoor storm strength with
+`set_rain_breaches_rain(0.8)`), or start `ParticleEmitter::rain_breach(...)`
+directly; the streaks are lit by indoor lanterns and candles.
+
+**Lightning:** `world.trigger_lightning(Lightning::at((120.0, 320.0, 300.0)))?`
+fires a two-stroke storm flash (`lightning_envelope`): it backlights both flat
+and volumetric storm clouds from any distance so distant towers and ridges
+stand out in silhouette, pulses local directional and ambient light within
+`light_range_m` (default 420 m) without disturbing exposure, and with
+`.with_bolt(seed)` spawns a brief deterministic forked bolt (`FxLine`) that
+cleans itself up as it fades. `world.lightning_level()` reads the current
+envelope (`0..=1`). `ENGINE_SKY_HOUR=0 ENGINE_SKY_WEATHER=storm
+ENGINE_SKY_LIGHTNING=bolt` on `examples/sky_day` shows it.
 
 **Wet in the rain:** the same rain soaks the scene. Surfaces turn darker
 (porous stone more, metal not at all) and glossy; faces that look up gather
@@ -1658,10 +1675,11 @@ if !world.audio().is_playing(music) { /* the piece is over: pick the next */ }
 ```
 
 No audio files needed to start: recorded explosions, crumbling, digging,
-knocks, splashes and loops for fire, streams, rivers, surf and wind are built
-in (`Sound::stock(Stock::Explosion, variant)`), and `Sound::explosion(seed)`,
-`knock`, `fire_loop` and friends plus `MusicTrack::procedural(seed, bpm)` are
-made in code. The engine also makes
+knocks, splashes and loops for fire, streams, rivers, surf and wind — plus
+rolling thunder (`Stock::Thunder`) — are built in
+(`Sound::stock(Stock::Explosion, variant)`), and `Sound::explosion(seed)`,
+`thunder(seed, closeness)`, `knock`, `fire_loop` and friends plus
+`MusicTrack::procedural(seed, bpm)` are made in code. The engine also makes
 its own sounds for explosions, digging, crumbling and shattering, fires,
 splashes, hard impacts between bodies, and flowing water and surf near the
 camera; `world.set_auto_sounds(false)` turns them off. See `examples/audio`.

@@ -16,6 +16,90 @@ const DRY_SECONDS: f32 = 600.0;
 const PUDDLE_SECONDS: f32 = 150.0;
 const PUDDLE_DRY_SECONDS: f32 = 1200.0;
 
+/// Maximum concurrent lightning flashes tracked at once.
+const MAX_ACTIVE_LIGHTNING: usize = 4;
+/// Minimum change in wind strength before a rain breach emitter restarts.
+const BREACH_WIND_STEP: f32 = 0.1;
+
+/// Opaque handle to a broken-window rain breach added with [`World::add_rain_breach`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RainBreachId(pub(crate) u64);
+
+/// A broken window or wall opening that blows slanted storm rain indoors even
+/// when global outdoor rain particles are turned off (`set_rain_particles(false)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RainBreach {
+    /// World centre of the opening.
+    pub center: Vec3,
+    /// Direction rain blows into the room (normalised internally).
+    pub inward_dir: Vec3,
+    /// Opening width × height in metres.
+    pub size: Vec2,
+    /// Multiplier on the outdoor rain intensity (default `1.0`, `0.0..=2.0`).
+    pub strength: f32,
+}
+
+impl RainBreach {
+    pub fn new(
+        center: impl Into<Vec3>,
+        inward_dir: impl Into<Vec3>,
+        size: impl Into<Vec2>,
+    ) -> Self {
+        Self {
+            center: center.into(),
+            inward_dir: inward_dir.into(),
+            size: size.into(),
+            strength: 1.0,
+        }
+    }
+
+    pub fn strength(mut self, strength: f32) -> Self {
+        self.strength = strength;
+        self
+    }
+
+    pub fn validate(&self) -> EngineResult<()> {
+        if !self.center.is_finite()
+            || !self.inward_dir.is_finite()
+            || self.inward_dir.length_squared() <= 1e-6
+            || !self.size.is_finite()
+            || self.size.x <= 0.0
+            || self.size.y <= 0.0
+            || !self.strength.is_finite()
+            || !(0.0..=2.0).contains(&self.strength)
+        {
+            return Err(EngineError::InvalidValue(
+                "rain breach out of range (finite center, non-zero inward_dir, positive size, strength 0..=2)"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Internal managed rain breach entry; mutated only via `World::add_rain_breach`,
+/// `World::remove_rain_breach`, and `World::tick_rain`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ManagedRainBreach {
+    pub(crate) breach: RainBreach,
+    pub(crate) emitter: Option<(crate::particles::EmitterId, f32, f32)>,
+}
+
+/// Active lightning flash; mutated only via `World::trigger_lightning` and `World::tick_lightning`.
+#[derive(Clone, Debug)]
+pub(crate) struct ActiveLightning {
+    pub(crate) flash: crate::sky::Lightning,
+    pub(crate) age_s: f32,
+    pub(crate) duration_s: f32,
+    pub(crate) bolt_lines: Vec<crate::fx_lines::FxLineId>,
+}
+
+impl ActiveLightning {
+    fn envelope(&self) -> f32 {
+        crate::sky::lightning_envelope(self.age_s / self.duration_s)
+    }
+}
+
 /// Inputs already folded into the world's lighting by [`World::tick_sky`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SkyTickKey {
@@ -340,11 +424,61 @@ impl World {
         self.rain_particles
     }
 
+    /// Register a broken window or opening that blows slanted storm rain indoors
+    /// independently of [`Self::set_rain_particles`].
+    pub fn add_rain_breach(&mut self, breach: RainBreach) -> EngineResult<RainBreachId> {
+        breach.validate()?;
+        self.next_rain_breach += 1;
+        let id = RainBreachId(self.next_rain_breach);
+        self.rain_breaches.insert(
+            id,
+            ManagedRainBreach {
+                breach,
+                emitter: None,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Remove a rain breach added with [`Self::add_rain_breach`] and stop its
+    /// emitter if running. Returns `true` if `id` existed.
+    pub fn remove_rain_breach(&mut self, id: RainBreachId) -> bool {
+        let Some(entry) = self.rain_breaches.remove(&id) else {
+            return false;
+        };
+        if let Some((eid, _, _)) = entry.emitter {
+            if self.particles.is_running(eid) {
+                let _ = self.particles.stop(eid);
+            }
+        }
+        true
+    }
+
+    /// Explicitly set the outdoor rain intensity (`0.0..=1.0`) driving all
+    /// registered [`RainBreach`] emitters. Useful when a game clears
+    /// `sky.weather.rain` or turns off global rain particles indoors while
+    /// keeping storm rain blowing through broken windows.
+    pub fn set_rain_breaches_rain(&mut self, rain: f32) {
+        let r = if rain.is_finite() {
+            rain.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.rain_breach_rain = Some(r);
+    }
+
+    /// Current outdoor rain intensity (`0.0..=1.0`) driving [`RainBreach`]
+    /// emitters: the explicit value from [`Self::set_rain_breaches_rain`], or
+    /// `sky.weather.rain` when not overridden.
+    pub fn rain_breaches_rain(&self) -> f32 {
+        self.rain_breach_rain.unwrap_or_else(|| self.rain_now())
+    }
+
     /// Run once a frame by the engine: keeps the weather's rain falling
-    /// around the camera. It starts when the weather turns to rain, follows
-    /// the camera, starts again when the rain gets heavier or lighter, and
-    /// stops when the rain does. A game that cleared all particles gets it
-    /// back on the next frame.
+    /// around the camera and drives all registered [`RainBreach`] openings.
+    /// It starts when the weather turns to rain, follows the camera, starts
+    /// again when the rain gets heavier or lighter, and stops when the rain
+    /// does. A game that cleared all particles gets it back on the next frame.
     pub(crate) fn tick_rain(&mut self) -> EngineResult<()> {
         let want = match self.physical_sky {
             Some(sky) if self.rain_particles && sky.weather.rain.is_finite() => {
@@ -356,21 +490,57 @@ impl World {
         let eye = self.camera.eye();
         let ahead = (self.camera.target() - eye) * glam::Vec3::new(1.0, 0.0, 1.0);
         let at = eye + ahead.normalize_or_zero() * 6.0 + glam::Vec3::Y * 7.0;
+        let mut keep_global = false;
         if let Some((id, strength)) = self.weather_rain {
             let alive = self.particles.is_running(id);
             if alive && want >= RAIN_MIN && (want - strength).abs() <= RAIN_STEP {
-                return self.particles.set_emitter_position(id, at);
+                self.particles.set_emitter_position(id, at)?;
+                keep_global = true;
+            } else {
+                if alive {
+                    self.particles.stop(id)?;
+                }
+                self.weather_rain = None;
             }
-            if alive {
-                self.particles.stop(id)?;
-            }
-            self.weather_rain = None;
         }
-        if want >= RAIN_MIN {
+        if !keep_global && want >= RAIN_MIN {
             let id = self
                 .particles
                 .start(crate::particles::ParticleEmitter::rain(at, want))?;
             self.weather_rain = Some((id, want));
+        }
+
+        // Broken-window rain breaches run independently of `self.rain_particles`.
+        let breach_rain = self.rain_breaches_rain();
+        let wind = self.wind;
+        for (&id, entry) in &mut self.rain_breaches {
+            let b_want = (breach_rain * entry.breach.strength).clamp(0.0, 1.0);
+            if let Some((eid, prev_s, prev_w)) = entry.emitter {
+                let alive = self.particles.is_running(eid);
+                if alive
+                    && b_want >= RAIN_MIN
+                    && (b_want - prev_s).abs() <= RAIN_STEP
+                    && (wind - prev_w).abs() <= BREACH_WIND_STEP
+                {
+                    continue;
+                }
+                if alive {
+                    self.particles.stop(eid)?;
+                }
+                entry.emitter = None;
+            }
+            if b_want >= RAIN_MIN {
+                let emitter = crate::particles::ParticleEmitter::rain_breach(
+                    entry.breach.center,
+                    entry.breach.inward_dir,
+                    entry.breach.size,
+                    wind,
+                    b_want,
+                )
+                .with_seed(id.0 as u32);
+                let eid = self.particles.start(emitter)?;
+                entry.emitter = Some((eid, b_want, wind));
+            }
         }
         Ok(())
     }
@@ -546,6 +716,182 @@ impl World {
         self.glow
     }
 
+    /// Trigger a storm lightning flash (sky/cloud backlighting, optional local
+    /// directional wall/ground flash within [`crate::sky::Lightning::light_range_m`],
+    /// and optional forked bolt). Up to 4 flashes can overlap smoothly.
+    pub fn trigger_lightning(&mut self, flash: crate::sky::Lightning) -> EngineResult<()> {
+        flash.validate()?;
+        if self.lightnings.len() >= MAX_ACTIVE_LIGHTNING {
+            // Evict the weakest active flash to make room.
+            if let Some((idx, _)) = self.lightnings.iter().enumerate().min_by(|(_, a), (_, b)| {
+                let sa = a.flash.intensity * a.envelope();
+                let sb = b.flash.intensity * b.envelope();
+                sa.total_cmp(&sb)
+            }) {
+                let removed = self.lightnings.remove(idx);
+                for id in removed.bolt_lines {
+                    self.fx_lines.remove(id);
+                }
+            }
+        }
+        let duration_s = flash.clamped_duration_s();
+        let bolt_lines = if flash.bolt {
+            self.spawn_lightning_bolt(&flash)
+        } else {
+            Vec::new()
+        };
+        self.lightnings.push(ActiveLightning {
+            flash,
+            age_s: 0.0,
+            duration_s,
+            bolt_lines,
+        });
+        self.sky_ticked = None;
+        Ok(())
+    }
+
+    /// Current instantaneous lightning flash envelope in `0.0..=1.0` across
+    /// active flashes (`0.0` when quiet).
+    pub fn lightning_level(&self) -> f32 {
+        self.lightnings
+            .iter()
+            .fold(0.0_f32, |m, a| m.max(a.envelope()))
+    }
+
+    fn spawn_lightning_bolt(
+        &mut self,
+        flash: &crate::sky::Lightning,
+    ) -> Vec<crate::fx_lines::FxLineId> {
+        let top = flash.position;
+        let end_y = flash.bolt_end_y.unwrap_or(top.y - 180.0);
+        let mut h = flash.bolt_seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next_signed = || {
+            h ^= h << 13;
+            h ^= h >> 7;
+            h ^= h << 17;
+            ((h >> 32) as f32 / u32::MAX as f32) * 2.0 - 1.0
+        };
+        let span_y = (top.y - end_y).abs().max(20.0);
+        let bottom = Vec3::new(
+            top.x + next_signed() * span_y * 0.12,
+            end_y,
+            top.z + next_signed() * span_y * 0.12,
+        );
+        let main_pts =
+            crate::fx_lines::shapes::lightning(top, bottom, 10, 0.14, flash.bolt_seed as u32);
+        let main_width = ((span_y / 180.0).clamp(0.35, 2.0) * 1.1).clamp(0.15, 2.5);
+        let branch_width = (main_width * 0.58).clamp(0.1, 1.4);
+        let mut ids = Vec::with_capacity(4);
+        if let Ok(id) = self.fx_lines.spawn(
+            crate::fx_lines::FxLine::open(main_pts.clone(), flash.color)
+                .width(main_width)
+                .glow(0.0)
+                .opacity(0.0),
+        ) {
+            ids.push(id);
+        }
+        let branch_count = 2 + usize::from(next_signed() > 0.0);
+        let n = main_pts.len();
+        if n >= 8 {
+            for b in 0..branch_count {
+                let jitter = next_signed() * 0.5 + 0.5;
+                let frac = 0.16 + (b as f32 + 0.35 * jitter) * (0.42 / branch_count as f32);
+                let idx = ((frac * (n - 1) as f32) as usize).clamp(2, n - 4);
+                let start = main_pts[idx];
+                let rem_y = (start.y - end_y).max(15.0);
+                let drop = rem_y * (0.34 + 0.22 * (next_signed() * 0.5 + 0.5));
+                let side_sign = if b % 2 == 0 { 1.0 } else { -1.0 };
+                let end = Vec3::new(
+                    start.x + side_sign * (0.28 + 0.42 * (next_signed() * 0.5 + 0.5)) * drop,
+                    start.y - drop,
+                    start.z + next_signed() * drop * 0.45,
+                );
+                let b_seed =
+                    (flash.bolt_seed as u32).wrapping_add((b as u32 + 1).wrapping_mul(7919));
+                let b_pts = crate::fx_lines::shapes::lightning(start, end, 4, 0.18, b_seed);
+                if let Ok(id) = self.fx_lines.spawn(
+                    crate::fx_lines::FxLine::open(b_pts, flash.color)
+                        .width(branch_width)
+                        .glow(0.0)
+                        .opacity(0.0),
+                ) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// Advance active lightning flashes and update or clean up forked bolt lines.
+    pub(crate) fn tick_lightning(&mut self, dt: f32) {
+        if self.lightnings.is_empty() {
+            return;
+        }
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        let mut to_remove_lines: Vec<crate::fx_lines::FxLineId> = Vec::new();
+        let mut line_updates: Vec<(crate::fx_lines::FxLineId, f32, f32)> = Vec::new();
+        self.lightnings.retain_mut(|a| {
+            a.age_s += dt;
+            if a.age_s >= a.duration_s {
+                to_remove_lines.append(&mut a.bolt_lines);
+                return false;
+            }
+            if !a.bolt_lines.is_empty() {
+                let bolt_life = a.duration_s * 0.55;
+                if a.age_s >= bolt_life {
+                    to_remove_lines.append(&mut a.bolt_lines);
+                } else {
+                    let env = a.envelope();
+                    let life_t = (a.age_s / bolt_life).clamp(0.0, 1.0);
+                    let fade = (env * (1.0 - life_t * life_t * life_t)).clamp(0.0, 1.0);
+                    let intensity = a.flash.intensity.max(0.4);
+                    for (i, &id) in a.bolt_lines.iter().enumerate() {
+                        let (glow, opacity) = if i == 0 {
+                            (12.0 * intensity * fade, fade)
+                        } else {
+                            (7.5 * intensity * fade, (fade * 0.85).clamp(0.0, 1.0))
+                        };
+                        line_updates.push((id, glow, opacity));
+                    }
+                }
+            }
+            true
+        });
+        for id in to_remove_lines {
+            self.fx_lines.remove(id);
+        }
+        for (id, glow, opacity) in line_updates {
+            if let Some(line) = self.fx_lines.get_mut(id) {
+                line.glow = glow;
+                line.opacity = opacity;
+            }
+        }
+        // Force tick_sky to re-evaluate this frame (including the restore frame
+        // when the last flash finishes).
+        self.sky_ticked = None;
+    }
+
+    /// Uniform data `(lightning, lightning_color)` for the sky shader, picking
+    /// the strongest active flash as seen from `eye`.
+    pub(crate) fn active_lightning_uniform(&self, eye: Vec3) -> ([f32; 4], [f32; 4]) {
+        let mut best: Option<(&ActiveLightning, f32)> = None;
+        for a in &self.lightnings {
+            let eff = a.flash.intensity * a.envelope();
+            if eff > 0.0 && best.is_none_or(|(_, b)| eff > b) {
+                best = Some((a, eff));
+            }
+        }
+        let Some((a, eff)) = best else {
+            return ([0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.58]);
+        };
+        let dir = (a.flash.position - eye).normalize_or(Vec3::Y);
+        let col = a.flash.color.to_vec3();
+        (
+            [dir.x, dir.y, dir.z, eff],
+            [col.x, col.y, col.z, a.flash.spread_rad],
+        )
+    }
+
     /// Apply the physical sky's lighting to the world's light, sky, haze
     /// and exposure. Runs every frame before rendering.
     pub(crate) fn tick_sky(&mut self) {
@@ -557,6 +903,7 @@ impl World {
             .atmosphere
             .as_deref()
             .is_some_and(crate::atmosphere::AtmosphereState::has_pending);
+        let lightning_active = !self.lightnings.is_empty();
         let (eye, time) = if !self.moons.is_empty() {
             (self.camera.eye(), self.time())
         } else if self.atmosphere.is_some() {
@@ -572,10 +919,15 @@ impl World {
             moons_rev: self.sky_moons_rev,
             atmo_rev: self.sky_atmo_rev,
         };
-        if !atmo_pending && self.sky_ticked == Some(key) {
+        if !atmo_pending
+            && !lightning_active
+            && !self.lightning_was_active
+            && self.sky_ticked == Some(key)
+        {
             return;
         }
-        self.sky_ticked = Some(key);
+        self.sky_ticked = (!lightning_active).then_some(key);
+        self.lightning_was_active = lightning_active;
         // Moonlight through the clouds as the sky draws them from here.
         let moons = sky.moon_views_seen_from(&self.moons, self.camera.eye(), self.time());
         let l = sky.lighting_with(&moons);
@@ -605,6 +957,62 @@ impl World {
         self.haze = Some(Haze::new(c(l.fog_color), visibility));
         let _ = self.bloom.set_exposure((l.exposure / 0.55).clamp(0.1, 8.0));
         self.tick_atmosphere(&sky, &l);
+        self.apply_lightning_light(l.day);
+    }
+
+    /// Pulse the world's directional key and ambient light from active local
+    /// lightning flashes without disturbing `bloom.exposure` or eye adaptation.
+    fn apply_lightning_light(&mut self, day: f32) {
+        if self.lightnings.is_empty() {
+            return;
+        }
+        let eye = self.camera.eye();
+        let mut total_color = Vec3::ZERO;
+        let mut total_strength = 0.0_f32;
+        let mut best_strength = 0.0_f32;
+        let mut best_dir = Vec3::Y;
+        let scale = 0.45 + 0.40 * day.clamp(0.0, 1.0);
+        for a in &self.lightnings {
+            let env = a.envelope();
+            let to_flash = a.flash.position - eye;
+            let dist_xz = Vec2::new(to_flash.x, to_flash.z).length();
+            let local = if a.flash.light_range_m > 0.0 {
+                (1.0 - (dist_xz / a.flash.light_range_m).clamp(0.0, 1.0)).powi(2)
+            } else {
+                0.0
+            };
+            if local * env <= 0.005 {
+                continue;
+            }
+            let strength = local * env * a.flash.intensity;
+            total_strength += strength;
+            total_color += a.flash.color.to_vec3() * (strength * scale);
+            if strength > best_strength {
+                best_strength = strength;
+                let mut dir = to_flash.normalize_or(Vec3::Y);
+                if dir.y < 0.25 {
+                    let horiz = Vec2::new(dir.x, dir.z).normalize_or(Vec2::X);
+                    let h_scale = (1.0_f32 - 0.25 * 0.25).sqrt();
+                    dir = Vec3::new(horiz.x * h_scale, 0.25, horiz.y * h_scale).normalize();
+                }
+                best_dir = dir;
+            }
+        }
+        if total_strength <= 0.0 {
+            return;
+        }
+        let base_lum = self.light.color.max_element();
+        let flash_lum = total_color.max_element();
+        let dir_blend = (flash_lum / (base_lum + flash_lum + 1e-4)).clamp(0.0, 1.0);
+        self.light.direction = self
+            .light
+            .direction
+            .normalize_or(Vec3::Y)
+            .lerp(best_dir, dir_blend)
+            .normalize_or(best_dir);
+        self.light.color += total_color;
+        self.light.ambient =
+            (self.light.ambient + (total_strength * 0.14).min(0.32)).clamp(0.0, 0.85);
     }
 
     /// The atmosphere's part of the physical sky: the sun's colour, the sky
