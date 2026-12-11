@@ -855,10 +855,12 @@ impl App {
                 );
             }
             // Under a loading screen the main thread is there to load (the
-            // screen has its own thread): its long frames are not hitches.
-            if self.loading.is_none()
-                && phases.work_ms() + phases.between_ms
-                    >= self.hitch_ms.unwrap_or(self.world.hitch_ms)
+            // screen has its own thread): its long frames are not hitches,
+            // but one of a second or more is logged, to see what loading
+            // holds up (a capital drawn in one frame took 17 s on a laptop).
+            let frame_ms = phases.work_ms() + phases.between_ms;
+            if (self.loading.is_none() && frame_ms >= self.hitch_ms.unwrap_or(self.world.hitch_ms))
+                || frame_ms >= LOADING_LOGGED_MS
             {
                 if let Some(path) = self.world.hitch_log() {
                     emit_hitch(
@@ -1420,6 +1422,9 @@ pub fn run_with_settings(
 /// Runs the game's callback until it first returns an error. The error is
 /// printed to stderr at once (the window shows it too, until it is closed)
 /// and kept so `run` can return it.
+/// A frame under a loading screen this long (ms) is written to the hitch
+/// log all the same.
+const LOADING_LOGGED_MS: f32 = 1000.0;
 /// The shortest main-thread frame while a loading screen shows the window.
 const LOADING_MIN_FRAME: std::time::Duration = std::time::Duration::from_millis(4);
 
