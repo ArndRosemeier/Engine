@@ -100,7 +100,7 @@ pub(crate) const SHARED_GROUP: u64 = 0;
 /// The one empty page kept for whichever group needs a page next.
 const SPARE_GROUP: u64 = u64::MAX;
 /// Side of the squares single meshes are grouped by, in metres.
-const PLACE_CELL_M: f32 = 1024.0;
+pub(crate) const PLACE_CELL_M: f32 = 1024.0;
 
 /// The page group of a single mesh whose middle is at `center` (world
 /// space): the square kilometre it stands in.

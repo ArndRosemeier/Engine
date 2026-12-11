@@ -1,0 +1,94 @@
+//! A town that comes and goes: its video memory comes back when it is despawned.
+//!
+//! A home village stays by the camera the whole run; a second town 3 km
+//! away is drawn, then taken out again, as a game does when the player
+//! walks away from a town. The arena pages that held the far town's meshes
+//! must go back to the device (pages are grouped by square kilometre), and
+//! every buffer the program holds must fall back near where it was before.
+use engine::prelude::*;
+use engine::settlement::draw::{spawn_town_with, SpawnedTown, TownLook};
+use engine::settlement::town::{plan_town, TownSite};
+
+/// Frames: home town at 1, far town at SPAWN, gone at CLEAR, read at END.
+const SPAWN: u64 = 40;
+const CLEAR: u64 = 120;
+const END: u64 = 200;
+
+fn height(x: f64, z: f64) -> f64 {
+    2.0 * (x / 45.0).sin() + 1.5 * (z / 60.0).cos()
+}
+
+fn town(world: &mut World, seed: u32, x: f64) -> EngineResult<SpawnedTown> {
+    let site = TownSite::new(seed, x, 0.0, 1.5, &height);
+    let plan = plan_town(&site);
+    let sets = spawn_town_with(world, &plan, &height, TownLook::default())?;
+    Ok(SpawnedTown {
+        sets,
+        ..SpawnedTown::default()
+    })
+}
+
+#[derive(Default)]
+struct Run {
+    frame: u64,
+    far: Option<SpawnedTown>,
+    /// (geometry MiB, all buffers MiB, memory blocks) just before the far
+    /// town came.
+    before: Option<(u64, u64, u64)>,
+    /// The same with the far town in.
+    with_far: Option<(u64, u64, u64)>,
+}
+
+fn main() -> EngineResult<()> {
+    let mut run = Run::default();
+    let settings = Settings::default().window(960, 540).vsync(false);
+    Engine::run_with_settings("town churn", settings, move |world, frame| {
+        run.frame += 1;
+        if frame.first {
+            world.set_physical_sky(Some(PhysicalSky::at_hour(15.0)));
+            town(world, 7, 0.0)?;
+        }
+        world.look_orbit(Vec3::new(0.0, 4.0, 0.0), 120.0, 30.0, 25.0);
+        let census = world.resource_census().gpu;
+        let now = (census.geometry_mib, census.buffer_mib, census.memory_blocks);
+        match run.frame {
+            f if f == SPAWN => {
+                run.before = Some(now);
+                run.far = Some(town(world, 11, 3000.0)?);
+            }
+            f if f == CLEAR => {
+                run.with_far = Some(now);
+                if let Some(mut far) = run.far.take() {
+                    far.despawn(world);
+                }
+            }
+            f if f == END => {
+                let (before, with_far) = (
+                    run.before.unwrap_or_default(),
+                    run.with_far.unwrap_or_default(),
+                );
+                world.report("geometry_mib_before", before.0);
+                world.report("geometry_mib_with_far_town", with_far.0);
+                world.report("geometry_mib_after", now.0);
+                world.report("buffer_mib_before", before.1);
+                world.report("buffer_mib_with_far_town", with_far.1);
+                world.report("buffer_mib_after", now.1);
+                world.report("memory_blocks_before", before.2);
+                world.report("memory_blocks_with_far_town", with_far.2);
+                world.report("memory_blocks_after", now.2);
+                world.check("the far town took memory", with_far.0 > before.0);
+                // One spare page may stay (up to about 66 MiB).
+                world.check(
+                    "the far town's mesh pages came back",
+                    now.0 <= before.0 + 70,
+                );
+                world.check(
+                    "every buffer of the far town came back",
+                    now.1 <= before.1 + 70,
+                );
+            }
+            _ => {}
+        }
+        Ok(())
+    })
+}

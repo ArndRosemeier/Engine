@@ -468,13 +468,32 @@ impl Renderer {
         super::vram::query(&self.device)
     }
 
+    /// What wgpu's driver layer holds, every resource of the program
+    /// counted (not only the engine's own estimates): (buffers, buffer
+    /// bytes, textures, texture bytes, device memory blocks).
+    pub fn hal_memory(&self) -> (u64, u64, u64, u64, u64) {
+        let c = self.device.get_internal_counters().hal;
+        let n = |v: isize| v.max(0) as u64;
+        (
+            n(c.buffers.read()),
+            n(c.buffer_memory.read()),
+            n(c.textures.read()),
+            n(c.texture_memory.read()),
+            n(c.memory_allocations.read()),
+        )
+    }
+
     /// What the renderer holds now (see [`crate::census`]).
     pub fn gpu_census(&self, frame: u64) -> crate::census::GpuCensus {
         let (mesh_bytes, texture_bytes, _, _) = self.mesh_and_texture_bytes();
         let (people, people_maps, character_maps) = self.character_bytes();
         let [geometry, instances, cull, mega] = self.mesh_parts();
         let vram = self.vram().unwrap_or_default();
+        let (_, hal_buffers, _, hal_textures, blocks) = self.hal_memory();
         crate::census::GpuCensus {
+            memory_blocks: blocks,
+            buffer_mib: hal_buffers >> 20,
+            all_texture_mib: hal_textures >> 20,
             geometry_mib: geometry >> 20,
             instance_mib: (instances + cull + mega) >> 20,
             vram_used_mib: vram.used >> 20,

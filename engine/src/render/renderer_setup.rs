@@ -172,7 +172,15 @@ impl Renderer {
             label: Some("engine-device"),
             required_features: features,
             required_limits: limits.clone(),
-            memory_hints: wgpu::MemoryHints::Performance,
+            // Buffers and textures under 32 MiB are cut from blocks of device
+            // memory, and a block goes back to the driver only when all of it
+            // is free. wgpu's `Performance` blocks grow to 512 MiB, so a few
+            // long-lived pieces kept whole blocks once a town had left (the
+            // driver's use never fell). 4 to 64 MiB blocks free far more often
+            // and stay far under the drivers' block count limit (4096).
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: (4 << 20)..(64 << 20),
+            },
             trace: wgpu::Trace::Off,
         };
         #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]

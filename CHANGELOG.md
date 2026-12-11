@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.270 (2026-12-11)
+
+- Video memory comes back when a town goes: a town's LOD sets keep their own geometry pages, buffers and textures come from blocks of at most 64 MiB, and the memory log and verify report count every buffer, texture and memory block (examples/town_churn checks it)
+
 ## 0.269 (2026-12-11)
 
 - Meshes take about a quarter less video memory (96-byte vertices, same picture); a town's mesh pages go back to the card when the town is despawned (pages grouped by square kilometre); the gpu memory line, the census and the verify report show the driver's own memory use and budget and split mesh memory into geometry and instances.
