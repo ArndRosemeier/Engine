@@ -303,6 +303,167 @@ impl Sound {
         mono(normalize(seamless(out, 0.7), 0.7))
     }
 
+    /// Rolling thunder synthesized deterministically at 48 kHz mono.
+    ///
+    /// `closeness` in `0.0..=1.0` blends from distant (~6 s) deep cloud rumble
+    /// (`25..140 Hz`, smooth swelling onset, zero sharp crack) to close (~4.5 s)
+    /// lightning strike (sharp high-energy crack/snap transient + rapid
+    /// pressure N-wave thump followed by multi-tap rolling echoes).
+    pub fn thunder(seed: u64, closeness: f32) -> Self {
+        let c = if closeness.is_finite() {
+            closeness.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let mut rng = Rng::new(seed ^ 0x5448_554E_4445_5201);
+        let dur = 6.0 - 1.5 * c;
+        let n = frames(dur);
+        let mut out = Vec::with_capacity(n);
+
+        // Multi-tap rolling echo arrivals (cloud & terrain reflections).
+        struct Tap {
+            delay: f32,
+            attack: f32,
+            decay: f32,
+            gain: f32,
+        }
+        let mut taps = [const {
+            Tap {
+                delay: 0.0,
+                attack: 0.1,
+                decay: 0.8,
+                gain: 0.0,
+            }
+        }; 8];
+        taps[0] = Tap {
+            delay: 0.02 + (1.0 - c) * 0.24,
+            attack: 0.015 + (1.0 - c) * 0.32,
+            decay: 0.75 + (1.0 - c) * 0.80,
+            gain: 0.95,
+        };
+        for (idx, tap) in taps.iter_mut().enumerate().skip(1) {
+            let frac = idx as f32 / 8.0;
+            let delay = (0.18 + (1.0 - c) * 0.30) + frac * (dur * 0.56) + rng.unit() * 0.22;
+            let attack = 0.06 + (1.0 - c) * 0.26 + rng.unit() * 0.14;
+            let decay = 0.50 + (1.0 - c) * 0.45 + rng.unit() * 0.75;
+            let gain = (0.40 + 0.55 * rng.unit()) * (1.0 - 0.48 * frac);
+            *tap = Tap {
+                delay,
+                attack,
+                decay,
+                gain,
+            };
+        }
+
+        // Leader snap offsets for close strikes.
+        let snap1_t = 0.022 + rng.unit() * 0.045;
+        let snap2_t = 0.068 + rng.unit() * 0.085;
+        let crack_gain = c.powf(1.4);
+        let pitch_j = 0.88 + 0.24 * rng.unit();
+        let mod_f1 = 0.42 + 0.28 * rng.unit();
+        let mod_p1 = rng.unit() * std::f32::consts::TAU;
+        let mod_f2 = 0.95 + 0.45 * rng.unit();
+        let mod_p2 = rng.unit() * std::f32::consts::TAU;
+
+        let mut crack_hi = LowPass::new(4600.0);
+        let mut crack_lo = LowPass::new(560.0);
+        let mut mid_lp = LowPass::new(420.0 + 680.0 * c);
+        let mut rum1 = LowPass::new(135.0 + 165.0 * c);
+        let mut rum2 = LowPass::new(135.0 + 165.0 * c);
+        let mut dc_block = LowPass::new(22.0);
+
+        let mut nwave_phase = 0.0_f32;
+        let mut roll_env = 0.0_f32;
+        let mut roll_step = 0.0_f32;
+        let fade_out_s = 0.45_f32;
+        const CTRL: usize = 16;
+
+        let eval_roll = |t: f32| -> f32 {
+            let mut sum = 0.0_f32;
+            for tap in &taps {
+                let dt = t - tap.delay;
+                if dt > 0.0 {
+                    let e = if dt < tap.attack {
+                        let u = dt / tap.attack;
+                        u * u * (3.0 - 2.0 * u)
+                    } else {
+                        (-(dt - tap.attack) / tap.decay).exp()
+                    };
+                    sum += tap.gain * e;
+                }
+            }
+            let undulate = 0.68
+                + 0.22 * (std::f32::consts::TAU * mod_f1 * t + mod_p1).sin()
+                + 0.14 * (std::f32::consts::TAU * mod_f2 * t + mod_p2).cos();
+            let dist_onset = if c < 0.95 {
+                let ramp = (0.35 * (1.0 - c)).max(0.01);
+                let u = (t / ramp).clamp(0.0, 1.0);
+                u * u * (3.0 - 2.0 * u)
+            } else {
+                1.0
+            };
+            sum * undulate.max(0.2) * dist_onset
+        };
+
+        let mut next_roll = eval_roll(0.0);
+        for i in 0..n {
+            let t = i as f32 / RATE as f32;
+            if i % CTRL == 0 {
+                roll_env = next_roll;
+                let t_next = (i + CTRL) as f32 / RATE as f32;
+                next_roll = eval_roll(t_next);
+                roll_step = (next_roll - roll_env) / CTRL as f32;
+                // Gradually darken the rolling tail over time.
+                let cool = (-t * 0.45).exp();
+                let rum_hz = (52.0 + 38.0 * c) + (85.0 + 135.0 * c) * cool;
+                rum1.set(rum_hz);
+                rum2.set(rum_hz);
+                mid_lp.set(160.0 + (260.0 + 680.0 * c) * cool);
+            } else {
+                roll_env += roll_step;
+            }
+
+            let noise = rng.white();
+
+            // 1. Deep rolling sub-bass / low-mid body (25..140 Hz distant, fuller close).
+            let low = rum2.run(rum1.run(noise));
+            let body = (low - dc_block.run(low)) * 5.2 * roll_env;
+
+            // 2. Mid-band storm roar (stronger when closer).
+            let mid = mid_lp.run(noise) * roll_env * (0.04 + 0.55 * c * c);
+
+            // 3. Close strike crack + rapid pressure N-wave thump (0 when distant).
+            let mut strike = 0.0_f32;
+            if crack_gain > 0.001 && t < 0.8 {
+                let bp = crack_hi.run(noise) - crack_lo.run(noise);
+                let s0 = (1.0 - (-t * 420.0).exp()) * (-t * 16.0).exp();
+                let s1 = if t > snap1_t {
+                    let dt1 = t - snap1_t;
+                    (1.0 - (-dt1 * 500.0).exp()) * (-dt1 * 24.0).exp() * 0.65
+                } else {
+                    0.0
+                };
+                let s2 = if t > snap2_t {
+                    let dt2 = t - snap2_t;
+                    (1.0 - (-dt2 * 500.0).exp()) * (-dt2 * 20.0).exp() * 0.45
+                } else {
+                    0.0
+                };
+                let crack = bp * (s0 + s1 + s2) * 2.4;
+                let f = (32.0 + 58.0 * (-t * 14.0).exp()) * pitch_j;
+                nwave_phase += std::f32::consts::TAU * f / RATE as f32;
+                let nwave = nwave_phase.sin() * (1.0 - (-t * 160.0).exp()) * (-t * 4.2).exp() * 1.1;
+                strike = (crack + nwave) * crack_gain;
+            }
+
+            let tail_fade = ((dur - t) / fade_out_s).clamp(0.0, 1.0);
+            let sample = (body + mid + strike) * tail_fade;
+            out.push(sample);
+        }
+
+        mono(normalize(out, 0.90))
+    }
+
     /// A clean sine tone, for UI beeps and tests.
     pub fn tone(hz: f32, seconds: f32) -> Self {
         let n = frames(seconds.max(0.01));
@@ -493,12 +654,73 @@ mod tests {
             Sound::stream_loop(8, 0.5),
             Sound::surf_loop(9),
             Sound::wind_loop(10),
+            Sound::thunder(11, 0.0),
+            Sound::thunder(12, 1.0),
             Sound::tone(440.0, 0.2),
         ] {
             let peak = s.0.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
             assert!(peak > 0.1 && peak <= 1.0, "peak {peak}");
             assert!(s.duration() > 0.05);
         }
+    }
+
+    // Over budget: synthesises four 4.5-6.0 s 48 kHz procedural thunder clips (~60 ms) to guard determinism, peak bounds and close vs distant spectral contrast.
+    #[test]
+    fn thunder_is_deterministic_bounded_and_contrasts_close_vs_distant() {
+        let close_a = Sound::thunder(77, 1.0);
+        let close_b = Sound::thunder(77, 1.0);
+        let distant = Sound::thunder(77, 0.0);
+        assert_eq!(close_a.0.samples, close_b.0.samples);
+        assert_ne!(close_a.0.samples, Sound::thunder(78, 1.0).0.samples);
+        assert_eq!(close_a.sample_rate(), 48_000);
+        assert_eq!(distant.sample_rate(), 48_000);
+        assert!(distant.duration() > close_a.duration() + 1.0);
+
+        for (label, s) in [("close", &close_a), ("distant", &distant)] {
+            let mut peak = 0.0_f32;
+            for &x in s.0.samples.iter() {
+                assert!(x.is_finite(), "{label} sample not finite");
+                peak = peak.max(x.abs());
+            }
+            assert!(
+                (0.1..=0.95).contains(&peak),
+                "{label} peak {peak} out of (0.1..=0.95)"
+            );
+        }
+
+        // Spectral contrast: first-difference RMS / signal RMS in the opening 0.4 s
+        // is much higher for close thunder (sharp crack) than distant rumble.
+        let early = (0.4 * 48_000.0) as usize;
+        let hf_ratio = |samples: &[f32]| -> f32 {
+            let slice = &samples[..early.min(samples.len())];
+            let mut diff_e = 0.0_f64;
+            let mut sig_e = 0.0_f64;
+            for w in slice.windows(2) {
+                let d = (w[1] - w[0]) as f64;
+                diff_e += d * d;
+                sig_e += (w[0] as f64) * (w[0] as f64);
+            }
+            (diff_e / sig_e.max(1e-12)).sqrt() as f32
+        };
+        let close_hf = hf_ratio(&close_a.0.samples);
+        let dist_hf = hf_ratio(&distant.0.samples);
+        assert!(
+            close_hf > dist_hf * 2.0,
+            "close strike should have much brighter opening than distant rumble: close={close_hf:.4} distant={dist_hf:.4}"
+        );
+
+        // Distant thunder starts smoothly (quiet first 40 ms) without a sharp crack.
+        let onset_n = (0.04 * 48_000.0) as usize;
+        let dist_onset_peak = distant.0.samples[..onset_n]
+            .iter()
+            .fold(0.0_f32, |m, &x| m.max(x.abs()));
+        let close_onset_peak = close_a.0.samples[..onset_n]
+            .iter()
+            .fold(0.0_f32, |m, &x| m.max(x.abs()));
+        assert!(
+            close_onset_peak > dist_onset_peak * 4.0,
+            "close onset peak ({close_onset_peak:.4}) should dwarf distant onset ({dist_onset_peak:.4})"
+        );
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub enum Stock {
     SurfLoop,
     /// Gusty wind (seamless loop).
     WindLoop,
+    /// Rolling thunder (3 variants, close crack to distant rumble).
+    Thunder,
 }
 
 pub(crate) struct Bank {
@@ -45,6 +47,7 @@ pub(crate) struct Bank {
     pub river: Sound,
     pub surf: Sound,
     pub wind: Sound,
+    pub thunder: Vec<Sound>,
 }
 
 impl Bank {
@@ -61,6 +64,7 @@ impl Bank {
             Stock::RiverLoop => &self.river,
             Stock::SurfLoop => &self.surf,
             Stock::WindLoop => &self.wind,
+            Stock::Thunder => return_ref(&self.thunder, variant),
         }
     }
 }
@@ -111,6 +115,11 @@ fn build() -> Bank {
         river: clip!("river_loop"),
         surf: clip!("surf_loop"),
         wind: clip!("wind_loop"),
+        thunder: vec![
+            Sound::thunder(101, 0.9),
+            Sound::thunder(202, 0.5),
+            Sound::thunder(303, 0.15),
+        ],
     }
 }
 
@@ -173,6 +182,7 @@ mod tests {
             Stock::RiverLoop,
             Stock::SurfLoop,
             Stock::WindLoop,
+            Stock::Thunder,
         ] {
             for v in 0..3 {
                 let s = Sound::stock(stock, v);

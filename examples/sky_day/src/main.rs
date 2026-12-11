@@ -6,7 +6,8 @@
 //!
 //! `ENGINE_SKY_HOUR=18.5` holds a fixed hour; `ENGINE_SKY_WEATHER` picks
 //! `clear` (default), `overcast` or `storm`; `ENGINE_SKY_YAW` turns the
-//! camera (degrees).
+//! camera (degrees); `ENGINE_SKY_LIGHTNING=sheet|bolt` triggers storm
+//! lightning; `ENGINE_SKY_VCLOUDS=1` enables volumetric clouds.
 use engine::prelude::*;
 use engine::tree::{TreeAsset, TreeLod, TreeSettings};
 
@@ -23,6 +24,9 @@ fn main() -> EngineResult<()> {
         Ok("storm") => SkyWeather::STORM,
         _ => SkyWeather::CLEAR,
     };
+    let lightning_mode = std::env::var("ENGINE_SKY_LIGHTNING").ok();
+    let vclouds = std::env::var("ENGINE_SKY_VCLOUDS").as_deref() == Ok("1");
+    let mut fired_lightning = false;
     let positions = scatter_on_xz(
         5,
         (-120.0, 0.0, -120.0).into(),
@@ -65,12 +69,29 @@ fn main() -> EngineResult<()> {
                 world.set_lod_places(id, &mine)?;
             }
             world.set_view_distance(800.0)?;
+            if vclouds {
+                world.set_volumetric_clouds(Some(VolumetricClouds::cumulus()))?;
+            }
         }
         // 24 h in 120 s, starting just before sunrise.
         let h = hour.unwrap_or((5.0 + frame.time * 0.2) % 24.0);
         world.set_physical_sky(Some(PhysicalSky::at_hour(h).with_weather(weather)));
         // From a meadow south of the forest, looking north-east past it.
         world.look_first_person(Vec3::new(0.0, 3.0, -200.0), yaw, 12.0);
+        if let Some(mode) = lightning_mode.as_deref() {
+            if !fired_lightning && frame.time >= 0.45 {
+                fired_lightning = true;
+                let mut flash = Lightning::at((180.0, 260.0, 140.0))
+                    .intensity(1.6)
+                    .duration(0.45)
+                    .light_range(500.0);
+                if mode == "bolt" {
+                    flash = flash.with_bolt(7).bolt_end_y(0.0);
+                }
+                world.trigger_lightning(flash)?;
+            }
+            world.report("lightning_level", world.lightning_level());
+        }
         Ok(())
     })
 }

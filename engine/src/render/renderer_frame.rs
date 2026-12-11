@@ -878,6 +878,7 @@ impl Renderer {
                     sky_u = sky_u.with_volumetric_clouds(world, world.time(), main_eye);
                 }
             }
+            sky_u = sky_u.with_lightning(world, camera);
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
         }
