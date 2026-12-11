@@ -95,6 +95,10 @@ full screen. The engine takes that key press, so Enter in a menu or chat line
 does not fire with it; `world.fullscreen()` follows the switch,
 `world.set_fullscreen(on)` sets it from the game, and
 `world.set_fullscreen_shortcut(false)` turns the shortcut off.
+`Settings::default().fullscreen(true)` opens the window borderless full screen
+from the start (no small window first); leaving full screen gives the window back
+at the `window(w, h)` size. Verify and screenshot runs always stay windowed at
+their fixed size.
 
 The quickest real start is to copy [`examples/starter`](examples/starter) into
 your project: it is about a hundred lines and shows terrain, scattering, LOD,

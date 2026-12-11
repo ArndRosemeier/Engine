@@ -243,7 +243,10 @@ impl App {
 
     /// Match the window to `world.set_fullscreen`: borderless on the
     /// current monitor, so the game keeps its resolution handling.
+    /// Verify and screenshot runs keep their fixed window size: they only
+    /// remember the wish (`world.fullscreen()` still says it).
     fn apply_fullscreen(&mut self, window: &Window, wanted: bool) {
+        let wanted = wanted && self.screenshot_path.is_none();
         if wanted == self.fullscreen {
             return;
         }
@@ -997,6 +1000,12 @@ impl ApplicationHandler for App {
             // holds the event loop, and a shown window that cannot answer
             // stands still and cannot be dragged. Shown once it can.
             .with_visible(false);
+        // Settings::fullscreen: open borderless at once, so the player never
+        // sees the small window first. Leaving it restores the inner size.
+        let fullscreen = self.settings.fullscreen && self.screenshot_path.is_none();
+        let attrs = attrs
+            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
+        self.fullscreen = fullscreen;
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(e) => {
