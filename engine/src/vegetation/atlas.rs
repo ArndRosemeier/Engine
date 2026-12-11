@@ -160,17 +160,23 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
             ]
         }
         1 => {
-            // Oak / chestnut: deep blocky fissures.
-            let warp_u = pfbm(21, u * 5.0, v * 4.0, 5, 4, 2) * 0.6;
-            let (f1, f2, _) = pworley(22, u * 7.0 + warp_u, v * 7.0, 7, 7, 0.85);
-            let crack = smooth(0.0, 0.16, f2 - f1);
-            let fine = pfbm(23, u * 30.0, v * 50.0, 30, 50, 3);
-            let plate = pfbm(24, u * 14.0, v * 12.0, 14, 12, 2);
-            let h = crack * (0.65 + 0.35 * plate) * 0.85 + fine * 0.15;
+            // Oak / chestnut: hand-wide (~4.5 cm x 13 cm) deep vertical
+            // fissures broken up by longitudinal bark ridges and fine grain.
+            let warp_u = (pfbm(21, u * 5.0, v * 5.0, 5, 5, 2) - 0.5) * 0.9;
+            let (f1, f2, id) = pworley(22, u * 12.0 + warp_u, v * 17.0, 12, 17, 0.85);
+            let crack = smooth(0.0, 0.22, f2 - f1);
+            // Vertical woody striations breaking up individual ridges.
+            let stria =
+                1.0 - (2.0 * pfbm(25, u * 24.0 + warp_u * 1.2, v * 8.0, 24, 8, 3) - 1.0).abs();
+            let plate = pfbm(24, u * 16.0, v * 20.0, 16, 20, 2);
+            let fine = pfbm(23, u * 28.0, v * 56.0, 28, 56, 3);
+            let tone = 0.92 + 0.16 * hash_to_float(id);
+            let h = (crack * (0.58 + 0.24 * stria.powf(1.3) + 0.18 * plate) * 0.85 + fine * 0.15)
+                .clamp(0.0, 1.0);
             [
-                mix(0.09, 0.36, h),
-                mix(0.08, 0.33, h),
-                mix(0.07, 0.29, h),
+                mix(0.08, 0.35 * tone, h),
+                mix(0.075, 0.32 * tone, h),
+                mix(0.065, 0.275 * tone, h),
                 h,
             ]
         }
@@ -229,23 +235,25 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
             ]
         }
         4 => {
-            // Pine: reddish plates.
-            let (f1, f2, id) = pworley(
-                51,
-                u * 5.0 + pfbm(52, u * 5.0, v * 5.0, 5, 5, 2) * 0.5,
-                v * 8.0,
-                5,
-                8,
-                0.9,
-            );
-            let crack = smooth(0.0, 0.1, f2 - f1);
-            let fine = pfbm(53, u * 30.0, v * 40.0, 30, 40, 2);
-            let red = hash_to_float(id) * 0.5 + 0.5;
-            let h = crack * (0.7 + fine * 0.3);
+            // Pine: hand-wide (~6 cm x 14 cm) weathered dark-cinnamon and
+            // brown-grey conifer bark plates.
+            let warp_u = (pfbm(52, u * 6.0, v * 6.0, 6, 6, 2) - 0.5) * 0.8;
+            let (f1, f2, id) = pworley(51, u * 9.0 + warp_u, v * 16.0, 9, 16, 0.88);
+            let crack = smooth(0.0, 0.16, f2 - f1);
+            let flake = pfbm(54, u * 18.0, v * 32.0, 18, 32, 2);
+            let fine = pfbm(53, u * 30.0, v * 52.0, 30, 52, 2);
+            let weather = pfbm(55, u * 6.0, v * 10.0, 6, 10, 2);
+            let warm = (hash_to_float(id) * 0.65 + (1.0 - weather) * 0.35).clamp(0.0, 1.0);
+            let tone = 0.86 + 0.24 * hash_to_float(id.wrapping_mul(2_654_435_761));
+            let h =
+                (crack * (0.62 + 0.22 * flake + 0.16 * fine) * 0.92 + fine * 0.08).clamp(0.0, 1.0);
+            let r_hi = mix(0.29, 0.39, warm) * tone;
+            let g_hi = mix(0.24, 0.27, warm) * tone;
+            let b_hi = mix(0.20, 0.20, warm) * tone;
             [
-                mix(0.12, 0.5 * red + 0.12, h),
-                mix(0.09, 0.3 * red + 0.07, h),
-                mix(0.08, 0.2 * red + 0.06, h),
+                mix(0.08, r_hi, h),
+                mix(0.07, g_hi, h),
+                mix(0.06, b_hi, h),
                 h,
             ]
         }
@@ -315,6 +323,22 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
             let g = 0.36 + mottle * 0.14 - lent * 0.1;
             [g, g * 0.98, g * 0.94 + 0.01, h]
         }
+        14 => {
+            // Alligator-charred bark (grow::CHAR_BARK_STRIP): blocky charred
+            // checks (~3.7 cm x 6.5 cm) separated by deep crisp cracks, in
+            // neutral charcoal grey so vertex darkening lands on deep matte
+            // #141312..#22201e with crisp alligator contrast and zero red bleed.
+            let warp_u = (pfbm(131, u * 6.0, v * 8.0, 6, 8, 2) - 0.5) * 0.5;
+            let warp_v = (pfbm(132, u * 5.0, v * 10.0, 5, 10, 2) - 0.5) * 0.4;
+            let (f1, f2, id) = pworley(133, u * 15.0 + warp_u, v * 34.0 + warp_v, 15, 34, 0.55);
+            let check = smooth(0.02, 0.16, f2 - f1);
+            let dome = smooth(0.7, 0.0, f1) * 0.18;
+            let blister = pfbm(134, u * 32.0, v * 64.0, 32, 64, 2);
+            let tone = 0.85 + 0.25 * hash_to_float(id);
+            let h = (check * (0.68 + dome + 0.18 * blister) + blister * 0.06).clamp(0.0, 1.0);
+            let v_col = mix(0.14, 0.52 * tone, h);
+            [v_col * 1.02, v_col, v_col * 0.97, h]
+        }
         15 => {
             // Cut wood (grow::END_GRAIN_STRIP): growth rings round the
             // middle of each square, radial checks, greyed by the weather
@@ -370,6 +394,11 @@ fn bark_pixel(strip: u32, u: f32, v: f32) -> [f32; 4] {
     }
 }
 
+/// Normal-map slope strength per bark strip.
+const BARK_STRENGTH: [f32; BARK_STRIPS as usize] = [
+    3.5, 3.1, 1.2, 1.2, 3.0, 3.0, 3.5, 2.5, 4.5, 2.0, 4.5, 2.5, 2.5, 2.5, 4.2, 2.5,
+];
+
 /// sRGB-encodes a linear-ish value the way the original's canvas did (it
 /// wrote the values straight into an sRGB texture).
 fn byte(v: f32) -> u8 {
@@ -404,9 +433,6 @@ fn bark_textures() -> (Vec<u8>, Vec<u8>) {
             }
         }
     }
-    const STRENGTH: [f32; BARK_STRIPS as usize] = [
-        3.5, 5.0, 1.2, 1.2, 4.0, 3.0, 3.5, 2.5, 4.5, 2.0, 4.5, 2.5, 2.5, 2.5, 2.5, 2.5,
-    ];
     let mut nor = vec![0u8; w * BARK_H as usize * 4];
     let sw = sw as i32;
     for s in 0..BARK_STRIPS as i32 {
@@ -416,7 +442,7 @@ fn bark_textures() -> (Vec<u8>, Vec<u8>) {
                 let at = |xx: i32, yy: i32| {
                     hgt[(oy + imod(yy, sh as i32) as usize) * w + ox + imod(xx, sw) as usize]
                 };
-                let k = STRENGTH[s as usize];
+                let k = BARK_STRENGTH[s as usize];
                 let dx = (at(x + 1, y) - at(x - 1, y)) * k;
                 let dy = (at(x, y + 1) - at(x, y - 1)) * k;
                 // Tangent space with +Y up the image (glTF): rows run down +v.
@@ -1609,95 +1635,15 @@ fn leaf_atlas() -> Vec<u8> {
             g.restore();
         }
     });
-    // 20 hanging moss (old man's beard, Spanish moss): a few separate
-    // strands of thin threads hanging from the card's top (the cell's
-    // bottom), fraying apart and tapering to ragged tips, with clear gaps
-    // between them so the sky shows through. Pale grey-green, lighter than
-    // the bark, so the beards read as moss and not as shadow.
+    // 20 hanging moss (old man's beard, Spanish moss): weathered grey-olive
+    // strands hanging from the card's top (the cell's bottom), fraying apart
+    // and tapering to ragged tips with clear gaps between them.
     let mut r = rng.fork("moss");
-    cell(&mut g, 20, &mut |g| {
-        // Enough thread in each strand that small mips (the shader boosts
-        // their alpha) keep the beard, and gaps between strands up close.
-        let strands = 8;
-        for s in 0..strands {
-            let x0 = -96.0 + 192.0 * (s as f32 + r.range(0.35, 0.65)) / strands as f32;
-            let mid = (1.0 - (x0 / 112.0).abs()).powf(0.6);
-            let reach = (0.3 + 0.62 * mid * r.range(0.5, 1.0)) * 248.0;
-            let col = with_jitter([92.0, 10.0, 40.0], &mut r, 12.0, 4.0, 6.0);
-            let threads = r.int(3, 5);
-            for _ in 0..threads {
-                let len = reach * r.range(0.4, 1.0);
-                let x = x0 + r.range(-5.0, 5.0);
-                let fray = r.range(-1.0, 1.0) * r.range(4.0, 10.0);
-                let w = r.range(1.6, 2.6);
-                let (phase, amp) = (r.range(0.0, 6.0), r.range(1.0, 3.0));
-                let at = |t: f32| (x + fray * t * t + amp * (t * 8.0 + phase).sin(), -t * len);
-                let n = 14;
-                for i in 0..n {
-                    let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
-                    let a = 1.0 - t0 * 0.5;
-                    g.line(
-                        at(t0),
-                        at(t1),
-                        hsla(col, a, -t0 * 4.0),
-                        w * (1.0 - t0 * 0.8),
-                    );
-                    // A few short fibrils off the thread.
-                    if i % 4 == 2 {
-                        let (px, py) = at(t0);
-                        let d = if r.chance(0.5) { 1.0 } else { -1.0 };
-                        g.line(
-                            (px, py),
-                            (px + d * r.range(3.0, 7.0), py + r.range(2.0, 6.0)),
-                            hsla(col, a * 0.7, 4.0),
-                            w * 0.5,
-                        );
-                    }
-                }
-            }
-        }
-    });
-    // 21 hanging moss seen from afar: the same beards as 20 drawn dense,
-    // threads close together, so the few wide far cards keep their mass
-    // in small mips (the open strands of 20 would fade there).
+    cell(&mut g, 20, &mut |g| draw_moss_near(g, &mut r));
+    // 21 hanging moss seen from afar: the same weathered grey-olive beards
+    // drawn dense so wide far cards keep their mass in small mips.
     let mut r = rng.fork("moss far");
-    cell(&mut g, 21, &mut |g| {
-        for _ in 0..44 {
-            // A beard: long in the middle, short at the sides, the threads
-            // drawing in as they hang (an icicle of strands, so the card
-            // never reads as a block, even in small mips).
-            let x0 = r.range(-100.0, 100.0) * r.range(0.4, 1.0);
-            let mid = (1.0 - (x0 / 104.0).abs()).powf(0.8);
-            let len = (0.18 + 0.8 * mid * r.range(0.55, 1.0)) * 248.0;
-            let col = with_jitter([90.0, 11.0, 38.0], &mut r, 12.0, 4.0, 6.0);
-            let w = r.range(1.6, 3.2);
-            let (phase, amp) = (r.range(0.0, 6.0), r.range(2.0, 6.0));
-            let drift = -x0 * r.range(0.1, 0.35);
-            let at = |t: f32| (x0 + drift * t + amp * (t * 9.0 + phase).sin(), -t * len);
-            let n = 16;
-            for i in 0..n {
-                let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
-                let a = 1.0 - t0 * 0.45;
-                g.line(
-                    at(t0),
-                    at(t1),
-                    hsla(col, a, -t0 * 6.0),
-                    w * (1.0 - t0 * 0.5),
-                );
-                // Short fibrils off the thread.
-                if i % 3 == 1 {
-                    let (px, py) = at(t0);
-                    let s = if i % 2 == 0 { 1.0 } else { -1.0 };
-                    g.line(
-                        (px, py),
-                        (px + s * r.range(4.0, 11.0), py + r.range(2.0, 8.0)),
-                        hsla(col, a * 0.8, 4.0),
-                        w * 0.6,
-                    );
-                }
-            }
-        }
-    });
+    cell(&mut g, 21, &mut |g| draw_moss_far(g, &mut r));
     // 22 olive: small narrow leaves, grey-green above and silver below,
     // in loose sprays with light between them.
     let mut r = rng.fork("olive");
@@ -1802,6 +1748,97 @@ fn leaf_atlas() -> Vec<u8> {
     d
 }
 
+/// Base weathered grey-olive HSL for hanging moss strands (cell 20 near, cell 21 far).
+fn moss_strand_hsl(far: bool, r: &mut Rng) -> Hsl {
+    let base = if far {
+        [102.0, 7.0, 27.0]
+    } else {
+        [104.0, 6.5, 28.0]
+    };
+    with_jitter(base, r, 7.0, 2.5, 4.0)
+}
+
+fn draw_moss_near(g: &mut Canvas, r: &mut Rng) {
+    // Enough thread in each strand that small mips (the shader boosts
+    // their alpha) keep the beard, and gaps between strands up close.
+    let strands = 8;
+    for s in 0..strands {
+        let x0 = -96.0 + 192.0 * (s as f32 + r.range(0.35, 0.65)) / strands as f32;
+        let mid = (1.0 - (x0 / 112.0).abs()).powf(0.6);
+        let reach = (0.3 + 0.62 * mid * r.range(0.5, 1.0)) * 248.0;
+        let col = moss_strand_hsl(false, r);
+        let threads = r.int(3, 5);
+        for _ in 0..threads {
+            let len = reach * r.range(0.4, 1.0);
+            let x = x0 + r.range(-5.0, 5.0);
+            let fray = r.range(-1.0, 1.0) * r.range(4.0, 10.0);
+            let w = r.range(1.6, 2.6);
+            let (phase, amp) = (r.range(0.0, 6.0), r.range(1.0, 3.0));
+            let at = |t: f32| (x + fray * t * t + amp * (t * 8.0 + phase).sin(), -t * len);
+            let n = 14;
+            for i in 0..n {
+                let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+                let a = 1.0 - t0 * 0.5;
+                g.line(
+                    at(t0),
+                    at(t1),
+                    hsla(col, a, -t0 * 4.0),
+                    w * (1.0 - t0 * 0.8),
+                );
+                // A few short fibrils off the thread.
+                if i % 4 == 2 {
+                    let (px, py) = at(t0);
+                    let d = if r.chance(0.5) { 1.0 } else { -1.0 };
+                    g.line(
+                        (px, py),
+                        (px + d * r.range(3.0, 7.0), py + r.range(2.0, 6.0)),
+                        hsla(col, a * 0.7, 2.0),
+                        w * 0.5,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn draw_moss_far(g: &mut Canvas, r: &mut Rng) {
+    for _ in 0..44 {
+        // A beard: long in the middle, short at the sides, the threads
+        // drawing in as they hang (an icicle of strands, so the card
+        // never reads as a block, even in small mips).
+        let x0 = r.range(-100.0, 100.0) * r.range(0.4, 1.0);
+        let mid = (1.0 - (x0 / 104.0).abs()).powf(0.8);
+        let len = (0.18 + 0.8 * mid * r.range(0.55, 1.0)) * 248.0;
+        let col = moss_strand_hsl(true, r);
+        let w = r.range(1.6, 3.2);
+        let (phase, amp) = (r.range(0.0, 6.0), r.range(2.0, 6.0));
+        let drift = -x0 * r.range(0.1, 0.35);
+        let at = |t: f32| (x0 + drift * t + amp * (t * 9.0 + phase).sin(), -t * len);
+        let n = 16;
+        for i in 0..n {
+            let (t0, t1) = (i as f32 / n as f32, (i + 1) as f32 / n as f32);
+            let a = 1.0 - t0 * 0.45;
+            g.line(
+                at(t0),
+                at(t1),
+                hsla(col, a, -t0 * 5.0),
+                w * (1.0 - t0 * 0.5),
+            );
+            // Short fibrils off the thread.
+            if i % 3 == 1 {
+                let (px, py) = at(t0);
+                let s = if i % 2 == 0 { 1.0 } else { -1.0 };
+                g.line(
+                    (px, py),
+                    (px + s * r.range(4.0, 11.0), py + r.range(2.0, 8.0)),
+                    hsla(col, a * 0.8, 2.0),
+                    w * 0.6,
+                );
+            }
+        }
+    }
+}
+
 /// Autumn colour per leaf-atlas cell (sRGB; alpha 0 = never turns).
 pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
     [0.62, 0.42, 0.12, 1.0],
@@ -1835,6 +1872,119 @@ pub(crate) const AUTUMN: [[f32; 4]; LEAF_CELLS as usize] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oak_pine_and_char_bark_strips_have_balanced_color_and_normals() {
+        const {
+            assert!(BARK_STRENGTH[1] >= 2.8 && BARK_STRENGTH[1] <= 3.4);
+            assert!(BARK_STRENGTH[4] >= 2.6 && BARK_STRENGTH[4] <= 3.4);
+            assert!(BARK_STRENGTH[14] >= 3.5);
+        }
+
+        let sample_strip = |strip: u32| {
+            let (nx, ny) = (16usize, 32usize);
+            let mut h = vec![0.0f32; nx * ny];
+            let (mut sum, mut max_r, mut min_h, mut max_h) = ([0.0f32; 3], 0.0f32, 1.0f32, 0.0f32);
+            for y in 0..ny {
+                for x in 0..nx {
+                    let px = bark_pixel(strip, x as f32 / nx as f32, y as f32 / ny as f32);
+                    assert!(px.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+                    for c in 0..3 {
+                        sum[c] += px[c];
+                    }
+                    max_r = max_r.max(px[0]);
+                    min_h = min_h.min(px[3]);
+                    max_h = max_h.max(px[3]);
+                    h[y * nx + x] = px[3];
+                }
+            }
+            // Verify finite-difference tangent normals stay well-formed (+Z facing).
+            let k = BARK_STRENGTH[strip as usize];
+            for y in 0..ny {
+                for x in 0..nx {
+                    let at = |xx: usize, yy: usize| h[(yy % ny) * nx + (xx % nx)];
+                    let dx = (at(x + 1, y) - at(x + nx - 1, y)) * k;
+                    let dy = (at(x, y + 1) - at(x, y + ny - 1)) * k;
+                    let len = (dx * dx + dy * dy + 1.0).sqrt();
+                    let nz = 1.0 / len;
+                    assert!(
+                        nz.is_finite() && nz > 0.1,
+                        "strip {strip} degenerate normal"
+                    );
+                }
+            }
+            let n = (nx * ny) as f32;
+            ([sum[0] / n, sum[1] / n, sum[2] / n], max_r, max_h - min_h)
+        };
+
+        let (oak_mean, _, oak_relief) = sample_strip(1);
+        assert!(oak_relief > 0.35, "oak has deep fissures: {oak_relief}");
+        assert!(
+            oak_mean[0] - oak_mean[2] < 0.08,
+            "oak bark stays weathered grey-brown: {oak_mean:?}"
+        );
+
+        let (pine_mean, pine_max_r, pine_relief) = sample_strip(4);
+        assert!(pine_relief > 0.35, "pine has plated relief: {pine_relief}");
+        assert!(
+            pine_mean[0] < 0.35 && pine_max_r < 0.48 && pine_mean[0] - pine_mean[2] < 0.14,
+            "pine bark is natural dark-cinnamon/brown-grey, not neon red brick: mean={pine_mean:?} max_r={pine_max_r}"
+        );
+
+        let (char_mean, _, char_relief) = sample_strip(14);
+        assert!(
+            char_relief > 0.45,
+            "alligator char has strong check contrast: {char_relief}"
+        );
+        assert!(
+            (char_mean[0] - char_mean[2]).abs() < 0.03,
+            "alligator char strip is neutral charcoal grey: {char_mean:?}"
+        );
+    }
+
+    #[test]
+    fn moss_beard_cells_are_muted_grey_olive() {
+        let rng = Rng::from(&["leaf-atlas"], 0);
+        for (label, far) in [("moss", false), ("moss far", true)] {
+            let mut r = rng.fork(label);
+            let (mut sum_l, mut sum_sat) = (0.0f32, 0.0f32);
+            let samples = 64u32;
+            for _ in 0..samples {
+                let hsl = moss_strand_hsl(far, &mut r);
+                // Cool grey-olive hue (never warm yellow-green < 94 deg).
+                assert!(
+                    (94.0..=114.0).contains(&hsl[0]),
+                    "{label} hue should stay cool grey-olive, got {:.1}",
+                    hsl[0]
+                );
+                // Check rendered RGBA via hsla across base-to-tip shading.
+                let c = hsla(hsl, 1.0, -2.0);
+                let (rr, gg, bb) = (c.red(), c.green(), c.blue());
+                let hi = rr.max(gg).max(bb);
+                let lo = rr.min(gg).min(bb);
+                let l = 0.5 * (hi + lo);
+                let sat = if hi > lo {
+                    (hi - lo) / (1.0 - (2.0 * l - 1.0).abs()).max(1e-4)
+                } else {
+                    0.0
+                };
+                sum_l += l;
+                sum_sat += sat;
+            }
+            let mean_l = sum_l / samples as f32;
+            let mean_sat = sum_sat / samples as f32;
+            assert!(
+                (0.22..=0.31).contains(&mean_l),
+                "{label} lightness should be weathered ~26-30%, got {:.1}%",
+                mean_l * 100.0
+            );
+            assert!(
+                mean_sat < 0.10,
+                "{label} saturation should be muted grey-olive (<10%), got {:.1}%",
+                mean_sat * 100.0
+            );
+        }
+    }
 
     #[test]
     #[ignore = "full"]
