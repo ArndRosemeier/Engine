@@ -4561,6 +4561,37 @@ mod hud_and_labels {
             .is_none());
     }
 
+    /// Names of a crowd never cover each other: one behind another steps
+    /// up above it; names side by side keep their places.
+    #[test]
+    #[ignore = "full"]
+    fn labels_in_a_crowd_stack_instead_of_covering_each_other() {
+        use crate::world::world_labels::place_labels;
+        use glam::Vec2;
+        let size = Vec2::new(120.0, 16.0);
+        // Two behind the nearest, almost the same spot on screen; one apart.
+        let boxes = [
+            (Vec2::new(400.0, 300.0), size),
+            (Vec2::new(405.0, 302.0), size),
+            (Vec2::new(398.0, 298.0), size),
+            (Vec2::new(700.0, 300.0), size),
+        ];
+        let p = place_labels(&boxes);
+        assert_eq!(p[0], boxes[0].0, "the nearest keeps its place");
+        assert_eq!(p[3], boxes[3].0, "one apart keeps its place");
+        for i in 0..3 {
+            for j in i + 1..3 {
+                let apart =
+                    (p[i].y - p[j].y).abs() >= size.y - 0.01 || (p[i].x - p[j].x).abs() >= size.x;
+                assert!(apart, "labels {i} and {j} overlap: {:?} {:?}", p[i], p[j]);
+            }
+        }
+        assert!(
+            p[1].y < p[0].y && p[2].y < p[1].y,
+            "farther ones step up: {p:?}"
+        );
+    }
+
     #[test]
     fn labels_ride_on_entities_and_go_with_them() {
         let mut world = World::new();

@@ -1512,7 +1512,9 @@ main thread presents that one frame itself. `examples/loading_screen` blocks for
 **Text in the world:** `world.set_label(npc, Label::new("Guard"))?` hangs a
 name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and
-goes away on despawn (it is a component). `world.float_text(point, "+10",
+goes away on despawn (it is a component). Names never cover each other: in
+a crowd the nearer keeps its place and one behind it steps up above it.
+`world.float_text(point, "+10",
 rgb(255, 215, 60))` rises and fades over a second: damage numbers, pickups.
 `world.screen_point(point, width, height)` gives where any world point shows
 on screen. `examples/gameplay` uses all of it.

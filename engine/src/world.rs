@@ -75,7 +75,7 @@ mod world_custom_materials;
 #[path = "world_hierarchy.rs"]
 mod world_hierarchy;
 #[path = "world_labels.rs"]
-mod world_labels;
+pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
 mod world_lamps;
 #[path = "world_lighting.rs"]
