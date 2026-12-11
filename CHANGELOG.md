@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.292 (2026-12-11)
+
+- The auto-attack toggle reads clearly when on: a dark ember face, a warm ring and a softer halo (was washed out), bolder crossed swords
+
 ## 0.291 (2026-12-11)
 
 - Backtick (the key left of 1) as a bindable key, crossed swords for round buttons, and ui.round_toggle: a round button lit while it is on (Solvane's auto-attack button)

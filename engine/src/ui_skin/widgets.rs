@@ -146,6 +146,9 @@ pub struct Tooltip<'a> {
     pub width: f32,
 }
 
+/// The dark glowing red of a round toggle that is on.
+const EMBER: [f32; 4] = [0.34, 0.1, 0.05, 1.0];
+
 fn black(a: f32) -> [f32; 4] {
     [0.0, 0.0, 0.0, a]
 }
@@ -1286,7 +1289,7 @@ impl SkinUi<'_> {
                 r * 0.9,
                 r + 16.0 + 6.0 * breath,
                 self.skin.rgba("warm"),
-                lit * (0.55 + 0.35 * breath),
+                lit * (0.4 + 0.25 * breath),
             );
         }
         if r >= 30.0 {
@@ -1327,12 +1330,18 @@ impl SkinUi<'_> {
                 .then(Xf::scale(1.0 - 0.06 * press.clamp(0.0, 1.0)));
             let ri = r - 12.0;
             self.fill(inner, &paint::disc(c, ri, px), "iron", bx(ri), 1.0, 0.0);
+            if lit > 0.01 {
+                self.fill_color(inner, &paint::disc(c, ri, px), EMBER, lit * 0.85);
+            }
             self.ring_mat(inner, c, ri, 3.0, "brass", 1.0);
             self.glyph(inner, glyph, ri * 0.75);
             self.filigree(xf, c, r, 8, false);
         } else {
             let inner = xf.then(Xf::scale(1.0 - 0.06 * press.clamp(0.0, 1.0)));
             self.fill_color(inner, &paint::disc(c, r, px), [0.08, 0.086, 0.12, 1.0], 1.0);
+            if lit > 0.01 {
+                self.fill_color(inner, &paint::disc(c, r, px), EMBER, lit * 0.85);
+            }
             self.ring_mat(inner, c, r - 1.0, 2.0, "brass", 1.0);
             if hov > 0.01 {
                 self.glow(
@@ -1348,8 +1357,10 @@ impl SkinUi<'_> {
         }
         if lit > 0.01 {
             // The bright ring of a toggle that is on.
-            self.ring_mat(xf, c, r + 1.5, 2.5, "brass", lit);
-            self.glow(xf, c, r - 1.0, r + 4.0, self.skin.rgba("warm"), 0.8 * lit);
+            let ring: Vec<Pos2> = (0..=48)
+                .map(|i| paint::polar(c, r + 1.0, i as f32 * 7.5))
+                .collect();
+            self.line(xf, &ring, 2.5, self.skin.rgba("warm"), lit);
         }
         if !label.is_empty() {
             self.text(
@@ -1412,7 +1423,7 @@ impl SkinUi<'_> {
                 // Two blades crossed at the centre, hilts at the bottom.
                 for side in [-1.0_f32, 1.0] {
                     let p = |x: f32, y: f32| pos2(side * x * k, y * k);
-                    let w = 2.4 * k.max(0.6);
+                    let w = 3.4 * k.max(0.6);
                     // Blade: from the guard up to the point.
                     self.line(xf, &[p(-7.0, 7.0), p(12.0, -12.0)], w, col, alpha);
                     // Point.
