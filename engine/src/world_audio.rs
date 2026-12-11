@@ -260,6 +260,7 @@ impl World {
             up: cam.up(),
         };
 
+        let mut t = std::time::Instant::now();
         // Sounds that follow entities.
         let placed = self.audio.placed_voices();
         for (id, _, follow) in &placed {
@@ -300,22 +301,26 @@ impl World {
             self.auto_audio.occlusion_cursor =
                 (self.auto_audio.occlusion_cursor + n) % placed.len().max(1);
         }
+        self.step_spans.mark("audio.occlusion", &mut t);
 
         // Acoustics, a few times a second.
         self.auto_audio.acoustics_timer -= dt;
         if self.auto_audio.acoustics.is_none() || self.auto_audio.acoustics_timer <= 0.0 {
             self.auto_audio.acoustics_timer = 0.2;
             self.auto_audio.acoustics = Some(self.acoustics_at(listener.pos));
+            self.step_spans.mark("audio.acoustics", &mut t);
         }
 
         self.auto_audio.water_timer -= dt;
         if self.auto_audio.water_timer <= 0.0 {
             self.auto_audio.water_timer = 0.3;
             self.update_water_ambience(listener.pos);
+            self.step_spans.mark("audio.water", &mut t);
         }
 
         let acoustics = self.auto_audio.acoustics.unwrap_or_default();
         self.audio.update(dt, listener, acoustics);
+        self.step_spans.mark("audio.mix", &mut t);
     }
 
     /// What the space at `p` sounds like: under water, in a room, in a
