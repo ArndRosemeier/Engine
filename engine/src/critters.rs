@@ -1107,6 +1107,9 @@ impl Critters {
         let spawn = |world: &mut World, mesh: Mesh| -> EngineResult<EntityId> {
             let id = world.spawn_instanced(mesh);
             world.set_casts_shadow(id, false)?;
+            // Wings and birds are not ground: feet never stand on them, and
+            // their flight every frame must not make feet look again.
+            world.set_walkable(id, false);
             Ok(id)
         };
         let frame_angle = |f: usize| if f == FOLDED { 1.45 } else { beat_angle(f) };

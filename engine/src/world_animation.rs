@@ -618,30 +618,45 @@ impl World {
         drop(with_ik);
         self.step_spans.mark("anim.feet_soles", &mut t);
 
-        // Reuse each character's padded GroundPatch cache when ground geometry
-        // has not changed and the character stayed within the padded disc.
-        let ground_rev = self.ground.world_rev();
+        // Reuse each character's padded GroundPatch cache while the
+        // character stays within the padded disc and no ground changed
+        // within it (things moving elsewhere in town don't count).
         let mut miss_ids: Vec<(EntityId, Vec3)> = Vec::new();
         let mut miss_discs: Vec<(Vec3, f32)> = Vec::new();
+        let mut asks: Vec<(u64, Vec3, f32)> = Vec::new();
+        let mut asked: Vec<(EntityId, Vec3)> = Vec::new();
         for &(id, root, _, _, _) in &legs {
-            let hit = self
+            let cached = self
                 .animated
                 .get(&id)
                 .and_then(|e| e.animator.ik.as_ref())
                 .and_then(|ik| ik.patch_cache.as_ref())
-                .is_some_and(|(cached_root, rev, _)| {
-                    *rev == ground_rev
-                        && (root.x - cached_root.x).hypot(root.z - cached_root.z)
-                            <= PATCH_PAD_XZ - 0.1
+                .filter(|(cached_root, _, _)| {
+                    (root.x - cached_root.x).hypot(root.z - cached_root.z) <= PATCH_PAD_XZ - 0.1
                         && (root.y - cached_root.y).abs() <= PATCH_PAD_Y
-                });
-            if !hit {
-                miss_ids.push((id, root));
-                miss_discs.push((
-                    Vec3::new(root.x, root.y + PATCH_PAD_Y, root.z),
-                    1.5 + PATCH_PAD_XZ,
-                ));
+                })
+                .map(|(cached_root, rev, _)| (*rev, *cached_root));
+            match cached {
+                Some((rev, at)) => {
+                    asks.push((rev, at, 1.5 + PATCH_PAD_XZ));
+                    asked.push((id, root));
+                }
+                None => miss_ids.push((id, root)),
             }
+        }
+        let (changed, ground_rev) = self.ground_changed_near(&asks);
+        miss_ids.extend(
+            asked
+                .into_iter()
+                .zip(changed)
+                .filter(|(_, changed)| *changed)
+                .map(|(miss, _)| miss),
+        );
+        for &(_, root) in &miss_ids {
+            miss_discs.push((
+                Vec3::new(root.x, root.y + PATCH_PAD_Y, root.z),
+                1.5 + PATCH_PAD_XZ,
+            ));
         }
         if !miss_discs.is_empty() {
             let fresh = self.ground_patches(&miss_discs);
