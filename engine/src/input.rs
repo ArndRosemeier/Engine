@@ -58,6 +58,8 @@ pub enum Key {
     /// The "-" key: `-` on a US layout, `-` on a German one, and the
     /// keypad's `-`.
     Minus,
+    /// The key left of 1 (US ` and ~, German ^): a physical place.
+    Backtick,
 }
 
 impl Key {
@@ -111,6 +113,7 @@ impl Key {
             // and BracketRight, US "-" and German "-" at Minus and Slash.
             KeyCode::Equal | KeyCode::BracketRight | KeyCode::NumpadAdd => Self::Plus,
             KeyCode::Minus | KeyCode::Slash | KeyCode::NumpadSubtract => Self::Minus,
+            KeyCode::Backquote => Self::Backtick,
             _ => return None,
         })
     }
@@ -164,6 +167,7 @@ impl Key {
             Self::Right => "Right",
             Self::Plus => "Plus",
             Self::Minus => "Minus",
+            Self::Backtick => "`",
         }
     }
 
@@ -215,6 +219,7 @@ impl Key {
             "Right" | "right" => Self::Right,
             "Plus" | "plus" | "+" => Self::Plus,
             "Minus" | "minus" | "-" => Self::Minus,
+            "`" | "Backtick" | "backtick" | "Grave" | "grave" => Self::Backtick,
             _ => return None,
         })
     }
@@ -449,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn plus_and_minus_on_us_german_and_keypad_layouts() {
+    fn plus_minus_and_backtick_on_us_german_and_keypad_layouts() {
         for (code, key) in [
             (KeyCode::Equal, Key::Plus),
             (KeyCode::BracketRight, Key::Plus),
@@ -457,6 +462,7 @@ mod tests {
             (KeyCode::Minus, Key::Minus),
             (KeyCode::Slash, Key::Minus),
             (KeyCode::NumpadSubtract, Key::Minus),
+            (KeyCode::Backquote, Key::Backtick),
         ] {
             let mut i = Input::new();
             i.set_key(PhysicalKey::Code(code), true);

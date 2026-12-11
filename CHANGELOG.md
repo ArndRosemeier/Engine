@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.291 (2026-12-11)
+
+- Backtick (the key left of 1) as a bindable key, crossed swords for round buttons, and ui.round_toggle: a round button lit while it is on (Solvane's auto-attack button)
+
 ## 0.290 (2026-12-11)
 
 - CI no longer runs apt-get every time: libasound is unpacked once and cached

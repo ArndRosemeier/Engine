@@ -130,6 +130,8 @@ pub struct HotbarHit {
 pub enum Glyph<'a> {
     Bag,
     Close,
+    /// Two crossed swords (attack, auto-attack).
+    Swords,
     Image(&'a str),
     Text(&'a str),
 }
@@ -1232,6 +1234,35 @@ impl SkinUi<'_> {
         glyph: Glyph,
         label: &str,
     ) -> Hit {
+        self.round_button_in(id, at, radius, glyph, label, None)
+    }
+
+    /// A round button that is on or off (auto-attack, a stance): like
+    /// [`round_button`](Self::round_button), and while `on` it is lit, a
+    /// warm halo that breathes and a bright ring, so the state reads from
+    /// across the screen. Clicking does not flip it: the game does, from
+    /// the returned [`Hit`].
+    pub fn round_toggle(
+        &self,
+        id: impl Hash,
+        at: Pos2,
+        radius: f32,
+        glyph: Glyph,
+        label: &str,
+        on: bool,
+    ) -> Hit {
+        self.round_button_in(id, at, radius, glyph, label, Some(on))
+    }
+
+    fn round_button_in(
+        &self,
+        id: impl Hash,
+        at: Pos2,
+        radius: f32,
+        glyph: Glyph,
+        label: &str,
+        on: Option<bool>,
+    ) -> Hit {
         let id = Id::new(("skin-button", Id::new(id)));
         let m = self.skin.motion.clone();
         let xf = Xf::translate(at.x, at.y);
@@ -1243,6 +1274,21 @@ impl SkinUi<'_> {
         let press = self.spring(id.with("press"), hit.pressed, 0.12);
         let bx = |rr: f32| Rect::from_center_size(c, Vec2::splat(rr * 2.0));
         self.glow(xf, c + vec2(0.0, 3.0), r * 0.8, r + 14.0, black(1.0), 0.4);
+        // A toggle that is on: a warm halo that breathes (like a lit socket).
+        let lit = on.map_or(0.0, |on| {
+            self.spring(id.with("lit"), on, m.hover).clamp(0.0, 1.0)
+        });
+        if lit > 0.01 {
+            let breath = 0.5 + 0.5 * self.wave(m.breathe, 0.0);
+            self.glow(
+                xf,
+                c,
+                r * 0.9,
+                r + 16.0 + 6.0 * breath,
+                self.skin.rgba("warm"),
+                lit * (0.55 + 0.35 * breath),
+            );
+        }
         if r >= 30.0 {
             self.fill(xf, &paint::disc(c, r, px), "button", bx(r), 1.0, 0.0);
             self.ticks(
@@ -1300,6 +1346,11 @@ impl SkinUi<'_> {
             }
             self.glyph(inner, glyph, r * 0.62);
         }
+        if lit > 0.01 {
+            // The bright ring of a toggle that is on.
+            self.ring_mat(xf, c, r + 1.5, 2.5, "brass", lit);
+            self.glow(xf, c, r - 1.0, r + 4.0, self.skin.rgba("warm"), 0.8 * lit);
+        }
         if !label.is_empty() {
             self.text(
                 xf,
@@ -1356,6 +1407,33 @@ impl SkinUi<'_> {
                     col,
                     alpha,
                 );
+            }
+            Glyph::Swords => {
+                // Two blades crossed at the centre, hilts at the bottom.
+                for side in [-1.0_f32, 1.0] {
+                    let p = |x: f32, y: f32| pos2(side * x * k, y * k);
+                    let w = 2.4 * k.max(0.6);
+                    // Blade: from the guard up to the point.
+                    self.line(xf, &[p(-7.0, 7.0), p(12.0, -12.0)], w, col, alpha);
+                    // Point.
+                    self.line(
+                        xf,
+                        &[p(10.0, -14.5), p(14.5, -14.5), p(14.5, -10.0)],
+                        w * 0.8,
+                        col,
+                        alpha,
+                    );
+                    // Guard across the blade.
+                    self.line(xf, &[p(-11.0, 3.0), p(-3.0, 11.0)], w, col, alpha);
+                    // Grip and pommel.
+                    self.line(xf, &[p(-7.0, 7.0), p(-12.5, 12.5)], w * 1.2, col, alpha);
+                    self.fill_color(
+                        xf,
+                        &paint::disc(p(-13.5, 13.5), 2.2 * k, self.px(xf)),
+                        col,
+                        alpha,
+                    );
+                }
             }
             Glyph::Image(img) => self.disc_image(xf, Pos2::ZERO, s, img, alpha),
             Glyph::Text(t) => {
