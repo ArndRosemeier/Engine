@@ -968,6 +968,8 @@ impl PreparedSet {
             let id = world.spawn_lod_prepared(self.levels)?;
             into.sets.push(id);
             world.set_lod_places(id, &[self.place])?;
+            // Close-ups off the graphics card while the camera is far.
+            world.set_lod_detail_unload(id, true)?;
         }
         Ok(())
     }

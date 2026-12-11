@@ -536,6 +536,12 @@ pub(crate) struct Beside<K, T> {
     slots: std::collections::HashMap<K, BesideSlot<T>>,
 }
 
+impl<K, T> std::fmt::Debug for Beside<K, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Beside({} values)", self.slots.len())
+    }
+}
+
 enum BesideSlot<T> {
     // (In a mutex only so the renderer that holds it stays Sync.)
     Making(std::sync::Mutex<std::sync::mpsc::Receiver<T>>),

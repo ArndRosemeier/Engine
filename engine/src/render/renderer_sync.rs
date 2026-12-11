@@ -258,7 +258,8 @@ impl Renderer {
         touched.sort_unstable();
         touched.dedup();
         let (spawned, despawned) = world.take_members();
-        let mut full = self.synced_render_epoch != world.render_epoch();
+        let remeshed = world.take_remeshed();
+        let mut full = self.synced_render_epoch != world.render_epoch() || !remeshed.is_empty();
         if !full && !self.sync_members(world, &spawned, &despawned) {
             full = true;
             // What the world last changed in full is not it this time.
@@ -298,6 +299,7 @@ impl Renderer {
             self.shadow_added.clear();
             self.shadow_removed.clear();
             self.gpu_meshes.retain(|id, _| world.contains_entity(*id));
+            self.forget_remeshed(remeshed);
 
             // Prototypes first so like-entities can share their GPU vertex buffers.
             for (id, entity) in world.entities() {
@@ -321,6 +323,7 @@ impl Renderer {
             }
             self.synced_render_epoch = world.render_epoch();
             self.synced_instance_epoch = world.instance_epoch();
+            self.prepacked.clear();
             self.cpu_spans.mark("sync.full", &mut t);
             // Meshes the world no longer needs in RAM go once they are here.
             let gpu = &self.gpu_meshes;
@@ -979,6 +982,49 @@ impl Renderer {
         true
     }
 
+    /// LOD levels whose mesh left the card or came back (see
+    /// `World::set_lod_detail_unload`): their GPU mesh and batch go, so the
+    /// full sync this comes with uploads them afresh (a batch keeps its
+    /// prototype's old buffers otherwise).
+    fn forget_remeshed(&mut self, remeshed: Vec<(EntityId, Option<super::gpu_mesh::PackedMesh>)>) {
+        if remeshed.is_empty() {
+            return;
+        }
+        let mut ids = Vec::with_capacity(remeshed.len());
+        for (id, packed) in remeshed {
+            // Those coming back were packed on a background thread: their
+            // upload only copies.
+            if let Some(packed) = packed {
+                self.prepacked.insert(id, packed);
+            }
+            ids.push(id);
+        }
+        let remeshed = &ids;
+        let mut batches = false;
+        for id in remeshed {
+            self.gpu_meshes.remove(id);
+            self.moved_at.remove(id);
+            batches |= self.gpu_instance_batches.remove(id).is_some();
+        }
+        if batches {
+            if let Some(mega) = self.mega_instances.as_mut() {
+                let live: HashSet<EntityId> = self.gpu_instance_batches.keys().copied().collect();
+                mega.retain_batches(&live);
+            }
+        }
+        self.gpu_batch_sources_stale = true;
+        self.static_shadow_epoch += 1;
+        self.invalidate_shadow_bundles();
+    }
+
+    /// Entity `id`'s mesh packed for upload: packed ahead on the frame's
+    /// threads if it came back this sync, else now.
+    fn packed_mesh(&mut self, id: EntityId, entity: &Entity) -> super::gpu_mesh::PackedMesh {
+        self.prepacked
+            .remove(&id)
+            .unwrap_or_else(|| super::gpu_mesh::PackedMesh::new(entity.mesh()))
+    }
+
     /// `ENGINE_SCENE_CHECK=1`: the draw and shadow source lists, kept up to
     /// date one entity at a time, must be what building them again gives.
     fn check_sources(&mut self, world: &World) {
@@ -1114,11 +1160,12 @@ impl Renderer {
                     gpu.xform_rev = entity.xform_rev;
                 }
             } else if entity.instance_of.is_none() {
-                let mut gpu = GpuMesh::upload(
+                let packed = self.packed_mesh(id, entity);
+                let mut gpu = GpuMesh::upload_packed(
                     &self.device,
                     &self.queue,
                     &self.arenas,
-                    entity.mesh(),
+                    packed,
                     &[],
                     mesh_group(world, id, entity),
                 );
@@ -1163,11 +1210,15 @@ impl Renderer {
                     && (gpu.vertex_count != entity.vertex_count()
                         || gpu.index_count != entity.index_count())
                 {
-                    *gpu = GpuMesh::upload(
+                    let packed = self
+                        .prepacked
+                        .remove(&id)
+                        .unwrap_or_else(|| super::gpu_mesh::PackedMesh::new(entity.mesh()));
+                    *gpu = GpuMesh::upload_packed(
                         &self.device,
                         &self.queue,
                         &self.arenas,
-                        entity.mesh(),
+                        packed,
                         &self.instance_scratch,
                         mesh_group(world, id, entity),
                     );
@@ -1200,11 +1251,12 @@ impl Renderer {
                         &self.instance_scratch,
                     )
                 } else {
-                    GpuMesh::upload(
+                    let packed = self.packed_mesh(id, entity);
+                    GpuMesh::upload_packed(
                         &self.device,
                         &self.queue,
                         &self.arenas,
-                        entity.mesh(),
+                        packed,
                         &self.instance_scratch,
                         mesh_group(world, id, entity),
                     )
@@ -1715,7 +1767,7 @@ fn apply_cloth_rev(prev_blend: f32, next_blend: f32, uploaded: bool, rev: &mut u
 /// the meshes around it, so they leave together; one drawn across a wider
 /// area is shared.
 fn mesh_group(world: &World, id: EntityId, entity: &Entity) -> u64 {
-    use super::geometry::{place_group, PLACE_CELL_M, SHARED_GROUP};
+    use super::geometry::{detail_group, place_group, PLACE_CELL_M, SHARED_GROUP};
     let mesh = entity.mesh();
     if mesh.positions.is_empty() {
         return SHARED_GROUP;
@@ -1746,6 +1798,9 @@ fn mesh_group(world: &World, id: EntityId, entity: &Entity) -> u64 {
     let size = hi - lo;
     if size.x > PLACE_CELL_M || size.z > PLACE_CELL_M {
         return SHARED_GROUP;
+    }
+    if world.lod_level_may_park(id) {
+        return detail_group((lo + hi) * 0.5);
     }
     place_group((lo + hi) * 0.5)
 }

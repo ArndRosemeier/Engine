@@ -1391,8 +1391,31 @@ impl Renderer {
     }
 
     pub(super) fn sync_textures_and_materials(&mut self, world: &World) {
+        // Textures that terrain materials sample as they are.
+        let terrain: HashSet<TextureId> = world
+            .materials()
+            .values()
+            .flat_map(|m| {
+                let d = &m.desc;
+                [
+                    d.grass,
+                    d.grass_dry,
+                    d.grass_moor,
+                    d.mud,
+                    d.tundra,
+                    d.scree,
+                    d.sand,
+                    d.rock,
+                ]
+            })
+            .collect();
         for (id, cpu) in world.textures() {
             if self.gpu_textures.contains_key(id) {
+                continue;
+            }
+            // An imported material set's albedo goes up mipmapped with its
+            // maps below; a plain copy of it would sit unused on the card.
+            if world.surface_maps(*id).is_some() && !terrain.contains(id) {
                 continue;
             }
             let gpu = upload_texture(&self.device, &self.queue, cpu.width, cpu.height, &cpu.rgba);

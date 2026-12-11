@@ -6,7 +6,9 @@
 //! must go back to the device (pages are grouped by square kilometre), and
 //! every buffer the program holds must fall back near where it was before.
 //! The far town is the smaller one, as a game's town is a small part of
-//! all it draws, and the camera visits it while it stands.
+//! all it draws, and the camera visits it while it stands. While the
+//! camera is away, the home town's close-up meshes leave the card
+//! (`World::set_lod_detail_unload`), and they come back when it returns.
 use engine::prelude::*;
 use engine::settlement::draw::{spawn_town_with, SpawnedTown, TownLook};
 use engine::settlement::town::{plan_town, TownSite};
@@ -39,6 +41,8 @@ struct Run {
     before: Option<(u64, u64, u64)>,
     /// The same with the far town in.
     with_far: Option<(u64, u64, u64)>,
+    /// Level meshes off the card while the camera was at the far town.
+    parked_away: usize,
 }
 
 fn main() -> EngineResult<()> {
@@ -64,6 +68,29 @@ fn main() -> EngineResult<()> {
             }
             f if f == CLEAR => {
                 run.with_far = Some(now);
+                run.parked_away = world.lod_parked().0;
+                // The far town's close-ups were on the card for the visit.
+                let shown = run.far.as_ref().map_or(0, |far| {
+                    far.sets
+                        .iter()
+                        .filter(|id| {
+                            world
+                                .lod_levels(**id)
+                                .ok()
+                                .and_then(|l| l.first().copied())
+                                .is_some_and(|e| {
+                                    world
+                                        .entity(e)
+                                        .is_ok_and(|e| !e.mesh().positions.is_empty())
+                                })
+                        })
+                        .count()
+                });
+                world.report("far_close_ups_on_card", shown);
+                world.check(
+                    "the far town's close-ups came onto the card for the visit",
+                    shown > 0,
+                );
                 if let Some(mut far) = run.far.take() {
                     far.despawn(world);
                 }
@@ -76,6 +103,18 @@ fn main() -> EngineResult<()> {
                 world.report("geometry_mib_before", before.0);
                 world.report("geometry_mib_with_far_town", with_far.0);
                 world.report("geometry_mib_after", now.0);
+                let (parked, parked_vertices) = world.lod_parked();
+                world.report("close_ups_off_card_away", run.parked_away);
+                world.report("close_ups_off_card_back_home", parked);
+                world.report("vertices_off_card_back_home", parked_vertices);
+                world.check(
+                    "the home town's close-ups left the card while the camera was away",
+                    run.parked_away > 0,
+                );
+                world.check(
+                    "close-ups near the camera came back when it returned",
+                    parked < run.parked_away,
+                );
                 world.report("pages_live_mib_after", census.pages_live_mib);
                 world.check(
                     "no draw list or bundle keeps pages the arena let go",
@@ -87,7 +126,10 @@ fn main() -> EngineResult<()> {
                 world.report("memory_blocks_before", before.2);
                 world.report("memory_blocks_with_far_town", with_far.2);
                 world.report("memory_blocks_after", now.2);
-                world.check("the far town took memory", with_far.0 > before.0);
+                world.check(
+                    "the home town's close-ups gave their pages back while the camera was away",
+                    with_far.0 + 200 < before.0,
+                );
                 // One spare page may stay (up to about 66 MiB).
                 world.check(
                     "the far town's mesh pages came back",
