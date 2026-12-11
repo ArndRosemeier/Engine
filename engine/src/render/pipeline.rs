@@ -2422,7 +2422,7 @@ fn gp_flat_ex(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy
     let hex = gp_is_hex(i);
     var hx: GpHex;
     if hex {
-        hx = gp_hex(i, uv, gx, gy, 1.0);
+        hx = gp_hex(i, uv, gx, gy, select(1.0, 0.0, i == i32(gp.under_land.x)));
     }
     var albedo0: vec3<f32>;
     if hex {
@@ -2490,8 +2490,8 @@ fn gp_tri_ex(
     let ax = dx * inv_tile;
     let ay = dy * inv_tile;
     let hex = gp_is_hex(i);
-    // Rock beds on cave walls stay level: side projections of the walls
-    // layer move their cells but do not turn them.
+    // Rock beds on cave walls and roofs keep their direction: the walls
+    // layer moves its cells but does not turn them (turned beds swirl).
     let side_turn = select(1.0, 0.0, i == i32(gp.under_land.x));
 
     var albedo = vec3<f32>(0.0);
@@ -2531,7 +2531,7 @@ fn gp_tri_ex(
             o_acc += y_orm * w.y;
             ny = y_nm;
         } else if hex {
-            let hx = gp_hex(i, uvy, yx, yy, 1.0);
+            let hx = gp_hex(i, uvy, yx, yy, side_turn);
             albedo += hx.albedo * w.y;
             o_acc += hx.orm * w.y;
             ny = hx.nm;

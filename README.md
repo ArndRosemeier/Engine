@@ -392,7 +392,7 @@ the walls and roofs and layer 7 on the floors wherever the voxel ground lies mor
 land's top). Give the walls layer strata for bedded rock. In the open and on cliffs the paint
 map rules as before. Both layers, alone with nothing over them to hide a repeat, are laid down
 by hex tiling: each hex cell takes the texture at its own random place (and on floors its own
-turn; wall beds stay level), and the cells blend at their edges where the relief is higher, so
+turn; the beds of walls and roofs keep their direction), and the cells blend at their edges where the relief is higher, so
 no grid of tiles shows. It costs three samples of each map instead of one, only there.
 A layer can carry loose stones near the camera, real little stones lying on it, not
 painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
