@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.272 (2026-12-11)
+
+- Living lights and strange minerals: glow-jellies and wisps that carry their own light, glow-worm ceilings, glowing braided veins over any rock, geodes and crystal clusters (example glow_cave)
+
 ## 0.271 (2026-12-11)
 
 - Material maps (material sets, imported albedo, character maps) are stored as BC7, a quarter of their memory, encoded on the GPU (ENGINE_TEXTURE_COMPRESSION=0 to compare). The gpu memory log line is followed by every live buffer and texture by name, to find what holds video memory
