@@ -90,8 +90,13 @@ pub(crate) enum ImageSlot {
     Missing,
 }
 
+/// Decoded images by path, shared between copies of a skin.
+pub(crate) type DecodedImages =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, ImageRead>>>;
+
 /// An image file read and shrunk to its smaller copies, largest first:
 /// everything that takes time, done before the textures are made.
+#[derive(Clone)]
 pub(crate) struct ImageRead {
     levels: Vec<(ColorImage, u32)>,
     aspect: f32,

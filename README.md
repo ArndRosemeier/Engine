@@ -1533,7 +1533,11 @@ Pictures in it: `ui.skin(f.skin, f.time).image_texture(path, px, repeat)` gives
 a skin image's egui texture for meshes of your own (a tunnel in perspective
 lined with paintings, stone tiled along its walls); list those paths with
 `LoadingScreen::images(&paths, tiled)` so the main thread reads them as well and
-the fade shows them at once.
+the fade shows them at once. A picture the game showed before the screen came
+up (the same tunnel seen from the menu) shows on the screen's first frame too
+when the skin was made with `UiSkin::share_images()`: copies of that skin, the
+screen's detached one included, share the decoded images instead of reading
+the files again; the engine lets go of them when the screen has faded out.
 `world.loading_stats()` says how many frames the screen showed and its longest
 wait. A screenshot (a verify shot) taken while it is up shows the screen: the
 main thread presents that one frame itself. `examples/loading_screen` blocks for 0.4 s per step under one.

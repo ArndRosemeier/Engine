@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.274 (2026-12-11)
+
+- A UI skin made with share_images() keeps the pictures it reads decoded for all its copies: a loading screen shows on its first frame what the game showed before it (the same pictures), with no gap; they are let go when the screen has faded
+
 ## 0.273 (2026-12-11)
 
 - Living lights and strange minerals: glow-jellies and wisps that carry their own light, glow-worm ceilings, glowing braided veins over any rock, geodes and crystal clusters (example glow_cave)
