@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.295 (2026-12-12)
+
+- Measure frame times over a whole trip with ENGINE_FRAME_CAPTURE and compare return visits, slow frames and GPU memory with tools/frame_capture.py.
+
 ## 0.294 (2026-12-11)
 
 - Realistic hand-wide Oak and Pine bark, full-black alligator-charred deadwood (char_m >= 2.5), and weathered grey-olive lower-limb moss beards
