@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.285 (2026-12-11)
+
+- Games can open borderless full screen from the start (Settings::fullscreen); verify runs stay windowed
+
 ## 0.284 (2026-12-11)
 
 - CI: clippy and the tests run in parallel jobs, and the vendored wgpu really stays cached: a run takes about 2 minutes
