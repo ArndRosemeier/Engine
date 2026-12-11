@@ -56,6 +56,22 @@ pub struct GroundLayers {
     strata_luma: [f32; MAX_GROUND_LAYERS],
     stones: [Option<Stones>; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
+    under_land: Option<UnderLand>,
+}
+
+/// The rock of caves and dug-out passages under the land
+/// ([`GroundLayers::with_under_land`]): the voxel ground's walls and
+/// floors there wear these two layers, whatever the paint map says for the
+/// land above (its grass, its fields, its road). The walls take `walls`
+/// (laid round the face, so a bedded set keeps its beds level), the floors
+/// `floors`; between the two they blend by how steep the surface is. In
+/// the open, and on a cliff, the paint map rules as before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnderLand {
+    /// The layer on the walls and roofs.
+    pub walls: usize,
+    /// The layer on the floors.
+    pub floors: usize,
 }
 
 /// Loose stones lying on a layer near the camera: pebbles, grit and fist
@@ -499,6 +515,7 @@ impl GroundLayers {
             strata: [None; MAX_GROUND_LAYERS],
             strata_luma: [0.0; MAX_GROUND_LAYERS],
             stones: [None; MAX_GROUND_LAYERS],
+            under_land: None,
             scatter: Vec::new(),
         })
     }
@@ -581,6 +598,26 @@ impl GroundLayers {
         self.stones[layer] = Some(stones);
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// The rock under the land: cave walls and floors wear these layers
+    /// ([`UnderLand`]) instead of the paint map's.
+    pub fn with_under_land(mut self, under: UnderLand) -> EngineResult<Self> {
+        let n = self.layers.len();
+        if under.walls >= n || under.floors >= n {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: under the land walls {} and floors {}, of {n} layers",
+                under.walls, under.floors
+            )));
+        }
+        self.under_land = Some(under);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// The rock under the land, if set ([`Self::with_under_land`]).
+    pub fn under_land(&self) -> Option<UnderLand> {
+        self.under_land
     }
 
     /// Add one GPU-driven biome scatter rule ([`ScatterRule`], up to
@@ -931,6 +968,41 @@ mod tests {
 
         let zero_density = ScatterRule::new(ScatterKind::Leaf).density(0.0);
         assert!(!zero_density.is_active());
+    }
+
+    #[test]
+    fn under_land_layers_are_checked_and_bump_the_rev() {
+        let base = GroundLayers::new(vec![dummy_set(), dummy_set(), dummy_set()]).unwrap();
+        assert_eq!(base.under_land(), None);
+        let rev0 = base.rev();
+        let caves = base
+            .clone()
+            .with_under_land(UnderLand {
+                walls: 2,
+                floors: 1,
+            })
+            .unwrap();
+        assert_eq!(
+            caves.under_land(),
+            Some(UnderLand {
+                walls: 2,
+                floors: 1
+            })
+        );
+        assert_ne!(caves.rev(), rev0);
+        assert!(base
+            .clone()
+            .with_under_land(UnderLand {
+                walls: 3,
+                floors: 0
+            })
+            .is_err());
+        assert!(base
+            .with_under_land(UnderLand {
+                walls: 0,
+                floors: 9
+            })
+            .is_err());
     }
 
     #[test]
