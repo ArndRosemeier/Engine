@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.279 (2026-12-11)
+
+- CI no longer rebuilds the vendored wgpu every run when it has not changed
+
 ## 0.278 (2026-12-11)
 
 - Valenport on a laptop: feet search the ground only near them (butterflies are not ground), small life remembers roofs, sound's open-air check casts a ray a frame, long loading frames go into the hitch log
