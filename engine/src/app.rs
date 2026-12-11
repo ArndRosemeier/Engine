@@ -584,6 +584,9 @@ impl App {
                     if k < 1.0 {
                         screen.paint_main(ui, time, 1.0, 1.0 - k);
                     } else {
+                        // Decoded pictures the screen shared with the game's skin
+                        // are no longer needed.
+                        screen.forget_decoded();
                         self.loading_fade = None;
                     }
                 }
