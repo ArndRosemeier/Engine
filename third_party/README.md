@@ -22,3 +22,9 @@ for "Engine patch" in `src/command/memory_init.rs` (the cache and the discard
 epoch), `src/command/render.rs`, `src/command/compute.rs`,
 `src/command/bundle.rs`, `src/binding_model.rs` and `src/device/resource.rs`.
 Games that patch wgpu to Engine's copy must patch `wgpu-core` the same way.
+
+A second change: `live_report::live_resources()` lists every live buffer and
+texture by label with its size (`src/live_report.rs`; registered where
+`device/resource.rs` creates them, removed in their `Drop` in
+`src/resource.rs`). Engine's `gpu memory` log line prints the largest groups,
+so a game can see what holds its video memory.

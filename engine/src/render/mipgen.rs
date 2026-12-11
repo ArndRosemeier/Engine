@@ -62,7 +62,14 @@ pub(crate) struct MipGen {
     color: wgpu::RenderPipeline,
     data: wgpu::RenderPipeline,
     normal: wgpu::RenderPipeline,
+    /// Compresses finished maps to BC7, where the device can sample it.
+    pub(crate) bc7: Option<super::texcomp::Bc7Encoder>,
 }
+
+/// Tests that register a generator hold this: devices of two instances can
+/// compare equal (same ids), so two at once would find each other's.
+#[cfg(test)]
+pub(crate) static TEST_DEVICE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 static GENERATORS: RwLock<Vec<(wgpu::Device, Arc<MipGen>)>> = RwLock::new(Vec::new());
 
@@ -170,6 +177,8 @@ impl MipGen {
             ..Default::default()
         });
         Self {
+            bc7: super::texcomp::wanted(device.features())
+                .then(|| super::texcomp::Bc7Encoder::new(device)),
             color: make(
                 "mipgen-color",
                 "fs_average",
@@ -324,6 +333,7 @@ mod tests {
             pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let _one = TEST_DEVICE.lock().unwrap_or_else(|e| e.into_inner());
         let _reg = register(&device);
         let (w, h) = (64u32, 32u32);
         let mut seed = 12345u32;

@@ -398,6 +398,7 @@ impl App {
                         ))
                         .unwrap_or_default()
                     );
+                    eprintln!("gpu memory by name: {}", crate::render::live_by_name(12));
                 }
             }
         }

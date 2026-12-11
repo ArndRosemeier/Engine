@@ -345,12 +345,25 @@ pub fn upload_map(
             } else {
                 wgpu::TextureUsages::empty()
             },
-        view_formats: &[],
+        // The BC7 encoder reads sRGB maps' raw bytes.
+        view_formats: if format == wgpu::TextureFormat::Rgba8UnormSrgb {
+            &[wgpu::TextureFormat::Rgba8Unorm]
+        } else {
+            &[]
+        },
     });
     if let Some(gen) = gpu_mips {
         // Level 0 only; the GPU draws the smaller ones (no CPU work per texel).
         write_level(queue, &texture, 0, map.width, map.height, &map.rgba);
         gen.generate(device, queue, &texture, kind);
+        // Stored as BC7 where the GPU can: a quarter of the memory.
+        if let Some(packed) = gen
+            .bc7
+            .as_ref()
+            .and_then(|bc| bc.compress(device, queue, &texture, kind))
+        {
+            return packed;
+        }
         return texture;
     }
     for (level, (w, h, data)) in levels.iter().enumerate() {
@@ -666,8 +679,14 @@ impl MapCache {
             return m;
         }
         let t = std::time::Instant::now();
-        let bytes = mip_chain_bytes(map.width, map.height);
-        let view = upload_map(device, queue, map, kind).create_view(&Default::default());
+        let texture = upload_map(device, queue, map, kind);
+        let bytes = super::texcomp::map_bytes(
+            texture.width(),
+            texture.height(),
+            texture.mip_level_count(),
+            texture.format().is_compressed(),
+        );
+        let view = texture.create_view(&Default::default());
         self.upload_ms += t.elapsed().as_secs_f32() * 1000.0;
         let m = Arc::new(SharedMap { view, bytes });
         self.inserts += 1;
@@ -684,19 +703,6 @@ impl MapCache {
             .values()
             .filter_map(Weak::upgrade)
             .fold((0, 0), |(n, b), m| (n + 1, b + m.bytes))
-    }
-}
-
-/// Bytes of an RGBA8 map of this size with its full mip chain.
-fn mip_chain_bytes(width: u32, height: u32) -> u64 {
-    let (mut w, mut h, mut sum) = (width as u64, height as u64, 0);
-    loop {
-        sum += w * h * 4;
-        if w == 1 && h == 1 {
-            return sum;
-        }
-        w = (w / 2).max(1);
-        h = (h / 2).max(1);
     }
 }
 

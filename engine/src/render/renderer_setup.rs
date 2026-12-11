@@ -104,6 +104,13 @@ impl Renderer {
         {
             required_features |= wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         }
+        // Material maps stored as BC7 (see `texcomp`), where the GPU can.
+        if adapter
+            .features()
+            .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+        {
+            required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        }
         // Many meshes per draw call (see `MultiDraw`), where the GPU can.
         let multi_draw_features =
             wgpu::Features::MULTI_DRAW_INDIRECT | wgpu::Features::INDIRECT_FIRST_INSTANCE;
