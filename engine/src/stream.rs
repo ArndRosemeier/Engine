@@ -3015,7 +3015,10 @@ mod tests {
         .with_terrain(move |t| t.with_ground_layers(Some(layers.clone())));
         world.set_stream(Some(stream)).unwrap();
         pump(&mut world);
-        assert!(world.ground_paint()[0].is_some(), "near paint before the stream is ready");
+        assert!(
+            world.ground_paint()[0].is_some(),
+            "near paint before the stream is ready"
+        );
         assert!(
             world.ground_paint()[2].is_none(),
             "no far view, no third map"
