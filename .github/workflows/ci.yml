@@ -168,6 +168,9 @@ jobs:
       - name: "town_churn (A town that comes and goes: its video memory comes back when)"
         run: python3 tools/verify.py town_churn --frames 240 --width 640 --height 360
 
+      - name: "glow_cave (Living lights and strange minerals in a dark cave: glow-jell)"
+        run: python3 tools/verify.py glow_cave --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

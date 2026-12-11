@@ -1061,6 +1061,35 @@ golds and deepen greens without touching the rest:
 hue_deg: [0.0, -5.0, -4.0, 0.0, 0.0, 0.0] }, ..ColorGrade::NEUTRAL }`. It works
 in Oklab after tone mapping, so lightness stays.
 
+**Living lights and minerals (glow-jellies, wisps, glow-worms, veins, geodes):**
+creatures that carry their own light for caves, crypts and night water, and
+strange minerals that grow over any rock. A `Swarm` of jellies or wisps lives
+in a box of air round its home; the game says what is open air (`air(p)`,
+e.g. a cave's carved field), so nothing drifts into the rock. Each drifter
+can carry a lamp that moves with it and breathes with its pulse; wisps shy
+from passers-by, and one can lead them to a spot (`lead_to`). A
+`GlowCeiling` hangs glow-worms with beaded silk threads from a list of
+points. `grow_veins` walks a branching, braided vein over whatever surface
+`surface(p)` projects onto, with one shared pulse material
+(`vein_material`: a light travels out from the root along every branch);
+`geode` and `crystal_cluster` build crystals. Every builder needs no world:
+prepare on a background thread, then `LivingLights::add` /
+`add_ceiling` / `spawn`. Swarms far from the focus (`wake_m`, 70 m) sleep
+and drop their lamps.
+
+```rust,ignore
+let mut lights = LivingLights::new();
+let jellies = Swarm::new(Drifter::Jelly, home).reach(Vec3::new(6.0, 2.0, 5.0)).count(6).lamps(4);
+lights.add(world, jellies.prepare()?)?;            // prepare() off the main thread
+let veins = grow_veins(start, Vec3::Y, &VeinLook::default(), seed, &surface)?;
+let e = world.spawn(veins);
+world.set_custom_material(e, world.add_material(vein_material(&VeinLook::default()))?)?;
+// every frame:
+lights.update(world, &air, player, &[player], frame.dt)?;
+```
+
+See `examples/glow_cave` (`GLOW_VIEW=wide|jellies|veins|wisps|ceiling`).
+
 **Lamps:** `world.add_lamp(Lamp::fire(pos))?`, `Lamp::street_lamp(pos)`, or
 `Lamp::point(pos, color, intensity, range)` and
 `Lamp::spot(pos, direction, angle_deg, color, intensity, range)` for your own;
@@ -1962,6 +1991,7 @@ cargo run --release -p <name>
 | `cliff_faces` | Gorge walls in beds and jointed blocks: rock on steep streamed ground (CliffFace) |
 | `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
+| `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
