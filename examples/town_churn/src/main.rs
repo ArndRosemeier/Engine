@@ -5,6 +5,8 @@
 //! walks away from a town. The arena pages that held the far town's meshes
 //! must go back to the device (pages are grouped by square kilometre), and
 //! every buffer the program holds must fall back near where it was before.
+//! The far town is the smaller one, as a game's town is a small part of
+//! all it draws, and the camera visits it while it stands.
 use engine::prelude::*;
 use engine::settlement::draw::{spawn_town_with, SpawnedTown, TownLook};
 use engine::settlement::town::{plan_town, TownSite};
@@ -18,8 +20,8 @@ fn height(x: f64, z: f64) -> f64 {
     2.0 * (x / 45.0).sin() + 1.5 * (z / 60.0).cos()
 }
 
-fn town(world: &mut World, seed: u32, x: f64) -> EngineResult<SpawnedTown> {
-    let site = TownSite::new(seed, x, 0.0, 1.5, &height);
+fn town(world: &mut World, seed: u32, x: f64, size: f64) -> EngineResult<SpawnedTown> {
+    let site = TownSite::new(seed, x, 0.0, size, &height);
     let plan = plan_town(&site);
     let sets = spawn_town_with(world, &plan, &height, TownLook::default())?;
     Ok(SpawnedTown {
@@ -46,15 +48,19 @@ fn main() -> EngineResult<()> {
         run.frame += 1;
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(15.0)));
-            town(world, 7, 0.0)?;
+            town(world, 7, 0.0, 3.0)?;
         }
-        world.look_orbit(Vec3::new(0.0, 4.0, 0.0), 120.0, 30.0, 25.0);
+        // The camera visits the far town while it stands, as a player
+        // would: its meshes go into draw lists, bundles and shadow caches.
+        let visiting = run.frame > SPAWN + 2 && run.frame < CLEAR;
+        let target = if visiting { 3000.0 } else { 0.0 };
+        world.look_orbit(Vec3::new(target, 4.0, 0.0), 120.0, 30.0, 25.0);
         let census = world.resource_census().gpu;
         let now = (census.geometry_mib, census.buffer_mib, census.memory_blocks);
         match run.frame {
             f if f == SPAWN => {
                 run.before = Some(now);
-                run.far = Some(town(world, 11, 3000.0)?);
+                run.far = Some(town(world, 11, 3000.0, 1.5)?);
             }
             f if f == CLEAR => {
                 run.with_far = Some(now);
@@ -70,6 +76,11 @@ fn main() -> EngineResult<()> {
                 world.report("geometry_mib_before", before.0);
                 world.report("geometry_mib_with_far_town", with_far.0);
                 world.report("geometry_mib_after", now.0);
+                world.report("pages_live_mib_after", census.pages_live_mib);
+                world.check(
+                    "no draw list or bundle keeps pages the arena let go",
+                    census.pages_live_mib <= census.geometry_mib + 1,
+                );
                 world.report("buffer_mib_before", before.1);
                 world.report("buffer_mib_with_far_town", with_far.1);
                 world.report("buffer_mib_after", now.1);

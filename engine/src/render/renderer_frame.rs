@@ -495,6 +495,14 @@ impl Renderer {
             buffer_mib: hal_buffers >> 20,
             all_texture_mib: hal_textures >> 20,
             geometry_mib: geometry >> 20,
+            pages_live_mib: wgpu_core::live_report::live_resources()
+                .iter()
+                .filter(|g| {
+                    !g.texture && matches!(g.label.as_str(), "mesh-vertex-page" | "mesh-index-page")
+                })
+                .map(|g| g.bytes)
+                .sum::<u64>()
+                >> 20,
             instance_mib: (instances + cull + mega) >> 20,
             vram_used_mib: vram.used >> 20,
             vram_budget_mib: vram.budget >> 20,
