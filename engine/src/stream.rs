@@ -1059,6 +1059,9 @@ pub struct WorldStream {
     land_top_pending: Option<Option<crate::ground_map::LandTop>>,
     // The paint maps, near and far (see crate::ground_paint).
     paint_centre: [Option<Vec2>; 3],
+    /// The ground has texture sets but not yet its first near and far
+    /// paint maps (being built on a worker): not ready to show.
+    paint_missing: bool,
     paint_pending: [Option<crate::ground_paint::PaintMap>; 3],
     errors: Vec<EngineError>,
     stats: StreamStats,
@@ -1131,6 +1134,7 @@ impl WorldStream {
             land_top_centre: None,
             land_top_pending: None,
             paint_centre: [None, None, None],
+            paint_missing: false,
             paint_pending: [None, None, None],
             errors: Vec::new(),
             stats: StreamStats::default(),
@@ -1194,6 +1198,7 @@ impl WorldStream {
             && (-r..=r)
                 .all(|dz| (-r..=r).all(|dx| self.blocks.contains(&(centre + IVec2::new(dx, dz)))))
             && !self.far_shown.is_empty()
+            && !self.paint_missing
             && self
                 .far_wanted
                 .iter()
@@ -1372,7 +1377,7 @@ impl WorldStream {
         {
             let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
             eprintln!(
-                "stream slow frame: wanted {:.2} schedule {:.2} blocks {:.2} far {:.2} tiles {:.2} unload {:.2} water {:.2}",
+                "stream slow frame: wanted {:.2} schedule {:.2} blocks {:.2} far {:.2} tiles {:.2} unload {:.2} water, ground and paint {:.2}",
                 ms(started, t0), ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4), ms(t4, t5), ms(t5, t6)
             );
         }
@@ -2261,8 +2266,11 @@ impl WorldStream {
     }
 
     /// Keep the paint maps around the focus when the ground has texture
-    /// sets: rebuilt on a worker when the focus has moved; the first one is
-    /// built at once, so the first frame is already painted.
+    /// sets: built on a worker, again when the focus has moved. Until the
+    /// first near and far maps are there the stream is not ready
+    /// ([`WorldStream::is_ready`]), so a loading screen waits for them and
+    /// the first frame is painted (building them on the main thread held a
+    /// frame for seconds).
     fn update_paint(&mut self, world: &mut World, focus: Vec3) {
         if world
             .voxel_terrain()
@@ -2275,6 +2283,7 @@ impl WorldStream {
                 }
             }
             self.paint_centre = [None, None, None];
+            self.paint_missing = false;
             return;
         }
         let view = self.views.first().map(|v| Vec2::new(v.x, v.z));
@@ -2300,14 +2309,6 @@ impl WorldStream {
             }
             self.paint_centre[level] = Some(c);
             let gen = self.gen.clone();
-            // The first near and far maps are built at once (the first frame
-            // is painted); the far view's never holds a frame up.
-            if level < 2 && world.ground_paint()[level].is_none() {
-                let map =
-                    crate::ground_paint::PaintMap::build(c, half, cell, &|x, z| gen.paint(x, z));
-                world.set_ground_paint(level, Some(Arc::new(map)));
-                continue;
-            }
             self.inflight.insert(JobKey::Paint(level));
             let tx = self.tx.clone();
             self.pool.spawn(move || {
@@ -2316,6 +2317,8 @@ impl WorldStream {
                 let _ = tx.send(JobOut::Paint { level, map });
             });
         }
+        let paint = world.ground_paint();
+        self.paint_missing = paint[0].is_none() || paint[1].is_none();
     }
 
     fn update_water(&mut self, world: &mut World, focus: Vec3) {
@@ -3012,7 +3015,7 @@ mod tests {
         .with_terrain(move |t| t.with_ground_layers(Some(layers.clone())));
         world.set_stream(Some(stream)).unwrap();
         pump(&mut world);
-        assert!(world.ground_paint()[0].is_some(), "near paint at once");
+        assert!(world.ground_paint()[0].is_some(), "near paint before the stream is ready");
         assert!(
             world.ground_paint()[2].is_none(),
             "no far view, no third map"

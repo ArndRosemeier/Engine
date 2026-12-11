@@ -967,99 +967,156 @@ pub(crate) fn layer_arrays(
     sets: &[std::sync::Arc<crate::texgen::TextureLayer>],
     label: &str,
 ) -> [wgpu::TextureView; 3] {
+    layer_arrays_from(device, queue, &layer_mips(sets), label)
+}
+
+/// The CPU half of [`layer_arrays`]: every set's three maps with their mip
+/// chains. Heavy (seconds for a dozen 2K sets), so a loading thread makes it
+/// ahead of time ([`crate::ground_paint::GroundLayers::new`]).
+pub(crate) fn layer_mips(sets: &[std::sync::Arc<crate::texgen::TextureLayer>]) -> LayerMips {
     use super::material::{mip_chain, MapKind};
     use crate::mesh::AlbedoMap;
+    use rayon::prelude::*;
     let size = sets.first().map_or(1, |t| t.size);
-    let count = sets.len().max(1) as u32;
-    let make =
-        |kind: MapKind, pick: &dyn Fn(&crate::texgen::TextureLayer) -> Vec<u8>, flat: [u8; 4]| {
-            let maps: Vec<AlbedoMap> = if sets.is_empty() {
-                vec![AlbedoMap {
-                    width: 1,
-                    height: 1,
-                    rgba: flat.to_vec().into(),
-                }]
-            } else {
-                sets.iter()
-                    .map(|t| AlbedoMap {
+    let kinds = [MapKind::Color, MapKind::Normal, MapKind::Data];
+    let flats = [
+        [255, 255, 255, 255],
+        [128, 128, 255, 255],
+        [255, 235, 0, 255],
+    ];
+    let mut kinds_out: [Vec<MipChain>; 3] = Default::default();
+    for (k, out) in kinds_out.iter_mut().enumerate() {
+        *out = if sets.is_empty() {
+            let flat = AlbedoMap {
+                width: 1,
+                height: 1,
+                rgba: flats[k].to_vec().into(),
+            };
+            vec![mip_chain(&flat, kinds[k])]
+        } else {
+            sets.par_iter()
+                .map(|t| {
+                    let bytes = match k {
+                        0 => &t.albedo,
+                        1 => &t.normal,
+                        _ => &t.orm,
+                    };
+                    let map = AlbedoMap {
                         width: size,
                         height: size,
-                        rgba: pick(t).into(),
-                    })
-                    .collect()
-            };
-            let chains: Vec<_> = maps.iter().map(|m| mip_chain(m, kind)).collect();
-            let format = if kind == MapKind::Color {
-                wgpu::TextureFormat::Rgba8UnormSrgb
-            } else {
-                wgpu::TextureFormat::Rgba8Unorm
-            };
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: count,
-                },
-                mip_level_count: chains[0].len() as u32,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                // The BC7 encoder reads sRGB maps' raw bytes.
-                view_formats: if format == wgpu::TextureFormat::Rgba8UnormSrgb {
-                    &[wgpu::TextureFormat::Rgba8Unorm]
-                } else {
-                    &[]
-                },
-            });
-            for (layer, chain) in chains.iter().enumerate() {
-                for (level, (w, h, data)) in chain.iter().enumerate() {
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &texture,
-                            mip_level: level as u32,
-                            origin: wgpu::Origin3d {
-                                x: 0,
-                                y: 0,
-                                z: layer as u32,
-                            },
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        data,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(w * 4),
-                            rows_per_image: Some(*h),
-                        },
-                        wgpu::Extent3d {
-                            width: *w,
-                            height: *h,
-                            depth_or_array_layers: 1,
-                        },
-                    );
-                }
-            }
-            // Stored as BC7 where the GPU can: a quarter of the memory.
-            let texture = super::mipgen::get(device)
-                .and_then(|gen| {
-                    gen.bc7
-                        .as_ref()
-                        .and_then(|bc| bc.compress(device, queue, &texture, kind))
+                        rgba: bytes.clone(),
+                    };
+                    mip_chain(&map, kinds[k])
                 })
-                .unwrap_or(texture);
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
+                .collect()
         };
-    let albedo = make(MapKind::Color, &|t| t.albedo.to_vec(), [255, 255, 255, 255]);
-    let normal = make(
-        MapKind::Normal,
-        &|t| t.normal.to_vec(),
-        [128, 128, 255, 255],
-    );
-    let orm = make(MapKind::Data, &|t| t.orm.to_vec(), [255, 235, 0, 255]);
+    }
+    LayerMips {
+        size,
+        kinds: kinds_out,
+    }
+}
+
+/// One map's levels: width, height, RGBA bytes.
+pub(crate) type MipChain = Vec<(u32, u32, Vec<u8>)>;
+
+/// Texture sets' maps with their mip chains, ready to upload: per kind
+/// (albedo, normal, ORM) one chain per set.
+pub(crate) struct LayerMips {
+    size: u32,
+    kinds: [Vec<MipChain>; 3],
+}
+
+impl std::fmt::Debug for LayerMips {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "LayerMips({} sets of {} px)",
+            self.kinds[0].len(),
+            self.size
+        )
+    }
+}
+
+/// The GPU half of [`layer_arrays`]: upload made mip chains (and store them
+/// as BC7 where the GPU can).
+pub(crate) fn layer_arrays_from(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mips: &LayerMips,
+    label: &str,
+) -> [wgpu::TextureView; 3] {
+    use super::material::MapKind;
+    let size = mips.size;
+    let make = |kind: MapKind, chains: &[MipChain]| {
+        let count = chains.len().max(1) as u32;
+        let format = if kind == MapKind::Color {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: count,
+            },
+            mip_level_count: chains[0].len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            // The BC7 encoder reads sRGB maps' raw bytes.
+            view_formats: if format == wgpu::TextureFormat::Rgba8UnormSrgb {
+                &[wgpu::TextureFormat::Rgba8Unorm]
+            } else {
+                &[]
+            },
+        });
+        for (layer, chain) in chains.iter().enumerate() {
+            for (level, (w, h, data)) in chain.iter().enumerate() {
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: layer as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: Some(*h),
+                    },
+                    wgpu::Extent3d {
+                        width: *w,
+                        height: *h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
+        }
+        // Stored as BC7 where the GPU can: a quarter of the memory.
+        let texture = super::mipgen::get(device)
+            .and_then(|gen| {
+                gen.bc7
+                    .as_ref()
+                    .and_then(|bc| bc.compress(device, queue, &texture, kind))
+            })
+            .unwrap_or(texture);
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    };
+    let albedo = make(MapKind::Color, &mips.kinds[0]);
+    let normal = make(MapKind::Normal, &mips.kinds[1]);
+    let orm = make(MapKind::Data, &mips.kinds[2]);
     [albedo, normal, orm]
 }
 
