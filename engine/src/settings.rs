@@ -27,6 +27,11 @@ pub struct Settings {
     /// Window size in logical pixels (default 1920 x 1080, at least 320 x 180).
     pub width: u32,
     pub height: u32,
+    /// Open the window borderless full screen on its monitor (default off).
+    /// Leaving it (`World::set_fullscreen(false)`, Ctrl+Enter) gives the
+    /// window back at `width` x `height`. Verify and screenshot runs stay
+    /// windowed at their fixed size.
+    pub fullscreen: bool,
     /// Wait for the display's refresh (default on). Off shows the real frame
     /// rate; the examples turn it off.
     pub vsync: bool,
@@ -80,6 +85,7 @@ impl Default for Settings {
         Self {
             width: 1920,
             height: 1080,
+            fullscreen: false,
             vsync: true,
             quality: Quality::High,
             taa: true,
@@ -102,6 +108,11 @@ impl Settings {
     pub fn window(mut self, width: u32, height: u32) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+    /// Start borderless full screen (see [`Settings::fullscreen`]).
+    pub fn fullscreen(mut self, on: bool) -> Self {
+        self.fullscreen = on;
         self
     }
     pub fn vsync(mut self, on: bool) -> Self {
