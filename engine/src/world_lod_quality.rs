@@ -323,6 +323,7 @@ impl World {
             self.set_view_distance(m)?;
         }
         self.set_vsync(settings.vsync);
+        self.set_fullscreen(settings.fullscreen);
         self.set_whats_new_button(settings.whats_new_button);
         self.settings = settings.clone();
         self.env_overrides = crate::settings::Settings::env_overrides();
