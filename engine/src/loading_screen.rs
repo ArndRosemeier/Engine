@@ -105,6 +105,11 @@ impl LoadingScreen {
         }
     }
 
+    /// Let go of images the skin keeps decoded ([`UiSkin::share_images`]).
+    pub(crate) fn forget_decoded(&self) {
+        self.skin.forget_decoded();
+    }
+
     /// The skin the screen's lettering and widgets use (fonts included).
     pub fn skin(mut self, skin: &UiSkin) -> Self {
         self.skin = skin.clone();

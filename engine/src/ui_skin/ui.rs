@@ -590,10 +590,24 @@ impl<'a> SkinUi<'a> {
         // decoding it here stopped a frame for tens of milliseconds), and
         // the image shows a frame or two later. Verify and screenshot runs
         // read it at once, so their frames stay the same every time.
+        let shared = |read: &super::state::ImageRead| {
+            if let Some(d) = &self.skin.decoded {
+                let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
+                d.entry(path.to_string()).or_insert_with(|| read.clone());
+            }
+        };
+        let decoded = || {
+            let d = self.skin.decoded.as_ref()?;
+            let d = d.lock().unwrap_or_else(|e| e.into_inner());
+            d.get(path).cloned()
+        };
         let read = match st.images.get(key) {
             None => {
                 let full = self.skin.dir.join(path);
-                if crate::verify::steady_frames() || std::env::var_os("ENGINE_SCREENSHOT").is_some()
+                if let Some(read) = decoded() {
+                    Some(Ok(read))
+                } else if crate::verify::steady_frames()
+                    || std::env::var_os("ENGINE_SCREENSHOT").is_some()
                 {
                     Some(super::state::read_image(&full))
                 } else {
@@ -613,6 +627,7 @@ impl<'a> SkinUi<'a> {
         };
         match read {
             Some(Ok(read)) => {
+                shared(&read);
                 let m = super::state::image_textures(&self.ctx, read, key, options);
                 st.images.insert(key.to_string(), ImageSlot::Ready(m));
             }
