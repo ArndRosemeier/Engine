@@ -425,6 +425,16 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
     pass: the difference is the work list, and what the engine cannot draw
     becomes an engine feature. Do this for everyday views (random player
     cameras), not only the hero shot.
+13. **Almost nothing is smooth (Arnd, 2026-12-11).** Rock, earth,
+    walls, floors, wood, bark, cloth and metal are broken up at every
+    scale: chips, cracks, grain, joints, wear, stains, and small
+    things lying about. A smooth surface or a bare floor is an exception,
+    kept on purpose for things that really are smooth (polished stone,
+    glass, still water, a magic surface). When a shot looks clean beside
+    its reference, the missing detail is the work list: relief in the
+    shape, a texture set with a normal map, and dressing and clutter
+    placed by rules. A reference usually holds many times the detail of a
+    first pass, so look for it, count it, and close the gap.
 
 ## Where to find things
 
