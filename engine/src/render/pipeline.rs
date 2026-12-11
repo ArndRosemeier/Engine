@@ -2685,8 +2685,11 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         var wt = gp_weights(p.xz + warp * 1.4);
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
+        // Dug rock (carved by the game or by digging) takes these too:
+        // without them it shows only the bare rock colour.
+        var ul = 0.0;
         if gp.under_land.z > 0.5 {
-            let ul = under_land(p, n0);
+            ul = under_land(p, n0);
             if ul > 0.0 {
                 for (var k = 0; k < wt.n; k++) {
                     wt.w[k] *= 1.0 - ul;
@@ -2702,7 +2705,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         if total > 0.004 {
             let s = gp_surface(p, n0, wt, dpx, dpy);
-            let k = min(total, 1.0) * (1.0 - dug) * (1.0 - snow_w);
+            let k = min(total, 1.0) * (1.0 - dug * (1.0 - ul)) * (1.0 - snow_w);
             // Broad brightness drift so repeats do not line up far off.
             var painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
             // Far off, a layer reads as the crop standing on it (grain on a
