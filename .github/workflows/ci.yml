@@ -40,28 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The .debs are cached per runner image: apt-get update and install took 5 to 25 s a run.
-      - name: Runner image
-        if: runner.os == 'Linux'
-        id: image
-        run: echo "id=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
-      - name: Cached .debs
-        if: runner.os == 'Linux'
-        uses: actions/cache@v4
-        with:
-          path: ~/apt-debs
-          key: apt-debs-${{ steps.image.outputs.id }}-libasound2-dev-libudev-dev
       - name: Linux packages (audio, input)
         if: runner.os == 'Linux'
-        run: |
-          if ls ~/apt-debs/*.deb >/dev/null 2>&1; then
-            sudo dpkg -i ~/apt-debs/*.deb
-          else
-            sudo apt-get update
-            sudo apt-get install -y --download-only libasound2-dev libudev-dev
-            mkdir -p ~/apt-debs && cp /var/cache/apt/archives/*.deb ~/apt-debs/
-            sudo apt-get install -y libasound2-dev libudev-dev
-          fi
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         uses: dtolnay/rust-toolchain@master
