@@ -5,7 +5,7 @@ use super::stencil::{
     depth_clear_depth_stencil, portal_depth_write_depth_stencil, stencil_decr_depth_stencil,
     stencil_incr_depth_stencil,
 };
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 
 pub struct PortalGpu {
     #[expect(dead_code)]
@@ -110,7 +110,7 @@ impl PortalGpu {
         let mesh_vertex = wgpu::VertexState {
             module: &mesh_shader,
             entry_point: Some("vs_main"),
-            buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+            buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
             compilation_options: Default::default(),
         };
         Self {

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.269 (2026-12-11)
+
+- Meshes take about a quarter less video memory (96-byte vertices, same picture); a town's mesh pages go back to the card when the town is despawned (pages grouped by square kilometre); the gpu memory line, the census and the verify report show the driver's own memory use and budget and split mesh memory into geometry and instances.
+
 ## 0.268 (2026-12-11)
 
 - Name labels never cover each other: in a crowd a farther name steps up above a nearer one

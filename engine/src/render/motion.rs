@@ -197,7 +197,7 @@ impl MotionGpu {
             push_constant_ranges: &[],
         });
         let mesh = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<crate::mesh::Vertex>() as wgpu::BufferAddress,
+            array_stride: std::mem::size_of::<crate::mesh::GpuVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x3],
         };

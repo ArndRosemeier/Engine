@@ -1111,8 +1111,14 @@ impl Renderer {
                     gpu.xform_rev = entity.xform_rev;
                 }
             } else if entity.instance_of.is_none() {
-                let mut gpu =
-                    GpuMesh::upload(&self.device, &self.queue, &self.arenas, entity.mesh(), &[]);
+                let mut gpu = GpuMesh::upload(
+                    &self.device,
+                    &self.queue,
+                    &self.arenas,
+                    entity.mesh(),
+                    &[],
+                    super::geometry::SHARED_GROUP,
+                );
                 gpu.xform_rev = entity.xform_rev;
                 self.gpu_meshes.insert(id, gpu);
             }
@@ -1160,6 +1166,7 @@ impl Renderer {
                         &self.arenas,
                         entity.mesh(),
                         &self.instance_scratch,
+                        mesh_group(entity),
                     );
                     self.gpu_stats.mesh_rebuild += 1;
                     true
@@ -1196,6 +1203,7 @@ impl Renderer {
                         &self.arenas,
                         entity.mesh(),
                         &self.instance_scratch,
+                        mesh_group(entity),
                     )
                 };
                 gpu.xform_rev = entity.xform_rev;
@@ -1671,6 +1679,21 @@ fn apply_cloth_rev(prev_blend: f32, next_blend: f32, uploaded: bool, rev: &mut u
     } else {
         false
     }
+}
+
+/// Which arena pages a mesh goes in (see [`super::geometry`]): a mesh drawn
+/// in one place joins the meshes around it, so they leave together; one
+/// drawn in many places is shared.
+fn mesh_group(entity: &Entity) -> u64 {
+    let mesh = entity.mesh();
+    if entity.instanced || entity.instances.len() > 1 || mesh.positions.is_empty() {
+        return super::geometry::SHARED_GROUP;
+    }
+    let (lo, hi) = mesh.positions.iter().fold(
+        (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    );
+    super::geometry::place_group(entity.transform.transform_point3((lo + hi) * 0.5))
 }
 
 #[cfg(test)]

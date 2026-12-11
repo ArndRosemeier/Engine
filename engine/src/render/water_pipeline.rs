@@ -6,7 +6,7 @@
 //! sheet carries its depth in vertex alpha, so a hand-deep margin stays clear
 //! and a channel goes dark without a second geometry pass.
 
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::space::RenderOrigin;
 use crate::texture::WaterMaterialDesc;
 use wgpu::util::DeviceExt;
@@ -230,7 +230,7 @@ pub fn create_water_pipelines(
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {

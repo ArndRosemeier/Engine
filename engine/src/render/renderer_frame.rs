@@ -448,11 +448,37 @@ impl Renderer {
         )
     }
 
+    /// The mesh memory of [`Self::mesh_and_texture_bytes`] by part (bytes):
+    /// vertex and index pages, instance pages, the GPU cull's buffers, the
+    /// mega-instance pool.
+    pub fn mesh_parts(&self) -> [u64; 4] {
+        [
+            self.arenas.geometry.reserved_bytes(),
+            self.arenas.instances.reserved_bytes(),
+            self.instance_cull.reserved_bytes(),
+            self.mega_instances
+                .as_ref()
+                .map_or(0, |m| m.reserved_bytes()),
+        ]
+    }
+
+    /// What the driver says this program uses and may use (see
+    /// [`super::vram`]); `None` where the driver doesn't say.
+    pub fn vram(&self) -> Option<super::vram::VramBudget> {
+        super::vram::query(&self.device)
+    }
+
     /// What the renderer holds now (see [`crate::census`]).
     pub fn gpu_census(&self, frame: u64) -> crate::census::GpuCensus {
         let (mesh_bytes, texture_bytes, _, _) = self.mesh_and_texture_bytes();
         let (people, people_maps, character_maps) = self.character_bytes();
+        let [geometry, instances, cull, mega] = self.mesh_parts();
+        let vram = self.vram().unwrap_or_default();
         crate::census::GpuCensus {
+            geometry_mib: geometry >> 20,
+            instance_mib: (instances + cull + mega) >> 20,
+            vram_used_mib: vram.used >> 20,
+            vram_budget_mib: vram.budget >> 20,
             frame,
             meshes: self.gpu_meshes.len(),
             batches: self.gpu_instance_batches.len(),

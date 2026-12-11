@@ -1821,6 +1821,24 @@ same ground again: every number should level off.
 eprintln!("holds: {}", world.resource_census());
 ```
 
+**Video memory: what the driver says.** The driver does not stop a game
+at the size of the card: past its budget, Windows keeps the overflow in
+system memory and pages it in and out, and the frame rate falls (on an
+8 GB laptop card, from 60 to 10 fps) with nothing failing. The census adds
+the driver's own figures, `vram_used_mib` and `vram_budget_mib` (Vulkan's
+`VK_EXT_memory_budget`; 0 where the driver doesn't say), and splits the
+mesh memory into `gpu_geometry_mib` (vertex and index pages) and
+`gpu_instance_mib` (instance buffers). The `gpu memory` line of
+`ENGINE_FRAME_STATS` and the verify report (`memory`) show the same. Keep
+`vram_used_mib` well under `vram_budget_mib`.
+
+Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
+(normals as 16-bit fractions, colours and the coverage and overlay values
+as half floats; positions, texture coordinates and the noise scale and
+seed at full precision), and the shared vertex pages hold the meshes of
+one square kilometre each (meshes drawn in many places share their own),
+so when a game despawns a town its pages go back to the device with it.
+
 Finer knobs: `set_shadows`, `set_grass_scale`, `set_ambient_occlusion`, `set_global_illumination`,
 `set_bloom`, `set_tone_map`, `set_haze`, `set_lod_bias`, `set_view_distance`.
 

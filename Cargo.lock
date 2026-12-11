@@ -794,6 +794,7 @@ dependencies = [
  "flate2",
  "glam 0.33.12",
  "gltf",
+ "half",
  "image",
  "libc",
  "meshopt",

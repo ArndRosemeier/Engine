@@ -1989,6 +1989,14 @@ impl BuiltMesh {
         self.indices.len() / 3
     }
 
+    /// The vertices as the GPU stores them (see [`GpuVertex`]).
+    pub(crate) fn to_gpu_vertices(&self) -> Vec<GpuVertex> {
+        self.to_interleaved()
+            .into_iter()
+            .map(Vertex::to_gpu)
+            .collect()
+    }
+
     pub(crate) fn to_interleaved(&self) -> Vec<Vertex> {
         self.positions
             .iter()
@@ -2182,20 +2190,73 @@ pub(crate) struct Vertex {
     pub element: u32,
 }
 
+/// A [`Vertex`] as it lies in the GPU's vertex buffers: 96 bytes instead of
+/// 132. The shaders read the same attributes as before (the GPU widens them
+/// to 32-bit floats), so no shader changes. Kept at full precision:
+/// position, texture coordinates, and `surface`/`surface2`, which hold the
+/// noise scale and seed (a tiny error there would move a pattern). Packed:
+/// the normal as 16-bit signed fractions (error under 0.00002), the colour
+/// and `surface3..5` (orientation, profile, coverage, overlay: values
+/// around 0..10) as half floats.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuVertex {
+    pub position: [f32; 3],
+    pub normal: [i16; 4],
+    pub color: [u16; 4],
+    pub uv: [f32; 2],
+    pub surface: [f32; 4],
+    pub surface2: [f32; 4],
+    pub surface3: [u16; 4],
+    pub surface4: [u16; 4],
+    pub surface5: [u16; 4],
+    pub element: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<GpuVertex>() == 96);
+
+fn half4(v: [f32; 4]) -> [u16; 4] {
+    v.map(|x| half::f16::from_f32(x).to_bits())
+}
+
+fn snorm16(x: f32) -> i16 {
+    // NaN becomes 0.
+    (x.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
 impl Vertex {
+    /// The packed form the GPU reads (see [`GpuVertex`]).
+    pub fn to_gpu(self) -> GpuVertex {
+        let [x, y, z] = self.normal;
+        GpuVertex {
+            position: self.position,
+            normal: [snorm16(x), snorm16(y), snorm16(z), 0],
+            color: half4(self.color),
+            uv: self.uv,
+            surface: self.surface,
+            surface2: self.surface2,
+            surface3: half4(self.surface3),
+            surface4: half4(self.surface4),
+            surface5: half4(self.surface5),
+            element: self.element,
+        }
+    }
+}
+
+impl GpuVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+        array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &wgpu::vertex_attr_array![
             0 => Float32x3,
-            1 => Float32x3,
-            2 => Float32x4,
+            1 => Snorm16x4,
+            2 => Float16x4,
             3 => Float32x2,
             4 => Float32x4,
             5 => Float32x4,
-            11 => Float32x4,
-            12 => Float32x4,
-            13 => Float32x4,
+            11 => Float16x4,
+            12 => Float16x4,
+            13 => Float16x4,
             14 => Uint32,
         ],
     };
@@ -2343,5 +2404,49 @@ mod shadow_lod_tests {
             rgba: vec![255u8; 4].into(),
         });
         assert!(leafy.build().shadow_lod.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gpu_vertex_tests {
+    use super::*;
+
+    #[test]
+    fn packed_vertices_keep_what_the_shaders_read() {
+        let v = Vertex {
+            position: [1234.5678, -0.001, 7.25],
+            normal: [0.267_261, -0.534_522, 0.801_784],
+            color: [0.0031, 0.5, 1.0, 0.25],
+            uv: [513.37, -2.0001],
+            surface: [0.7, 0.1, 4.5, 3.719],
+            surface2: [0.3, 917.123_4, 0.55, 0.48],
+            surface3: [0.0, 1.0, 0.0, 9.0],
+            surface4: [0.1, 0.9, 0.2, 2.375],
+            surface5: [0.25, 0.8, 0.6, 0.0],
+            element: 0x3000_0005,
+        };
+        let g = v.to_gpu();
+        // Untouched: position, uv, noise scale and seed, element.
+        assert_eq!(g.position, v.position);
+        assert_eq!(g.uv, v.uv);
+        assert_eq!(g.surface, v.surface);
+        assert_eq!(g.surface2, v.surface2);
+        assert_eq!(g.element, v.element);
+        for i in 0..3 {
+            assert!((f32::from(g.normal[i]) / 32767.0 - v.normal[i]).abs() < 2e-5);
+        }
+        let back = |h: [u16; 4]| h.map(|b| half::f16::from_bits(b).to_f32());
+        let near = |a: [f32; 4], b: [f32; 4]| {
+            a.iter()
+                .zip(b)
+                .all(|(x, y)| (x - y).abs() <= y.abs() * 1e-3 + 1e-6)
+        };
+        assert!(near(back(g.color), v.color));
+        assert!(near(back(g.surface3), v.surface3));
+        assert!(near(back(g.surface4), v.surface4));
+        assert!(near(back(g.surface5), v.surface5));
+        // Profiles and whole numbers come back exactly.
+        assert_eq!(back(g.surface3)[3], 9.0);
+        assert_eq!(back(g.surface4)[3], 2.375);
     }
 }

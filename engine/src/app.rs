@@ -371,16 +371,29 @@ impl App {
                 if let Some(r) = self.renderer.as_ref() {
                     let (meshes, textures, n_meshes, n_textures) = r.mesh_and_texture_bytes();
                     let (people, people_maps, n_people_maps) = r.character_bytes();
+                    let [geometry, instances, cull, mega] = r.mesh_parts();
+                    let vram = r.vram();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {}, instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}{}",
                         meshes >> 20,
+                        geometry >> 20,
+                        instances >> 20,
+                        cull >> 20,
+                        mega >> 20,
                         textures >> 20,
                         people >> 20,
                         people_maps >> 20,
                         r.device()
                             .generate_allocator_report()
                             .map(|a| format!(", {} MiB allocated", a.total_allocated_bytes >> 20))
-                            .unwrap_or_default()
+                            .unwrap_or_default(),
+                        vram.map(|v| format!(
+                            "; driver: {} of {} MiB budget ({}%)",
+                            v.used >> 20,
+                            v.budget >> 20,
+                            v.used * 100 / v.budget.max(1)
+                        ))
+                        .unwrap_or_default()
                     );
                 }
             }

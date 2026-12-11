@@ -48,6 +48,7 @@ pub(crate) mod taa;
 mod terrain_pipeline;
 mod terrain_shadow;
 mod voxel_terrain;
+pub(crate) mod vram;
 mod water_gpu;
 mod water_pipeline;
 // `impl Renderer`, by topic.

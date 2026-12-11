@@ -9,6 +9,7 @@ description = "Minimal procedural 3D engine (wgpu)"
 workspace = true
 
 [dependencies]
+half = "2.7"
 bytemuck = { workspace = true }
 clipper2-rust = { workspace = true }
 egui = { workspace = true }
