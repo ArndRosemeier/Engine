@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.281 (2026-12-11)
+## 0.282 (2026-12-11)
 
 - Starting at a big town no longer holds one loading frame for 7 s: the ground paint maps are built on the stream's workers (the stream waits for them before it is ready), and the ground texture sets' mip levels are made by GroundLayers::new on the loading thread. The hitch log names the parts of the stream update and the terrain sync.
+
+## 0.281 (2026-12-11)
+
+- CI no longer rebuilds the vendored wgpu every run when it has not changed
 
 ## 0.280 (2026-12-11)
 
