@@ -86,7 +86,9 @@ impl World {
         let eye = self.camera.eye();
         let to_screen = |p: Vec2| screen.min + egui::vec2(p.x, p.y);
         let on_screen = |p: Vec2| p.x > -200.0 && p.x < w + 200.0 && p.y > -50.0 && p.y < h + 50.0;
-        let mut shown = 0;
+        // The labels in view, nearest first: a nearer name keeps its place
+        // and one behind it that would cover it steps up above it.
+        let mut items: Vec<(Vec2, f32, String, f32, Color, f32)> = Vec::new();
         for (id, label) in self.query::<Label>() {
             let Some(m) = self.matrix_of(id) else {
                 continue;
@@ -110,17 +112,26 @@ impl World {
             // Fade out over the last quarter of the range; shrink a little far away.
             let fade = ((label.max_distance - dist) / (label.max_distance * 0.25)).clamp(0.0, 1.0);
             let size = label.size * (12.0 / dist.max(1.0)).clamp(0.7, 1.0);
+            items.push((p, dist, label.text.clone(), size, label.color, fade));
+        }
+        items.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let boxes: Vec<(Vec2, Vec2)> = items
+            .iter()
+            .map(|(p, _, text, size, ..)| (*p, label_box(text, *size)))
+            .collect();
+        let placed = place_labels(&boxes);
+        for ((_, _, text, size, color, fade), p) in items.iter().zip(placed) {
             crate::hud::shadowed_text(
                 &painter,
                 to_screen(p),
                 egui::Align2::CENTER_BOTTOM,
-                &label.text,
-                size,
-                label.color,
-                fade,
+                text,
+                *size,
+                *color,
+                *fade,
             );
-            shown += 1;
         }
+        let shown = items.len();
         for f in &self.float_texts {
             let (at, alpha) = f.now();
             if let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) {
@@ -137,6 +148,33 @@ impl World {
         }
         self.labels_on_screen = shown;
     }
+}
+
+/// About how big a label's text is on screen (px): wide and tall.
+fn label_box(text: &str, size: f32) -> Vec2 {
+    Vec2::new(text.chars().count() as f32 * size * 0.55 + 4.0, size * 1.2)
+}
+
+/// Where labels go so none covers another: `boxes` are (bottom centre,
+/// size) nearest first; each keeps its place unless it would overlap one
+/// placed before it, then it steps up above that one (at most a few rows,
+/// so a crowd's names stack instead of flying off).
+pub(crate) fn place_labels(boxes: &[(Vec2, Vec2)]) -> Vec<Vec2> {
+    let mut placed: Vec<(Vec2, Vec2)> = Vec::with_capacity(boxes.len());
+    for &(at, size) in boxes {
+        let mut p = at;
+        for _ in 0..6 {
+            let hit = placed.iter().find(|(q, s)| {
+                (p.x - q.x).abs() * 2.0 < size.x + s.x && p.y > q.y - s.y && p.y - size.y < q.y
+            });
+            match hit {
+                Some((q, s)) => p.y = q.y - s.y,
+                None => break,
+            }
+        }
+        placed.push((p, size));
+    }
+    placed.into_iter().map(|(p, _)| p).collect()
 }
 
 #[inline]

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.268 (2026-12-11)
+
+- Name labels never cover each other: in a crowd a farther name steps up above a nearer one
+
 ## 0.267 (2026-12-10)
 
 - Fire-charred woods: Decay::char_m blackens a tree's bark from the foot up, deadwood_model_charred burns stumps and logs
