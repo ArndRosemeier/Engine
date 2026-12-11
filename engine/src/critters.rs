@@ -913,6 +913,44 @@ fn roofed(world: &World, p: Vec3) -> bool {
     world.roof_over(p, ROOF_M)
 }
 
+/// [`roofed`] remembered on a half-metre grid for a few seconds: every
+/// butterfly asks it twice a frame, and on streamed voxel ground each ask
+/// casts a 14 m ray through the land's density (about 10 ms a frame in
+/// a town on a laptop, 2026-12-11). Roofs stand still; the memo is
+/// forgotten every [`ROOF_MEMO_S`] for those that come and go.
+#[derive(Default)]
+struct RoofMemo(std::sync::Mutex<HashMap<(i32, i32, i32), bool>>);
+
+/// Grid of the roof memo (m).
+const ROOF_CELL_M: f32 = 0.5;
+/// How long a remembered roof stands (s).
+const ROOF_MEMO_S: f32 = 5.0;
+
+impl RoofMemo {
+    fn roofed(&self, world: &World, p: Vec3) -> bool {
+        let key = (
+            (p.x / ROOF_CELL_M).floor() as i32,
+            (p.y / ROOF_CELL_M).floor() as i32,
+            (p.z / ROOF_CELL_M).floor() as i32,
+        );
+        let mut memo = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *memo.entry(key).or_insert_with(|| {
+            roofed(
+                world,
+                Vec3::new(
+                    (key.0 as f32 + 0.5) * ROOF_CELL_M,
+                    (key.1 as f32 + 0.5) * ROOF_CELL_M,
+                    (key.2 as f32 + 0.5) * ROOF_CELL_M,
+                ),
+            )
+        })
+    }
+
+    fn forget(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 /// Kinds of songbird a flock can be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Songbird {
@@ -941,6 +979,8 @@ pub struct Critters {
     /// Whether moths were out when the lamps were last looked over.
     moths_on: bool,
     takeoffs: u32,
+    roofs: RoofMemo,
+    roofs_since: f32,
     rng: Rng,
     /// Instanced entities: [species][frame].
     butterfly_ents: Vec<Vec<EntityId>>,
@@ -971,6 +1011,8 @@ impl Critters {
             moths_on: false,
             takeoffs: 0,
             rng: Rng::new(seed ^ 0x5151),
+            roofs: RoofMemo::default(),
+            roofs_since: 0.0,
             butterfly_ents: Vec::new(),
             moth_ents: Vec::new(),
             bird_ents: Vec::new(),
@@ -1157,6 +1199,10 @@ impl Critters {
         }
         let dt = dt.min(0.1);
         self.time += dt;
+        if self.time - self.roofs_since > ROOF_MEMO_S {
+            self.roofs.forget();
+            self.roofs_since = self.time;
+        }
         let daylight = scene.daylight.clamp(0.0, 1.0);
         let day = daylight > 0.45;
         let dark = daylight < 0.3;
@@ -1173,13 +1219,20 @@ impl Critters {
                 }
             }
         }
+        let mut t = std::time::Instant::now();
         self.cells_round(world, ground, scene.focus, day, dark)?;
+        world.step_spans.mark("critters.cells", &mut t);
         self.moths_round(world, scene.focus, dark, dt);
+        world.step_spans.mark("critters.moths", &mut t);
         let startles = std::mem::take(&mut self.startles);
         self.step_flutters(world, ground, scene, &startles, dt);
+        world.step_spans.mark("critters.flutters", &mut t);
         self.step_flocks(world, ground, scene, &startles, dt);
+        world.step_spans.mark("critters.flocks", &mut t);
         self.fill_places();
-        self.draw(world)
+        let drawn = self.draw(world);
+        world.step_spans.mark("critters.draw", &mut t);
+        drawn
     }
 
     fn cells_round(
@@ -1587,6 +1640,7 @@ impl Critters {
     ) {
         let shy = self.settings.shy_m;
         let mut rng = self.rng;
+        let roofs = &self.roofs;
         let scared_at = |p: Vec3| -> Option<Vec3> {
             for m in scene.movers {
                 if (*m - p).length_squared() < shy * shy {
@@ -1632,7 +1686,7 @@ impl Critters {
                         let aim = Vec3::new(x, base + rng.range(lo, hi), z);
                         // A butterfly keeps its old aim rather than fly in
                         // under a roof (a moth stays by its lamp anyway).
-                        if f.lamp.is_some() || !roofed(world, aim) {
+                        if f.lamp.is_some() || !roofs.roofed(world, aim) {
                             f.aim = aim;
                         }
                     }
@@ -1656,7 +1710,7 @@ impl Critters {
                     f.pos.y += (f.phase).sin() * 0.25 * dt;
                     // A butterfly turns back at an eave or a wall, whatever
                     // it was after or fleeing from.
-                    if f.lamp.is_none() && roofed(world, f.pos) {
+                    if f.lamp.is_none() && roofs.roofed(world, f.pos) {
                         f.pos = was;
                         f.vel = Vec3::new(-f.vel.x, f.vel.y, -f.vel.z);
                         f.aim = was + f.vel.with_y(0.0).normalize_or_zero() * 2.0;
@@ -1701,6 +1755,7 @@ impl Critters {
         let keep = (s.radius_m * 1.6).powi(2);
         let focus = scene.focus;
         let mut takeoffs = 0;
+        let roofs = &self.roofs;
         for flock in &mut self.flocks {
             let mut threat: Option<Vec3> = None;
             if flock.state == FlockState::Ground {
@@ -1737,7 +1792,7 @@ impl Critters {
                     let h = ground.habitat(p.x, p.z);
                     let at = Vec3::new(p.x, ground.perch(p.x, p.z), p.z);
                     if matches!(h, Habitat::Meadow | Habitat::Town)
-                        && !roofed(world, at + Vec3::Y * BIRD_EYE_M)
+                        && !roofs.roofed(world, at + Vec3::Y * BIRD_EYE_M)
                     {
                         target = Some(at);
                         break;
@@ -1779,7 +1834,7 @@ impl Critters {
                             let mut to = b.pos + step;
                             to.y = ground.perch(to.x, to.z);
                             // Not through a doorway or a wall into a house.
-                            if !roofed(world, to + Vec3::Y * BIRD_EYE_M) {
+                            if !roofs.roofed(world, to + Vec3::Y * BIRD_EYE_M) {
                                 b.pos = to;
                                 if step.length_squared() > 1e-6 {
                                     b.yaw = step.x.atan2(step.z).to_degrees();

@@ -20,6 +20,10 @@ pub(crate) struct AutoAudio {
     /// Acoustics last worked out (recomputed a few times a second).
     acoustics: Option<Acoustics>,
     acoustics_timer: f32,
+    /// The rays of the acoustics being worked out: from where, how many
+    /// are cast, and how far each went (one ray a frame: in a town on
+    /// voxel ground six rays at once took 9 ms).
+    probe: Option<(Vec3, usize, [Option<f32>; ACOUSTIC_RAYS])>,
     occlusion_cursor: usize,
     water_timer: f32,
     river: Option<SoundId>,
@@ -305,11 +309,25 @@ impl World {
 
         // Acoustics, a few times a second.
         self.auto_audio.acoustics_timer -= dt;
-        if self.auto_audio.acoustics.is_none() || self.auto_audio.acoustics_timer <= 0.0 {
+        if self.auto_audio.acoustics.is_none() {
             self.auto_audio.acoustics_timer = 0.2;
             self.auto_audio.acoustics = Some(self.acoustics_at(listener.pos));
-            self.step_spans.mark("audio.acoustics", &mut t);
+        } else if self.auto_audio.probe.is_none() && self.auto_audio.acoustics_timer <= 0.0 {
+            self.auto_audio.acoustics_timer = 0.2;
+            match self.acoustics_known(listener.pos) {
+                Some(a) => self.auto_audio.acoustics = Some(a),
+                None => self.auto_audio.probe = Some((listener.pos, 0, [None; ACOUSTIC_RAYS])),
+            }
         }
+        if let Some((at, k, mut hits)) = self.auto_audio.probe.take() {
+            hits[k] = self.acoustic_ray(at, k);
+            if k + 1 == ACOUSTIC_RAYS {
+                self.auto_audio.acoustics = Some(acoustics_from_rays(&hits));
+            } else {
+                self.auto_audio.probe = Some((at, k + 1, hits));
+            }
+        }
+        self.step_spans.mark("audio.acoustics", &mut t);
 
         self.auto_audio.water_timer -= dt;
         if self.auto_audio.water_timer <= 0.0 {
@@ -326,56 +344,36 @@ impl World {
     /// What the space at `p` sounds like: under water, in a room, in a
     /// cave or in the open.
     pub fn acoustics_at(&self, p: Vec3) -> Acoustics {
+        if let Some(a) = self.acoustics_known(p) {
+            return a;
+        }
+        let hits: Vec<Option<f32>> = (0..ACOUSTIC_RAYS)
+            .map(|k| self.acoustic_ray(p, k))
+            .collect();
+        acoustics_from_rays(&hits)
+    }
+
+    /// The acoustics at `p` when no rays are needed: under water or in a room.
+    fn acoustics_known(&self, p: Vec3) -> Option<Acoustics> {
         if self.water().is_some_and(|w| w.is_submerged(p)) {
-            return Acoustics::UNDERWATER;
+            return Some(Acoustics::UNDERWATER);
         }
-        if let Some(room) = self.room_at(p) {
-            if let Some(r) = self.auto_audio.room_reverb.get(&room) {
-                return Acoustics::with_reverb(*r);
-            }
-            let volume = self.room(room).map_or(100.0, |r| r.volume());
-            // Small rooms sound like rooms, big ones like halls.
-            let t = ((volume.max(1.0).ln() - 150f32.ln()) / (4000f32.ln() - 150f32.ln()))
-                .clamp(0.0, 1.0);
-            return Acoustics::with_reverb(Reverb::ROOM.lerp(Reverb::HALL, t));
+        let room = self.room_at(p)?;
+        if let Some(r) = self.auto_audio.room_reverb.get(&room) {
+            return Some(Acoustics::with_reverb(*r));
         }
-        // Enclosed by ground on most sides: a cave (or a narrow gorge).
-        let dirs = [
-            Vec3::Y,
-            Vec3::new(1.0, 0.3, 0.0),
-            Vec3::new(-1.0, 0.3, 0.0),
-            Vec3::new(0.0, 0.3, 1.0),
-            Vec3::new(0.0, 0.3, -1.0),
-            Vec3::new(0.7, 0.7, 0.7),
-        ];
-        let reach = 40.0;
-        let mut hits = 0;
-        let mut up_hit = false;
-        let mut total = 0.0;
-        for (i, d) in dirs.iter().enumerate() {
-            if let Some(h) = self.ground_ray(p, d.normalize(), reach) {
-                hits += 1;
-                total += h.distance;
-                if i == 0 {
-                    up_hit = true;
-                }
-            }
-        }
-        if up_hit && hits >= 4 {
-            let mean = total / hits as f32;
-            let size = (mean / 25.0).clamp(0.0, 1.0);
-            let small_cave = Reverb {
-                size: 0.65,
-                damping: 0.3,
-                wet: 0.35,
-                predelay_ms: 10.0,
-            };
-            return Acoustics::with_reverb(small_cave.lerp(Reverb::CAVE, size));
-        }
-        if hits >= 3 {
-            return Acoustics::with_reverb(Reverb::OUTDOORS.lerp(Reverb::ROOM, 0.4));
-        }
-        Acoustics::OUTDOORS
+        let volume = self.room(room).map_or(100.0, |r| r.volume());
+        // Small rooms sound like rooms, big ones like halls.
+        let t =
+            ((volume.max(1.0).ln() - 150f32.ln()) / (4000f32.ln() - 150f32.ln())).clamp(0.0, 1.0);
+        Some(Acoustics::with_reverb(Reverb::ROOM.lerp(Reverb::HALL, t)))
+    }
+
+    /// How far ray `k` of [`ACOUSTIC_DIRS`] from `p` goes before it meets
+    /// the ground (within 40 m).
+    fn acoustic_ray(&self, p: Vec3, k: usize) -> Option<f32> {
+        self.ground_ray(p, ACOUSTIC_DIRS[k].normalize(), 40.0)
+            .map(|h| h.distance)
     }
 
     /// Keep a stream/river loop and a surf loop where the water near the
@@ -470,6 +468,40 @@ impl World {
         self.audio.set_volume(id, loudness * gain);
         Some(id)
     }
+}
+
+/// The rays that tell a cave (or a narrow gorge) from the open: up, four
+/// ways round a little upwards, and one up at a slant.
+const ACOUSTIC_RAYS: usize = 6;
+const ACOUSTIC_DIRS: [Vec3; ACOUSTIC_RAYS] = [
+    Vec3::Y,
+    Vec3::new(1.0, 0.3, 0.0),
+    Vec3::new(-1.0, 0.3, 0.0),
+    Vec3::new(0.0, 0.3, 1.0),
+    Vec3::new(0.0, 0.3, -1.0),
+    Vec3::new(0.7, 0.7, 0.7),
+];
+
+/// Enclosed by ground on most sides: a cave; on some: a gorge; else the open.
+fn acoustics_from_rays(hits: &[Option<f32>]) -> Acoustics {
+    let found: Vec<f32> = hits.iter().flatten().copied().collect();
+    let up_hit = hits.first().is_some_and(|h| h.is_some());
+    let n = found.len();
+    if up_hit && n >= 4 {
+        let mean = found.iter().sum::<f32>() / n as f32;
+        let size = (mean / 25.0).clamp(0.0, 1.0);
+        let small_cave = Reverb {
+            size: 0.65,
+            damping: 0.3,
+            wet: 0.35,
+            predelay_ms: 10.0,
+        };
+        return Acoustics::with_reverb(small_cave.lerp(Reverb::CAVE, size));
+    }
+    if n >= 3 {
+        return Acoustics::with_reverb(Reverb::OUTDOORS.lerp(Reverb::ROOM, 0.4));
+    }
+    Acoustics::OUTDOORS
 }
 
 #[cfg(test)]
