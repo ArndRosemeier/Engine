@@ -28,7 +28,8 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { workspace = true }
-wgpu = { workspace = true }
+# `counters`: buffer and texture memory the driver layer holds (the census).
+wgpu = { workspace = true, features = ["counters"] }
 # Checks custom material shader code when it is added (same version wgpu uses).
 naga = { version = "25.0.1", features = ["wgsl-in"] }
 winit = { workspace = true }

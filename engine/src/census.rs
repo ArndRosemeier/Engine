@@ -53,6 +53,13 @@ pub struct GpuCensus {
     /// `render::vram`).
     pub vram_used_mib: u64,
     pub vram_budget_mib: u64,
+    /// Every GPU buffer and every texture the program holds (render
+    /// targets, shadow maps and all), as wgpu's driver layer counts them.
+    pub buffer_mib: u64,
+    pub all_texture_mib: u64,
+    /// Blocks of device memory taken from the driver. Buffers and textures
+    /// are cut from blocks; a block goes back only when all of it is free.
+    pub memory_blocks: u64,
 }
 
 /// See the module docs.
@@ -105,6 +112,9 @@ impl ResourceCensus {
             ("gpu_instance_mib", g.instance_mib),
             ("vram_used_mib", g.vram_used_mib),
             ("vram_budget_mib", g.vram_budget_mib),
+            ("gpu_buffer_mib", g.buffer_mib),
+            ("gpu_all_texture_mib", g.all_texture_mib),
+            ("gpu_memory_blocks", g.memory_blocks),
         ]
     }
 }

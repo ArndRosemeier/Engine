@@ -373,8 +373,9 @@ impl App {
                     let (people, people_maps, n_people_maps) = r.character_bytes();
                     let [geometry, instances, cull, mega] = r.mesh_parts();
                     let vram = r.vram();
+                    let (n_buf, buf, n_tex, tex, blocks) = r.hal_memory();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {}, instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}{}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {}, instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks{}",
                         meshes >> 20,
                         geometry >> 20,
                         instances >> 20,
@@ -387,6 +388,8 @@ impl App {
                             .generate_allocator_report()
                             .map(|a| format!(", {} MiB allocated", a.total_allocated_bytes >> 20))
                             .unwrap_or_default(),
+                        buf >> 20,
+                        tex >> 20,
                         vram.map(|v| format!(
                             "; driver: {} of {} MiB budget ({}%)",
                             v.used >> 20,

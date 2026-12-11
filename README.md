@@ -1830,14 +1830,21 @@ the driver's own figures, `vram_used_mib` and `vram_budget_mib` (Vulkan's
 mesh memory into `gpu_geometry_mib` (vertex and index pages) and
 `gpu_instance_mib` (instance buffers). The `gpu memory` line of
 `ENGINE_FRAME_STATS` and the verify report (`memory`) show the same. Keep
-`vram_used_mib` well under `vram_budget_mib`.
+`vram_used_mib` well under `vram_budget_mib`. `gpu_buffer_mib` and
+`gpu_all_texture_mib` count every buffer and texture the program holds
+(render targets and shadow maps too), and `gpu_memory_blocks` the blocks of
+device memory they are cut from; `examples/town_churn` draws a town, takes
+it out and checks that all of it comes back.
 
 Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
 (normals as 16-bit fractions, colours and the coverage and overlay values
 as half floats; positions, texture coordinates and the noise scale and
 seed at full precision), and the shared vertex pages hold the meshes of
 one square kilometre each (meshes drawn in many places share their own),
-so when a game despawns a town its pages go back to the device with it.
+so when a game despawns a town its pages go back to the device with it
+(a town's LOD sets count as one place too). Buffers and textures are cut
+from blocks of at most 64 MiB, so freed memory goes back to the driver
+instead of keeping a half-used 512 MiB block.
 
 Finer knobs: `set_shadows`, `set_grass_scale`, `set_ambient_occlusion`, `set_global_illumination`,
 `set_bloom`, `set_tone_map`, `set_haze`, `set_lod_bias`, `set_view_distance`.
@@ -1938,6 +1945,7 @@ cargo run --release -p <name>
 | `loading_screen` | A loading screen that keeps moving on its own thread while the game loads in big blocking steps |
 | `cliff_faces` | Gorge walls in beds and jointed blocks: rock on steep streamed ground (CliffFace) |
 | `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
+| `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

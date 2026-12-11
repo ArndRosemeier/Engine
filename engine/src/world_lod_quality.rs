@@ -68,6 +68,12 @@ impl World {
         Ok(self.add_lod_set(ids))
     }
 
+    /// The places a LOD set's level entity `id` is drawn at, when it is one.
+    pub(crate) fn lod_places_of(&self, id: EntityId) -> Option<&[crate::place::MeshInstance]> {
+        let (lod, _) = self.lod_members.get(&id)?;
+        self.lods.get(lod).map(|set| set.places.as_slice())
+    }
+
     /// Registers spawned level entities as a new, empty LOD set.
     fn add_lod_set(&mut self, ids: Vec<(EntityId, f32)>) -> LodId {
         let id = LodId(self.next_lod);

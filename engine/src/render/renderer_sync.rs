@@ -300,14 +300,14 @@ impl Renderer {
             // Prototypes first so like-entities can share their GPU vertex buffers.
             for (id, entity) in world.entities() {
                 if entity.instance_of.is_none() {
-                    self.sync_entity_mesh(id, entity);
+                    self.sync_entity_mesh(world, id, entity);
                 }
             }
             match world.instance_submit() {
                 InstanceSubmit::CpuIndexed => {
                     for (id, entity) in world.entities() {
                         if entity.instance_of.is_some() {
-                            self.sync_entity_mesh(id, entity);
+                            self.sync_entity_mesh(world, id, entity);
                         }
                     }
                 }
@@ -937,7 +937,7 @@ impl Renderer {
             let Ok(entity) = world.entity(id) else {
                 continue;
             };
-            self.sync_entity_mesh(id, entity);
+            self.sync_entity_mesh(world, id, entity);
             let Some(gpu) = self.gpu_meshes.get(&id) else {
                 continue;
             };
@@ -1084,7 +1084,7 @@ impl Renderer {
                 continue;
             };
             if entity.instance_of.is_none() || !gpu_batches {
-                self.sync_entity_mesh(id, entity);
+                self.sync_entity_mesh(world, id, entity);
             }
             if gpu_batches && entity.instanced {
                 prototypes.push(entity.instance_of.unwrap_or(id));
@@ -1103,7 +1103,7 @@ impl Renderer {
         }
     }
 
-    pub(super) fn sync_entity_mesh(&mut self, id: EntityId, entity: &Entity) {
+    pub(super) fn sync_entity_mesh(&mut self, world: &World, id: EntityId, entity: &Entity) {
         if entity.instanced && entity.instances.is_empty() {
             if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
                 if gpu.xform_rev != entity.xform_rev {
@@ -1117,7 +1117,7 @@ impl Renderer {
                     &self.arenas,
                     entity.mesh(),
                     &[],
-                    super::geometry::SHARED_GROUP,
+                    mesh_group(world, id, entity),
                 );
                 gpu.xform_rev = entity.xform_rev;
                 self.gpu_meshes.insert(id, gpu);
@@ -1166,7 +1166,7 @@ impl Renderer {
                         &self.arenas,
                         entity.mesh(),
                         &self.instance_scratch,
-                        mesh_group(entity),
+                        mesh_group(world, id, entity),
                     );
                     self.gpu_stats.mesh_rebuild += 1;
                     true
@@ -1203,7 +1203,7 @@ impl Renderer {
                         &self.arenas,
                         entity.mesh(),
                         &self.instance_scratch,
-                        mesh_group(entity),
+                        mesh_group(world, id, entity),
                     )
                 };
                 gpu.xform_rev = entity.xform_rev;
@@ -1682,18 +1682,44 @@ fn apply_cloth_rev(prev_blend: f32, next_blend: f32, uploaded: bool, rev: &mut u
 }
 
 /// Which arena pages a mesh goes in (see [`super::geometry`]): a mesh drawn
-/// in one place joins the meshes around it, so they leave together; one
-/// drawn in many places is shared.
-fn mesh_group(entity: &Entity) -> u64 {
+/// within one square kilometre (a single entity, or a LOD set or instanced
+/// mesh whose places lie close together, such as a town's buildings) joins
+/// the meshes around it, so they leave together; one drawn across a wider
+/// area is shared.
+fn mesh_group(world: &World, id: EntityId, entity: &Entity) -> u64 {
+    use super::geometry::{place_group, PLACE_CELL_M, SHARED_GROUP};
     let mesh = entity.mesh();
-    if entity.instanced || entity.instances.len() > 1 || mesh.positions.is_empty() {
-        return super::geometry::SHARED_GROUP;
+    if mesh.positions.is_empty() {
+        return SHARED_GROUP;
     }
     let (lo, hi) = mesh.positions.iter().fold(
         (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
     );
-    super::geometry::place_group(entity.transform.transform_point3((lo + hi) * 0.5))
+    let middle = (lo + hi) * 0.5;
+    let mut at = Vec::new();
+    if let Some(places) = world.lod_places_of(id) {
+        at.extend(places.iter().map(|p| p.transform));
+    } else if entity.instanced {
+        at.extend(entity.instances.iter().map(|p| p.transform));
+    } else {
+        at.push(entity.transform);
+    }
+    if at.is_empty() {
+        return SHARED_GROUP;
+    }
+    let (lo, hi) = at.iter().fold(
+        (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
+        |(lo, hi), t| {
+            let p = t.transform_point3(middle);
+            (lo.min(p), hi.max(p))
+        },
+    );
+    let size = hi - lo;
+    if size.x > PLACE_CELL_M || size.z > PLACE_CELL_M {
+        return SHARED_GROUP;
+    }
+    place_group((lo + hi) * 0.5)
 }
 
 #[cfg(test)]
