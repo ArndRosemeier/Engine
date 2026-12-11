@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.274 (2026-12-11)
 
-- Agent rule 13: almost nothing is smooth
+- A UI skin made with share_images() keeps the pictures it reads decoded for all its copies: a loading screen shows on its first frame what the game showed before it (the same pictures), with no gap; they are let go when the screen has faded
 
 ## 0.273 (2026-12-11)
 

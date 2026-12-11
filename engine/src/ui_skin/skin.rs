@@ -182,6 +182,9 @@ pub struct UiSkin {
     /// Folder of the skin file: texture and font paths are relative to it.
     pub(crate) dir: PathBuf,
     pub(crate) cache: Arc<std::sync::Mutex<super::state::SkinState>>,
+    /// Images already read and decoded, shared by every copy of the skin,
+    /// [`detached`](Self::detached) ones too ([`UiSkin::share_images`]).
+    pub(crate) decoded: Option<super::state::DecodedImages>,
 }
 
 impl std::fmt::Debug for UiSkin {
@@ -232,6 +235,30 @@ impl UiSkin {
         UiSkin {
             cache: Default::default(),
             ..self.clone()
+        }
+    }
+
+    /// The same skin, keeping the images it reads decoded in memory where
+    /// every copy of it finds them, [`detached`](Self::detached) ones
+    /// included. A copy that draws into another egui context (the loading
+    /// screen's thread) then has an image on its first frame when another
+    /// copy read it before, instead of reading the file again: a picture
+    /// that shows before a loading screen starts shows on it at once, with
+    /// no gap. The decoded pixels stay in memory until
+    /// [`forget_decoded`](Self::forget_decoded) (the engine calls it when a
+    /// loading screen has faded out).
+    pub fn share_images(mut self) -> UiSkin {
+        if self.decoded.is_none() {
+            self.decoded = Some(Default::default());
+        }
+        self
+    }
+
+    /// Let go of the decoded images kept by [`share_images`](Self::share_images)
+    /// (textures already made stay).
+    pub fn forget_decoded(&self) {
+        if let Some(d) = &self.decoded {
+            d.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
     }
 
@@ -355,6 +382,7 @@ impl UiSkin {
             reduced_motion: false,
             dir: dir.to_path_buf(),
             cache: Default::default(),
+            decoded: None,
         })
     }
 
