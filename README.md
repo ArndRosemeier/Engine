@@ -1955,6 +1955,45 @@ pipelines are also saved to disk (`%LOCALAPPDATA%\Engine\pipelines` on
 Windows, `~/.cache/engine/pipelines` on Linux), so the next launch skips the
 driver compile. Nothing to call: it is automatic.
 
+### Comparing return trips
+
+Set `ENGINE_FRAME_CAPTURE` to a **new** CSV file path and close the game normally
+after the run. The file is reserved at startup. The engine buffers up to 180,000
+intervals in memory and writes them on exit. A longer run saves the first 180,000
+and reports an error. A forced stop can leave the file empty.
+
+```sh
+ENGINE_FRAME_CAPTURE=trip.csv cargo run --release -p hello_mesh
+python tools/frame_capture.py trip.csv
+```
+
+For a streamed world, start near a landmark, travel at least 600 m from it and
+return within 50 m. Pause at home for a few seconds so the memory counters can
+settle, then repeat. Use a fixed render scale, the same seed and the same route
+across builds. To split the CSV into trips, run
+
+```sh
+python tools/frame_capture.py trip.csv --away 600 --radius 50
+```
+
+The first camera position is home unless you pass `--home X Z`. Distances use
+the camera's horizontal position. Each lap starts on departure and includes
+the rest after returning. Short trips and incomplete returns are marked separately.
+
+- **Frame times** use the interval between consecutive successful window image
+  acquisitions during play. Loading screens and the first acquisition after
+  loading are excluded. The summary gives nearest-rank percentiles and counts
+  intervals of at least 25 ms. The game's fixed or smoothed time step has no
+  effect on the measurement.
+- **Attribution** uses the frame number in the hitch log. Compare nearby frames
+  too. An acquisition interval spans parts of two frames, while the hitch log
+  tests work plus time between frames. The CSV includes phase times, camera
+  position, parked mesh count, new and rebuilt meshes and render scale.
+- **GPU memory** uses the existing census every 30 frames. Blanks are unsampled.
+  The summary shows sampled peak and last values per group. Shorter spikes can
+  escape sampling. Driver usage is unavailable on some systems. Geometry is
+  included in buffers, so these columns should never be added together.
+
 ## Generators
 
 | Module | Makes |
@@ -2093,6 +2132,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_DOF=0\|1` | Depth of field off whatever the game asked, or on with the defaults (auto focus) |
 | `ENGINE_MOTION_BLUR=0\|1` | Motion blur off whatever the game asked, or on with the defaults |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
+| `ENGINE_FRAME_CAPTURE` | New CSV path for [whole-run frame times and memory](#comparing-return-trips), saved on normal exit |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |
 | `ENGINE_FIXED_DT=0.016` | Every frame steps exactly this long, so two runs show the same frame (for picture comparisons) |

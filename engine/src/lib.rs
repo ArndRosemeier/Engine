@@ -66,6 +66,7 @@ pub mod error;
 pub mod fluid;
 pub mod fly;
 pub mod fracture;
+mod frame_capture;
 mod frame_clock;
 pub mod fx;
 pub mod fx_lines;

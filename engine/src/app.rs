@@ -85,6 +85,7 @@ struct App {
     tick_spans: Vec<(&'static str, f32)>,
     cpu_trace: Option<crate::cpu_trace::CpuTrace>,
     clock: crate::frame_clock::FrameClock,
+    frame_capture: Option<crate::frame_capture::FrameCapture>,
     frame_stats: Option<crate::frame_clock::FrameStats>,
     pacer: crate::frame_clock::FramePacer,
     refresh_hz: Option<f32>,
@@ -185,6 +186,10 @@ impl App {
             tick_spans: Vec::new(),
             cpu_trace: crate::cpu_trace::CpuTrace::from_env(),
             clock,
+            frame_capture: optional_path_env("ENGINE_FRAME_CAPTURE")?
+                .as_deref()
+                .map(crate::frame_capture::FrameCapture::new)
+                .transpose()?,
             frame_stats: crate::frame_clock::FrameStats::from_env(),
             pacer: crate::frame_clock::FramePacer::new(),
             refresh_hz: None,
@@ -759,6 +764,7 @@ impl App {
                 self.stop_with(event_loop, EngineError::Gpu(why));
                 return;
             }
+            let acquired = rendered.is_ok() && draw_world;
             match rendered {
                 Ok(()) => {}
                 Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
@@ -812,8 +818,11 @@ impl App {
             }
             let gpu = renderer.take_gpu_stats();
             // The resource census, about twice a second (see crate::census).
-            if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {
-                let census = renderer.gpu_census(u64::from(self.frame_index));
+            let census = self
+                .frame_index
+                .is_multiple_of(CENSUS_EVERY_FRAMES)
+                .then(|| renderer.gpu_census(u64::from(self.frame_index)));
+            if let Some(census) = census {
                 self.world.set_gpu_census(census);
             }
             self.world.set_eye_adaptation_stops(renderer.eye_stops());
@@ -834,7 +843,7 @@ impl App {
                 ms,
                 detail: String::new(),
             }));
-            self.frame_ring.push(crate::crash_report::FrameTimes {
+            let times = crate::crash_report::FrameTimes {
                 frame: self.frame_index,
                 dt: raw_dt * 1000.0,
                 update: update_ms,
@@ -842,7 +851,23 @@ impl App {
                 sync: sync_ms,
                 render: render_ms,
                 between: between_ms,
-            });
+            };
+            self.frame_ring.push(times);
+            if let Some(capture) = &mut self.frame_capture {
+                // raw_dt at the top of the loop describes the previous acquire.
+                // Read the new interval only once this frame actually rendered.
+                if self.loading.is_some() {
+                    capture.loading();
+                } else if acquired {
+                    capture.record(
+                        times,
+                        renderer.acquire_interval(),
+                        &self.world,
+                        &gpu,
+                        census.as_ref(),
+                    );
+                }
+            }
             let phases = HitchPhases {
                 update_ms,
                 anim_ms,
@@ -1428,14 +1453,17 @@ pub fn run_with_settings(
     event_loop
         .run_app(&mut app)
         .map_err(EngineError::EventLoopRun)?;
+    let capture = app.frame_capture.take().map(|c| c.finish()).transpose();
     if let Some(error) = app.exit_error.take() {
         return Err(error);
     }
     if let Some(result) = app.verify_result.take() {
-        return result;
+        result?;
+    } else if let Some(error) = app.game_error.take() {
+        return Err(error);
     }
-    // The game returned an error: the program ends with it (exit code 1).
-    app.game_error.take().map_or(Ok(()), Err)
+    capture?;
+    Ok(())
 }
 
 /// Runs the game's callback until it first returns an error. The error is
