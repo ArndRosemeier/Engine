@@ -927,7 +927,15 @@ impl<'a> SkinUi<'a> {
         ]
         .map(|p| sx.apply(p));
         let screen = Rect::from_points(&corners);
-        let resp = egui::Area::new(id)
+        // The area is this pass's next stacking slot, not the widget's own
+        // id: egui stacks layers in the order they were first made (moving
+        // them all to the top keeps that order), so an old button would
+        // stay above a window drawn over it later. Slot n is always made
+        // after slot n-1, so the hit stacking follows the drawing order:
+        // whatever is drawn last takes the click, and nothing under it
+        // sees it. The widget keeps its own id for the click itself.
+        let slot = hit_slot(&self.ctx);
+        let resp = egui::Area::new(Id::new(("engine_skin_hit", slot)))
             .order(Order::Foreground)
             .fixed_pos(screen.min)
             .constrain(false)
@@ -935,7 +943,7 @@ impl<'a> SkinUi<'a> {
             .interactable(true)
             .show(&self.ctx, |ui| {
                 ui.set_min_size(screen.size());
-                ui.allocate_rect(screen, Sense::click_and_drag())
+                ui.interact(screen, id, Sense::click_and_drag())
             })
             .inner;
         self.ctx.move_to_top(resp.layer_id);
@@ -954,6 +962,21 @@ impl<'a> SkinUi<'a> {
     pub(crate) fn hit_circle(&self, id: Id, xf: Xf, c: Pos2, r: f32) -> Hit {
         let rect = Rect::from_center_size(c, Vec2::splat(2.0 * r));
         self.hit(id, xf, rect, |p| (p - c).length() <= r).0
+    }
+
+    /// A clickable rectangle (design units) that stacks like every skin
+    /// widget: drawn later means on top. Use it, not the raw pointer
+    /// (`ctx.input(|i| i.pointer.primary_clicked())`), for a click on a
+    /// part of your own drawing, so a window over it takes the click.
+    pub fn hit_rect(&self, id: impl Hash, rect: Rect) -> Hit {
+        let id = Id::new(("skin-hit-rect", Id::new(id)));
+        self.hit(id, Xf::IDENTITY, rect, |_| true).0
+    }
+
+    /// A clickable disc (design units); see [`SkinUi::hit_rect`].
+    pub fn hit_disc(&self, id: impl Hash, center: Pos2, radius: f32) -> Hit {
+        let id = Id::new(("skin-hit-disc", Id::new(id)));
+        self.hit_circle(id, Xf::IDENTITY, center, radius)
     }
 
     /// Blocks the pointer over `rect` (design units): put it under a panel
@@ -989,4 +1012,94 @@ pub(crate) fn rgbaf(c: Color32) -> Rgbaf {
         b as f32 / 255.0,
         a as f32 / 255.0,
     ]
+}
+
+/// The next hit area's stacking slot in this egui pass, shared by every
+/// [`SkinUi`] on the context (a game may draw with several skins).
+fn hit_slot(ctx: &Context) -> usize {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let s: &mut (u64, usize) = d.get_temp_mut_or_default(Id::new("engine_skin_hit_slot"));
+        if s.0 != pass {
+            *s = (pass, 0);
+        }
+        s.1 += 1;
+        s.1 - 1
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::UiFrame;
+    use egui::{Event, PointerButton, RawInput};
+
+    /// One egui pass: `draw` makes the hit areas, in drawing order.
+    fn pass(
+        frame: &UiFrame,
+        skin: &UiSkin,
+        events: Vec<Event>,
+        draw: &mut dyn FnMut(&SkinUi) -> Vec<(&'static str, Hit)>,
+    ) -> Vec<(&'static str, Hit)> {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = vec![];
+        let _ = frame.ctx().clone().run(raw, |_| {
+            out = draw(&frame.skin(skin, 0.0));
+        });
+        out
+    }
+
+    fn press(p: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    // The trade window's close button opened the map: a click must go to
+    // what is drawn on top and to nothing under it, whatever was made first.
+    #[test]
+    fn a_click_goes_only_to_the_widget_drawn_on_top() {
+        let frame = UiFrame::new(Context::default(), Default::default());
+        let skin = UiSkin::moon_glass();
+        let r = Rect::from_min_size(pos2(100.0, 100.0), vec2(80.0, 40.0));
+        let at = r.center();
+        // The old button exists first (the minimap, a HUD socket) ...
+        let mut old_only = |ui: &SkinUi| vec![("old", ui.hit_rect("old", r))];
+        pass(&frame, &skin, vec![], &mut old_only);
+        pass(&frame, &skin, vec![], &mut old_only);
+        // ... then a window opens and is drawn under it: the old one wins.
+        let mut both = |ui: &SkinUi| {
+            let new = ui.hit_rect("new", r);
+            vec![("new", new), ("old", ui.hit_rect("old", r))]
+        };
+        // ... and the other way round: a window drawn over it wins.
+        let mut over = |ui: &SkinUi| {
+            let old = ui.hit_rect("old", r);
+            ui.block("window", r.expand(10.0));
+            vec![("old", old), ("new", ui.hit_rect("new", r))]
+        };
+        for (draw, top) in [
+            (
+                &mut both as &mut dyn FnMut(&SkinUi) -> Vec<(&'static str, Hit)>,
+                "old",
+            ),
+            (&mut over, "new"),
+        ] {
+            pass(&frame, &skin, vec![Event::PointerMoved(at)], draw);
+            pass(&frame, &skin, vec![], draw);
+            pass(&frame, &skin, vec![press(at, true)], draw);
+            let hits = pass(&frame, &skin, vec![press(at, false)], draw);
+            for (name, hit) in hits {
+                assert_eq!(hit.clicked, name == top, "{name} clicked: {}", hit.clicked);
+            }
+            pass(&frame, &skin, vec![], draw);
+        }
+    }
 }
