@@ -493,6 +493,39 @@ fn stretch(
     (l, angle)
 }
 
+/// The middle of the ring's stretch from corner `i` to the next: the spot
+/// [`wall_mesh`] asks its `pick` about for that stretch.
+pub fn stretch_mid(w: &TownWall, i: usize) -> [f64; 2] {
+    let (rr, n) = (&w.ring, w.ring.len() / 2);
+    let j = (i + 1) % n;
+    [
+        (rr[i * 2] + rr[j * 2]) / 2.0,
+        (rr[i * 2 + 1] + rr[j * 2 + 1]) / 2.0,
+    ]
+}
+
+/// Whether the ring's stretch from corner `i` to the next stands (is built
+/// and blocks), or is left out for a gateway. The one test both the wall's
+/// meshes ([`wall_mesh`]) and its solids (`settlement::solids`) go by, so
+/// what one sees is what one walks into.
+pub fn stretch_stands(w: &TownWall, i: usize) -> bool {
+    let [mx, mz] = stretch_mid(w, i);
+    !w.gates
+        .iter()
+        .any(|g| (g.x - mx).hypot(g.z - mz) < g.half + w.tower_half)
+}
+
+/// Every spot [`wall_mesh`] asks its `pick` about: each stretch's middle,
+/// each tower and each gate. Whoever cuts the wall into cells takes its
+/// cells from these, so no piece falls in a cell nobody draws.
+pub fn wall_spots(w: &TownWall) -> Vec<[f64; 2]> {
+    (0..w.ring.len() / 2)
+        .map(|i| stretch_mid(w, i))
+        .chain(w.towers.iter().map(|t| [t.x, t.z]))
+        .chain(w.gates.iter().map(|g| [g.x, g.z]))
+        .collect()
+}
+
 /// The wall's meshes in the building format, positions relative to
 /// `origin`: every piece (a stretch of the ring, a tower, a gatehouse's span
 /// over its road) whose middle `pick` takes. `detail` false: the far version
@@ -506,19 +539,11 @@ pub fn wall_mesh(
     // The world's frame: a = x, b = z.
     let mut o = out_in(turned(origin, 0.0, 0.0, 0.0));
     let mut m = BuildingMesh::default();
-    let n = w.ring.len() / 2;
     let rr = &w.ring;
-    for i in 0..n {
-        let j = (i + 1) % n;
-        let (mx, mz) = (
-            (rr[i * 2] + rr[j * 2]) / 2.0,
-            (rr[i * 2 + 1] + rr[j * 2 + 1]) / 2.0,
-        );
-        if !pick(mx, mz)
-            || w.gates
-                .iter()
-                .any(|g| (g.x - mx).hypot(g.z - mz) < g.half + w.tower_half)
-        {
+    for i in 0..w.ring.len() / 2 {
+        let j = (i + 1) % (w.ring.len() / 2);
+        let [mx, mz] = stretch_mid(w, i);
+        if !pick(mx, mz) || !stretch_stands(w, i) {
             continue;
         }
         let (ya, yb) = (w.ring_y[i], w.ring_y[j]);
@@ -625,7 +650,8 @@ fn weeds_and_rubble(o: &mut Out, w: &TownWall, pick: &dyn Fn(f64, f64) -> bool) 
     for i in 0..n {
         let j = (i + 1) % n;
         let (ax, az, bx, bz) = (rr[i * 2], rr[i * 2 + 1], rr[j * 2], rr[j * 2 + 1]);
-        if !pick((ax + bx) / 2.0, (az + bz) / 2.0) {
+        let [mx, mz] = stretch_mid(w, i);
+        if !pick(mx, mz) {
             continue;
         }
         let l = (bx - ax).hypot(bz - az);
@@ -1858,6 +1884,60 @@ pub fn gate_leaves(w: &TownWall, g: &TownGate) -> Vec<GateLeaf> {
 mod tests {
     use super::*;
     use crate::settlement::town::{plan_town, Culture, StreetKind, TownSite};
+
+    /// Each wall piece lands in exactly one of the cells cut from
+    /// [`wall_spots`], so a town drawn cell by cell has its whole wall. The
+    /// cells used to come from the ring's corners, and a stretch whose
+    /// middle fell in a cell holding no corner was never drawn, though its
+    /// solid stood (a see-through gap one could not walk through,
+    /// Valenport).
+    #[test]
+    fn a_wall_cut_into_cells_is_whole() {
+        let outline: Vec<f64> = (0..72)
+            .flat_map(|k| {
+                let a = k as f64 / 72.0 * TAU;
+                [137.0 * a.cos() + 3.0, 121.0 * a.sin() - 7.0]
+            })
+            .collect();
+        let road = vec![0.0, 0.0, 400.0, 37.0];
+        let flat = |_: f64, _: f64| 0.0;
+        let rules = WallRules {
+            out: 8.0,
+            height: 9.0,
+            every: 70.0,
+        };
+        let w = town_wall(&outline, &[road], rules, 6.0, &flat, Rampart::Stone);
+        assert!(!w.gates.is_empty());
+        let whole = wall_mesh(&w, [0.0; 3], false, &|_, _| true).triangle_count();
+        let mut missed_before = 0;
+        for cell in [48.0, 31.0, 23.0] {
+            let key = |x: f64, z: f64| ((x / cell).floor() as i64, (z / cell).floor() as i64);
+            let cells = |spots: Vec<[f64; 2]>| {
+                let mut c: Vec<(i64, i64)> = spots.iter().map(|p| key(p[0], p[1])).collect();
+                c.sort_unstable();
+                c.dedup();
+                c
+            };
+            let drawn = |cs: &[(i64, i64)]| -> usize {
+                cs.iter()
+                    .map(|&c| {
+                        wall_mesh(&w, [0.0; 3], false, &|x, z| key(x, z) == c).triangle_count()
+                    })
+                    .sum()
+            };
+            assert_eq!(drawn(&cells(wall_spots(&w))), whole, "cell {cell} m");
+            let corners: Vec<[f64; 2]> = w
+                .ring
+                .chunks_exact(2)
+                .map(|p| [p[0], p[1]])
+                .chain(w.towers.iter().map(|t| [t.x, t.z]))
+                .chain(w.gates.iter().map(|g| [g.x, g.z]))
+                .collect();
+            missed_before += whole - drawn(&cells(corners));
+        }
+        // The old cells (the ring's corners) left stretches out here.
+        assert!(missed_before > 0);
+    }
 
     fn walled(kind: Rampart) -> crate::settlement::town::TownPlan {
         let flat = |_: f64, _: f64| 0.0;

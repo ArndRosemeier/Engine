@@ -456,12 +456,11 @@ pub fn town_pieces_with(
     // The wall: its stretches, towers and gates cut into the same cells, the
     // gates' leaves standing open.
     if let Some(w) = &plan.wall {
-        let mut wcells: Vec<(i64, i64)> = w
-            .ring
-            .chunks_exact(2)
+        // The cells of the very spots wall_mesh picks by (a stretch by its
+        // middle, which can lie in a cell holding none of the ring's corners).
+        let mut wcells: Vec<(i64, i64)> = super::town_wall::wall_spots(w)
+            .iter()
             .map(|p| key(p[0], p[1]))
-            .chain(w.towers.iter().map(|t| key(t.x, t.z)))
-            .chain(w.gates.iter().map(|g| key(g.x, g.z)))
             .collect();
         wcells.sort_unstable();
         wcells.dedup();

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.288 (2026-12-11)
+
+- Town walls drawn whole: no wall stretch goes missing between cells while its solid stands (Valenport's see-through gap)
+
 ## 0.287 (2026-12-11)
 
 - Games can open borderless full screen from the start (Settings::fullscreen); verify runs stay windowed

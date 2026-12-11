@@ -15,7 +15,7 @@ use super::interior::{
     enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorUse,
 };
 use super::town::{BuildingForm, FixtureKind, TownBuilding, TownPlan};
-use super::town_wall::TownWall;
+use super::town_wall::{stretch_stands, TownWall};
 
 /// A box in the world: its middle, half its size along its own axes, and
 /// its yaw (degrees, Engine's: 0 faces +Z, 90 faces +X).
@@ -311,12 +311,9 @@ fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
 
 fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
     let n = w.ring.len() / 2;
-    let open = |x: f64, z: f64| {
-        w.gates
-            .iter()
-            .any(|g| (x - g.x).hypot(z - g.z) < g.half + w.tower_half)
-    };
-    for i in 0..n {
+    // One box per stretch the wall's meshes build, by the same test
+    // (town_wall::stretch_stands): what one sees is what one walks into.
+    for i in (0..n).filter(|&i| stretch_stands(w, i)) {
         let j = (i + 1) % n;
         let (x0, z0, x1, z1) = (
             w.ring[i * 2],
@@ -329,32 +326,14 @@ fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
         if len < 1e-6 {
             continue;
         }
-        // Runs of the segment clear of the gates, in steps of about a metre.
-        let steps = (len / 1.0).ceil().max(1.0) as usize;
-        let mut run: Option<usize> = None;
-        for k in 0..=steps {
-            let shut = k < steps && {
-                let t = (k as f64 + 0.5) / steps as f64;
-                !open(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
-            };
-            match (shut, run) {
-                (true, None) => run = Some(k),
-                (false, Some(s)) => {
-                    let (t0, t1) = (s as f64 / steps as f64, k as f64 / steps as f64);
-                    let tm = (t0 + t1) / 2.0;
-                    let lo = y0.min(y1) - 0.5;
-                    let hi = y0.max(y1) + w.height;
-                    out.push(SolidBox {
-                        center: [x0 + (x1 - x0) * tm, (lo + hi) / 2.0, z0 + (z1 - z0) * tm],
-                        half: [w.thick / 2.0, (hi - lo) / 2.0, len * (t1 - t0) / 2.0],
-                        yaw_deg: (x1 - x0).atan2(z1 - z0).to_degrees(),
-                        pitch_deg: 0.0,
-                    });
-                    run = None;
-                }
-                _ => {}
-            }
-        }
+        let lo = y0.min(y1) - 0.5;
+        let hi = y0.max(y1) + w.height;
+        out.push(SolidBox {
+            center: [(x0 + x1) / 2.0, (lo + hi) / 2.0, (z0 + z1) / 2.0],
+            half: [w.thick / 2.0, (hi - lo) / 2.0, len / 2.0],
+            yaw_deg: (x1 - x0).atan2(z1 - z0).to_degrees(),
+            pitch_deg: 0.0,
+        });
     }
     for t in &w.towers {
         let h = w.tower_h.max(w.height);
