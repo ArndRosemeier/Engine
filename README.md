@@ -95,6 +95,10 @@ full screen. The engine takes that key press, so Enter in a menu or chat line
 does not fire with it; `world.fullscreen()` follows the switch,
 `world.set_fullscreen(on)` sets it from the game, and
 `world.set_fullscreen_shortcut(false)` turns the shortcut off.
+`Settings::default().fullscreen(true)` opens the window borderless full screen
+from the start (no small window first); leaving full screen gives the window back
+at the `window(w, h)` size. Verify and screenshot runs always stay windowed at
+their fixed size.
 
 The quickest real start is to copy [`examples/starter`](examples/starter) into
 your project: it is about a hundred lines and shows terrain, scattering, LOD,
@@ -1496,7 +1500,9 @@ frost over like a moon's phase and a glint runs round when they clear; an
 on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
 halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
-`ui.round_button(..)`, `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
+`ui.round_button(..)` (glyphs: `Bag`, `Close`, `Swords`, an image or text),
+`ui.round_toggle(.., on)` (the same button, lit with a warm breathing halo
+and a bright ring while `on`: auto-attack, a stance), `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
 `ui.toast(..)`, `ui.menu_bar(id, &MenuBarLayout::fit(n, left, right, y,
 radius), &[MenuIcon { glyph, name, key, open }])` (a slim brass rail with one
 small glass button per game window hanging from it, its key under it and

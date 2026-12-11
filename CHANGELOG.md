@@ -7,9 +7,41 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.292 (2026-12-11)
+
+- The auto-attack toggle reads clearly when on: a dark ember face, a warm ring and a softer halo (was washed out), bolder crossed swords
+
+## 0.291 (2026-12-11)
+
+- Backtick (the key left of 1) as a bindable key, crossed swords for round buttons, and ui.round_toggle: a round button lit while it is on (Solvane's auto-attack button)
+
+## 0.290 (2026-12-11)
+
+- CI no longer runs apt-get every time: libasound is unpacked once and cached
+
+## 0.289 (2026-12-11)
+
+- Clicks go only to the window drawn on top: skin click areas stack in drawing order (a button made earlier no longer sits above a window opened later), and SkinUi::hit_rect / hit_disc give games clickable parts of their own drawing that follow the same rule.
+
+## 0.288 (2026-12-11)
+
+- Town walls drawn whole: no wall stretch goes missing between cells while its solid stands (Valenport's see-through gap)
+
+## 0.287 (2026-12-11)
+
+- Games can open borderless full screen from the start (Settings::fullscreen); verify runs stay windowed
+
+## 0.286 (2026-12-11)
+
+- CI: back to plain apt-get (the cached .debs broke on a runner image update)
+
+## 0.285 (2026-12-11)
+
+- CI: cached apt packages and a cache of its own for the vendored wgpu build
+
 ## 0.284 (2026-12-11)
 
-- Big towns no longer fill the graphics card from afar: a building's close-up mesh leaves the card past about 350 m (2.5x the distance it is drawn at) and comes back from about 280 m, packed on a background thread (World::set_lod_detail_unload, on for town pieces). Terrain colour textures are BC7, and imported material albedos no longer keep an unused plain copy.
+- CI: clippy and the tests run in parallel jobs, and the vendored wgpu really stays cached: a run takes about 2 minutes
 
 ## 0.283 (2026-12-11)
 

@@ -27,18 +27,19 @@ env:
 
 jobs:
   check:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.task }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # Clippy and the tests in parallel jobs, so a run takes about 2 minutes, not both in turn.
+        include:
+          - { os: ubuntu-latest, task: clippy }
+          - { os: ubuntu-latest, task: tests }
+          - { os: windows-latest, task: clippy }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Linux packages (audio, input)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         uses: dtolnay/rust-toolchain@master
@@ -48,43 +49,95 @@ jobs:
 
       # Only main saves the cache; pull requests start from main's. Workspace
       # crates are kept too: third_party/wgpu would otherwise build every run.
+      # One cache per task: clippy and the test build make different files.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # A new key once, so main saves a cache with the third_party marker below in it.
-          key: wgpu-mark
+          key: ${{ matrix.task }}
 
-      # The checkout gives every file a new time, so cargo rebuilt the vendored wgpu (and all
-      # that depends on it) every run although the cache holds it. When third_party/ is the
-      # same tree the cache was built from, date its files back so cargo sees them unchanged.
-      # The marker sits in deps/ under an engine- name: rust-cache keeps only such files.
-      - name: Keep the cached vendored wgpu
+      # Linking needs libasound (alsa-sys); the image does not have it, and apt took 7 to 25 s a
+      # run. So it is unpacked once (dpkg -x, no install) into a folder of its own and cached;
+      # when the cache also holds the alsa-sys build script's output, the linker and the test
+      # binaries find it there. A new cache (the build script still to run, it asks pkg-config)
+      # installs it with apt.
+      - name: Cached Linux libraries
+        if: runner.os == 'Linux'
+        id: syslibs
+        uses: actions/cache@v4
+        with:
+          path: ~/syslibs
+          key: syslibs-v1-${{ runner.os }}
+      - name: Linux libraries (audio, input)
+        if: runner.os == 'Linux'
+        run: |
+          d=$HOME/syslibs/usr/lib/x86_64-linux-gnu
+          if [ ! -e $d/libasound.so.2 ]; then
+            sudo apt-get update && mkdir -p /tmp/debs && (cd /tmp/debs && apt-get download libasound2t64 libasound2-dev) \
+              && for f in /tmp/debs/*.deb; do dpkg -x $f $HOME/syslibs; done
+          fi
+          if [ -e $d/libasound.so.2 ] && ls -d target/debug/build/alsa-sys* >/dev/null 2>&1; then
+            echo "LIBRARY_PATH=$d" >> $GITHUB_ENV
+            echo "LD_LIBRARY_PATH=$d" >> $GITHUB_ENV
+            echo "libasound from $d"
+          else
+            sudo apt-get update && sudo apt-get install -y libasound2-dev
+          fi
+      # The vendored wgpu (third_party/) is not a workspace member, so rust-cache drops its build
+      # from the cache, and wgpu-core's build script (no rerun-if-changed) rebuilds whenever the
+      # newest file time in the package differs at all. So its build has a cache of its own, keyed
+      # by third_party's contents, with the one file time all of third_party/ is given.
+      - name: Restore the vendored wgpu build
+        id: wgpu
+        uses: actions/cache/restore@v4
+        with:
+          path: wgpu-build
+          key: wgpu-build-${{ runner.os }}-${{ matrix.task }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('third_party/**') }}
+      - name: Same file times as that build
         shell: bash
         run: |
-          tree=$(git rev-parse HEAD:third_party)
-          mark=target/debug/deps/engine-third_party.tree
-          if [ -f "$mark" ] && [ "$(cat "$mark")" = "$tree" ]; then
-            find third_party -type f -exec touch -d '2000-01-01 00:00:00' {} +
-            echo "third_party unchanged ($tree): reusing the cached build"
+          if [ -f wgpu-build/time ]; then
+            when=$(cat wgpu-build/time)
+            cp -a wgpu-build/target/. target/
+            echo "reusing the vendored wgpu build"
+          else
+            when=$(date +%s); mkdir -p wgpu-build && echo "$when" > wgpu-build/time
           fi
-          mkdir -p target/debug/deps && echo "$tree" > "$mark"
+          find third_party -type f -exec touch -d "@$when" {} +
 
       - name: Format
-        if: runner.os == 'Linux'
+        if: matrix.task == 'clippy' && runner.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: Clippy (engine and every example)
+        if: matrix.task == 'clippy'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Linux on every push; Windows (3 minutes of compiling) in the slow suite.
       - name: Essential tests (10 ms each, 2 minutes in all)
-        if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch'
+        if: matrix.task == 'tests' || (github.event_name == 'workflow_dispatch' && runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py
 
       - name: Full tests and doc examples (on demand)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py --full
+
+      - name: Keep the vendored wgpu build
+        if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for d in .fingerprint build deps; do
+            mkdir -p "wgpu-build/target/debug/$d"
+            for f in target/debug/$d/wgpu-* target/debug/$d/wgpu_core-* target/debug/$d/libwgpu-* target/debug/$d/libwgpu_core-*; do
+              cp -a "$f" "wgpu-build/target/debug/$d/"
+            done
+          done
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
+        with:
+          path: wgpu-build
+          key: ${{ steps.wgpu.outputs.cache-primary-key }}
 
   # Run examples headless on a software GPU (lavapipe) as verify runs: they
   # must reach their last frame and every world.check() must hold. See

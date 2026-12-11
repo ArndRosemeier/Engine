@@ -130,6 +130,8 @@ pub struct HotbarHit {
 pub enum Glyph<'a> {
     Bag,
     Close,
+    /// Two crossed swords (attack, auto-attack).
+    Swords,
     Image(&'a str),
     Text(&'a str),
 }
@@ -143,6 +145,9 @@ pub struct Tooltip<'a> {
     pub lines: &'a [(&'a str, &'a str)],
     pub width: f32,
 }
+
+/// The dark glowing red of a round toggle that is on.
+const EMBER: [f32; 4] = [0.34, 0.1, 0.05, 1.0];
 
 fn black(a: f32) -> [f32; 4] {
     [0.0, 0.0, 0.0, a]
@@ -1232,6 +1237,35 @@ impl SkinUi<'_> {
         glyph: Glyph,
         label: &str,
     ) -> Hit {
+        self.round_button_in(id, at, radius, glyph, label, None)
+    }
+
+    /// A round button that is on or off (auto-attack, a stance): like
+    /// [`round_button`](Self::round_button), and while `on` it is lit, a
+    /// warm halo that breathes and a bright ring, so the state reads from
+    /// across the screen. Clicking does not flip it: the game does, from
+    /// the returned [`Hit`].
+    pub fn round_toggle(
+        &self,
+        id: impl Hash,
+        at: Pos2,
+        radius: f32,
+        glyph: Glyph,
+        label: &str,
+        on: bool,
+    ) -> Hit {
+        self.round_button_in(id, at, radius, glyph, label, Some(on))
+    }
+
+    fn round_button_in(
+        &self,
+        id: impl Hash,
+        at: Pos2,
+        radius: f32,
+        glyph: Glyph,
+        label: &str,
+        on: Option<bool>,
+    ) -> Hit {
         let id = Id::new(("skin-button", Id::new(id)));
         let m = self.skin.motion.clone();
         let xf = Xf::translate(at.x, at.y);
@@ -1243,6 +1277,21 @@ impl SkinUi<'_> {
         let press = self.spring(id.with("press"), hit.pressed, 0.12);
         let bx = |rr: f32| Rect::from_center_size(c, Vec2::splat(rr * 2.0));
         self.glow(xf, c + vec2(0.0, 3.0), r * 0.8, r + 14.0, black(1.0), 0.4);
+        // A toggle that is on: a warm halo that breathes (like a lit socket).
+        let lit = on.map_or(0.0, |on| {
+            self.spring(id.with("lit"), on, m.hover).clamp(0.0, 1.0)
+        });
+        if lit > 0.01 {
+            let breath = 0.5 + 0.5 * self.wave(m.breathe, 0.0);
+            self.glow(
+                xf,
+                c,
+                r * 0.9,
+                r + 16.0 + 6.0 * breath,
+                self.skin.rgba("warm"),
+                lit * (0.4 + 0.25 * breath),
+            );
+        }
         if r >= 30.0 {
             self.fill(xf, &paint::disc(c, r, px), "button", bx(r), 1.0, 0.0);
             self.ticks(
@@ -1281,12 +1330,18 @@ impl SkinUi<'_> {
                 .then(Xf::scale(1.0 - 0.06 * press.clamp(0.0, 1.0)));
             let ri = r - 12.0;
             self.fill(inner, &paint::disc(c, ri, px), "iron", bx(ri), 1.0, 0.0);
+            if lit > 0.01 {
+                self.fill_color(inner, &paint::disc(c, ri, px), EMBER, lit * 0.85);
+            }
             self.ring_mat(inner, c, ri, 3.0, "brass", 1.0);
             self.glyph(inner, glyph, ri * 0.75);
             self.filigree(xf, c, r, 8, false);
         } else {
             let inner = xf.then(Xf::scale(1.0 - 0.06 * press.clamp(0.0, 1.0)));
             self.fill_color(inner, &paint::disc(c, r, px), [0.08, 0.086, 0.12, 1.0], 1.0);
+            if lit > 0.01 {
+                self.fill_color(inner, &paint::disc(c, r, px), EMBER, lit * 0.85);
+            }
             self.ring_mat(inner, c, r - 1.0, 2.0, "brass", 1.0);
             if hov > 0.01 {
                 self.glow(
@@ -1299,6 +1354,13 @@ impl SkinUi<'_> {
                 );
             }
             self.glyph(inner, glyph, r * 0.62);
+        }
+        if lit > 0.01 {
+            // The bright ring of a toggle that is on.
+            let ring: Vec<Pos2> = (0..=48)
+                .map(|i| paint::polar(c, r + 1.0, i as f32 * 7.5))
+                .collect();
+            self.line(xf, &ring, 2.5, self.skin.rgba("warm"), lit);
         }
         if !label.is_empty() {
             self.text(
@@ -1356,6 +1418,33 @@ impl SkinUi<'_> {
                     col,
                     alpha,
                 );
+            }
+            Glyph::Swords => {
+                // Two blades crossed at the centre, hilts at the bottom.
+                for side in [-1.0_f32, 1.0] {
+                    let p = |x: f32, y: f32| pos2(side * x * k, y * k);
+                    let w = 3.4 * k.max(0.6);
+                    // Blade: from the guard up to the point.
+                    self.line(xf, &[p(-7.0, 7.0), p(12.0, -12.0)], w, col, alpha);
+                    // Point.
+                    self.line(
+                        xf,
+                        &[p(10.0, -14.5), p(14.5, -14.5), p(14.5, -10.0)],
+                        w * 0.8,
+                        col,
+                        alpha,
+                    );
+                    // Guard across the blade.
+                    self.line(xf, &[p(-11.0, 3.0), p(-3.0, 11.0)], w, col, alpha);
+                    // Grip and pommel.
+                    self.line(xf, &[p(-7.0, 7.0), p(-12.5, 12.5)], w * 1.2, col, alpha);
+                    self.fill_color(
+                        xf,
+                        &paint::disc(p(-13.5, 13.5), 2.2 * k, self.px(xf)),
+                        col,
+                        alpha,
+                    );
+                }
             }
             Glyph::Image(img) => self.disc_image(xf, Pos2::ZERO, s, img, alpha),
             Glyph::Text(t) => {
