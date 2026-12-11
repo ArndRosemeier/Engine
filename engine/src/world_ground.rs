@@ -895,6 +895,64 @@ mod tests {
         assert_eq!(world.ground_below(Vec3::new(5.5, 1.0, 0.5), 2.0), Some(0.3));
     }
 
+    /// LOD switches change what draws on the card. Feet still use the
+    /// close-up mesh and every placement, even during a residency change.
+    #[test]
+    fn feet_keep_their_ground_across_lod_changes() {
+        for submit in [InstanceSubmit::GpuIndirect, InstanceSubmit::CpuIndexed] {
+            let mut world = World::new();
+            world.set_instance_submit(submit);
+            world.look_at_up(Vec3::new(0.0, 2.0, 5.0), Vec3::ZERO, Vec3::Y);
+            let places: Vec<_> = (0..super::PLACE_GRID_MIN)
+                .map(|k| Place::new(k as f32 * 4.0, 0.0, 0.0))
+                .collect();
+            let set = world
+                .spawn_lod_at(
+                    vec![
+                        LodLevel::new(slab(0.5), 50.0),
+                        LodLevel::new(slab(0.1), 3000.0),
+                    ],
+                    &places,
+                )
+                .unwrap();
+            world.tick_lods();
+            let level = world.lod_levels(set).unwrap()[0];
+            let foot = Vec3::new(0.5, 1.0, 0.5);
+            assert_eq!(world.ground_below(foot, 1.0), Some(0.5));
+            let grid = world.ground.place_grids[&level].clone();
+            let (_, rev) = world.ground_changed_near(&[]);
+            let ask = [(rev, foot, 1.0)];
+            world.look_at_up(Vec3::new(0.0, 2.0, 1000.0), Vec3::ZERO, Vec3::Y);
+            world.tick_lods();
+            assert_eq!(world.ground_changed_near(&ask), (vec![false], rev));
+
+            let epoch = world.render_epoch();
+            world.set_lod_detail_unload(set, true).unwrap();
+            assert_eq!(world.lod_parked().0, 1);
+            assert!(world.render_epoch() > epoch);
+            assert_eq!(world.ground_changed_near(&ask), (vec![false], rev));
+            assert_eq!(world.ground_below(foot, 1.0), Some(0.5));
+            assert!(std::sync::Arc::ptr_eq(
+                &grid,
+                &world.ground.place_grids[&level]
+            ));
+
+            // A real move queued before restoring the mesh must survive
+            // the renderer resync, without invalidating a distant patch.
+            world
+                .set_lod_places(set, &[Place::new(0.0, 0.25, 0.0)])
+                .unwrap();
+            world.set_lod_detail_unload(set, false).unwrap();
+            assert_eq!(world.lod_parked().0, 0);
+            let distant = (rev, Vec3::new(-1000.0, 0.0, 0.0), 1.0);
+            assert_eq!(
+                world.ground_changed_near(&[ask[0], distant]).0,
+                vec![true, false]
+            );
+            assert_eq!(world.ground_below(foot, 1.0), Some(0.75));
+        }
+    }
+
     /// A foot's cached ground stays good while things move elsewhere, and
     /// not when the ground under it moves.
     #[test]
