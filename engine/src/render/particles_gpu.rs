@@ -62,7 +62,8 @@ struct EmitterRaw {
     spin: f32,
     stretch: f32,
     generation: u32,
-    _pad: [u32; 2],
+    orient_x: f32,
+    orient_z: f32,
 }
 const _: () = assert!(size_of::<EmitterRaw>() == 176);
 
@@ -1115,6 +1116,7 @@ fn to_raw(e: ParticleEmitter, generation: u32) -> EmitterRaw {
             ParticleShape::Sphere => 1,
             ParticleShape::Cone => 2,
             ParticleShape::Ring => 3,
+            ParticleShape::Plane => 4,
         },
         bounce: collision.map_or(-1.0, |c| c.bounce),
         friction: collision.map_or(0.0, |c| c.friction),
@@ -1122,7 +1124,8 @@ fn to_raw(e: ParticleEmitter, generation: u32) -> EmitterRaw {
         spin: e.spin(),
         stretch: e.velocity_stretch(),
         generation,
-        _pad: [0; 2],
+        orient_x: e.orientation().x,
+        orient_z: e.orientation().y,
     }
 }
 
@@ -1150,7 +1153,7 @@ struct Emitter {
   force_vector:vec3<f32>, force_strength:f32,
   turbulence:f32, seed:u32, flags:u32, shape:u32,
   bounce:f32, friction:f32, lighting:f32, spin:f32,
-  stretch:f32, generation:u32, pad0:u32, pad1:u32,
+  stretch:f32, generation:u32, orient_x:f32, orient_z:f32,
 };
 struct Spawn { emitter:u32, serial:u32, count:u32, start:u32 };
 struct Counters { dead:atomic<i32>, alive:array<atomic<u32>,2>, draw:array<atomic<u32>,3>, pad0:u32, pad1:u32 };
@@ -1170,9 +1173,15 @@ struct Sim {
 @group(0) @binding(6) var depth_tex:DEPTH_TYPE;
 @group(1) @binding(0) var<storage,read_write> args:Args;
 
-fn spawn_offset(shape:u32,spread:vec3<f32>,seed:u32)->vec3<f32>{
+fn spawn_offset(shape:u32,spread:vec3<f32>,orient_x:f32,orient_z:f32,seed:u32)->vec3<f32>{
   if(shape==0u){return vec3<f32>(0.0);}
   if(shape==1u){return random_dir(seed)*pow(random(seed,0x27d4eb2du),1.0/3.0)*spread;}
+  if(shape==4u){
+    let lx=(random(seed,0x27d4eb2du)*2.0-1.0)*spread.x;
+    let ly=(random(seed,0x165667b1u)*2.0-1.0)*spread.y;
+    let lz=(random(seed,0xd3a2646cu)*2.0-1.0)*spread.z;
+    return vec3<f32>(orient_z*lx + orient_x*lz, ly, -orient_x*lx + orient_z*lz);
+  }
   let a=random(seed,0x165667b1u)*6.283185307;
   if(shape==3u){return vec3<f32>(cos(a)*spread.x,0.0,sin(a)*spread.z);}
   let h=pow(random(seed,0xd3a2646cu),1.0/3.0); let r=sqrt(random(seed,0xfd7046c5u))*h;
@@ -1191,7 +1200,7 @@ fn spawn_offset(shape:u32,spread:vec3<f32>,seed:u32)->vec3<f32>{
   let serial=sp.serial+(t-sp.start);
   let seed=hash_u32(e.seed^hash_u32(serial*0x9e3779b9u+e.generation*0x85ebca6bu+sp.emitter));
   var p:Particle;
-  let pos=e.position+spawn_offset(e.shape,e.spread,seed);
+  let pos=e.position+spawn_offset(e.shape,e.spread,e.orient_x,e.orient_z,seed);
   let vel=e.velocity+random_dir(seed^0xa511e9b3u)*e.jitter*(0.3+0.7*random(seed,0x2545f491u));
   let size=e.size*max(0.05,1.0+(random(seed,0x68e31da4u)*2.0-1.0)*e.size_variation);
   let life=e.lifetime*(0.85+0.3*random(seed,0xb5297a4du));

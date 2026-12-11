@@ -1,5 +1,5 @@
 use crate::{Color, EngineError, EngineResult};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// Emitters that can run at once (fire-and-forget bursts from
 /// [`ParticleWorld::burst`] don't count: they free themselves).
@@ -32,6 +32,9 @@ pub enum ParticleShape {
     Sphere,
     Cone,
     Ring,
+    /// Oriented rectangle/thin box across a vertical opening: `spread.x` half-width,
+    /// `spread.y` half-height, `spread.z` half-depth along the emitter's horizontal orientation.
+    Plane,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParticleSilhouette {
@@ -102,6 +105,8 @@ pub struct ParticleEmitter {
     spin: f32,
     lighting: Option<f32>,
     space: crate::portal::SpaceId,
+    /// Unit horizontal forward direction `(x, z)` for [`ParticleShape::Plane`].
+    orientation: Vec2,
 }
 
 /// How particles hit the ground and other scene surfaces (anything drawn
@@ -151,6 +156,7 @@ impl ParticleEmitter {
             spin: 0.0,
             lighting: None,
             space: crate::portal::SpaceId::DEFAULT,
+            orientation: Vec2::new(0.0, 1.0),
         }
     }
     /// The space the particles live in (default: the outdoor space). They
@@ -162,6 +168,15 @@ impl ParticleEmitter {
     }
     pub(crate) fn space(self) -> crate::portal::SpaceId {
         self.space
+    }
+    /// Horizontal forward direction `(x, z)` used by [`ParticleShape::Plane`].
+    pub fn with_orientation_xz(mut self, dir: Vec2) -> Self {
+        self.orientation = if dir.is_finite() && dir.length_squared() > 1e-6 {
+            dir.normalize()
+        } else {
+            Vec2::new(0.0, 1.0)
+        };
+        self
     }
     /// Random extra start speed per axis (m/s), on top of the velocity.
     /// Without it the jitter is a quarter of the spread.
@@ -418,6 +433,9 @@ impl ParticleEmitter {
             ParticleBlend::Alpha => 1.0,
             ParticleBlend::Additive => 0.0,
         })
+    }
+    pub(crate) fn orientation(self) -> Vec2 {
+        self.orientation
     }
 }
 
@@ -686,6 +704,74 @@ impl ParticleEmitter {
             .with_secondary_color(col(0.7, 0.75, 0.85, 0.3))
             .with_lighting(1.0)
     }
+
+    /// Slanted storm rain blowing inward through a broken window or breach
+    /// centred at `center`, facing `inward_dir` into the room, `size_wh` metres
+    /// wide × tall. `wind` (m/s-like strength, `0..`) tilts the streaks deeper
+    /// indoors; `strength` (`0..=1`) scales drop rate. Lit like scene geometry
+    /// so indoor lanterns and candles catch the streaks before they die out
+    /// ~2–3.5 m inside.
+    pub fn rain_breach(
+        center: Vec3,
+        inward_dir: Vec3,
+        size_wh: Vec2,
+        wind: f32,
+        strength: f32,
+    ) -> Self {
+        let s = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let w = if wind.is_finite() { wind.max(0.0) } else { 0.0 };
+        let inward = if inward_dir.is_finite() {
+            inward_dir.normalize_or_zero()
+        } else {
+            Vec3::ZERO
+        };
+        let orient = {
+            let h = Vec2::new(inward.x, inward.z);
+            if h.length_squared() > 1e-6 {
+                h.normalize()
+            } else {
+                Vec2::new(0.0, 1.0)
+            }
+        };
+        let half_w = if size_wh.x.is_finite() {
+            (size_wh.x * 0.5).max(0.05)
+        } else {
+            0.5
+        };
+        let half_h = if size_wh.y.is_finite() {
+            (size_wh.y * 0.5).max(0.05)
+        } else {
+            0.75
+        };
+        let area = (half_w * 2.0) * (half_h * 2.0);
+        let speed_in = 3.5 + 2.5 * w;
+        let velocity = inward * speed_in + Vec3::new(0.0, -7.5, 0.0);
+        let lifetime = (2.6 / speed_in).clamp(0.35, 0.65);
+        Self::new(center)
+            .with_rate(140.0 * area.clamp(0.25, 16.0) * s)
+            .with_silhouette(ParticleSilhouette::SparkStreak)
+            .with_blend(ParticleBlend::Alpha)
+            .with_shape(ParticleShape::Plane)
+            .with_orientation_xz(orient)
+            .with_spread(Vec3::new(half_w, half_h, 0.06))
+            .with_velocity(velocity)
+            .with_velocity_jitter(Vec3::new(0.45 + 0.25 * w, 0.65, 0.45 + 0.25 * w))
+            .with_acceleration(Vec3::new(0.0, -3.5, 0.0))
+            .with_drag(0.18)
+            .with_turbulence(0.35)
+            .with_lifetime(lifetime)
+            .with_size(0.024)
+            .with_size_variation(0.3)
+            .with_size_over_life(SizeOverLife::FadeInOut)
+            .with_velocity_stretch(0.032)
+            .with_color(col(0.80, 0.85, 0.94, 0.52))
+            .with_secondary_color(col(0.72, 0.78, 0.88, 0.22))
+            .with_lighting(1.0)
+    }
     /// Smoke rising from a fire `size` metres across.
     pub fn smoke(at: Vec3, size: f32) -> Self {
         let s = size.max(0.05);
@@ -909,5 +995,26 @@ mod tests {
         let (_, dt, time) = w.drain();
         assert_eq!(dt, 0.5);
         assert_eq!(time, 0.5);
+    }
+
+    #[test]
+    fn rain_breach_preset_builds_oriented_lit_streak_emitter() {
+        let dir = Vec3::new(1.0, 0.0, 1.0).normalize();
+        let e = ParticleEmitter::rain_breach(
+            Vec3::new(4.0, 3.0, -2.0),
+            dir,
+            Vec2::new(1.6, 2.4),
+            1.0,
+            0.8,
+        )
+        .validate()
+        .expect("rain_breach must validate");
+        assert_eq!(e.shape(), ParticleShape::Plane);
+        assert_eq!(e.silhouette(), ParticleSilhouette::SparkStreak);
+        assert_eq!(e.lighting(), 1.0);
+        assert!((0.35..=0.65).contains(&e.lifetime_s()));
+        assert!((e.velocity().y - (-7.5)).abs() < 1e-4);
+        assert!(e.velocity().dot(dir) > 5.0);
+        assert!((e.orientation().length() - 1.0).abs() < 1e-4);
     }
 }
