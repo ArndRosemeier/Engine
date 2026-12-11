@@ -1726,6 +1726,14 @@ impl World {
 
     #[track_caller]
     fn bump_render_epoch(&mut self) {
+        self.ground.mark_rebuild();
+        self.bump_render_epoch_only();
+    }
+
+    /// The renderer must sync from scratch, but the surfaces underfoot
+    /// have not changed. Keep any pending ground edits for the next query.
+    #[track_caller]
+    fn bump_render_epoch_only(&mut self) {
         self.render_bump_site = Some(std::panic::Location::caller());
         self.scene_epoch += 1;
         // The renderer builds everything again: what it would add or remove
@@ -1733,7 +1741,6 @@ impl World {
         self.spawned.clear();
         self.fresh.clear();
         self.despawned.clear();
-        self.ground.mark_rebuild();
         self.render_epoch = self
             .render_epoch
             .checked_add(1)

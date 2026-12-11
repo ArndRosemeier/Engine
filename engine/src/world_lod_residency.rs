@@ -17,7 +17,7 @@
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
-use crate::lod::LodId;
+use crate::lod::{LodId, LodSet};
 use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
 use std::sync::Arc;
@@ -34,6 +34,14 @@ const PASS_EVERY: u32 = 4;
 /// main thread (and a full renderer sync comes with every pass that
 /// changes something).
 const BRING_BACK_VERTICES: usize = 250_000;
+
+/// Only sets crossing a threshold need to enter the nearest-first queue.
+struct ResidencyChange {
+    id: LodId,
+    distance: f32,
+    park: Vec<(usize, EntityId)>,
+    back: Vec<(usize, EntityId)>,
+}
 
 impl World {
     /// Let the detailed levels of LOD set `id` (all but the last) leave the
@@ -52,7 +60,7 @@ impl World {
     /// # Ok(()) }
     /// ```
     pub fn set_lod_detail_unload(&mut self, id: LodId, on: bool) -> EngineResult<()> {
-        let set = self.lods.get(&id).ok_or(EngineError::UnknownEntity)?;
+        let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         if on {
             if set.liked {
                 return Ok(());
@@ -73,26 +81,29 @@ impl World {
         if set.detail_unload == on {
             return Ok(());
         }
-        let parked: Vec<EntityId> = set
-            .levels
-            .iter()
-            .map(|(e, _)| *e)
-            .filter(|e| self.parked_meshes.contains_key(e))
-            .collect();
-        if let Some(set) = self.lods.get_mut(&id) {
-            set.detail_unload = on;
-        }
+        set.detail_unload = on;
         if on {
             // Off at once when far already: a town handed over in the
             // distance never uploads its close-ups.
             let eyes = self.lod_eyes();
-            let mut all = usize::MAX;
-            self.residency_pass_on(id, &eyes, &mut all);
+            if let Some(change) = self.residency_change(id, &self.lods[&id], &eyes) {
+                let mut all = usize::MAX;
+                self.apply_residency_change(change, &mut all);
+            }
         } else {
+            // Stop lending instances to coarser levels as well as putting
+            // the detailed meshes back on the card.
+            set.parked = 0;
+            let parked: Vec<EntityId> = set
+                .levels
+                .iter()
+                .map(|(e, _)| *e)
+                .filter(|e| self.parked_meshes.contains_key(e))
+                .collect();
             for e in parked {
                 self.bring_back(e, None);
             }
-            self.after_residency_change(&[id]);
+            self.after_residency_change(id);
         }
         Ok(())
     }
@@ -137,7 +148,8 @@ impl World {
         std::mem::take(&mut self.remeshed)
     }
 
-    fn lod_eyes(&self) -> Vec<Vec3> {
+    /// Assignment and residency use the same eye and open portal views.
+    pub(super) fn lod_eyes(&self) -> Vec<Vec3> {
         let mut eyes = vec![self.camera.eye()];
         eyes.extend(self.far_views().into_iter().map(|(p, _)| p));
         eyes
@@ -145,59 +157,38 @@ impl World {
 
     /// Every few ticks: park the levels far from every eye, bring back
     /// those that are near again (nearest first, a budget a pass).
-    pub(super) fn tick_lod_residency(&mut self) {
+    pub(super) fn tick_lod_residency(&mut self, eyes: &[Vec3]) {
         if self.residency_wait > 0 {
             self.residency_wait -= 1;
             return;
         }
         self.residency_wait = PASS_EVERY;
-        let ids: Vec<LodId> = self
-            .lods
-            .iter()
-            .filter(|(_, s)| s.detail_unload)
-            .map(|(id, _)| *id)
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
         // Packing that nobody waits for any more (parked meshes despawned).
         let parked = &self.parked_meshes;
         self.packing.retain(|e| parked.contains_key(e));
-        let eyes = self.lod_eyes();
-        // Nearest sets first, so the budget goes where it is needed soonest.
-        let mut order: Vec<(f32, LodId)> = ids
-            .into_iter()
-            .map(|id| (self.lod_set_distance(id, &eyes), id))
+        // Scan each set once. On a steady pass there is no queue to allocate
+        // or sort. Sets own their levels, so planning one cannot affect another.
+        let mut order: Vec<_> = self
+            .lods
+            .iter()
+            .filter_map(|(&id, set)| self.residency_change(id, set, eyes))
             .collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1 .0.cmp(&b.1 .0)));
+        order.sort_unstable_by(|a, b| a.distance.total_cmp(&b.distance).then(a.id.cmp(&b.id)));
         let mut budget = BRING_BACK_VERTICES;
-        for (_, id) in order {
-            self.residency_pass_on(id, &eyes, &mut budget);
+        for change in order {
+            self.apply_residency_change(change, &mut budget);
         }
     }
 
-    /// Distance from the nearest eye to the nearest instance of set `id`.
-    fn lod_set_distance(&self, id: LodId, eyes: &[Vec3]) -> f32 {
-        self.lods
-            .get(&id)
-            .and_then(|s| s.bounds)
-            .map_or(f32::INFINITY, |(c, r)| {
-                eyes.iter()
-                    .map(|e| (c.distance(*e) - r).max(0.0))
-                    .fold(f32::INFINITY, f32::min)
-            })
-    }
-
-    /// Parks or brings back set `id`'s levels for these eyes; true when one
-    /// changed. Bringing back spends `budget` (vertices), at least one mesh.
-    fn residency_pass_on(&mut self, id: LodId, eyes: &[Vec3], budget: &mut usize) -> bool {
-        let Some(set) = self.lods.get(&id) else {
-            return false;
-        };
+    fn residency_change(&self, id: LodId, set: &LodSet, eyes: &[Vec3]) -> Option<ResidencyChange> {
         if !set.detail_unload || set.levels.len() < 2 {
-            return false;
+            return None;
         }
-        let d = self.lod_set_distance(id, eyes);
+        let d = set.bounds.map_or(f32::INFINITY, |(c, r)| {
+            eyes.iter()
+                .map(|e| (c.distance(*e) - r).max(0.0))
+                .fold(f32::INFINITY, f32::min)
+        });
         let bias = self.lod_bias;
         let last = set.levels.len() - 1;
         let mut park = Vec::new();
@@ -214,8 +205,21 @@ impl World {
                 back.push((k, *e));
             }
         }
+        if park.is_empty() && back.is_empty() {
+            return None;
+        }
+        Some(ResidencyChange {
+            id,
+            distance: d,
+            park,
+            back,
+        })
+    }
+
+    fn apply_residency_change(&mut self, change: ResidencyChange, budget: &mut usize) {
+        let id = change.id;
         let mut changed = false;
-        for (k, e) in park {
+        for (k, e) in change.park {
             if self.park(e) {
                 if let Some(set) = self.lods.get_mut(&id) {
                     set.parked |= 1 << k.min(63);
@@ -223,7 +227,7 @@ impl World {
                 changed = true;
             }
         }
-        for (k, e) in back {
+        for (k, e) in change.back {
             if *budget == 0 {
                 break;
             }
@@ -249,9 +253,8 @@ impl World {
             changed = true;
         }
         if changed {
-            self.after_residency_change(&[id]);
+            self.after_residency_change(id);
         }
-        changed
     }
 
     /// Takes level entity `e`'s mesh off the card (into the world's store).
@@ -278,7 +281,10 @@ impl World {
         let Some(mesh) = self.parked_meshes.remove(&e) else {
             return;
         };
-        self.packing.retain(|k| *k != e);
+        // The normal budgeted path already removed this key with take().
+        if packed.is_none() {
+            self.packing.retain(|k| *k != e);
+        }
         if let Some(ent) = self.entities.get_mut(&e) {
             // The packing job let go of its handle when it finished.
             ent.mesh = Arc::try_unwrap(mesh).unwrap_or_else(|shared| (*shared).clone());
@@ -287,15 +293,14 @@ impl World {
         }
     }
 
-    /// The sets' levels must be assigned again and the renderer must sync.
-    fn after_residency_change(&mut self, ids: &[LodId]) {
-        for id in ids {
-            if let Some(set) = self.lods.get_mut(id) {
-                set.assigned_for = None;
-                set.assigned_zone = None;
-            }
+    /// Reassign the levels and sync the renderer. The original mesh is
+    /// still available to feet in either store, at exactly the same places.
+    fn after_residency_change(&mut self, id: LodId) {
+        if let Some(set) = self.lods.get_mut(&id) {
+            set.assigned_for = None;
+            set.assigned_zone = None;
         }
-        self.bump_render_epoch();
+        self.bump_render_epoch_only();
     }
 }
 
@@ -318,6 +323,46 @@ mod tests {
             .unwrap();
         world.set_lod_detail_unload(id, true).unwrap();
         id
+    }
+
+    #[test]
+    fn residency_uses_the_nearest_eye_and_keeps_threshold_ties() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::ZERO, Vec3::X, Vec3::Y);
+        world.set_lod_bias(1.0).unwrap();
+        let id = house(&mut world, 0.0);
+        let at = |distance| Vec3::new(distance, 0.0, 0.0);
+        let park_at = 100.0 * super::PARK_AT;
+        let back_at = 100.0 * super::BRING_BACK_AT;
+        let far = at(park_at + 1.0);
+        world.look_at_up(far, Vec3::ZERO, Vec3::Y);
+        world.set_far_views(&[at(park_at)]).unwrap();
+        world.tick_lods();
+        assert_eq!(world.lod_parked().0, 0);
+        world.set_far_views(&[]).unwrap();
+        for _ in 0..=super::PASS_EVERY {
+            world.tick_lods();
+        }
+        assert_eq!(world.lod_parked().0, 1);
+        let request = |eye| world.residency_change(id, &world.lods[&id], &[far, eye]);
+        assert!(request(at(back_at)).is_none());
+        let near = request(at(back_at - 1.0)).unwrap();
+        assert_eq!(near.back, vec![(0, world.lod_levels(id).unwrap()[0])]);
+    }
+
+    #[test]
+    fn disabling_unload_draws_restored_detail_when_near() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::ZERO, Vec3::X, Vec3::Y);
+        let id = house(&mut world, 1000.0);
+        let levels = world.lod_levels(id).unwrap();
+        assert_eq!(world.lod_parked().0, 1);
+        world.set_lod_detail_unload(id, false).unwrap();
+        world.look_at_up(Vec3::new(990.0, 0.0, 0.0), Vec3::ZERO, Vec3::Y);
+        world.tick_lods();
+        assert_eq!(world.lod_parked().0, 0);
+        assert_eq!(world.entity(levels[0]).unwrap().instances.len(), 1);
+        assert!(world.entity(levels[1]).unwrap().instances.is_empty());
     }
 
     /// Guards the town memory fix: a far town's close-up meshes must leave
