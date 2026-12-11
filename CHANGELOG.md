@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.295 (2026-12-12)
+
+- Distant detail can leave and return to the graphics card without rebuilding the ground under every foot. Only sets with detail to move enter the priority queue.
+- Turning off detail unloading restores close-ups when the camera returns.
+
 ## 0.294 (2026-12-11)
 
 - Realistic hand-wide Oak and Pine bark, full-black alligator-charred deadwood (char_m >= 2.5), and weathered grey-olive lower-limb moss beards

@@ -575,12 +575,9 @@ impl World {
         if self.lods.is_empty() {
             return;
         }
-        self.tick_lod_residency();
-        let eye = self.camera.eye();
-        // Open portals lend eyes too: what is seen through them keeps its
-        // detail (see World::far_views).
-        let mut eyes = vec![eye];
-        eyes.extend(self.far_views().into_iter().map(|(p, _)| p));
+        let eyes = self.lod_eyes();
+        self.tick_lod_residency(&eyes);
+        let eye = eyes[0];
         let (bias, fade) = (self.lod_bias, self.lod_fade);
         let mut stale_sets: Vec<&mut LodSet> = Vec::new();
         for set in self.lods.values_mut() {
@@ -676,7 +673,9 @@ impl World {
         e.instances = instances;
         e.bump_xform();
         if was_empty != now_empty && !self.batched_instances() {
-            self.bump_render_epoch();
+            // Redistributing the set's places among its levels leaves
+            // the complete placement list used by ground queries intact.
+            self.bump_render_epoch_only();
         } else {
             self.instance_epoch = self
                 .instance_epoch
