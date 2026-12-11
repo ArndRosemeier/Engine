@@ -48,6 +48,11 @@ pub const MAX_SCATTER_RULES: usize = 16;
 #[derive(Clone, Debug)]
 pub struct GroundLayers {
     rev: u64,
+    /// The sets' maps with their mip chains, made in [`GroundLayers::new`]
+    /// on the thread that builds the layers (a loading thread), and taken
+    /// by the renderer when it uploads them: seconds of work that would
+    /// otherwise hold up a frame.
+    mips: Arc<std::sync::Mutex<Option<crate::render::clipmap::LayerMips>>>,
     layers: Vec<Arc<TextureLayer>>,
     crops: [Option<Crop>; MAX_GROUND_LAYERS],
     joints: [f32; MAX_GROUND_LAYERS],
@@ -507,9 +512,12 @@ impl GroundLayers {
                 layers[bad].size
             )));
         }
+        let layers: Vec<Arc<TextureLayer>> = layers.into_iter().map(Arc::new).collect();
+        let mips = crate::render::clipmap::layer_mips(&layers);
         Ok(Self {
             rev: next_layers_rev(),
-            layers: layers.into_iter().map(Arc::new).collect(),
+            mips: Arc::new(std::sync::Mutex::new(Some(mips))),
+            layers,
             crops: [None; MAX_GROUND_LAYERS],
             joints: [0.0; MAX_GROUND_LAYERS],
             strata: [None; MAX_GROUND_LAYERS],
@@ -518,6 +526,11 @@ impl GroundLayers {
             under_land: None,
             scatter: Vec::new(),
         })
+    }
+
+    /// The made mip chains, once (the renderer takes them to upload).
+    pub(crate) fn take_mips(&self) -> Option<crate::render::clipmap::LayerMips> {
+        self.mips.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Far off, layer `layer` reads as the crop standing on it (sRGB
