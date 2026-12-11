@@ -610,9 +610,212 @@ pub fn sky_lighting_moons(sun: Vec3, moons: &[MoonView], wx: SkyWeather) -> SkyL
     }
 }
 
+/// A storm lightning flash triggered via [`crate::world::World::trigger_lightning`].
+///
+/// Backlights the storm clouds in the sky around [`Self::position`] from any
+/// distance, pulses directional and ambient light within [`Self::light_range_m`],
+/// and optionally spawns a brief jagged forked bolt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lightning {
+    /// World position of the cloud discharge (`y` typically 200..450 m).
+    pub position: Vec3,
+    /// Peak brightness (`0.0..=5.0`, default `1.2`).
+    pub intensity: f32,
+    /// Flash tint (default cool blue-white `rgb(215, 232, 255)`).
+    pub color: crate::color::Color,
+    /// Angular radius of the cloud sheet-lightning glow in radians (default `0.58`).
+    pub spread_rad: f32,
+    /// Total duration in seconds (default `0.36`, clamped to `0.08..=1.5` when played).
+    pub duration_s: f32,
+    /// Distance in metres over which the directional wall/ground flash fades to
+    /// zero (default `420.0`). Sky and cloud backlighting stays visible at any distance.
+    pub light_range_m: f32,
+    /// Draw a brief visible jagged forked bolt from the discharge downward (default `false`).
+    pub bolt: bool,
+    /// Deterministic seed for the jagged bolt and its branches.
+    pub bolt_seed: u64,
+    /// Optional lower Y target for the bolt (`None` uses `position.y - 180.0`).
+    pub bolt_end_y: Option<f32>,
+}
+
+impl Default for Lightning {
+    fn default() -> Self {
+        Self {
+            position: Vec3::new(0.0, 320.0, 300.0),
+            intensity: 1.2,
+            color: crate::color::Color::rgb(215, 232, 255),
+            spread_rad: 0.58,
+            duration_s: 0.36,
+            light_range_m: 420.0,
+            bolt: false,
+            bolt_seed: 0,
+            bolt_end_y: None,
+        }
+    }
+}
+
+impl Lightning {
+    /// A sheet-lightning flash centred at `position`.
+    pub fn at(position: impl Into<Vec3>) -> Self {
+        Self {
+            position: position.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn intensity(mut self, intensity: f32) -> Self {
+        self.intensity = intensity;
+        self
+    }
+
+    pub fn color(mut self, color: crate::color::Color) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub fn spread_rad(mut self, spread_rad: f32) -> Self {
+        self.spread_rad = spread_rad;
+        self
+    }
+
+    pub fn duration(mut self, seconds: f32) -> Self {
+        self.duration_s = seconds;
+        self
+    }
+
+    pub fn light_range(mut self, metres: f32) -> Self {
+        self.light_range_m = metres;
+        self
+    }
+
+    pub fn bolt(mut self, on: bool) -> Self {
+        self.bolt = on;
+        self
+    }
+
+    /// Enable a deterministic jagged forked bolt with `seed`.
+    pub fn with_bolt(mut self, seed: u64) -> Self {
+        self.bolt = true;
+        self.bolt_seed = seed;
+        self
+    }
+
+    pub fn bolt_seed(mut self, seed: u64) -> Self {
+        self.bolt_seed = seed;
+        self
+    }
+
+    pub fn bolt_end_y(mut self, y: f32) -> Self {
+        self.bolt_end_y = Some(y);
+        self
+    }
+
+    /// Duration clamped to the playable range `0.08..=1.5` seconds.
+    pub fn clamped_duration_s(&self) -> f32 {
+        self.duration_s.clamp(0.08, 1.5)
+    }
+
+    pub fn validate(&self) -> crate::error::EngineResult<()> {
+        let color_ok = self.color.r.is_finite()
+            && self.color.g.is_finite()
+            && self.color.b.is_finite()
+            && self.color.a.is_finite()
+            && self.color.r >= 0.0
+            && self.color.g >= 0.0
+            && self.color.b >= 0.0;
+        if !self.position.is_finite()
+            || !self.intensity.is_finite()
+            || !(0.0..=5.0).contains(&self.intensity)
+            || !color_ok
+            || !self.spread_rad.is_finite()
+            || !(0.02..=std::f32::consts::PI).contains(&self.spread_rad)
+            || !self.duration_s.is_finite()
+            || self.duration_s <= 0.0
+            || !self.light_range_m.is_finite()
+            || self.light_range_m < 0.0
+            || self.bolt_end_y.is_some_and(|y| !y.is_finite())
+        {
+            return Err(crate::error::EngineError::InvalidValue(
+                "lightning out of range (finite position, intensity 0..=5, spread_rad 0.02..=pi, \
+                 positive duration_s, non-negative light_range_m)"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Realistic two-stroke lightning brightness envelope over normalised lifetime
+/// `t_norm` in `0..=1`, bounded to `[0.0, 1.0]`.
+///
+/// Fast rise (`0..0.06`) to `1.0`, decay through `0.06..0.28` to a dip around
+/// `0.18` at `0.35`, secondary restrike peak around `0.78` at `0.48`, and a
+/// smooth exponential tail to `0.0` at `1.0`.
+pub fn lightning_envelope(t_norm: f32) -> f32 {
+    if !t_norm.is_finite() || t_norm <= 0.0 || t_norm >= 1.0 {
+        return 0.0;
+    }
+    let v = if t_norm < 0.06 {
+        smoothstep(0.0, 0.06, t_norm)
+    } else if t_norm < 0.35 {
+        lerp(1.0, 0.18, smoothstep(0.06, 0.35, t_norm))
+    } else if t_norm < 0.48 {
+        lerp(0.18, 0.78, smoothstep(0.35, 0.48, t_norm))
+    } else {
+        let u = (t_norm - 0.48) / 0.52;
+        let floor = (-5.0_f32).exp();
+        let tail = ((-u * 5.0).exp() - floor) / (1.0 - floor);
+        0.78 * tail
+    };
+    v.clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lightning_envelope_two_stroke_shape_and_bounds() {
+        assert_eq!(lightning_envelope(-0.5), 0.0);
+        assert_eq!(lightning_envelope(0.0), 0.0);
+        assert_eq!(lightning_envelope(1.0), 0.0);
+        assert_eq!(lightning_envelope(1.5), 0.0);
+        assert_eq!(lightning_envelope(f32::NAN), 0.0);
+
+        let peak1 = lightning_envelope(0.06);
+        let dip = lightning_envelope(0.35);
+        let peak2 = lightning_envelope(0.48);
+        let tail = lightning_envelope(0.75);
+        assert!((peak1 - 1.0).abs() < 1e-5, "peak1 {peak1}");
+        assert!((dip - 0.18).abs() < 1e-3, "dip {dip}");
+        assert!((peak2 - 0.78).abs() < 1e-3, "peak2 {peak2}");
+        assert!(peak1 > peak2 && peak2 > dip && dip > tail && tail > 0.0);
+
+        for i in 0..=200 {
+            let t = i as f32 / 200.0;
+            let v = lightning_envelope(t);
+            assert!(v.is_finite() && (0.0..=1.0).contains(&v), "t={t} v={v}");
+        }
+    }
+
+    #[test]
+    fn lightning_validation_rejects_bad_values() {
+        assert!(Lightning::default().validate().is_ok());
+        assert!(Lightning::at((0.0, 300.0, 200.0))
+            .with_bolt(7)
+            .validate()
+            .is_ok());
+        assert!(Lightning::default().intensity(6.0).validate().is_err());
+        assert!(Lightning::default().intensity(-0.1).validate().is_err());
+        assert!(Lightning::default().duration(0.0).validate().is_err());
+        assert!(Lightning::default().light_range(-10.0).validate().is_err());
+        assert!(Lightning::at((f32::NAN, 300.0, 0.0)).validate().is_err());
+        assert_eq!(
+            Lightning::default().duration(0.01).clamped_duration_s(),
+            0.08
+        );
+        assert_eq!(Lightning::default().duration(5.0).clamped_duration_s(), 1.5);
+    }
 
     #[test]
     fn sun_rises_at_six_peaks_at_noon_sets_at_eighteen() {

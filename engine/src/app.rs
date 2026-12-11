@@ -658,6 +658,7 @@ impl App {
             timed!(self, "tick.auto_quality", self.world.tick_auto_quality(dt));
             timed!(self, "tick.lods", self.world.tick_lods());
             timed!(self, "tick.textures", self.world.tick_textures());
+            timed!(self, "tick.lightning", self.world.tick_lightning(dt));
             timed!(self, "tick.sky", self.world.tick_sky());
             timed!(self, "tick.grading", self.world.tick_grading(dt));
             timed!(self, "tick.zfight_watch", self.world.tick_zfight_watch(dt));

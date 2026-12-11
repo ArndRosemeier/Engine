@@ -74,6 +74,10 @@ pub struct SkyUniforms {
     pub cshadow: [f32; 4],
     /// Strength (0 none), then towards the light.
     pub cshadow2: [f32; 4],
+    /// Active lightning flash: unit direction from camera (xyz) and current intensity (w, 0 = none).
+    pub lightning: [f32; 4],
+    /// Active lightning flash colour (rgb) and angular spread in radians (w).
+    pub lightning_color: [f32; 4],
 }
 
 impl SkyUniforms {
@@ -130,7 +134,17 @@ impl SkyUniforms {
             vclouds2: [0.0; 4],
             cshadow: [0.0, 0.0, 1.0, 0.0],
             cshadow2: [0.0; 4],
+            lightning: [0.0, 1.0, 0.0, 0.0],
+            lightning_color: [0.0, 0.0, 0.0, 0.58],
         }
+    }
+
+    /// Pack the strongest active storm lightning flash relative to `camera`.
+    pub fn with_lightning(mut self, world: &crate::world::World, camera: &Camera) -> Self {
+        let (l, c) = world.active_lightning_uniform(camera.eye());
+        self.lightning = l;
+        self.lightning_color = c;
+        self
     }
 
     /// Volumetric clouds on top of the physical sky's parameters; `eye` is
@@ -505,6 +519,8 @@ struct SkyUniforms {
     vclouds2: vec4<f32>,
     cshadow: vec4<f32>,
     cshadow2: vec4<f32>,
+    lightning: vec4<f32>,
+    lightning_color: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyUniforms;
@@ -513,6 +529,18 @@ struct SkyUniforms {
 @group(0) @binding(3) var cloud_smp: sampler;
 @group(0) @binding(4) var cloud_shadow_tex: texture_2d<f32>;
 @group(0) @binding(5) var sky_view_smp: sampler;
+
+// Gaussian angular lobe toward the active storm lightning flash (0 when quiet).
+fn lightning_lobe(direction: vec3<f32>) -> f32 {
+    let intensity = s.lightning.w;
+    if intensity <= 0.0 {
+        return 0.0;
+    }
+    let ldir = normalize(s.lightning.xyz);
+    let spread = max(s.lightning_color.w, 0.05);
+    let angle = acos(clamp(dot(direction, ldir), -1.0, 1.0));
+    return exp(-(angle * angle) / (2.0 * spread * spread)) * intensity;
+}
 
 // The air below the clouds lies dark where a cloud shades it: the share of
 // the sky's light, from the eye up to the cloud bases, that still gets
@@ -606,8 +634,10 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
     let phase2 = mix(cloud_hg(cos_t, 0.375), cloud_hg(cos_t, -0.125), 0.3);
     let phase3 = mix(cloud_hg(cos_t, 0.19), cloud_hg(cos_t, -0.06), 0.3);
     let light_step = (top - bottom) * 0.12;
+    let l_lobe = lightning_lobe(direction);
     var trans = 1.0;
     var lit = vec3<f32>(0.0);
+    var l_lit = vec3<f32>(0.0);
     var t = t0 + ds * fract(seed);
     for (var i = 0; i < steps; i++) {
         let p = direction * t;
@@ -640,6 +670,13 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
             let src = sun_rgb * sun_part + amb;
             let step_t = exp(-sigma * ds);
             lit += trans * src * (1.0 - step_t);
+            if l_lobe > 0.0 {
+                // Internal sheet-lightning glow: illuminates cloud undersides and thin billowing edges.
+                let edge_glow = 0.28 + 0.72 * exp(-sigma * 220.0);
+                let belly = 0.35 + 0.65 * (1.0 - clamp(hf, 0.0, 1.0));
+                let l_tint = s.lightning_color.rgb * vec3<f32>(0.78, 0.88, 1.12);
+                l_lit += trans * l_tint * (l_lobe * edge_glow * belly) * (1.0 - step_t);
+            }
             trans *= step_t;
             if trans < 0.01 {
                 break;
@@ -652,6 +689,7 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
         return vec4<f32>(behind, 1.0);
     }
     lit *= 1.0 - s.cloud.y * 0.72;
+    lit += l_lit * (0.28 + 0.34 * s.cloud.x);
     let clouded = behind * trans + lit;
     // Far clouds sink into the air (the horizon haze). The haze is light
     // the air adds in front of them, not a hole: the sun behind a cloud
@@ -1160,6 +1198,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     let cloud_scale = 0.0002;
     let cloud_speed = 0.00002;
     let cloud_elevation = 0.5;
+    var cloud_billow = 0.55;
     if s.vclouds.x > 0.5 && s.cloud_cover > 0.0 {
         let day_factor = smoothstep(-0.08, 0.3, sun.y);
         let seed = hash21(direction.xz * 731.0 + vec2<f32>(direction.y * 197.0, s.time * 7.13));
@@ -1168,6 +1207,7 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         let v = volumetric_clouds(color, direction, sun, cloud_sun * 0.9, cloud_sky * 1.2 * max(day_factor, 0.03),
             cloud_air, seed);
         color = v.rgb + sun_glow * v.a;
+        cloud_billow = 0.35 + 0.65 * (1.0 - v.a);
     } else {
         color += sun_glow;
     }
@@ -1201,6 +1241,14 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
         cloud_color += night * 0.8;
         cloud_color += moonlit_cloud(direction, shade, edge) * (1.0 - day_factor);
         cloud_color *= 1.0 - s.cloud.y * 0.72;
+        let l_flat = lightning_lobe(direction);
+        let billow = clamp(0.18 + 0.95 * edge + 0.65 * (1.0 - cloud_noise) + 0.35 * shade, 0.15, 1.35);
+        cloud_billow = mix(0.4, billow, horizon_fade);
+        if l_flat > 0.0 {
+            let l_tint = s.lightning_color.rgb * vec3<f32>(0.78, 0.88, 1.12);
+            let density_boost = 0.35 + 0.65 * clamp(s.cloud.x, 0.0, 1.0);
+            cloud_color += l_tint * (l_flat * billow * density_boost * 0.28);
+        }
         let alpha = (1.0 - exp(-depth * s.cloud.x * 12.0)) * horizon_fade;
         color -= cloud_floor * 0.04 * alpha;
         let aerial = mix(color, cloud_color, cloud_air);
@@ -1212,6 +1260,19 @@ fn physical_sky(direction: vec3<f32>) -> vec3<f32> {
     color = mix(color, vec3<f32>(lum) * (0.72 - s.cloud.y * 0.4), s.overcast);
     let hz = 1.0 - smoothstep(-0.02, 0.4, direction.y);
     color = mix(color, s.fog_col, clamp(s.sky_fog * mix(hz, 1.0, s.sky_fog * s.sky_fog), 0.0, 1.0));
+    // Atmospheric sky-scatter and cloud-structured storm backlight that keeps
+    // cool blue-white billow contrast through overcast and horizon haze so dark
+    // towers and ridges stand out cleanly in silhouette from afar.
+    let l_atmo = lightning_lobe(direction);
+    if l_atmo > 0.0 {
+        let above = smoothstep(-0.04, 0.08, direction.y);
+        let l_unit = l_atmo / max(s.lightning.w, 1e-4);
+        let core = l_unit * l_unit * l_unit * s.lightning.w;
+        let l_tint = s.lightning_color.rgb * vec3<f32>(0.76, 0.88, 1.14);
+        let cloud_scatter = (0.05 + 0.16 * clamp(s.cloud_cover * s.cloud.x, 0.0, 1.0) * cloud_billow
+            + 0.04 * s.sky_fog);
+        color += l_tint * (l_atmo * cloud_scatter + core * 0.18) * above;
+    }
     // Below the horizon: the horizon colour, darkening, never black (no ground drawn there).
     let below = smoothstep(0.0, -0.3, direction.y);
     color = mix(color, s.fog_col * 0.6, below);
@@ -1328,6 +1389,8 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         vclouds2: [0.0; 4],
         cshadow: [0.0, 0.0, 1.0, 0.0],
         cshadow2: [0.0; 4],
+        lightning: [0.0, 1.0, 0.0, 0.0],
+        lightning_color: [0.0, 0.0, 0.0, 0.58],
     };
 
     let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1616,5 +1679,40 @@ mod tests {
         assert!(!SHADER.contains("0.024"));
         assert!(SHADER.contains("let light = s.moon_glow[i].y;"));
         assert!(SHADER.contains("moonlit_cloud(direction, shade, edge)"));
+    }
+
+    #[test]
+    fn sky_uniforms_packs_lightning_direction_and_intensity() {
+        let mut world = crate::world::World::new();
+        let cam = crate::camera::Camera::default();
+        let zero = <super::SkyUniforms as bytemuck::Zeroable>::zeroed();
+        let idle = zero.with_lightning(&world, &cam);
+        assert_eq!(idle.lightning[3], 0.0, "idle intensity must be 0");
+
+        world
+            .trigger_lightning(
+                crate::sky::Lightning::at((120.0, 320.0, 240.0))
+                    .intensity(1.8)
+                    .spread_rad(0.42),
+            )
+            .unwrap();
+        world.tick_lightning(0.022); // near first peak (0.06 * 0.36)
+        let active = zero.with_lightning(&world, &cam);
+        let dir = glam::Vec3::new(
+            active.lightning[0],
+            active.lightning[1],
+            active.lightning[2],
+        );
+        assert!(
+            (dir.length() - 1.0).abs() < 1e-4,
+            "packed direction must be unit length, got {}",
+            dir.length()
+        );
+        assert!(
+            active.lightning[3] > 1.0,
+            "active lightning intensity should be > 1.0, got {}",
+            active.lightning[3]
+        );
+        assert!((active.lightning_color[3] - 0.42).abs() < 1e-5);
     }
 }

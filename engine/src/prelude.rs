@@ -98,7 +98,7 @@ pub use crate::rooms::{Opening, OpeningId, Room, RoomId};
 pub use crate::scatter::Scatter;
 pub use crate::settings::Settings;
 pub use crate::sim::{Headless, HeadlessRun, SimClock, SimSteps};
-pub use crate::sky::{MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
+pub use crate::sky::{lightning_envelope, Lightning, MoonSpec, PhysicalSky, SkyWeather, MAX_MOONS};
 pub use crate::solids::{Solid, SolidsId};
 pub use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ, RenderOrigin,
@@ -142,7 +142,8 @@ pub use crate::world::WaterLevel;
 pub use crate::world::WorldScan;
 pub use crate::world::{
     AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,
-    Haze, InstanceSubmit, Light, ShadowSettings, Sky, ToneMap, TorchLight, Weathering, World,
+    Haze, InstanceSubmit, Light, RainBreach, RainBreachId, ShadowSettings, Sky, ToneMap,
+    TorchLight, Weathering, World,
 };
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
