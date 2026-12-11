@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.276 (2026-12-11)
+
+- Caves and dug passages wear their own rock: GroundLayers::with_under_land puts a walls layer and a floors layer on the voxel ground under the land, instead of the paint of the land above
+
 ## 0.275 (2026-12-11)
 
 - Agent rule 13: almost nothing is smooth

@@ -446,6 +446,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |
 | GPU-driven biome ground clutter (pebbles, twigs, leaves, mushrooms, ferns, reeds, fen tussocks) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
+| Cave walls and floors in their own rock, not the paint of the land above (`GroundLayers::with_under_land`, `UnderLand`) | README "Huge streamed worlds" (painted ground) |
 | Mesas, buttes and canyon country: flat tops, sheer banded cliffs, talus (`landform::Mesas`, `GroundLayers::with_strata`) | README "Mesas and buttes" (after painted ground) |
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
