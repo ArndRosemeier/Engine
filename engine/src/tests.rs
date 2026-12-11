@@ -4592,6 +4592,27 @@ mod hud_and_labels {
         );
     }
 
+    /// A marked name (a selected target's chevron) takes the room of its
+    /// chevron: a name behind it steps up past the chevron, not into it.
+    #[test]
+    #[ignore = "full"]
+    fn a_marked_label_keeps_room_for_its_chevron() {
+        use crate::world::world_labels::{label_box, place_labels};
+        use glam::Vec2;
+        let plain = label_box("Redjaw scout", 14.0, None);
+        let marked = label_box("Redjaw scout", 14.0, Some(15.0));
+        assert_eq!(plain.x, marked.x);
+        assert!(marked.y > plain.y + 10.0, "{plain:?} {marked:?}");
+        let p = place_labels(&[
+            (Vec2::new(400.0, 300.0), marked),
+            (Vec2::new(402.0, 301.0), plain),
+        ]);
+        assert!(p[1].y <= p[0].y - marked.y + 0.01, "{p:?}");
+        let l = Label::new("x").mark(Some(rgb(230, 70, 40)));
+        assert!(l.validate().is_ok() && l.mark.is_some());
+        assert!(Label::new("x").mark_size(0.0).validate().is_err());
+    }
+
     #[test]
     fn labels_ride_on_entities_and_go_with_them() {
         let mut world = World::new();
