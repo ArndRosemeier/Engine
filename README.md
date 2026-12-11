@@ -747,7 +747,8 @@ keeps a fade or loading screen up until `world.materials_ready()` (or
 **Decals:** `world.spawn_decal(Decal::new(DecalKind::Scorch, hit.point,
 hit.normal, 1.5).on(hit.entity))?` paints a mark onto whatever is there:
 terrain, walls, moving bodies and animated characters (it sticks to the
-nearest bone). Built-in kinds are `Scorch`, `Crack`, `Frost`, `Impact`,
+nearest bone), and the grass blades growing in it (fading up the blade
+with the decal's `.depth`). Built-in kinds are `Scorch`, `Crack`, `Frost`, `Impact`,
 `Splat` (tint it) and `Power` (a glowing ring; tint and `.emission(..)`),
 or your own image with `add_decal_image(rgba, w, h, roughness)`. Each one
 changes albedo, normal, roughness and metalness, so scorch is matte and

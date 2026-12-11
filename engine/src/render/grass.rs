@@ -1156,9 +1156,14 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.5, 1.0, in.t);
     light.gi = gi_irradiance(in.world_p, n);
+    // Decals on the ground show on the blades growing in them (a ring
+    // round a target, a scorch mark), measured as if the blade were the
+    // ground under it; they fade up the blade with the decal's depth.
+    let ds = apply_decals(in.world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
     // Darker in the dense lower part of the sward.
-    let albedo = colour * mix(0.6, 1.35, in.t * in.t);
+    let albedo = ds.base * mix(0.6, 1.35, in.t * in.t);
     var lit = pbr_shade(albedo, n, v, light, 0.75, 0.0, vis, sun_diffuse);
+    lit += ds.emit;
     // Sun shining through the blade when it is behind it.
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.t;
     lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
