@@ -40,9 +40,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Cached .debs: apt-get update and install took 15 to 25 s of every run.
       - name: Linux packages (audio, input)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+        uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: libasound2-dev libudev-dev
+          version: 1
 
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         uses: dtolnay/rust-toolchain@master
@@ -59,25 +63,27 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: ${{ matrix.task }}
 
-      # The checkout gives every file a new time. wgpu-core's build script has no
-      # rerun-if-changed, so cargo keeps the newest file time of the package and rebuilds
-      # third_party/wgpu (and all above it) whenever that time differs at all. So every file in
-      # third_party/ gets one fixed time: the one stored in the marker while third_party/ is the
-      # same git tree, the time of this run (and a rebuild) when it changed. The marker sits in
-      # deps/ under an engine- name: rust-cache keeps only such files.
-      - name: Keep the cached vendored wgpu
+      # The vendored wgpu (third_party/) is not a workspace member, so rust-cache drops its build
+      # from the cache, and wgpu-core's build script (no rerun-if-changed) rebuilds whenever the
+      # newest file time in the package differs at all. So its build has a cache of its own, keyed
+      # by third_party's contents, with the one file time all of third_party/ is given.
+      - name: Restore the vendored wgpu build
+        id: wgpu
+        uses: actions/cache/restore@v4
+        with:
+          path: wgpu-build
+          key: wgpu-build-${{ runner.os }}-${{ matrix.task }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('third_party/**') }}
+      - name: Same file times as that build
         shell: bash
         run: |
-          tree=$(git rev-parse HEAD:third_party)
-          mark=target/debug/deps/engine-third_party.mark
-          read -r old when < "$mark" 2>/dev/null || true
-          if [ "$old" = "$tree" ] && [ -n "$when" ]; then
-            echo "third_party unchanged ($tree): reusing the cached build"
+          if [ -f wgpu-build/time ]; then
+            when=$(cat wgpu-build/time)
+            cp -a wgpu-build/target/. target/
+            echo "reusing the vendored wgpu build"
           else
-            when=$(date +%s)
+            when=$(date +%s); mkdir -p wgpu-build && echo "$when" > wgpu-build/time
           fi
           find third_party -type f -exec touch -d "@$when" {} +
-          mkdir -p target/debug/deps && echo "$tree $when" > "$mark"
 
       - name: Format
         if: matrix.task == 'clippy' && runner.os == 'Linux'
@@ -95,6 +101,23 @@ jobs:
       - name: Full tests and doc examples (on demand)
         if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py --full
+
+      - name: Keep the vendored wgpu build
+        if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for d in .fingerprint build deps; do
+            mkdir -p "wgpu-build/target/debug/$d"
+            for f in target/debug/$d/wgpu-* target/debug/$d/wgpu_core-* target/debug/$d/libwgpu-* target/debug/$d/libwgpu_core-*; do
+              cp -a "$f" "wgpu-build/target/debug/$d/"
+            done
+          done
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
+        with:
+          path: wgpu-build
+          key: ${{ steps.wgpu.outputs.cache-primary-key }}
 
   # Run examples headless on a software GPU (lavapipe) as verify runs: they
   # must reach their last frame and every world.check() must hold. See
