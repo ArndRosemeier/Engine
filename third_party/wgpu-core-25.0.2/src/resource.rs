@@ -375,6 +375,8 @@ pub struct Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
+        #[cfg(feature = "std")]
+        crate::live_report::remove(core::ptr::from_ref::<Self>(self) as usize);
         if let Some(raw) = self.timestamp_normalization_bind_group.take() {
             raw.dispose(self.device.raw());
         }
@@ -1089,6 +1091,8 @@ impl Texture {
 
 impl Drop for Texture {
     fn drop(&mut self) {
+        #[cfg(feature = "std")]
+        crate::live_report::remove(core::ptr::from_ref::<Self>(self) as usize);
         match self.clear_mode {
             TextureClearMode::Surface {
                 ref mut clear_view, ..

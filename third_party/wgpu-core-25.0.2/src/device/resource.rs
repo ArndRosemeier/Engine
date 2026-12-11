@@ -715,6 +715,8 @@ impl Device {
         };
 
         let buffer = Arc::new(buffer);
+        #[cfg(feature = "std")]
+        crate::live_report::add(Arc::as_ptr(&buffer) as usize, false, &buffer.label, buffer.size);
 
         let buffer_use = if !desc.mapped_at_creation {
             wgt::BufferUses::empty()
@@ -779,6 +781,13 @@ impl Device {
         );
 
         let texture = Arc::new(texture);
+        #[cfg(feature = "std")]
+        crate::live_report::add(
+            Arc::as_ptr(&texture) as usize,
+            true,
+            &texture.label,
+            crate::live_report::texture_bytes(&texture.desc),
+        );
 
         self.trackers
             .lock()
@@ -842,6 +851,8 @@ impl Device {
         };
 
         let buffer = Arc::new(buffer);
+        #[cfg(feature = "std")]
+        crate::live_report::add(Arc::as_ptr(&buffer) as usize, false, &buffer.label, buffer.size);
 
         self.trackers
             .lock()
@@ -1177,6 +1188,13 @@ impl Device {
         );
 
         let texture = Arc::new(texture);
+        #[cfg(feature = "std")]
+        crate::live_report::add(
+            Arc::as_ptr(&texture) as usize,
+            true,
+            &texture.label,
+            crate::live_report::texture_bytes(&texture.desc),
+        );
 
         self.trackers
             .lock()

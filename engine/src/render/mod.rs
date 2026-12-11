@@ -47,7 +47,38 @@ mod stencil;
 pub(crate) mod taa;
 mod terrain_pipeline;
 mod terrain_shadow;
+pub(crate) mod texcomp;
 mod voxel_terrain;
+
+/// The `top` largest groups of live buffers and textures by label, for the
+/// `gpu memory` log line: "tex shadow-map 256 MiB (1), buf mesh-arena ...".
+pub(crate) fn live_by_name(top: usize) -> String {
+    let groups = wgpu_core::live_report::live_resources();
+    let (mut tex, mut buf) = (0u64, 0u64);
+    for g in &groups {
+        if g.texture {
+            tex += g.bytes;
+        } else {
+            buf += g.bytes;
+        }
+    }
+    let mut out = format!("textures {} MiB, buffers {} MiB;", tex >> 20, buf >> 20);
+    for g in groups.iter().take(top) {
+        let label = if g.label.is_empty() {
+            "(no name)"
+        } else {
+            g.label.as_str()
+        };
+        out.push_str(&format!(
+            " {} {label} {} MiB ({}),",
+            if g.texture { "tex" } else { "buf" },
+            g.bytes >> 20,
+            g.count
+        ));
+    }
+    out.pop();
+    out
+}
 pub(crate) mod vram;
 mod water_gpu;
 mod water_pipeline;

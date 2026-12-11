@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.271 (2026-12-11)
+
+- Material maps (material sets, imported albedo, character maps) are stored as BC7, a quarter of their memory, encoded on the GPU (ENGINE_TEXTURE_COMPRESSION=0 to compare). The gpu memory log line is followed by every live buffer and texture by name, to find what holds video memory
+
 ## 0.270 (2026-12-11)
 
 - Video memory comes back when a town goes: a town's LOD sets keep their own geometry pages, buffers and textures come from blocks of at most 64 MiB, and the memory log and verify report count every buffer, texture and memory block (examples/town_churn checks it)
