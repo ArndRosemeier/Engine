@@ -1,6 +1,6 @@
 //! Terrain albedo pipeline — world-XZ grass/sand/rock blend.
 
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::space::RenderOrigin;
 use crate::texture::TerrainMaterialDesc;
 use wgpu::util::DeviceExt;
@@ -351,7 +351,7 @@ pub fn create_terrain_pipelines(
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: shaded.then(|| wgpu::FragmentState {

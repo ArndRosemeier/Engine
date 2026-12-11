@@ -42,6 +42,17 @@ pub struct GpuCensus {
     pub texture_mib: u64,
     pub character_mib: u64,
     pub allocated_mib: u64,
+    /// `mesh_mib` by part: vertex and index pages, and the instance
+    /// buffers (instance pages, the GPU cull's buffers, the mega-instance
+    /// pool). Pages are counted whole, used or not.
+    pub geometry_mib: u64,
+    pub instance_mib: u64,
+    /// What the driver says this program uses on the card, and may use
+    /// before Windows starts moving memory to system RAM (the frame rate
+    /// then falls). 0 where the driver doesn't say (see
+    /// `render::vram`).
+    pub vram_used_mib: u64,
+    pub vram_budget_mib: u64,
 }
 
 /// See the module docs.
@@ -90,6 +101,10 @@ impl ResourceCensus {
             ("gpu_texture_mib", g.texture_mib),
             ("gpu_character_mib", g.character_mib),
             ("gpu_allocated_mib", g.allocated_mib),
+            ("gpu_geometry_mib", g.geometry_mib),
+            ("gpu_instance_mib", g.instance_mib),
+            ("vram_used_mib", g.vram_used_mib),
+            ("vram_budget_mib", g.vram_budget_mib),
         ]
     }
 }

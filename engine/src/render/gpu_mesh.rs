@@ -96,20 +96,24 @@ impl GpuMesh {
         arenas: &MeshArenas,
         mesh: &BuiltMesh,
         instances: &[InstanceRaw],
+        group: u64,
     ) -> Self {
         let vertices = mesh.to_interleaved();
+        let packed: Vec<_> = vertices.iter().map(|v| v.to_gpu()).collect();
         // The far cascade's coarser cut goes right after the mesh's own
         // indices, over the same vertices.
         let (geometry, shadow_lod) = if mesh.shadow_lod.is_empty() {
             let g = arenas
                 .geometry
-                .upload(device, queue, &vertices, &mesh.indices);
+                .upload(device, queue, &packed, &mesh.indices, group);
             (g, None)
         } else {
             let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.shadow_lod.len());
             indices.extend_from_slice(&mesh.indices);
             indices.extend_from_slice(&mesh.shadow_lod);
-            let g = arenas.geometry.upload(device, queue, &vertices, &indices);
+            let g = arenas
+                .geometry
+                .upload(device, queue, &packed, &indices, group);
             let at =
                 g.first_index + u32::try_from(mesh.indices.len()).expect("index count exceeds u32");
             let count = u32::try_from(mesh.shadow_lod.len()).expect("index count exceeds u32");

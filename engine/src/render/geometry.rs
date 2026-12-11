@@ -12,19 +12,28 @@
 //! [`MAX_PAGE_VERTICES`]), and a mesh too big for any page gets a page of
 //! its own. A mesh's range goes back to its page when the last
 //! [`GpuGeometry`] holding it is dropped.
+//!
+//! A page only goes back to the device when every mesh in it is gone, so
+//! meshes that leave together should share pages: a page holds one *group*.
+//! Single meshes are grouped by the square kilometre they stand in
+//! ([`place_group`]), so a town or a stretch of land that the game removes
+//! empties its own pages and they are freed, instead of leaving each page
+//! held by a few meshes of somewhere else. Meshes drawn in many places
+//! (instanced) share [`SHARED_GROUP`].
 
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-/// First page: room for this many vertices (about 4 MB).
+/// First page: room for this many vertices (about 3 MB).
 const FIRST_PAGE_VERTICES: u64 = 32 * 1024;
-/// Pages stop growing here (about 66 MB of vertices).
+/// Pages stop growing here (about 50 MB of vertices).
 const MAX_PAGE_VERTICES: u64 = 512 * 1024;
 /// Index room per vertex room in a page.
 const INDICES_PER_VERTEX: u64 = 4;
 
-const VERTEX_SIZE: u64 = std::mem::size_of::<Vertex>() as u64;
+const VERTEX_SIZE: u64 = std::mem::size_of::<GpuVertex>() as u64;
 const INDEX_SIZE: u64 = std::mem::size_of::<u32>() as u64;
 
 /// First-fit range allocator with coalescing frees.
@@ -86,23 +95,41 @@ impl RangeAlloc {
     }
 }
 
+/// The group of meshes that are not tied to one place.
+pub(crate) const SHARED_GROUP: u64 = 0;
+/// The one empty page kept for whichever group needs a page next.
+const SPARE_GROUP: u64 = u64::MAX;
+/// Side of the squares single meshes are grouped by, in metres.
+const PLACE_CELL_M: f32 = 1024.0;
+
+/// The page group of a single mesh whose middle is at `center` (world
+/// space): the square kilometre it stands in.
+pub(crate) fn place_group(center: glam::Vec3) -> u64 {
+    let cx = (center.x / PLACE_CELL_M).floor() as i32;
+    let cz = (center.z / PLACE_CELL_M).floor() as i32;
+    // The top bit keeps it apart from SHARED_GROUP.
+    (1 << 63) | (u64::from(cx as u32 & 0x7FFF_FFFF) << 32) | u64::from(cz as u32)
+}
+
 struct Page {
     vertex_buf: wgpu::Buffer,
     index_buf: wgpu::Buffer,
     vertices: RangeAlloc,
     indices: RangeAlloc,
+    group: u64,
 }
 
 #[derive(Default)]
 struct Pages {
     pages: Vec<Option<Page>>,
-    /// Vertex room of the next new page.
-    next_vertices: u64,
+    /// Vertex room of each group's next new page.
+    next_vertices: HashMap<u64, u64>,
 }
 
 impl Pages {
     /// Give a page that has emptied back to the device, keeping one empty
-    /// page so a mesh that comes and goes doesn't make a page each time.
+    /// page (for any group) so a mesh that comes and goes doesn't make a
+    /// page each time.
     fn trim(&mut self, emptied: usize) {
         let spare = self
             .pages
@@ -110,8 +137,45 @@ impl Pages {
             .enumerate()
             .any(|(i, p)| i != emptied && p.as_ref().is_some_and(|p| p.vertices.is_empty()));
         if spare {
-            self.pages[emptied] = None;
+            if let Some(gone) = self.pages[emptied].take() {
+                if !self.pages.iter().flatten().any(|p| p.group == gone.group) {
+                    // The group is gone: its next page starts small again.
+                    self.next_vertices.remove(&gone.group);
+                }
+            }
+        } else if let Some(p) = self.pages[emptied].as_mut() {
+            p.group = SPARE_GROUP;
         }
+    }
+
+    /// Room for `vlen` vertices and `ilen` indices in a page of `group`,
+    /// or else in the spare page, which then joins the group.
+    fn find(
+        &mut self,
+        group: u64,
+        vlen: u64,
+        ilen: u64,
+    ) -> Option<(usize, Range<u64>, Range<u64>)> {
+        for wanted in [group, SPARE_GROUP] {
+            let found = self.pages.iter_mut().enumerate().find_map(|(at, p)| {
+                let p = p.as_mut().filter(|p| p.group == wanted)?;
+                let v = p.vertices.alloc(vlen)?;
+                match p.indices.alloc(ilen) {
+                    Some(i) => {
+                        p.group = group;
+                        Some((at, v, i))
+                    }
+                    None => {
+                        p.vertices.release(v);
+                        None
+                    }
+                }
+            });
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
     }
 }
 
@@ -175,30 +239,25 @@ impl GeometryArena {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        vertices: &[Vertex],
+        vertices: &[GpuVertex],
         indices: &[u32],
+        group: u64,
     ) -> Arc<GpuGeometry> {
         let vlen = vertices.len() as u64;
         let ilen = indices.len() as u64;
         let mut pages = self.pages.lock().expect("geometry arena lock poisoned");
-        let found = pages.pages.iter_mut().enumerate().find_map(|(at, p)| {
-            let p = p.as_mut()?;
-            let v = p.vertices.alloc(vlen)?;
-            match p.indices.alloc(ilen) {
-                Some(i) => Some((at, v, i)),
-                None => {
-                    p.vertices.release(v);
-                    None
-                }
-            }
-        });
+        let found = pages.find(group, vlen, ilen);
         let (at, v, i) = match found {
             Some(found) => found,
             None => {
-                let room = pages.next_vertices.max(FIRST_PAGE_VERTICES);
-                pages.next_vertices = (room * 2).min(MAX_PAGE_VERTICES);
+                let next = pages
+                    .next_vertices
+                    .entry(group)
+                    .or_insert(FIRST_PAGE_VERTICES);
+                let room = *next;
+                *next = (room * 2).min(MAX_PAGE_VERTICES);
                 let room = room.max(vlen).max(ilen.div_ceil(INDICES_PER_VERTEX));
-                let page = new_page(device, room, (room * INDICES_PER_VERTEX).max(ilen));
+                let page = new_page(device, room, (room * INDICES_PER_VERTEX).max(ilen), group);
                 let at = match pages.pages.iter().position(Option::is_none) {
                     Some(free) => {
                         pages.pages[free] = Some(page);
@@ -414,7 +473,7 @@ impl InstanceArena {
     }
 }
 
-fn new_page(device: &wgpu::Device, vertices: u64, indices: u64) -> Page {
+fn new_page(device: &wgpu::Device, vertices: u64, indices: u64, group: u64) -> Page {
     let copy = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
     Page {
         vertex_buf: device.create_buffer(&wgpu::BufferDescriptor {
@@ -431,12 +490,77 @@ fn new_page(device: &wgpu::Device, vertices: u64, indices: u64) -> Page {
         }),
         vertices: RangeAlloc::new(vertices),
         indices: RangeAlloc::new(indices),
+        group,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::RangeAlloc;
+    use super::{place_group, RangeAlloc, SHARED_GROUP, SPARE_GROUP};
+    use glam::Vec3;
+
+    #[test]
+    fn meshes_in_one_square_kilometre_share_a_group() {
+        let g = place_group(Vec3::new(10.0, 5.0, 900.0));
+        assert_eq!(g, place_group(Vec3::new(1000.0, -40.0, 30.0)));
+        assert_ne!(g, place_group(Vec3::new(1030.0, 0.0, 30.0)));
+        assert_ne!(g, place_group(Vec3::new(-10.0, 0.0, 30.0)));
+        assert_ne!(g, place_group(Vec3::new(10.0, 0.0, -30.0)));
+        for p in [Vec3::ZERO, Vec3::splat(-1e9), Vec3::splat(1e9), Vec3::NAN] {
+            let g = place_group(p);
+            assert!(g != SHARED_GROUP && g != SPARE_GROUP);
+        }
+    }
+
+    /// A town's meshes leave with the town: when one place's meshes are
+    /// all dropped, its pages go back to the device even though meshes of
+    /// another place were made between them.
+    #[test]
+    #[ignore = "full"]
+    fn a_place_that_leaves_gives_its_pages_back() {
+        if !crate::gpu_field::verify::gpu_tests_enabled() {
+            return;
+        }
+        let instance = wgpu::Instance::default();
+        let adapter =
+            pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let arena = super::GeometryArena::default();
+        let verts = vec![crate::mesh::GpuVertex::default(); 20_000];
+        let idx = vec![0u32; 60_000];
+        let (town, home) = (
+            place_group(Vec3::new(5000.0, 0.0, 0.0)),
+            place_group(Vec3::new(0.0, 0.0, 0.0)),
+        );
+        let mut town_meshes = Vec::new();
+        let mut home_meshes = Vec::new();
+        for _ in 0..40 {
+            town_meshes.push(arena.upload(&device, &queue, &verts, &idx, town));
+            home_meshes.push(arena.upload(&device, &queue, &verts, &idx, home));
+        }
+        let both = arena.reserved_bytes();
+        drop(town_meshes);
+        let after = arena.reserved_bytes();
+        let home_only = {
+            let alone = super::GeometryArena::default();
+            let kept: Vec<_> = (0..40)
+                .map(|_| alone.upload(&device, &queue, &verts, &idx, home))
+                .collect();
+            let b = alone.reserved_bytes();
+            drop(kept);
+            b
+        };
+        // At most one spare page stays beyond what home needs on its own.
+        let spare = (super::MAX_PAGE_VERTICES * super::VERTEX_SIZE)
+            + super::MAX_PAGE_VERTICES * super::INDICES_PER_VERTEX * super::INDEX_SIZE;
+        assert!(after < both, "nothing came back ({after} of {both} bytes)");
+        assert!(
+            after <= home_only + spare,
+            "the town left {} MiB behind",
+            (after - home_only) >> 20
+        );
+    }
 
     #[test]
     fn ranges_come_back_and_join() {

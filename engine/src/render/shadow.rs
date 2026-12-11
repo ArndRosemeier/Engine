@@ -5,7 +5,7 @@
 
 use crate::anim::MAX_JOINTS;
 use crate::contact::ContactSnapshot;
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::space::{RenderOrigin, RenderPosition};
 use crate::terrain::TerrainRules;
 use crate::world::{ShadowSettings, SurfaceMaterialRef, World};
@@ -1863,7 +1863,7 @@ impl ShadowGpu {
             vertex: wgpu::VertexState {
                 module: &mesh_shader,
                 entry_point: Some("vs_mesh"),
-                buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: None,
@@ -2199,7 +2199,7 @@ impl ShadowGpu {
                 vertex: wgpu::VertexState {
                     module: &self.mesh_shader,
                     entry_point: Some("vs_mesh"),
-                    buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+                    buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {

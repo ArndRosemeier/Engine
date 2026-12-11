@@ -248,6 +248,12 @@ impl Verify {
             values: &log.values,
             settings: world.settings(),
             env_overrides: world.env_overrides(),
+            memory: world
+                .resource_census()
+                .fields()
+                .into_iter()
+                .filter(|(k, _)| k.starts_with("gpu_") || k.starts_with("vram_"))
+                .collect(),
             world: WorldSummary {
                 entities: world.entity_count(),
                 animated: world.animated_entities().count(),
@@ -324,6 +330,10 @@ struct Report<'a> {
     /// is the real size), and the `ENGINE_*` variables over them.
     settings: &'a crate::settings::Settings,
     env_overrides: &'a [String],
+    /// What the renderer holds on the GPU at the end (MiB and counts, see
+    /// [`crate::census`]), with the driver's own use and budget
+    /// (`vram_used_mib`, `vram_budget_mib`; 0 where it doesn't say).
+    memory: std::collections::BTreeMap<&'static str, u64>,
     world: WorldSummary,
 }
 

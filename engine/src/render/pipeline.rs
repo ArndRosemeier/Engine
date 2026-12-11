@@ -1,4 +1,4 @@
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -2810,7 +2810,8 @@ impl SceneUniformSlots {
     }
 }
 
-const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] = [Vertex::LAYOUT, InstanceRaw::LAYOUT];
+const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] =
+    [GpuVertex::LAYOUT, InstanceRaw::LAYOUT];
 
 pub struct Pipelines {
     pub opaque: wgpu::RenderPipeline,

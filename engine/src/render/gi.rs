@@ -19,7 +19,7 @@
 //! in `shadow.rs`) a ray that leaves the box, or runs out of steps, has not
 //! found the sky: the cave goes on past the box. It brings no light.
 
-use crate::mesh::{InstanceRaw, Vertex};
+use crate::mesh::{GpuVertex, InstanceRaw};
 use bytemuck::{Pod, Zeroable};
 use glam::{UVec3, Vec3};
 use wgpu::util::DeviceExt;
@@ -326,7 +326,7 @@ impl GiVolume {
             vertex: wgpu::VertexState {
                 module: &voxel_shader,
                 entry_point: Some("vs_voxel"),
-                buffers: &[Vertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {
