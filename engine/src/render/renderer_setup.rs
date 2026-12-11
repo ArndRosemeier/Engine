@@ -105,9 +105,15 @@ impl Renderer {
             required_features |= wgpu::Features::RG11B10UFLOAT_RENDERABLE;
         }
         // Material maps stored as BC7 (see `texcomp`), where the GPU can.
+        // Not on a software renderer (lavapipe: test runs), where encoding
+        // a painted ground takes minutes; ENGINE_TEXTURE_COMPRESSION=1 asks
+        // for it there too.
+        let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
+        let forced = std::env::var("ENGINE_TEXTURE_COMPRESSION").as_deref() == Ok("1");
         if adapter
             .features()
             .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
+            && (!software || forced)
         {
             required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
         }
@@ -607,6 +613,7 @@ impl Renderer {
             voxel,
             gpu_meshes: HashMap::new(),
             arenas: geometry::MeshArenas::default(),
+            pages_dropped_seen: 0,
             multi_draw,
             gpu_scene: gpu_scene_on.then(gpu_scene::GpuScene::default),
             shadow_scene,

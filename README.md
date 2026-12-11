@@ -1865,9 +1865,9 @@ mesh memory into `gpu_geometry_mib` (vertex and index pages) and
 device memory they are cut from; `examples/town_churn` draws a town, takes
 it out and checks that all of it comes back.
 
-Material maps (material sets, imported albedo, character maps) are stored
-as BC7, a quarter of RGBA8, where the GPU can sample it (every desktop GPU):
-they are uploaded and mipmapped as before, then a compute pass encodes every
+Material maps (material sets, imported albedo, character maps) and painted
+ground layers are stored as BC7, a quarter of RGBA8, where the GPU can
+sample it (every desktop GPU): they are uploaded and mipmapped as before, then a compute pass encodes every
 level and the RGBA8 copy is dropped, so no CPU work per texel.
 `ENGINE_TEXTURE_COMPRESSION=0` keeps them uncompressed, to compare. Close up
 the stone of `examples/materials_up_close` changes in under 1% of pixels.
@@ -1876,6 +1876,10 @@ To find what holds the rest, the `gpu memory` log line
 (`ENGINE_FRAME_STATS=1`) is followed by `gpu memory by name:` with the
 largest groups of live buffers and textures by their label, for example
 `buf mesh-vertex-page 329 MiB (20), tex shadow-depth-array 80 MiB (1)`.
+When the mesh arena gives a page back (a town taken out), the draw lists,
+bundles and shadow views that baked its buffers in are recorded anew, so
+its memory really leaves; `gpu_pages_live_mib` in the census counts the
+pages still alive anywhere and should match `gpu_geometry_mib`.
 
 Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
 (normals as 16-bit fractions, colours and the coverage and overlay values
@@ -2011,7 +2015,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_OCCLUSION=0`, `=1` or `=auto` | Occlusion culling off, on or automatic whatever the game set (`world.set_occlusion_mode`), to compare frame times |
 | `ENGINE_RENDER_SCALE=0.75` | Draw the scene at that share of the window and upscale (0.5 to 1.0), whatever `world.set_render_scale` says |
 | `ENGINE_MULTI_DRAW=0` | Draw every opaque mesh with its own draw call instead of multi-draws, to compare |
-| `ENGINE_TEXTURE_COMPRESSION=0` | Keep material maps as RGBA8 instead of BC7, to compare pictures or memory |
+| `ENGINE_TEXTURE_COMPRESSION=0` | Keep material maps and ground layers as RGBA8 instead of BC7, to compare pictures or memory (`=1` compresses on a software renderer too, which skips it by default) |
 | `ENGINE_TEXTURE_ARRAYS=0` | Split multi-draws by texture instead of reading every texture through the material table, to compare |
 | `ENGINE_PARTIAL_TABLE=0` | Bind every material-table slot (unused ones to fallbacks) instead of only the slots in use, to compare |
 | `ENGINE_GPU_SCENE=0` | Build the opaque mesh draws on the CPU each frame instead of keeping them on the GPU, to compare |

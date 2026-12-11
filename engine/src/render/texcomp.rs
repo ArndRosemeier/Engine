@@ -16,7 +16,8 @@
 //! test's grainy map; blocks whose colours spread two ways, mostly in the
 //! smallest levels, lose detail but keep their mean colour).
 //!
-//! `ENGINE_TEXTURE_COMPRESSION=0` keeps maps uncompressed, to compare.
+//! `ENGINE_TEXTURE_COMPRESSION=0` keeps maps uncompressed, to compare. A
+//! software renderer (lavapipe) skips it unless `ENGINE_TEXTURE_COMPRESSION=1`.
 
 use wgpu::util::DeviceExt;
 
@@ -318,7 +319,7 @@ impl Bc7Encoder {
         Self { layout, pipeline }
     }
 
-    /// A BC7 copy of `source` (RGBA8, every level filled, created with an
+    /// A BC7 copy of `source` (RGBA8, every level and layer filled, created with an
     /// `Rgba8Unorm` view format), or `None` when its size is not a whole
     /// number of blocks. The work is submitted; `source` may be dropped.
     pub(crate) fn compress(
@@ -333,17 +334,21 @@ impl Bc7Encoder {
             return None;
         }
         let levels = source.mip_level_count();
-        // Each level's blocks, rows padded to the 256-byte copy alignment.
-        let mut plan = Vec::with_capacity(levels as usize);
+        let layers = source.depth_or_array_layers();
+        // Each level's blocks per layer, rows padded to the 256-byte copy
+        // alignment.
+        let mut plan = Vec::with_capacity((levels * layers) as usize);
         let mut first_block = 0u32;
-        for level in 0..levels {
-            let lw = (w >> level).max(1);
-            let lh = (h >> level).max(1);
-            let bx = lw.div_ceil(4);
-            let by = lh.div_ceil(4);
-            let row_blocks = bx.div_ceil(16) * 16;
-            plan.push((lw, lh, bx, by, row_blocks, first_block));
-            first_block += row_blocks * by;
+        for layer in 0..layers {
+            for level in 0..levels {
+                let lw = (w >> level).max(1);
+                let lh = (h >> level).max(1);
+                let bx = lw.div_ceil(4);
+                let by = lh.div_ceil(4);
+                let row_blocks = bx.div_ceil(16) * 16;
+                plan.push((level, layer, lw, lh, bx, by, row_blocks, first_block));
+                first_block += row_blocks * by;
+            }
         }
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bc7-blocks"),
@@ -360,7 +365,7 @@ impl Bc7Encoder {
             size: wgpu::Extent3d {
                 width: w,
                 height: h,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: layers,
             },
             mip_level_count: levels,
             sample_count: 1,
@@ -374,7 +379,7 @@ impl Bc7Encoder {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bc7-encode"),
         });
-        for (level, &(lw, lh, bx, by, row_blocks, first)) in plan.iter().enumerate() {
+        for &(level, layer, lw, lh, bx, by, row_blocks, first) in &plan {
             let params: [u32; 8] = [bx, by, lw, lh, row_blocks, first, 0, 0];
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("bc7-level"),
@@ -385,8 +390,11 @@ impl Bc7Encoder {
             let view = source.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("bc7-source"),
                 format: Some(wgpu::TextureFormat::Rgba8Unorm),
-                base_mip_level: level as u32,
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_mip_level: level,
                 mip_level_count: Some(1),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
                 ..Default::default()
             });
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -415,7 +423,7 @@ impl Bc7Encoder {
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(bx.div_ceil(8), by.div_ceil(8), 1);
         }
-        for (level, &(_, _, bx, by, row_blocks, first)) in plan.iter().enumerate() {
+        for &(level, layer, _, _, bx, by, row_blocks, first) in &plan {
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &output,
@@ -427,8 +435,12 @@ impl Bc7Encoder {
                 },
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d::ZERO,
+                    mip_level: level,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
                 wgpu::Extent3d {
