@@ -1,5 +1,5 @@
 mod audit;
-mod clipmap;
+pub(crate) mod clipmap;
 mod cloud_shadow;
 mod crowd;
 mod decals;

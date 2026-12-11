@@ -62,6 +62,7 @@ impl Renderer {
         }
 
         self.sync_custom_materials(world);
+        self.cpu_spans.mark("sync.materials", &mut t);
         // The sward: the ground beyond the grass blades wears their colour.
         let sward = world
             .voxel_terrain()
@@ -86,6 +87,7 @@ impl Renderer {
             world.ground_paint(),
             sward,
         );
+        self.cpu_spans.mark("sync.ground_paint", &mut t);
 
         // Grass and GPU biome scatter on streamed ground run through the
         // clipmap renderer (with no land of its own).
