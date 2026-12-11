@@ -445,6 +445,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Trees, rocks and fences that stop the player and mobs (cheap solids on streamed land, `world.slide` for movers without physics) | README "Solid trees, rocks and fences", `examples/open_world`, and the recipe below |
 | Doors, ropes, hinges, sliders | README "Joints", `examples/gameplay` |
 | HUD text, health bars, menus, crosshair | README "Game UI (HUD)", `examples/gameplay` |
+| A chevron over the name of the selected target, shown at any distance and kept clear in a crowd (`Label::mark`, `hud::chevron`) | README "Text in the world" |
 | Names over things, damage numbers | README "Text in the world", `examples/gameplay` |
 | Animation states (idle/walk/attack rules, footstep events) | README "Animation state machines", `examples/anim_states` |
 | Gaits that change smoothly with speed, strafing and walking backwards (blend spaces) | README "Blend spaces", `examples/anim_states` |

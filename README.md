@@ -1514,6 +1514,11 @@ name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and
 goes away on despawn (it is a component). Names never cover each other: in
 a crowd the nearer keeps its place and one behind it steps up above it.
+`.mark(Some(color))` puts a small bobbing chevron over the name, the sign of
+a selected target: a marked name shows at any distance and keeps room for
+its chevron in a crowd (`.mark_size(points)`; `Label` is a component, so
+`world.get_mut::<Label>(id)` marks and unmarks it). `engine::hud::chevron`
+draws the same chevron anywhere on an egui painter (for a target without a name).
 `world.float_text(point, "+10",
 rgb(255, 215, 60))` rises and fades over a second: damage numbers, pickups.
 `world.screen_point(point, width, height)` gives where any world point shows
