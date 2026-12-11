@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.278 (2026-12-11)
+
+- Valenport on a laptop: feet search the ground only near them (butterflies are not ground), small life remembers roofs, sound's open-air check casts a ray a frame, long loading frames go into the hitch log
+
 ## 0.277 (2026-12-11)
 
 - A selected target's name gets a chevron over it (Label::mark), shown at any distance and kept clear in a crowd. Decals on the ground now show on the grass blades growing in them too (a ring round a target, a scorch mark in a meadow)

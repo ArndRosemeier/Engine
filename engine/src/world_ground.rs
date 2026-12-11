@@ -17,7 +17,13 @@ const GROUND_MAX_CELLS: i64 = 64;
 struct GridEntry {
     /// Occupied cell range `(min_cell, max_cell)`, or `None` when in `wide`.
     cells: Option<(glam::IVec2, glam::IVec2)>,
+    /// The XZ bounds it was registered with.
+    area: (glam::Vec2, glam::Vec2),
 }
+
+/// How many ground changes are remembered by place (older ones count as
+/// changes everywhere).
+const CHANGES_KEPT: usize = 4096;
 
 /// Ground meshes made so far, by the entity owning the mesh, which entities
 /// feet ignore, and a persistent 2D spatial hash grid of ground candidates.
@@ -41,6 +47,69 @@ pub(crate) struct GroundState {
     needs_rebuild: bool,
     /// Monotonic revision bumped whenever walkable ground geometry or transforms change.
     world_rev: u64,
+    /// Where the places of a big LOD set or instanced entity stand, by grid
+    /// square, so a foot asks only the places near it (a town's set holds
+    /// thousands). Made on first use, dropped when the entity changes.
+    place_grids: HashMap<EntityId, Arc<PlaceGrid>>,
+    /// Where the ground changed, by revision (`None`: everywhere), so a
+    /// foot's cached patch is kept while things move elsewhere in town.
+    changes: std::collections::VecDeque<(u64, Option<(glam::Vec2, glam::Vec2)>)>,
+    /// Changes at or before this revision are no longer listed.
+    changes_from: u64,
+}
+
+/// A LOD set's or instanced entity's places by grid square (see
+/// `GroundState::place_grids`).
+#[derive(Debug)]
+pub(crate) struct PlaceGrid {
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    /// The largest reach of any place's sphere.
+    reach: f32,
+}
+
+/// Sets with fewer places are scanned whole.
+const PLACE_GRID_MIN: usize = 64;
+const PLACE_GRID_M: f32 = 16.0;
+
+fn place_cell(x: f32, z: f32) -> (i32, i32) {
+    (
+        (x / PLACE_GRID_M).floor() as i32,
+        (z / PLACE_GRID_M).floor() as i32,
+    )
+}
+
+impl PlaceGrid {
+    fn build(places: &[crate::place::MeshInstance], sphere: (Vec3, f32)) -> Self {
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut reach = 0.0f32;
+        for (k, inst) in places.iter().enumerate() {
+            let m = &inst.transform;
+            let c = m.transform_point3(sphere.0);
+            reach = reach.max(sphere.1 * max_scale(m));
+            cells
+                .entry(place_cell(c.x, c.z))
+                .or_default()
+                .push(k as u32);
+        }
+        Self { cells, reach }
+    }
+
+    /// The places whose centre lies within `r + reach` of `(x, z)`'s square
+    /// range, each once, in ascending order.
+    fn near(&self, x: f32, z: f32, r: f32, out: &mut Vec<u32>) {
+        let span = r + self.reach;
+        let (a, b) = (
+            place_cell(x - span, z - span),
+            place_cell(x + span, z + span),
+        );
+        for cx in a.0..=b.0 {
+            for cz in a.1..=b.1 {
+                if let Some(list) = self.cells.get(&(cx, cz)) {
+                    out.extend_from_slice(list);
+                }
+            }
+        }
+    }
 }
 
 impl Default for GroundState {
@@ -55,6 +124,9 @@ impl Default for GroundState {
             dirty: Vec::new(),
             needs_rebuild: true,
             world_rev: 1,
+            place_grids: HashMap::new(),
+            changes: std::collections::VecDeque::new(),
+            changes_from: 1,
         }
     }
 }
@@ -97,35 +169,65 @@ impl GroundState {
         self.ignored.contains(&id)
     }
 
-    /// Monotonic revision of walkable ground geometry and placements.
-    pub(crate) fn world_rev(&self) -> u64 {
-        self.world_rev
-    }
-
     fn bump_rev(&mut self) {
         self.world_rev = self.world_rev.wrapping_add(1).max(1);
+    }
+
+    /// A new revision whose change lies in `area` (`None`: everywhere).
+    fn changed(&mut self, area: Option<(glam::Vec2, glam::Vec2)>) {
+        self.bump_rev();
+        self.changes.push_back((self.world_rev, area));
+        while self.changes.len() > CHANGES_KEPT {
+            if let Some((rev, _)) = self.changes.pop_front() {
+                self.changes_from = rev;
+            }
+        }
+    }
+
+    /// Whether the ground in the disc around `at` may have changed since
+    /// revision `since` (call after the grid is up to date).
+    fn changed_near(&self, since: u64, at: Vec3, reach: f32) -> bool {
+        if since == self.world_rev {
+            return false;
+        }
+        if since < self.changes_from || since > self.world_rev {
+            return true;
+        }
+        let (lo, hi) = (
+            glam::Vec2::new(at.x - reach, at.z - reach),
+            glam::Vec2::new(at.x + reach, at.z + reach),
+        );
+        self.changes
+            .iter()
+            .rev()
+            .take_while(|(rev, _)| *rev > since)
+            .any(|(_, area)| {
+                area.is_none_or(|(a, b)| a.x <= hi.x && b.x >= lo.x && a.y <= hi.y && b.y >= lo.y)
+            })
     }
 
     /// Request a full rebuild of the spatial index on next query.
     pub(crate) fn mark_rebuild(&mut self) {
         self.needs_rebuild = true;
+        self.place_grids.clear();
         self.dirty.clear();
-        self.bump_rev();
+        self.changed(None);
     }
 
     /// Mark one entity as added/moved/changed for incremental grid update.
+    /// The revision moves on only if the entity is or was ground, when the
+    /// grid takes it in.
     pub(crate) fn mark_dirty(&mut self, id: EntityId) {
-        self.bump_rev();
+        self.place_grids.remove(&id);
         if !self.needs_rebuild {
             self.dirty.push(id);
         }
     }
 
-    /// Remove `id` from the spatial index if present.
-    fn unregister(&mut self, id: EntityId) {
-        let Some(entry) = self.entries.remove(&id) else {
-            return;
-        };
+    /// Remove `id` from the spatial index if present; the area it had.
+    fn unregister(&mut self, id: EntityId) -> Option<(glam::Vec2, glam::Vec2)> {
+        let entry = self.entries.remove(&id)?;
+        let area = entry.area;
         match entry.cells {
             Some((lo, hi)) => {
                 for x in lo.x..=hi.x {
@@ -141,6 +243,7 @@ impl GroundState {
             }
             None => self.wide.retain(|e| *e != id),
         }
+        Some(area)
     }
 
     /// Insert `id` into the spatial index for XZ bounds `(lo, hi)`.
@@ -158,11 +261,18 @@ impl GroundState {
                 id,
                 GridEntry {
                     cells: Some((a, b)),
+                    area: (lo, hi),
                 },
             );
         } else {
             self.wide.push(id);
-            self.entries.insert(id, GridEntry { cells: None });
+            self.entries.insert(
+                id,
+                GridEntry {
+                    cells: None,
+                    area: (lo, hi),
+                },
+            );
         }
     }
 
@@ -197,8 +307,13 @@ impl World {
         self.ground.meshes.remove(&id);
         self.ground.spheres.remove(&id);
         self.ground.ignored.remove(&id);
-        self.ground.unregister(id);
-        self.ground.bump_rev();
+        self.ground.place_grids.remove(&id);
+        if self.ground.needs_rebuild {
+            return;
+        }
+        if let Some(area) = self.ground.unregister(id) {
+            self.ground.changed(Some(area));
+        }
     }
 
     /// Height of what is under `p`: the highest drawn surface (any mesh's
@@ -344,7 +459,9 @@ impl World {
             .collect();
         self.measure_ground_owners(&candidates);
         for id in dirty {
-            self.ground.unregister(id);
+            if let Some(area) = self.ground.unregister(id) {
+                self.ground.changed(Some(area));
+            }
             let Some(owner) = self.ground_candidate_owner(id) else {
                 continue;
             };
@@ -353,7 +470,65 @@ impl World {
             };
             if let Some((lo, hi)) = self.ground_entity_xz_bounds(id, sp) {
                 self.ground.register(id, lo, hi);
+                self.ground.changed(Some((lo, hi)));
             }
+        }
+    }
+
+    /// For each `(since, at, reach)`, whether the ground in that disc may
+    /// have changed since revision `since`; and the revision now.
+    pub(crate) fn ground_changed_near(&mut self, asks: &[(u64, Vec3, f32)]) -> (Vec<bool>, u64) {
+        self.ensure_ground_grid();
+        let out = asks
+            .iter()
+            .map(|&(since, at, reach)| self.ground.changed_near(since, at, reach))
+            .collect();
+        (out, self.ground.world_rev)
+    }
+
+    /// Index the places of every big LOD set or instanced entity among
+    /// `candidates` that has no index yet (see `GroundState::place_grids`).
+    fn ensure_place_grids(&mut self, candidates: &[EntityId]) {
+        let missing: Vec<EntityId> = candidates
+            .iter()
+            .copied()
+            .filter(|id| !self.ground.place_grids.contains_key(id))
+            .filter(|id| {
+                self.ground_places(*id)
+                    .is_some_and(|(p, _)| p.len() >= PLACE_GRID_MIN)
+            })
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let world = &*self;
+        let built: Vec<(EntityId, PlaceGrid)> = crate::parallel::frame_map(&missing, |id| {
+            world
+                .ground_places(*id)
+                .map(|(places, sphere)| (*id, PlaceGrid::build(places, sphere)))
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        for (id, grid) in built {
+            self.ground.place_grids.insert(id, Arc::new(grid));
+        }
+    }
+
+    /// The places of a LOD set's first level or an instanced entity, with
+    /// its owner's sphere.
+    fn ground_places(&self, id: EntityId) -> Option<(&[crate::place::MeshInstance], (Vec3, f32))> {
+        let e = self.entities.get(&id)?;
+        let owner = e.instance_of.unwrap_or(id);
+        let sphere = *self.ground.spheres.get(&owner)?;
+        if sphere.1 < 0.0 {
+            return None;
+        }
+        match self.lod_members.get(&id) {
+            Some((lod, 0)) => self.lods.get(lod).map(|s| (&s.places[..], sphere)),
+            Some(_) => None,
+            None if e.instanced => Some((&e.instances[..], sphere)),
+            None => None,
         }
     }
 
@@ -462,13 +637,14 @@ impl World {
                 }
             }
         };
+        self.ensure_place_grids(&candidates);
         let scanned: Vec<Scanned> = if candidates.len() >= 16 {
             let world = &*self;
-            crate::parallel::frame_map(&candidates, |id| world.ground_scan(*id, &near))
+            crate::parallel::frame_map(&candidates, |id| world.ground_scan(*id, discs, &near))
         } else {
             candidates
                 .iter()
-                .map(|id| self.ground_scan(*id, &near))
+                .map(|id| self.ground_scan(*id, discs, &near))
                 .collect()
         };
         let mut wanted: Vec<(usize, EntityId, Mat4)> = Vec::new();
@@ -528,6 +704,7 @@ impl World {
     fn ground_scan(
         &self,
         id: EntityId,
+        discs: &[(Vec3, f32)],
         near: &(impl Fn(Vec3, f32, &mut Vec<usize>) + Sync),
     ) -> Scanned {
         let set = match self.lod_members.get(&id) {
@@ -562,6 +739,13 @@ impl World {
                 return Scanned::Nothing;
             }
         }
+        // The discs the whole set reaches (all of them for an instanced
+        // entity, which has no bounds of its own).
+        let reached: Vec<usize> = if set.is_some() {
+            hits.clone()
+        } else {
+            (0..discs.len()).collect()
+        };
         let mut found = Vec::new();
         let mut test_mat = |m: &Mat4| {
             near(
@@ -571,18 +755,33 @@ impl World {
             );
             found.extend(hits.iter().map(|&k| (k, owner, *m)));
         };
-        match set {
-            Some(set) => {
-                for inst in &set.places {
+        let places = match set {
+            Some(set) => Some(&set.places),
+            None if e.instanced => Some(&e.instances),
+            None => None,
+        };
+        match (places, self.ground.place_grids.get(&id)) {
+            (Some(places), Some(grid)) => {
+                // Only the places standing near a disc the set reaches.
+                let mut ks: Vec<u32> = Vec::new();
+                for &k in &reached {
+                    let (at, reach) = discs[k];
+                    grid.near(at.x, at.z, reach, &mut ks);
+                }
+                ks.sort_unstable();
+                ks.dedup();
+                for k in ks {
+                    if let Some(inst) = places.get(k as usize) {
+                        test_mat(&inst.transform);
+                    }
+                }
+            }
+            (Some(places), None) => {
+                for inst in places {
                     test_mat(&inst.transform);
                 }
             }
-            None if e.instanced => {
-                for inst in &e.instances {
-                    test_mat(&inst.transform);
-                }
-            }
-            None => test_mat(&e.transform),
+            (None, _) => test_mat(&e.transform),
         }
         if found.is_empty() {
             Scanned::Nothing
@@ -646,5 +845,81 @@ mod tests {
         world.despawn_lod(wide);
         assert!(members.iter().all(|e| !world.lod_members.contains_key(e)));
         assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
+    }
+
+    /// A town's set of a hundred houses: a foot finds the roof it stands
+    /// on through the set's grid of places, at the first house and the last.
+    #[test]
+    fn feet_find_their_place_in_a_big_set() {
+        let mut world = World::default();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        let places: Vec<Place> = (0..100)
+            .map(|k| {
+                Place::new(
+                    (k % 10) as f32 * 20.0,
+                    (k / 10) as f32 * 0.1,
+                    (k / 10) as f32 * 20.0,
+                )
+            })
+            .collect();
+        let set = world
+            .spawn_lod_at(vec![LodLevel::new(slab(0.3), 50.0)], &places)
+            .unwrap();
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
+        let top = world
+            .ground_below(Vec3::new(180.5, 2.0, 180.5), 2.0)
+            .unwrap();
+        assert!((top - 1.2).abs() < 1e-4, "{top}");
+        assert_eq!(world.ground_below(Vec3::new(10.0, 1.0, 10.0), 2.0), None);
+        let e0 = world.lods[&set].levels[0].0;
+        assert!(world.ground.place_grids.contains_key(&e0));
+        // The set moves: the grid is made again and the feet follow.
+        let moved: Vec<Place> = places
+            .iter()
+            .map(|p| Place::new(p.position.x + 5.0, p.position.y, p.position.z))
+            .collect();
+        world.set_lod_places(set, &moved).unwrap();
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
+        assert_eq!(world.ground_below(Vec3::new(5.5, 1.0, 0.5), 2.0), Some(0.3));
+    }
+
+    /// A foot's cached ground stays good while things move elsewhere, and
+    /// not when the ground under it moves.
+    #[test]
+    fn ground_changes_count_only_where_they_happen() {
+        let mut world = World::default();
+        let here = world.spawn(slab(0.3));
+        let there = world.spawn(slab(0.3));
+        world.set_place(there, Place::new(200.0, 0.0, 0.0)).unwrap();
+        let (_, rev) = world.ground_changed_near(&[]);
+        let ask = [(rev, Vec3::ZERO, 5.5)];
+        assert_eq!(world.ground_changed_near(&ask).0, vec![false]);
+        world.set_place(there, Place::new(210.0, 0.0, 0.0)).unwrap();
+        assert_eq!(world.ground_changed_near(&ask).0, vec![false], "a far move");
+        let ghost = world.spawn(slab(0.3));
+        world.set_walkable(ghost, false);
+        let (_, rev) = world.ground_changed_near(&[]);
+        let ask = [(rev, Vec3::ZERO, 5.5)];
+        world.set_place(ghost, Place::new(1.0, 0.0, 0.0)).unwrap();
+        assert_eq!(world.ground_changed_near(&ask).0, vec![false], "not ground");
+        world.set_place(here, Place::new(1.0, 0.0, 0.0)).unwrap();
+        assert_eq!(
+            world.ground_changed_near(&ask).0,
+            vec![true],
+            "the ground here"
+        );
+        world.despawn(there);
+        let (_, rev) = world.ground_changed_near(&[]);
+        world.despawn(here);
+        assert_eq!(
+            world.ground_changed_near(&[(rev, Vec3::ZERO, 5.5)]).0,
+            vec![true],
+            "gone"
+        );
     }
 }
