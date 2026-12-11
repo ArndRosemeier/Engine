@@ -2349,10 +2349,33 @@ fn gp_flat_ex(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy
     t = vec3<f32>(t.xy * k, t.z);
     // Whiteout blend onto the ground normal.
     let n = normalize(vec3<f32>(t.x + geo.x, abs(t.z) * geo.y, t.y + geo.z));
-    let orm = textureSampleGrad(gp_orm, gp_sampler, uv, i, gx, gy);
+    var orm = textureSampleGrad(gp_orm, gp_sampler, uv, i, gx, gy);
+    // The floor of caves under the land (GroundLayers::with_under_land) is
+    // one set alone, with nothing over it to hide its repeat: patches of a
+    // second sample, at another scale and place, break the tiles up close.
+    // (Not turned, so its normals stay in the same frame.)
+    var albedo_t = albedo0;
+    var n_out = n;
+    if gp.under_land.z > 0.5 && i == i32(gp.under_land.y) {
+        let m = smoothstep(0.42, 0.58, gfbm3_lod(vec3<f32>(xz.x * 0.23, 7.0, xz.y * 0.23), 0.5, 0.0));
+        if m > 0.0 {
+            let s2 = 0.71;
+            let uv2 = uv * s2 + vec2<f32>(0.43, 0.17);
+            let a2 = textureSampleGrad(gp_albedo, gp_sampler, uv2, i, gx * s2, gy * s2).rgb;
+            let n2 = textureSampleGrad(gp_normal, gp_sampler, uv2, i, gx * s2, gy * s2);
+            let o2 = textureSampleGrad(gp_orm, gp_sampler, uv2, i, gx * s2, gy * s2);
+            albedo = mix(albedo, a2, m);
+            albedo_t = mix(albedo0, a2, m);
+            nm = mix(nm, n2, m);
+            orm = mix(orm, o2, m);
+            var t2 = nm.xyz * 2.0 - 1.0;
+            t2 = vec3<f32>(t2.xy * k, t2.z);
+            n_out = normalize(vec3<f32>(t2.x + geo.x, abs(t2.z) * geo.y, t2.y + geo.z));
+        }
+    }
     var res: GpFlatOut;
-    res.sample = GpSample(albedo, n, vec3<f32>(orm.r, orm.g, nm.a));
-    res.albedo0 = albedo0;
+    res.sample = GpSample(albedo, n_out, vec3<f32>(orm.r, orm.g, nm.a));
+    res.albedo0 = albedo_t;
     res.nm = nm;
     res.orm = orm;
     return res;
