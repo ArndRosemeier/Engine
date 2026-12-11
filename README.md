@@ -390,8 +390,10 @@ Caves and dug passages under the land wear their own rock, not the paint of the 
 the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
 4 m under the land's top (fully from 8 m; it needs a streamed world with caves, which knows the
 land's top). Give the walls layer strata for bedded rock. In the open and on cliffs the paint
-map rules as before. The floors layer, alone with nothing over it, is broken up close by patches
-of itself at another scale, so its tiles do not show as a grid.
+map rules as before. Both layers, alone with nothing over them to hide a repeat, are laid down
+by hex tiling: each hex cell takes the texture at its own random place (and on floors its own
+turn; wall beds stay level), and the cells blend at their edges where the relief is higher, so
+no grid of tiles shows. It costs three samples of each map instead of one, only there.
 A layer can carry loose stones near the camera, real little stones lying on it, not
 painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
 0.15 a scatter, 0.5 a stony floor, 1 a scree; the largest stones' size in metres, most are
