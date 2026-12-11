@@ -52,6 +52,23 @@ jobs:
         with:
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # A new key once, so main saves a cache with the third_party marker below in it.
+          key: wgpu-mark
+
+      # The checkout gives every file a new time, so cargo rebuilt the vendored wgpu (and all
+      # that depends on it) every run although the cache holds it. When third_party/ is the
+      # same tree the cache was built from, date its files back so cargo sees them unchanged.
+      # The marker sits in deps/ under an engine- name: rust-cache keeps only such files.
+      - name: Keep the cached vendored wgpu
+        shell: bash
+        run: |
+          tree=$(git rev-parse HEAD:third_party)
+          mark=target/debug/deps/engine-third_party.tree
+          if [ -f "$mark" ] && [ "$(cat "$mark")" = "$tree" ]; then
+            find third_party -type f -exec touch -d '2000-01-01 00:00:00' {} +
+            echo "third_party unchanged ($tree): reusing the cached build"
+          fi
+          mkdir -p target/debug/deps && echo "$tree" > "$mark"
 
       - name: Format
         if: runner.os == 'Linux'

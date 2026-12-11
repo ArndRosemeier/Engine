@@ -655,7 +655,13 @@ impl GroundPaintGpu {
         let layers_rev = layers.map_or(0, |l| l.rev());
         if layers_rev != self.layers_for {
             let sets = layers.map_or(&[][..], |l| l.layers());
-            self.arrays = super::clipmap::layer_arrays(device, queue, sets, "ground-paint-layers");
+            // Made on the loading thread when the layers were; made here
+            // only when another sync took them first.
+            let mips = layers
+                .and_then(|l| l.take_mips())
+                .unwrap_or_else(|| super::clipmap::layer_mips(sets));
+            self.arrays =
+                super::clipmap::layer_arrays_from(device, queue, &mips, "ground-paint-layers");
             self.layers_for = layers_rev;
             rebind = true;
         }
