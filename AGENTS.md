@@ -534,10 +534,15 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
   `#[ignore = "full"]` and runs only on demand: `python tools/test.py --full`
   (also the doc examples) and the verify runs, which CI runs when started by
   hand ("Run workflow" on the ci workflow). A new test is full unless it
-  guards against a game-breaking bug and fits the budget. Run the full set
-  when you change what the slow tests cover (water, fluids, streaming,
-  ragdolls, crowds, animation).
-- **CI test budget: 2 minutes.** The tests CI runs on every push and pull
+  guards against a game-breaking bug and fits the budget. Ask Arnd to run (or
+  approve) the full set when you change what the slow tests cover (water,
+  fluids, streaming, ragdolls, crowds, animation).
+- **A fast test finishes in 100 ms or less** (Arnd, 2026-12-11; this rule comes
+  before the 2 minute budget). Engine's essential tests keep their stricter 10 ms.
+  Slow suites (full tests, Windows tests, verify runs) run only when Arnd starts
+  or approves them (a bug hunt): ask him first.
+- **CI test budget: 2 minutes**, and Arnd counts the whole run: clippy and the
+  tests run in parallel jobs. The tests CI runs on every push and pull
   request finish within 2 minutes (the time the tests run; installing and
   compiling don't count). `tools/test.py` fails when the essential tests
   together run longer. Never raise the budget to fit a test: make it faster
