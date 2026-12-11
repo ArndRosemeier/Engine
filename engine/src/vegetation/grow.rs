@@ -1618,31 +1618,48 @@ pub(super) const CELL_MOSS: u32 = 20;
 /// The dense moss cell for far cards.
 pub(super) const CELL_MOSS_FAR: u32 = 21;
 
-/// Hanging moss (old man's beard): beards of grey-green threads hanging
-/// from the limbs, one to three cards long, thicker towards the inside of
-/// the crown and on the lower limbs. `amount` 0..1; `keep` as for leaves.
+/// Hanging moss (old man's beard): weathered grey-olive beards hanging
+/// mainly from the lower limbs (`level <= 1` and lower half of the crown),
+/// ~0.7 to 2.2 m long, sparser at low-to-moderate `amount`. `keep` as for leaves.
 fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
     let mut part = Part::default();
     let env = sk.env;
+    let a = amount.clamp(0.0, 1.0);
+    // Sparser at low-to-moderate moss (0.2..0.5), full shrouded look near 1.0.
+    let density = a * (0.45 + 0.55 * a);
+    let crown_h = (env.top - env.base).max(1.0);
     let grow = (1.0 / keep).powf(0.5);
-    // Every limb drips: beards all along the main limbs and branches (and
-    // the upper trunk), so a shrouded tree reads as a dark shaggy mass.
     for b in sk.branches.iter() {
-        let len = b.len();
         let per_m = match b.level {
-            0 => 0.8,
-            1 => 4.2,
-            _ => 3.0,
+            0 => 0.35,
+            1 => 2.6,
+            2 => 0.45,
+            _ => 0.0,
         };
-        let want = len * amount.clamp(0.0, 1.0) * per_m;
+        if per_m <= 0.0 {
+            continue;
+        }
+        let len = b.len();
+        let want = len * density * per_m;
         let mut n = want.floor() as u32;
         if rng.float() < want.fract() {
             n += 1;
         }
         for _ in 0..n {
-            let t = rng.range(if b.level == 0 { 0.45 } else { 0.1 }, 1.0);
-            let kept = rng.float() < keep;
+            let t = rng.range(if b.level == 0 { 0.45 } else { 0.12 }, 0.92);
             let (p, tan, r) = b.sample(t);
+            let rel_y = ((p.y - env.base) / crown_h).clamp(0.0, 1.0);
+            // Strongly favour lower limbs and the shaded lower half of the canopy.
+            let low_bias = 1.0 - smoothstep(0.35, 0.72, rel_y);
+            let place_prob = if b.level <= 1 {
+                low_bias * 0.92 + 0.08 * a
+            } else {
+                low_bias * 0.65
+            };
+            // Draw both rolls unconditionally so LODs place beards in the same spots.
+            let keep_lod = rng.float() < keep;
+            let keep_low = rng.float() < place_prob;
+            let kept = keep_lod && keep_low;
             let mut out = Vec3::new(p.x - env.cx, 0.0, p.z - env.cz);
             let dist = out.length() / env.rx.max(0.1);
             out = out.normalize_or(Vec3::X);
@@ -1651,21 +1668,28 @@ fn build_moss(sk: &Skeleton, amount: f32, rng: &mut Rng, keep: f32) -> Part {
             // every side and never reads as a flat flag.
             // (Far cards stay wide, with the dense cell.)
             let w = if keep < 0.5 {
-                rng.range(0.6, 1.05) * grow
+                rng.range(0.45, 0.85) * grow
             } else {
-                rng.range(0.32, 0.55) * if keep < 1.0 { grow } else { 1.0 }
+                rng.range(0.24, 0.44) * if keep < 1.0 { grow } else { 1.0 }
             };
             let jitter = rng.on_sphere() * 0.12;
-            let tint = rng.float();
+            // Keep tint <= 0.48 so the leaf shader never applies its warm
+            // yellow-green sunlit tint boost to hanging moss.
+            let tint = rng.range(0.10, 0.48);
             let flip = rng.chance(0.5);
             let q = p - UP * r;
             let w0 = ((b.d0 + t * len) / sk.max_path).max(0.4);
-            // Long beards, cut short above the ground.
-            let h = rng.range(1.6, 4.4).min(q.y - 0.35);
+            // Natural beard lengths (0.7..2.2 m), cut short above the ground.
+            let max_h = if b.level <= 1 {
+                1.3 + 0.9 * a * (0.5 + 0.5 * low_bias)
+            } else {
+                0.95 + 0.55 * a
+            };
+            let h = rng.range(0.7, max_h.max(0.85)).min(q.y - 0.35);
             let down = (-UP + jitter).normalize();
             let across = down.cross(side).normalize_or(out);
-            let occ = 0.18 * (1.0 - dist.clamp(0.0, 1.0));
-            if kept && h > 0.5 {
+            let occ = 0.28 + 0.22 * (1.0 - dist.clamp(0.0, 1.0));
+            if kept && h > 0.45 {
                 for (k, card_side) in
                     [side, across]
                         .into_iter()
@@ -2002,10 +2026,26 @@ pub(crate) fn build_reeds(variant: u32) -> ([Part; 3], f32, f32) {
 // Deadwood: stumps and fallen logs
 // -------------------------------------------------------------------------
 
+/// The bark atlas strip that holds alligator-charred bark for heavily burnt
+/// deadwood.
+pub(crate) const CHAR_BARK_STRIP: u32 = 14;
+
 /// The bark atlas strip that holds cut wood (end grain with growth rings),
 /// mapped as a disc: u 0..1 across, v 0..0.25 down (the strip is four times
 /// as tall as it is wide).
 pub(crate) const END_GRAIN_STRIP: u32 = 15;
+
+/// Switch every bark vertex (everything except cut end-grain) to `strip`,
+/// preserving its wrap coordinate around the branch or log.
+pub(crate) fn retarget_bark_strip(part: &mut Part, strip: u32) {
+    for v in &mut part.verts {
+        let old = (v.uv[0] / 16.0).floor().max(0.0) as u32;
+        if old != END_GRAIN_STRIP {
+            let u_local = v.uv[0] - old as f32 * 16.0;
+            v.uv[0] = strip as f32 * 16.0 + u_local;
+        }
+    }
+}
 
 /// A cut end: a disc of `radial` segments round `c`, facing `n`.
 fn end_grain(part: &mut Part, c: Vec3, n: Vec3, r: f32, radial: u32, seed: u32) {
@@ -2113,5 +2153,55 @@ mod tests {
             let n = (b - a).cross(c - a);
             assert!(n.dot(a + b + c) > 0.0, "icosphere triangle faces inwards");
         }
+    }
+
+    #[test]
+    fn hanging_moss_concentrates_on_lower_limbs_with_natural_lengths() {
+        let cfg = species_cfg(Kind::Tree(super::super::TreeSpecies::Oak), 3);
+        let rng = Rng::from(&["tree", "oak"], 3);
+        let sk = build_skeleton(&cfg, &mut rng.fork("skeleton"));
+        let heavy = build_moss(&sk, 0.8, &mut rng.fork("moss"), 1.0);
+        let light = build_moss(&sk, 0.3, &mut rng.fork("moss"), 1.0);
+
+        assert!(heavy.verts.len() >= 16, "fen oak carries moss beards");
+        assert!(
+            light.verts.len() * 3 < heavy.verts.len(),
+            "moderate moss (0.3) stays sparser than heavy moss (0.8): {} vs {}",
+            light.verts.len(),
+            heavy.verts.len()
+        );
+
+        // Each card is 4 verts: [0],[1] are the top attachment, [2],[3] the hanging tip.
+        let crown_mid = 0.5 * (sk.env.base + sk.env.top);
+        let mut lower_half = 0usize;
+        let mut total_cards = 0usize;
+        let mut max_len = 0.0f32;
+        for card in heavy.verts.chunks_exact(4) {
+            let top = 0.5 * (card[0].p + card[1].p);
+            let bot = 0.5 * (card[2].p + card[3].p);
+            let len = top.distance(bot);
+            max_len = max_len.max(len);
+            if top.y <= crown_mid {
+                lower_half += 1;
+            }
+            total_cards += 1;
+            for v in card {
+                assert!(
+                    v.tint <= 0.5,
+                    "moss tint should stay <= 0.5 to avoid yellow sun boost, got {}",
+                    v.tint
+                );
+            }
+        }
+        assert!(
+            max_len <= 2.25,
+            "moss beard length should stay natural (<=2.2 m), got {max_len:.2} m"
+        );
+        let lower_share = lower_half as f32 / total_cards.max(1) as f32;
+        assert!(
+            lower_share >= 0.7,
+            "moss should concentrate on lower limbs (got {:.0}% below crown midpoint)",
+            lower_share * 100.0
+        );
     }
 }

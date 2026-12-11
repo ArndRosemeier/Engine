@@ -227,9 +227,28 @@ pub fn deadwood_model_mossy(
     })
 }
 
+/// At or above this char depth (metres), deadwood switches to full-black
+/// alligator-charred bark with no unburnt patches.
+const FULL_CHAR_M: f32 = 2.5;
+
+/// Low translucency for hanging moss beards so sunlight does not make them
+/// glow neon yellow-green.
+const MOSS_TRANSLUCENCY: f32 = 0.14;
+
+/// Apply lichen and fire char to one deadwood part (a fallen log or stump).
+fn apply_deadwood_char(part: &mut grow::Part, char_m: f32, lichen: f32, variant: u32, log: bool) {
+    let full_char = char_m >= FULL_CHAR_M;
+    if full_char {
+        grow::retarget_bark_strip(part, grow::CHAR_BARK_STRIP);
+    } else {
+        lichen_bark(part, lichen * (1.0 - char_m / FULL_CHAR_M), variant, true);
+    }
+    char_bark(part, char_m, variant, log || full_char);
+}
+
 /// [`stump_model`] or [`log_model`] (`log`) burnt: a stump charred black
-/// up to about `char_m` metres, a log blackened in long patches over about
-/// `char_m / 3` of its bark (1.5 m chars half of it). Lichen as for
+/// up to about `char_m` metres, a log blackened in long patches up to full
+/// alligator-charred charcoal black at `char_m >= 2.5`. Lichen as for
 /// [`deadwood_model_mossy`].
 pub fn deadwood_model_charred(
     species: TreeSpecies,
@@ -246,8 +265,7 @@ pub fn deadwood_model_charred(
     let ([mut near, mut mid, mut far], height, radius) =
         grow::grow_deadwood(Kind::Tree(species), variant % 64, log);
     for p in [&mut near, &mut mid, &mut far] {
-        lichen_bark(p, lichen, variant, true);
-        char_bark(p, char_m, variant, log);
+        apply_deadwood_char(p, char_m, lichen, variant, log);
     }
     let empty = grow::Part::default();
     let mesh = |p: &grow::Part| textured_mesh(p, &empty, 0, 0.0, None);
@@ -465,32 +483,51 @@ fn lichen_bark(part: &mut grow::Part, amount: f32, seed: u32, lying: bool) {
 
 /// Fire-blackened bark: standing wood up to about `char_m` (a ragged edge,
 /// higher on one side, as a fire leans with the wind), lying wood in long
-/// patches over `char_m / 3` of it. Vertex colours multiply the bark
-/// texture, so even white birch goes to charcoal.
+/// patches reaching full matte charcoal black by [`FULL_CHAR_M`] (2.5 m).
+/// Vertex colours multiply the bark texture, so even white birch or reddish
+/// pine goes to deep neutral charcoal with zero warm bleed.
 fn char_bark(part: &mut grow::Part, char_m: f32, seed: u32, lying: bool) {
     if char_m <= 0.0 {
         return;
     }
-    let coal = [0.07, 0.065, 0.06];
-    let share = (char_m / 3.0).min(1.0);
+    // Cool-neutral charcoal multiplier: eliminates reddish pine bleed while
+    // landing alligator-charred strip 14 squarely in matte #141312..#22201e.
+    let coal = [0.065, 0.068, 0.070];
+    let share = (char_m / FULL_CHAR_M).clamp(0.0, 1.0);
     for v in &mut part.verts {
         if v.kind > 0.5 {
             continue; // the crown of the far hull
         }
-        let c = if lying {
+        let (c, coal_mod) = if lying {
             let patch =
                 rng::noise3(seed ^ 0xc4a8, v.p * glam::Vec3::new(0.6, 1.8, 1.8)) * 0.5 + 0.5;
-            smooth(1.0 - share, 1.08 - share, patch)
+            if char_m >= FULL_CHAR_M {
+                // Full-char deadwood: 100% charred with subtle organic soot variation.
+                (1.0, 0.88 + 0.24 * patch)
+            } else {
+                let lo = (1.0 - share) * 0.82 - 0.04;
+                (smooth(lo, lo + 0.14, patch), 1.0)
+            }
         } else {
             let ragged = rng::noise3(seed ^ 0xc4a7, v.p * glam::Vec3::new(2.2, 0.8, 2.2));
             let side = (v.p.x * 0.8 + v.p.z * 0.6).clamp(-1.0, 1.0) * 0.25;
             let top = char_m * (1.0 + 0.35 * ragged + side);
-            1.0 - smooth(top - 0.25, top + 0.1, v.p.y)
+            (1.0 - smooth(top - 0.25, top + 0.1, v.p.y), 1.0)
         };
         for (x, k) in v.color.iter_mut().zip(coal) {
-            *x *= 1.0 + (k - 1.0) * c;
+            // Burn away lichen brightening on charred faces while still
+            // darkening already-dark far-hull trunks.
+            let base = *x * (1.0 - c) + (*x).min(1.0) * c;
+            *x = base * (1.0 + (k * coal_mod - 1.0) * c);
         }
     }
+}
+
+/// Surface roughness for wood vertices: living bark at 0.92, rising to
+/// dead-matte charcoal (0.98) where darkened by fire.
+fn wood_roughness(color: [f32; 3]) -> f32 {
+    let lum = (color[0] + color[1] + color[2]) / 3.0;
+    0.92 + 0.06 * (1.0 - smooth(0.12, 0.35, lum))
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -726,7 +763,7 @@ fn textured_mesh_core(
         &mut surfaces,
         wood,
         |v| v.uv,
-        |v| surface(PROFILE_BARK, v, 0.92, 0.0, [0.0; 3], 0.0),
+        |v| surface(PROFILE_BARK, v, wood_roughness(v.color), 0.0, [0.0; 3], 0.0),
     )?;
     // In bloom: the colour rides where the autumn colour does, and "turns"
     // of 2 + share tells the shader it is worn all year by that share of
@@ -753,13 +790,14 @@ fn textured_mesh_core(
         },
     )?;
     if let Some(moss) = moss {
-        // Hanging moss: grey all year, a little light through it.
+        // Hanging moss: weathered grey-olive all year, low translucency so
+        // sunlight does not make beards glow neon green.
         push_part(
             &mut mesh,
             &mut surfaces,
             moss,
             |v| [v.uv[0], v.uv[1] * atlas::LEAF_V_SCALE],
-            |v| surface(PROFILE_LEAF, v, 0.9, 0.5, [0.0; 3], 0.0),
+            |v| surface(PROFILE_LEAF, v, 0.94, MOSS_TRANSLUCENCY, [0.0; 3], 0.0),
         )?;
     }
     if let Some(core) = core {
@@ -996,5 +1034,73 @@ mod tests {
         }
         char_bark(&mut q, 0.0, 7, false);
         assert!(q.verts.iter().all(|v| v.color == [1.0; 3]));
+    }
+
+    #[test]
+    fn high_char_deadwood_is_deep_matte_charcoal_without_red_bleed() {
+        for log in [true, false] {
+            for char_m in [2.5f32, 3.0] {
+                let ([mut near, _, _], _, _) =
+                    grow::grow_deadwood(Kind::Tree(TreeSpecies::Pine), 3, log);
+                apply_deadwood_char(&mut near, char_m, 0.6, 3, log);
+
+                let mut sum_lum = 0.0f32;
+                let mut max_lum = 0.0f32;
+                let mut char_strip_verts = 0usize;
+                let mut end_grain_verts = 0usize;
+                for v in &near.verts {
+                    let lum = (v.color[0] + v.color[1] + v.color[2]) / 3.0;
+                    sum_lum += lum;
+                    max_lum = max_lum.max(lum);
+                    // Zero reddish bleed: red channel must not exceed green/blue.
+                    assert!(
+                        v.color[0] <= v.color[1] + 1e-4 && v.color[0] <= v.color[2] + 1e-4,
+                        "charred deadwood vertex has warm/red bleed: {:?}",
+                        v.color
+                    );
+                    assert!(
+                        wood_roughness(v.color) >= 0.97,
+                        "charred deadwood should be matte (>=0.97), got {}",
+                        wood_roughness(v.color)
+                    );
+                    let strip = (v.uv[0] / 16.0).floor() as u32;
+                    if strip == grow::CHAR_BARK_STRIP {
+                        char_strip_verts += 1;
+                    } else if strip == grow::END_GRAIN_STRIP {
+                        end_grain_verts += 1;
+                    } else {
+                        panic!("unexpected bark strip {strip} on full-char deadwood");
+                    }
+                }
+                let mean_lum = sum_lum / near.verts.len() as f32;
+                assert!(
+                    mean_lum < 0.08 && max_lum < 0.09,
+                    "log={log} char_m={char_m}: mean_lum={mean_lum:.4} max_lum={max_lum:.4}"
+                );
+                assert!(char_strip_verts > 20 && end_grain_verts > 5);
+            }
+        }
+        // Standing burnt tree still graduates smoothly from charred foot to clean trunk.
+        let mut standing = grow::Part::default();
+        for y in [0.2f32, 1.0, 2.5, 5.0] {
+            standing.verts.push(VegVertex {
+                p: glam::Vec3::new(0.1, y, 0.0),
+                n: glam::Vec3::X,
+                uv: [0.0; 2],
+                wind: 0.0,
+                tint: 0.0,
+                occ: 0.0,
+                color: [1.0; 3],
+                autumn: [1.0; 3],
+                kind: 0.0,
+                deciduous: 0.0,
+            });
+        }
+        char_bark(&mut standing, 1.5, 7, false);
+        let lum = |i: usize| standing.verts[i].color.iter().sum::<f32>() / 3.0;
+        assert!(lum(0) < 0.1 && lum(3) > 0.99);
+        const {
+            assert!(MOSS_TRANSLUCENCY <= 0.16 && MOSS_TRANSLUCENCY >= 0.08);
+        }
     }
 }
