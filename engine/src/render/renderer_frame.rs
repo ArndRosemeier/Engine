@@ -451,6 +451,12 @@ impl Renderer {
     /// The mesh memory of [`Self::mesh_and_texture_bytes`] by part (bytes):
     /// vertex and index pages, instance pages, the GPU cull's buffers, the
     /// mega-instance pool.
+    /// Bytes of the geometry pages that meshes use (see `mesh_parts`'s
+    /// first part for all the pages hold).
+    pub fn geometry_used(&self) -> u64 {
+        self.arenas.geometry.used_bytes()
+    }
+
     pub fn mesh_parts(&self) -> [u64; 4] {
         [
             self.arenas.geometry.reserved_bytes(),

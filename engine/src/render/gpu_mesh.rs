@@ -19,6 +19,72 @@ struct MeshGpuSource {
     shadow_lod: Option<(u32, u32)>,
 }
 
+/// A mesh made ready for the GPU on the CPU: its packed vertices, its
+/// indices (the far shadow cut after its own) and what a draw needs to
+/// know of it. Making one is most of an upload's CPU time and needs no
+/// device, so it can run on worker threads.
+pub(crate) struct PackedMesh {
+    vertices: Vec<crate::mesh::GpuVertex>,
+    indices: Vec<u32>,
+    index_count: usize,
+    opaque_index_count: usize,
+    shadow_lod_len: usize,
+    local_bounds: Option<Bounds>,
+    local_box: Option<Aabb>,
+    sways: bool,
+    mesh_solid_depth: bool,
+}
+
+impl std::fmt::Debug for PackedMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PackedMesh({} vertices, {} indices)",
+            self.vertices.len(),
+            self.indices.len()
+        )
+    }
+}
+
+impl PackedMesh {
+    pub(crate) fn new(mesh: &BuiltMesh) -> Self {
+        let interleaved = mesh.to_interleaved();
+        let vertices: Vec<_> = interleaved.iter().map(|v| v.to_gpu()).collect();
+        let indices = if mesh.shadow_lod.is_empty() {
+            mesh.indices.clone()
+        } else {
+            let mut all = Vec::with_capacity(mesh.indices.len() + mesh.shadow_lod.len());
+            all.extend_from_slice(&mesh.indices);
+            all.extend_from_slice(&mesh.shadow_lod);
+            all
+        };
+        let sways = interleaved.iter().any(|v| vertex_sways(v.surface3[3]));
+        let opaque_index_count = mesh.opaque_index_count.min(mesh.indices.len());
+        let mesh_solid_depth = if opaque_index_count == mesh.indices.len() {
+            !interleaved
+                .iter()
+                .any(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
+        } else {
+            !mesh.indices[..opaque_index_count].iter().any(|&idx| {
+                interleaved
+                    .get(idx as usize)
+                    .is_some_and(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
+            })
+        };
+        Self {
+            vertices,
+            indices,
+            index_count: mesh.indices.len(),
+            opaque_index_count,
+            shadow_lod_len: mesh.shadow_lod.len(),
+            local_bounds: Bounds::around(&mesh.positions),
+            local_box: Aabb::around(&mesh.positions),
+            sways,
+            mesh_solid_depth,
+        }
+    }
+}
+
 /// Whether a vertex sways in the wind (vegetation profiles 8 to 10, as the
 /// scene and shadow vertex shaders test `surface3.w`).
 pub(crate) fn vertex_sways(profile: f32) -> bool {
@@ -90,59 +156,46 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
-    pub fn upload(
+    /// Uploads a mesh packed with [`PackedMesh::new`] (on a worker thread
+    /// where it can: the packing is most of an upload's CPU time).
+    pub fn upload_packed(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         arenas: &MeshArenas,
-        mesh: &BuiltMesh,
+        packed: PackedMesh,
         instances: &[InstanceRaw],
         group: u64,
     ) -> Self {
-        let vertices = mesh.to_interleaved();
-        let packed: Vec<_> = vertices.iter().map(|v| v.to_gpu()).collect();
+        let PackedMesh {
+            vertices,
+            indices,
+            index_count,
+            opaque_index_count,
+            shadow_lod_len,
+            local_bounds,
+            local_box,
+            sways,
+            mesh_solid_depth,
+        } = packed;
+        let g = arenas
+            .geometry
+            .upload(device, queue, &vertices, &indices, group);
         // The far cascade's coarser cut goes right after the mesh's own
         // indices, over the same vertices.
-        let (geometry, shadow_lod) = if mesh.shadow_lod.is_empty() {
-            let g = arenas
-                .geometry
-                .upload(device, queue, &packed, &mesh.indices, group);
-            (g, None)
-        } else {
-            let mut indices = Vec::with_capacity(mesh.indices.len() + mesh.shadow_lod.len());
-            indices.extend_from_slice(&mesh.indices);
-            indices.extend_from_slice(&mesh.shadow_lod);
-            let g = arenas
-                .geometry
-                .upload(device, queue, &packed, &indices, group);
-            let at =
-                g.first_index + u32::try_from(mesh.indices.len()).expect("index count exceeds u32");
-            let count = u32::try_from(mesh.shadow_lod.len()).expect("index count exceeds u32");
-            (g, Some((at, count)))
-        };
-        let local_bounds = Bounds::around(&mesh.positions);
-        let local_box = Aabb::around(&mesh.positions);
-        let sways = vertices.iter().any(|v| vertex_sways(v.surface3[3]));
-        let opaque_index_count = mesh.opaque_index_count.min(mesh.indices.len());
-        let mesh_solid_depth = if opaque_index_count == mesh.indices.len() {
-            !vertices
-                .iter()
-                .any(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
-        } else {
-            !mesh.indices[..opaque_index_count].iter().any(|&idx| {
-                vertices
-                    .get(idx as usize)
-                    .is_some_and(|v| vertex_may_discard_depth(v.color[3], v.surface3[3]))
-            })
-        };
+        let shadow_lod = (shadow_lod_len > 0).then(|| {
+            let at = g.first_index + u32::try_from(index_count).expect("index count exceeds u32");
+            let count = u32::try_from(shadow_lod_len).expect("index count exceeds u32");
+            (at, count)
+        });
         Self::with_buffers(
             device,
             queue,
             arenas,
             MeshGpuSource {
-                geometry,
-                index_count: mesh.indices.len(),
+                geometry: g,
+                index_count,
                 opaque_index_count,
-                vertex_count: mesh.positions.len(),
+                vertex_count: vertices.len(),
                 local_bounds,
                 local_box,
                 sways,

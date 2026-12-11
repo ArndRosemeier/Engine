@@ -544,9 +544,14 @@ impl World {
         to_measure.sort_unstable();
         to_measure.dedup();
         let measured: Vec<(EntityId, (Vec3, f32))> = if to_measure.len() >= 8 {
-            let entities = &self.entities;
+            let (entities, parked) = (&self.entities, &self.parked_meshes);
             crate::parallel::frame_map(&to_measure, |o| {
-                entities.get(o).map(|e| (*o, sphere(&e.mesh)))
+                // A parked level's mesh is in the store (see world_lod_residency).
+                parked
+                    .get(o)
+                    .map(|m| &**m)
+                    .or_else(|| entities.get(o).map(|e| &e.mesh))
+                    .map(|m| (*o, sphere(m)))
             })
             .into_iter()
             .flatten()
@@ -554,7 +559,7 @@ impl World {
         } else {
             to_measure
                 .iter()
-                .filter_map(|o| self.entities.get(o).map(|e| (*o, sphere(&e.mesh))))
+                .filter_map(|o| self.resident_or_parked_mesh(*o).map(|m| (*o, sphere(m))))
                 .collect()
         };
         self.ground.spheres.extend(measured);
@@ -665,11 +670,13 @@ impl World {
             to_build.sort_unstable();
             to_build.dedup();
             let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
-                let entities = &self.entities;
+                let (entities, parked) = (&self.entities, &self.parked_meshes);
                 crate::parallel::frame_map(&to_build, |o| {
-                    let g = entities
+                    let g = parked
                         .get(o)
-                        .and_then(|e| GroundMesh::build(&e.mesh))
+                        .map(|m| &**m)
+                        .or_else(|| entities.get(o).map(|e| &e.mesh))
+                        .and_then(GroundMesh::build)
                         .map(Arc::new);
                     (*o, g)
                 })

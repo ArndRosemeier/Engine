@@ -247,6 +247,7 @@ impl World {
         self.components.forget(id);
         self.forget_ground(id);
         self.lod_members.remove(&id);
+        self.parked_meshes.remove(&id);
         self.cpu_meshes.forget(id);
         self.sim_poses.remove(&id);
         self.entity_names.remove(&id);

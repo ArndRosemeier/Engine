@@ -50,6 +50,19 @@ pub(crate) fn fade_code(t: f32, incoming: bool) -> f32 {
     }
 }
 
+/// Moves the instances of each parked level (bit per level in `parked`)
+/// to the next level that is not parked. The last level is never parked.
+pub(crate) fn lend_parked(lists: &mut [Vec<MeshInstance>], parked: u64) {
+    let mut carried: Vec<MeshInstance> = Vec::new();
+    for (k, list) in lists.iter_mut().enumerate() {
+        if k < 64 && parked & (1 << k) != 0 {
+            carried.append(list);
+        } else if !carried.is_empty() {
+            list.append(&mut carried);
+        }
+    }
+}
+
 /// CPU twin of the shader's `lod_dither_keep`: whether a pixel with dither
 /// value `h` (0..1) draws for an instance whose tint alpha is `code`.
 #[cfg(test)]
@@ -97,6 +110,13 @@ pub(crate) struct LodSet {
     /// level thresholds: their index. While that still holds the levels
     /// cannot have changed, so far sets skip the work entirely.
     pub assigned_zone: Option<usize>,
+    /// Its detailed levels leave the graphics card while the camera is far
+    /// from every instance (see `World::set_lod_detail_unload`).
+    pub detail_unload: bool,
+    /// Levels whose mesh is off the graphics card now (bit per level).
+    pub parked: u64,
+    /// Some like-set ([`crate::World::spawn_lod_like`]) draws its meshes.
+    pub liked: bool,
 }
 
 impl LodSet {

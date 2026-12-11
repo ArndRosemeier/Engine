@@ -612,6 +612,7 @@ impl Renderer {
             gi,
             voxel,
             gpu_meshes: HashMap::new(),
+            prepacked: HashMap::new(),
             arenas: geometry::MeshArenas::default(),
             pages_dropped_seen: 0,
             multi_draw,

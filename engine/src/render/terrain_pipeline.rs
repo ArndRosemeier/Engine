@@ -442,7 +442,8 @@ pub fn upload_texture(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
+        // The BC7 encoder reads the raw bytes.
+        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
@@ -463,6 +464,14 @@ pub fn upload_texture(
             depth_or_array_layers: 1,
         },
     );
+    // Stored as BC7 where the GPU can: a quarter of the memory.
+    let texture = super::mipgen::get(device)
+        .and_then(|gen| {
+            gen.bc7.as_ref().and_then(|bc| {
+                bc.compress(device, queue, &texture, super::material::MapKind::Color)
+            })
+        })
+        .unwrap_or(texture);
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     GpuTexture {
         view,

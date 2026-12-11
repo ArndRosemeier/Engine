@@ -84,6 +84,8 @@ mod world_lighting;
 mod world_loading;
 #[path = "world_lod_quality.rs"]
 mod world_lod_quality;
+#[path = "world_lod_residency.rs"]
+mod world_lod_residency;
 #[path = "world_physics.rs"]
 mod world_physics;
 #[path = "world_resources.rs"]
@@ -1347,6 +1349,18 @@ pub struct World {
     pub(crate) step_spans: crate::cpu_trace::Spans,
     /// Each LOD set's level entities: (set, level).
     pub(crate) lod_members: HashMap<EntityId, (LodId, usize)>,
+    /// Meshes of LOD levels taken off the graphics card while the camera is
+    /// far (see `World::set_lod_detail_unload`), by their level entity.
+    pub(crate) parked_meshes: HashMap<EntityId, std::sync::Arc<crate::mesh::BuiltMesh>>,
+    /// Parked meshes being packed for the card on a background thread,
+    /// ahead of coming back.
+    pub(crate) packing: crate::parallel::Beside<EntityId, crate::render::gpu_mesh::PackedMesh>,
+    /// Entities whose mesh was parked or brought back since the renderer
+    /// last looked (with the packed mesh of those coming back): it uploads
+    /// them afresh.
+    pub(crate) remeshed: Vec<(EntityId, Option<crate::render::gpu_mesh::PackedMesh>)>,
+    /// Ticks until the next residency pass.
+    pub(crate) residency_wait: u32,
     /// PNG paths the game asked to capture after the next drawn frame.
     screenshot_queue: Vec<PathBuf>,
     /// Close the window after this frame (and any queued shots) finish.
@@ -1563,6 +1577,10 @@ impl Default for World {
             hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
             lod_members: HashMap::new(),
+            parked_meshes: HashMap::new(),
+            packing: crate::parallel::Beside::new(),
+            remeshed: Vec::new(),
+            residency_wait: 0,
             screenshot_queue: Vec::new(),
             exit_requested: false,
             ready: false,

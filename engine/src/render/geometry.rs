@@ -97,6 +97,8 @@ impl RangeAlloc {
 
 /// The group of meshes that are not tied to one place.
 pub(crate) const SHARED_GROUP: u64 = 0;
+/// The page number of a mesh with nothing in it (see `Pages::empty`).
+const EMPTY_PAGE: u32 = u32::MAX;
 /// The one empty page kept for whichever group needs a page next.
 const SPARE_GROUP: u64 = u64::MAX;
 /// Side of the squares single meshes are grouped by, in metres.
@@ -109,6 +111,23 @@ pub(crate) fn place_group(center: glam::Vec3) -> u64 {
     let cz = (center.z / PLACE_CELL_M).floor() as i32;
     // The top bit keeps it apart from SHARED_GROUP.
     (1 << 63) | (u64::from(cx as u32 & 0x7FFF_FFFF) << 32) | u64::from(cz as u32)
+}
+
+/// Side of the squares detailed LOD levels that leave the card are
+/// grouped by (see `World::set_lod_detail_unload`), in metres: such levels
+/// leave a few hundred metres from the camera, so their pages must hold
+/// only meshes that go together.
+pub(crate) const DETAIL_CELL_M: f32 = 256.0;
+
+/// The page group of a detailed LOD level that may leave the card, whose
+/// middle is at `center`: its own pages per [`DETAIL_CELL_M`] square, so
+/// they empty and are freed when the camera walks away.
+pub(crate) fn detail_group(center: glam::Vec3) -> u64 {
+    let cx = (center.x / DETAIL_CELL_M).floor() as i32;
+    let cz = (center.z / DETAIL_CELL_M).floor() as i32;
+    // Bit 62 without bit 63: apart from SHARED_GROUP, SPARE_GROUP and
+    // every place_group.
+    (1 << 62) | (u64::from(cx as u32 & 0x7FFF_FFFF) << 31) | u64::from(cz as u32 & 0x7FFF_FFFF)
 }
 
 struct Page {
@@ -126,6 +145,10 @@ struct Pages {
     next_vertices: HashMap<u64, u64>,
     /// Pages given back so far (see [`GeometryArena::pages_dropped`]).
     dropped: u64,
+    /// Tiny buffers for meshes with nothing in them (a LOD level whose
+    /// mesh is off the card): they hold no page, so pages still empty and
+    /// go when the last real mesh in them does.
+    empty: Option<(wgpu::Buffer, wgpu::Buffer)>,
 }
 
 impl Pages {
@@ -249,6 +272,37 @@ impl GeometryArena {
         let vlen = vertices.len() as u64;
         let ilen = indices.len() as u64;
         let mut pages = self.pages.lock().expect("geometry arena lock poisoned");
+        if vlen == 0 && ilen == 0 {
+            let (vertex_buf, index_buf) = pages
+                .empty
+                .get_or_insert_with(|| {
+                    let copy = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+                    let buf = |label, usage| {
+                        device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some(label),
+                            size: 256,
+                            usage,
+                            mapped_at_creation: false,
+                        })
+                    };
+                    (
+                        buf("empty-vertices", wgpu::BufferUsages::VERTEX | copy),
+                        buf("empty-indices", wgpu::BufferUsages::INDEX | copy),
+                    )
+                })
+                .clone();
+            return Arc::new(GpuGeometry {
+                vertex_buf,
+                index_buf,
+                // No page: dropping it gives nothing back.
+                page: EMPTY_PAGE,
+                base_vertex: 0,
+                first_index: 0,
+                vertex_count: 0,
+                index_count: 0,
+                pages: self.pages.clone(),
+            });
+        }
         let found = pages.find(group, vlen, ilen);
         let (at, v, i) = match found {
             Some(found) => found,
@@ -311,6 +365,23 @@ impl GeometryArena {
     }
 
     /// Bytes of GPU memory the pages take, used or not.
+    /// Bytes of the pages' vertex and index room in use by meshes (the rest
+    /// of [`Self::reserved_bytes`] is free room in partly used pages).
+    pub fn used_bytes(&self) -> u64 {
+        let pages = self.pages.lock().expect("geometry arena lock poisoned");
+        pages
+            .pages
+            .iter()
+            .flatten()
+            .map(|p| {
+                let free_v: u64 = p.vertices.free.iter().map(|r| r.end - r.start).sum();
+                let free_i: u64 = p.indices.free.iter().map(|r| r.end - r.start).sum();
+                (p.vertices.capacity - free_v) * VERTEX_SIZE
+                    + (p.indices.capacity - free_i) * INDEX_SIZE
+            })
+            .sum()
+    }
+
     /// How many pages the arena has given back. A page's memory returns
     /// only once nothing holds its buffers, and draw lists, bundles and
     /// shadow caches hold them: when this changes the renderer records

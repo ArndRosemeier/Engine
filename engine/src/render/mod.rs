@@ -10,7 +10,7 @@ mod geometry;
 mod gi;
 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod gpu_checkpoints;
-mod gpu_mesh;
+pub(crate) mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
 mod grass;
@@ -1096,6 +1096,9 @@ pub struct Renderer {
     gi: gi::GiVolume,
     voxel: voxel_terrain::VoxelTerrainGpu,
     gpu_meshes: HashMap<EntityId, GpuMesh>,
+    /// Meshes coming back onto the card this sync, packed on the frame's
+    /// threads ahead of their upload (see `forget_remeshed`).
+    prepacked: HashMap<EntityId, gpu_mesh::PackedMesh>,
     /// Every mesh's vertices and indices, in shared pages.
     arenas: geometry::MeshArenas,
     /// `arenas.geometry.pages_dropped()` when the draw caches last let go
