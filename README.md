@@ -385,6 +385,12 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+Caves and dug passages under the land wear their own rock, not the paint of the land above
+(its grass, its fields): `.with_under_land(UnderLand { walls: 6, floors: 7 })?` puts layer 6 on
+the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
+4 m under the land's top (fully from 8 m; it needs a streamed world with caves, which knows the
+land's top). Give the walls layer strata for bedded rock. In the open and on cliffs the paint
+map rules as before.
 A layer can carry loose stones near the camera, real little stones lying on it, not
 painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
 0.15 a scatter, 0.5 a stony floor, 1 a scree; the largest stones' size in metres, most are

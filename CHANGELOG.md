@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.275 (2026-12-11)
+## 0.277 (2026-12-11)
 
 - A selected target's name gets a chevron over it (Label::mark), shown at any distance and kept clear in a crowd. Decals on the ground now show on the grass blades growing in them too (a ring round a target, a scorch mark in a meadow)
+
+## 0.276 (2026-12-11)
+
+- Caves and dug passages wear their own rock: GroundLayers::with_under_land puts a walls layer and a floors layer on the voxel ground under the land, instead of the paint of the land above
+
+## 0.275 (2026-12-11)
+
+- Agent rule 13: almost nothing is smooth
 
 ## 0.274 (2026-12-11)
 
