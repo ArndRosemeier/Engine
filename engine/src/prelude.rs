@@ -51,12 +51,19 @@ pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
 pub use crate::limits::EngineLimits;
+pub use crate::living_lights::{
+    Drifter, GlowCeiling, LivingId, LivingLights, LivingLook, LivingStats, PreparedCeiling,
+    PreparedSwarm, Swarm,
+};
 pub use crate::loading_screen::{LoadingFrame, LoadingScreen, LoadingStats};
 pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
 pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
 pub use crate::mesh::{
     EyeLook, Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
+};
+pub use crate::minerals::{
+    crystal_cluster, geode, grow_veins, vein_material, CrystalLook, Geode, VeinLook,
 };
 pub use crate::model::{scatter_places, Model, ModelScene};
 pub use crate::parallel::build_all;

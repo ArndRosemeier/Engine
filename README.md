@@ -1061,6 +1061,35 @@ golds and deepen greens without touching the rest:
 hue_deg: [0.0, -5.0, -4.0, 0.0, 0.0, 0.0] }, ..ColorGrade::NEUTRAL }`. It works
 in Oklab after tone mapping, so lightness stays.
 
+**Living lights and minerals (glow-jellies, wisps, glow-worms, veins, geodes):**
+creatures that carry their own light for caves, crypts and night water, and
+strange minerals that grow over any rock. A `Swarm` of jellies or wisps lives
+in a box of air round its home; the game says what is open air (`air(p)`,
+e.g. a cave's carved field), so nothing drifts into the rock. Each drifter
+can carry a lamp that moves with it and breathes with its pulse; wisps shy
+from passers-by, and one can lead them to a spot (`lead_to`). A
+`GlowCeiling` hangs glow-worms with beaded silk threads from a list of
+points. `grow_veins` walks a branching, braided vein over whatever surface
+`surface(p)` projects onto, with one shared pulse material
+(`vein_material`: a light travels out from the root along every branch);
+`geode` and `crystal_cluster` build crystals. Every builder needs no world:
+prepare on a background thread, then `LivingLights::add` /
+`add_ceiling` / `spawn`. Swarms far from the focus (`wake_m`, 70 m) sleep
+and drop their lamps.
+
+```rust,ignore
+let mut lights = LivingLights::new();
+let jellies = Swarm::new(Drifter::Jelly, home).reach(Vec3::new(6.0, 2.0, 5.0)).count(6).lamps(4);
+lights.add(world, jellies.prepare()?)?;            // prepare() off the main thread
+let veins = grow_veins(start, Vec3::Y, &VeinLook::default(), seed, &surface)?;
+let e = world.spawn(veins);
+world.set_custom_material(e, world.add_material(vein_material(&VeinLook::default()))?)?;
+// every frame:
+lights.update(world, &air, player, &[player], frame.dt)?;
+```
+
+See `examples/glow_cave` (`GLOW_VIEW=wide|jellies|veins|wisps|ceiling`).
+
 **Lamps:** `world.add_lamp(Lamp::fire(pos))?`, `Lamp::street_lamp(pos)`, or
 `Lamp::point(pos, color, intensity, range)` and
 `Lamp::spot(pos, direction, angle_deg, color, intensity, range)` for your own;
@@ -1840,9 +1869,9 @@ mesh memory into `gpu_geometry_mib` (vertex and index pages) and
 device memory they are cut from; `examples/town_churn` draws a town, takes
 it out and checks that all of it comes back.
 
-Material maps (material sets, imported albedo, character maps) are stored
-as BC7, a quarter of RGBA8, where the GPU can sample it (every desktop GPU):
-they are uploaded and mipmapped as before, then a compute pass encodes every
+Material maps (material sets, imported albedo, character maps) and painted
+ground layers are stored as BC7, a quarter of RGBA8, where the GPU can
+sample it (every desktop GPU): they are uploaded and mipmapped as before, then a compute pass encodes every
 level and the RGBA8 copy is dropped, so no CPU work per texel.
 `ENGINE_TEXTURE_COMPRESSION=0` keeps them uncompressed, to compare. Close up
 the stone of `examples/materials_up_close` changes in under 1% of pixels.
@@ -1851,6 +1880,10 @@ To find what holds the rest, the `gpu memory` log line
 (`ENGINE_FRAME_STATS=1`) is followed by `gpu memory by name:` with the
 largest groups of live buffers and textures by their label, for example
 `buf mesh-vertex-page 329 MiB (20), tex shadow-depth-array 80 MiB (1)`.
+When the mesh arena gives a page back (a town taken out), the draw lists,
+bundles and shadow views that baked its buffers in are recorded anew, so
+its memory really leaves; `gpu_pages_live_mib` in the census counts the
+pages still alive anywhere and should match `gpu_geometry_mib`.
 
 Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
 (normals as 16-bit fractions, colours and the coverage and overlay values
@@ -1962,6 +1995,7 @@ cargo run --release -p <name>
 | `cliff_faces` | Gorge walls in beds and jointed blocks: rock on steep streamed ground (CliffFace) |
 | `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
+| `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -1985,7 +2019,7 @@ depend on them); `world.env_overrides()` and verify reports list the ones set:
 | `ENGINE_OCCLUSION=0`, `=1` or `=auto` | Occlusion culling off, on or automatic whatever the game set (`world.set_occlusion_mode`), to compare frame times |
 | `ENGINE_RENDER_SCALE=0.75` | Draw the scene at that share of the window and upscale (0.5 to 1.0), whatever `world.set_render_scale` says |
 | `ENGINE_MULTI_DRAW=0` | Draw every opaque mesh with its own draw call instead of multi-draws, to compare |
-| `ENGINE_TEXTURE_COMPRESSION=0` | Keep material maps as RGBA8 instead of BC7, to compare pictures or memory |
+| `ENGINE_TEXTURE_COMPRESSION=0` | Keep material maps and ground layers as RGBA8 instead of BC7, to compare pictures or memory (`=1` compresses on a software renderer too, which skips it by default) |
 | `ENGINE_TEXTURE_ARRAYS=0` | Split multi-draws by texture instead of reading every texture through the material table, to compare |
 | `ENGINE_PARTIAL_TABLE=0` | Bind every material-table slot (unused ones to fallbacks) instead of only the slots in use, to compare |
 | `ENGINE_GPU_SCENE=0` | Build the opaque mesh draws on the CPU each frame instead of keeping them on the GPU, to compare |

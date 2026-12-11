@@ -1006,7 +1006,12 @@ pub(crate) fn layer_arrays(
                 dimension: wgpu::TextureDimension::D2,
                 format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
+                // The BC7 encoder reads sRGB maps' raw bytes.
+                view_formats: if format == wgpu::TextureFormat::Rgba8UnormSrgb {
+                    &[wgpu::TextureFormat::Rgba8Unorm]
+                } else {
+                    &[]
+                },
             });
             for (layer, chain) in chains.iter().enumerate() {
                 for (level, (w, h, data)) in chain.iter().enumerate() {
@@ -1035,6 +1040,14 @@ pub(crate) fn layer_arrays(
                     );
                 }
             }
+            // Stored as BC7 where the GPU can: a quarter of the memory.
+            let texture = super::mipgen::get(device)
+                .and_then(|gen| {
+                    gen.bc7
+                        .as_ref()
+                        .and_then(|bc| bc.compress(device, queue, &texture, kind))
+                })
+                .unwrap_or(texture);
             texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
