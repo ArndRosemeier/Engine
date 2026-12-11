@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.289 (2026-12-11)
+## 0.291 (2026-12-11)
 
 - Backtick (the key left of 1) as a bindable key, crossed swords for round buttons, and ui.round_toggle: a round button lit while it is on (Solvane's auto-attack button)
+
+## 0.290 (2026-12-11)
+
+- CI no longer runs apt-get every time: libasound is unpacked once and cached
+
+## 0.289 (2026-12-11)
+
+- Clicks go only to the window drawn on top: skin click areas stack in drawing order (a button made earlier no longer sits above a window opened later), and SkinUi::hit_rect / hit_disc give games clickable parts of their own drawing that follow the same rule.
 
 ## 0.288 (2026-12-11)
 
