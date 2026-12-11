@@ -7,6 +7,22 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.276 (2026-12-11)
+
+- Caves and dug passages wear their own rock: GroundLayers::with_under_land puts a walls layer and a floors layer on the voxel ground under the land, instead of the paint of the land above
+
+## 0.275 (2026-12-11)
+
+- Agent rule 13: almost nothing is smooth
+
+## 0.274 (2026-12-11)
+
+- A UI skin made with share_images() keeps the pictures it reads decoded for all its copies: a loading screen shows on its first frame what the game showed before it (the same pictures), with no gap; they are let go when the screen has faded
+
+## 0.273 (2026-12-11)
+
+- Living lights and strange minerals: glow-jellies and wisps that carry their own light, glow-worm ceilings, glowing braided veins over any rock, geodes and crystal clusters (example glow_cave)
+
 ## 0.272 (2026-12-11)
 
 - A town's mesh memory really leaves: when the mesh arena gives a page back, the draw lists, bundles and shadow views holding its buffers are recorded anew (census gpu_pages_live_mib, checked by examples/town_churn). Painted ground layers are stored as BC7 too. Software renderers skip texture compression unless ENGINE_TEXTURE_COMPRESSION=1

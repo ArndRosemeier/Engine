@@ -47,6 +47,9 @@ struct ParamsUniform {
     stones: [[f32; 4]; MAX_GROUND_LAYERS],
     /// Per layer: the largest loose stones' size (m).
     stone_size: [[f32; 4]; QUADS],
+    /// The rock under the land (crate::ground_paint::UnderLand): walls
+    /// layer, floors layer, 1 when set.
+    under_land: [f32; 4],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -101,6 +104,8 @@ struct GroundPaint {
     stones: array<vec4<f32>, 64>,
     // Per layer: the largest loose stones' size (m).
     stone_size: array<vec4<f32>, 16>,
+    // The rock under the land: walls layer, floors layer, z 1 when set.
+    under_land: vec4<f32>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -699,6 +704,9 @@ impl GroundPaintGpu {
                         p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];
                         p.stone_size[i / 4][i % 4] = st.size;
                     }
+                }
+                if let Some(u) = l.under_land() {
+                    p.under_land = [u.walls as f32, u.floors as f32, 1.0, 0.0];
                 }
                 for (i, c) in l.crops().iter().enumerate() {
                     if let Some(c) = c {

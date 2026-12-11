@@ -425,6 +425,16 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
     pass: the difference is the work list, and what the engine cannot draw
     becomes an engine feature. Do this for everyday views (random player
     cameras), not only the hero shot.
+13. **Almost nothing is smooth (Arnd, 2026-12-11).** Rock, earth,
+    walls, floors, wood, bark, cloth and metal are broken up at every
+    scale: chips, cracks, grain, joints, wear, stains, and small
+    things lying about. A smooth surface or a bare floor is an exception,
+    kept on purpose for things that really are smooth (polished stone,
+    glass, still water, a magic surface). When a shot looks clean beside
+    its reference, the missing detail is the work list: relief in the
+    shape, a texture set with a normal map, and dressing and clutter
+    placed by rules. A reference usually holds many times the detail of a
+    first pass, so look for it, count it, and close the gap.
 
 ## Where to find things
 
@@ -436,6 +446,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | An endless streamed world | README "Huge streamed worlds", `examples/open_world` |
 | Loose stones, pebbles and grit lying on painted ground near the player: a desert floor, a scree, a stony track (`GroundLayers::with_stones`, `Stones`) | README "Huge streamed worlds" (painted ground), `examples/open_world` |
 | GPU-driven biome ground clutter (pebbles, twigs, leaves, mushrooms, ferns, reeds, fen tussocks) placed by painted layers, slope, altitude and clumping (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`) | README "Huge streamed worlds" (painted ground), `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`) |
+| Cave walls and floors in their own rock, not the paint of the land above (`GroundLayers::with_under_land`, `UnderLand`) | README "Huge streamed worlds" (painted ground) |
 | Mesas, buttes and canyon country: flat tops, sheer banded cliffs, talus (`landform::Mesas`, `GroundLayers::with_strata`) | README "Mesas and buttes" (after painted ground) |
 | Physics, throwing, explosions | README "Physics", `examples/physics` |
 | Trigger zones, layers, overlap queries | README "Triggers, layers and shape queries", `examples/gameplay` |
@@ -501,6 +512,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
 | A rift at a caster that shows a pocket world of another plane: a small animated space behind a torn opening (Mesh::rift_opening, named spaces, view-only portals; shader materials and particles draw through it) | `examples/rift_planes` |
+| Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
