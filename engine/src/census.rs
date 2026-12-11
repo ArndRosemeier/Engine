@@ -46,6 +46,10 @@ pub struct GpuCensus {
     /// buffers (instance pages, the GPU cull's buffers, the mega-instance
     /// pool). Pages are counted whole, used or not.
     pub geometry_mib: u64,
+    /// Vertex and index pages still alive anywhere: above `geometry_mib`
+    /// when something (a cached draw list or bundle) still holds pages the
+    /// arena let go, which keeps their memory.
+    pub pages_live_mib: u64,
     pub instance_mib: u64,
     /// What the driver says this program uses on the card, and may use
     /// before Windows starts moving memory to system RAM (the frame rate
@@ -109,6 +113,7 @@ impl ResourceCensus {
             ("gpu_character_mib", g.character_mib),
             ("gpu_allocated_mib", g.allocated_mib),
             ("gpu_geometry_mib", g.geometry_mib),
+            ("gpu_pages_live_mib", g.pages_live_mib),
             ("gpu_instance_mib", g.instance_mib),
             ("vram_used_mib", g.vram_used_mib),
             ("vram_budget_mib", g.vram_budget_mib),

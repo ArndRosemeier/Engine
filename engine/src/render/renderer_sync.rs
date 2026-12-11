@@ -664,6 +664,7 @@ impl Renderer {
             }
         }
         self.cpu_spans.mark("sync.skinned", &mut t);
+        self.forget_dropped_pages();
         // Parts of sync.skinned when a model was drawn for the first time.
         let maps = &mut self.skinned_maps;
         let (hash_ms, upload_ms) = (
@@ -1248,6 +1249,31 @@ impl Renderer {
                 }
             }
             self.settling.push_back((self.frame_no, id));
+        }
+    }
+
+    /// The geometry arena gave pages back (a town was taken out): every
+    /// cache that bakes page buffers in is made anew, so the pages' memory
+    /// goes back to the driver. Kept, a cache that is not drawn again (a
+    /// shadow view, a draw list's removed rows) held gigabytes. Rare: pages
+    /// go only when a whole square kilometre of meshes does.
+    fn forget_dropped_pages(&mut self) {
+        let dropped = self.arenas.geometry.pages_dropped();
+        if dropped == self.pages_dropped_seen {
+            return;
+        }
+        self.pages_dropped_seen = dropped;
+        self.drop_shadow_bundles();
+        self.opaque_prepass = OpaqueBundles::default();
+        self.opaque_world = OpaqueBundles::default();
+        if let Some(scene) = self.gpu_scene.as_mut() {
+            scene.stamp = None;
+        }
+        if let Some(scene) = self.shadow_scene.as_mut() {
+            scene.stamp = None;
+        }
+        if let Some(mega) = self.mega_instances.as_mut() {
+            mega.mark_layout_dirty();
         }
     }
 

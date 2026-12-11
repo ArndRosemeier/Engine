@@ -124,6 +124,8 @@ struct Pages {
     pages: Vec<Option<Page>>,
     /// Vertex room of each group's next new page.
     next_vertices: HashMap<u64, u64>,
+    /// Pages given back so far (see [`GeometryArena::pages_dropped`]).
+    dropped: u64,
 }
 
 impl Pages {
@@ -138,6 +140,7 @@ impl Pages {
             .any(|(i, p)| i != emptied && p.as_ref().is_some_and(|p| p.vertices.is_empty()));
         if spare {
             if let Some(gone) = self.pages[emptied].take() {
+                self.dropped += 1;
                 if !self.pages.iter().flatten().any(|p| p.group == gone.group) {
                     // The group is gone: its next page starts small again.
                     self.next_vertices.remove(&gone.group);
@@ -308,6 +311,17 @@ impl GeometryArena {
     }
 
     /// Bytes of GPU memory the pages take, used or not.
+    /// How many pages the arena has given back. A page's memory returns
+    /// only once nothing holds its buffers, and draw lists, bundles and
+    /// shadow caches hold them: when this changes the renderer records
+    /// those anew (see `Renderer::forget_dropped_pages`).
+    pub fn pages_dropped(&self) -> u64 {
+        self.pages
+            .lock()
+            .expect("geometry arena lock poisoned")
+            .dropped
+    }
+
     pub fn reserved_bytes(&self) -> u64 {
         let pages = self.pages.lock().expect("geometry arena lock poisoned");
         pages

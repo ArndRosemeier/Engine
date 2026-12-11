@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.272 (2026-12-11)
+
+- A town's mesh memory really leaves: when the mesh arena gives a page back, the draw lists, bundles and shadow views holding its buffers are recorded anew (census gpu_pages_live_mib, checked by examples/town_churn). Painted ground layers are stored as BC7 too. Software renderers skip texture compression unless ENGINE_TEXTURE_COMPRESSION=1
+
 ## 0.271 (2026-12-11)
 
 - Material maps (material sets, imported albedo, character maps) are stored as BC7, a quarter of their memory, encoded on the GPU (ENGINE_TEXTURE_COMPRESSION=0 to compare). The gpu memory log line is followed by every live buffer and texture by name, to find what holds video memory
