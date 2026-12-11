@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.281 (2026-12-11)
+
+- CI no longer rebuilds the vendored wgpu every run when it has not changed
+
 ## 0.280 (2026-12-11)
 
 - Cave floors under the land no longer repeat like a chessboard: patches of a second sample at another scale break the tiles up close
