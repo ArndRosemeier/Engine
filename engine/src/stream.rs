@@ -1346,10 +1346,26 @@ impl WorldStream {
             t4 = now;
             t5 = now;
         }
+        // Spans for the hitch log: which part of the stream took a slow frame.
+        if need_plan {
+            let ms = |d: std::time::Duration| d.as_secs_f32() * 1000.0;
+            let spans = &mut world.step_spans;
+            spans.note("stream.wanted", ms(t0 - started));
+            spans.note("stream.schedule", ms(t1 - t0));
+            spans.note("stream.blocks", ms(t2 - t1));
+            spans.note("stream.far", ms(t3 - t2));
+            spans.note("stream.tiles", ms(t4 - t3));
+            spans.note("stream.unload", ms(t5 - t4));
+        }
+        let mut t = Instant::now();
         self.update_water(world, focus);
+        world.step_spans.mark("stream.water", &mut t);
         self.update_ground(world, focus);
+        world.step_spans.mark("stream.ground", &mut t);
         self.update_land_top(world, focus);
+        world.step_spans.mark("stream.land_top", &mut t);
         self.update_paint(world, focus);
+        world.step_spans.mark("stream.paint", &mut t);
         self.store_stray_edits(world);
         let t6 = Instant::now();
         if std::env::var_os("ENGINE_STREAM_TRACE").is_some() && (t6 - started).as_secs_f32() > 0.003
