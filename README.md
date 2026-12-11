@@ -753,7 +753,8 @@ keeps a fade or loading screen up until `world.materials_ready()` (or
 **Decals:** `world.spawn_decal(Decal::new(DecalKind::Scorch, hit.point,
 hit.normal, 1.5).on(hit.entity))?` paints a mark onto whatever is there:
 terrain, walls, moving bodies and animated characters (it sticks to the
-nearest bone). Built-in kinds are `Scorch`, `Crack`, `Frost`, `Impact`,
+nearest bone), and the grass blades growing in it (fading up the blade
+with the decal's `.depth`). Built-in kinds are `Scorch`, `Crack`, `Frost`, `Impact`,
 `Splat` (tint it) and `Power` (a glowing ring; tint and `.emission(..)`),
 or your own image with `add_decal_image(rgba, w, h, roughness)`. Each one
 changes albedo, normal, roughness and metalness, so scorch is matte and
@@ -1553,6 +1554,11 @@ name over an entity (`.color`, `.size`, `.above(metres)`, `.max_distance`,
 `.hidden_by_walls(true)`). It follows the entity, fades with distance and
 goes away on despawn (it is a component). Names never cover each other: in
 a crowd the nearer keeps its place and one behind it steps up above it.
+`.mark(Some(color))` puts a small bobbing chevron over the name, the sign of
+a selected target: a marked name shows at any distance and keeps room for
+its chevron in a crowd (`.mark_size(points)`; `Label` is a component, so
+`world.get_mut::<Label>(id)` marks and unmarks it). `engine::hud::chevron`
+draws the same chevron anywhere on an egui painter (for a target without a name).
 `world.float_text(point, "+10",
 rgb(255, 215, 60))` rises and fades over a second: damage numbers, pickups.
 `world.screen_point(point, width, height)` gives where any world point shows

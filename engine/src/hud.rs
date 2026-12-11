@@ -90,6 +90,52 @@ pub(crate) fn shadowed_text(
     painter.text(at, align, text, font, color32(color, alpha))
 }
 
+/// A chevron pointing down at `tip`, `width` points wide, with a dark rim
+/// and a soft glow so it reads on a bright sky and in a dark cave: the
+/// mark over a selected target ([`crate::labels::Label::mark`]).
+pub fn chevron(painter: &Painter, tip: Pos2, width: f32, color: Color, alpha: f32) {
+    use egui::epaint::{PathShape, PathStroke};
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.0 || width <= 0.0 {
+        return;
+    }
+    let s = width * 0.5;
+    let h = width * 0.62;
+    let w = s * 0.55;
+    let t = h * w / s;
+    let p = |x: f32, y: f32| tip + Vec2::new(x, y);
+    let outline = vec![
+        p(-s, -h),
+        p(-s + w, -h),
+        p(0.0, -t),
+        p(s - w, -h),
+        p(s, -h),
+        p(0.0, 0.0),
+    ];
+    let [r, g, b, _] = color.to_srgba8();
+    painter.circle_filled(
+        p(0.0, -h * 0.5),
+        width * 0.75,
+        Color32::from_rgba_unmultiplied(r, g, b, (38.0 * a) as u8),
+    );
+    let fill = color32(color, a);
+    painter.add(egui::Shape::convex_polygon(
+        vec![outline[0], outline[1], outline[2], outline[5]],
+        fill,
+        egui::Stroke::NONE,
+    ));
+    painter.add(egui::Shape::convex_polygon(
+        vec![outline[2], outline[3], outline[4], outline[5]],
+        fill,
+        egui::Stroke::NONE,
+    ));
+    let rim = Color32::from_black_alpha((200.0 * a) as u8);
+    painter.add(PathShape::closed_line(
+        outline,
+        PathStroke::new((width / 11.0).max(1.0), rim),
+    ));
+}
+
 impl UiFrame {
     fn hud_painter(&self) -> Painter {
         self.ctx()

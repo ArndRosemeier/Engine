@@ -21,6 +21,12 @@ pub struct Label {
     /// Hide it when a wall or the ground is between the camera and it
     /// (one physics ray a frame per label). Default off.
     pub hidden_by_walls: bool,
+    /// A chevron over the name in this colour: the mark of a selected
+    /// target (or anything the player must find in a crowd). A marked
+    /// label shows at any distance. `None`: no mark.
+    pub mark: Option<Color>,
+    /// The chevron's width in points at close range.
+    pub mark_size: f32,
 }
 
 impl Label {
@@ -32,6 +38,8 @@ impl Label {
             above: 2.2,
             max_distance: 40.0,
             hidden_by_walls: false,
+            mark: None,
+            mark_size: 15.0,
         }
     }
 
@@ -60,19 +68,33 @@ impl Label {
         self
     }
 
+    /// Put a chevron in `color` over the name (`None` takes it away); a
+    /// marked label shows at any distance.
+    pub fn mark(mut self, color: Option<Color>) -> Self {
+        self.mark = color;
+        self
+    }
+
+    pub fn mark_size(mut self, points: f32) -> Self {
+        self.mark_size = points;
+        self
+    }
+
     pub fn validate(&self) -> EngineResult<()> {
         let ok = self.size.is_finite()
             && self.size > 0.0
             && self.above.is_finite()
             && self.max_distance.is_finite()
-            && self.max_distance > 0.0;
+            && self.max_distance > 0.0
+            && self.mark_size.is_finite()
+            && self.mark_size > 0.0;
         if ok {
             Ok(())
         } else {
             Err(EngineError::InvalidValue(format!(
-                "label {:?}: size and max_distance must be > 0 and every number finite \
-                 (size {}, above {}, max_distance {})",
-                self.text, self.size, self.above, self.max_distance
+                "label {:?}: size, max_distance and mark_size must be > 0 and every number \
+                 finite (size {}, above {}, max_distance {}, mark_size {})",
+                self.text, self.size, self.above, self.max_distance, self.mark_size
             )))
         }
     }

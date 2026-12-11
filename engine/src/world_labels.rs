@@ -88,14 +88,15 @@ impl World {
         let on_screen = |p: Vec2| p.x > -200.0 && p.x < w + 200.0 && p.y > -50.0 && p.y < h + 50.0;
         // The labels in view, nearest first: a nearer name keeps its place
         // and one behind it that would cover it steps up above it.
-        let mut items: Vec<(Vec2, f32, String, f32, Color, f32)> = Vec::new();
+        let mut items: Vec<LabelItem> = Vec::new();
         for (id, label) in self.query::<Label>() {
             let Some(m) = self.matrix_of(id) else {
                 continue;
             };
             let at = m.w_axis.truncate() + Vec3::Y * label.above;
             let dist = at.distance(eye);
-            if dist > label.max_distance {
+            let marked = label.mark.is_some();
+            if dist > label.max_distance && !marked {
                 continue;
             }
             let Some(p) = project_point(vp, at, w, h).filter(|p| on_screen(*p)) else {
@@ -109,19 +110,28 @@ impl World {
                     continue;
                 }
             }
-            // Fade out over the last quarter of the range; shrink a little far away.
-            let fade = ((label.max_distance - dist) / (label.max_distance * 0.25)).clamp(0.0, 1.0);
-            let size = label.size * (12.0 / dist.max(1.0)).clamp(0.7, 1.0);
-            items.push((p, dist, label.text.clone(), size, label.color, fade));
+            // Fade out over the last quarter of the range (a marked one
+            // stays); shrink a little far away.
+            let fade = if marked {
+                1.0
+            } else {
+                ((label.max_distance - dist) / (label.max_distance * 0.25)).clamp(0.0, 1.0)
+            };
+            let shrink = (12.0 / dist.max(1.0)).clamp(0.7, 1.0);
+            let size = label.size * shrink;
+            let mark = label.mark.map(|c| (c, label.mark_size * shrink));
+            items.push((p, dist, label.text.clone(), size, label.color, fade, mark));
         }
         items.sort_by(|a, b| a.1.total_cmp(&b.1));
         let boxes: Vec<(Vec2, Vec2)> = items
             .iter()
-            .map(|(p, _, text, size, ..)| (*p, label_box(text, *size)))
+            .map(|(p, _, text, size, _, _, mark)| (*p, label_box(text, *size, mark.map(|m| m.1))))
             .collect();
         let placed = place_labels(&boxes);
-        for ((_, _, text, size, color, fade), p) in items.iter().zip(placed) {
-            crate::hud::shadowed_text(
+        // A marked name's chevron bobs gently over it.
+        let bob = (self.time() * std::f32::consts::TAU * 0.8).sin();
+        for ((_, _, text, size, color, fade, mark), p) in items.iter().zip(placed) {
+            let r = crate::hud::shadowed_text(
                 &painter,
                 to_screen(p),
                 egui::Align2::CENTER_BOTTOM,
@@ -130,6 +140,11 @@ impl World {
                 *color,
                 *fade,
             );
+            if let Some((c, w)) = mark {
+                let top = to_screen(p).y - (*size * 1.2).max(r.height());
+                let tip = egui::pos2(to_screen(p).x, top - 3.0 - (1.0 + bob) * w * 0.12);
+                crate::hud::chevron(&painter, tip, *w, *c, *fade);
+            }
         }
         let shown = items.len();
         for f in &self.float_texts {
@@ -150,9 +165,18 @@ impl World {
     }
 }
 
-/// About how big a label's text is on screen (px): wide and tall.
-fn label_box(text: &str, size: f32) -> Vec2 {
-    Vec2::new(text.chars().count() as f32 * size * 0.55 + 4.0, size * 1.2)
+/// A label in view: screen point, distance, text, size, colour, fade, and
+/// its chevron's colour and width.
+type LabelItem = (Vec2, f32, String, f32, Color, f32, Option<(Color, f32)>);
+
+/// About how big a label is on screen (px): wide and tall, with the room
+/// its chevron (`mark` points wide) takes over the text.
+pub(crate) fn label_box(text: &str, size: f32, mark: Option<f32>) -> Vec2 {
+    let mark_h = mark.map_or(0.0, |w| w * 0.62 + 3.0 + w * 0.24);
+    Vec2::new(
+        text.chars().count() as f32 * size * 0.55 + 4.0,
+        size * 1.2 + mark_h,
+    )
 }
 
 /// Where labels go so none covers another: `boxes` are (bottom centre,
