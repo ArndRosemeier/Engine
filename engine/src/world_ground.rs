@@ -338,6 +338,14 @@ impl World {
         let mut dirty = std::mem::take(&mut self.ground.dirty);
         dirty.sort_unstable();
         dirty.dedup();
+        if std::env::var_os("ENGINE_GROUND_TRACE").is_some() {
+            let cand = dirty.iter().filter(|&&id| self.ground_candidate_owner(id).is_some()).count();
+            let samples: Vec<String> = dirty.iter().filter(|&&id| self.ground_candidate_owner(id).is_some()).take(4).map(|id| {
+                let e = self.entities.get(id);
+                format!("{:?} inst={} n={} lod={}", id, e.map_or(false, |e| e.instanced), e.map_or(0, |e| e.instances.len()), self.lod_members.contains_key(id))
+            }).collect();
+            eprintln!("ground trace: dirty {} candidates {} {:?}", dirty.len(), cand, samples);
+        }
         let candidates: Vec<(EntityId, EntityId)> = dirty
             .iter()
             .filter_map(|&id| self.ground_candidate_owner(id).map(|owner| (id, owner)))
@@ -462,6 +470,10 @@ impl World {
                 }
             }
         };
+        if std::env::var_os("ENGINE_GROUND_TRACE").is_some() {
+            let places: usize = candidates.iter().map(|id| match self.lod_members.get(id) { Some((lod, 0)) => self.lods.get(lod).map_or(0, |s| s.places.len()), _ => self.entities.get(id).map_or(0, |e| e.instances.len().max(1)) }).sum();
+            eprintln!("ground trace: scan discs {} candidates {} places {}", discs.len(), candidates.len(), places);
+        }
         let scanned: Vec<Scanned> = if candidates.len() >= 16 {
             let world = &*self;
             crate::parallel::frame_map(&candidates, |id| world.ground_scan(*id, &near))
