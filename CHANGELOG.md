@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.285 (2026-12-11)
+## 0.287 (2026-12-11)
 
 - Games can open borderless full screen from the start (Settings::fullscreen); verify runs stay windowed
+
+## 0.286 (2026-12-11)
+
+- CI: back to plain apt-get (the cached .debs broke on a runner image update)
+
+## 0.285 (2026-12-11)
+
+- CI: cached apt packages and a cache of its own for the vendored wgpu build
 
 ## 0.284 (2026-12-11)
 
