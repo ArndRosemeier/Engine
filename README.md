@@ -171,6 +171,17 @@ and `prepare()` them there, then hand them over with
 distant city's skyline, say) come in without a hitch, and cross-fade between
 levels and out at the last distance like any LOD set.
 
+**Close-ups off the graphics card while nobody is near:** a big one-off model
+whose close-up level is heavy (a town's buildings: tens of thousands of
+vertices each, drawn within 140 m) can let that level leave the card while
+the camera is far: `world.set_lod_detail_unload(id, true)?`. Every level but
+the last goes off past 2.5 times its distance and comes back from 2 times it,
+packed on a background thread first, so a walk away from a big town gives its
+video memory back. The mesh stays in the world (feet still stand on it); until
+a level is back its instances draw with the next level. Town pieces
+(`settlement::draw`) have it on; `world.lod_parked()` counts what is off the
+card, and the game's `gpu memory` log line shows it.
+
 **Lights that switch with the hour:** put emissive surfaces on a glow channel
 (`SurfaceMaterial { emission: 1.2, ..SurfaceMaterial::DEFAULT }.on_glow_channel(3)`)
 and switch the channel any frame with `world.set_glow_channel(3, strength, Some(colour))`:

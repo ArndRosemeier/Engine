@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.284 (2026-12-11)
+
+- Big towns no longer fill the graphics card from afar: a building's close-up mesh leaves the card past about 350 m (2.5x the distance it is drawn at) and comes back from about 280 m, packed on a background thread (World::set_lod_detail_unload, on for town pieces). Terrain colour textures are BC7, and imported material albedos no longer keep an unused plain copy.
+
 ## 0.283 (2026-12-11)
 
 - Cave walls and floors without a grid of repeats: hex-tile sampling for the rock under the land
