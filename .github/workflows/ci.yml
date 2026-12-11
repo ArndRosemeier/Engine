@@ -40,9 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Linux packages (audio, input)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Rust ${{ env.RUST_TOOLCHAIN }}
         uses: dtolnay/rust-toolchain@master
@@ -59,6 +56,33 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           key: ${{ matrix.task }}
 
+      # Linking needs libasound (alsa-sys); the image does not have it, and apt took 7 to 25 s a
+      # run. So it is unpacked once (dpkg -x, no install) into a folder of its own and cached;
+      # when the cache also holds the alsa-sys build script's output, the linker and the test
+      # binaries find it there. A new cache (the build script still to run, it asks pkg-config)
+      # installs it with apt.
+      - name: Cached Linux libraries
+        if: runner.os == 'Linux'
+        id: syslibs
+        uses: actions/cache@v4
+        with:
+          path: ~/syslibs
+          key: syslibs-v1-${{ runner.os }}
+      - name: Linux libraries (audio, input)
+        if: runner.os == 'Linux'
+        run: |
+          d=$HOME/syslibs/usr/lib/x86_64-linux-gnu
+          if [ ! -e $d/libasound.so.2 ]; then
+            sudo apt-get update && mkdir -p /tmp/debs && (cd /tmp/debs && apt-get download libasound2t64 libasound2-dev) \
+              && for f in /tmp/debs/*.deb; do dpkg -x $f $HOME/syslibs; done
+          fi
+          if [ -e $d/libasound.so.2 ] && ls -d target/debug/build/alsa-sys* >/dev/null 2>&1; then
+            echo "LIBRARY_PATH=$d" >> $GITHUB_ENV
+            echo "LD_LIBRARY_PATH=$d" >> $GITHUB_ENV
+            echo "libasound from $d"
+          else
+            sudo apt-get update && sudo apt-get install -y libasound2-dev
+          fi
       # The vendored wgpu (third_party/) is not a workspace member, so rust-cache drops its build
       # from the cache, and wgpu-core's build script (no rerun-if-changed) rebuilds whenever the
       # newest file time in the package differs at all. So its build has a cache of its own, keyed
