@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.273 (2026-12-11)
+## 0.274 (2026-12-11)
 
 - A selected target's name gets a chevron over it (Label::mark), shown at any distance and kept clear in a crowd
+
+## 0.273 (2026-12-11)
+
+- Living lights and strange minerals: glow-jellies and wisps that carry their own light, glow-worm ceilings, glowing braided veins over any rock, geodes and crystal clusters (example glow_cave)
 
 ## 0.272 (2026-12-11)
 

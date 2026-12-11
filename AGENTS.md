@@ -502,6 +502,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
 | A rift at a caster that shows a pocket world of another plane: a small animated space behind a torn opening (Mesh::rift_opening, named spaces, view-only portals; shader materials and particles draw through it) | `examples/rift_planes` |
+| Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
