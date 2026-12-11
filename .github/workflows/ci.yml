@@ -27,11 +27,15 @@ env:
 
 jobs:
   check:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} ${{ matrix.task }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # Clippy and the tests in parallel jobs, so a run takes about 2 minutes, not both in turn.
+        include:
+          - { os: ubuntu-latest, task: clippy }
+          - { os: ubuntu-latest, task: tests }
+          - { os: windows-latest, task: clippy }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -48,42 +52,48 @@ jobs:
 
       # Only main saves the cache; pull requests start from main's. Workspace
       # crates are kept too: third_party/wgpu would otherwise build every run.
+      # One cache per task: clippy and the test build make different files.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # A new key once, so main saves a cache with the third_party marker below in it.
-          key: wgpu-mark
+          key: ${{ matrix.task }}
 
-      # The checkout gives every file a new time, so cargo rebuilt the vendored wgpu (and all
-      # that depends on it) every run although the cache holds it. When third_party/ is the
-      # same tree the cache was built from, date its files back so cargo sees them unchanged.
-      # The marker sits in deps/ under an engine- name: rust-cache keeps only such files.
+      # The checkout gives every file a new time. wgpu-core's build script has no
+      # rerun-if-changed, so cargo keeps the newest file time of the package and rebuilds
+      # third_party/wgpu (and all above it) whenever that time differs at all. So every file in
+      # third_party/ gets one fixed time: the one stored in the marker while third_party/ is the
+      # same git tree, the time of this run (and a rebuild) when it changed. The marker sits in
+      # deps/ under an engine- name: rust-cache keeps only such files.
       - name: Keep the cached vendored wgpu
         shell: bash
         run: |
           tree=$(git rev-parse HEAD:third_party)
-          mark=target/debug/deps/engine-third_party.tree
-          if [ -f "$mark" ] && [ "$(cat "$mark")" = "$tree" ]; then
-            find third_party -type f -exec touch -d '2000-01-01 00:00:00' {} +
+          mark=target/debug/deps/engine-third_party.mark
+          read -r old when < "$mark" 2>/dev/null || true
+          if [ "$old" = "$tree" ] && [ -n "$when" ]; then
             echo "third_party unchanged ($tree): reusing the cached build"
+          else
+            when=$(date +%s)
           fi
-          mkdir -p target/debug/deps && echo "$tree" > "$mark"
+          find third_party -type f -exec touch -d "@$when" {} +
+          mkdir -p target/debug/deps && echo "$tree $when" > "$mark"
 
       - name: Format
-        if: runner.os == 'Linux'
+        if: matrix.task == 'clippy' && runner.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: Clippy (engine and every example)
+        if: matrix.task == 'clippy'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Linux on every push; Windows (3 minutes of compiling) in the slow suite.
       - name: Essential tests (10 ms each, 2 minutes in all)
-        if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch'
+        if: matrix.task == 'tests' || (github.event_name == 'workflow_dispatch' && runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py
 
       - name: Full tests and doc examples (on demand)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py --full
 
   # Run examples headless on a software GPU (lavapipe) as verify runs: they

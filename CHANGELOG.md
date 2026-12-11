@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.284 (2026-12-11)
+
+- CI: clippy and the tests run in parallel jobs, and the vendored wgpu really stays cached: a run takes about 2 minutes
+
 ## 0.283 (2026-12-11)
 
 - Cave walls and floors without a grid of repeats: hex-tile sampling for the rock under the land
