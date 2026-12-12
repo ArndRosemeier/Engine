@@ -56,7 +56,7 @@ const _: () = assert!(std::mem::size_of::<AoParams>() == 128);
 /// `ENGINE_CONTACT_SHADOWS=0` turns contact shadows off, to compare.
 pub fn contact_env_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_CONTACT_SHADOWS").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_CONTACT_SHADOWS", true))
 }
 
 /// What the occlusion should look like, from [`crate::world::AmbientOcclusion`].

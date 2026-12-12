@@ -83,7 +83,7 @@ impl PortalSight {
             }),
             ring,
             enabled: env_enabled(),
-            wait: std::env::var_os("ENGINE_VERIFY").is_some(),
+            wait: crate::env::verify_run(),
             frame: 0,
             seen_frame: 0,
             writing: None,
@@ -210,15 +210,5 @@ impl PortalSight {
 }
 
 fn env_enabled() -> bool {
-    match std::env::var("ENGINE_PORTAL_OCCLUSION") {
-        Ok(v) => match v.as_str() {
-            "0" => false,
-            "1" => true,
-            other => panic!("ENGINE_PORTAL_OCCLUSION must be 0 or 1, not {other:?}"),
-        },
-        Err(std::env::VarError::NotPresent) => true,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            panic!("ENGINE_PORTAL_OCCLUSION is not valid Unicode")
-        }
-    }
+    crate::env::flag("ENGINE_PORTAL_OCCLUSION", true)
 }

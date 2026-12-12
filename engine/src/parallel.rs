@@ -502,6 +502,83 @@ pub fn background_thread() {
     lower_thread_priority();
 }
 
+/// Start `work` on a new thread named `name`, marked as a background
+/// worker ([`background_thread`]) before it runs, so it can never hold a
+/// core the frame needs. Use it for every thread that builds or loads
+/// things while the game plays; [`Job`] wraps it for one result.
+pub fn spawn_background<T: Send + 'static>(
+    name: impl Into<String>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            background_thread();
+            work()
+        })
+}
+
+/// One result being made on a background thread ([`spawn_background`]),
+/// picked up later without waiting: [`Job::poll`] each frame, or
+/// [`Job::wait`] where waiting is right (a verify run, a loading screen).
+///
+/// A job whose thread dies without a result (a panic) says so with an
+/// error naming the job, never quietly.
+pub struct Job<T> {
+    name: String,
+    result: std::sync::mpsc::Receiver<T>,
+}
+
+impl<T> std::fmt::Debug for Job<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Job").field("name", &self.name).finish()
+    }
+}
+
+impl<T: Send + 'static> Job<T> {
+    /// Starts `work` on its own background thread named `name`.
+    pub fn start(
+        name: impl Into<String>,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let name = name.into();
+        let (tx, result) = std::sync::mpsc::channel();
+        spawn_background(name.clone(), move || {
+            // (Whoever wanted the result may be gone by now.)
+            let _ = tx.send(work());
+        })?;
+        Ok(Self { name, result })
+    }
+
+    /// The job's name (its thread's name).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// `None` while the work runs; then its result once. An error when the
+    /// thread stopped without one.
+    pub fn poll(&self) -> Option<Result<T, String>> {
+        use std::sync::mpsc::TryRecvError;
+        match self.result.try_recv() {
+            Ok(v) => Some(Ok(v)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(self.lost())),
+        }
+    }
+
+    /// Waits for the result.
+    pub fn wait(self) -> Result<T, String> {
+        self.result.recv().map_err(|_| self.lost())
+    }
+
+    fn lost(&self) -> String {
+        format!(
+            "the background job '{}' stopped without a result",
+            self.name
+        )
+    }
+}
+
 /// Lower the calling thread's priority, for background workers (world
 /// streaming). Frame work then always wins the cores: on a busy machine
 /// the OS would otherwise let a streaming job hold a core for a whole time
@@ -559,8 +636,7 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
     /// A `make` that panics stops the game with its message (the pool's
     /// panic handler), so a value is never silently missing.
     pub(crate) fn ready(&mut self, key: K, make: impl FnOnce() -> T + Send + 'static) -> bool {
-        let at_once =
-            crate::verify::steady_frames() || std::env::var_os("ENGINE_SCREENSHOT").is_some();
+        let at_once = crate::verify::steady_frames() || crate::env::is_set("ENGINE_SCREENSHOT");
         let slot = self.slots.entry(key).or_insert_with(|| {
             if at_once {
                 return BesideSlot::Made(make());
@@ -624,6 +700,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    #[ignore = "full"]
+    fn a_job_hands_back_its_result_or_says_it_was_lost() {
+        let job = Job::start("test sum", || 2 + 2).unwrap();
+        assert_eq!(job.wait(), Ok(4));
+        let lost = Job::<u32>::start("test lost", || panic!("no result")).unwrap();
+        let err = loop {
+            if let Some(r) = lost.poll() {
+                break r.unwrap_err();
+            }
+            std::thread::yield_now();
+        };
+        assert!(err.contains("test lost"), "{err}");
+    }
     use crate::error::EngineError;
 
     #[test]

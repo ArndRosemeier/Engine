@@ -57,14 +57,13 @@ pub(crate) struct Verify {
 /// arrive from background threads whenever it is done is then done within
 /// the frame, so the same program gives the same frames every time.
 pub(crate) fn steady_frames() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ENGINE_VERIFY").is_some_and(|v| !v.is_empty()))
+    crate::env::verify_run()
 }
 
 impl Verify {
     /// `None` unless `ENGINE_VERIFY` is set.
     pub fn from_env(title: &str) -> EngineResult<Option<Self>> {
-        let Some(dir) = std::env::var_os("ENGINE_VERIFY").filter(|v| !v.is_empty()) else {
+        let Some(dir) = crate::env::path("ENGINE_VERIFY") else {
             return Ok(None);
         };
         let number = |name: &str| -> EngineResult<Option<String>> {
@@ -109,15 +108,12 @@ impl Verify {
                 })?,
             None => DEFAULT_TOLERANCE,
         };
-        let dir = PathBuf::from(dir);
         std::fs::create_dir_all(&dir)?;
         Ok(Some(Self {
             dir,
             frames,
             shots,
-            reference: std::env::var_os("ENGINE_VERIFY_REFERENCE")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
+            reference: crate::env::path("ENGINE_VERIFY_REFERENCE"),
             tolerance,
             title: title.to_string(),
             started: Instant::now(),

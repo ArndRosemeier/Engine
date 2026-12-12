@@ -38,7 +38,7 @@ pub const NO_MOTION: f64 = 1000.0;
 /// camera only, as before motion vectors), to compare.
 fn motion_env_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_MOTION_VECTORS").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_MOTION_VECTORS", true))
 }
 
 /// Depth state of motion pipelines: test against the finished scene depth,

@@ -259,7 +259,7 @@ pub(crate) struct Bc7Encoder {
 /// Whether maps are compressed on a device with `features`.
 pub(crate) fn wanted(features: wgpu::Features) -> bool {
     features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
-        && std::env::var("ENGINE_TEXTURE_COMPRESSION").as_deref() != Ok("0")
+        && crate::env::flag("ENGINE_TEXTURE_COMPRESSION", true)
 }
 
 impl Bc7Encoder {

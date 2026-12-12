@@ -124,34 +124,31 @@ impl SoundStream {
             start_frame = (seconds as f64 * rate as f64) as u64;
         }
         let (send, chunks) = sync_channel::<Vec<f32>>(AHEAD);
-        std::thread::Builder::new()
-            .name("sound stream".into())
-            .spawn(move || {
-                crate::parallel::background_thread();
-                loop {
-                    let mut chunk = Vec::with_capacity(CHUNK_FRAMES * 2);
-                    while chunk.len() < CHUNK_FRAMES * 2 {
-                        // One frame: the first two channels, mono on both sides.
-                        let Some(left) = decoder.next() else { break };
-                        let right = if channels == 1 {
-                            left
-                        } else {
-                            decoder.next().unwrap_or(0.0)
-                        };
-                        for _ in 2..channels {
-                            decoder.next();
-                        }
-                        chunk.extend([left, right]);
+        crate::parallel::spawn_background("sound stream", move || {
+            loop {
+                let mut chunk = Vec::with_capacity(CHUNK_FRAMES * 2);
+                while chunk.len() < CHUNK_FRAMES * 2 {
+                    // One frame: the first two channels, mono on both sides.
+                    let Some(left) = decoder.next() else { break };
+                    let right = if channels == 1 {
+                        left
+                    } else {
+                        decoder.next().unwrap_or(0.0)
+                    };
+                    for _ in 2..channels {
+                        decoder.next();
                     }
-                    let last = chunk.len() < CHUNK_FRAMES * 2;
-                    // Waits here while the stream is far enough ahead; fails
-                    // when the stream was stopped and dropped.
-                    if (!chunk.is_empty() && send.send(chunk).is_err()) || last {
-                        return;
-                    }
+                    chunk.extend([left, right]);
                 }
-            })
-            .map_err(|e| bad(e.to_string()))?;
+                let last = chunk.len() < CHUNK_FRAMES * 2;
+                // Waits here while the stream is far enough ahead; fails
+                // when the stream was stopped and dropped.
+                if (!chunk.is_empty() && send.send(chunk).is_err()) || last {
+                    return;
+                }
+            }
+        })
+        .map_err(|e| bad(e.to_string()))?;
         Ok(Self {
             chunks,
             chunk: vec![],

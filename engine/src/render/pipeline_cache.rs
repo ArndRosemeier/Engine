@@ -37,17 +37,11 @@ pub(crate) fn get(device: &wgpu::Device) -> Option<wgpu::PipelineCache> {
 /// True when `ENGINE_LOG_PIPELINES` asks for timing lines.
 pub(crate) fn log_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("ENGINE_LOG_PIPELINES")
-            .map(|v| !matches!(v.trim(), "" | "0" | "off" | "false"))
-            .unwrap_or(false)
-    })
+    *ON.get_or_init(|| crate::env::flag("ENGINE_LOG_PIPELINES", false))
 }
 
 fn cache_wanted() -> bool {
-    std::env::var("ENGINE_PIPELINE_CACHE")
-        .map(|v| !matches!(v.trim(), "0" | "off" | "false"))
-        .unwrap_or(true)
+    crate::env::flag("ENGINE_PIPELINE_CACHE", true)
 }
 
 /// The device feature to request so the disk cache can work. Empty when the
@@ -64,10 +58,8 @@ pub(crate) fn wanted_features(adapter: &wgpu::Adapter) -> wgpu::Features {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("ENGINE_PIPELINE_CACHE_DIR") {
-        if !dir.trim().is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    if let Some(dir) = crate::env::text("ENGINE_PIPELINE_CACHE_DIR") {
+        return Some(PathBuf::from(dir));
     }
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
@@ -191,10 +183,7 @@ pub(crate) enum Prewarm<T> {
 impl<T: Send + 'static> Prewarm<T> {
     /// Start building `build` on a worker thread now.
     pub(crate) fn spawn(name: &str, build: impl FnOnce() -> T + Send + 'static) -> Self {
-        match std::thread::Builder::new()
-            .name(format!("engine-prewarm-{name}"))
-            .spawn(build)
-        {
+        match crate::parallel::spawn_background(format!("engine-prewarm-{name}"), build) {
             Ok(handle) => Self::Pending(handle),
             // No threads (unusual platforms): build later, on first use.
             Err(_) => Self::Taken,

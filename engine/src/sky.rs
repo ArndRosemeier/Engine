@@ -18,10 +18,7 @@ pub const SYNODIC_DAYS: f32 = 29.53;
 pub const SUN_RADIUS: f32 = 0.026;
 pub const MOON_RADIUS: f32 = 0.024;
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::rng::smoothstep;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t

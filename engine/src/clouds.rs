@@ -161,9 +161,7 @@ fn hash3(x: i32, y: i32, z: i32, salt: u32) -> u32 {
     h
 }
 
-fn unit(h: u32) -> f32 {
-    (h >> 8) as f32 / (1u32 << 24) as f32
-}
+use crate::rng::unit_of_u32 as unit;
 
 /// Tiling gradient noise with `period` cells per side, -1..1 roughly.
 fn perlin(p: [f32; 3], period: i32, salt: u32) -> f32 {

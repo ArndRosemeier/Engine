@@ -10,7 +10,7 @@ use super::*;
 /// never drift from the truth). Slow; for tests and verify runs.
 pub(super) fn scene_check() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_SCENE_CHECK").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_SCENE_CHECK", false))
 }
 
 impl Renderer {

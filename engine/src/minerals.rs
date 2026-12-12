@@ -142,7 +142,7 @@ pub fn grow_veins(
             "vein start and dir must be finite".into(),
         ));
     }
-    let mut rng = Rng::new(seed);
+    let mut rng = dice(seed);
     let mut runs = vec![];
     let Some((p0, n0)) = surface(start) else {
         return Err(EngineError::InvalidValue(format!(
@@ -170,7 +170,7 @@ pub fn grow_veins(
         let steps = (len / step).ceil() as usize;
         for i in 0..steps {
             // Lightning: mostly a gentle wander, now and then a kink.
-            let kink = if rng.f() < 0.12 { 0.9 } else { 0.25 };
+            let kink = if rng.unit() < 0.12 { 0.9 } else { 0.25 };
             d = turn(d, n, rng.range(-kink, kink));
             let Some((q, m)) = surface(p + d * step) else {
                 break;
@@ -183,8 +183,8 @@ pub fn grow_veins(
             n = m;
             run.points.push((p, n));
             let walked = start_m + (i + 1) as f32 * step;
-            if depth < look.depth && rng.f() < look.forks_per_m * step {
-                let side = if rng.f() < 0.5 { 1.0 } else { -1.0 };
+            if depth < look.depth && rng.unit() < look.forks_per_m * step {
+                let side = if rng.unit() < 0.5 { 1.0 } else { -1.0 };
                 let bd = turn(d, n, side * rng.range(0.45, 0.95));
                 let left = len - (i + 1) as f32 * step;
                 todo.push((
@@ -341,7 +341,7 @@ pub fn geode(look: &CrystalLook, seed: u64) -> EngineResult<Geode> {
     if !(look.size_m.is_finite() && (0.05..=20.0).contains(&look.size_m)) {
         return Err(EngineError::InvalidValue("geode size 0.05..20 m".into()));
     }
-    let mut rng = Rng::new(seed);
+    let mut rng = dice(seed);
     let r = look.size_m * 0.5;
     let inner = r * 0.78;
     let (rings, segs) = (6usize, 16usize);
@@ -405,7 +405,7 @@ pub fn geode(look: &CrystalLook, seed: u64) -> EngineResult<Geode> {
     let n = 70;
     for _ in 0..n {
         let t = rng.range(0.05, 1.0) * std::f32::consts::FRAC_PI_2;
-        let a = rng.f() * TAU;
+        let a = rng.unit() * TAU;
         let dir = Vec3::new(a.cos() * t.cos(), -t.sin(), a.sin() * t.cos());
         let base = dir * inner * 0.99;
         let len = r * rng.range(0.12, 0.32);
@@ -431,12 +431,12 @@ pub fn crystal_cluster(look: &CrystalLook, count: u32, seed: u64) -> EngineResul
             "crystal cluster: size 0.05..40 m, 1 to 200 points".into(),
         ));
     }
-    let mut rng = Rng::new(seed);
+    let mut rng = dice(seed);
     let mut m = Mesh::new();
     for i in 0..count {
         // The first is the tallest and straightest.
         let lean = if i == 0 { 0.1 } else { rng.range(0.25, 0.9) };
-        let a = rng.f() * TAU;
+        let a = rng.unit() * TAU;
         let dir = Vec3::new(a.cos() * lean, 1.0, a.sin() * lean).normalize();
         let len = look.size_m * if i == 0 { 1.0 } else { rng.range(0.3, 0.8) };
         let (dx, dz) = rng.disc();
@@ -503,30 +503,11 @@ fn plain(m: &mut Mesh, p: Vec3, c: Color) -> EngineResult<PointId> {
     Ok(id)
 }
 
-struct Rng(u64);
+/// This module's dice: the shared splitmix64 stream, salted.
+type Rng = crate::rng::SplitMix64;
 
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed ^ 0xA076_1D64_78BD_642F)
-    }
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    fn f(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
-    }
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + (hi - lo) * self.f()
-    }
-    fn disc(&mut self) -> (f32, f32) {
-        let a = self.f() * TAU;
-        let r = self.f().sqrt();
-        (a.cos() * r, a.sin() * r)
-    }
+fn dice(seed: u64) -> Rng {
+    Rng::new(seed ^ 0xA076_1D64_78BD_642F)
 }
 
 #[cfg(test)]

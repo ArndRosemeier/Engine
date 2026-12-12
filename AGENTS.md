@@ -435,6 +435,13 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
     shape, a texture set with a normal map, and dressing and clutter
     placed by rules. A reference usually holds many times the detail of a
     first pass, so look for it, count it, and close the gap.
+14. **One copy of the small things.** Seeded random numbers and hashes
+    come from `engine::rng` (`SplitMix64`, `splitmix64`, `lowbias32`,
+    `hash2i`, `smoothstep`), threads that build or load in the background
+    from `engine::parallel::spawn_background` or `Job` (they mark the
+    thread low priority, which a hand-made thread forgets), and `ENGINE_*`
+    switches from `engine::env`. Don't write another copy into a module:
+    copies drift, and a drifted constant changes every seed's look.
 
 ## Where to find things
 
@@ -511,6 +518,9 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Mediterranean trees: umbrella-crowned stone pines and silver-green, twisted olives (`TreeSpecies::StonePine`, `TreeSpecies::Olive`) | `examples/vegetation` (`ENGINE_VEG_NEW=12`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
+| Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `engine/src/rng.rs` |
+| A result built on a background thread and picked up later without a hitch (`parallel::Job`, `parallel::spawn_background`) | `engine/src/parallel.rs` |
+| Reading a debug switch the engine's way: one meaning of on/off, typos stop the run (`env::flag`, `env::number`, `env::verify_run`) | README "Environment variables" |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
 | A rift at a caster that shows a pocket world of another plane: a small animated space behind a torn opening (Mesh::rift_opening, named spaces, view-only portals; shader materials and particles draw through it) | `examples/rift_planes` |
 | Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |

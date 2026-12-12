@@ -122,7 +122,7 @@ impl From<Color> for Vec4 {
 }
 
 /// The sRGB transfer curve, byte in, linear out.
-fn srgb_to_linear(c: u8) -> f32 {
+pub(crate) fn srgb_to_linear(c: u8) -> f32 {
     let s = c as f32 / 255.0;
     if s <= 0.04045 {
         s / 12.92
@@ -132,7 +132,7 @@ fn srgb_to_linear(c: u8) -> f32 {
 }
 
 /// The sRGB transfer curve, linear in, byte out.
-fn linear_to_srgb(c: f32) -> u8 {
+pub(crate) fn linear_to_srgb(c: f32) -> u8 {
     let c = c.clamp(0.0, 1.0);
     let s = if c <= 0.003_130_8 {
         c * 12.92

@@ -118,15 +118,7 @@ impl Options {
     }
 }
 
-fn to_srgb(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round() as u8
-}
+use crate::color::linear_to_srgb as to_srgb;
 
 /// The triangles of a built mesh (opaque and transparent) moved by
 /// `transform`, labelled `source`.

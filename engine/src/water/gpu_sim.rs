@@ -2036,7 +2036,7 @@ mod tests {
     use glam::{Vec2, Vec3};
 
     fn gpu_tests_enabled() -> bool {
-        std::env::var("ENGINE_GPU_TESTS").is_ok_and(|v| v == "1")
+        crate::env::flag("ENGINE_GPU_TESTS", false)
     }
 
     fn device() -> (wgpu::Device, wgpu::Queue) {

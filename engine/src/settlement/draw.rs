@@ -904,12 +904,11 @@ impl Default for HandOver {
 /// # use engine::settlement::town::TownPlan;
 /// # fn demo(world: &mut World, plan: std::sync::Arc<TownPlan>) -> EngineResult<()> {
 /// // When the town comes within reach: start building it.
-/// let build = std::thread::spawn(move || {
-///     engine::parallel::background_thread();
+/// let build = engine::parallel::Job::start("town", move || {
 ///     prepare_town(&plan, &|_, _| 0.0, TownLook::default(), true)
-/// });
-/// // Later, once `build.is_finished()`: a little every frame.
-/// let mut town: PreparedTown = build.join().expect("the town's thread")?;
+/// })?;
+/// // Later, once `build.poll()` has it: a little every frame.
+/// let mut town: PreparedTown = build.wait().map_err(EngineError::InvalidValue)??;
 /// let mut spawned = SpawnedTown::default();
 /// let done = town.spawn_some(world, &mut spawned, HandOver::default())?;
 /// # let _ = done;

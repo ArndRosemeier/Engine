@@ -1579,27 +1579,19 @@ const FAR_REFRESH: u32 = 4;
 /// `ENGINE_FAR_SHADOWS=0` turns the far cascade off, to compare.
 fn far_env_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_FAR_SHADOWS").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_FAR_SHADOWS", true))
 }
 
 /// `ENGINE_SHADOW_MAP=1024` draws the sun's cascades at that size (256 ..
 /// 8192) instead of the default, to compare.
 pub(crate) fn map_size_env() -> Option<u32> {
-    std::env::var("ENGINE_SHADOW_MAP")
-        .ok()
-        .and_then(|v| v.trim().parse::<u32>().ok())
-        .map(|n| n.clamp(256, 8192))
+    crate::env::number::<u32>("ENGINE_SHADOW_MAP").map(|n| n.clamp(256, 8192))
 }
 
 /// `ENGINE_SHADOW_REFRESH=1` draws every cascade every frame.
 pub(super) fn refresh_override() -> Option<u32> {
     static ON: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var("ENGINE_SHADOW_REFRESH")
-            .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .map(|n| n.clamp(1, 8))
-    })
+    *ON.get_or_init(|| crate::env::number::<u32>("ENGINE_SHADOW_REFRESH").map(|n| n.clamp(1, 8)))
 }
 
 impl ShadowGpu {

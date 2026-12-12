@@ -8,26 +8,7 @@
 
 use std::cell::RefCell;
 
-pub(crate) fn hash32(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^= x >> 16;
-    x
-}
-
-pub(crate) fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
-    hash32(
-        seed ^ hash32(
-            (x as u32).wrapping_mul(0x27d4_eb2d) ^ hash32((y as u32).wrapping_mul(0x1656_67b1)),
-        ),
-    )
-}
-
-pub(crate) fn hash_to_float(h: u32) -> f32 {
-    (h >> 8) as f32 / 16_777_216.0
-}
+pub(crate) use crate::rng::{hash2i, lowbias32 as hash32, unit_of_u32 as hash_to_float};
 
 /// Hash of `(seed, a, b)` to `[0, 1)`.
 pub(crate) fn rnd(seed: u32, a: u32, b: u32) -> f32 {

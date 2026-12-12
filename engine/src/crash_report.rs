@@ -130,9 +130,7 @@ pub(crate) fn write(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
 /// place). Not in verify runs or with `ENGINE_NO_DIALOGS=1`, so test loops
 /// never wait for a click.
 pub(crate) fn tell_player(title: &str, message: &str) {
-    if std::env::var_os("ENGINE_VERIFY").is_some()
-        || std::env::var("ENGINE_NO_DIALOGS").is_ok_and(|v| v != "0")
-    {
+    if crate::env::verify_run() || crate::env::flag("ENGINE_NO_DIALOGS", false) {
         return;
     }
     #[cfg(windows)]

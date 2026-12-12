@@ -109,7 +109,7 @@ impl Renderer {
         // a painted ground takes minutes; ENGINE_TEXTURE_COMPRESSION=1 asks
         // for it there too.
         let software = adapter.get_info().device_type == wgpu::DeviceType::Cpu;
-        let forced = std::env::var("ENGINE_TEXTURE_COMPRESSION").as_deref() == Ok("1");
+        let forced = crate::env::flag("ENGINE_TEXTURE_COMPRESSION", false);
         if adapter
             .features()
             .contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
