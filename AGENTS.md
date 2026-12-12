@@ -350,6 +350,16 @@ while running or a flinch on top (`world.play_layer`, `LayerPlay`) see
 README "Animation layers"; for custom
 shader looks see the next section.
 
+## Canonical Spine
+
+| Task | Use | Guard |
+| --- | --- | --- |
+| Register a shader program | World::add_material | Exact source, valid code and finite values |
+| Animate a material | World::set_material_param | Independent revisions |
+| Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
+| Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
+| Check readiness | World::material_ready | Per-ID readiness after worker completion |
+
 ## A custom material
 
 A surface's look can be a small WGSL function. It runs inside the engine's

@@ -319,9 +319,9 @@ impl Renderer {
                     .and_then(|tid| self.gpu_mesh_albedo.get(&tid))
                     .unwrap_or(&self.pipelines.white_albedo);
                 pass.set_pipeline(if portal_mask {
-                    &custom.opaque_portal
+                    &custom.pipelines.opaque_portal
                 } else {
-                    &custom.opaque
+                    &custom.pipelines.opaque
                 });
                 pass.set_bind_group(1, albedo, &[]);
                 pass.set_bind_group(2, &custom.bind, &[]);
@@ -439,9 +439,9 @@ impl Renderer {
                         // A see-through custom material: its own pipeline, whole mesh.
                         if let Some(custom) = self.gpu_custom.get(&mid) {
                             pass.set_pipeline(if portal_mask {
-                                &custom.blend_portal
+                                &custom.pipelines.blend_portal
                             } else {
-                                &custom.blend
+                                &custom.pipelines.blend
                             });
                             pass.set_bind_group(2, &custom.bind, &[]);
                             submit_mesh_draw(
@@ -495,9 +495,9 @@ impl Renderer {
                     if let Some(SurfaceMaterialRef::Custom(mid)) = entity.material {
                         if let Some(custom) = self.gpu_custom.get(&mid) {
                             pass.set_pipeline(if portal_mask {
-                                &custom.blend_portal
+                                &custom.pipelines.blend_portal
                             } else {
-                                &custom.blend
+                                &custom.pipelines.blend
                             });
                             pass.set_bind_group(2, &custom.bind, &[]);
                             submit_batch_draw(

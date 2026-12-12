@@ -192,7 +192,7 @@ impl World {
             Some(SurfaceMaterialRef::Water(mat)) if !self.water_materials.contains_key(&mat) => {
                 return Err(EngineError::UnknownMaterial)
             }
-            Some(SurfaceMaterialRef::Custom(mat)) if !self.custom_materials.contains_key(&mat) => {
+            Some(SurfaceMaterialRef::Custom(mat)) if self.custom_material(mat).is_none() => {
                 return Err(EngineError::UnknownMaterial)
             }
             _ => {}

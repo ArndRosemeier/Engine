@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.310 (2026-12-12)
+
+- Custom materials with the same shader share validation and GPU pipelines while keeping independent animation and blending.
+
 ## 0.309 (2026-12-12)
 
 - Rooms seen through a doorway are lit: lamps behind an opening into the same space are no longer culled by the main view alone

@@ -5,17 +5,66 @@
 use super::*;
 use crate::custom_material::{CustomMaterial, CustomMaterialId};
 
-/// Most custom materials at once: each one is its own GPU pipeline.
+/// Bound both independent parameter sets and the worst case of all different code.
 const MAX_CUSTOM_MATERIALS: usize = 64;
 
+// Mutate only via World::add_material and World::set_material_param.
+#[derive(Debug, Default)]
+pub(super) struct Registry {
+    // IDs are local to a World. The renderer retains the token across frames
+    // so even a new World at the same address invalidates pending GPU jobs.
+    token: std::sync::Arc<()>,
+    entries: Vec<Entry>,
+}
+
+// Mutate only via World::add_material and World::set_material_param.
+#[derive(Debug)]
+struct Entry {
+    material: CustomMaterial,
+    revision: u64,
+    program: CustomMaterialId,
+}
+
+impl Registry {
+    // Entries are append-only and their source is immutable. Resolve once
+    // on registration, never hash or compare shader strings during a frame.
+    fn program(&self, code: &str) -> Option<CustomMaterialId> {
+        self.entries
+            .iter()
+            .find(|e| e.material.code == code)
+            .map(|e| e.program)
+    }
+}
+
 impl World {
+    pub(crate) fn material_registry_token(&self) -> &std::sync::Arc<()> {
+        &self.custom_materials.token
+    }
+
+    pub(crate) fn registered_materials(
+        &self,
+    ) -> impl Iterator<Item = (CustomMaterialId, CustomMaterialId, &CustomMaterial, u64)> {
+        self.custom_materials
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    CustomMaterialId(i as u32),
+                    e.program,
+                    &e.material,
+                    e.revision,
+                )
+            })
+    }
+
     /// Add a material made of WGSL code (see [`CustomMaterial`]). The code
     /// is checked now: a mistake is an error naming the line and the
     /// problem, not a crash later on the GPU.
     pub fn add_material(&mut self, material: CustomMaterial) -> EngineResult<CustomMaterialId> {
-        if self.custom_materials.len() >= MAX_CUSTOM_MATERIALS {
+        if self.custom_materials.entries.len() >= MAX_CUSTOM_MATERIALS {
             return Err(EngineError::ResourceLimit(format!(
-                "at most {MAX_CUSTOM_MATERIALS} custom materials (each is its own pipeline): \
+                "at most {MAX_CUSTOM_MATERIALS} custom materials: \
                  share one and vary it with set_material_param"
             )));
         }
@@ -25,10 +74,33 @@ impl World {
                 material.name
             )));
         }
-        material.check()?;
-        let id = CustomMaterialId(self.next_custom_material);
-        self.next_custom_material += 1;
-        self.custom_materials.insert(id, (material, 0));
+        let id = CustomMaterialId(self.custom_material_count() as u32);
+        let log = crate::render::pipeline_cache::log_enabled();
+        let program = if let Some(owner) = self.custom_materials.program(&material.code) {
+            if log {
+                eprintln!(
+                    "[engine] custom reuse {:?} {id:?} via {owner:?}",
+                    material.name
+                );
+            }
+            owner
+        } else {
+            let started = log.then(std::time::Instant::now);
+            material.check()?;
+            if let Some(t) = started {
+                eprintln!(
+                    "[engine] custom validate {:?} {id:?} {:.3} ms",
+                    material.name,
+                    t.elapsed().as_secs_f64() * 1000.
+                );
+            }
+            id
+        };
+        self.custom_materials.entries.push(Entry {
+            material,
+            revision: 0,
+            program,
+        });
         Ok(id)
     }
 
@@ -39,7 +111,7 @@ impl World {
         entity: EntityId,
         material: CustomMaterialId,
     ) -> EngineResult<()> {
-        if !self.custom_materials.contains_key(&material) {
+        if self.custom_material(material).is_none() {
             return Err(EngineError::InvalidValue(format!(
                 "custom material {material:?} was not made by add_material in this world"
             )));
@@ -63,9 +135,14 @@ impl World {
         index: usize,
         value: [f32; 4],
     ) -> EngineResult<()> {
-        let (m, rev) = self.custom_materials.get_mut(&material).ok_or_else(|| {
-            EngineError::InvalidValue(format!("unknown custom material {material:?}"))
-        })?;
+        let entry = self
+            .custom_materials
+            .entries
+            .get_mut(material.0 as usize)
+            .ok_or_else(|| {
+                EngineError::InvalidValue(format!("unknown custom material {material:?}"))
+            })?;
+        let m = &mut entry.material;
         if index >= 4 || value.iter().any(|v| !v.is_finite()) {
             return Err(EngineError::InvalidValue(format!(
                 "custom material {:?}: param index must be 0 to 3 and values finite (got {index}, {value:?})",
@@ -74,17 +151,20 @@ impl World {
         }
         if m.params[index] != value {
             m.params[index] = value;
-            *rev += 1;
+            entry.revision += 1;
         }
         Ok(())
     }
 
     pub fn custom_material(&self, material: CustomMaterialId) -> Option<&CustomMaterial> {
-        self.custom_materials.get(&material).map(|(m, _)| m)
+        self.custom_materials
+            .entries
+            .get(material.0 as usize)
+            .map(|e| &e.material)
     }
 
     pub fn custom_material_count(&self) -> usize {
-        self.custom_materials.len()
+        self.custom_materials.entries.len()
     }
 
     /// Whether the renderer draws with this material yet. A new material
@@ -99,11 +179,42 @@ impl World {
 
     /// Whether every custom material is ready to draw ([`World::material_ready`]).
     pub fn materials_ready(&self) -> bool {
-        (self.custom_materials.keys()).all(|id| self.materials_compiled.contains(id))
+        self.registered_materials()
+            .all(|(id, ..)| self.materials_compiled.contains(&id))
     }
 
     pub(crate) fn set_materials_compiled(&mut self, ids: impl Iterator<Item = CustomMaterialId>) {
         self.materials_compiled.clear();
         self.materials_compiled.extend(ids);
+    }
+}
+
+#[test]
+fn custom_materials_match_only_exact_source_through_the_registry() {
+    // Exercise lookup without compiling a shader in the fast suite.
+    let mut registry = Registry::default();
+    let owner = CustomMaterialId(0);
+    registry.entries.push(Entry {
+        material: CustomMaterial::new("first", "source"),
+        revision: 1,
+        program: owner,
+    });
+    assert_eq!(registry.program("source"), Some(owner));
+    assert_eq!(registry.program("source "), None);
+    assert_eq!(registry.program("Source"), None);
+    assert_eq!(Registry::default().program("source"), None);
+
+    let sync = include_str!("render/renderer_sync.rs")
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(sync.matches("self.gpu_custom.sync(").count(), 1);
+    for sibling in [
+        include_str!("world_resources.rs"),
+        &sync,
+        include_str!("render/renderer_space.rs"),
+    ] {
+        assert!(!sibling.contains("custom_materials.entries"));
+        assert!(!sibling.contains("create_custom_material("));
+        assert!(!sibling.contains("gpu_custom.pending"));
     }
 }

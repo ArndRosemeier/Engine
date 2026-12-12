@@ -2,6 +2,7 @@ mod audit;
 pub(crate) mod clipmap;
 mod cloud_shadow;
 mod crowd;
+mod custom;
 mod decals;
 pub(crate) mod frustum;
 mod fx_lines_gpu;
@@ -1237,15 +1238,10 @@ pub struct Renderer {
     /// Solid meshes and batches drawn with a game's custom material.
     source_custom: Vec<TransparentDraw>,
     draw_custom: Vec<TransparentDraw>,
-    gpu_custom: HashMap<crate::custom_material::CustomMaterialId, pipeline::GpuCustomMaterial>,
-    /// Custom materials whose pipelines compile on a worker.
-    custom_compiling: HashMap<
-        crate::custom_material::CustomMaterialId,
-        std::thread::JoinHandle<pipeline::GpuCustomMaterial>,
-    >,
+    /// Mutate only via custom::Materials::sync.
+    gpu_custom: custom::Materials,
     /// Fixed-step runs wait for worker results (see `set_wait_for_workers`).
     wait_for_workers: bool,
-    custom_params_layout: Option<wgpu::BindGroupLayout>,
     /// `draw_transparent` and `batch_transparent` together, farthest first.
     transparent_order: Vec<TransparentDraw>,
     batch_water: Vec<EntityId>,
