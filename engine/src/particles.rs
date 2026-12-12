@@ -53,6 +53,23 @@ pub enum ParticleSilhouette {
     Puff,
     /// A soft tongue of flame (use additive blend).
     Fire,
+    /// An animated mask sampled over each particle's individual lifetime.
+    Animated(ParticleMask),
+}
+
+/// Frames in the baked array, in tools/bake_particle_masks.py order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u8)]
+pub enum ParticleMask {
+    Glint,
+    Cinder,
+    Crystal,
+    Leaf,
+    Wisp,
+    Droplet,
+    Feather,
+    Glyph,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParticleBlend {
@@ -90,6 +107,7 @@ pub struct ParticleEmitter {
     mode: ParticleMode,
     shape: ParticleShape,
     silhouette: ParticleSilhouette,
+    trail: bool,
     blend: ParticleBlend,
     size_over_life: SizeOverLife,
     turbulence: f32,
@@ -141,6 +159,7 @@ impl ParticleEmitter {
             mode: ParticleMode::Continuous,
             shape: ParticleShape::Point,
             silhouette: ParticleSilhouette::SoftOrb,
+            trail: false,
             blend: ParticleBlend::Additive,
             size_over_life: SizeOverLife::FadeInOut,
             turbulence: 1.0,
@@ -253,6 +272,15 @@ impl ParticleEmitter {
     pub fn with_silhouette(mut self, v: ParticleSilhouette) -> Self {
         self.silhouette = v;
         self
+    }
+    /// Distribute continuous births along the travelled path. Steps over
+    /// four metres reset the path, so a teleport cannot draw a long streak.
+    pub fn with_trail(mut self, enabled: bool) -> Self {
+        self.trail = enabled;
+        self
+    }
+    pub(crate) fn trail(self) -> bool {
+        self.trail
     }
     pub fn with_blend(mut self, v: ParticleBlend) -> Self {
         self.blend = v;
