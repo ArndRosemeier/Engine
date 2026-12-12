@@ -30,6 +30,15 @@
 use crate::proc::Noise;
 use glam::Vec3;
 
+/// The least slope of the broad mass (per metre, times the scale) an eased
+/// face measures its distance from the edge by: where the mass levels off,
+/// the edge is taken as no farther than that slope says.
+const EASE_GRAD_SCALE: f32 = 2.0;
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
 /// Samples used to find the mass level that leaves `cover` of the land on top.
 const QUANTILE_SAMPLES: usize = 4096;
 
@@ -49,6 +58,8 @@ pub struct Mesas {
     cliff_m: f32,
     talus_m: f32,
     ragged: f32,
+    /// Steepest slope of an eased face (rise per metre), see [`Mesas::sample_eased`].
+    ease_slope: f32,
     /// Mass level of each tier's edge.
     levels: Vec<f32>,
 }
@@ -88,6 +99,7 @@ impl Mesas {
             cliff_m: 3.0,
             talus_m: 28.0,
             ragged: 0.25,
+            ease_slope: 0.35,
             levels: vec![],
         };
         m.relevel();
@@ -152,6 +164,15 @@ impl Mesas {
         self
     }
 
+    /// How steep a fully eased face is, rise per metre (0.35, about 19
+    /// degrees: a slope one plainly walks up; where tiers stack or the
+    /// mass bends sharply it can be a few times that). See
+    /// [`Self::sample_eased`].
+    pub fn ease_slope(mut self, slope: f32) -> Self {
+        self.ease_slope = slope.clamp(0.05, 5.0);
+        self
+    }
+
     /// The highest any point rises (every tier stacked).
     pub fn total_height(&self) -> f32 {
         (0..self.tiers).map(|k| self.tier_rise(k)).sum()
@@ -165,10 +186,16 @@ impl Mesas {
     /// edge comes from the cover.
     pub fn mass(&self, x: f32, z: f32) -> f32 {
         let s = 1.0 / self.scale_m;
-        let broad = self.noise.fbm2(x * s, z * s, 3, 2.0, 0.45);
+        let broad = self.broad(x, z);
         // Notches and spurs: a finer field, about a tenth of the size.
         let fine = self.detail.fbm2(x * s * 10.0, z * s * 10.0, 2, 2.0, 0.5);
         broad + fine * self.ragged * 0.08
+    }
+
+    /// The mass without its notches.
+    fn broad(&self, x: f32, z: f32) -> f32 {
+        let s = 1.0 / self.scale_m;
+        self.noise.fbm2(x * s, z * s, 3, 2.0, 0.45)
     }
 
     fn relevel(&mut self) {
@@ -202,6 +229,29 @@ impl Mesas {
     /// them. A bias of about -0.3 clears any point; keep it smooth over
     /// tens of metres so the cliffs stay sheer.
     pub fn sample_biased(&self, x: f32, z: f32, bias: impl Fn(f32, f32) -> f32) -> MesaSample {
+        self.sample_eased(x, z, bias, 0.0)
+    }
+
+    /// [`Self::sample_biased`] with the faces eased by `ease` (0..1) at
+    /// this point: 0 is the sheer cliff over its talus, 1 lays cliff and
+    /// apron back into one slope no steeper than [`Self::ease_slope`], a
+    /// way up onto the top (beside a town's gate, at a pass). The foot of
+    /// the slope stays about where the talus ran out and the top's edge
+    /// moves back; an eased outline drops the notches.
+    /// Vary `ease` smoothly over a few hundred metres, so the face turns
+    /// from cliff to slope along its length.
+    pub fn sample_eased(
+        &self,
+        x: f32,
+        z: f32,
+        bias: impl Fn(f32, f32) -> f32,
+        ease: f32,
+    ) -> MesaSample {
+        let ease = if ease.is_finite() {
+            ease.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let mut out = MesaSample {
             edge_m: f32::NEG_INFINITY,
             ..Default::default()
@@ -216,21 +266,57 @@ impl Mesas {
         let gx = (m(x + h, z) - m(x - h, z)) / (2.0 * h);
         let gz = (m(x, z + h) - m(x, z - h)) / (2.0 * h);
         let grad = (gx * gx + gz * gz).sqrt().max(1.0e-6);
+        // The broad mass's slope (no notches), for eased faces.
+        // Eased faces follow the broad mass (no notches: a slope one walks
+        // up runs smooth), and measure from its slope.
+        let (smooth, broad) = if ease > 0.0 {
+            let b = |x: f32, z: f32| self.broad(x, z) + bias(x, z);
+            let h = 6.0;
+            let bx = (b(x + h, z) - b(x - h, z)) / (2.0 * h);
+            let bz = (b(x, z + h) - b(x, z - h)) / (2.0 * h);
+            (b(x, z), bx.hypot(bz))
+        } else {
+            (m0, 0.0)
+        };
         let mut base = 0.0;
         for (k, level) in self.levels.iter().enumerate() {
-            // Metres from this tier's cliff top, positive inside.
-            let d = (m0 - level) / grad;
             let rise = self.tier_rise(k as u32);
             let foot = rise * (1.0 - self.cliff);
+            // Eased: the face and the apron widen until neither is steeper
+            // than ease_slope, their foot kept where the apron ran out.
+            let lip = 0.8 + 0.2 * ease;
+            let cliff_m = lerp(
+                self.cliff_m,
+                self.cliff_m.max((rise - foot) / self.ease_slope),
+                ease,
+            );
+            let talus_m = lerp(
+                self.talus_m,
+                self.talus_m.max(foot * 1.6 / self.ease_slope),
+                ease,
+            );
+            let back = cliff_m + talus_m - self.cliff_m - self.talus_m;
+            // Metres from this tier's cliff top, positive inside. An eased
+            // face reaches far back onto the top, where the fine notches
+            // make the mass's slope jump about: there the broad mass's
+            // slope measures it (kept above a floor where the mesa levels
+            // off), so the slope down stays smooth.
+            let d = (m0 - level) / grad;
+            let d = if ease > 0.0 {
+                let far = (smooth - level) / broad.hypot(EASE_GRAD_SCALE / self.scale_m);
+                lerp(d, far, ease)
+            } else {
+                d
+            } - back;
             let (r, cliff, talus) = if d >= 0.0 {
                 (rise, 0.0, 0.0)
-            } else if d > -self.cliff_m {
+            } else if d > -cliff_m {
                 // The face: nearly straight down, its lip a little rounded.
-                let t = (d + self.cliff_m) / self.cliff_m;
-                (foot + (rise - foot) * t.powf(0.8), 1.0, 0.0)
-            } else if d > -(self.cliff_m + self.talus_m) && self.talus_m > 0.0 {
+                let t = (d + cliff_m) / cliff_m;
+                (foot + (rise - foot) * t.powf(lip), 1.0 - ease, ease * t)
+            } else if d > -(cliff_m + talus_m) && talus_m > 0.0 {
                 // The apron: concave, steepest under the cliff.
-                let t = (d + self.cliff_m + self.talus_m) / self.talus_m;
+                let t = (d + cliff_m + talus_m) / talus_m;
                 (foot * t.powf(1.6), 0.0, t)
             } else {
                 (0.0, 0.0, 0.0)
@@ -431,5 +517,42 @@ mod tests {
             let s = m.sample_biased(i as f32 * 13.0, i as f32 * 7.0, |_, _| -2.0);
             assert_eq!(s.rise, 0.0);
         }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn eased_faces_are_slopes_one_walks_up() {
+        // Red Crags numbers (Solvane): two tiers, ragged, tall cliffs.
+        let m = Mesas::new(61)
+            .scale(520.0)
+            .cover(0.42)
+            .height(48.0)
+            .tiers(2)
+            .cliff(0.62, 5.0)
+            .talus(32.0)
+            .ragged(0.4);
+        let rise = |x: f32, z: f32, e: f32| m.sample_eased(x, z, |_, _| 0.0, e).rise;
+        let slope = |x: f32, z: f32, e: f32| {
+            let a = rise(x + 0.5, z, e) - rise(x - 0.5, z, e);
+            let b = rise(x, z + 0.5, e) - rise(x, z - 0.5, e);
+            a.hypot(b)
+        };
+        let (mut sheer, mut eased_sheer, mut worst) = (0, 0, 0.0f32);
+        for i in 0..200 {
+            for j in 0..200 {
+                let (x, z) = (i as f32 * 11.0, j as f32 * 13.0);
+                let flat = m.sample(x, z);
+                assert_eq!(rise(x, z, 0.0), flat.rise, "ease 0 is the cliff");
+                sheer += (slope(x, z, 0.0) > 1.0) as u32;
+                let s = slope(x, z, 1.0);
+                eased_sheer += (s > 1.0) as u32;
+                worst = worst.max(s);
+            }
+        }
+        // Steeper than a character climbs (45 degrees): a tenth as much
+        // ground as the cliffs, and nothing sheer.
+        assert!(sheer > 500, "cliffs to ease: {sheer}");
+        assert!(eased_sheer * 10 < sheer, "{eased_sheer} of {sheer}");
+        assert!(worst < 2.5, "eased steepest {worst} m/m");
     }
 }

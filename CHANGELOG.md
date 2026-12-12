@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.304 (2026-12-12)
+
+- Mesa faces that ease into walkable slopes where a game asks (Mesas::sample_eased, ease_slope): a way up onto the tops beside a town's gate
+
 ## 0.303 (2026-12-12)
 
 - A lamp carried close to a body (a belt lantern, a torch in hand) is no longer blocked by that body: Lamp::carried_by(hero), and lamps mounted with attach_lamp/attach_lamp_to_bone ignore their carrier by themselves. The lamps example's walker now loads its model and has a walker view.

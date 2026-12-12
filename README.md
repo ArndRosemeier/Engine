@@ -468,7 +468,10 @@ then `mesas.sample(x, z).rise` added to the ground. The sample also says how muc
 point is `cliff`, `talus` or `top` and how far the nearest cliff top is (`edge_m`): paint
 the cliffs with a strata layer, scatter fallen blocks on the talus. `sample_biased(x, z,
 |x, z| bias)` lowers the mass where it must stay open (roads run along canyon floors,
-towns stand in the flats). A cliff's foot is the land's own surface, not a cave: it keeps
+towns stand in the flats). `sample_eased(x, z, bias, ease)` lays the faces back where
+`ease` (0..1, varied smoothly over a few hundred metres) asks: at 1 cliff and apron become one
+slope about `ease_slope` steep (0.35 by default), a way up onto the top beside a town's gate or
+at a pass, while the face stays a cliff where `ease` is 0. A cliff's foot is the land's own surface, not a cave: it keeps
 its painted ground (only points under the ground on every side within 8 m are bare cave
 rock).
 
