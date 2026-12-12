@@ -53,6 +53,8 @@ struct Spot {
 enum Ev {
     Press(usize),
     Release(usize),
+    Press2(usize),
+    Release2(usize),
     Move(usize),
     Gone,
 }
@@ -62,6 +64,7 @@ enum Ev {
 struct Out {
     hovered: Option<Id>,
     clicked: HashSet<Id>,
+    secondary: Option<Id>,
     released: Option<Id>,
     drag_started: Option<Id>,
     wheel: Option<(Id, Vec2)>,
@@ -89,6 +92,8 @@ pub(crate) struct Router {
     out: Out,
     /// The spot holding the pressed button, and where it was pressed.
     owner: Option<Id>,
+    /// The spot the right button was pressed on.
+    owner2: Option<Id>,
     press_at: Option<Pos2>,
     down: bool,
     dragging: bool,
@@ -162,6 +167,19 @@ impl Router {
                         Ev::Press(k)
                     } else {
                         Ev::Release(k)
+                    });
+                }
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    ..
+                } => {
+                    let k = self.point(pos, true);
+                    self.events.push(if pressed {
+                        Ev::Press2(k)
+                    } else {
+                        Ev::Release2(k)
                     });
                 }
                 Event::PointerMoved(pos) => {
@@ -289,6 +307,16 @@ impl Router {
                     self.owner = None;
                     self.press_at = None;
                 }
+                Ev::Press2(k) => {
+                    self.owner2 = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                }
+                Ev::Release2(k) => {
+                    let top = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                    if self.owner2.is_some() && top == self.owner2 {
+                        out.secondary = top;
+                    }
+                    self.owner2 = None;
+                }
                 Ev::Gone => {}
             }
         }
@@ -316,12 +344,13 @@ impl Router {
         self.out = out;
     }
 
+    /// Topmost under the pointer (also while something else is dragged:
+    /// a drop target lights up).
     pub(crate) fn hovered(&self, id: Id) -> bool {
-        self.out.hovered == Some(id) && (self.owner.is_none() || self.owner == Some(id))
-    }
-    /// The topmost spot under the pointer, whoever holds the button.
-    pub(crate) fn under(&self, id: Id) -> bool {
         self.out.hovered == Some(id)
+    }
+    pub(crate) fn secondary_clicked(&self, id: Id) -> bool {
+        self.out.secondary == Some(id)
     }
     /// The button was let go in the frame just played.
     pub(crate) fn let_go(&self) -> bool {
@@ -663,6 +692,48 @@ mod tests {
         rig.pass(vec![Event::PointerMoved(pos2(700.0, 450.0))], &mut d);
         super::finish(rig.frame.ctx());
         assert!(!rig.frame.pointer_over_ui());
+    }
+
+    #[test]
+    fn a_drag_ends_on_the_drop_target_on_top_and_right_clicks_count() {
+        let rig = Rig::new();
+        let a = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 50.0));
+        let b = Rect::from_min_size(pos2(200.0, 10.0), vec2(50.0, 50.0));
+        let mut d = |ui: &SkinUi, o: &mut Vec<(&'static str, Hit)>| {
+            o.push(("a", ui.hit_rect("a", a)));
+            o.push(("b", ui.hit_rect("b", b)));
+        };
+        let mut all = vec![];
+        for ev in [
+            vec![button(a.center(), true)],
+            vec![Event::PointerMoved(a.center() + vec2(30.0, 0.0))],
+            vec![Event::PointerMoved(b.center()), button(b.center(), false)],
+            vec![Event::PointerButton {
+                pos: b.center(),
+                button: PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            vec![Event::PointerButton {
+                pos: b.center(),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            vec![],
+        ] {
+            all.extend(rig.pass(ev, &mut d));
+        }
+        let names = |f: fn(&Hit) -> bool| {
+            all.iter()
+                .filter(|h| f(&h.1))
+                .map(|h| h.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(|h| h.drag_started), vec!["a"]);
+        assert_eq!(names(|h| h.released), vec!["b"]);
+        assert!(names(|h| h.clicked).is_empty());
+        assert_eq!(names(|h| h.secondary_clicked), vec!["b"]);
     }
 
     #[test]

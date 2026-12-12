@@ -25,6 +25,8 @@ pub struct Hit {
     pub drag_started: bool,
     /// The pointer was let go over it (it was on top there): a drop target.
     pub released: bool,
+    /// Right-clicked (pressed and let go on it with the right button).
+    pub secondary_clicked: bool,
     /// The wheel turned over it this frame (only [`SkinUi::wheel_rect`]).
     pub wheel: f32,
 }
@@ -953,9 +955,15 @@ impl<'a> SkinUi<'a> {
                 pressed: r.pressed(id),
                 drag_started: r.drag_started(id),
                 released: r.released(id),
+                secondary_clicked: r.secondary_clicked(id),
                 wheel: r.wheel(id).y,
             }
         })
+    }
+
+    /// The left button was let go this frame, anywhere (a drag ends).
+    pub fn released_anywhere(&self) -> bool {
+        super::input::with(&self.ctx, |r| r.let_go())
     }
 
     /// A design-unit rectangle on the screen.

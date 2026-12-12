@@ -278,7 +278,7 @@ impl SkinUi<'_> {
             }
         }
         // Drops: the pointer let go over this slot (on top there) while dragging.
-        let over = super::input::with(&self.ctx, |r| r.under(id));
+        let over = hit.hovered;
         let dragging = self.state().drag.clone();
         if let Some(d) = &dragging {
             if hit.released && d.key != key {
