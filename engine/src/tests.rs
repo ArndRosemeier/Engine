@@ -2251,6 +2251,8 @@ mod hierarchy_world {
         world
             .attach_lamp_to_bone(lantern, walker, "hand_l", Vec3::ZERO)
             .unwrap();
+        // Its carrier's body does not block it (the renderer reads this).
+        assert_eq!(world.lamp_carrier(lantern), Some(walker));
 
         let hand = world
             .bone_transform(walker, "hand_r")

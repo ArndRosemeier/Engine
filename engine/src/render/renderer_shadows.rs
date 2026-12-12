@@ -223,6 +223,7 @@ impl Renderer {
     ) {
         let sun = world.shadows().is_some();
         let lamp_views = self.shadow.lamps.frame_views.clone();
+        let lamp_ignores = self.shadow.lamps.frame_ignores.clone();
         if !sun && lamp_views.is_empty() {
             return;
         }
@@ -283,6 +284,11 @@ impl Renderer {
                     .animated_entities()
                     .filter(|(id, anim)| {
                         anim.space() == world.living_in() && !world.room_hidden(**id)
+                    })
+                    // A lamp's carrier does not block its own lamp.
+                    .filter(|(id, _)| {
+                        slot < CASCADES
+                            || lamp_ignores.get(slot - CASCADES).copied().flatten() != Some(**id)
                     })
                     .filter(|(id, anim)| {
                         let t = anim.transform().w_axis.truncate();

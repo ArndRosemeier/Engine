@@ -15,6 +15,7 @@
 
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
+use crate::world::EntityId;
 use glam::Vec3;
 
 /// Most lamps that can have shadows in one frame.
@@ -57,6 +58,14 @@ pub struct Lamp {
     pub shadows: bool,
     /// 0 steady, 1 wildly flickering, like a fire in the wind.
     pub flicker: f32,
+    /// A character whose own body does not block this lamp: whoever
+    /// carries it (a lantern on a belt, a torch in a hand). Without it a
+    /// lamp held close to a body throws that body's shadow over half the
+    /// world. A lamp ridden on an animated character with
+    /// [`crate::world::World::attach_lamp_to_bone`] or `attach_lamp`
+    /// ignores its carrier by itself. Only the animated body is left out;
+    /// everything else (walls, trees, other people) still blocks the light.
+    pub shadow_ignore: Option<EntityId>,
 }
 
 impl Lamp {
@@ -70,6 +79,7 @@ impl Lamp {
             shape: LampShape::Point,
             shadows: false,
             flicker: 0.0,
+            shadow_ignore: None,
         }
     }
 
@@ -106,6 +116,13 @@ impl Lamp {
 
     pub fn shadows(mut self, on: bool) -> Self {
         self.shadows = on;
+        self
+    }
+
+    /// Carried by `body`: its own body does not shadow the light (see
+    /// [`Lamp::shadow_ignore`]).
+    pub fn carried_by(mut self, body: EntityId) -> Self {
+        self.shadow_ignore = Some(body);
         self
     }
 

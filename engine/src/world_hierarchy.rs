@@ -221,6 +221,12 @@ impl World {
         self.link_lamp(lamp, entity, offset.into(), Some(bone))
     }
 
+    /// The entity a lamp rides on ([`World::attach_lamp`],
+    /// [`World::attach_lamp_to_bone`]), if any.
+    pub fn lamp_carrier(&self, lamp: crate::lamps::LampId) -> Option<EntityId> {
+        self.hierarchy.lamps.get(&lamp).map(|l| l.entity)
+    }
+
     /// Stop a lamp riding on anything; it stays where it is.
     pub fn detach_lamp(&mut self, lamp: crate::lamps::LampId) {
         if let Some(removed) = self.hierarchy.lamps.remove(&lamp) {
