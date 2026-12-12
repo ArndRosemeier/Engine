@@ -1566,29 +1566,21 @@ fn tone_map_env() -> Option<crate::world::ToneMap> {
 /// whatever the game set.
 fn render_scale_env() -> Option<f32> {
     static SCALE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-    *SCALE.get_or_init(|| {
-        std::env::var("ENGINE_RENDER_SCALE")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
-            .filter(|v| v.is_finite())
-    })
+    *SCALE
+        .get_or_init(|| crate::env::number::<f32>("ENGINE_RENDER_SCALE").filter(|v| v.is_finite()))
 }
 
 /// `ENGINE_SHADOW_CACHE=0` draws every shadow caster every frame.
 /// `ENGINE_MULTI_DRAW=0` draws every opaque mesh on its own.
 fn multi_draw_env() -> Option<bool> {
-    std::env::var("ENGINE_MULTI_DRAW")
-        .ok()
-        .map(|v| v.trim() != "0")
+    crate::env::optional_flag("ENGINE_MULTI_DRAW").unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// `ENGINE_SHADOW_CACHE=0|1`: overrides `World::set_shadow_cache`.
 fn shadow_cache_env() -> Option<bool> {
     static ON: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("ENGINE_SHADOW_CACHE")
-            .ok()
-            .map(|v| v.trim() != "0")
+        crate::env::optional_flag("ENGINE_SHADOW_CACHE").unwrap_or_else(|e| panic!("{e}"))
     })
 }
 
@@ -1664,7 +1656,7 @@ fn caster_hash(selection: &ShadowCullSelection, space: SpaceId) -> u64 {
 
 fn taa_env_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_TAA").map_or(true, |v| v.trim() != "0"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_TAA", true))
 }
 
 /// DirectX 12 compiles shaders with FXC unless told otherwise, and FXC

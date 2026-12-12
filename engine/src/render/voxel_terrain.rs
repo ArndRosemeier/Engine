@@ -416,11 +416,7 @@ struct NodeMesh {
 /// the frame, `0` in the background even in a verify run).
 fn sample_inline() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| match std::env::var("ENGINE_VOXEL_INLINE") {
-        Ok(v) if v.trim() == "1" => true,
-        Ok(v) if v.trim() == "0" => false,
-        _ => crate::verify::steady_frames(),
-    })
+    *ON.get_or_init(|| crate::env::flag("ENGINE_VOXEL_INLINE", crate::verify::steady_frames()))
 }
 
 /// A region sampled on a background thread, with what it was asked for.
@@ -1556,7 +1552,7 @@ impl VoxelTerrainGpu {
             self.drawn = desired;
             self.epoch += 1;
             self.far_cover_stale = true;
-            if std::env::var_os("ENGINE_VOXEL_STATS").is_some() {
+            if crate::env::flag("ENGINE_VOXEL_STATS", false) {
                 let mut per_level = vec![0usize; max_level as usize + 1];
                 let mut triangles = 0u64;
                 for key in &self.drawn {

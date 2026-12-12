@@ -15,10 +15,7 @@ pub(crate) struct CpuTrace {
 
 impl CpuTrace {
     pub(crate) fn from_env() -> Option<Self> {
-        std::env::var("ENGINE_CPU_TRACE")
-            .ok()
-            .filter(|v| !v.trim().is_empty() && v.trim() != "0")
-            .map(|_| Self::default())
+        crate::env::flag("ENGINE_CPU_TRACE", false).then(Self::default)
     }
 
     pub(crate) fn add(&mut self, name: &'static str, ms: f32) {

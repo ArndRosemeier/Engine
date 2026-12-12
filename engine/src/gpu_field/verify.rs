@@ -3,17 +3,7 @@
 //! Run with `ENGINE_GPU_TESTS=1 cargo test -p engine gpu_field::verify`.
 
 pub fn gpu_tests_enabled() -> bool {
-    match std::env::var("ENGINE_GPU_TESTS") {
-        Ok(value) => match value.as_str() {
-            "0" => false,
-            "1" => true,
-            _ => panic!("ENGINE_GPU_TESTS must be 0 or 1, got {value:?}"),
-        },
-        Err(std::env::VarError::NotPresent) => false,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            panic!("ENGINE_GPU_TESTS must contain valid Unicode")
-        }
-    }
+    crate::env::flag("ENGINE_GPU_TESTS", false)
 }
 
 #[cfg(test)]

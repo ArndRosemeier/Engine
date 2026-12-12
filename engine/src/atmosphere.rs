@@ -245,10 +245,7 @@ fn hg_phase(g: f32, c: f32) -> f32 {
     (1.0 - g2) / (4.0 * PI * (1.0 + g2 - 2.0 * g * c).max(1e-4).powf(1.5))
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::rng::smoothstep;
 
 /// Tables for one set of air parameters.
 #[derive(Clone, Debug)]

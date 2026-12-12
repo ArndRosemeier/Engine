@@ -3,22 +3,13 @@
 use glam::Vec3;
 
 /// 32-bit integer hash (lowbias32).
-pub(crate) fn hash_u32(mut x: u32) -> u32 {
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^= x >> 16;
-    x
-}
+pub(crate) use crate::rng::lowbias32 as hash_u32;
 
 pub(crate) fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
     hash_u32(seed ^ hash_u32((x as u32).wrapping_mul(0x9e37_79b9) ^ hash_u32(y as u32)))
 }
 
-pub(crate) fn hash_to_float(h: u32) -> f32 {
-    (h >> 8) as f32 / 16_777_216.0
-}
+pub(crate) use crate::rng::unit_of_u32 as hash_to_float;
 
 fn hash_str(seed: u64, s: &str) -> u64 {
     let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
@@ -59,17 +50,9 @@ impl Rng {
         }
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
     /// Uniform in [0, 1).
     pub fn float(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 / 16_777_216.0
+        crate::rng::unit_of_u64(crate::rng::splitmix64(&mut self.state))
     }
 
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
@@ -134,10 +117,7 @@ pub(crate) fn noise3(seed: u32, p: Vec3) -> f32 {
     lerp(lerp(x00, x10, fy), lerp(x01, x11, fy), fz) * 2.0 - 1.0
 }
 
-pub(crate) fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+pub(crate) use crate::rng::smoothstep;
 
 #[cfg(test)]
 mod tests {

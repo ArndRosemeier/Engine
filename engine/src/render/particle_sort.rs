@@ -361,7 +361,7 @@ mod tests {
     use wgpu::util::DeviceExt;
 
     fn gpu_tests_enabled() -> bool {
-        std::env::var("ENGINE_GPU_TESTS").is_ok_and(|v| v == "1")
+        crate::env::flag("ENGINE_GPU_TESTS", false)
     }
 
     /// Sorts a scrambled alpha list on the GPU and reads it back: far to

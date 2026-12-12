@@ -424,9 +424,7 @@ pub fn layer(layer: impl Into<Layer>) -> Arc<TextureLayer> {
 /// running).
 pub fn prepare_in_background(layers: &[Layer]) {
     let todo = layers.to_vec();
-    let _ = std::thread::Builder::new()
-        .name("texgen-prepare".into())
-        .spawn(move || prepare(&todo));
+    let _ = crate::parallel::spawn_background("texgen-prepare", move || prepare(&todo));
 }
 
 /// Generate `layers` on all cores now, so later [`layer`] calls return at

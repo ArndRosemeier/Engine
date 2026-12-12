@@ -70,7 +70,7 @@ mod vulkan {
     unsafe impl Sync for Checkpoints {}
 
     fn wanted() -> bool {
-        std::env::var("ENGINE_GPU_CHECKPOINTS").map_or(true, |v| v != "0")
+        crate::env::flag("ENGINE_GPU_CHECKPOINTS", true)
     }
 
     /// Make the device with checkpoints when the adapter is Vulkan and its

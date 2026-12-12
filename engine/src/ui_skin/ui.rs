@@ -612,8 +612,7 @@ impl<'a> SkinUi<'a> {
                 let full = self.skin.dir.join(path);
                 if let Some(read) = decoded() {
                     Some(Ok(read))
-                } else if crate::verify::steady_frames()
-                    || std::env::var_os("ENGINE_SCREENSHOT").is_some()
+                } else if crate::verify::steady_frames() || crate::env::is_set("ENGINE_SCREENSHOT")
                 {
                     Some(super::state::read_image(&full))
                 } else {

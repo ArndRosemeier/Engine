@@ -1373,8 +1373,7 @@ impl WorldStream {
         world.step_spans.mark("stream.paint", &mut t);
         self.store_stray_edits(world);
         let t6 = Instant::now();
-        if std::env::var_os("ENGINE_STREAM_TRACE").is_some() && (t6 - started).as_secs_f32() > 0.003
-        {
+        if crate::env::flag("ENGINE_STREAM_TRACE", false) && (t6 - started).as_secs_f32() > 0.003 {
             let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
             eprintln!(
                 "stream slow frame: wanted {:.2} schedule {:.2} blocks {:.2} far {:.2} tiles {:.2} unload {:.2} water, ground and paint {:.2}",

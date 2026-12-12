@@ -199,41 +199,18 @@ pub struct CritterStats {
 
 // ---------------------------------------------------------------- randomness
 
-#[derive(Clone, Copy, Debug)]
-struct Rng(u64);
+/// This module's dice: the shared splitmix64 stream, salted.
+type Rng = crate::rng::SplitMix64;
 
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed ^ 0x9E37_79B9_7F4A_7C15)
-    }
-    fn next(&mut self) -> u64 {
-        // splitmix64
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    /// 0..1
-    fn f(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
-    }
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + (hi - lo) * self.f()
-    }
-    /// A point in the unit disc (x, z).
-    fn disc(&mut self) -> (f32, f32) {
-        let a = self.f() * std::f32::consts::TAU;
-        let r = self.f().sqrt();
-        (a.cos() * r, a.sin() * r)
-    }
+fn dice(seed: u64) -> Rng {
+    Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15)
 }
 
 fn cell_seed(seed: u64, cx: i32, cz: i32, salt: u64) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0xA24B_AED4_963E_E407);
     h ^= (cx as u32 as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25);
     h = h.rotate_left(29) ^ (cz as u32 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
-    Rng::new(h).next()
+    dice(h).next_u64()
 }
 
 // ---------------------------------------------------------------- looks
@@ -867,7 +844,7 @@ fn make_flock(
     home: (i32, i32),
     seed: u64,
 ) -> Flock {
-    let mut rng = Rng::new(seed);
+    let mut rng = dice(seed);
     let mut flock = Flock {
         species,
         birds: Vec::new(),
@@ -876,7 +853,7 @@ fn make_flock(
         state: FlockState::Ground,
         restless: rng.range(40.0, 160.0),
         home,
-        rng: Rng::new(rng.next()),
+        rng: dice(rng.next_u64()),
     };
     for _ in 0..n {
         let (bx, bz) = rng.disc();
@@ -889,10 +866,10 @@ fn make_flock(
         flock.birds.push(Bird {
             pos: Vec3::new(x, ground.perch(x, z), z),
             vel: Vec3::ZERO,
-            yaw: rng.f() * 360.0,
+            yaw: rng.unit() * 360.0,
             pitch: 0.0,
             state: BirdState::Ground,
-            phase: rng.f() * std::f32::consts::TAU,
+            phase: rng.unit() * std::f32::consts::TAU,
             bound: 0.0,
             hop: rng.range(0.2, 2.0),
             peck: 0.0,
@@ -1010,7 +987,7 @@ impl Critters {
             moth_look: 0.0,
             moths_on: false,
             takeoffs: 0,
-            rng: Rng::new(seed ^ 0x5151),
+            rng: dice(seed ^ 0x5151),
             roofs: RoofMemo::default(),
             roofs_since: 0.0,
             butterfly_ents: Vec::new(),
@@ -1071,7 +1048,7 @@ impl Critters {
         };
         let cm = self.settings.cell_m;
         let home = ((at.x / cm).floor() as i32, (at.z / cm).floor() as i32);
-        let seed = self.rng.next();
+        let seed = self.rng.next_u64();
         self.flocks.push(make_flock(
             ground,
             &|_| true,
@@ -1340,24 +1317,24 @@ impl Critters {
             return;
         };
         let (spot, habitat, flowers) = (cell.spot, cell.habitat, cell.flowers);
-        let mut rng = Rng::new(cell_seed(self.seed, key.0, key.1, 2));
+        let mut rng = dice(cell_seed(self.seed, key.0, key.1, 2));
         let amount = s.amount;
         let mut dealt = Vec::new();
         // Butterflies round a flower patch.
         let mean = s.butterflies * flowers * amount;
-        let n = (mean + rng.f() - 0.5).round().max(0.0) as usize;
+        let n = (mean + rng.unit() - 0.5).round().max(0.0) as usize;
         let (px, pz) = rng.disc();
         let patch = Vec3::new(spot.x + px * cm * 0.3, 0.0, spot.z + pz * cm * 0.3);
         for _ in 0..n.min(12) {
-            let species = if rng.f() < 0.5 {
+            let species = if rng.unit() < 0.5 {
                 // Habitat favourites first.
                 let want_meadow = habitat != Habitat::WoodEdge && habitat != Habitat::Wood;
                 let fits: Vec<usize> = (0..BUTTERFLIES.len())
                     .filter(|&i| BUTTERFLIES[i].meadow == want_meadow)
                     .collect();
-                fits[(rng.next() % fits.len() as u64) as usize]
+                fits[(rng.next_u64() % fits.len() as u64) as usize]
             } else {
-                (rng.next() % BUTTERFLIES.len() as u64) as usize
+                (rng.next_u64() % BUTTERFLIES.len() as u64) as usize
             };
             let (dx, dz) = rng.disc();
             let x = patch.x + dx * 3.0;
@@ -1373,12 +1350,12 @@ impl Critters {
                 aim: Vec3::new(x, y, z),
                 home: Vec3::new(patch.x, 0.0, patch.z),
                 roam: rng.range(2.5, 5.0),
-                phase: rng.f() * std::f32::consts::TAU,
+                phase: rng.unit() * std::f32::consts::TAU,
                 beat_hz: rng.range(7.0, 10.0),
                 species,
                 scale: BUTTERFLIES[species].size * rng.range(0.85, 1.2),
-                state: if rng.f() < 0.4 {
-                    FlutterState::Rest(rng.f())
+                state: if rng.unit() < 0.4 {
+                    FlutterState::Rest(rng.unit())
                 } else {
                     FlutterState::Fly
                 },
@@ -1414,7 +1391,7 @@ impl Critters {
     ) -> EngineResult<Cell> {
         let s = self.settings;
         let cm = s.cell_m;
-        let mut rng = Rng::new(cell_seed(self.seed, cx, cz, 1));
+        let mut rng = dice(cell_seed(self.seed, cx, cz, 1));
         let (ox, oz) = rng.disc();
         let spot_x = (cx as f32 + 0.5 + ox * 0.35) * cm;
         let spot_z = (cz as f32 + 0.5 + oz * 0.35) * cm;
@@ -1448,18 +1425,18 @@ impl Critters {
             // A flock pecking in the grass.
             let home = (cx, cz);
             let away = self.flocks.iter().any(|f| f.home == home);
-            if !away && rng.f() < s.flocks * birds * amount.min(1.0) {
+            if !away && rng.unit() < s.flocks * birds * amount.min(1.0) {
                 let town = habitat == Habitat::Town;
                 let species = if town {
                     0
                 } else {
-                    (rng.next() % BIRDS.len() as u64) as usize
+                    (rng.next_u64() % BIRDS.len() as u64) as usize
                 };
                 let (lo, hi) = s.flock_size;
-                let n = lo + (rng.next() % (hi - lo + 1) as u64) as u32;
+                let n = lo + (rng.next_u64() % (hi - lo + 1) as u64) as u32;
                 let (fx, fz) = rng.disc();
                 let centre = Vec3::new(spot.x + fx * cm * 0.25, 0.0, spot.z + fz * cm * 0.25);
-                let seed = rng.next();
+                let seed = rng.next_u64();
                 let open = |p: Vec3| !roofed(world, p);
                 let at = Vec3::new(
                     centre.x,
@@ -1472,9 +1449,9 @@ impl Critters {
                 }
             }
             // Midges dancing in the light at an edge or over water.
-            if midges > 0.0 && rng.f() < s.midges * midges * amount.min(1.0) {
+            if midges > 0.0 && rng.unit() < s.midges * midges * amount.min(1.0) {
                 let at = spot + Vec3::new(0.0, rng.range(1.2, 2.2), 0.0);
-                let seed = rng.next() as u32;
+                let seed = rng.next_u64() as u32;
                 let open_air = !roofed(world, at);
                 let e = ParticleEmitter::new(at)
                     .with_seed(seed)
@@ -1522,7 +1499,7 @@ impl Critters {
             });
 
             let e = ParticleEmitter::new(at)
-                .with_seed(rng.next() as u32)
+                .with_seed(rng.next_u64() as u32)
                 .with_rate(rate)
                 .with_lifetime(1.6)
                 .with_shape(ParticleShape::Sphere)
@@ -1617,7 +1594,7 @@ impl Critters {
                     aim: *lamp,
                     home: *lamp,
                     roam: rng.range(0.3, 0.9),
-                    phase: rng.f() * std::f32::consts::TAU,
+                    phase: rng.unit() * std::f32::consts::TAU,
                     beat_hz: rng.range(14.0, 20.0),
                     species: 0,
                     scale: MOTH.size * rng.range(1.0, 1.5),
@@ -1669,7 +1646,7 @@ impl Critters {
                 }
                 FlutterState::Fly => {
                     f.timer -= dt;
-                    if (f.aim - f.pos).length_squared() < 0.09 || rng.f() < dt * 0.8 {
+                    if (f.aim - f.pos).length_squared() < 0.09 || rng.unit() < dt * 0.8 {
                         let (dx, dz) = rng.disc();
                         let x = f.home.x + dx * f.roam;
                         let z = f.home.z + dz * f.roam;
@@ -1772,7 +1749,7 @@ impl Critters {
                 flock.restless -= dt;
                 if threat.is_none() && flock.restless <= 0.0 {
                     // Moves on by itself: as if startled from a random side.
-                    let a = flock.rng.f() * std::f32::consts::TAU;
+                    let a = flock.rng.unit() * std::f32::consts::TAU;
                     threat = Some(flock.centre + Vec3::new(a.cos(), 0.0, a.sin()) * 5.0);
                 }
             }
@@ -1841,7 +1818,7 @@ impl Critters {
                                 }
                             }
                             b.hop = rng.range(0.3, 1.8);
-                            if rng.f() < 0.5 {
+                            if rng.unit() < 0.5 {
                                 b.peck = 1.0;
                             }
                         }

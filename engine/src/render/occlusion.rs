@@ -708,7 +708,7 @@ struct Check {
 
 fn check_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_OCCLUSION_CHECK").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_OCCLUSION_CHECK", false))
 }
 
 /// Compute the uniform parameters for one multi-mip pyramid dispatch starting at

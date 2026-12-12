@@ -267,20 +267,20 @@ impl GlowCeiling {
                 "glow ceiling: 1 to 20000 finite points, glow 0..50, thread 0..5 m".into(),
             ));
         }
-        let mut rng = Rng::new(self.seed);
+        let mut rng = dice(self.seed);
         let mut worms = Mesh::new();
         let mut silk = Mesh::new();
         let thread = rgba(110, 130, 150, 26);
         for &p in &self.points {
             octahedron(&mut worms, p - Vec3::Y * 0.01, 0.009, self.color)?;
-            let n = 2 + (rng.next() % 4) as usize;
+            let n = 2 + (rng.next_u64() % 4) as usize;
             for _ in 0..n {
                 let (dx, dz) = rng.disc();
                 let top = p + Vec3::new(dx * 0.03, -0.01, dz * 0.03);
                 let len = rng.range(0.25, 1.0) * self.thread_m;
                 strand(&mut silk, top, len, 0.0012, thread)?;
                 // Sticky beads catch the light down the thread.
-                let beads = 1 + (rng.next() % 2) as usize;
+                let beads = 1 + (rng.next_u64() % 2) as usize;
                 for b in 0..beads {
                     let t = (b as f32 + rng.range(0.3, 0.9)) / beads as f32;
                     octahedron(
@@ -424,7 +424,7 @@ impl LivingLights {
             world.set_casts_shadow(e, false)?;
             ents.push(e);
         }
-        let mut rng = Rng::new(swarm.seed ^ 0x5157_4D42);
+        let mut rng = dice(swarm.seed ^ 0x5157_4D42);
         let mut ones = Vec::with_capacity(swarm.count as usize);
         for _ in 0..swarm.count {
             let pos = swarm.home
@@ -437,7 +437,7 @@ impl LivingLights {
                 pos,
                 vel: Vec3::ZERO,
                 yaw: rng.range(0.0, TAU),
-                phase: rng.f(),
+                phase: rng.unit(),
                 period: match swarm.kind {
                     Drifter::Jelly => rng.range(2.4, 3.8),
                     Drifter::Wisp => rng.range(1.6, 2.6),
@@ -626,7 +626,7 @@ fn wake_up(world: &mut World, s: &mut SwarmState) -> EngineResult<()> {
         }
         if s.swarm.kind == Drifter::Wisp {
             let e = ParticleEmitter::new(o.pos)
-                .with_seed(s.rng.next() as u32)
+                .with_seed(s.rng.next_u64() as u32)
                 .with_rate(5.0)
                 .with_lifetime(1.8)
                 .with_shape(ParticleShape::Sphere)
@@ -1049,31 +1049,11 @@ fn strand(m: &mut Mesh, top: Vec3, len: f32, width: f32, c: Color) -> EngineResu
     ribbon(m, &[top, top - Vec3::Y * len], width, c)
 }
 
-/// splitmix64, so a seed gives the same swarm everywhere.
-struct Rng(u64);
+/// This module's dice: the shared splitmix64 stream, salted.
+type Rng = crate::rng::SplitMix64;
 
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed ^ 0x9E37_79B9_7F4A_7C15)
-    }
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    fn f(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
-    }
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + (hi - lo) * self.f()
-    }
-    fn disc(&mut self) -> (f32, f32) {
-        let a = self.f() * TAU;
-        let r = self.f().sqrt();
-        (a.cos() * r, a.sin() * r)
-    }
+fn dice(seed: u64) -> Rng {
+    Rng::new(seed ^ 0x9E37_79B9_7F4A_7C15)
 }
 
 #[cfg(test)]
@@ -1097,12 +1077,12 @@ mod tests {
                 ones: vec![],
                 ents: vec![],
                 awake: true,
-                rng: Rng::new(3),
+                rng: dice(3),
                 leading: 0.0,
                 led: false,
                 swarm: swarm.clone(),
             };
-            let mut rng = Rng::new(9);
+            let mut rng = dice(9);
             for _ in 0..12 {
                 let (x, z) = rng.disc();
                 let pos = home + Vec3::new(x, 0.0, z) * 2.0;
@@ -1110,7 +1090,7 @@ mod tests {
                     pos,
                     vel: Vec3::ZERO,
                     yaw: 0.0,
-                    phase: rng.f(),
+                    phase: rng.unit(),
                     period: 3.0,
                     scale: 1.0,
                     target: pos,

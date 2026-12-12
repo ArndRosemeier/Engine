@@ -130,7 +130,7 @@ const NIGHT_SHADOWS: f32 = 0.3;
 
 /// `ENGINE_CLOUD_SHADOWS=0` turns cloud shadows off (before/after shots).
 fn disabled_by_env() -> bool {
-    std::env::var("ENGINE_CLOUD_SHADOWS").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_CLOUD_SHADOWS", true)
 }
 
 /// The cloud shadow map for a camera at `eye`, or None when nothing casts
@@ -176,10 +176,7 @@ pub fn placement(world: &World, eye: Vec3) -> Option<CloudPlacement> {
     })
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::rng::smoothstep;
 
 /// The lit shaders' numbers (`ShadowUniforms::cloud`, `cloud2`): the map's
 /// corner, span and the bases' height; strength and how much shadows soften.

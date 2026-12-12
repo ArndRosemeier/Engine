@@ -465,11 +465,7 @@ fn unit(n: f32) -> f32 {
     (n * 0.5 + 0.5).clamp(0.0, 1.0)
 }
 
-#[inline]
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::rng::smoothstep;
 
 #[inline]
 fn mix3(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {

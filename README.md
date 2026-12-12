@@ -2073,7 +2073,14 @@ cargo run --release -p <name>
 
 Every program built on the engine understands these. They are debug and
 comparison switches that override the game's `Settings` (a game should not
-depend on them); `world.env_overrides()` and verify reports list the ones set:
+depend on them); `world.env_overrides()` and verify reports list the ones set.
+
+Every on/off switch means the same: unset or empty is its default, `1`
+(`on`, `true`, `yes`) turns it on, `0` (`off`, `false`, `no`) turns it off,
+and any other value stops the program with a message naming the switch, so a
+typo never quietly does nothing. Numbers that do not parse stop it the same
+way. The engine reads them all through `engine::env` (`flag`, `number`,
+`text`, `path`, `verify_run`); a game can read its own switches with it too.
 
 | Variable | Effect |
 |---|---|
