@@ -53,7 +53,7 @@ impl HarbourPlan {
 
     /// Keep a route clear of stalls and gear up the ramp, across the
     /// quay and onto each pier. Allow for the spread of a cargo stack.
-    pub(crate) fn blocks_approach(&self, x: f64, z: f64) -> bool {
+    pub fn blocks_approach(&self, x: f64, z: f64) -> bool {
         let [[a, b], [c, d]] = self.approach();
         dist_sq_point_seg(x, z, a, b, c, d) < 4.5 * 4.5
             || self.piers.iter().any(|p| {
