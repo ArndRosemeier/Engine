@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.308 (2026-12-12)
+
+- Rooms seen through a doorway are lit: lamps behind an opening into the same space are no longer culled by the main view alone
+
 ## 0.307 (2026-12-12)
 
 - The hitch log now warns once per sustained slowdown. It reports slow-frame frequency, the busiest phase and average rendering workload.

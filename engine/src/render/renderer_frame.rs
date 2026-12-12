@@ -892,11 +892,13 @@ impl Renderer {
     }
 
     pub(super) fn write_shadows(&mut self, world: &World) {
-        let eye = Self::main_scene_camera(world).eye();
+        let camera = Self::main_scene_camera(world);
+        let eye = camera.eye();
         let (sw, sh) = self.scene_size();
+        let views = self.lamp_views(world, &camera);
         (self.shadow_vp, self.shadow_draw) =
             self.shadow
-                .prepare(&self.queue, world, eye, &self.frustum, [sw, sh]);
+                .prepare(&self.queue, world, eye, &views, [sw, sh]);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 

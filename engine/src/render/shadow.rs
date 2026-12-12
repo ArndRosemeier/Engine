@@ -2117,7 +2117,7 @@ impl ShadowGpu {
         queue: &wgpu::Queue,
         world: &World,
         eye: Vec3,
-        view: &super::frustum::Frustum,
+        views: &[super::frustum::Frustum],
         scene_size: [u32; 2],
     ) -> ([Mat4; CASCADE_COUNT], [bool; CASCADE_COUNT]) {
         let wind = [world.time(), world.wind(), 0.0, 0.0];
@@ -2139,7 +2139,8 @@ impl ShadowGpu {
             lamp_shadow_budget_env().unwrap_or(world.lamp_shadow_budget()),
             // Wet surfaces ask the rain view whether they are under a roof.
             (world.wetness() > 0.0).then(|| super::lights::rain_view(world.camera().target())),
-            |p, r| view.intersects_sphere(p, r),
+            // A lamp counts when the camera sees it directly or through a doorway.
+            |p, r| views.iter().any(|v| v.intersects_sphere(p, r)),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         uniforms.decal_origin = self.decals.upload(queue, world, eye);
