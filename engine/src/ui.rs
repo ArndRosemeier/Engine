@@ -84,6 +84,13 @@ impl UiFrame {
         }
     }
 
+    /// How many skinned windows ([`crate::ui_skin::Window`]) were shown last
+    /// frame: 0 means the game has the screen (a window sound, keys that
+    /// only work in the world).
+    pub fn windows_open(&self) -> usize {
+        crate::ui_skin::input::with(&self.ctx, |r| r.windows_open())
+    }
+
     /// A modal skinned window was shown last frame: game keys should wait.
     pub fn modal_window_open(&self) -> bool {
         crate::ui_skin::input::with(&self.ctx, |r| r.modal())

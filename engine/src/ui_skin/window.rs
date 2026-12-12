@@ -154,11 +154,10 @@ impl SkinUi<'_> {
         } else {
             Hit::default()
         };
-        let escaped = w.escape
-            && super::input::with(&self.ctx, |r| {
-                r.add_window(w.id, w.modal);
-                r.escape_is(w.id)
-            });
+        let escaped = super::input::with(&self.ctx, |r| {
+            r.add_window(w.id, w.modal, w.escape);
+            w.escape && r.escape_is(w.id)
+        });
         WindowOut {
             rect: w.rect,
             book,

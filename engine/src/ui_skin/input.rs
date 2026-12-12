@@ -81,10 +81,10 @@ pub(crate) struct Router {
     points: Vec<Pos2>,
     events: Vec<Ev>,
     wheel: Vec2,
-    /// Closable windows of this frame, in drawing order (modal or not).
-    windows: Vec<(Id, bool)>,
+    /// Windows of this frame, in drawing order: (id, modal, takes Escape).
+    windows: Vec<(Id, bool, bool)>,
     /// The windows of the frame before, to route this frame's Escape.
-    last_windows: Vec<(Id, bool)>,
+    last_windows: Vec<(Id, bool, bool)>,
     escape_to: Option<Id>,
     escape_pressed: bool,
     /// The spots of this pass were already played (at the end of the pass).
@@ -198,11 +198,10 @@ impl Router {
         // Escape: the topmost closable window of the frame before.
         self.escape_pressed = escape && !typing;
         self.escape_to = if self.escape_pressed {
-            self.last_windows
-                .iter()
-                .rev()
+            let takers = || self.last_windows.iter().rev().filter(|w| w.2);
+            takers()
                 .find(|w| w.1)
-                .or(self.last_windows.last())
+                .or_else(|| takers().next())
                 .map(|w| w.0)
         } else {
             None
@@ -236,9 +235,14 @@ impl Router {
         self.spots.push(Spot { id, kind, on });
     }
 
-    /// Records a closable window of this frame (in drawing order).
-    pub(crate) fn add_window(&mut self, id: Id, modal: bool) {
-        self.windows.push((id, modal));
+    /// Records a window of this frame (in drawing order).
+    pub(crate) fn add_window(&mut self, id: Id, modal: bool, escape: bool) {
+        self.windows.push((id, modal, escape));
+    }
+
+    /// How many windows the last frame showed.
+    pub(crate) fn windows_open(&self) -> usize {
+        self.last_windows.len()
     }
 
     /// Whether Escape this frame is this window's.
