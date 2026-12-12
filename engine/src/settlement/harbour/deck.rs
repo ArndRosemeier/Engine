@@ -64,13 +64,26 @@ impl HarbourPlan {
             })
     }
 
+    fn on_mole(&self, x: f64, z: f64) -> bool {
+        if self.mole.len() < 4 {
+            return false;
+        }
+        // The breakwater begins with a square slab on the paving.
+        // Clamping distance to the line alone adds a phantom semicircle
+        // of raised stone behind the first slab.
+        let hit = closest_on_polyline(&self.mole, x, z);
+        let m = &self.mole;
+        hit.d <= MOLE_HALF
+            && (hit.s > 0. || (x - m[0]) * (m[2] - m[0]) + (z - m[1]) * (m[3] - m[1]) >= 0.)
+    }
+
     /// Top of the walkable structure at a world point, for placing and
     /// restoring walkers. Keep a swimmer beneath an open pier below deck.
     pub fn floor(&self, x: f64, z: f64) -> Option<f64> {
         if self
             .light
             .is_some_and(|[a, b]| (x - a).hypot(z - b) <= LIGHT_BASE)
-            || (self.mole.len() >= 4 && closest_on_polyline(&self.mole, x, z).d <= MOLE_HALF)
+            || self.on_mole(x, z)
         {
             return Some(self.quay_y + MOLE_RISE);
         }
@@ -353,6 +366,14 @@ mod tests {
             30.,
         )
         .unwrap();
+        if let [x, z, bx, bz, ..] = h.mole[..] {
+            let at = DVec2::new(x, z);
+            let dir = (DVec2::new(bx, bz) - at).normalize();
+            let below = at - dir * 0.5;
+            let above = at + dir * 0.5;
+            assert!(!h.on_mole(below.x, below.y));
+            assert!(h.on_mole(above.x, above.y));
+        }
         let mut boxes = Vec::new();
         h.add_solids(&mut boxes);
         let p = &h.piers[0];
