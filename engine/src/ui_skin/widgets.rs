@@ -123,6 +123,12 @@ pub struct HotbarHit {
     pub hovered: Option<usize>,
     /// The hovered socket's centre (for a tooltip above it).
     pub hovered_at: Pos2,
+    /// Right-clicked socket.
+    pub secondary_clicked: Option<usize>,
+    /// The socket a drag began on (pressed and moved a few points).
+    pub drag_started: Option<usize>,
+    /// The socket the button was let go over (a drop target).
+    pub released: Option<usize>,
 }
 
 /// A glyph for a round button.
@@ -961,6 +967,15 @@ impl SkinUi<'_> {
             }
             if hit.clicked {
                 out.clicked = Some(i);
+            }
+            if hit.secondary_clicked {
+                out.secondary_clicked = Some(i);
+            }
+            if hit.drag_started {
+                out.drag_started = Some(i);
+            }
+            if hit.released {
+                out.released = Some(i);
             }
             let hov = self.spring(sid.with("hover"), hit.hovered, m.hover);
             let press = self.spring(sid.with("press"), hit.pressed || s.pressed, 0.12);
