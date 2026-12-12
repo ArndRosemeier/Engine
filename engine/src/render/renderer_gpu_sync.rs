@@ -13,6 +13,37 @@ pub(super) fn scene_check() -> bool {
     *ON.get_or_init(|| crate::env::flag("ENGINE_SCENE_CHECK", false))
 }
 
+// A shared model can span many tiles. Keep the CPU check bounded even
+// when several point lamps each need six shadow views.
+const SHADOW_SLOT_LIMIT: usize = 128;
+
+/// Decide once whether a shadow view needs both compaction and a draw,
+/// a direct draw, or neither. An intersecting union may only cover the
+/// empty space between tiles. Keep the GPU's ranges intact if any tile
+/// can contribute, including a live slot without a known bound.
+fn shadow_batch_submit(
+    frustum: &Frustum,
+    bounds: Bounds,
+    slots: &[BatchSlot],
+    has_holes: impl FnOnce() -> bool,
+) -> Option<MeshSubmit> {
+    match frustum.classify(bounds) {
+        Visibility::Outside => None,
+        Visibility::Inside if !has_holes() => Some(MeshSubmit::Direct),
+        Visibility::Inside => Some(MeshSubmit::Compacted),
+        Visibility::Intersecting => {
+            let possible = match slots {
+                [only] => only.active_count != 0,
+                many if many.len() > SHADOW_SLOT_LIMIT => true,
+                _ => slots.iter().any(|slot| {
+                    slot.active_count != 0 && slot.bounds.is_none_or(|b| frustum.intersects(b))
+                }),
+            };
+            possible.then_some(MeshSubmit::Compacted)
+        }
+    }
+}
+
 impl Renderer {
     /// Bring the GPU scene's rows up to date with the live space; its row
     /// count, or `None` without a GPU scene.
@@ -499,36 +530,21 @@ impl Renderer {
             };
             let albedo = world.entity(prototype).ok().and_then(|e| e.albedo);
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
-                match frustum.classify(bounds) {
-                    Visibility::Outside => {}
-                    Visibility::Inside if batch.has_holes() => {
-                        selection.compact_batches.push(prototype);
-                        selection.batch_draws.push(ShadowDraw {
-                            id: prototype,
-                            group: 0,
-                            submit: MeshSubmit::Compacted,
-                            albedo,
-                        });
-                    }
-                    Visibility::Inside => {
-                        self.gpu_stats.direct_inside_batches += 1;
-                        selection.batch_draws.push(ShadowDraw {
-                            id: prototype,
-                            group: 0,
-                            submit: MeshSubmit::Direct,
-                            albedo,
-                        });
-                    }
-                    Visibility::Intersecting => {
-                        selection.compact_batches.push(prototype);
-                        selection.batch_draws.push(ShadowDraw {
-                            id: prototype,
-                            group: 0,
-                            submit: MeshSubmit::Compacted,
-                            albedo,
-                        });
-                    }
+                let Some(submit) =
+                    shadow_batch_submit(frustum, bounds, &batch.slots, || batch.has_holes())
+                else {
+                    continue;
+                };
+                match submit {
+                    MeshSubmit::Direct => self.gpu_stats.direct_inside_batches += 1,
+                    MeshSubmit::Compacted => selection.compact_batches.push(prototype),
                 }
+                selection.batch_draws.push(ShadowDraw {
+                    id: prototype,
+                    group: 0,
+                    submit,
+                    albedo,
+                });
             }
         }
         selections
@@ -1581,5 +1597,97 @@ impl Renderer {
                 mat.write_origin(&self.queue, self.terrain_origin);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shadow_batch_tests {
+    use super::*;
+    use glam::{Mat4, Vec3};
+
+    fn sphere(x: f32) -> Bounds {
+        Bounds {
+            centre: Vec3::new(x, 0.0, 0.5),
+            radius: 0.25,
+        }
+    }
+
+    fn slot(x: f32) -> BatchSlot {
+        BatchSlot {
+            id: EntityId::test(1),
+            xform_rev: 1,
+            start: 0,
+            capacity: 1,
+            active_count: 1,
+            bounds: Some(sphere(x)),
+            solid_depth: true,
+        }
+    }
+
+    #[test]
+    fn shadow_batch_rejects_empty_gaps_but_keeps_tangent_and_unknown_casters() {
+        let view = Frustum::from_view_projection(Mat4::IDENTITY);
+        let union = sphere(-3.).union(sphere(3.));
+        assert_eq!(view.classify(union), Visibility::Intersecting);
+        let select = |slots: &[BatchSlot]| {
+            shadow_batch_submit(&view, union, slots, || {
+                panic!("only fully inside batches check holes")
+            })
+        };
+        let mut slots = [slot(-3.), slot(3.), slot(0.)];
+        assert_eq!(select(&slots[..2]), None);
+        assert_eq!(select(&slots), Some(MeshSubmit::Compacted));
+        slots[2].bounds = Some(sphere(1.25));
+        assert_eq!(select(&slots), Some(MeshSubmit::Compacted));
+        slots[2].bounds = None;
+        assert_eq!(select(&slots), Some(MeshSubmit::Compacted));
+        slots[2].active_count = 0;
+        assert_eq!(select(&slots), None);
+    }
+
+    #[test]
+    fn shadow_batch_preserves_direct_draws_holes_and_bounded_fallback() {
+        let view = Frustum::from_view_projection(Mat4::IDENTITY);
+        let submit = |bounds, slots: &[BatchSlot], holes| {
+            shadow_batch_submit(&view, bounds, slots, || holes)
+        };
+        assert_eq!(
+            submit(sphere(0.), &[slot(0.)], false),
+            Some(MeshSubmit::Direct)
+        );
+        assert_eq!(
+            submit(sphere(0.), &[slot(0.)], true),
+            Some(MeshSubmit::Compacted)
+        );
+        assert_eq!(submit(sphere(2.), &[slot(2.)], false), None);
+        assert_eq!(
+            submit(sphere(1.), &[slot(1.)], false),
+            Some(MeshSubmit::Compacted)
+        );
+        let slots: Vec<_> = (0..=SHADOW_SLOT_LIMIT)
+            .map(|i| slot(if i % 2 == 0 { -3. } else { 3. }))
+            .collect();
+        let union = sphere(-3.).union(sphere(3.));
+        assert_eq!(submit(union, &slots[..SHADOW_SLOT_LIMIT], false), None);
+        assert_eq!(submit(union, &slots, false), Some(MeshSubmit::Compacted));
+    }
+
+    #[test]
+    fn shadow_batch_draw_and_compute_share_one_selection() {
+        let source = include_str!("renderer_gpu_sync.rs");
+        let batches = source
+            .split_once("for &prototype in &self.shadow_batch_sources")
+            .unwrap()
+            .1
+            .split_once("fn caster_settled")
+            .unwrap()
+            .0;
+        assert_eq!(batches.matches("shadow_batch_submit(").count(), 1);
+        assert_eq!(
+            batches.matches("selection.compact_batches.push(").count(),
+            1
+        );
+        assert_eq!(batches.matches("selection.batch_draws.push(").count(), 1);
+        assert!(!batches.contains("frustum.classify("));
     }
 }
