@@ -333,6 +333,59 @@ pub(crate) fn granite(t: &mut Tex) {
     );
 }
 
+/// Polished cream marble slabs with warped golden-grey veins: gallery and
+/// palace floors. The veins are the zero lines of warped fBm, so they
+/// wander, fork and run across the slab joints.
+pub(crate) fn marble(t: &mut Tex) {
+    let w = t.w;
+    let n = TNoise::new(4401, w);
+    let extra = move |u: f32, v: f32, mask: f32, _: &super::layout::Hit, c: &mut [f32; 5]| {
+        let wu = u + 0.1 * n.fbm(u, v, 1.2, 4);
+        let wv = v + 0.1 * n.fbm(u + 0.37, v + 0.11, 1.2, 4);
+        let cloud = 0.5 + 0.5 * n.fbm(wu, wv, 0.6, 4);
+        // Veins follow the zero lines of fBm: long, continuous, forking.
+        let vein = (1.0 - smooth(0.001, 0.009, n.fbm(wu, wv, 2.4, 5).abs())) * 0.85;
+        let fine = (1.0 - smooth(0.001, 0.008, n.fbm(wv + 0.5, wu + 0.2, 0.8, 4).abs())) * 0.55
+            + (1.0 - smooth(0.0005, 0.005, n.fbm(wu + 0.21, wv + 0.63, 0.35, 3).abs())) * 0.3;
+        let ground = [
+            mix(0.86, 0.72, cloud),
+            mix(0.81, 0.66, cloud),
+            mix(0.72, 0.56, cloud),
+        ];
+        let dark = [0.42, 0.33, 0.22];
+        let thin = [0.62, 0.54, 0.44];
+        for i in 0..3 {
+            let mut x = ground[i];
+            x = mix(x, thin[i], fine);
+            x = mix(x, dark[i], vein);
+            c[i] = mix(c[i], x, mask);
+        }
+        c[3] = mix(c[3], 0.07 + 0.08 * vein, mask); // polished, a little duller in the veins
+    };
+    stone_blocks(
+        t,
+        &StoneOpts {
+            joint: 0.004,
+            depth: 0.001,
+            bevel: 0.001,
+            ragged: 0.0,
+            base: rgb(214, 200, 178),
+            vary: 0.02,
+            hue: 0.01,
+            grain: 0.0,
+            bedding: 0.0,
+            mortar: rgb(150, 140, 126),
+            joint_dirt: 0.15,
+            soot: 0.0,
+            streaks: 0.0,
+            rough: 0.08,
+            rough_joint: 0.5,
+            extra: Some(&extra),
+            ..stone(4402, running_bond(w, 2, 2, 4403, 0.0, 0.0))
+        },
+    );
+}
+
 /// Dirt band at the bottom of the tile, wrapping softly into the top.
 fn bottom_band(y: f32, w: f32) -> f32 {
     let dv = y / w;
