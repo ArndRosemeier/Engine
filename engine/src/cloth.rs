@@ -1910,31 +1910,29 @@ impl Cloth {
     /// Where the cloth is: per mesh of the model, (vertex, offset from its
     /// skinned place) for every render vertex the cloth moves.
     pub fn offsets(&self, model: &AnimatedModel, mats: &[Mat4]) -> Vec<(usize, Vec<(u32, Vec3)>)> {
-        self.rig
-            .meshes
-            .iter()
-            .enumerate()
-            .map(|(k, cm)| {
-                let m = &model.meshes[cm.mesh];
-                let now = &self.now[k];
-                let nrms = &self.normals[k];
-                let list = cm
-                    .binds
-                    .iter()
-                    .map(|(&v, bind)| {
-                        let skinned = skin_vertex(m, v as usize, mats).0;
-                        let w = bind.bary_off[3];
-                        if w <= 0.0 {
-                            (v, Vec3::ZERO)
-                        } else {
-                            let wrapped = eval_cloth_bind(bind, now, nrms).0;
-                            (v, (wrapped - skinned) * w)
-                        }
-                    })
-                    .collect();
-                (cm.mesh, list)
-            })
-            .collect()
+        self.sample_bindings(true, |mesh, vertex, target, weight| {
+            (target - skin_vertex(&model.meshes[mesh], vertex as usize, mats).0) * weight
+        })
+    }
+
+    /// Positions used by the renderer at a given cloth activation. The transition at
+    /// pinned seams and the distance fade both blend against the skinned point.
+    pub fn shown_positions(
+        &self,
+        model: &AnimatedModel,
+        mats: &[Mat4],
+        blend: f32,
+    ) -> Vec<(usize, Vec<(u32, Vec3)>)> {
+        self.sample_bindings(false, |mesh, vertex, target, weight| {
+            let w = blend * weight;
+            if w == 1.0 {
+                target
+            } else {
+                skin_vertex(&model.meshes[mesh], vertex as usize, mats)
+                    .0
+                    .lerp(target, w)
+            }
+        })
     }
 
     /// Every simulated particle's place (model space, w 1) in slot order.
@@ -1965,10 +1963,21 @@ impl Cloth {
         &self.rig
     }
 
-    /// Where each render vertex the cloth moves is (model space), per mesh,
+    /// Raw simulation targets before the renderer blends with bone skinning.
+    /// For drawn points use [`Self::shown_positions`]. Targets are in model space,
     /// evaluated via skin-wrap bindings (omitting pinned `free_weight == 0`
     /// vertices so callers use exact bone skinning at the pinned seam).
     pub fn positions(&self) -> Vec<(usize, Vec<(u32, Vec3)>)> {
+        self.sample_bindings(false, |_, _, target, _| target)
+    }
+
+    // Cross-mesh wraps address the entire particle buffer. A local binding
+    // addresses only its own mesh. Use the same indexing in every CPU readback.
+    fn sample_bindings(
+        &self,
+        include_pins: bool,
+        evaluate: impl Fn(usize, u32, Vec3, f32) -> Vec3,
+    ) -> Vec<(usize, Vec<(u32, Vec3)>)> {
         let all_now: Vec<Vec3> = self.now.iter().flatten().copied().collect();
         let all_n: Vec<Vec3> = self
             .rig
@@ -1996,14 +2005,17 @@ impl Cloth {
                     cm.mesh,
                     cm.binds
                         .iter()
-                        .filter(|(_, bind)| bind.bary_off[3] > 0.0)
+                        .filter(|(_, bind)| include_pins || bind.bary_off[3] > 0.0)
                         .map(|(&v, bind)| {
+                            if bind.bary_off[3] <= 0.0 {
+                                return (v, Vec3::ZERO);
+                            }
                             let at = if bind.flags & ClothBind::FLAG_RIG != 0 {
                                 eval_cloth_bind(bind, &all_now, &all_n)
                             } else {
                                 eval_cloth_bind(bind, now, nrms)
                             };
-                            (v, at.0)
+                            (v, evaluate(cm.mesh, v, at.0, bind.bary_off[3]))
                         })
                         .collect(),
                 )
@@ -2401,6 +2413,35 @@ mod tests {
         let (sd_u, n_u) = tapered_capsule_sd_and_normal(Vec3::new(0.25, 0.5, 0.0), uni, Vec3::X);
         assert!((sd_u - 0.10).abs() < 1e-5, "sd_u={sd_u}");
         assert!((n_u - Vec3::X).length() < 1e-5, "n_u={n_u:?}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn drawn_cloth_blends_at_seams_and_during_fade() {
+        let (mut model, layers) = hanging_strip_model();
+        for v in &mut model.meshes[1].push {
+            v[0] *= 0.5;
+        }
+        let rig = std::sync::Arc::new(ClothRig::of(&model, &layers));
+        let binds = rig.binds(1);
+        let mut cloth = Cloth::new(rig, ClothStyle::default());
+        let mats = [Mat4::IDENTITY; 2];
+        for _ in 0..10 {
+            cloth.step(&model, &mats, 1.0 / 60.0);
+        }
+        let raw = cloth.positions();
+        let mut moved = false;
+        for blend in [0.0, 0.5, 1.0] {
+            let shown = cloth.shown_positions(&model, &mats, blend);
+            for (&(v, target), &(id, pos)) in raw[0].1.iter().zip(&shown[0].1) {
+                assert_eq!(v, id);
+                let start = skin_vertex(&model.meshes[1], v as usize, &mats).0;
+                let weight = binds[&v].bary_off[3];
+                moved |= weight < 1.0 && target.distance(start) > 0.0001;
+                assert!(pos.distance(start + (target - start) * (blend * weight)) < 1e-6);
+            }
+        }
+        assert!(moved);
     }
 
     /// Builds a simple cloth strip hanging in front of a single-joint body
