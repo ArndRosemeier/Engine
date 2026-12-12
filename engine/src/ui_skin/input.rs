@@ -675,7 +675,7 @@ mod tests {
                 &mut d,
             );
             let h = rig.pass(vec![], &mut d);
-            h[0].1.wheel
+            h[0].1.wheel.y
         };
         assert!(turned(false) != 0.0);
         assert_eq!(turned(true), 0.0);

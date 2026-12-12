@@ -27,8 +27,9 @@ pub struct Hit {
     pub released: bool,
     /// Right-clicked (pressed and let go on it with the right button).
     pub secondary_clicked: bool,
-    /// The wheel turned over it this frame (only [`SkinUi::wheel_rect`]).
-    pub wheel: f32,
+    /// The wheel turned over it this frame (only [`SkinUi::wheel_rect`]),
+    /// in points: y away from the user, x sideways.
+    pub wheel: Vec2,
 }
 
 /// One frame of skinned UI. Make it with `frame.ui.skin(&skin, frame.time)`.
@@ -956,7 +957,7 @@ impl<'a> SkinUi<'a> {
                 drag_started: r.drag_started(id),
                 released: r.released(id),
                 secondary_clicked: r.secondary_clicked(id),
-                wheel: r.wheel(id).y,
+                wheel: r.wheel(id),
             }
         })
     }
@@ -1002,9 +1003,9 @@ impl<'a> SkinUi<'a> {
     }
 
     /// A rectangle (design units) that takes the mouse wheel while the
-    /// pointer is over it and no window lies on top: a list, a map. Returns
-    /// the wheel's vertical turn this frame (points; positive is away from
-    /// the user) and the hit. Widgets drawn on it after do not stop the wheel.
+    /// pointer is over it and no window lies on top: a list, a map. The hit's
+    /// `wheel` is the turn this frame. Widgets drawn on it after do not stop
+    /// the wheel.
     pub fn wheel_rect(&self, id: impl Hash, rect: Rect) -> Hit {
         let id = Id::new(("skin-wheel", Id::new(id)));
         let screen = self.screen_rect(rect);

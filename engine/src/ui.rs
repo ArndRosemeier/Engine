@@ -73,6 +73,17 @@ impl UiFrame {
         crate::ui_skin::pointer_over_ui(&self.ctx)
     }
 
+    /// The mouse wheel's turn this frame for the world (a camera zoom), in
+    /// points: 0 while the pointer is on the UI, so a list or a map under
+    /// it scrolls alone.
+    pub fn wheel_for_game(&self) -> f32 {
+        if self.pointer_over_ui() {
+            0.0
+        } else {
+            self.ctx.input(|i| i.smooth_scroll_delta.y)
+        }
+    }
+
     /// A modal skinned window was shown last frame: game keys should wait.
     pub fn modal_window_open(&self) -> bool {
         crate::ui_skin::input::with(&self.ctx, |r| r.modal())
