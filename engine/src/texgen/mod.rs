@@ -293,6 +293,8 @@ layers! {
         Timber = ("timber", facade::timber, 2.4, 1.0, 50.0, [0.01, 0.04]),
         /// Polished granite slabs.
         Granite = ("granite", facade::granite, 2.4, 1.0, 50.0, [0.006, 0.02]),
+        /// Polished cream marble slabs with golden-grey veins (floors).
+        Marble = ("marble", facade::marble, 2.4, 1.0, 50.0, [0.003, 0.012]),
         /// Painted clapboard siding (near white: tint it).
         WoodSiding = ("wood siding", facade::wood_siding, 2.4, 1.0, 60.0, [0.01, 0.03]),
         /// White paint flaking off brick.
