@@ -759,7 +759,13 @@ material, so change only what you need. Return `color` (with alpha),
 `normal`, `roughness`, `metallic` and `emission` (light of its own).
 `.see_through()` blends it using the colour's alpha, sorted far to near
 like glass. The code is checked when it is added: a mistake is an error
-naming the line in your code and what is wrong. Up to 64 materials. See
+naming the line in your code and what is wrong. Up to 64 materials.
+
+Within one world, identical WGSL text is checked once and shares one worker
+build per renderer, even for materials registered while that build is in
+progress. Each build makes solid and blended variants with and without a
+portal mask. Names, parameters and blending choices remain independent.
+Vary colours, timing and strength through parameters to reuse the program. See
 `examples/materials`.
 
 A new material compiles on a worker thread, and things wearing it are
@@ -2168,7 +2174,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_VOXEL_INLINE=1` / `0` | Sample new voxel ground within the frame (`1`; what verify runs do, so their frames repeat) or on background threads (`0`, the default outside verify runs) |
 | `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and stop at the first difference (slow; for tests) |
 | `ENGINE_AUDIO=0` | Run silent: do not open a sound device |
-| `ENGINE_LOG_PIPELINES=1` | Print how long pipeline building took, whether the disk pipeline cache was used, and the work time of the first 5 frames |
+| `ENGINE_LOG_PIPELINES=1` | Print pipeline setup time, disk cache use, first five frames and custom shader validations, reuse, worker builds and join waits. Worker times can overlap. |
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
 | `ENGINE_WHATS_NEW=1` | Keep the "What's new" button in screenshot runs (`open` also opens the list) |
 | `ENGINE_ZFIGHT=1` | Find z-fighting around the camera (250 m; a number sets the radius, `all` scans everything), mark it with magenta posts and print where it is |

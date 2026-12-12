@@ -685,10 +685,8 @@ impl Renderer {
             transparent_order: Vec::new(),
             source_custom: Vec::new(),
             draw_custom: Vec::new(),
-            gpu_custom: HashMap::new(),
-            custom_compiling: HashMap::new(),
+            gpu_custom: Default::default(),
             wait_for_workers: false,
-            custom_params_layout: None,
             batch_water: Vec::new(),
             gpu_stats: GpuFrameStats::default(),
             next_scene_uniform_slot: 0,
@@ -872,7 +870,7 @@ impl Renderer {
     pub fn compiled_materials(
         &self,
     ) -> impl Iterator<Item = crate::custom_material::CustomMaterialId> + '_ {
-        self.gpu_custom.keys().copied()
+        self.gpu_custom.ids()
     }
 
     pub fn take_gpu_stats(&mut self) -> GpuFrameStats {
@@ -905,7 +903,7 @@ impl Renderer {
 /// textures the lit shaders read (the scene's shadow, light, reflection,
 /// decal and cloud shadow maps plus a material's or the ground's own), which
 /// is more than the default 16 per stage. Every desktop GPU offers it.
-fn scene_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+pub(super) fn scene_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     wgpu::Limits {
         max_sampled_textures_per_shader_stage: adapter
             .limits()

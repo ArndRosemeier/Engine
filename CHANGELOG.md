@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.310 (2026-12-12)
+## 0.311 (2026-12-12)
 
 - New texture layer FacadeLayer::Marble: polished cream marble slabs with long, forking golden-grey veins, for gallery and palace floors
+
+## 0.310 (2026-12-12)
+
+- Custom materials with the same shader share validation and GPU pipelines while keeping independent animation and blending.
 
 ## 0.309 (2026-12-12)
 

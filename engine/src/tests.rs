@@ -4946,6 +4946,45 @@ fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
 
     #[test]
     #[ignore = "full"]
+    fn only_successful_exact_source_is_shared_and_limits_still_apply() {
+        let mut world = World::new();
+        let owner = world.add_material(CustomMaterial::new("a", LAVA)).unwrap();
+        for name in ["bad", "bad again"] {
+            let err = world
+                .add_material(CustomMaterial::new(name, "fn invalid() {}"))
+                .unwrap_err();
+            assert!(err.to_string().contains(name));
+        }
+        assert!(world
+            .add_material(CustomMaterial::new("b", LAVA).param(1, [f32::NAN; 4]))
+            .is_err());
+        assert_eq!(world.custom_material_count(), 1);
+        let alias = world
+            .add_material(CustomMaterial::new("b", LAVA).see_through())
+            .unwrap();
+        let distinct = world
+            .add_material(CustomMaterial::new("a", format!("{LAVA} ")))
+            .unwrap();
+        world.set_material_param(alias, 0, [3.; 4]).unwrap();
+        assert_eq!(world.custom_material(owner).unwrap().params[0], [0.; 4]);
+        assert_eq!(world.custom_material(alias).unwrap().params[0], [3.; 4]);
+        let programs: Vec<_> = world
+            .registered_materials()
+            .map(|(_, p, _, r)| (p, r))
+            .collect();
+        assert_eq!(programs, [(owner, 0), (owner, 1), (distinct, 0)]);
+        for _ in 3..64 {
+            world
+                .add_material(CustomMaterial::new("alias", LAVA))
+                .unwrap();
+        }
+        assert!(world
+            .add_material(CustomMaterial::new("overflow", LAVA))
+            .is_err());
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn the_engine_shader_compiles_with_and_without_a_material() {
         let plain = crate::render::lit_shader_source(None);
         let module = naga::front::wgsl::parse_str(&plain).expect("plain lit shader parses");

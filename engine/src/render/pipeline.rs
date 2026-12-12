@@ -2956,7 +2956,7 @@ impl SceneUniformSlots {
     }
 }
 
-const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] =
+pub(super) const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] =
     [GpuVertex::LAYOUT, InstanceRaw::LAYOUT];
 
 pub struct Pipelines {
@@ -3621,117 +3621,5 @@ pub fn create_bindless_pipelines(
         opaque,
         opaque_nowrite,
         depth_prepass,
-    }
-}
-
-/// A custom material's GPU side: its pipelines (solid and blended, each also
-/// stencil-masked for portal views) and
-/// the uniform buffer holding its four params.
-pub struct GpuCustomMaterial {
-    pub revision: u64,
-    pub opaque: wgpu::RenderPipeline,
-    pub blend: wgpu::RenderPipeline,
-    /// The same two, drawn only inside a portal opening (stencil-masked),
-    /// for a space seen through a doorway or a rift.
-    pub opaque_portal: wgpu::RenderPipeline,
-    pub blend_portal: wgpu::RenderPipeline,
-    pub params: wgpu::Buffer,
-    pub bind: wgpu::BindGroup,
-}
-
-pub fn custom_params_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("custom-material-params-layout"),
-        entries: &[kit::uniform(0, wgpu::ShaderStages::FRAGMENT)],
-    })
-}
-
-/// Build the pipelines for one custom material (code already checked by
-/// `CustomMaterial::check`).
-pub fn create_custom_material(
-    device: &wgpu::Device,
-    format: wgpu::TextureFormat,
-    scene_layouts: [&wgpu::BindGroupLayout; 2],
-    params_layout: &wgpu::BindGroupLayout,
-    material: &crate::custom_material::CustomMaterial,
-) -> GpuCustomMaterial {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(&format!("custom-material-{}", material.name)),
-        source: wgpu::ShaderSource::Wgsl(lit_shader_source(Some(&material.code)).into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("custom-material-layout"),
-        bind_group_layouts: &[scene_layouts[0], scene_layouts[1], params_layout],
-        push_constant_ranges: &[],
-    });
-    let make = |blend: wgpu::BlendState, solid: bool, masked: bool| {
-        let constants: &[(&str, f64)] = if solid {
-            &[("CUSTOM_MATERIAL", 1.0)]
-        } else {
-            &[("CUSTOM_MATERIAL", 1.0), ("SCENE_AO", 0.0)]
-        };
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(&format!(
-                "custom-material-{}-{}",
-                material.name,
-                if solid { "solid" } else { "blend" }
-            )),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &MESH_BUFFERS,
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants,
-                    ..Default::default()
-                },
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: if solid { Some(wgpu::Face::Back) } else { None },
-                ..Default::default()
-            },
-            depth_stencil: Some(if masked {
-                super::stencil::scene_depth_stencil_masked_write(solid)
-            } else {
-                super::stencil::scene_depth_stencil_unmasked_write(solid)
-            }),
-            multisample: super::stencil::scene_multisample(false),
-            multiview: None,
-            cache: crate::render::pipeline_cache::get(device).as_ref(),
-        })
-    };
-    let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("custom-material-params"),
-        contents: bytemuck::cast_slice(&material.params),
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-    });
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("custom-material-params-bind"),
-        layout: params_layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: params.as_entire_binding(),
-        }],
-    });
-    GpuCustomMaterial {
-        revision: 0,
-        opaque: make(wgpu::BlendState::REPLACE, true, false),
-        blend: make(wgpu::BlendState::ALPHA_BLENDING, false, false),
-        opaque_portal: make(wgpu::BlendState::REPLACE, true, true),
-        blend_portal: make(wgpu::BlendState::ALPHA_BLENDING, false, true),
-        params,
-        bind,
     }
 }
