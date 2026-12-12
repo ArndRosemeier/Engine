@@ -461,7 +461,7 @@ impl Renderer {
         });
         let (terrain, water, skinned, crowd, portal, particles, ribbons, water_gpu) =
             std::thread::scope(|s| {
-                let (device, depth) = (&device, &depth_texture);
+                let (device, queue, depth) = (&device, &queue, &depth_texture);
                 let (bind_layout, albedo_layout) =
                     (&pipelines.bind_layout, &pipelines.albedo_layout);
                 let motion_layout = &motion.layout;
@@ -494,8 +494,8 @@ impl Renderer {
                     })
                 };
                 let portal = s.spawn(move || PortalGpu::new(device, HDR_FORMAT, bind_layout));
-                let particles =
-                    s.spawn(move || ParticleGpu::new(device, HDR_FORMAT, bind_layout, depth));
+                let particles = s
+                    .spawn(move || ParticleGpu::new(device, queue, HDR_FORMAT, bind_layout, depth));
                 let ribbons = s.spawn(move || RibbonGpu::new(device, HDR_FORMAT, bind_layout));
                 let water_gpu =
                     water_gpu::WaterGpu::new(device, bind_layout, depth.sample_count() > 1);

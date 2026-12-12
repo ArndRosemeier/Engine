@@ -325,6 +325,12 @@ play it per cast. Power scales size, light and particle counts.
 ```rust,no_run
 use engine::prelude::*;
 
+fn leaf_trail(at: Vec3) -> ParticleEmitter {
+    ParticleEmitter::new(at)
+        .with_silhouette(ParticleSilhouette::Animated(engine::particles::ParticleMask::Leaf))
+        .with_rate(28.0)
+        .with_trail(true)
+}
 fn setup_spells() -> EngineResult<Fx> {
     Fx::load("fx/fire_bolt.json") // layers: cast, travel, impact, status
 }

@@ -196,6 +196,9 @@ pub struct FxParticleLayer {
     #[serde(default)]
     pub burst: u32,
     pub silhouette: FxSilhouette,
+    /// Place continuous emissions along a moving anchor's path.
+    #[serde(default)]
+    pub trail: bool,
     #[serde(default)]
     pub additive: bool,
     pub color: FxColor,
@@ -249,6 +252,8 @@ pub enum FxSilhouette {
     Puff,
     Fire,
     Chunk,
+    #[serde(untagged)]
+    Animated(crate::particles::ParticleMask),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -586,6 +591,9 @@ impl Fx {
                 FxWhat::Particles(p) => {
                     if !(0.0..=1.0).contains(&p.drag) {
                         return bad(format!("layer {i}: particle drag must be in 0..=1"));
+                    }
+                    if p.trail && p.rate <= 0.0 {
+                        return bad(format!("layer {i}: trail needs a positive particle rate"));
                     }
                     if !(p.size > 0.0 && p.lifetime > 0.0 && p.rate >= 0.0) {
                         return bad(format!(
@@ -1496,6 +1504,7 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
         FxSilhouette::Puff => ParticleSilhouette::Puff,
         FxSilhouette::Fire => ParticleSilhouette::Fire,
         FxSilhouette::Chunk => ParticleSilhouette::Chunk,
+        FxSilhouette::Animated(mask) => ParticleSilhouette::Animated(mask),
     };
     let size_over_life = match p.size_over_life {
         Some(FxSizeOverLife::Constant) => SizeOverLife::Constant,
@@ -1514,6 +1523,7 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
         // Only a nonzero layer burst triggers particles.burst at launch.
         .with_burst_count((((p.burst as f32) * s.power).round() as u32).max(1))
         .with_silhouette(silhouette)
+        .with_trail(p.trail)
         .with_blend(if p.additive {
             ParticleBlend::Additive
         } else {
@@ -1657,6 +1667,25 @@ mod tests {
         ] {
             assert!(volumes.visible().any(|(_, v)| v.center.distance(at) < 1e-5));
         }
+    }
+
+    #[test]
+    fn a_trail_requires_continuous_emission_and_a_known_shape() {
+        let json = BOLT
+            .replace("\"spark\"", "\"glint\"")
+            .replace("\"burst\": 40", "\"trail\": true");
+        assert!(Fx::from_json(&json, Path::new(".")).is_err());
+        let json = json.replace("\"trail\": true", "\"trail\": true, \"rate\": 80");
+        let fx = Fx::from_json(&json, Path::new(".")).unwrap();
+        let FxWhat::Particles(p) = &fx.layers[4].what else {
+            panic!("expected particles")
+        };
+        assert!(p.trail);
+        assert_eq!(
+            p.silhouette,
+            FxSilhouette::Animated(crate::particles::ParticleMask::Glint)
+        );
+        assert!(Fx::from_json(&json.replace("glint", "unknown"), Path::new(".")).is_err());
     }
 
     #[test]

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.302 (2026-12-12)
+
+- Animate particle masks over their lifetime and space trails smoothly along moving emitters (#370).
+
 ## 0.301 (2026-12-12)
 
 - The `target_top` spell anchor keeps overhead signs a steady height above short and tall characters.
