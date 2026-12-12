@@ -45,6 +45,9 @@ fn fixture_height(kind: FixtureKind) -> f64 {
 /// through the door and walks round the furniture and up the stairs.
 pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
     let mut out = vec![];
+    if let Some(h) = &plan.harbour {
+        h.add_solids(&mut out);
+    }
     for b in &plan.buildings {
         if interiors && b.form == BuildingForm::Framed && enterable(b) {
             inside_boxes(b, &mut out);
@@ -69,6 +72,11 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
         } else {
             ground_near(plan, f.x, f.z)
         };
+        let y = plan
+            .harbour
+            .as_ref()
+            .and_then(|h| h.floor(f.x, f.z))
+            .unwrap_or(y);
         // fixture_solid's first half runs along (cos yaw, sin yaw), the second across it.
         out.push(SolidBox {
             center: [f.x, y + h / 2.0 - 0.25, f.z],

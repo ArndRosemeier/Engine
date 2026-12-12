@@ -8,6 +8,9 @@
 use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::{ensure_ccw, Poly};
 use super::town::GroundFn;
+use glam::DVec2;
+
+mod deck;
 
 /// Where a harbour goes: a point on the shore near the town and the way out
 /// to sea from it (a unit vector).
@@ -60,6 +63,7 @@ pub struct Berth {
 }
 
 /// A planned harbour.
+/// Mutate only via [`plan_harbour`] so its access slope fits the quay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarbourPlan {
     /// The quay's front along the waterline (x, z, ...).
@@ -81,6 +85,8 @@ pub struct HarbourPlan {
     pub mole: Vec<f64>,
     /// The lighthouse on the sea wall's head.
     pub light: Option<[f64; 2]>,
+    // Height at the street end of the ramp, measured during planning.
+    landing_y: f64,
 }
 
 /// How deep inland the quay runs from the water, m.
@@ -188,6 +194,9 @@ pub fn plan_harbour(
     }
     // Smoothed, each point with the way out to sea across the quay's own line.
     let n = best.len();
+    if n < 2 {
+        return None;
+    }
     let (mut edge, mut out, mut deep) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..n {
         let (mut x, mut z, mut d, mut k) = (0.0, 0.0, 0.0, 0.0);
@@ -242,10 +251,9 @@ pub fn plan_harbour(
     for p in 0..count {
         let i = ((((p as f64 + 0.5) / count as f64) * (n - 1) as f64).round() as usize).min(n - 1);
         let (x0, z0, ox, oz) = (edge[i * 2], edge[i * 2 + 1], out[i * 2], out[i * 2 + 1]);
-        let mut len = PIER_MIN;
-        while len < PIER_MAX && water(x0 + ox * len, z0 + oz * len) < PIER_DEPTH {
-            len += 2.0;
-        }
+        let Some((ox, oz, len)) = pier_course([x0, z0], [ox, oz], &piers, water) else {
+            continue;
+        };
         let id = piers.len();
         piers.push(Pier {
             x0,
@@ -284,7 +292,7 @@ pub fn plan_harbour(
     }
     let mole = plan_mole(&edge, &out, &piers, water);
     let light = (mole.len() >= 4).then(|| [mole[mole.len() - 2], mole[mole.len() - 1]]);
-    Some(HarbourPlan {
+    let mut h = HarbourPlan {
         edge,
         out,
         back,
@@ -294,13 +302,66 @@ pub fn plan_harbour(
         berths,
         mole,
         light,
-    })
+        landing_y: 0.,
+    };
+    let [x, z] = h.landing();
+    h.landing_y = height(x, z) - 0.08;
+    Some(h)
+}
+
+/// Keep the planned heading when clear, otherwise try a few nearby bearings
+/// before shortening the pier. Even at PIER_MAX a dry head is never valid.
+/// A sandbar midway along a candidate rules out the entire run past it.
+fn pier_course(
+    root: [f64; 2],
+    heading: [f64; 2],
+    others: &[Pier],
+    water: GroundFn,
+) -> Option<(f64, f64, f64)> {
+    let root = DVec2::from_array(root);
+    let mut longest = None;
+    for degrees in [0_f64, 15., -15., 30., -30., 45., -45.] {
+        let dir = DVec2::from_angle(degrees.to_radians()).rotate(DVec2::from_array(heading));
+        for step in 0..=PIER_MAX as usize {
+            let len = step as f64;
+            let at = root + dir * len;
+            let depth = water(at.x, at.y);
+            if depth <= 0.1
+                || [-PIER_HALF, PIER_HALF].into_iter().any(|side| {
+                    let p = at + dir.perp() * side;
+                    water(p.x, p.y) <= 0.1
+                })
+                || others
+                    .iter()
+                    .any(|p| pier_dist(p, at.x, at.y) < PIER_HALF + 2. * BEAM + 4.)
+            {
+                break;
+            }
+            if len >= PIER_MIN && depth > 1. {
+                if depth >= PIER_DEPTH || len == PIER_MAX {
+                    return Some((dir.x, dir.y, len));
+                }
+                if longest.is_none_or(|(_, _, l)| len > l) {
+                    longest = Some((dir.x, dir.y, len));
+                }
+            }
+        }
+    }
+    longest
 }
 
 /// The sea wall's half width on top, m.
 pub const MOLE_HALF: f64 = 3.0;
 /// The lighthouse's platform's radius, m.
 const LIGHT_BASE: f64 = 6.5;
+const MOLE_RISE: f64 = 0.2;
+const PARAPET_WIDTH: f64 = 0.7;
+const PARAPET_HEIGHT: f64 = 1.1;
+const TOWER_RADIUS: f64 = 2.8;
+const TOWER_HEIGHT: f64 = 14.;
+const DECK_LAP: f64 = 1.;
+const DECK_TOP: f64 = 0.02;
+const DECK_DEPTH: f64 = 0.3;
 
 /// The sea wall: from the end of the quay with the shallower water, out past
 /// the pier heads, then round toward the quay's middle so it shelters the
@@ -390,7 +451,7 @@ pub fn pier_dist(p: &Pier, x: f64, z: f64) -> f64 {
     let (ux, uz) = ((p.x1 - p.x0) / l, (p.z1 - p.z0) / l);
     let a = (x - p.x0) * ux + (z - p.z0) * uz;
     let b = -(x - p.x0) * uz + (z - p.z0) * ux;
-    let (qa, qb) = ((-a).max(a - l), b.abs() - p.half);
+    let (qa, qb) = ((-a - DECK_LAP).max(a - l), b.abs() - p.half);
     qa.max(0.0).hypot(qb.max(0.0)) + qa.max(qb).min(0.0)
 }
 
@@ -587,7 +648,7 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
             let (x, z) = pt(i, 4.5 + 3.0 * wobble(k + 3, 0xca6));
             let (ox, oz) = (h.out[i * 2], h.out[i * 2 + 1]);
             let (tx, tz) = (-oz, ox);
-            if !near_pier(x, z, 7.0) {
+            if !near_pier(x, z, 7.0) && !h.blocks_approach(x, z) {
                 let pick = wobble(k + 7, 0xca6);
                 if pick < -0.2 {
                     // Barrels: two standing, one lying.
@@ -974,7 +1035,7 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
         return;
     }
     let p = |i: usize| (h.mole[i * 2], h.mole[i * 2 + 1]);
-    let yt = h.quay_y + 0.35;
+    let yt = h.quay_y + MOLE_RISE;
     let bed = |x: f64, z: f64| LOWEST.min(height(x, z) - SUNK).min(yt - 1.0);
     // The way along at each point, and its left (the harbour's side: the mole turns that way).
     let dir = |i: usize| {
@@ -1003,8 +1064,8 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
         // The top, from the parapet's foot (seaward) to the harbour's edge.
         let (a0, a1) = (side(i, 1.0, MOLE_HALF), side(i + 1, 1.0, MOLE_HALF));
         let (b0, b1) = (
-            side(i, -1.0, MOLE_HALF - 0.7),
-            side(i + 1, -1.0, MOLE_HALF - 0.7),
+            side(i, -1.0, MOLE_HALF - PARAPET_WIDTH),
+            side(i + 1, -1.0, MOLE_HALF - PARAPET_WIDTH),
         );
         o.quad(
             [
@@ -1019,7 +1080,7 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
             MOLE_TOP,
         );
         let parapet = (p(i + 1).0 - light[0]).hypot(p(i + 1).1 - light[1]) > LIGHT_BASE + 0.5;
-        let hi = if parapet { yt + 1.1 } else { yt };
+        let hi = if parapet { yt + PARAPET_HEIGHT } else { yt };
         // Both faces, battered: wider at the bed. Dry stone above the tide, wet below.
         for (s, top) in [(1.0, yt), (-1.0, hi)] {
             let (t0, t1) = (side(i, s, MOLE_HALF), side(i + 1, s, MOLE_HALF));
@@ -1105,11 +1166,11 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
         BuildingMat::Ashlar,
         QUAY_STONE,
     );
-    let t = yt + 14.0;
+    let t = yt + TOWER_HEIGHT;
     frustum(
         o,
         (lx, lz),
-        (yt, 2.8),
+        (yt, TOWER_RADIUS),
         (yt + 1.2, 2.65),
         sides,
         true,
@@ -1382,6 +1443,7 @@ pub fn harbour_mesh(
             QUAY_STONE,
         );
     }
+    h.ramp_mesh(&mut o);
     mole_mesh(&mut o, h, height, detail);
     if detail {
         quay_dressing(&mut o, h);
@@ -1394,10 +1456,10 @@ pub fn harbour_mesh(
         // The deck starts a metre back on the quay, so it meets the paving.
         let (dy, hf) = (p.deck_y, p.half);
         f.cube(
-            -1.0,
+            -DECK_LAP,
             l,
-            dy - 0.3,
-            dy + 0.02,
+            dy - DECK_DEPTH,
+            dy + DECK_TOP,
             -hf,
             hf,
             BuildingMat::Oak,
@@ -1405,10 +1467,10 @@ pub fn harbour_mesh(
             true,
         );
         f.cube(
-            -1.0,
+            -DECK_LAP,
             l,
             dy - 0.5,
-            dy - 0.3,
+            dy - DECK_DEPTH,
             -hf + 0.1,
             -hf + 0.35,
             BuildingMat::Oak,
@@ -1416,10 +1478,10 @@ pub fn harbour_mesh(
             true,
         );
         f.cube(
-            -1.0,
+            -DECK_LAP,
             l,
             dy - 0.5,
-            dy - 0.3,
+            dy - DECK_DEPTH,
             hf - 0.35,
             hf - 0.1,
             BuildingMat::Oak,
@@ -1435,7 +1497,7 @@ pub fn harbour_mesh(
                         a - 0.17,
                         a + 0.17,
                         bed(wx, wz),
-                        dy - 0.3,
+                        dy - DECK_DEPTH,
                         b - 0.17,
                         b + 0.17,
                         BuildingMat::Oak,
