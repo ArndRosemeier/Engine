@@ -119,6 +119,10 @@ pub struct WindowOut {
     pub book: Option<Book>,
     /// Closed this frame: the close button or Escape.
     pub closed: bool,
+    /// Escape was this window's this frame (also in `closed`): a window
+    /// that uses Escape for something else first (a key being bound) can
+    /// tell it from the close button.
+    pub escaped: bool,
     /// The close button alone.
     pub close: Hit,
 }
@@ -159,6 +163,7 @@ impl SkinUi<'_> {
             rect: w.rect,
             book,
             closed: close.clicked || escaped,
+            escaped,
             close,
         }
     }
