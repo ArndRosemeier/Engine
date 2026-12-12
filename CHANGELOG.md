@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.301 (2026-12-12)
+
+- The `target_top` spell anchor keeps overhead signs a steady height above short and tall characters.
+
 ## 0.300 (2026-12-12)
 
 - Play continuous spell particles even when there is no opening burst. Reject invalid drag when loading the effect.
