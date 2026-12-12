@@ -510,6 +510,14 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
             let a1 = [lerp(ax, bx, t1), top, lerp(az, bz, t1)];
             let d0 = [lerp(dx, cx, t0), top, lerp(dz, cz, t0)];
             let d1 = [lerp(dx, cx, t1), top, lerp(dz, cz, t1)];
+            // Planks and breakwater meet the flags without a raised kerb.
+            if near_pier(
+                (a0[0] + d1[0]) * 0.5,
+                (a0[2] + d1[2]) * 0.5,
+                PIER_HALF + 0.9,
+            ) {
+                continue;
+            }
             o.quad(
                 [a0, a1, d1, d0],
                 [0.0, 1.0, 0.0],
