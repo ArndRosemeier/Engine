@@ -3,6 +3,7 @@
 //! with a soft fade where a line meets a surface).
 
 use crate::fx_lines::{FxLine, MAX_FX_LINE_SEGMENTS};
+use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 use std::mem::size_of;
 
@@ -64,26 +65,8 @@ impl FxLinesGpu {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-lines-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: vs_fs,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: vs_fs,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::storage(0, vs_fs, true),
+                kit::uniform(1, vs_fs),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,

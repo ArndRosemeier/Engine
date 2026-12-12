@@ -4,6 +4,7 @@
 //! voxel pipelines, bindings 8 and up so they never meet a custom
 //! material's group 2).
 
+use crate::render::gpu_kit as kit;
 use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
@@ -220,42 +221,35 @@ fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d<u32>, m: vec4<f32>, x
 "#;
 
 pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let tex = |binding: u32| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
+    let tex = |binding: u32| {
+        kit::texture(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2Array,
+        )
     };
     // The paint maps: packed set ids and weights (Rgba16Uint), read whole.
-    let map = |binding: u32| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Uint,
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
+    let map = |binding: u32| {
+        kit::texture_of(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureSampleType::Uint,
+            wgpu::TextureViewDimension::D2,
+        )
     };
-    let sampler = |binding: u32| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
+    let sampler = |binding: u32| {
+        kit::sampler(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::SamplerBindingType::Filtering,
+        )
     };
-    let ground_map = |binding: u32| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
+    let ground_map = |binding: u32| {
+        kit::texture(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2,
+        )
     };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("ground-paint-layout"),
@@ -272,16 +266,7 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             // filterable Rgba8Unorm sampled bilinearly through map_sampler).
             ground_map(17),
             ground_map(18),
-            wgpu::BindGroupLayoutEntry {
-                binding: 15,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::uniform(15, wgpu::ShaderStages::FRAGMENT),
         ],
     })
 }
@@ -514,12 +499,7 @@ impl GroundPaintGpu {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Self {
         let arrays = super::clipmap::layer_arrays(device, queue, &[], "ground-paint-layers");
         let layer_sampler = super::clipmap::layer_sampler(device);
-        let map_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ground-paint-map-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let map_sampler = kit::bilinear_sampler(device, "ground-paint-map-sampler");
         let maps = [
             MapTex::new(device, 1),
             MapTex::new(device, 1),

@@ -167,11 +167,7 @@ impl MotionBlur {
 /// the game asked), `Some(true)` for 1 (on with the defaults where the game
 /// set none), `None` when unset.
 pub(crate) fn env_switch(name: &str) -> Option<bool> {
-    match std::env::var(name).ok()?.trim() {
-        "0" => Some(false),
-        "1" => Some(true),
-        _ => None,
-    }
+    crate::env::optional_flag(name).unwrap_or_else(|e| panic!("{e}"))
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@
 
 use super::frustum::Aabb;
 use super::instance_cull::{DrawIndexedArgs, INDIRECT_STRIDE};
+use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
@@ -739,27 +740,19 @@ fn pyramid_step_params(
 impl Occlusion {
     pub fn new(device: &wgpu::Device, samples: u32) -> Self {
         let multisampled = samples > 1;
-        let uniform_entry = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: wgpu::BufferSize::new(
-                    std::mem::size_of::<PyramidPassParams>() as u64
-                ),
-            },
-            count: None,
-        };
-        let storage_out = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::StorageTexture {
-                access: wgpu::StorageTextureAccess::WriteOnly,
-                format: wgpu::TextureFormat::R32Float,
-                view_dimension: wgpu::TextureViewDimension::D2,
-            },
-            count: None,
+        let uniform_entry = kit::uniform_sized(
+            0,
+            wgpu::ShaderStages::COMPUTE,
+            wgpu::BufferSize::new(std::mem::size_of::<PyramidPassParams>() as u64),
+        );
+        let storage_out = |binding| {
+            kit::storage_texture(
+                binding,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::StorageTextureAccess::WriteOnly,
+                wgpu::TextureFormat::R32Float,
+                wgpu::TextureViewDimension::D2,
+            )
         };
         let first_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("occlusion-pyramid-first"),
@@ -785,62 +778,39 @@ impl Occlusion {
             label: Some("occlusion-pyramid-down"),
             entries: &[
                 uniform_entry,
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                kit::texture_of(
+                    1,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2,
+                ),
                 storage_out(2),
                 storage_out(3),
                 storage_out(4),
                 storage_out(5),
             ],
         });
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let storage =
+            |binding, read_only| kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only);
         let cull_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("occlusion-cull"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            std::mem::size_of::<CullParams>() as u64
-                        ),
-                    },
-                    count: None,
-                },
+                kit::uniform_sized(
+                    0,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferSize::new(std::mem::size_of::<CullParams>() as u64),
+                ),
                 storage(1, true),
                 storage(2, false),
                 storage(3, false),
                 storage(5, true),
                 storage(6, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                kit::texture_of(
+                    4,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2,
+                ),
             ],
         });
         let first_src = pyramid_first_wgsl(multisampled);

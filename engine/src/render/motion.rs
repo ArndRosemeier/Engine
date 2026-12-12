@@ -21,6 +21,7 @@
 //! `CrowdGpu::prepare`). Under MSAA the depth is multisampled and the pass
 //! only clears.
 
+use crate::render::gpu_kit as kit;
 use glam::Mat4;
 
 use super::Renderer;
@@ -146,16 +147,7 @@ impl MotionGpu {
     pub fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("motion-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
+            entries: &[kit::uniform(0, wgpu::ShaderStages::VERTEX)],
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("motion-uniform"),

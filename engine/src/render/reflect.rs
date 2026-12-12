@@ -16,6 +16,7 @@
 
 use super::postprocess::HDR_FORMAT;
 use crate::reflections::MAX_REFLECTION_PROBES;
+use crate::render::gpu_kit as kit;
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
@@ -455,16 +456,7 @@ impl Reflect {
             source: wgpu::ShaderSource::Wgsl(CAPTURE_WGSL.replace("DEPTH_TYPE", depth_type).into()),
         });
         let frag = wgpu::ShaderStages::FRAGMENT;
-        let uniform = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: frag,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let uniform = |binding| kit::uniform(binding, frag);
         let texture = |binding, dim| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: frag,
@@ -475,12 +467,7 @@ impl Reflect {
             },
             count: None,
         };
-        let sampler = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: frag,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
+        let sampler = |binding| kit::sampler(binding, frag, wgpu::SamplerBindingType::Filtering);
         let capture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ssr-capture-layout"),
             entries: &[
@@ -1089,16 +1076,7 @@ fn plan_slots(
 }
 
 fn linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("reflect-linear"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    })
+    kit::linear_sampler(device, "reflect-linear", wgpu::AddressMode::ClampToEdge, 1)
 }
 
 /// A 1 x 1 black cube (or cube array of one cube).

@@ -1,6 +1,7 @@
 //! Terrain albedo pipeline — world-XZ grass/sand/rock blend.
 
 use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::render::gpu_kit as kit;
 use crate::space::RenderOrigin;
 use crate::texture::TerrainMaterialDesc;
 use wgpu::util::DeviceExt;
@@ -314,22 +315,12 @@ pub fn create_terrain_pipelines(
             tex_entry(5),
             tex_entry(6),
             tex_entry(7),
-            wgpu::BindGroupLayoutEntry {
-                binding: 8,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 9,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::sampler(
+                8,
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::SamplerBindingType::Filtering,
+            ),
+            kit::uniform(9, wgpu::ShaderStages::FRAGMENT),
         ],
     });
 
@@ -389,16 +380,7 @@ pub fn create_terrain_pipelines(
         false,
     );
 
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("terrain-sampler"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
-        address_mode_w: wgpu::AddressMode::Repeat,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
+    let sampler = kit::linear_sampler(device, "terrain-sampler", wgpu::AddressMode::Repeat, 1);
 
     TerrainPipelines {
         opaque,
@@ -410,16 +392,11 @@ pub fn create_terrain_pipelines(
 }
 
 fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
+    kit::texture(
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
-    }
+        wgpu::ShaderStages::FRAGMENT,
+        wgpu::TextureViewDimension::D2,
+    )
 }
 
 pub fn upload_texture(

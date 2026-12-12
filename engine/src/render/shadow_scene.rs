@@ -14,6 +14,7 @@
 use super::frustum::{Bounds, Frustum};
 use super::instance_cull::DrawIndexedArgs;
 use crate::portal::SpaceId;
+use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -237,31 +238,16 @@ pub struct ShadowScene {
 
 impl ShadowScene {
     pub fn new(device: &wgpu::Device) -> Self {
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let storage =
+            |binding, read_only| kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow-scene-cull"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(
-                            std::mem::size_of::<Params>() as u64
-                        ),
-                    },
-                    count: None,
-                },
+                kit::uniform_sized(
+                    0,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferSize::new(std::mem::size_of::<Params>() as u64),
+                ),
                 storage(1, true),
                 storage(2, false),
                 storage(3, false),

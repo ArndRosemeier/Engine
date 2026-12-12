@@ -349,7 +349,7 @@ impl World {
     /// `ENGINE_ZFIGHT`: unset or `0` off, `1` 250 m around the camera, a
     /// number that many metres, `all` the whole world.
     pub(crate) fn watch_z_fighting_from_env(&mut self) {
-        let Ok(value) = std::env::var("ENGINE_ZFIGHT") else {
+        let Some(value) = crate::env::text("ENGINE_ZFIGHT") else {
             return;
         };
         let value = value.trim().to_ascii_lowercase();

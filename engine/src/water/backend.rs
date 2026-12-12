@@ -24,8 +24,8 @@ pub enum WaterBackend {
 impl WaterBackend {
     /// GPU, unless the `ENGINE_WATER_SIM` environment variable says `cpu`.
     pub fn preferred() -> Self {
-        match std::env::var("ENGINE_WATER_SIM").as_deref() {
-            Ok("cpu") => Self::Cpu,
+        match crate::env::text("ENGINE_WATER_SIM").as_deref() {
+            Some("cpu") => Self::Cpu,
             _ => Self::Gpu,
         }
     }

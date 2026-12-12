@@ -3,6 +3,7 @@
 //! factors. One bind group per set, shared by the static and skinned shaders.
 
 use crate::mesh::{AlbedoMap, MaterialMaps};
+use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -237,39 +238,26 @@ fn material_emission_grad(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f
 }
 
 pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let texture = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        },
-        count: None,
+    let texture = |binding| {
+        kit::texture(
+            binding,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2,
+        )
     };
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("mesh-material-layout"),
         entries: &[
             texture(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            kit::sampler(
+                1,
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::SamplerBindingType::Filtering,
+            ),
             texture(2),
             texture(3),
             texture(4),
-            wgpu::BindGroupLayoutEntry {
-                binding: 5,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::uniform(5, wgpu::ShaderStages::FRAGMENT),
         ],
     })
 }
@@ -277,17 +265,12 @@ pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 /// Repeating, anisotropic sampler for imported material textures (glTF's
 /// default wrap is repeat).
 pub fn material_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("mesh-material-sampler"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
-        address_mode_w: wgpu::AddressMode::Repeat,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..Default::default()
-    })
+    kit::linear_sampler(
+        device,
+        "mesh-material-sampler",
+        wgpu::AddressMode::Repeat,
+        8,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

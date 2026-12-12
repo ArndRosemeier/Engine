@@ -20,6 +20,7 @@
 //! coarse for. Alpha holds the sun's visibility; `screen_contact` in the lit
 //! shaders multiplies the sun by it.
 
+use crate::render::gpu_kit as kit;
 use bytemuck::Zeroable;
 use wgpu::util::DeviceExt;
 
@@ -107,16 +108,7 @@ impl Ssao {
             label: Some("ssao-blur-shader"),
             source: wgpu::ShaderSource::Wgsl(blur_source().into()),
         });
-        let uniform_entry = wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let uniform_entry = kit::uniform(0, wgpu::ShaderStages::FRAGMENT);
         let ao_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ssao-layout"),
             entries: &[
@@ -137,16 +129,11 @@ impl Ssao {
             label: Some("ssao-blur-layout"),
             entries: &[
                 uniform_entry,
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                kit::texture(
+                    1,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::TextureViewDimension::D2,
+                ),
             ],
         });
         let make = |label: &str,

@@ -18,6 +18,7 @@
 //!
 //! The vertex shader reads the particle ids from [`ParticleSort::sorted`].
 
+use crate::render::gpu_kit as kit;
 /// Elements a workgroup sorts in its own memory.
 const BLOCK: u32 = 512;
 /// Bytes of one indirect dispatch entry (three counts and padding).
@@ -111,16 +112,7 @@ impl ParticleSort {
         );
 
         let cs = wgpu::ShaderStages::COMPUTE;
-        let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: cs,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
+        let storage = |binding: u32, read_only: bool| kit::storage(binding, cs, read_only);
         let uniform = |binding: u32, dynamic: bool, size: u64| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: cs,

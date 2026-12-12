@@ -6,6 +6,7 @@ use super::grass::{
     STONE_INDICES, STONE_INSTANCE_BYTES,
 };
 use crate::proc_terrain::{ClipmapConfig, ProcTerrain, TerrainLayers, TerrainParamsUniform};
+use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use wgpu::util::DeviceExt;
@@ -711,98 +712,45 @@ pub struct ClipmapRenderer {
 
 fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let stage = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE;
-    let array = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stage,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    };
-    let sampler = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stage,
-        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-        count: None,
-    };
+    let array = |binding| kit::texture(binding, stage, wgpu::TextureViewDimension::D2Array);
+    let sampler = |binding| kit::sampler(binding, stage, wgpu::SamplerBindingType::Filtering);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clipmap-ground-layout"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: stage,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
+            kit::texture_of(
+                0,
+                stage,
+                wgpu::TextureSampleType::Float { filterable: false },
+                wgpu::TextureViewDimension::D2,
+            ),
             // The painted ground, for grass in its joints: relief, near
             // paint map, their samplers, the paint parameters, and far paint map.
             array(1),
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: stage,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
+            kit::texture_of(
+                2,
+                stage,
+                wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D2,
+            ),
             sampler(3),
             sampler(4),
-            wgpu::BindGroupLayoutEntry {
-                binding: 5,
-                visibility: stage,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 6,
-                visibility: stage,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Uint,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
+            kit::uniform(5, stage),
+            kit::texture_of(
+                6,
+                stage,
+                wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D2,
+            ),
         ],
     })
 }
 
 fn cull_out_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let storage_rw = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: false },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
+    let storage_rw = |binding| kit::storage(binding, wgpu::ShaderStages::COMPUTE, false);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clipmap-grass-cull-out-layout"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::uniform(0, wgpu::ShaderStages::COMPUTE),
             storage_rw(1),
             storage_rw(2),
             storage_rw(3),
@@ -811,29 +759,11 @@ fn cull_out_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 fn compact_read_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let storage_ro = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
+    let storage_ro = |binding| kit::storage(binding, wgpu::ShaderStages::VERTEX, true);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clipmap-grass-compact-read-layout"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 6,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::uniform(6, wgpu::ShaderStages::VERTEX),
             storage_ro(7),
             storage_ro(8),
         ],
@@ -921,38 +851,15 @@ struct LayerParamsUniform {
 fn layer_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let stage =
         wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
-    let tex = |binding| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: stage,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D2Array,
-            multisampled: false,
-        },
-        count: None,
-    };
+    let tex = |binding| kit::texture(binding, stage, wgpu::TextureViewDimension::D2Array);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("clipmap-layer-layout"),
         entries: &[
             tex(0),
             tex(1),
             tex(2),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: stage,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: stage,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::sampler(3, stage, wgpu::SamplerBindingType::Filtering),
+            kit::uniform(4, stage),
         ],
     })
 }
@@ -1122,17 +1029,7 @@ pub(crate) fn layer_arrays_from(
 
 /// The repeating, anisotropic sampler ground texture sets are read with.
 pub(crate) fn layer_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("ground-layer-sampler"),
-        address_mode_u: wgpu::AddressMode::Repeat,
-        address_mode_v: wgpu::AddressMode::Repeat,
-        address_mode_w: wgpu::AddressMode::Repeat,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        anisotropy_clamp: 8,
-        ..Default::default()
-    })
+    kit::linear_sampler(device, "ground-layer-sampler", wgpu::AddressMode::Repeat, 8)
 }
 
 /// One texture array per map kind (albedo, normal + height, ORM), a layer
@@ -1227,46 +1124,10 @@ impl ClipmapPipelines {
         let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("clipmap-bind-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: bind_stage,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: bind_stage,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: bind_stage,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::uniform(0, bind_stage),
+                kit::uniform(1, bind_stage),
+                kit::uniform(2, bind_stage),
+                kit::uniform(3, wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::COMPUTE),
             ],
         });
 

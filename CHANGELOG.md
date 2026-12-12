@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.297 (2026-12-12)
+
+- One copy of the GPU setup code: bind group layouts, samplers and one-buffer bind groups come from render::gpu_kit (141 hand-written layout entries and 9 samplers replaced, about 900 lines fewer, the same pipelines). The last ENGINE_* switches (window, screenshot, pacing, hitch log, occlusion, present mode, MSAA, audit log, tonemap, depth of field and more) read through engine::env, so a typo stops the run there too.
+
 ## 0.296 (2026-12-12)
 
 - UI clicks never get lost: one input router for the skinned UI (clicks, drags, drops, wheel, Escape follow drawing order), and ui.window for every window, book and modal question

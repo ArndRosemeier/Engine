@@ -15,6 +15,7 @@
 
 use super::frustum::{Bounds, Frustum};
 use super::gpu_mesh::GpuMesh;
+use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
 use std::collections::{HashMap, HashSet};
@@ -496,15 +497,8 @@ impl InstanceCull {
                 count: None,
             }],
         });
-        let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
+        let storage = |binding: u32, read_only: bool| {
+            kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only)
         };
         let tables_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("instance-cull-tables"),
@@ -521,26 +515,13 @@ impl InstanceCull {
         let hiz_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("instance-cull-hiz"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                kit::uniform(0, wgpu::ShaderStages::COMPUTE),
+                kit::texture_of(
+                    1,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2,
+                ),
             ],
         });
         let build = |label: &str, src: String, entry: &str, layouts: &[&wgpu::BindGroupLayout]| {
@@ -1196,18 +1177,13 @@ fn params_bind(
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("instance-cull-params-bind"),
+    kit::buffer_bind(
+        device,
+        "instance-cull-params-bind",
         layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                buffer,
-                offset: 0,
-                size: wgpu::BufferSize::new(std::mem::size_of::<CullParams>() as u64),
-            }),
-        }],
-    })
+        buffer,
+        wgpu::BufferSize::new(std::mem::size_of::<CullParams>() as u64),
+    )
 }
 
 #[cfg(test)]

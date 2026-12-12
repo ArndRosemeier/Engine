@@ -7,6 +7,7 @@
 //! and a channel goes dark without a second geometry pass.
 
 use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::render::gpu_kit as kit;
 use crate::space::RenderOrigin;
 use crate::texture::WaterMaterialDesc;
 use wgpu::util::DeviceExt;
@@ -205,16 +206,7 @@ pub fn create_water_pipelines(
 
     let mat_bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("water-mat-layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
+        entries: &[kit::uniform(0, wgpu::ShaderStages::FRAGMENT)],
     });
 
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

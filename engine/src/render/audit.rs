@@ -141,8 +141,8 @@ impl Renderer {
     /// With `ENGINE_AUDIT_LOG=<file>`, audits about once a second and appends
     /// what it finds (at most 40 lines a time) to the file.
     pub(crate) fn write_audit(&mut self, world: &World) {
-        static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-        let Some(path) = PATH.get_or_init(|| std::env::var("ENGINE_AUDIT_LOG").ok()) else {
+        static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+        let Some(path) = PATH.get_or_init(|| crate::env::path("ENGINE_AUDIT_LOG")) else {
             return;
         };
         self.audit_frame += 1;
@@ -401,7 +401,7 @@ impl Renderer {
             }
         }
         use std::io::Write;
-        let path = std::env::var("ENGINE_AUDIT_LOG").unwrap_or_else(|_| "gpu_check.log".into());
+        let path = crate::env::path("ENGINE_AUDIT_LOG").unwrap_or_else(|| "gpu_check.log".into());
         let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -425,7 +425,7 @@ impl Renderer {
 
 /// One line in `ENGINE_AUDIT_LOG`, if set.
 pub(crate) fn audit_note(line: &str) {
-    let Ok(path) = std::env::var("ENGINE_AUDIT_LOG") else {
+    let Some(path) = crate::env::path("ENGINE_AUDIT_LOG") else {
         return;
     };
     use std::io::Write;

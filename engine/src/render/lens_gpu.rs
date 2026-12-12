@@ -3,6 +3,7 @@
 //! the motion vectors. Each effect reads one target and writes the other;
 //! when only one runs, its result is copied back into the frame.
 
+use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 
 use super::postprocess::HDR_FORMAT;
@@ -220,22 +221,12 @@ impl LensGpu {
                     wgpu::TextureSampleType::Float { filterable: false },
                     false,
                 ),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::sampler(
+                    3,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::SamplerBindingType::Filtering,
+                ),
+                kit::uniform(4, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
