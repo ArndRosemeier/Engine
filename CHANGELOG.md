@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.299 (2026-12-12)
+
+- Hair cards and lashes now write depth only where the shaded strand covers a sample. Overlapping strands keep their order with ambient occlusion enabled, including under MSAA (#362).
+
 ## 0.298 (2026-12-12)
 
 - Keep skin beside clothing openings when trimming animated outfits and measure gaps in the dressed silhouette.
