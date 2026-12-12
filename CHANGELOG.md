@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.300 (2026-12-12)
+
+- Play continuous spell particles even when there is no opening burst. Reject invalid drag when loading the effect.
+
 ## 0.299 (2026-12-12)
 
 - Hair cards and lashes now write depth only where the shaded strand covers a sample. Overlapping strands keep their order with ambient occlusion enabled, including under MSAA (#362).
