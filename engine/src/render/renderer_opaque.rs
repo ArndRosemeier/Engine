@@ -846,7 +846,9 @@ impl Renderer {
             );
         }
 
-        let mut visible_skinned: Vec<(&skinned::GpuSkinnedEntity, usize)> = Vec::new();
+        // Cutouts write depth exactly once in the shaded pass. Keep the
+        // fragment-less prepass for solid surfaces, including the face.
+        pass.set_pipeline(&self.skinned.depth_prepass_solid);
         for (id, anim) in world.animated_entities() {
             if anim.space() != space || world.room_hidden(*id) {
                 continue;
@@ -858,36 +860,15 @@ impl Renderer {
             if !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
-            visible_skinned.push((gpu, self.skin_level_of(gpu.bounds)));
-        }
-        if !visible_skinned.is_empty() {
-            // Solid submeshes: depth-only pipeline (`fragment: None`), no albedo bind.
-            pass.set_pipeline(&self.skinned.depth_prepass_solid);
-            for &(gpu, level) in &visible_skinned {
-                pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
-                for mesh in &gpu.meshes {
-                    if !mesh.solid {
-                        continue;
-                    }
-                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+            let level = self.skin_level_of(gpu.bounds);
+            pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
+            for mesh in &gpu.meshes {
+                if !skinned::prepassed(mesh.solid, true) {
+                    continue;
                 }
-            }
-            // Cutout submeshes (hair cards, eyelashes, translucent hems).
-            pass.set_pipeline(&self.skinned.depth_prepass);
-            for &(gpu, level) in &visible_skinned {
-                pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-                for mesh in &gpu.meshes {
-                    if mesh.solid {
-                        continue;
-                    }
-                    pass.set_bind_group(1, &mesh.albedo_bind, &[]);
-                    pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                    pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
-                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(mesh.level(level), 0, 0..1);
-                }
+                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(mesh.level(level), 0, 0..1);
             }
         }
     }
