@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.298 (2026-12-12)
+
+- Keep skin beside clothing openings when trimming animated outfits and measure gaps in the dressed silhouette.
+
 ## 0.297 (2026-12-12)
 
 - One copy of the GPU setup code: bind group layouts, samplers and one-buffer bind groups come from render::gpu_kit (141 hand-written layout entries and 9 samplers replaced, about 900 lines fewer, the same pipelines). The last ENGINE_* switches (window, screenshot, pacing, hitch log, occlusion, present mode, MSAA, audit log, tonemap, depth of field and more) read through engine::env, so a typo stops the run there too.
