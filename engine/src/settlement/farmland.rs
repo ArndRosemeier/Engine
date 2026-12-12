@@ -202,6 +202,8 @@ pub(crate) struct FarmlandInput<'a, 'b> {
     pub cz: f64,
     /// The town's outline (or its wall's ring).
     pub outline: &'b Poly,
+    /// A port has occupied ground outside the wall too.
+    pub quay: Option<&'b Poly>,
     /// The roads out (centre lines, long enough to reach the fields' edge).
     pub roads: &'b [Poly],
     /// The town's typical radius (m).
@@ -268,6 +270,7 @@ pub(crate) fn plan_farmland(input: FarmlandInput) -> Farmland {
         cx,
         cz,
         outline,
+        quay,
         roads,
         radius,
         people,
@@ -293,12 +296,22 @@ pub(crate) fn plan_farmland(input: FarmlandInput) -> Farmland {
         wet,
     );
     let in_edge = |x: f64, z: f64| point_in_poly(&edge, x, z);
-    let town = shapes_to_polys(&offset(
+    let mut town = shapes_to_polys(&offset(
         std::slice::from_ref(outline),
         5.0,
         Join::Round,
         2.5,
     ));
+    // The stone quay can stand well inland of the first wet sample.
+    // Protect it like the town, before choosing farms, crops and haystacks.
+    if let Some(q) = quay {
+        town.extend(shapes_to_polys(&offset(
+            std::slice::from_ref(q),
+            5.,
+            Join::Round,
+            2.5,
+        )));
+    }
     let in_town = |x: f64, z: f64| town.iter().any(|p| point_in_poly(p, x, z));
 
     // 2. Farmsteads along the roads out, spread over the roads and kept apart.

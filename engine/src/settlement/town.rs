@@ -2311,6 +2311,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             cx,
             cz,
             outline: ring,
+            quay: harbour.as_ref().map(|h| &h.quay),
             roads: &roads,
             radius,
             people,
