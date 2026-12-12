@@ -403,12 +403,24 @@ pub fn town_pieces_with(
             }
             let (coops, rest): (Vec<Fixture>, Vec<Fixture>) =
                 (plan.fixtures.iter().copied()).partition(|x| x.kind == FixtureKind::Chickens);
+            // The gear on the quay stands on the paving, not on the seabed.
+            let fixture_height = |x, z| {
+                plan.harbour
+                    .as_ref()
+                    .and_then(|h| h.floor(x, z))
+                    .unwrap_or_else(|| height(x, z))
+            };
             near.append(&fixture_mesh_with(
-                &rest, height, origin, true, dress, &take,
+                &rest,
+                &fixture_height,
+                origin,
+                true,
+                dress,
+                &take,
             ));
             near.append(&fixture_mesh_with(
                 &coops,
-                height,
+                &fixture_height,
                 origin,
                 true,
                 dress && hens,
@@ -416,7 +428,7 @@ pub fn town_pieces_with(
             ));
             far.append(&fixture_mesh_with(
                 &plan.fixtures,
-                height,
+                &fixture_height,
                 origin,
                 false,
                 false,

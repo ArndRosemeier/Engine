@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.305 (2026-12-12)
+
+- Walk from the market through a harbour gate and up onto solid quays, piers and breakwaters. Port streets and pier approaches stay clear of cargo, walls and shallows.
+
 ## 0.304 (2026-12-12)
 
 - Town fixes from Grom-Vash: an open (walk-in) building's heavy door no longer leaves its iron straps floating as bars across the doorway, and back yards fence each shared edge once, never cross their fences and leave thin scraps unfenced (no more fence mazes).
