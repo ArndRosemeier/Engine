@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.306 (2026-12-12)
+
+- Broken moons cast a jagged silhouette against the stars. Split plates, sunlit debris and drifting silver dust follow the orbital plane.
+
 ## 0.305 (2026-12-12)
 
 - Walk from the market through a harbour gate and up onto solid quays, piers and breakwaters. Port streets and pier approaches stay clear of cargo, walls and shallows.
