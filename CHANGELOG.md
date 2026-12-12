@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.296 (2026-12-12)
+
+- UI clicks never get lost: one input router for the skinned UI (clicks, drags, drops, wheel, Escape follow drawing order), and ui.window for every window, book and modal question
+
 ## 0.295 (2026-12-12)
 
 - One copy of the small things: seeded random numbers and hashes (engine::rng, replacing 9 copies of the same generator), background threads that always run at low priority (parallel::spawn_background and Job; four engine threads were missing it), and one meaning for every ENGINE_* switch (engine::env: a typo now stops the run instead of doing nothing).

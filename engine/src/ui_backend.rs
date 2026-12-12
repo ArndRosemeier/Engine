@@ -44,6 +44,9 @@ impl UiBackend {
         surface_format: wgpu::TextureFormat,
     ) -> Self {
         let ctx = Context::default();
+        // One pass a frame: the game's UI code runs once per frame (it has
+        // effects), so a second, discarded pass would draw nothing.
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
         let state = EguiWinitState::new(
             ctx.clone(),
             ViewportId::ROOT,
@@ -96,8 +99,10 @@ impl UiBackend {
         v
     }
 
+    /// egui's own widgets, or the skinned UI (windows, HUD, buttons), have
+    /// the pointer: the game gets no click or wheel this frame.
     pub fn wants_pointer_input(&self) -> bool {
-        self.ctx.wants_pointer_input()
+        self.ctx.wants_pointer_input() || crate::ui_skin::pointer_over_ui(&self.ctx)
     }
 
     pub fn wants_keyboard_input(&self) -> bool {
@@ -121,6 +126,9 @@ impl UiBackend {
                 out = Some(build(&ui));
             }
         });
+        // Play this frame's clicks against what it drew, so the next frame
+        // knows at once whether the pointer is on the UI.
+        crate::ui_skin::finish_input(&self.ctx);
         (out.expect("egui run always invokes closure"), full_output)
     }
 

@@ -13,6 +13,8 @@ use std::hash::Hash;
 pub struct ItemHit {
     pub hovered: bool,
     pub clicked: bool,
+    /// Right-clicked (use, buy, sell).
+    pub secondary_clicked: bool,
     /// An item was dragged here and let go: the key of the slot it came from.
     pub dropped_from: Option<u64>,
 }
@@ -263,10 +265,11 @@ impl SkinUi<'_> {
         inside: impl Fn(Pos2) -> bool,
         image: Option<&str>,
     ) -> (ItemHit, f32) {
-        let (hit, _) = self.hit(id, xf, rect, &inside);
+        let (hit, _) = self.hit(id, xf, rect, inside);
         let mut out = ItemHit {
             hovered: hit.hovered,
             clicked: hit.clicked,
+            secondary_clicked: hit.secondary_clicked,
             dropped_from: None,
         };
         if hit.drag_started {
@@ -277,16 +280,11 @@ impl SkinUi<'_> {
                 });
             }
         }
-        // Drops: the pointer let go over this slot while dragging.
-        let (released, ptr) = self
-            .ctx
-            .input(|i| (i.pointer.any_released(), i.pointer.hover_pos()));
-        let over = ptr
-            .map(|p| inside(self.to_screen(xf).invert(p)))
-            .unwrap_or(false);
+        // Drops: the pointer let go over this slot (on top there) while dragging.
+        let over = hit.hovered;
         let dragging = self.state().drag.clone();
         if let Some(d) = &dragging {
-            if over && released && d.key != key {
+            if hit.released && d.key != key {
                 out.dropped_from = Some(d.key);
                 self.state().drop_done = true;
             }

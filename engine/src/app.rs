@@ -605,7 +605,8 @@ impl App {
                 if world.whats_new_button() && !screenshot_run && !world.pointer_lock() {
                     crate::version::whats_new_ui_for(ui.ctx(), world.game_changelog());
                 }
-                ui.modal_was_open()
+                // A skinned window that Escape closed keeps the mouse and the game.
+                ui.modal_was_open() || ui.escape_taken()
             });
             (ui_result, full_output)
         };

@@ -16,6 +16,7 @@
 //! numbers. A skin file holds only what differs from the built-in
 //! moon-glass skin, so another game can restyle everything with one file.
 
+pub(crate) mod input;
 mod maps;
 mod menu;
 mod menu_bar;
@@ -27,7 +28,10 @@ mod state;
 mod textures;
 mod ui;
 mod widgets;
+mod window;
 
+pub(crate) use input::finish as finish_input;
+pub use input::pointer_over_ui;
 pub use maps::MapPin;
 pub use menu::{ButtonKind, FieldHit};
 pub use menu_bar::{MenuBarHit, MenuBarLayout, MenuIcon};
@@ -40,3 +44,4 @@ pub use widgets::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, HotbarHit, LabelSide, Portrait,
     Target, Tooltip,
 };
+pub use window::{Window, WindowLook, WindowOut};

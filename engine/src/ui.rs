@@ -54,6 +54,48 @@ impl UiFrame {
         self.modal_open.get()
     }
 
+    /// Escape was pressed this frame and no skinned window took it (see
+    /// [`crate::ui_skin::Window`]): the game may use it (open its menu,
+    /// clear the target). Ask this instead of reading the Escape key.
+    pub fn escape_for_game(&self) -> bool {
+        crate::ui_skin::input::with(&self.ctx, |r| r.escape_for_game())
+    }
+
+    /// A skinned window took this frame's Escape.
+    pub fn escape_taken(&self) -> bool {
+        crate::ui_skin::input::with(&self.ctx, |r| r.escape_taken())
+    }
+
+    /// The pointer is on skinned UI (a window, a HUD part, a button) or
+    /// holds a press that began there: the world should not take it.
+    /// Engine already clears `frame.input`'s pointer then.
+    pub fn pointer_over_ui(&self) -> bool {
+        crate::ui_skin::pointer_over_ui(&self.ctx)
+    }
+
+    /// The mouse wheel's turn this frame for the world (a camera zoom), in
+    /// points: 0 while the pointer is on the UI, so a list or a map under
+    /// it scrolls alone.
+    pub fn wheel_for_game(&self) -> f32 {
+        if self.pointer_over_ui() {
+            0.0
+        } else {
+            self.ctx.input(|i| i.smooth_scroll_delta.y)
+        }
+    }
+
+    /// How many skinned windows ([`crate::ui_skin::Window`]) were shown last
+    /// frame: 0 means the game has the screen (a window sound, keys that
+    /// only work in the world).
+    pub fn windows_open(&self) -> usize {
+        crate::ui_skin::input::with(&self.ctx, |r| r.windows_open())
+    }
+
+    /// A modal skinned window was shown last frame: game keys should wait.
+    pub fn modal_window_open(&self) -> bool {
+        crate::ui_skin::input::with(&self.ctx, |r| r.modal())
+    }
+
     /// While true, Escape does not close [`Self::modal`].
     pub fn set_bind_listen(&self, listening: bool) {
         self.bind_listen.set(listening);
