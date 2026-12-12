@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.308 (2026-12-12)
+
+- Break down queue, exposure, visibility and profiler time in frame traces. Give shattered moons weathered plates and sunlit impact rims. Let games check harbour approach clearance for extra quay fixtures.
+
 ## 0.307 (2026-12-12)
 
 - The hitch log now warns once per sustained slowdown. It reports slow-frame frequency, the busiest phase and average rendering workload.

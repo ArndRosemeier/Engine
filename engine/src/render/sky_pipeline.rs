@@ -910,8 +910,13 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         // A broken moon: plates split by fissures, rim plates broken away.
         var bevel = 0.0;
         var fissure = 0.0;
+        var rock = 1.0;
         if cracks > 0.0 {
-            let v = plates(mp * 4.5 + vec2<f32>(seed, seed * 0.7));
+            // Fixed in lunar coordinates. Distort both fracture scales with
+            // the same strata so the outlines and their highlights agree.
+            let grain = vec2<f32>(pnoise(mp * 8.0 + seed), pnoise(mp * 14.0 - seed));
+            let broken = mp + grain * (0.028 * cracks);
+            let v = plates(broken * 4.5 + vec2<f32>(seed, seed * 0.7));
             // Tear out a wedge along the orbit. Keep a few isolated plates
             // beyond the wound, using the same cells as the fracture network.
             let orbit = cross(s.moon_path[i].xyz, dir);
@@ -927,19 +932,33 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
                 m_disc = piece * detached * select(1.0, 0.0, fate < cracks * (0.30 + 0.68 * bite));
             }
             // A few deep fissures across the face, finer cracks off them.
-            let big = plates(mp * 1.6 + vec2<f32>(seed * 0.3 + 5.0, seed));
+            let big = plates(broken * 1.6 + vec2<f32>(seed * 0.3 + 5.0, seed));
             let deep = 1.0 - smoothstep(0.0, 0.015 + 0.03 * cracks, big.x);
             let fine = (1.0 - smoothstep(0.0, 0.012, v.x)) * 0.35
                 * (1.0 - smoothstep(0.0, 0.25, big.x));
-            fissure = max(deep, fine) * cracks;
-            bevel = (1.0 - smoothstep(0.0, 0.09, big.x)) * (1.0 - deep) * cracks;
+            // The deepest splits radiate back from the torn limb and
+            // narrow across the intact hemisphere.
+            let damage = smoothstep(-0.74, 0.44, dot(mp, axis) + 0.18 * grain.x);
+            fissure = max(deep, fine) * cracks * mix(0.22, 1.0, damage);
+            let slope = dot(mp - centre, vec2<f32>(dot(sun_side, m_right), dot(sun_side, m_up)));
+            let lip = smoothstep(-0.075, 0.075, slope);
+            bevel = (1.0 - smoothstep(0.0, 0.10, big.x)) * (1.0 - deep) * cracks
+                * (0.25 + 0.9 * lip) * damage;
+            // Tilted facets, shadowed scree, and small bright impact rims.
+            let pit = length(broken - centre) * 4.5;
+            let bowl = 1.0 - smoothstep(0.06, 0.29, pit);
+            let rim = 1.0 - smoothstep(0.0, 0.085, abs(pit - 0.26));
+            let scar = (rim * (0.06 + 0.34 * lip) - bowl * 0.33) * smoothstep(0.32, 0.85, fate);
+            rock += cracks * (scar + dot(grain, vec2<f32>(0.29, 0.16)) + 0.15 * (fate - 0.5));
         }
         let m_n = mp.x * m_right + mp.y * m_up - sqrt(max(0.0, 1.0 - mr2)) * dir;
         let m_lit = smoothstep(-0.04, 0.12, dot(m_n, sun_side));
         let maria = smoothstep(0.05, 0.45, pnoise(mp * 1.7 + vec2<f32>(3.1 + seed, 7.4)) * 0.7 + pnoise(mp * 3.9 + vec2<f32>(1.3, 2.9 + seed)) * 0.3);
         let craters = smoothstep(0.35, 0.7, pnoise(mp * 6.0 + vec2<f32>(5.7 + seed, 0.4))) * 0.14;
-        let albedo = (1.0 - maria * 0.38) * (1.0 - craters);
-        let m_col = vec3<f32>(0.92, 0.9, 0.85) * tint * albedo * (m_lit + 0.006) * bright
+        let albedo = (1.0 - maria * (0.38 + 0.19 * cracks)) * (1.0 - craters) * max(0.2, rock);
+        // Keep the solar terminator but roll off the light across the sphere.
+        let shading = mix(1.0, 0.36 + 0.81 * sqrt(clamp(dot(m_n, sun_side), 0.0, 1.0)), cracks);
+        let m_col = vec3<f32>(0.92, 0.9, 0.85) * tint * albedo * (m_lit * shading + 0.006) * bright
             * mix(vec3<f32>(1.0, 0.62, 0.38), vec3<f32>(1.0), smoothstep(0.0, 0.22, direction.y));
         // Silver lips catch the sun above cold, deep cuts. Earthshine
         // keeps a little relief on the unlit face.

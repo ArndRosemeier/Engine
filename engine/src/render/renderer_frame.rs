@@ -376,14 +376,19 @@ impl Renderer {
             profiler.resolve(&mut encoder);
         }
         self.queue.submit(std::iter::once(encoder.finish()));
+        self.cpu_spans.mark("render.submit", &mut t);
+        // Verification reads the meter synchronously. Charge the wait to
+        // the readback so it cannot be mistaken for queue submission.
         self.postprocess.after_submit(&self.device);
+        self.cpu_spans.mark("render.eye_readback", &mut t);
         self.occlusion.after_submit(&self.device);
         self.instance_tally.after_submit();
         self.mega_tally.after_submit();
         self.portal_sight.after_submit();
-        self.cpu_spans.mark("render.submit", &mut t);
+        self.cpu_spans.mark("render.visibility_readback", &mut t);
         if let Some(profiler) = self.gpu_profiler.as_mut() {
             profiler.read_and_report(&self.device);
+            self.cpu_spans.mark("render.profile", &mut t);
         }
         frame.present();
         drop(surface);
