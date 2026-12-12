@@ -42,7 +42,7 @@ pub struct TownGate {
     pub angle: f64,
     /// Half the gateway's width, m.
     pub half: f64,
-    /// The road it lets through (index into the plan's roads).
+    /// The street it lets through (index in TownPlan::streets, including a harbour lane).
     pub road: usize,
     /// The ground there.
     pub y: f64,
@@ -63,7 +63,7 @@ pub struct TownTower {
     pub beacon: bool,
 }
 
-/// A planned town wall.
+/// A planned town wall. Mutate only via town_wall. All gaps use stretch_stands.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TownWall {
     /// What it is built of.
@@ -206,18 +206,13 @@ pub fn wall_blocks(w: &TownWall, x: f64, z: f64, r: f64) -> bool {
             return true;
         }
     }
-    if w.gates
-        .iter()
-        .any(|g| (x - g.x).hypot(z - g.z) < g.half + w.tower_half)
-    {
-        return false;
-    }
     let reach = (w.thick / 2.0 + r).powi(2);
     let n = w.ring.len() / 2;
     let rr = &w.ring;
     (0..n).any(|i| {
         let j = (i + 1) % n;
         dist_sq_point_seg(x, z, rr[i * 2], rr[i * 2 + 1], rr[j * 2], rr[j * 2 + 1]) < reach
+            && stretch_stands(w, i)
     })
 }
 
@@ -1884,6 +1879,36 @@ pub fn gate_leaves(w: &TownWall, g: &TownGate) -> Vec<GateLeaf> {
 mod tests {
     use super::*;
     use crate::settlement::town::{plan_town, Culture, StreetKind, TownSite};
+
+    /// Near a gate the renderer and solids omit whole stretches. A separate
+    /// radius check at the walker would leave an invisible wall at the ends.
+    #[test]
+    fn wall_queries_obey_the_same_gate_gap_as_the_mesh() {
+        let w = TownWall {
+            kind: Rampart::Stone,
+            ring: vec![
+                -9., 0., -3., 0., 3., 0., 9., 0., 15., 0., 15., 12., -9., 12.,
+            ],
+            ring_y: vec![0.; 7],
+            gates: vec![TownGate {
+                x: 0.,
+                z: 0.,
+                angle: -FRAC_PI_2,
+                half: 4.,
+                road: 0,
+                y: 0.,
+            }],
+            towers: vec![], // isolate the curtain wall
+            height: 5.,
+            thick: 1.,
+            tower_h: 8.,
+            tower_half: 3.,
+        };
+        assert!(!stretch_stands(&w, 2));
+        assert!(!wall_blocks(&w, 7.5, 0., 0.4));
+        assert!(stretch_stands(&w, 3));
+        assert!(wall_blocks(&w, 10., 0., 0.4));
+    }
 
     /// Each wall piece lands in exactly one of the cells cut from
     /// [`wall_spots`], so a town drawn cell by cell has its whole wall. The

@@ -19,7 +19,7 @@ use super::clip::{
     Shape,
 };
 use super::farmland::{farmland_reach, plan_farmland, Farmland, FarmlandInput};
-use super::fixtures::fixture_clear;
+use super::fixtures::{fixture_clear, fixture_solid};
 use super::geom2::{
     chaikin, dist_sq_point_seg, ensure_ccw, min_area_rect, point_in_poly, poly_area, poly_bounds,
     poly_centroid, Poly,
@@ -462,7 +462,7 @@ impl<'a> TownSite<'a> {
 pub enum StreetKind {
     /// A road out (6 m).
     Road,
-    /// A lane between (4 m).
+    /// A lane between (4 m, or a full road width down to a quay).
     Lane,
     /// The town's edge (3 m).
     Track,
@@ -1092,6 +1092,17 @@ const FORGE_TOP: f64 = 2.7;
 /// The quench tub keeps this far along the front from the door's middle (m).
 const QUENCH_DOOR: f64 = 1.8;
 
+impl TownPlan {
+    /// From the market to the quay, including its ramp. This is the actual
+    /// reserved street used to cut plots and gates, in the outward direction.
+    pub fn harbour_way(&self) -> Option<&TownStreet> {
+        let approach = self.harbour.as_ref()?.approach();
+        self.streets
+            .iter()
+            .find(|s| s.kind == StreetKind::Lane && s.pts.ends_with(approach.as_flattened()))
+    }
+}
+
 /// Road, lane and edge-track widths (m).
 pub const ROAD_W: f64 = 6.0;
 /// Lane width (m).
@@ -1135,14 +1146,14 @@ fn first_min<T, K: PartialOrd>(
 struct Fixer<'w> {
     list: Vec<Fixture>,
     wet: &'w dyn Fn(f64, f64) -> bool,
-    /// The quay: the water under its paving is no matter.
-    quay: Option<Poly>,
+    /// The quay and its reserved market street. Mutate only via Fixer::add.
+    quay: Option<(&'w HarbourPlan, &'w [f64])>,
 }
 
 impl Fixer<'_> {
     fn wet_at(&self, x: f64, z: f64) -> bool {
         wet_near(self.wet, x, z, FIXTURE_REACH)
-            && !self.quay.as_ref().is_some_and(|q| point_in_poly(q, x, z))
+            && !self.quay.is_some_and(|(h, _)| point_in_poly(&h.quay, x, z))
     }
     fn add(
         &mut self,
@@ -1203,6 +1214,22 @@ impl Fixer<'_> {
                 {
                     continue;
                 }
+                // Keep a continuous walking lane down the middle, including
+                // the mouths of the street in the market and on the quay.
+                // Try another nudge before giving up this fixture's place.
+                if let Some((h, way)) = self.quay {
+                    if let Some((a, b)) = fixture_solid(kind) {
+                        let reach = if kind == FixtureKind::Washline {
+                            FIXTURE_REACH
+                        } else {
+                            a.hypot(b)
+                        };
+                        if h.blocks_approach(f.x, f.z) || dist_to_line(way, f.x, f.z) < 1.15 + reach
+                        {
+                            continue;
+                        }
+                    }
+                }
                 self.list.push(f);
                 return;
             }
@@ -1221,19 +1248,19 @@ const QUAY_NEAR: f64 = 30.0;
 /// The way from the market down to the quay: from the market's middle to the quay's middle, a little bent.
 fn harbour_way(market: &[f64], h: &HarbourPlan) -> Poly {
     let [mx, mz] = poly_centroid(market);
-    let i = (h.edge.len() / 2) / 2;
-    // To the quay's back edge, then a few metres onto it, so the way meets the paving.
-    let qx = h.back[i * 2] + h.out[i * 2] * 4.0;
-    let qz = h.back[i * 2 + 1] + h.out[i * 2 + 1] * 4.0;
+    // Aim at the foot of the ramp, then walk squarely up its centre.
+    let [[qx, qz], end] = h.approach();
     let l = (qx - mx).hypot(qz - mz).max(1e-6);
     let k = ((l / 14.0).round() as usize).max(2);
     let mut pts = Vec::new();
-    for j in 0..=k {
+    for j in 0..k {
         let t = j as f64 / k as f64;
         let bend = (t * PI).sin() * 6.0f64.min(l * 0.05);
         pts.push(mx + (qx - mx) * t - ((qz - mz) / l) * bend);
         pts.push(mz + (qz - mz) * t + ((qx - mx) / l) * bend);
     }
+    pts.extend([qx, qz]);
+    pts.extend(end);
     pts
 }
 
@@ -1337,7 +1364,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         } else {
             0.0
         };
-    let roads: Vec<Poly> = dirs
+    let mut roads: Vec<Poly> = dirs
         .iter()
         .enumerate()
         .map(|(i, &d)| {
@@ -1362,6 +1389,18 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         wet,
         height,
     );
+    // A town by the sea: its quay along the waterline, piers out over the water, and a way down from the market to it.
+    let depth = |x: f64, z: f64| site.water.map_or(0.0, |w| w(x, z));
+    let harbour = site
+        .harbour
+        .as_ref()
+        .and_then(|h| plan_harbour(h, cx, cz, radius, height, &depth, 1.15, 30.0));
+    // Every approach through the wall belongs in this list before the
+    // ring is placed. Only the country roads continue through the fields.
+    let through = roads.len();
+    if let Some(h) = &harbour {
+        roads.push(harbour_way(&market, h));
+    }
     // A wall (a capital's, or the site's), a little outside the edge, a gate
     // on each road. Edge, wall, towers and gates stand dry: where a brook
     // between two rays still crosses them, the town draws back from it.
@@ -1369,16 +1408,19 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         Some(rules) => {
             let kind = site.culture.rampart;
             let build = |o: &Poly| town_wall(o, &roads, rules, ROAD_W, height, kind);
-            keep_dry(&mut outline, cx, cz, wet, Some(&build), rules.out)
+            // A dry stone quay can itself cut through the curtain wall.
+            // Draw the wall and flanking towers inland of its paving and
+            // ramp so the gate opens onto the approach, never on a pier.
+            let keep_clear = |x, z| {
+                wet(x, z)
+                    || harbour
+                        .as_ref()
+                        .is_some_and(|h| point_in_poly(&h.quay, x, z) || h.blocks_approach(x, z))
+            };
+            keep_dry(&mut outline, cx, cz, &keep_clear, Some(&build), rules.out)
         }
         None => keep_dry(&mut outline, cx, cz, wet, None, 0.0),
     };
-    // A town by the sea: its quay along the waterline, piers out over the water, and a way down from the market to it.
-    let depth = |x: f64, z: f64| site.water.map_or(0.0, |w| w(x, z));
-    let harbour = site
-        .harbour
-        .as_ref()
-        .and_then(|h| plan_harbour(h, cx, cz, radius, height, &depth, 1.15, 30.0));
     // The town comes down to its quay (the outline keeps short of the water, the quay runs along it).
     if let Some(h) = &harbour {
         let joined = union(&[outline.clone(), h.quay.clone()]);
@@ -1389,13 +1431,17 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             outline = ensure_ccw(big.outer.clone());
         }
     }
-    let harbour_way = harbour.as_ref().map(|h| harbour_way(&market, h));
 
     // 4. The ground between: the outline less roads, market and edge track, split by lanes.
     let mut streets: Vec<TownStreet> = roads
         .iter()
-        .map(|pts| TownStreet {
-            kind: StreetKind::Road,
+        .enumerate()
+        .map(|(i, pts)| TownStreet {
+            kind: if i == through {
+                StreetKind::Lane
+            } else {
+                StreetKind::Road
+            },
             pts: pts.clone(),
             width: ROAD_W,
             closed: false,
@@ -1414,20 +1460,8 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         Cap::Round,
     ));
     open_polys.push(market.clone());
-    if let (Some(h), Some(way)) = (&harbour, &harbour_way) {
-        streets.push(TownStreet {
-            kind: StreetKind::Lane,
-            pts: way.clone(),
-            width: ROAD_W,
-            closed: false,
-        });
+    if let Some(h) = &harbour {
         open_polys.push(h.quay.clone());
-        open_polys.extend(shapes_to_polys(&stroke_polylines(
-            std::slice::from_ref(way),
-            ROAD_W / 2.0,
-            Join::Round,
-            Cap::Round,
-        )));
     }
     let open = union(&open_polys);
     let sectors = difference(std::slice::from_ref(&outline), &shapes_to_polys(&open));
@@ -1491,7 +1525,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     let mut fx = Fixer {
         list: Vec::new(),
         wet,
-        quay: harbour.as_ref().map(|h| h.quay.clone()),
+        quay: harbour.as_ref().map(|h| (h, roads[through].as_slice())),
     };
     let dist = |x: f64, z: f64| s.inner.max((x - cx).hypot(z - cz) / radius * s.spread);
     let near = |b: &Shape| {
@@ -1599,7 +1633,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
     let mut tr = rng.fork(&["trades".into()]);
     let near_market = |b: &TownBuilding| dist_to_poly(&market, b.door[0], b.door[1]);
     let on_road = |b: &TownBuilding| {
-        roads
+        roads[..through]
             .iter()
             .map(|r| dist_to_line(r, b.door[0], b.door[1]))
             .fold(f64::INFINITY, f64::min)
@@ -3487,6 +3521,57 @@ pub fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
 #[cfg(test)]
 mod invariants {
     use super::*;
+
+    /// The market street used to be cut after the ring, behind a solid wall.
+    #[test]
+    #[ignore = "full"]
+    fn the_market_street_reaches_the_quay_through_an_open_gate() {
+        use super::super::{
+            fixtures::fixture_blocks,
+            town_wall::{inside_wall, wall_blocks},
+        };
+
+        let height = |_: f64, z: f64| (82.0 - z) * if z > 82.0 { 0.4 } else { 0.05 };
+        let depth = |x, z| -height(x, z);
+        let mut site = TownSite::new(3, 0.0, 0.0, 2.0, &height);
+        site.radius = Some(90.0);
+        site.roads = Some(vec![0.0, PI]);
+        site.water = Some(&depth);
+        site.harbour = Some(HarbourSite {
+            x: 0.0,
+            z: 82.0,
+            dx: 0.0,
+            dz: 1.0,
+        });
+        site.wall = Some(WallRules {
+            out: 6.0,
+            height: 5.0,
+            every: 38.0,
+        });
+        let plan = plan_town(&site);
+        let w = plan.wall.as_ref().unwrap();
+        let way = plan.harbour_way().expect("a street to the quay");
+        assert!(w
+            .gates
+            .iter()
+            .any(|g| std::ptr::eq(&plan.streets[g.road], way)));
+        let pts = &way.pts;
+        assert!(inside_wall(w, pts[0], pts[1]));
+        assert!(!inside_wall(w, pts[pts.len() - 2], pts[pts.len() - 1]));
+        for a in pts.windows(4).step_by(2) {
+            let (dx, dz) = (a[2] - a[0], a[3] - a[1]);
+            let n = (dx.hypot(dz) * 2.0).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let t = k as f64 / n as f64;
+                let (x, z) = (a[0] + t * dx, a[1] + t * dz);
+                assert!(!wall_blocks(w, x, z, 0.4), "wall at {x},{z}");
+                assert!(
+                    !plan.fixtures.iter().any(|f| fixture_blocks(f, x, z, 0.4)),
+                    "fixture at {x},{z}"
+                );
+            }
+        }
+    }
 
     /// No two buildings overlap, and none stands on a road or lane; a
     /// village has its temple, inn and smithy.
