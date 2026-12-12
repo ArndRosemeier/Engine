@@ -299,6 +299,10 @@ mod tests {
         .expect("GPU adapter");
         let depth = adapter.features() & wgpu::Features::DEPTH32FLOAT_STENCIL8;
         crate::render::stencil::choose_depth_format(!depth.is_empty());
+        crate::render::stencil::init_scene_samples(crate::render::choose_scene_samples(
+            &adapter,
+            Some(1),
+        ));
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: depth,
             required_limits: crate::render::renderer_setup::scene_limits(&adapter),
