@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.304 (2026-12-12)
+
+- Town fixes from Grom-Vash: an open (walk-in) building's heavy door no longer leaves its iron straps floating as bars across the doorway, and back yards fence each shared edge once, never cross their fences and leave thin scraps unfenced (no more fence mazes).
+
 ## 0.303 (2026-12-12)
 
 - A lamp carried close to a body (a belt lantern, a torch in hand) is no longer blocked by that body: Lamp::carried_by(hero), and lamps mounted with attach_lamp/attach_lamp_to_bone ignore their carrier by themselves. The lamps example's walker now loads its model and has a walker view.

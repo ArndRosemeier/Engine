@@ -3353,8 +3353,12 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                                 shade_rgb(l.stone, 0.9),
                             );
                         }
-                        // Iron studs and straps on the door.
+                        // Iron studs and straps on the door: on its leaf, so
+                        // none when drawn open (they would float across the doorway).
                         for tv in [t0 + 0.4, t0 + (t1 - t0) * 0.5, t1 - 0.35] {
+                            if o.open {
+                                break;
+                            }
                             o.tube(
                                 run.p(s0 + 0.06, tv, -0.1),
                                 run.p(s1 - 0.06, tv, -0.1),
@@ -4715,6 +4719,41 @@ mod tests {
         }
         assert!(count[1] >= 3 && count[2] >= 3, "quarters {count:?}");
         assert!(count[0] > count[1] && count[0] > count[2]);
+    }
+
+    /// A heavy (orc, dwarf) door drawn open to be walked into keeps its stone
+    /// frame but has no iron straps: they belong on the leaf, and floated
+    /// as bars across the empty doorway (Grom-Vash's hall, 2026-12-12).
+    #[test]
+    fn open_heavy_door_has_no_straps_across_the_doorway() {
+        let data: Value = serde_json::from_str(include_str!("testdata_meshes.json")).unwrap();
+        let iron = |m: &BuildingMesh| m.mat.iter().filter(|k| **k == BuildingMat::Iron).count();
+        let mut doors = 0;
+        for case in data.as_array().unwrap() {
+            let mut b = building(&case["b"]);
+            let s = house_shape(&b);
+            if b.kind == BuildingKind::Temple
+                || !s.storeys[0]
+                    .walls
+                    .iter()
+                    .any(|w| w.opens.iter().any(|q| q.door))
+            {
+                continue;
+            }
+            doors += 1;
+            b.style.heavy = true;
+            let shut = building_mesh_with(&b, [b.cx, 0.0, b.cz], true, false);
+            let open = open_building_mesh(&b, [b.cx, 0.0, b.cz], true, false);
+            // The straps go with the leaf.
+            assert!(
+                iron(&open) < iron(&shut),
+                "open {} shut {}",
+                iron(&open),
+                iron(&shut)
+            );
+            break;
+        }
+        assert_eq!(doors, 1);
     }
 
     /// The meshes match the TypeScript generator's: vertex and triangle
