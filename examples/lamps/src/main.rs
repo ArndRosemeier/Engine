@@ -9,11 +9,12 @@
 //! - N and M: an hour earlier or later.
 //!
 //! `ENGINE_SKY_HOUR=21.5` sets the time (dusk is around 19.5),
-//! `ENGINE_LAMPS_VIEW=street|fire|above|cellar|cellar_east` picks a starting view (the
+//! `ENGINE_LAMPS_VIEW=street|fire|above|cellar|cellar_east|walker` picks a starting view (the
 //! cellar is a closed stone room with one torch: what you see behind the
 //! pillar is lamplight bounced off the walls, `ENGINE_GI_LAMPS=0` without),
 //! `ENGINE_LAMPS_WEATHER=fog|rain` brings mist or rain: the lamps light the
-//! air around them, shadows included.
+//! air around them, shadows included. The walker's own body does not block
+//! the lantern it carries (`Lamp::carried_by`); `walker` follows it.
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -174,8 +175,11 @@ fn main() -> EngineResult<()> {
         Some("above") => (home + Vec3::new(-22.0, 18.0, -22.0), 45.0, -32.0),
         _ => (home + Vec3::new(-14.0, 3.0, -16.0), 38.0, -8.0),
     };
+    let follow_walker = setting("ENGINE_LAMPS_VIEW").as_deref() == Some("walker");
     let mut camera = FlyCamera::new(eye, yaw, pitch).with_speed(8.0);
-    let character = AnimatedModel::load(CHARACTER)
+    // The model lives beside another example: let the load reach it.
+    let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let character = AnimatedModel::load_with(CHARACTER, examples, &EngineLimits::default())
         .map_err(|e| eprintln!("lamps: no character ({e}), the lantern walks alone"))
         .ok();
     let mut character = character;
@@ -333,13 +337,14 @@ fn main() -> EngineResult<()> {
                 world.play_animation(id, "walk")?;
                 walker = Some(id);
             }
-            walker_lamp = Some(
-                world.add_lamp(
-                    Lamp::point(home, rgb(255, 200, 120), 3.0, 9.0)
-                        .shadows(true)
-                        .flicker(0.15),
-                )?,
-            );
+            let mut lantern = Lamp::point(home, rgb(255, 200, 120), 3.0, 9.0)
+                .shadows(true)
+                .flicker(0.15);
+            if let Some(id) = walker {
+                // Its own body would shadow half the square.
+                lantern = lantern.carried_by(id);
+            }
+            walker_lamp = Some(world.add_lamp(lantern)?);
         }
         time += frame.dt;
         camera.update_above(world, frame, gy);
@@ -357,6 +362,10 @@ fn main() -> EngineResult<()> {
         if let Some(id) = walker {
             let yaw = heading.x.atan2(heading.z).to_degrees();
             world.set_place(id, Place::new(feet.x, feet.y, feet.z).yaw_deg(yaw)?)?;
+            if follow_walker {
+                // Behind and above, where its body's shadow would fall.
+                world.look_follow(feet + Vec3::Y * 0.8, yaw, 5.0, 2.6);
+            }
         }
         if let Some(lamp) = walker_lamp {
             let side = Vec3::new(heading.z, 0.0, -heading.x);

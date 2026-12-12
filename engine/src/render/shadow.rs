@@ -2128,7 +2128,12 @@ impl ShadowGpu {
             world
                 .lamps()
                 .filter(|(_, _, space)| *space == live)
-                .map(|(id, lamp, _)| (id.0, *lamp)),
+                .map(|(id, lamp, _)| {
+                    let mut lamp = *lamp;
+                    // A lamp riding on a character is not blocked by it.
+                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
+                    (id.0, lamp)
+                }),
             eye,
             world.time(),
             lamp_shadow_budget_env().unwrap_or(world.lamp_shadow_budget()),

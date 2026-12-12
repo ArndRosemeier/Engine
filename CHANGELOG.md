@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.302 (2026-12-12)
+
+- A lamp carried close to a body (a belt lantern, a torch in hand) is no longer blocked by that body: Lamp::carried_by(hero), and lamps mounted with attach_lamp/attach_lamp_to_bone ignore their carrier by themselves. The lamps example's walker now loads its model and has a walker view.
+
 ## 0.301 (2026-12-12)
 
 - The `target_top` spell anchor keeps overhead signs a steady height above short and tall characters.

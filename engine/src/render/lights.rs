@@ -11,6 +11,7 @@
 //! point lamp, one for a spotlight.
 
 use crate::lamps::{Lamp, LampShape, MAX_SHADOW_LAMPS};
+use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec3};
 
 pub const MAX_LAMPS: usize = 256;
@@ -53,6 +54,9 @@ pub struct LampFrame {
     pub origin1: Vec3,
     /// View-projection of each shadow layer, in layer order.
     pub shadow_views: Vec<Mat4>,
+    /// For each shadow layer, the body that does not cast into it: the
+    /// carrier of that layer's lamp ([`Lamp::shadow_ignore`]).
+    pub shadow_ignores: Vec<Option<EntityId>>,
     /// The layer of the rain view ([`rain_view`]), when there is one.
     pub rain_layer: Option<u32>,
 }
@@ -169,6 +173,7 @@ pub fn build_frame(
     if let Some(view) = rain {
         frame.rain_layer = Some(0);
         frame.shadow_views.push(view);
+        frame.shadow_ignores.push(None);
     }
     let mut shadowed = 0;
     for (_, _, lamp, intensity) in &chosen {
@@ -186,17 +191,21 @@ pub fn build_frame(
                         frame
                             .shadow_views
                             .extend(cube_views(lamp.position, lamp.range));
+                        frame.shadow_ignores.extend([lamp.shadow_ignore; 6]);
                     }
                     LampShape::Spot {
                         direction,
                         angle_deg,
                         ..
-                    } => frame.shadow_views.push(spot_view(
-                        lamp.position,
-                        direction,
-                        angle_deg,
-                        lamp.range,
-                    )),
+                    } => {
+                        frame.shadow_views.push(spot_view(
+                            lamp.position,
+                            direction,
+                            angle_deg,
+                            lamp.range,
+                        ));
+                        frame.shadow_ignores.push(lamp.shadow_ignore);
+                    }
                 }
             }
         }
@@ -597,6 +606,8 @@ pub struct LampResources {
     pub layer_binds: Vec<wgpu::BindGroup>,
     /// This frame's shadow views (one per used layer).
     pub frame_views: Vec<Mat4>,
+    /// This frame's body left out of each layer (see [`LampFrame::shadow_ignores`]).
+    pub frame_ignores: Vec<Option<EntityId>>,
     /// The view each layer was last drawn with (see
     /// `World::set_lamp_shadow_refresh`).
     pub drawn: Vec<Option<Mat4>>,
@@ -690,6 +701,7 @@ impl LampResources {
             layer_bufs,
             layer_binds,
             frame_views: Vec::new(),
+            frame_ignores: Vec::new(),
             drawn: vec![None; SHADOW_LAYERS],
         }
     }
@@ -726,6 +738,7 @@ impl LampResources {
             queue.write_buffer(buf, 0, &bytes);
         }
         self.frame_views.clone_from(&frame.shadow_views);
+        self.frame_ignores.clone_from(&frame.shadow_ignores);
         frame.lamps.len()
     }
 }
@@ -777,6 +790,31 @@ mod tests {
         assert!(near_a.contains(&a) && !near_a.contains(&far));
         assert!(near_far.contains(&far));
         assert!(read_cell(&f, Vec3::new(60.0, 1.0, 60.0)).is_empty());
+    }
+
+    #[test]
+    fn a_carried_lamp_leaves_its_carrier_out_of_its_own_layers_only() {
+        let body = EntityId::test(7);
+        let lamps = [
+            (
+                1,
+                Lamp::point(Vec3::new(0.2, 0.9, 0.0), Color::WHITE, 5.0, 8.0)
+                    .shadows(true)
+                    .carried_by(body),
+            ),
+            (
+                2,
+                Lamp::point(Vec3::new(3.0, 2.0, 0.0), Color::WHITE, 4.0, 8.0).shadows(true),
+            ),
+        ];
+        let rain = rain_view(Vec3::ZERO);
+        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| {
+            true
+        });
+        assert_eq!(f.shadow_ignores.len(), f.shadow_views.len());
+        assert_eq!(f.shadow_ignores[0], None, "the rain view");
+        assert!(f.shadow_ignores[1..7].iter().all(|i| *i == Some(body)));
+        assert!(f.shadow_ignores[7..13].iter().all(|i| i.is_none()));
     }
 
     #[test]

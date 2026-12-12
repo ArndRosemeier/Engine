@@ -1136,6 +1136,11 @@ See `examples/glow_cave` (`GLOW_VIEW=wide|jellies|veins|wisps|ceiling`).
 `Lamp::spot(pos, direction, angle_deg, color, intensity, range)` for your own;
 add `.shadows(true)` and `.flicker(0.4)`. Move a carried lantern with
 `set_lamp_position`, change anything with `set_lamp`, `remove_lamp` when done.
+A lamp carried close to a body (a belt lantern, a torch in hand) takes
+`.carried_by(hero)`: the bearer's own animated body then casts no shadow from
+it, instead of darkening half the world (walls, trees and other people still
+do). A lamp mounted with `attach_lamp`/`attach_lamp_to_bone` does this by
+itself. `ENGINE_LAMPS_VIEW=walker` follows the lantern-bearer.
 Hundreds of lamps are fine (each pixel only looks at the lamps that reach it);
 shadows go to the lamps that matter most this frame, 4 by default
 (`set_lamp_shadow_budget`, up to 8). Each face of a lamp's shadow is drawn
