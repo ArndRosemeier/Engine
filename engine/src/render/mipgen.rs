@@ -262,12 +262,12 @@ impl MipGen {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::mesh::AlbedoMap;
     use crate::render::material::{mip_chain, upload_map};
 
-    fn read_level(
+    pub(in crate::render) fn read_level(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,

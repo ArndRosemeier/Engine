@@ -252,13 +252,7 @@ impl Renderer {
         }
 
         self.mark_scene(pass, stamp, SceneMark::Terrain);
-        pass.set_pipeline(if portal_mask {
-            &self.skinned.opaque_portal
-        } else if nowrite {
-            &self.skinned.opaque_nowrite
-        } else {
-            &self.skinned.opaque
-        });
+        let mut bound_read_only = None;
         for (id, anim) in world.animated_entities() {
             if anim.space() != space || world.room_hidden(*id) {
                 continue;
@@ -278,6 +272,17 @@ impl Renderer {
             };
             pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
+                let read_only = skinned::prepassed(mesh.solid, nowrite);
+                if bound_read_only != Some(read_only) {
+                    pass.set_pipeline(if portal_mask {
+                        &self.skinned.opaque_portal
+                    } else if read_only {
+                        &self.skinned.opaque_nowrite
+                    } else {
+                        &self.skinned.opaque
+                    });
+                    bound_read_only = Some(read_only);
+                }
                 pass.set_bind_group(1, &mesh.albedo_bind, &[]);
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                 pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));

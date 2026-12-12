@@ -109,7 +109,7 @@ pub struct StaticSkinnedVertex {
 const _: () = assert!(std::mem::size_of::<StaticSkinnedVertex>() == 36);
 
 impl StaticSkinnedVertex {
-    /// Color and UV for shaded, cutout depth, and cutout motion passes.
+    /// Color and UV for shaded and cutout motion passes.
     pub const SHADED_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<StaticSkinnedVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -514,10 +514,10 @@ pub fn upload_cloth_binds(device: &wgpu::Device, binds: &[ClothBind]) -> wgpu::B
     })
 }
 
-/// Whether `mesh` is completely opaque (no vertex alpha < 0.999 and no albedo
+/// Whether `mesh` is completely opaque (no vertex alpha < 1 and no albedo
 /// texel alpha < 255), so depth prepass and motion vectors can skip alpha tests.
 pub fn skin_mesh_is_solid(mesh: &SkinMesh) -> bool {
-    if mesh.colors.iter().any(|c| c.w < 0.999) {
+    if mesh.colors.iter().any(|c| c.w < 1.0) {
         return false;
     }
     match &mesh.albedo {
@@ -526,9 +526,16 @@ pub fn skin_mesh_is_solid(mesh: &SkinMesh) -> bool {
     }
 }
 
+/// Only solids have guaranteed full coverage. A card's depth must be written
+/// with its colour: minification, dither and hardware alpha-to-coverage can
+/// leave some samples open even when a separate depth shader saw a solid texel.
+pub(super) fn prepassed(solid: bool, prepass: bool) -> bool {
+    solid && prepass
+}
+
 /// Pre-skinned world, depth-prepass, and cutout motion-vector shaders.
 /// Reads deformed `(position, normal)` from `deformed[cur_slot]` directly.
-const SKINNED_SHADER: &str = r#"
+const SKIN_SURFACE: &str = r#"
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
 
@@ -564,29 +571,6 @@ fn vs_main(v: VsIn) -> VsOut {
     return out;
 }
 
-struct DepthCutoutIn {
-    @location(0) position: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) uv: vec2<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
-};
-
-struct DepthCutoutOut {
-    @builtin(position) @invariant clip: vec4<f32>,
-    @location(0) color_a: f32,
-    @location(1) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_depth_cutout(v: DepthCutoutIn) -> DepthCutoutOut {
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    let world = model * vec4<f32>(v.position, 1.0);
-    return DepthCutoutOut(u.view_proj * world, v.color.a, v.uv);
-}
-
 struct DepthSolidIn {
     @location(0) position: vec3<f32>,
     @location(6) m0: vec4<f32>,
@@ -602,6 +586,23 @@ fn vs_depth_solid(v: DepthSolidIn) -> @builtin(position) @invariant vec4<f32> {
     return u.view_proj * world;
 }
 
+// One alpha decision for shaded fragments and their motion. Only the shaded
+// pass can turn alpha into the hardware's per-sample coverage under MSAA.
+fn skin_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex_a: f32, pixel: vec2<f32>) -> vec4<f32> {
+    let texel = textureSampleGrad(albedo_tex, albedo_sampler, uv, dx, dy);
+    let alpha = vertex_a * texel.a;
+    if SKIN_ALPHA_DITHER {
+        let hash = fract(dot(floor(pixel), vec2<f32>(0.06711056, 0.00583715)));
+        let cut = fract(52.9829189 * hash + u.dither_frame * 0.618034);
+        if alpha < clamp(cut, 0.02, 0.98) {
+            discard;
+        }
+    }
+    return vec4<f32>(texel.rgb, alpha);
+}
+"#;
+
+const SKINNED_SHADER: &str = r#"
 struct EyeSurface {
     uv: vec2<f32>,
     occlusion: f32,
@@ -729,21 +730,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if any(mat.scatter.rgb > vec3<f32>(0.0)) {
         curvature = length(fwidth(geo_n)) / max(length(abs(dp_x) + abs(dp_y)), 1e-6);
     }
-    let texel = textureSampleGrad(albedo_tex, albedo_sampler, tex_uv, duv_x, duv_y);
-    var base = in.color * texel;
-    // Under MSAA alpha becomes coverage (soft lashes, hair cards). Without it
-    // the cut moves per pixel and frame (hashed alpha), so TAA blends a
-    // strand's soft edge and thin tip instead of cutting it at half: hair
-    // and brows keep their wisps rather than turning to jagged ribbons.
-    var cut = SKIN_ALPHA_CUT;
-    if SKIN_ALPHA_DITHER {
-        cut = fract(52.9829189 * fract(dot(floor(in.clip.xy), vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
-        cut = clamp(cut, 0.02, 0.98);
-    }
-    if base.a < cut {
-        discard;
-    }
-    base = vec4<f32>(base.rgb * eye_occ, base.a);
+    let texel = skin_texel(tex_uv, duv_x, duv_y, in.color.a, in.clip.xy);
+    let base = vec4<f32>(in.color.rgb * texel.rgb * eye_occ, texel.a);
     let lod_k = exp2(u.weathering.w);
     let duv_x_lod = duv_x * lod_k;
     let duv_y_lod = duv_y * lod_k;
@@ -775,16 +763,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         + material_emission_grad(in.uv, duv_x_lod, duv_y_lod)
         + catchlight;
     return vec4<f32>(hdr_safe(haze(lit, in.world_p)), base.a);
-}
-
-// Cutout depth prepass: only texels the shaded pass covers on every sample, so
-// see-through parts (lash cards, hair strands) never hide what is behind.
-@fragment
-fn fs_depth(in: DepthCutoutOut) {
-    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
-    if in.color_a * texel.a < 0.999 {
-        discard;
-    }
 }
 
 // Motion vectors (see `super::motion`): how far each covered pixel's
@@ -839,15 +817,7 @@ fn vs_velocity(v: VelIn) -> VelOut {
 // motion lands only where the strand was drawn.
 @fragment
 fn fs_velocity(in: VelOut) -> @location(0) vec4<f32> {
-    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
-    var cut = SKIN_ALPHA_CUT;
-    if SKIN_ALPHA_DITHER {
-        cut = fract(52.9829189 * fract(dot(floor(in.clip.xy), vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
-        cut = clamp(cut, 0.02, 0.98);
-    }
-    if in.color_a * texel.a < cut {
-        discard;
-    }
+    _ = skin_texel(in.uv, dpdx(in.uv), dpdy(in.uv), in.color_a, in.clip.xy);
     let cur = in.cur.xy / in.cur.w;
     let prev = in.prev.xy / in.prev.w;
     return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
@@ -906,8 +876,7 @@ fn fs_velocity_solid(in: VelSolidOut) -> @location(0) vec4<f32> {
 /// The skinned shaders' whole source for a world pass with `samples` MSAA samples.
 fn skinned_source(samples: u32) -> String {
     format!(
-        "const SKIN_ALPHA_CUT: f32 = {};\nconst SKIN_ALPHA_DITHER: bool = {};\n{}{SKINNED_SHADER}{}",
-        if samples > 1 { "0.0" } else { "0.5" },
+        "const SKIN_ALPHA_DITHER: bool = {};\n{}{SKIN_SURFACE}{SKINNED_SHADER}{}",
         samples == 1,
         super::pipeline::scene_shader_prefix(),
         super::material::material_wgsl(1)
@@ -928,8 +897,6 @@ pub struct SkinnedPipelines {
     /// After a depth prepass: same shading, depth test only (restores Early-Z).
     pub opaque_nowrite: wgpu::RenderPipeline,
     pub opaque_portal: wgpu::RenderPipeline,
-    /// Cutout depth prepass (hair cards, eyelashes, cloth hems with alpha < 1).
-    pub depth_prepass: wgpu::RenderPipeline,
     /// Solid depth-only prepass (`fragment: None`, no albedo bind or texture fetch).
     pub depth_prepass_solid: wgpu::RenderPipeline,
     /// Writes motion vectors for cutout submeshes (none under MSAA).
@@ -1045,36 +1012,6 @@ pub fn create_skinned_pipelines(
         "skinned-opaque-portal",
         super::stencil::scene_depth_stencil_masked(),
     );
-    let depth_prepass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("skinned-depth-prepass"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_depth_cutout"),
-            buffers: &[
-                DeformedVertex::POS_LAYOUT,
-                StaticSkinnedVertex::SHADED_LAYOUT,
-                SkinnedInstanceRaw::CUR_LAYOUT,
-            ],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_depth"),
-            targets: &[],
-            compilation_options: Default::default(),
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            front_face: wgpu::FrontFace::Ccw,
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(super::stencil::scene_depth_stencil_unmasked()),
-        multisample: super::stencil::scene_multisample(false),
-        multiview: None,
-        cache: crate::render::pipeline_cache::get(device).as_ref(),
-    });
     let depth_prepass_solid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("skinned-depth-prepass-solid"),
         layout: Some(&depth_solid_layout),
@@ -1193,7 +1130,6 @@ pub fn create_skinned_pipelines(
         opaque,
         opaque_nowrite,
         opaque_portal,
-        depth_prepass,
         depth_prepass_solid,
         velocity,
         velocity_solid,
@@ -1960,6 +1896,10 @@ impl GpuSkinnedEntity {
 }
 
 #[cfg(test)]
+#[path = "skinned_coverage.rs"]
+mod coverage;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::anim::MeshMorph;
@@ -2056,6 +1996,17 @@ mod tests {
     }
 
     #[test]
+    fn only_a_solid_skinned_surface_can_omit_its_shaded_depth_write() {
+        assert!(prepassed(true, true));
+        assert!(!prepassed(true, false));
+        assert!(!prepassed(false, true));
+        assert!(!prepassed(false, false));
+        // A second alpha prepass cannot reproduce hardware per-sample coverage.
+        assert!(!SKIN_SURFACE.contains("fn vs_depth_cutout"));
+        assert!(!SKINNED_SHADER.contains("fn fs_depth"));
+    }
+
+    #[test]
     fn solid_submesh_tagging_detects_vertex_and_texture_alpha() {
         let mut mesh = crate::anim::tests::morph_model(Vec::new(), &[]).meshes[0].clone();
         assert!(
@@ -2078,6 +2029,8 @@ mod tests {
         assert!(!skin_mesh_is_solid(&mesh), "cutout albedo is not solid");
 
         mesh.albedo = None;
+        mesh.colors[0].w = 0.999;
+        assert!(!skin_mesh_is_solid(&mesh), "only exact opacity is solid");
         mesh.colors[0].w = 0.5;
         assert!(
             !skin_mesh_is_solid(&mesh),
