@@ -781,7 +781,7 @@ impl World {
         let color = element_color(plan, element);
         let mut h = crate::building::Hash(self.rubble.seed ^ (element as u64) << 8 ^ salt as u64);
         self.rubble.seed = self.rubble.seed.wrapping_add(0x9e37_79b9);
-        let set = &templates()[(h.next() % templates().len() as u64) as usize];
+        let set = &templates()[(h.next_u64() % templates().len() as u64) as usize];
         // Big panels break into more, smaller lumps.
         let lumps = ((size.max_element() / 1.6).ceil() as usize).clamp(1, 3);
         for lump in 0..lumps {

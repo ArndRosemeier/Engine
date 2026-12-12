@@ -1,0 +1,141 @@
+//! Seeded randomness and small hashes, one copy for the whole engine and
+//! the games on it. Every function here is the same on every machine, so a
+//! seed always gives the same tree, town, swarm or sound.
+//!
+//! - [`SplitMix64`]: a tiny generator for streams of numbers (0..1, ranges,
+//!   chances, points in a disc). [`splitmix64`] is its step on a bare `u64`.
+//! - [`xorshift64`]: a cheaper step for state kept as a bare `u64`.
+//! - [`lowbias32`], [`hash2i`], [`unit_of_u32`]: stateless hashes of
+//!   integers and grid cells.
+//!
+//! Use these instead of writing a generator into a module: a copy that drifts
+//! by one constant changes every seed's look without anyone noticing.
+
+/// One splitmix64 step: advances `state` and returns the next number.
+#[inline]
+pub fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// One xorshift64 step (13, 7, 17): advances `state` and returns it. The
+/// state must not be 0.
+#[inline]
+pub fn xorshift64(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+/// The top 24 bits of `bits` as a number in `0..1`.
+#[inline]
+pub fn unit_of_u64(bits: u64) -> f32 {
+    (bits >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The top 24 bits of `bits` as a number in `0..1`.
+#[inline]
+pub fn unit_of_u32(bits: u32) -> f32 {
+    (bits >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// A seeded stream of numbers (splitmix64). The state is public so a caller
+/// can seed it however it always has: `SplitMix64(seed ^ salt)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SplitMix64(pub u64);
+
+impl SplitMix64 {
+    /// A stream that starts at `state`.
+    pub fn new(state: u64) -> Self {
+        Self(state)
+    }
+
+    /// The next 64 random bits.
+    #[inline]
+    pub fn next_u64(&mut self) -> u64 {
+        splitmix64(&mut self.0)
+    }
+
+    /// A number in `0..1`.
+    #[inline]
+    pub fn unit(&mut self) -> f32 {
+        unit_of_u64(self.next_u64())
+    }
+
+    /// A number in `lo..hi`.
+    #[inline]
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.unit()
+    }
+
+    /// True with probability `p`.
+    #[inline]
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.unit() < p
+    }
+
+    /// A whole number in `lo..=hi`.
+    #[inline]
+    pub fn int(&mut self, lo: u32, hi: u32) -> u32 {
+        lo + (self.unit() * (hi - lo + 1) as f32) as u32
+    }
+
+    /// A point evenly spread over the unit disc, as `(x, z)`.
+    pub fn disc(&mut self) -> (f32, f32) {
+        let a = self.unit() * std::f32::consts::TAU;
+        let r = self.unit().sqrt();
+        (a.cos() * r, a.sin() * r)
+    }
+}
+
+/// 32-bit integer hash (lowbias32 by Chris Wellons).
+#[inline]
+pub fn lowbias32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    x
+}
+
+/// Hash of the integer cell `(x, y)` under `seed` (lowbias32 based; bit for
+/// bit the same as AssetGenerator's `@futuremagic/core` `hash2i`).
+#[inline]
+pub fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
+    lowbias32(
+        seed ^ lowbias32(
+            (x as u32).wrapping_mul(0x27d4_eb2d) ^ lowbias32((y as u32).wrapping_mul(0x1656_67b1)),
+        ),
+    )
+}
+
+/// `t` eased from `e0` to `e1`: 0 below, 1 above, a smooth S between.
+#[inline]
+pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shared generator keeps the exact numbers of the copies it replaced
+    /// (seeds would otherwise change every look made from them).
+    #[test]
+    fn splitmix64_keeps_its_reference_numbers() {
+        let mut s = SplitMix64(0);
+        assert_eq!(s.next_u64(), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(s.next_u64(), 0x6E78_9E6A_A1B9_65F4);
+        let mut x = 1u64;
+        assert_eq!(xorshift64(&mut x), 0x0000_0000_4082_2041);
+        assert_eq!(lowbias32(1), 0x6889_90C0);
+        let u = SplitMix64(7).unit();
+        assert!((0.0..1.0).contains(&u));
+    }
+}

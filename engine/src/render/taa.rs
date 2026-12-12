@@ -58,11 +58,7 @@ struct SharpenUniform {
 /// sharpened: none at full size, growing as fewer scene pixels feed each
 /// window pixel. `ENGINE_SHARPEN=<0..1>` sets it, to compare.
 pub fn sharpen_for(scale: f32) -> f32 {
-    if let Some(v) = std::env::var("ENGINE_SHARPEN")
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
-        .filter(|v| v.is_finite())
-    {
+    if let Some(v) = crate::env::number::<f32>("ENGINE_SHARPEN").filter(|v| v.is_finite()) {
         return v.clamp(0.0, 1.0);
     }
     ((1.0 - scale) * 2.5).clamp(0.0, 1.0)

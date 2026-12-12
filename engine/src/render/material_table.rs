@@ -26,12 +26,12 @@ pub const MATERIAL_TABLE_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BIND
 /// Whether binding only the used slots is switched off
 /// (`ENGINE_PARTIAL_TABLE=0`: every slot bound, unused ones to fallbacks).
 pub fn partial_disabled_by_env() -> bool {
-    std::env::var("ENGINE_PARTIAL_TABLE").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_PARTIAL_TABLE", true)
 }
 
 /// Whether texture arrays are switched off (`ENGINE_TEXTURE_ARRAYS=0`).
 pub fn disabled_by_env() -> bool {
-    std::env::var("ENGINE_TEXTURE_ARRAYS").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_TEXTURE_ARRAYS", true)
 }
 
 /// Whether texture arrays (dynamic `binding_array` indexing) are trusted on

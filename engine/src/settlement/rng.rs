@@ -4,15 +4,7 @@
 //! Rust as in TypeScript wherever the geometry library agrees.
 
 /// 32-bit integer hash (lowbias32 by Chris Wellons).
-pub fn hash32(x: u32) -> u32 {
-    let mut x = x;
-    x ^= x >> 16;
-    x = x.wrapping_mul(0x7feb_352d);
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x846c_a68b);
-    x ^= x >> 16;
-    x
-}
+pub use crate::rng::lowbias32 as hash32;
 
 /// Combines two hashes.
 pub fn hash_combine(a: u32, b: u32) -> u32 {
@@ -20,13 +12,7 @@ pub fn hash_combine(a: u32, b: u32) -> u32 {
 }
 
 /// Hash of an integer cell under a seed.
-pub fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
-    hash32(
-        seed ^ hash32(
-            (x as u32).wrapping_mul(0x27d4_eb2d) ^ hash32((y as u32).wrapping_mul(0x1656_67b1)),
-        ),
-    )
-}
+pub use crate::rng::hash2i;
 
 /// A hash as a float in [0, 1).
 pub fn hash_to_float(h: u32) -> f64 {

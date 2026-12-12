@@ -126,9 +126,7 @@ pub struct GiFrame {
 /// `ENGINE_GI_LAMPS=0` leaves lamps out of the bounce (for comparisons);
 /// another number scales it.
 pub fn lamps_env_scale() -> f32 {
-    std::env::var("ENGINE_GI_LAMPS")
-        .ok()
-        .and_then(|v| v.trim().parse::<f32>().ok())
+    crate::env::number::<f32>("ENGINE_GI_LAMPS")
         .filter(|s| s.is_finite() && *s >= 0.0)
         .unwrap_or(1.0)
 }

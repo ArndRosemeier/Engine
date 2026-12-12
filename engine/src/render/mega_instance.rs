@@ -40,7 +40,7 @@ const INSTANCE_SIZE: u64 = std::mem::size_of::<InstanceRaw>() as u64;
 /// Whether mega-buffer GPU-driven instancing is switched off
 /// (`ENGINE_MEGA_INSTANCES=0`).
 pub(crate) fn disabled_by_env() -> bool {
-    std::env::var("ENGINE_MEGA_INSTANCES").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_MEGA_INSTANCES", true)
 }
 
 /// What, when unchanged (and no batch was patched), means the GPU descriptor

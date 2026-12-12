@@ -42,11 +42,8 @@ impl FrameClock {
     /// times; `ENGINE_FIXED_DT=0.016` hands out that step every frame, so
     /// two runs show the same frame (for picture comparisons).
     pub(crate) fn from_env() -> Self {
-        let mut clock =
-            Self::new(std::env::var("ENGINE_SMOOTH_DT").map_or(true, |v| v.trim() != "0"));
-        clock.fixed = std::env::var("ENGINE_FIXED_DT")
-            .ok()
-            .and_then(|v| v.trim().parse::<f32>().ok())
+        let mut clock = Self::new(crate::env::flag("ENGINE_SMOOTH_DT", true));
+        clock.fixed = crate::env::number::<f32>("ENGINE_FIXED_DT")
             .filter(|dt| dt.is_finite() && *dt > 0.0)
             .map(|dt| dt.min(MAX_DT));
         clock
@@ -115,13 +112,10 @@ pub(crate) struct FrameStats {
 
 impl FrameStats {
     pub(crate) fn from_env() -> Option<Self> {
-        std::env::var("ENGINE_FRAME_STATS")
-            .ok()
-            .filter(|v| v.trim() != "0")
-            .map(|_| Self {
-                samples: Vec::with_capacity(512),
-                since: 0.0,
-            })
+        crate::env::flag("ENGINE_FRAME_STATS", false).then(|| Self {
+            samples: Vec::with_capacity(512),
+            since: 0.0,
+        })
     }
 
     /// Returns whether it printed a line just now.

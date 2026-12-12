@@ -905,7 +905,7 @@ impl AudioOutput {
     /// Open the default output device for `scene`. Returns `None` (and the
     /// game stays silent) when there is no device or `ENGINE_AUDIO=0`.
     pub(crate) fn start(scene: &AudioScene) -> Option<Self> {
-        if std::env::var("ENGINE_AUDIO").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false")) {
+        if !crate::env::flag("ENGINE_AUDIO", true) {
             return None;
         }
         let (mixer, connected) = scene.mixer_handle();

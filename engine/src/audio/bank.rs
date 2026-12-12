@@ -126,11 +126,9 @@ fn build() -> Bank {
 /// Start decoding the bank in the background (once per process).
 pub(crate) fn warm() {
     STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new()
-            .name("engine-sound-bank".into())
-            .spawn(|| {
-                let _ = BANK.get_or_init(build);
-            });
+        let spawned = crate::parallel::spawn_background("engine-sound-bank", || {
+            let _ = BANK.get_or_init(build);
+        });
         if spawned.is_err() {
             let _ = BANK.get_or_init(build);
         }

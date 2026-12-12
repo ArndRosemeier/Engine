@@ -1442,10 +1442,7 @@ impl AnimatedModel {
 // --- small geometry and dice ---
 
 fn unit(rng: &mut u64) -> f32 {
-    *rng ^= *rng << 13;
-    *rng ^= *rng >> 7;
-    *rng ^= *rng << 17;
-    (*rng >> 40) as f32 / (1u64 << 24) as f32
+    crate::rng::unit_of_u64(crate::rng::xorshift64(rng))
 }
 
 fn range((lo, hi): (f32, f32), rng: &mut u64) -> f32 {

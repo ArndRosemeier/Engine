@@ -20,7 +20,7 @@ use std::collections::HashMap;
 
 /// Whether GPU shadow culling is switched off (`ENGINE_GPU_SHADOWS=0`).
 pub fn disabled_by_env() -> bool {
-    std::env::var("ENGINE_GPU_SHADOWS").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_GPU_SHADOWS", true)
 }
 
 /// Shadow views a frame can draw: the bundle slots of `mod.rs` (cascades,

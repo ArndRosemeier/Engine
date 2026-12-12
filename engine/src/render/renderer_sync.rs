@@ -825,18 +825,16 @@ impl Renderer {
             let albedo = self.pipelines.albedo_layout.clone();
             let params = layout.clone();
             let material = material.clone();
-            let job = std::thread::Builder::new()
-                .name("engine-custom-material".into())
-                .spawn(move || {
-                    pipeline::create_custom_material(
-                        &device,
-                        HDR_FORMAT,
-                        [&scene, &albedo],
-                        &params,
-                        &material,
-                    )
-                })
-                .expect("spawn custom material compile thread");
+            let job = crate::parallel::spawn_background("engine-custom-material", move || {
+                pipeline::create_custom_material(
+                    &device,
+                    HDR_FORMAT,
+                    [&scene, &albedo],
+                    &params,
+                    &material,
+                )
+            })
+            .expect("spawn custom material compile thread");
             self.custom_compiling.insert(*id, job);
         }
         let ready: Vec<_> = self

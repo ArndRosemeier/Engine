@@ -16,14 +16,14 @@ use std::sync::Arc;
 
 /// Whether the GPU scene is switched off (`ENGINE_GPU_SCENE=0`).
 pub fn disabled_by_env() -> bool {
-    std::env::var("ENGINE_GPU_SCENE").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_GPU_SCENE", true)
 }
 
 /// Whether multi-draws take their count from the GPU is switched off
 /// (`ENGINE_DRAW_COUNT=0`: every row is drawn, hidden ones with no
 /// instances).
 pub fn draw_count_disabled_by_env() -> bool {
-    std::env::var("ENGINE_DRAW_COUNT").is_ok_and(|v| v.trim() == "0")
+    !crate::env::flag("ENGINE_DRAW_COUNT", true)
 }
 
 /// Whether multi-draws may take their count from the GPU on this adapter.
