@@ -249,6 +249,7 @@ fn slab(out: &mut Vec<SolidBox>, a: DVec2, b: DVec2, width: f64, lo: f64, hi: f6
 /// the retaining wall covering each wedge left by a slanted edge.
 fn paving(h: &HarbourPlan, out: &mut Vec<SolidBox>) {
     const WALL: f64 = 0.85;
+    let first = out.len();
     let end = h.edge.len() - 2;
     let x_axis =
         DVec2::new(h.edge[end] - h.edge[0], h.edge[end + 1] - h.edge[1]).normalize_or(DVec2::X);
@@ -305,6 +306,13 @@ fn paving(h: &HarbourPlan, out: &mut Vec<SolidBox>) {
                 }
             }
         }
+    }
+    // The controller and sight rays use f32. Kilometres from the
+    // origin two adjacent boxes can round away from one another.
+    // Lap each horizontal edge by 5 mm, without raising the floor.
+    for b in &mut out[first..] {
+        b.half[0] += 0.005;
+        b.half[2] += 0.005;
     }
 }
 
