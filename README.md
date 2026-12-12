@@ -1441,6 +1441,27 @@ Destruction makes its own dust and chunks: `world.dig(pos, r)`,
 (`tile.add_fire(..)`, `tile.add_effect(..)`). Particles run by themselves;
 call `particles_mut().advance(dt)` only for slow motion or fixed steps.
 
+**Animated particles and moving trails**
+
+A particle layer can use `glint`, `cinder`, `crystal`, `leaf`, `wisp`,
+`droplet`, `feather` or `glyph` as its `silhouette`. Each samples two
+adjacent poses over its lifetime. Colour, spin, light response, blend
+and size curves still come from the layer. The main and portal views
+share one 512 KiB array of single-channel masks. Regenerate the frames
+and their mipmaps with `python tools/bake_particle_masks.py` (NumPy).
+Use `--check` to verify the checked-in bytes.
+
+Set `"trail": true` with a positive `rate` for a moving anchor.
+The emitter spaces births at their scheduled times between positions,
+including frames with fractional emissions. A step over four metres
+starts a fresh segment. Bursts still originate at the anchor.
+
+```json
+{ "phase": "travel", "at": "projectile", "kind": "particles",
+  "silhouette": "leaf", "rate": 28, "trail": true, "size": 0.13,
+  "lifetime": 0.38, "color": "#a7e58d", "spin": 3.2 }
+```
+
 **Spell effects:** an effect is a JSON file of layers on a timeline: `cast`
 (at the caster's hand while the spell charges), `travel` (a projectile flying
 at `speed` m/s), `impact` and `status` (on the target while a debuff lasts).

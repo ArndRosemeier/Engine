@@ -69,13 +69,16 @@ struct EmitterRaw {
 const _: () = assert!(size_of::<EmitterRaw>() == 176);
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct SpawnRaw {
     emitter: u32,
     serial: u32,
     count: u32,
     start: u32,
+    // xyz = displacement between births, w = unused fraction of a birth.
+    trail: [f32; 4],
 }
+const _: () = assert!(size_of::<SpawnRaw>() == 32);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -117,9 +120,30 @@ pub(crate) const PARTICLE_SPACE_LIMIT: u32 = 256;
 #[derive(Clone, Copy, Debug)]
 struct EmitterRuntime {
     emitter: ParticleEmitter,
+    /// Mutate only via EmitterRuntime::schedule, even on a frame without births.
+    last_position: Vec3,
     generation: u32,
     emission_remainder: f64,
     serial: u32,
+}
+
+impl EmitterRuntime {
+    /// Time of birth within the current step is set by the same fractional
+    /// clock that determines count. A jump or a pause resets the segment.
+    fn schedule(&mut self, dt: f32) -> (u32, [f32; 4]) {
+        let rate = self.emitter.rate();
+        let count = schedule_continuous(&mut self.emission_remainder, rate, dt);
+        let point = self.emitter.position();
+        let delta = point - std::mem::replace(&mut self.last_position, point);
+        if count == 0 || !self.emitter.trail() || delta.length_squared() > 4.0 * 4.0 {
+            return (count, [0.0; 4]);
+        }
+        let step = delta / (rate * dt);
+        (
+            count,
+            step.extend(self.emission_remainder as f32).to_array(),
+        )
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +154,7 @@ struct View {
 }
 
 pub struct ParticleGpu {
+    masks: wgpu::BindGroup,
     particles: wgpu::Buffer,
     emitters: wgpu::Buffer,
     spawns: wgpu::Buffer,
@@ -244,9 +269,76 @@ fn portal_bind(
     })
 }
 
+// A layer per frame avoids filtering into adjacent artwork. The offline
+// baker supplies the whole mip chain in mip-major order. Both views keep
+// this immutable group across changes to the depth buffer.
+const MASK_BASE: u32 = 11;
+const MASK_FRAMES: u32 = 12;
+const MASK_COUNT: u32 = crate::particles::ParticleMask::Glyph as u32 + 1;
+const MASK_LAYERS: u32 = MASK_FRAMES * MASK_COUNT;
+const MASK_SIZE: u32 = 64;
+const MASK_TEXELS: u32 = (MASK_SIZE * MASK_SIZE * 4 - 1) / 3;
+const MASK_DATA: &[u8; (MASK_TEXELS * MASK_LAYERS) as usize] = include_bytes!("particle_masks.r8");
+
+fn particle_masks(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> (wgpu::BindGroupLayout, wgpu::BindGroup) {
+    let fs = wgpu::ShaderStages::FRAGMENT;
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("particle mask layout"),
+        entries: &[
+            kit::texture(0, fs, wgpu::TextureViewDimension::D2Array),
+            kit::sampler(1, fs, wgpu::SamplerBindingType::Filtering),
+        ],
+    });
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("animated particle masks"),
+            size: wgpu::Extent3d {
+                width: MASK_SIZE,
+                height: MASK_SIZE,
+                depth_or_array_layers: MASK_LAYERS,
+            },
+            mip_level_count: MASK_SIZE.ilog2() + 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::MipMajor,
+        MASK_DATA,
+    );
+    let view = texture.create_view(&Default::default());
+    let sampler = kit::linear_sampler(
+        device,
+        "particle mask sampler",
+        wgpu::AddressMode::ClampToEdge,
+        1,
+    );
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("particle masks"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    });
+    (layout, bind)
+}
+
 impl ParticleGpu {
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         scene: &wgpu::BindGroupLayout,
         depth: &wgpu::Texture,
@@ -386,10 +478,11 @@ impl ParticleGpu {
         let prepare = compute("cs_prepare", &with_args);
         let simulate = compute("cs_sim", &main_only);
         let finish = compute("cs_finish", &with_args);
+        let (mask_layout, masks) = particle_masks(device, queue);
         let render_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("particle-render-pipeline-layout"),
-                bind_group_layouts: &[scene, &render_layout],
+                bind_group_layouts: &[scene, &render_layout, &mask_layout],
                 push_constant_ranges: &[],
             });
         let render = |label: &str, vs: &str, fs: &str, blend: Option<wgpu::BlendState>| {
@@ -465,7 +558,7 @@ impl ParticleGpu {
         let portal_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("particle-portal-pipeline-layout"),
-                bind_group_layouts: &[scene, &portal_layout],
+                bind_group_layouts: &[scene, &portal_layout, &mask_layout],
                 push_constant_ranges: &[],
             });
         let portal_render = |label: &str,
@@ -560,6 +653,7 @@ impl ParticleGpu {
             depth,
         );
         Self {
+            masks,
             particles,
             emitters,
             spawns,
@@ -651,7 +745,8 @@ impl ParticleGpu {
                     total: &mut u32,
                     emitter: usize,
                     serial: u32,
-                    count: u32| {
+                    count: u32,
+                    trail: [f32; 4]| {
             let count = count.min(MAX_PARTICLES.saturating_sub(*total));
             if count > 0 {
                 spawns.push(SpawnRaw {
@@ -659,6 +754,7 @@ impl ParticleGpu {
                     serial,
                     count,
                     start: *total,
+                    trail,
                 });
                 *total += count;
             }
@@ -680,10 +776,18 @@ impl ParticleGpu {
                         emitter,
                         generation: id.generation(),
                         emission_remainder: 0.0,
+                        last_position: emitter.position(),
                         serial: 0,
                     };
                     if emitter.mode() == ParticleMode::Burst {
-                        push(&mut spawns, &mut total, slot, 0, emitter.burst_count());
+                        push(
+                            &mut spawns,
+                            &mut total,
+                            slot,
+                            0,
+                            emitter.burst_count(),
+                            [0.0; 4],
+                        );
                         runtime.serial = emitter.burst_count();
                         longest = longest.max(emitter.lifetime_s());
                     }
@@ -715,7 +819,14 @@ impl ParticleGpu {
                         (slot * size_of::<EmitterRaw>()) as u64,
                         bytemuck::bytes_of(&to_raw(emitter, self.one_shot_serial)),
                     );
-                    push(&mut spawns, &mut total, slot, 0, emitter.burst_count());
+                    push(
+                        &mut spawns,
+                        &mut total,
+                        slot,
+                        0,
+                        emitter.burst_count(),
+                        [0.0; 4],
+                    );
                     longest = longest.max(emitter.lifetime_s());
                 }
                 ParticleCommand::Clear => {
@@ -731,12 +842,11 @@ impl ParticleGpu {
             if runtime.emitter.mode() != ParticleMode::Continuous {
                 continue;
             }
-            let n =
-                schedule_continuous(&mut runtime.emission_remainder, runtime.emitter.rate(), dt);
+            let (n, trail) = runtime.schedule(dt);
             // Running emitters keep the system awake even between spawns.
             longest = longest.max(runtime.emitter.lifetime_s());
             if n > 0 {
-                push(&mut spawns, &mut total, slot, runtime.serial, n);
+                push(&mut spawns, &mut total, slot, runtime.serial, n, trail);
                 runtime.serial = runtime.serial.wrapping_add(n);
             }
         }
@@ -898,6 +1008,7 @@ impl ParticleGpu {
         });
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, &self.render_bind, &[]);
+        pass.set_bind_group(2, &self.masks, &[]);
         pass.set_pipeline(&self.chunk_render);
         pass.draw_indirect(&self.args, 16);
         pass.set_pipeline(&self.alpha_render);
@@ -945,6 +1056,7 @@ impl ParticleGpu {
             }),
         );
         pass.set_bind_group(1, &self.portal.bind, &[offset as u32]);
+        pass.set_bind_group(2, &self.masks, &[]);
         pass.set_pipeline(&self.portal.chunk);
         pass.draw_indirect(&self.args, 16);
         pass.set_pipeline(&self.portal.alpha);
@@ -1037,6 +1149,7 @@ fn silhouette_code(s: ParticleSilhouette) -> u32 {
         ParticleSilhouette::Chunk => 8,
         ParticleSilhouette::Puff => 9,
         ParticleSilhouette::Fire => 10,
+        ParticleSilhouette::Animated(mask) => MASK_BASE + mask as u32,
     }
 }
 
@@ -1126,7 +1239,7 @@ struct Emitter {
   bounce:f32, friction:f32, lighting:f32, spin:f32,
   stretch:f32, generation:u32, orient_x:f32, orient_z:f32,
 };
-struct Spawn { emitter:u32, serial:u32, count:u32, start:u32 };
+struct Spawn { emitter:u32, serial:u32, count:u32, start:u32, trail:vec4<f32> };
 struct Counters { dead:atomic<i32>, alive:array<atomic<u32>,2>, draw:array<atomic<u32>,3>, pad0:u32, pad1:u32 };
 struct Args { dispatch:vec4<u32>, draws:array<vec4<u32>,3> };
 struct Sim {
@@ -1171,7 +1284,9 @@ fn spawn_offset(shape:u32,spread:vec3<f32>,orient_x:f32,orient_z:f32,seed:u32)->
   let serial=sp.serial+(t-sp.start);
   let seed=hash_u32(e.seed^hash_u32(serial*0x9e3779b9u+e.generation*0x85ebca6bu+sp.emitter));
   var p:Particle;
-  let pos=e.position+spawn_offset(e.shape,e.spread,e.orient_x,e.orient_z,seed);
+  let behind=f32(sp.count-1u-(t-sp.start))+sp.trail.w;
+  let birth=e.position-sp.trail.xyz*behind;
+  let pos=birth+spawn_offset(e.shape,e.spread,e.orient_x,e.orient_z,seed);
   let vel=e.velocity+random_dir(seed^0xa511e9b3u)*e.jitter*(0.3+0.7*random(seed,0x2545f491u));
   let size=e.size*max(0.05,1.0+(random(seed,0x68e31da4u)*2.0-1.0)*e.size_variation);
   let life=e.lifetime*(0.85+0.3*random(seed,0xb5297a4du));
@@ -1180,7 +1295,7 @@ fn spawn_offset(shape:u32,spread:vec3<f32>,orient_x:f32,orient_z:f32,seed:u32)->
   p.p1=vec4<f32>(vel,life);
   p.p2=vec4<f32>(e.acceleration,e.drag);
   p.p3=vec4<f32>(e.force_vector,e.force_strength);
-  p.p4=vec4<f32>(e.position,e.turbulence);
+  p.p4=vec4<f32>(birth,e.turbulence);
   p.p5=vec4<u32>(pack4x8unorm(e.color),pack4x8unorm(e.secondary),bitcast<u32>(e.emissive),bitcast<u32>(size));
   p.p6=vec4<u32>(seed,e.flags,bitcast<u32>(e.stretch),bitcast<u32>(e.bounce));
   p.p7=vec4<f32>(e.friction,e.lighting,e.spin*spin_sign*(0.5+random(seed,0x7f4a7c15u)),random(seed,0x3c6ef372u)*6.283185307);
@@ -1304,9 +1419,15 @@ fn render_wgsl(depth_type: &str) -> String {
         super::lights::LAMP_EVAL_WGSL,
     )
     .replace("DEPTH_TYPE", depth_type)
+    .replace("MASK_FIRST", &MASK_BASE.to_string())
+    .replace("MASK_LENGTH", &MASK_FRAMES.to_string())
 }
 
 const RENDER_WGSL: &str = r#"
+@group(2) @binding(0) var masks: texture_2d_array<f32>;
+@group(2) @binding(1) var mask_sampler: sampler;
+const first_mask: u32 = MASK_FIRSTu;
+const frame_count: u32 = MASK_LENGTHu;
 struct DrawView { inv_vp:mat4x4<f32>, eye:vec3<f32>, space:u32, portal:u32, pad0:u32, pad1:u32, pad2:u32 };
 @group(1) @binding(0) var<storage,read> particles:array<Particle>;
 @group(1) @binding(1) var<storage,read> lists:array<u32>;
@@ -1401,6 +1522,20 @@ fn fbm(p:vec2<f32>)->f32{ return vnoise(p)*0.55+vnoise(p*2.03+vec2(5.2,1.3))*0.3
 fn silhouette_value(i:SpriteOut)->vec2<f32>{
   var p=i.uv; var d=length(p)-0.82; var value=0.65;
   let s=i.silhouette;
+  if(s>=first_mask){
+    // Use the gradients of the quad, never those of the animation phase.
+    let uv=p*0.5+0.5;
+    let dx=dpdx(uv);
+    let dy=dpdy(uv);
+    let phase=i.age*f32(frame_count-1u);
+    let first=(s-first_mask)*frame_count;
+    let a=u32(phase);
+    let b=min(a+1u,frame_count-1u);
+    let m0=textureSampleGrad(masks,mask_sampler,uv,i32(first+a),dx,dy).r;
+    let m1=textureSampleGrad(masks,mask_sampler,uv,i32(first+b),dx,dy).r;
+    let m=mix(m0,m1,fract(phase));
+    return vec2(m,0.82+0.65*m);
+  }
   if(s==9u){
     let o=vec2(f32(i.seed&255u),f32((i.seed>>8u)&255u))*0.37;
     let n=fbm(p*1.6+o+vec2(0.0,i.age*0.8));
@@ -1552,6 +1687,59 @@ mod tests {
         }
         assert_eq!(total, 125);
         assert!(remainder.abs() < 0.000_01);
+    }
+
+    #[test]
+    fn only_trails_interpolate_births_and_never_cross_a_teleport() {
+        let mut rt = EmitterRuntime {
+            emitter: ParticleEmitter::new(Vec3::ZERO)
+                .with_rate(4.)
+                .with_trail(true),
+            last_position: Vec3::ZERO,
+            generation: 1,
+            emission_remainder: 0.,
+            serial: 0,
+        };
+        // One half-birth carried into a 2.25-birth step. Positions are
+        // 1 and 2 along X, independent of how those frames were split.
+        rt.emitter.set_position(Vec3::X * 0.5);
+        assert_eq!(rt.schedule(0.125).0, 0);
+        rt.emitter.set_position(Vec3::X * 2.75);
+        assert_eq!(rt.schedule(0.5625), (2, [1., 0., 0., 0.75]));
+        rt.emitter.set_position(Vec3::X * 8.);
+        assert_eq!(rt.schedule(0.25), (1, [0.; 4]));
+        rt.emitter.set_position(Vec3::X * 9.);
+        assert_eq!(rt.schedule(0.), (0, [0.; 4]));
+        assert_eq!(rt.schedule(0.25), (1, [0., 0., 0., 0.75]));
+        rt.emitter = rt.emitter.with_trail(false);
+        rt.emitter.set_position(Vec3::X * 10.);
+        assert_eq!(rt.schedule(0.5), (2, [0.; 4]));
+    }
+
+    #[test]
+    fn atlas_names_reach_distinct_gpu_layers_without_changing_old_flags() {
+        use crate::particles::ParticleMask;
+        for (index, name) in [
+            "glint", "cinder", "crystal", "leaf", "wisp", "droplet", "feather", "glyph",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mask: ParticleMask = serde_json::from_value(serde_json::json!(name)).unwrap();
+            let emitter = ParticleEmitter::new(Vec3::ZERO)
+                .with_silhouette(ParticleSilhouette::Animated(mask));
+            let code = to_raw(emitter, 0).flags & 255;
+            assert_eq!(code, MASK_BASE + index as u32);
+            let start = (code - MASK_BASE) * MASK_FRAMES;
+            assert!(start + MASK_FRAMES <= MASK_LAYERS);
+            for frame in start..start + MASK_FRAMES {
+                let centre = (frame * MASK_SIZE * MASK_SIZE + MASK_SIZE * MASK_SIZE / 2) as usize;
+                assert!(MASK_DATA[centre..centre + MASK_SIZE as usize]
+                    .iter()
+                    .any(|&v| v > 0));
+            }
+        }
+        assert_eq!(silhouette_code(ParticleSilhouette::Fire), MASK_BASE - 1);
     }
 
     #[test]
