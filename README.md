@@ -1549,6 +1549,26 @@ window by default; a game with its own pause menu calls
 `world.set_escape_quits(false)` and reads Escape itself (it still closes
 modals and releases a locked pointer first).
 
+**Windows and input in the skinned UI.** Every window, book and modal
+question goes through `ui.window(Window::titled(id, rect, "Cheats"))`
+(`Window::book(id, rect, spread)`, `Window::glass(id, rect, radii)`,
+`Window::bare(id, rect)` for a frame you draw yourself; `.modal()` dims and
+blocks the whole screen, `.no_close_button()`, `.no_escape()`). It lays a
+floor under the window, draws the frame, title and close button, and returns
+`WindowOut { rect, book, closed, .. }`: `closed` is the close button or
+Escape. Input follows drawing order everywhere: a click goes to the topmost
+widget under the press, and is a click when the release lands on the same
+widget, whatever frames lie between; the wheel goes to the topmost
+`ui.wheel_rect(id, rect)` (a list, a map) unless a window lies over it;
+Escape goes to the topmost window only (modal first), and
+`frame.ui.escape_for_game()` says when no window took it (read that, not the
+Escape key). `frame.ui.pointer_over_ui()` says whether the pointer is on the
+UI; Engine already clears `frame.input`'s mouse then. Widgets are known by
+their ids: an id used twice in one frame is printed once (`ui: widget id ...
+used twice`). Never read the raw pointer (`primary_clicked`,
+`any_released`) for a skinned widget: use its `Hit`, `ui.hit_rect`,
+`ui.hit_disc` or `ui.block`.
+
 Maps on the skin: `ui.texture(rect, tex, uv, clip, alpha)` draws a game's
 own texture (map tiles uploaded with `ctx.load_texture`) in design units, in
 order with the skin's shapes, so ink labels drawn after it sit on top;

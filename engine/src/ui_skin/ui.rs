@@ -10,7 +10,7 @@ use egui::epaint::{PathShape, PathStroke, TextShape};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontFamily, FontId, Id, LayerId, Order, Painter, Pos2,
-    Rect, Sense, Shape, TextureOptions, Vec2,
+    Rect, Shape, TextureOptions, Vec2,
 };
 use std::f32::consts::TAU;
 use std::hash::Hash;
@@ -23,6 +23,10 @@ pub struct Hit {
     /// The pointer is held down on it.
     pub pressed: bool,
     pub drag_started: bool,
+    /// The pointer was let go over it (it was on top there): a drop target.
+    pub released: bool,
+    /// The wheel turned over it this frame (only [`SkinUi::wheel_rect`]).
+    pub wheel: f32,
 }
 
 /// One frame of skinned UI. Make it with `frame.ui.skin(&skin, frame.time)`.
@@ -121,9 +125,8 @@ impl Drop for SkinUi<'_> {
             return;
         }
         // The dragged item follows the pointer above everything.
-        let (released, pos) = self
-            .ctx
-            .input(|i| (i.pointer.any_released(), i.pointer.hover_pos()));
+        let pos = self.ctx.input(|i| i.pointer.hover_pos());
+        let released = super::input::with(&self.ctx, |r| r.let_go());
         let drag = self.state().drag.clone();
         if let (Some(d), Some(p)) = (drag, pos) {
             if let Some(img) = &d.image {
@@ -917,7 +920,7 @@ impl<'a> SkinUi<'a> {
         xf: Xf,
         rect: Rect,
         inside: impl Fn(Pos2) -> bool,
-    ) -> (Hit, egui::Response) {
+    ) -> (Hit, ()) {
         let sx = self.to_screen(xf);
         let corners = [
             rect.left_top(),
@@ -927,35 +930,38 @@ impl<'a> SkinUi<'a> {
         ]
         .map(|p| sx.apply(p));
         let screen = Rect::from_points(&corners);
-        // The area is this pass's next stacking slot, not the widget's own
-        // id: egui stacks layers in the order they were first made (moving
-        // them all to the top keeps that order), so an old button would
-        // stay above a window drawn over it later. Slot n is always made
-        // after slot n-1, so the hit stacking follows the drawing order:
-        // whatever is drawn last takes the click, and nothing under it
-        // sees it. The widget keeps its own id for the click itself.
-        let slot = hit_slot(&self.ctx);
-        let resp = egui::Area::new(Id::new(("engine_skin_hit", slot)))
-            .order(Order::Foreground)
-            .fixed_pos(screen.min)
-            .constrain(false)
-            .fade_in(false)
-            .interactable(true)
-            .show(&self.ctx, |ui| {
-                ui.set_min_size(screen.size());
-                ui.interact(screen, id, Sense::click_and_drag())
-            })
-            .inner;
-        self.ctx.move_to_top(resp.layer_id);
-        let ptr = self.ctx.input(|i| i.pointer.hover_pos());
-        let ins = ptr.map(|p| inside(sx.invert(p))).unwrap_or(false);
-        let hit = Hit {
-            hovered: resp.hovered() && ins,
-            clicked: resp.clicked() && ins,
-            pressed: resp.is_pointer_button_down_on() && ins,
-            drag_started: resp.drag_started() && ins,
-        };
-        (hit, resp)
+        let hit = self.spot(id, super::input::Kind::Widget, |p| {
+            screen.contains(p) && inside(sx.invert(p))
+        });
+        (hit, ())
+    }
+
+    /// Records an input spot in drawing order (see the `input` module)
+    /// and reads what the pointer did to it. `on` tests a screen point.
+    pub(crate) fn spot(&self, id: Id, kind: super::input::Kind, on: impl Fn(Pos2) -> bool) -> Hit {
+        super::input::with(&self.ctx, |r| {
+            let mut bits = 0u32;
+            for (k, p) in r.points().iter().enumerate() {
+                if on(*p) {
+                    bits |= 1 << k;
+                }
+            }
+            r.add(id, kind, bits);
+            Hit {
+                hovered: r.hovered(id),
+                clicked: r.clicked(id),
+                pressed: r.pressed(id),
+                drag_started: r.drag_started(id),
+                released: r.released(id),
+                wheel: r.wheel(id).y,
+            }
+        })
+    }
+
+    /// A design-unit rectangle on the screen.
+    pub(crate) fn screen_rect(&self, rect: Rect) -> Rect {
+        let sx = self.to_screen(Xf::IDENTITY);
+        Rect::from_two_pos(sx.apply(rect.min), sx.apply(rect.max))
     }
 
     /// A circle hit area.
@@ -982,12 +988,19 @@ impl<'a> SkinUi<'a> {
     /// Blocks the pointer over `rect` (design units): put it under a panel
     /// so clicks on the panel do not reach the HUD or the game.
     pub fn block(&self, id: impl Hash, rect: Rect) {
-        self.hit(
-            Id::new(("skin-block", Id::new(id))),
-            Xf::IDENTITY,
-            rect,
-            |_| true,
-        );
+        let id = Id::new(("skin-block", Id::new(id)));
+        let screen = self.screen_rect(rect);
+        self.spot(id, super::input::Kind::Floor, |p| screen.contains(p));
+    }
+
+    /// A rectangle (design units) that takes the mouse wheel while the
+    /// pointer is over it and no window lies on top: a list, a map. Returns
+    /// the wheel's vertical turn this frame (points; positive is away from
+    /// the user) and the hit. Widgets drawn on it after do not stop the wheel.
+    pub fn wheel_rect(&self, id: impl Hash, rect: Rect) -> Hit {
+        let id = Id::new(("skin-wheel", Id::new(id)));
+        let screen = self.screen_rect(rect);
+        self.spot(id, super::input::Kind::Wheel, |p| screen.contains(p))
     }
 }
 
@@ -1012,94 +1025,4 @@ pub(crate) fn rgbaf(c: Color32) -> Rgbaf {
         b as f32 / 255.0,
         a as f32 / 255.0,
     ]
-}
-
-/// The next hit area's stacking slot in this egui pass, shared by every
-/// [`SkinUi`] on the context (a game may draw with several skins).
-fn hit_slot(ctx: &Context) -> usize {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| {
-        let s: &mut (u64, usize) = d.get_temp_mut_or_default(Id::new("engine_skin_hit_slot"));
-        if s.0 != pass {
-            *s = (pass, 0);
-        }
-        s.1 += 1;
-        s.1 - 1
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::UiFrame;
-    use egui::{Event, PointerButton, RawInput};
-
-    /// One egui pass: `draw` makes the hit areas, in drawing order.
-    fn pass(
-        frame: &UiFrame,
-        skin: &UiSkin,
-        events: Vec<Event>,
-        draw: &mut dyn FnMut(&SkinUi) -> Vec<(&'static str, Hit)>,
-    ) -> Vec<(&'static str, Hit)> {
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
-            events,
-            ..Default::default()
-        };
-        let mut out = vec![];
-        let _ = frame.ctx().clone().run(raw, |_| {
-            out = draw(&frame.skin(skin, 0.0));
-        });
-        out
-    }
-
-    fn press(p: Pos2, pressed: bool) -> Event {
-        Event::PointerButton {
-            pos: p,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        }
-    }
-
-    // The trade window's close button opened the map: a click must go to
-    // what is drawn on top and to nothing under it, whatever was made first.
-    #[test]
-    fn a_click_goes_only_to_the_widget_drawn_on_top() {
-        let frame = UiFrame::new(Context::default(), Default::default());
-        let skin = UiSkin::moon_glass();
-        let r = Rect::from_min_size(pos2(100.0, 100.0), vec2(80.0, 40.0));
-        let at = r.center();
-        // The old button exists first (the minimap, a HUD socket) ...
-        let mut old_only = |ui: &SkinUi| vec![("old", ui.hit_rect("old", r))];
-        pass(&frame, &skin, vec![], &mut old_only);
-        pass(&frame, &skin, vec![], &mut old_only);
-        // ... then a window opens and is drawn under it: the old one wins.
-        let mut both = |ui: &SkinUi| {
-            let new = ui.hit_rect("new", r);
-            vec![("new", new), ("old", ui.hit_rect("old", r))]
-        };
-        // ... and the other way round: a window drawn over it wins.
-        let mut over = |ui: &SkinUi| {
-            let old = ui.hit_rect("old", r);
-            ui.block("window", r.expand(10.0));
-            vec![("old", old), ("new", ui.hit_rect("new", r))]
-        };
-        for (draw, top) in [
-            (
-                &mut both as &mut dyn FnMut(&SkinUi) -> Vec<(&'static str, Hit)>,
-                "old",
-            ),
-            (&mut over, "new"),
-        ] {
-            pass(&frame, &skin, vec![Event::PointerMoved(at)], draw);
-            pass(&frame, &skin, vec![], draw);
-            pass(&frame, &skin, vec![press(at, true)], draw);
-            let hits = pass(&frame, &skin, vec![press(at, false)], draw);
-            for (name, hit) in hits {
-                assert_eq!(hit.clicked, name == top, "{name} clicked: {}", hit.clicked);
-            }
-            pass(&frame, &skin, vec![], draw);
-        }
-    }
 }

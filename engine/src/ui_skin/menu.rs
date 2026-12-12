@@ -32,7 +32,7 @@ pub struct FieldHit {
 }
 
 impl SkinUi<'_> {
-    fn rect_hit(&self, id: Id, rect: Rect) -> (Hit, egui::Response) {
+    fn rect_hit(&self, id: Id, rect: Rect) -> (Hit, ()) {
         self.hit(id, Xf::IDENTITY, rect, |p| rect.contains(p))
     }
 
@@ -141,10 +141,10 @@ impl SkinUi<'_> {
             pos2(rect.min.x - 8.0, ty - 12.0),
             pos2(rect.max.x + 8.0, ty + 12.0),
         );
-        let (hit, resp) = self.rect_hit(id, hit_rect);
+        let (hit, ()) = self.rect_hit(id, hit_rect);
         let mut changed = false;
-        if resp.is_pointer_button_down_on() || resp.dragged() {
-            if let Some(p) = resp.interact_pointer_pos() {
+        if hit.pressed {
+            if let Some(p) = self.ctx.input(|i| i.pointer.latest_pos()) {
                 let local = self.stage.invert(p);
                 let k = ((local.x - track.min.x) / track.width().max(1.0)).clamp(0.0, 1.0);
                 let v = lo + k * span;
