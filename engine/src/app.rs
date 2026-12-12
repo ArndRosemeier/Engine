@@ -13,6 +13,8 @@ use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+mod slow_frames;
+
 type UpdateFn = Box<dyn FnMut(&mut World, &Frame) -> EngineResult<()>>;
 
 /// Run `$e`, adding its time to the CPU trace (when on) under `$name`.
@@ -76,6 +78,7 @@ struct App {
     modifiers: winit::keyboard::ModifiersState,
     /// `ENGINE_HITCH_MS`, which wins over the world's own setting.
     hitch_ms: Option<f32>,
+    slow_frames: slow_frames::SlowFrames,
     /// The machine's CPU times when last read, when that was, and the
     /// share busy between the last two readings (hitch log).
     machine_cpu: Option<(f64, f64)>,
@@ -181,6 +184,7 @@ impl App {
             fullscreen: false,
             modifiers: winit::keyboard::ModifiersState::empty(),
             hitch_ms: hitch_threshold_ms()?,
+            slow_frames: slow_frames::SlowFrames::default(),
             machine_cpu: None,
             machine_at: now,
             machine_busy: None,
@@ -847,7 +851,8 @@ impl App {
                 render: render_ms,
                 between: between_ms,
             });
-            let phases = HitchPhases {
+            let mut phases = HitchPhases {
+                warning: None,
                 update_ms,
                 anim_ms,
                 sync_ms,
@@ -875,11 +880,12 @@ impl App {
             // screen has its own thread): its long frames are not hitches,
             // but one of a second or more is logged, to see what loading
             // holds up (a capital drawn in one frame took 17 s on a laptop).
-            let frame_ms = phases.work_ms() + phases.between_ms;
-            if (self.loading.is_none() && frame_ms >= self.hitch_ms.unwrap_or(self.world.hitch_ms))
-                || frame_ms >= LOADING_LOGGED_MS
-            {
-                if let Some(path) = self.world.hitch_log() {
+            let log = self.world.hitch_log();
+            let limit = (log.is_some() && self.loading.is_none())
+                .then_some(self.hitch_ms.unwrap_or(self.world.hitch_ms));
+            phases.warning = self.slow_frames.observe(limit, &phases, &gpu);
+            if limit.is_some_and(|ms| phases.is_slow(ms)) || phases.is_slow(LOADING_LOGGED_MS) {
+                if let Some(path) = log {
                     emit_hitch(
                         path,
                         self.frame_index,
@@ -1185,7 +1191,9 @@ fn elapsed_ms(start: Instant) -> f32 {
 }
 
 /// Per-phase frame timings the hitch log reports.
+#[derive(Default)]
 struct HitchPhases {
+    warning: Option<String>,
     update_ms: f32,
     anim_ms: f32,
     sync_ms: f32,
@@ -1212,6 +1220,14 @@ struct HitchPhases {
 }
 
 impl HitchPhases {
+    fn frame_ms(&self) -> f32 {
+        self.work_ms() + self.between_ms
+    }
+
+    fn is_slow(&self, threshold: f32) -> bool {
+        self.frame_ms() >= threshold
+    }
+
     fn work_ms(&self) -> f32 {
         self.update_ms + self.anim_ms + self.sync_ms + self.render_ms
     }
@@ -1232,6 +1248,10 @@ fn emit_hitch(
         "HITCH work={work_ms:.1}ms wall={wall_ms:.1}ms frame={frame_index} fps={fps:.0}  phases update={:.1} anim={:.1} sync={:.1} render={:.1}\n",
         phases.update_ms, phases.anim_ms, phases.sync_ms, phases.render_ms
     );
+    if let Some(message) = &phases.warning {
+        text.push_str(message);
+        text.push('\n');
+    }
     if phases.between_ms >= 1.0 || phases.resize_ms >= 1.0 {
         text.push_str(&format!(
             "  between frames {:.1}ms (resizing the window {:.1}ms; the pacer then waited {:.1}ms)\n",

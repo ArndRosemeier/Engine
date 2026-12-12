@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.307 (2026-12-12)
+
+- The hitch log now warns once per sustained slowdown. It reports slow-frame frequency, the busiest phase and average rendering workload.
+- Distant plants sharing a model no longer need a shadow draw when only the gap between their tiles meets the light view.
+
 ## 0.306 (2026-12-12)
 
 - Broken moons cast a jagged silhouette against the stars. Split plates, sunlit debris and drifting silver dust follow the orbital plane.
