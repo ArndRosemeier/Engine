@@ -581,6 +581,9 @@ impl Fx {
                     }
                 }
                 FxWhat::Particles(p) => {
+                    if !(0.0..=1.0).contains(&p.drag) {
+                        return bad(format!("layer {i}: particle drag must be in 0..=1"));
+                    }
                     if !(p.size > 0.0 && p.lifetime > 0.0 && p.rate >= 0.0) {
                         return bad(format!(
                             "layer {i}: particles need size and lifetime above 0"
@@ -1492,7 +1495,9 @@ fn emitter_of(p: &FxParticleLayer, s: &LayerState) -> ParticleEmitter {
     let abs = |v: Vec3| v.abs();
     let mut e = ParticleEmitter::new(s.at)
         .with_rate(p.rate * s.power)
-        .with_burst_count(((p.burst as f32) * s.power).round() as u32)
+        // A live emitter requires a valid count even in Continuous mode.
+        // Only a nonzero layer burst triggers particles.burst at launch.
+        .with_burst_count((((p.burst as f32) * s.power).round() as u32).max(1))
         .with_silhouette(silhouette)
         .with_blend(if p.additive {
             ParticleBlend::Additive
@@ -1606,6 +1611,38 @@ mod tests {
           "color": "#ffd080", "size": 0.03, "lifetime": 0.8, "jitter": [3, 3, 3] }
       ]
     }"##;
+
+    #[test]
+    fn continuous_particles_need_no_opening_burst() {
+        let json = BOLT.replace("\"burst\": 40", "\"rate\": 12");
+        let fx = Fx::from_json(&json, Path::new(".")).unwrap();
+        let FxWhat::Particles(p) = &fx.layers[4].what else {
+            panic!("expected the impact particles");
+        };
+        assert_eq!(p.burst, 0);
+        let sample = LayerState {
+            at: Vec3::ZERO,
+            frame: Frame::toward(Vec3::Z),
+            k: 0.0,
+            fade: 1.0,
+            grow: 1.0,
+            bright: 1.0,
+            power: 1.0,
+            seed: 1,
+            span: 1.0,
+            travelled: 0.0,
+            ending: false,
+            body: None,
+            from: Vec3::ZERO,
+            to: Vec3::Z,
+            age: 0.0,
+        };
+        let e = emitter_of(p, &sample).validate().unwrap();
+        assert_eq!(e.mode(), crate::particles::ParticleMode::Continuous);
+        assert_eq!(e.rate(), 12.0);
+        let bad = json.replace("\"rate\": 12", "\"rate\": 12, \"drag\": 1.1");
+        assert!(Fx::from_json(&bad, Path::new(".")).is_err());
+    }
 
     #[test]
     fn an_effect_file_reads_and_rejects_typos() {
