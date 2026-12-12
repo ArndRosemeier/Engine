@@ -325,6 +325,31 @@ impl Renderer {
         Frustum::from_view_projection(rect_matrix(rect) * vp_virt)
     }
 
+    /// The views that decide which lamps are uploaded: the camera's own,
+    /// and the view through each opening it sees into the same space (the
+    /// lamp grid is world space, so a lamp in a room behind a doorway must
+    /// be on the list to light that room). Openings into other spaces are
+    /// left out: their lamps are not in the live space's grid.
+    pub(super) fn lamp_views(&self, world: &World, camera: &Camera) -> Vec<Frustum> {
+        let mut views = vec![self.frustum];
+        let look = camera.target() - camera.eye();
+        if look.length_squared() <= 0.0 {
+            return views;
+        }
+        let live = world.living_in();
+        let portals = world
+            .visible_portals_past(camera.eye(), look, live, None)
+            .expect("portal visibility invariants must hold while rendering");
+        for p in portals {
+            if p.dest_space != live || !self.portal_in_frustum(world, p.src, camera.eye()) {
+                continue;
+            }
+            let virt = crate::portal::teleport_camera(camera, p.src_transform, p.dst_transform);
+            views.push(self.through_frustum(camera, &virt, p.src));
+        }
+        views
+    }
+
     pub(super) fn portal_in_frustum(&self, world: &World, id: EntityId, eye: glam::Vec3) -> bool {
         let plane = world.portal_plane(id).expect("portal surface has a plane");
         if plane.signed_distance(eye) < crate::portal::PORTAL_CLOSE_VIEW_DIST {

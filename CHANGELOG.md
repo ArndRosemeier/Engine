@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.309 (2026-12-12)
+
+- Rooms seen through a doorway are lit: lamps behind an opening into the same space are no longer culled by the main view alone
+
 ## 0.308 (2026-12-12)
 
 - Break down queue, exposure, visibility and profiler time in frame traces. Give shattered moons weathered plates and sunlit impact rims. Let games check harbour approach clearance for extra quay fixtures.
