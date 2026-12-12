@@ -232,6 +232,7 @@ pub fn plan_harbour(
             edge[i * 2 + 1] - out[i * 2 + 1] * deep[i],
         ]);
     }
+    deck::unfold_back(&edge, &mut back);
     let mut ground: f64 = 0.0;
     for i in 0..n {
         ground = ground.max(height(back[i * 2], back[i * 2 + 1]));

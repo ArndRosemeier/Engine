@@ -11,6 +11,26 @@ const RUN: f64 = 8.;
 const END: f64 = 14.;
 const WIDTH: f64 = 5.;
 
+/// Shore normals can cross on a tight bend. Work outward from the street,
+/// checking the two triangles of each paving panel. At a reversal, carry
+/// the preceding panel's offset on to the next post instead. Repair the
+/// plan itself so both the visible back wall and its solid stay simple.
+pub(super) fn unfold_back(edge: &[f64], back: &mut [f64]) {
+    let n = edge.len() / 2;
+    let mid = n / 2;
+    let at = |p: &[f64], i: usize| DVec2::new(p[i * 2], p[i * 2 + 1]);
+    for i in (0..mid).rev().chain(mid + 1..n) {
+        let (j, sign) = if i < mid { (i + 1, -1.) } else { (i - 1, 1.) };
+        let a = at(edge, j);
+        let b = at(edge, i);
+        let c = at(back, i);
+        let d = at(back, j);
+        if sign * (b - a).perp_dot(c - a) <= 0. || sign * (c - a).perp_dot(d - a) <= 0. {
+            back[i * 2..i * 2 + 2].copy_from_slice(&(b + (d - a)).to_array());
+        }
+    }
+}
+
 impl HarbourPlan {
     fn mid(&self) -> (DVec2, DVec2) {
         let i = self.back.len() / 4 * 2;
@@ -349,6 +369,14 @@ mod tests {
         for sibling in [include_str!("../solids.rs"), include_str!("../draw.rs")] {
             assert!(!sibling.contains(".piers"));
         }
+    }
+
+    #[test]
+    fn folding_shore_normals_do_not_cross_the_quay_end() {
+        let edge = [0., 0., 2., -1., 5., -1., 10., 0., 16., 1.];
+        let mut back = [11., 26., 5., 26., 3., 25., 7., 23., 11., 22.];
+        unfold_back(&edge, &mut back);
+        assert_eq!(back, [-2., 26., 0., 25., 3., 25., 7., 23., 11., 22.]);
     }
 
     #[test]
