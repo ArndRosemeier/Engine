@@ -64,6 +64,9 @@ pub enum FxAnchor {
     Target,
     /// The ground under the target.
     TargetFeet,
+    /// Target feet plus [`FxPlay::height`] in world Y. An upright frame
+    /// keeps overhead signs level even when the casting hand is lower.
+    TargetTop,
     /// The flying projectile (hand to target over the travel phase).
     Projectile,
     /// Halfway between hand and target (beams: a volume stretched over
@@ -970,7 +973,11 @@ impl World {
     fn step_fx(&mut self, p: &mut Playing) {
         let h = p.play.height;
         let target_chest = self.fx_point(p.play.to, h, 0, Vec3::Z);
-        let caster_chest = self.fx_point(p.play.from, h, 0, Vec3::Z);
+        let caster_chest = if p.play.from == p.play.to {
+            target_chest
+        } else {
+            self.fx_point(p.play.from, h, 0, Vec3::Z)
+        };
         let dir = target_chest - caster_chest;
         let hand = self.fx_point(p.play.from, h, 1, dir);
         // The cast ends: fix the flight and the impact time.
@@ -1039,13 +1046,19 @@ impl World {
             }
             // The anchor and its frame.
             let flight = p.flight.unwrap_or((hand, target_chest));
-            let frame = Frame::toward(flight.1 - flight.0);
+            let mut forward = flight.1 - flight.0;
+            if layer.at == FxAnchor::TargetTop {
+                // A hand-to-chest flight can be steep, especially on self casts.
+                forward.y = 0.0;
+            }
+            let frame = Frame::toward(forward);
             let base = match layer.at {
                 FxAnchor::Caster => caster_chest,
                 FxAnchor::CasterHand => hand,
                 FxAnchor::CasterFeet => self.fx_point(p.play.from, h, 2, dir),
                 FxAnchor::Target => target_chest,
                 FxAnchor::TargetFeet => self.fx_point(p.play.to, h, 2, dir),
+                FxAnchor::TargetTop => self.fx_point(p.play.to, h, 2, dir) + Vec3::Y * h,
                 FxAnchor::Projectile => {
                     let (a, b) = flight;
                     let (l, i) = (p.launch, p.impact.unwrap_or(p.launch));
@@ -1088,7 +1101,9 @@ impl World {
                         FxAnchor::Caster | FxAnchor::CasterHand | FxAnchor::CasterFeet => {
                             p.play.from.entity()
                         }
-                        FxAnchor::Target | FxAnchor::TargetFeet => p.play.to.entity(),
+                        FxAnchor::Target | FxAnchor::TargetFeet | FxAnchor::TargetTop => {
+                            p.play.to.entity()
+                        }
                         _ => None,
                     },
                 },
@@ -1611,6 +1626,38 @@ mod tests {
           "color": "#ffd080", "size": 0.03, "lifetime": 0.8, "jitter": [3, 3, 3] }
       ]
     }"##;
+
+    #[test]
+    fn target_top_keeps_a_vertical_gap_at_different_body_heights() {
+        let fx = Fx::from_json(
+            r#"{"layers":[{"phase":"status","at":"target_top","offset":[0,0.15,0],
+                 "kind":"volume","look":"glow","radius":[0.05,0.05]}]}"#,
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(fx.layers[0].at, FxAnchor::TargetTop);
+        let mut world = World::new();
+        let body = world.spawn(crate::Shape::box_at(Vec3::Y, Vec3::ONE, Color::WHITE).unwrap());
+        world.set_place(body, Place::new(1.0, 3.0, 2.0)).unwrap();
+        for height in [0.8, 2.6] {
+            world.play_fx(&fx, FxPlay::on(body).height(height)).unwrap();
+        }
+        // A point represents the chest (60% of the supplied height).
+        let chest = Vec3::new(2.0, 5.0, 3.0);
+        world
+            .play_fx(&fx, FxPlay::points(Vec3::ZERO, chest).height(2.0))
+            .unwrap();
+        world.tick_fx(0.016);
+        let volumes = world.fx_volumes();
+        assert_eq!(volumes.len(), 3);
+        for at in [
+            Vec3::new(1.0, 3.95, 2.0),
+            Vec3::new(1.0, 5.75, 2.0),
+            Vec3::new(2.0, 5.95, 3.0),
+        ] {
+            assert!(volumes.visible().any(|(_, v)| v.center.distance(at) < 1e-5));
+        }
+    }
 
     #[test]
     fn continuous_particles_need_no_opening_burst() {

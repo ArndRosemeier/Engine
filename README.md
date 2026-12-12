@@ -1468,8 +1468,17 @@ denser, so a strong spell looks the part. A layer is one of:
   for the layer's life).
 
 Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
-`projectile` and `between`; `offset` is in the layer's frame (z toward the
-target). `examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
+`target_top`, `projectile` and `between`. The layer's `offset` follows its
+frame, with z toward the target.
+
+For a sign above a character, use `FxPlay::on(body).height(height_m)` and
+`"at": "target_top", "offset": [0, 0.15, 0]`. The anchor follows the target's
+feet plus the supplied height, so leaning and raising a hand leave the sign
+steady. Its frame stays upright. The offset adds 15 cm vertically at power 1.
+For `FxPlay::points`, the target point represents the chest, so the top is
+40% of the supplied height above it.
+
+`examples/spell_fx` has a fire bolt, frost bolt, heal, shadow curse,
 mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
