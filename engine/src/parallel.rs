@@ -141,9 +141,8 @@ pub(crate) fn take_pool_trace() -> PoolTrace {
 /// are busy. `ENGINE_FRAME_PRIORITY=normal` leaves the priority alone.
 pub(crate) fn frame_thread_priority() {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| {
-        std::env::var("ENGINE_FRAME_PRIORITY").map_or(true, |v| v.trim() != "normal")
-    });
+    let on =
+        *ON.get_or_init(|| crate::env::text("ENGINE_FRAME_PRIORITY").as_deref() != Some("normal"));
     #[cfg(windows)]
     if on {
         // SAFETY: changes only the current thread's scheduling priority.

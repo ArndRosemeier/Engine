@@ -19,8 +19,8 @@ pub(crate) fn choose_depth_format(stencil_supported: bool) {
 }
 
 fn pick_depth_format(stencil_supported: bool) -> wgpu::TextureFormat {
-    match std::env::var("ENGINE_DEPTH_FORMAT").as_deref() {
-        Ok("d32") => wgpu::TextureFormat::Depth32Float,
+    match crate::env::text("ENGINE_DEPTH_FORMAT").as_deref() {
+        Some("d32") => wgpu::TextureFormat::Depth32Float,
         _ if !stencil_supported => wgpu::TextureFormat::Depth32Float,
         _ => wgpu::TextureFormat::Depth32FloatStencil8,
     }

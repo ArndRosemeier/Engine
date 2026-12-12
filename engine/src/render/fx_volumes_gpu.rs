@@ -19,6 +19,7 @@
 
 use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
 use crate::local_fog::{FogShape, LocalFog, MAX_LOCAL_FOGS};
+use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 use std::mem::size_of;
 
@@ -186,26 +187,8 @@ impl FxVolumeGpu {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-volume-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: vs_fs,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: vs_fs,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::storage(0, vs_fs, true),
+                kit::uniform(1, vs_fs),
                 texture(
                     2,
                     wgpu::TextureSampleType::Depth,
@@ -221,38 +204,25 @@ impl FxVolumeGpu {
                         false,
                     )
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: vs_fs,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                kit::sampler(4, vs_fs, wgpu::SamplerBindingType::Filtering),
                 texture(
                     5,
                     wgpu::TextureSampleType::Float { filterable: true },
                     wgpu::TextureViewDimension::D2,
                     false,
                 ),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: fs,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                kit::sampler(6, fs, wgpu::SamplerBindingType::Filtering),
             ],
         });
         let bake_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("fx-noise-bake-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    view_dimension: wgpu::TextureViewDimension::D3,
-                },
-                count: None,
-            }],
+            entries: &[kit::storage_texture(
+                0,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::StorageTextureAccess::WriteOnly,
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureViewDimension::D3,
+            )],
         });
         let depth_type = if multisampled {
             "texture_depth_multisampled_2d"
@@ -342,22 +312,8 @@ impl FxVolumeGpu {
         );
         let (body_pipeline, body_layout, body_params) =
             body_pipeline(device, format, scene, &layout, depth_type);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("fx-noise-sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let linear_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("fx-scene-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = kit::linear_sampler(device, "fx-noise-sampler", wgpu::AddressMode::Repeat, 1);
+        let linear_clamp = kit::bilinear_sampler(device, "fx-scene-sampler");
         Self {
             volumes,
             view,

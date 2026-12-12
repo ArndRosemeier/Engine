@@ -10,6 +10,7 @@ mod geometry;
 mod gi;
 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod gpu_checkpoints;
+pub(crate) mod gpu_kit;
 pub(crate) mod gpu_mesh;
 mod gpu_profile;
 mod gpu_scene;
@@ -1556,9 +1557,7 @@ pub(super) fn join_worker<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T 
 fn tone_map_env() -> Option<crate::world::ToneMap> {
     static MODE: std::sync::OnceLock<Option<crate::world::ToneMap>> = std::sync::OnceLock::new();
     *MODE.get_or_init(|| {
-        std::env::var("ENGINE_TONEMAP")
-            .ok()
-            .and_then(|v| crate::world::ToneMap::from_name(&v))
+        crate::env::text("ENGINE_TONEMAP").and_then(|v| crate::world::ToneMap::from_name(&v))
     })
 }
 
@@ -1665,8 +1664,7 @@ fn taa_env_enabled() -> bool {
 /// `WGPU_DX12_COMPILER=dxc` selects the newer DXC.
 fn dx12_options() -> wgpu::BackendOptions {
     let mut options = wgpu::BackendOptions::from_env_or_default();
-    if let Ok(dir) = std::env::var("ENGINE_DXC_DIR") {
-        let dir = std::path::Path::new(&dir);
+    if let Some(dir) = crate::env::path("ENGINE_DXC_DIR") {
         options.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc {
             dxc_path: dir.join("dxcompiler.dll").to_string_lossy().into_owned(),
             dxil_path: dir.join("dxil.dll").to_string_lossy().into_owned(),
@@ -1850,15 +1848,15 @@ impl SkyLight {
 /// 10-15% more frame rate at 4K (RTX 5070). With TAA off (`ENGINE_TAA=0` or
 /// `Settings::taa(false)`) the default is 4x so edges stay smooth.
 fn choose_scene_samples(adapter: &wgpu::Adapter, setting: Option<u32>) -> u32 {
-    let requested = match std::env::var("ENGINE_MSAA") {
-        Ok(raw) => match raw.parse::<u32>() {
+    let requested = match crate::env::text("ENGINE_MSAA") {
+        Some(raw) => match raw.parse::<u32>() {
             Ok(n @ (1 | 4)) => n,
             _ => {
                 eprintln!("[engine] ENGINE_MSAA must be 1 or 4, got {raw:?}; ignoring it");
                 setting.unwrap_or(if taa_env_enabled() { 1 } else { 4 })
             }
         },
-        Err(_) => setting.unwrap_or(if taa_env_enabled() { 1 } else { 4 }),
+        None => setting.unwrap_or(if taa_env_enabled() { 1 } else { 4 }),
     };
     let color = adapter.get_texture_format_features(HDR_FORMAT).flags;
     let depth = adapter.get_texture_format_features(depth_format()).flags;

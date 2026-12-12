@@ -124,9 +124,11 @@ impl App {
     ) -> EngineResult<Self> {
         settings.validate()?;
         let now = Instant::now();
-        let mut screenshot_path = optional_path_env("ENGINE_SCREENSHOT")?;
-        let mut screenshot_frame = optional_parsed_env("ENGINE_SCREENSHOT_FRAME")?.unwrap_or(3);
-        let mut screenshot_wait = optional_bool_env("ENGINE_SCREENSHOT_WAIT")?.unwrap_or(false);
+        let mut screenshot_path = crate::env::path("ENGINE_SCREENSHOT");
+        let mut screenshot_frame =
+            crate::env::optional_number("ENGINE_SCREENSHOT_FRAME")?.unwrap_or(3);
+        let mut screenshot_wait =
+            crate::env::optional_flag("ENGINE_SCREENSHOT_WAIT")?.unwrap_or(false);
         let verify = crate::verify::Verify::from_env(&title)?;
         let mut clock = crate::frame_clock::FrameClock::from_env();
         if clock.fixed.is_none() {
@@ -154,8 +156,8 @@ impl App {
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
                 // A debug override: log hitches without a change to the game.
-                if let Some(path) = std::env::var_os("ENGINE_HITCH_LOG").filter(|p| !p.is_empty()) {
-                    world.set_hitch_log(Some(path.into()));
+                if let Some(path) = crate::env::path("ENGINE_HITCH_LOG") {
+                    world.set_hitch_log(Some(path));
                 }
                 world
             },
@@ -188,10 +190,10 @@ impl App {
             frame_stats: crate::frame_clock::FrameStats::from_env(),
             pacer: crate::frame_clock::FramePacer::new(),
             refresh_hz: None,
-            no_pacing: std::env::var_os("ENGINE_PRESENT_MODE").is_some()
-                || std::env::var_os("ENGINE_SCREENSHOT").is_some()
+            no_pacing: crate::env::is_set("ENGINE_PRESENT_MODE")
+                || crate::env::is_set("ENGINE_SCREENSHOT")
                 || verify.is_some()
-                || std::env::var("ENGINE_PACE").is_ok_and(|v| v.trim() == "0"),
+                || !crate::env::flag("ENGINE_PACE", true),
             fatal_error: None,
             game_error: None,
             exit_error: None,
@@ -204,7 +206,8 @@ impl App {
             loading_drawn_at: None,
             loading_up_since: None,
             verify_loading_s: {
-                let s: f32 = optional_parsed_env("ENGINE_VERIFY_LOADING_S")?.unwrap_or(600.0);
+                let s: f32 =
+                    crate::env::optional_number("ENGINE_VERIFY_LOADING_S")?.unwrap_or(600.0);
                 if !(s.is_finite() && s > 0.0) {
                     return Err(EngineError::InvalidValue(format!(
                         "ENGINE_VERIFY_LOADING_S={s}: give seconds above 0"
@@ -257,8 +260,8 @@ impl App {
     fn window_inner_size(
         settings: &crate::settings::Settings,
     ) -> EngineResult<winit::dpi::LogicalSize<u32>> {
-        let w: u32 = optional_parsed_env("ENGINE_WIDTH")?.unwrap_or(settings.width);
-        let h: u32 = optional_parsed_env("ENGINE_HEIGHT")?.unwrap_or(settings.height);
+        let w: u32 = crate::env::optional_number("ENGINE_WIDTH")?.unwrap_or(settings.width);
+        let h: u32 = crate::env::optional_number("ENGINE_HEIGHT")?.unwrap_or(settings.height);
         if w < 320 || h < 180 {
             return Err(EngineError::InvalidValue(format!(
                 "ENGINE_WIDTH and ENGINE_HEIGHT must be at least 320x180, got {w}x{h}"
@@ -505,7 +508,7 @@ impl App {
         let world = &mut self.world;
         let fps = self.fps;
         // Screenshot runs hide the button unless ENGINE_WHATS_NEW asks for it.
-        let whats_new_env = std::env::var("ENGINE_WHATS_NEW").ok();
+        let whats_new_env = crate::env::text("ENGINE_WHATS_NEW");
         let screenshot_run = self.screenshot_path.is_some() && whats_new_env.is_none();
         // A screenshot this frame (the run's own, or a verify shot; the
         // game may queue one too): taken while a loading screen is up, the
@@ -1158,84 +1161,22 @@ impl ApplicationHandler for App {
     }
 }
 
-fn optional_string_env(name: &'static str) -> EngineResult<Option<String>> {
-    match std::env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(EngineError::InvalidValue(format!(
-            "{name} must contain valid Unicode"
-        ))),
-    }
-}
-
-fn optional_path_env(name: &'static str) -> EngineResult<Option<PathBuf>> {
-    match std::env::var_os(name) {
-        Some(value) if value.is_empty() => Err(EngineError::InvalidValue(format!(
-            "{name} must not be empty"
-        ))),
-        Some(value) => Ok(Some(PathBuf::from(value))),
-        None => Ok(None),
-    }
-}
-
-fn optional_parsed_env<T>(name: &'static str) -> EngineResult<Option<T>>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    optional_string_env(name)?
-        .map(|raw| {
-            raw.parse::<T>().map_err(|error| {
-                EngineError::InvalidValue(format!("{name} has invalid value {raw:?}: {error}"))
-            })
-        })
-        .transpose()
-}
-
-fn parse_bool_env_value(name: &'static str, raw: &str) -> EngineResult<bool> {
-    match raw {
-        "0" => Ok(false),
-        "1" => Ok(true),
-        _ => Err(EngineError::InvalidValue(format!(
-            "{name} must be 0 or 1, got {raw:?}"
-        ))),
-    }
-}
-
-fn optional_bool_env(name: &'static str) -> EngineResult<Option<bool>> {
-    optional_string_env(name)?
-        .map(|raw| parse_bool_env_value(name, &raw))
-        .transpose()
-}
 /// `ENGINE_INPUT_LOG=1`: print every key event and each frame's movement
 /// input, to debug input that arrives wrongly.
 fn input_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("ENGINE_INPUT_LOG").is_ok_and(|v| v.trim() != "0"))
+    *ON.get_or_init(|| crate::env::flag("ENGINE_INPUT_LOG", false))
 }
 
 /// Frames between two counts of what the renderer holds.
 const CENSUS_EVERY_FRAMES: u32 = 30;
 
 fn hitch_threshold_ms() -> EngineResult<Option<f32>> {
-    match std::env::var("ENGINE_HITCH_MS") {
-        Ok(raw) => {
-            let ms = raw.parse::<f32>().map_err(|error| {
-                EngineError::InvalidValue(format!(
-                    "ENGINE_HITCH_MS must be a finite millisecond budget, got {raw:?}: {error}"
-                ))
-            })?;
-            if !ms.is_finite() || ms <= 0.0 {
-                return Err(EngineError::InvalidValue(format!(
-                    "ENGINE_HITCH_MS must be > 0, got {ms}"
-                )));
-            }
-            Ok(Some(ms))
-        }
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(EngineError::InvalidValue(
-            "ENGINE_HITCH_MS must contain valid Unicode".into(),
-        )),
+    match crate::env::optional_number::<f32>("ENGINE_HITCH_MS")? {
+        Some(ms) if !ms.is_finite() || ms <= 0.0 => Err(EngineError::InvalidValue(format!(
+            "ENGINE_HITCH_MS must be > 0, got {ms}"
+        ))),
+        ms => Ok(ms),
     }
 }
 
@@ -1544,7 +1485,7 @@ fn is_fullscreen_shortcut(
 
 #[cfg(test)]
 mod tests {
-    use super::{engine_spans_line, parse_bool_env_value, run_callback_until_fatal};
+    use super::{engine_spans_line, run_callback_until_fatal};
 
     #[test]
     fn hitch_log_lists_slow_engine_steps_slowest_first() {
@@ -1578,13 +1519,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn boolean_environment_values_are_strict() {
-        assert!(!parse_bool_env_value("FLAG", "0").unwrap());
-        assert!(parse_bool_env_value("FLAG", "1").unwrap());
-        assert!(parse_bool_env_value("FLAG", "true").is_err());
-        assert!(parse_bool_env_value("FLAG", "").is_err());
-    }
     use crate::error::{EngineError, EngineResult};
 
     #[test]

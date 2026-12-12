@@ -20,6 +20,7 @@
 //! sequence every window pixel gathers samples close to its own centre, so
 //! the picture converges to nearly full detail when the view is still.
 
+use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec2};
 
 use super::postprocess::HDR_FORMAT;
@@ -226,16 +227,7 @@ impl Taa {
             source: wgpu::ShaderSource::Wgsl(SHADER.replace("DEPTH_TYPE", depth_type).into()),
         });
         let stages = wgpu::ShaderStages::COMPUTE;
-        let tex = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: stages,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
+        let tex = |binding| kit::texture(binding, stages, wgpu::TextureViewDimension::D2);
         let compute_entries = [
             tex(0),
             tex(1),
@@ -249,34 +241,17 @@ impl Taa {
                 },
                 count: None,
             },
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: stages,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: stages,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::sampler(3, stages, wgpu::SamplerBindingType::Filtering),
+            kit::uniform(4, stages),
             tex(5),
             tex(6),
-            wgpu::BindGroupLayoutEntry {
-                binding: 7,
-                visibility: stages,
-                ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
-                    format: HDR_FORMAT,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                },
-                count: None,
-            },
+            kit::storage_texture(
+                7,
+                stages,
+                wgpu::StorageTextureAccess::WriteOnly,
+                HDR_FORMAT,
+                wgpu::TextureViewDimension::D2,
+            ),
         ];
         let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("taa-compute-layout"),
@@ -303,26 +278,12 @@ impl Taa {
         let rcas_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("taa-rcas-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::texture(
+                    0,
+                    wgpu::ShaderStages::FRAGMENT,
+                    wgpu::TextureViewDimension::D2,
+                ),
+                kit::uniform(1, wgpu::ShaderStages::FRAGMENT),
             ],
         });
         let rcas_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -366,12 +327,7 @@ impl Taa {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("taa-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = kit::bilinear_sampler(device, "taa-sampler");
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("taa-uniform"),
             size: std::mem::size_of::<TaaUniform>() as u64,

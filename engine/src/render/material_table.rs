@@ -9,6 +9,7 @@
 //! imported material sets, exactly as the per-texture groups have them.
 
 use super::material::{GpuMaterial, MaterialParams, NeutralMaps};
+use crate::render::gpu_kit as kit;
 use crate::texture::TextureId;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -79,25 +80,15 @@ pub fn table_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         label: Some("material-table-layout"),
         entries: &[
             array(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            kit::sampler(
+                1,
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::SamplerBindingType::Filtering,
+            ),
             array(2),
             array(3),
             array(4),
-            wgpu::BindGroupLayoutEntry {
-                binding: 5,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::storage(5, wgpu::ShaderStages::FRAGMENT, true),
         ],
     })
 }

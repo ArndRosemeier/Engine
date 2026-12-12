@@ -14,6 +14,7 @@
 
 use super::frustum::{Bounds, Frustum};
 use super::geometry::RangeAlloc;
+use crate::render::gpu_kit as kit;
 use crate::volume::SourceGather;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, VoxelTerrain};
 use glam::{IVec2, IVec3, Mat4, Vec3};
@@ -567,15 +568,8 @@ impl VoxelTerrainGpu {
             label: Some("voxel-surface-nets"),
             source: wgpu::ShaderSource::Wgsl(MESH_WGSL.into()),
         });
-        let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
+        let storage = |binding: u32, read_only: bool| {
+            kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only)
         };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("voxel-mesh-layout"),

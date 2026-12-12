@@ -1,5 +1,6 @@
 //! Headless wgpu context and compute pipelines for scalar fields.
 
+use crate::render::gpu_kit as kit;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
@@ -281,26 +282,12 @@ impl FieldGpuContext {
         let paint_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("field-paint-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(MAX_FIELD_UNIFORM_BYTES as u64),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::uniform_sized(
+                    0,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::BufferSize::new(MAX_FIELD_UNIFORM_BYTES as u64),
+                ),
+                kit::storage(1, wgpu::ShaderStages::COMPUTE, false),
             ],
         });
         let paint_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -739,29 +726,11 @@ impl FieldGpuContext {
 }
 
 fn uniform_entry(binding: u32, min_binding_size: wgpu::BufferSize) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: Some(min_binding_size),
-        },
-        count: None,
-    }
+    kit::uniform_sized(binding, wgpu::ShaderStages::COMPUTE, Some(min_binding_size))
 }
 
 fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+    kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only)
 }
 
 fn read_buffer_bytes(

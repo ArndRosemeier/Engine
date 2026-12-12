@@ -308,23 +308,15 @@ impl Renderer {
         // FIFO is the synchronized default: it prevents startup tearing and
         // keeps normal presentation stable across GPUs and window compositors.
         // Uncapped modes remain available explicitly for rendering stress tests.
-        let env_present_mode = match std::env::var("ENGINE_PRESENT_MODE") {
-            // Empty counts as unset.
-            Ok(value) if value.trim().is_empty() => None,
-            Ok(value) => Some(match value.trim() {
-                "immediate" => wgpu::PresentMode::Immediate,
-                "mailbox" => wgpu::PresentMode::Mailbox,
-                "fifo-relaxed" => wgpu::PresentMode::FifoRelaxed,
-                "fifo" => wgpu::PresentMode::Fifo,
-                _ => panic!(
-                    "ENGINE_PRESENT_MODE must be one of: fifo, fifo-relaxed, mailbox, immediate; got {value:?}"
-                ),
-            }),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => {
-                panic!("ENGINE_PRESENT_MODE must contain valid Unicode")
-            }
-        };
+        let env_present_mode = crate::env::text("ENGINE_PRESENT_MODE").map(|value| match value.as_str() {
+            "immediate" => wgpu::PresentMode::Immediate,
+            "mailbox" => wgpu::PresentMode::Mailbox,
+            "fifo-relaxed" => wgpu::PresentMode::FifoRelaxed,
+            "fifo" => wgpu::PresentMode::Fifo,
+            _ => panic!(
+                "ENGINE_PRESENT_MODE must be one of: fifo, fifo-relaxed, mailbox, immediate; got {value:?}"
+            ),
+        });
         let present_mode = env_present_mode.unwrap_or(wgpu::PresentMode::Fifo);
         if !caps.present_modes.contains(&present_mode) {
             panic!("requested present mode {present_mode:?} is unsupported by this surface");

@@ -20,6 +20,7 @@
 //! found the sky: the cave goes on past the box. It brings no light.
 
 use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
 use glam::{UVec3, Vec3};
 use wgpu::util::DeviceExt;
@@ -183,29 +184,13 @@ fn storage_entry(
     format: wgpu::TextureFormat,
     visibility: wgpu::ShaderStages,
 ) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
+    kit::storage_texture(
         binding,
         visibility,
-        ty: wgpu::BindingType::StorageTexture {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format,
-            view_dimension: wgpu::TextureViewDimension::D3,
-        },
-        count: None,
-    }
-}
-
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+        wgpu::StorageTextureAccess::WriteOnly,
+        format,
+        wgpu::TextureViewDimension::D3,
+    )
 }
 
 /// The scene's shadow and terrain declarations, moved from the scene bind
@@ -263,22 +248,13 @@ impl GiVolume {
         let cs = wgpu::ShaderStages::COMPUTE;
         let fill_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi-fill-layout"),
-            entries: &[uniform_entry(0, cs), storage_entry(1, ALBEDO_FORMAT, cs)],
+            entries: &[kit::uniform(0, cs), storage_entry(1, ALBEDO_FORMAT, cs)],
         });
         let update_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi-update-layout"),
             entries: &[
-                uniform_entry(0, cs),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: cs,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D3,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                kit::uniform(0, cs),
+                kit::texture(5, cs, wgpu::TextureViewDimension::D3),
                 storage_entry(2, PROBE_FORMAT, cs),
                 storage_entry(3, PROBE_FORMAT, cs),
                 storage_entry(4, PROBE_FORMAT, cs),
@@ -288,8 +264,8 @@ impl GiVolume {
         let voxel_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gi-voxelize-layout"),
             entries: &[
-                uniform_entry(0, fs),
-                uniform_entry(1, fs),
+                kit::uniform(0, fs),
+                kit::uniform(1, fs),
                 storage_entry(2, ALBEDO_FORMAT, wgpu::ShaderStages::FRAGMENT),
             ],
         });

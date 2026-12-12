@@ -156,16 +156,7 @@ pub struct GpuProfiler {
 
 impl GpuProfiler {
     pub fn requested_interval() -> Option<u32> {
-        let value = match std::env::var("ENGINE_GPU_PROFILE_EVERY") {
-            Ok(value) => value,
-            Err(std::env::VarError::NotPresent) => return None,
-            Err(std::env::VarError::NotUnicode(_)) => {
-                panic!("ENGINE_GPU_PROFILE_EVERY is not valid Unicode")
-            }
-        };
-        let interval = value.parse::<u32>().unwrap_or_else(|error| {
-            panic!("ENGINE_GPU_PROFILE_EVERY must be a positive u32: {error}")
-        });
+        let interval = crate::env::number::<u32>("ENGINE_GPU_PROFILE_EVERY")?;
         if interval == 0 {
             panic!("ENGINE_GPU_PROFILE_EVERY must be greater than zero");
         }

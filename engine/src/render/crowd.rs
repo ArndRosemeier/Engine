@@ -6,6 +6,7 @@ use super::frustum::Frustum;
 use super::skinned::{GpuSkinnedMesh, SkinnedVertex};
 use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
 use crate::crowd::{Crowd, CrowdInstance, CROWD_BAKE_FPS};
+use crate::render::gpu_kit as kit;
 use crate::world::World;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -452,16 +453,12 @@ impl CrowdGpu {
     ) -> Self {
         let anim_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("crowd-anim-layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
+            entries: &[kit::texture_of(
+                0,
+                wgpu::ShaderStages::VERTEX,
+                wgpu::TextureSampleType::Float { filterable: false },
+                wgpu::TextureViewDimension::D2,
+            )],
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("crowd-shader"),

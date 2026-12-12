@@ -218,8 +218,8 @@ pub enum InstanceSubmit {
 impl InstanceSubmit {
     /// `ENGINE_INSTANCE_SUBMIT=cpu` starts on the CPU path (default gpu).
     fn from_env() -> Self {
-        match std::env::var("ENGINE_INSTANCE_SUBMIT").as_deref() {
-            Ok("cpu") => Self::CpuIndexed,
+        match crate::env::text("ENGINE_INSTANCE_SUBMIT").as_deref() {
+            Some("cpu") => Self::CpuIndexed,
             _ => Self::GpuIndirect,
         }
     }
@@ -1938,11 +1938,11 @@ pub enum OcclusionMode {
 /// `ENGINE_OCCLUSION=0|1|auto` overrides [`World::set_occlusion_mode`].
 fn occlusion_env() -> Option<OcclusionMode> {
     static ENV: std::sync::OnceLock<Option<OcclusionMode>> = std::sync::OnceLock::new();
-    *ENV.get_or_init(|| match std::env::var("ENGINE_OCCLUSION").as_deref() {
-        Ok("0") => Some(OcclusionMode::Off),
-        Ok("1") => Some(OcclusionMode::On),
-        Ok("auto") => Some(OcclusionMode::Auto),
-        Ok(other) => panic!("ENGINE_OCCLUSION must be 0, 1 or auto, got {other:?}"),
-        Err(_) => None,
+    *ENV.get_or_init(|| match crate::env::text("ENGINE_OCCLUSION").as_deref() {
+        Some("0") => Some(OcclusionMode::Off),
+        Some("1") => Some(OcclusionMode::On),
+        Some("auto") => Some(OcclusionMode::Auto),
+        Some(other) => panic!("ENGINE_OCCLUSION must be 0, 1 or auto, got {other:?}"),
+        None => None,
     })
 }

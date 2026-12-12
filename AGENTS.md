@@ -440,8 +440,13 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
     `hash2i`, `smoothstep`), threads that build or load in the background
     from `engine::parallel::spawn_background` or `Job` (they mark the
     thread low priority, which a hand-made thread forgets), and `ENGINE_*`
-    switches from `engine::env`. Don't write another copy into a module:
-    copies drift, and a drifted constant changes every seed's look.
+    switches from `engine::env`. In the renderer, bind group layout
+    entries, samplers and one-buffer bind groups come from
+    `render::gpu_kit` (`kit::uniform`, `kit::storage`, `kit::texture`,
+    `kit::sampler`, `kit::linear_sampler`, `kit::buffer_bind`); write an
+    entry out in full only when it is unusual (dynamic offsets,
+    multisampled). Don't write another copy into a module: copies drift,
+    and a drifted constant changes every seed's look.
 
 ## Where to find things
 

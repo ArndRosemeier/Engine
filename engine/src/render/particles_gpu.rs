@@ -23,6 +23,7 @@ use crate::particles::{
     EmitterId, ParticleBlend, ParticleCommand, ParticleEmitter, ParticleForce, ParticleMode,
     ParticleShape, ParticleSilhouette, SizeOverLife, MAX_PARTICLES, MAX_PARTICLE_EMITTERS,
 };
+use crate::render::gpu_kit as kit;
 use glam::{Mat4, Vec3};
 use std::mem::size_of;
 use wgpu::util::DeviceExt;
@@ -312,29 +313,29 @@ impl ParticleGpu {
         let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle-compute-layout"),
             entries: &[
-                storage_entry(0, cs, false),
-                storage_entry(1, cs, true),
-                storage_entry(2, cs, true),
-                storage_entry(3, cs, false),
-                storage_entry(4, cs, false),
-                uniform_entry(5, cs),
+                kit::storage(0, cs, false),
+                kit::storage(1, cs, true),
+                kit::storage(2, cs, true),
+                kit::storage(3, cs, false),
+                kit::storage(4, cs, false),
+                kit::uniform(5, cs),
                 depth_entry(6, cs),
             ],
         });
         let args_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle-args-layout"),
-            entries: &[storage_entry(0, cs, false)],
+            entries: &[kit::storage(0, cs, false)],
         });
         let vs = wgpu::ShaderStages::VERTEX;
         let fs = wgpu::ShaderStages::FRAGMENT;
         let render_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle-render-layout"),
             entries: &[
-                storage_entry(0, vs, true),
-                storage_entry(1, vs, true),
-                uniform_entry(2, vs | fs),
+                kit::storage(0, vs, true),
+                kit::storage(1, vs, true),
+                kit::uniform(2, vs | fs),
                 depth_entry(3, fs),
-                storage_entry(4, vs, true),
+                kit::storage(4, vs, true),
             ],
         });
         let args_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -445,8 +446,8 @@ impl ParticleGpu {
         let portal_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle-portal-layout"),
             entries: &[
-                storage_entry(0, vs, true),
-                storage_entry(1, vs, true),
+                kit::storage(0, vs, true),
+                kit::storage(1, vs, true),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: vs | fs,
@@ -458,7 +459,7 @@ impl ParticleGpu {
                     count: None,
                 },
                 depth_entry(3, fs),
-                storage_entry(4, vs, true),
+                kit::storage(4, vs, true),
             ],
         });
         let portal_pipeline_layout =
@@ -1021,36 +1022,6 @@ fn schedule_continuous(remainder: &mut f64, rate: f32, dt: f32) -> u32 {
         "particle emission count exceeds u32"
     );
     count as u32
-}
-
-fn storage_entry(
-    binding: u32,
-    visibility: wgpu::ShaderStages,
-    read_only: bool,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
 }
 
 fn silhouette_code(s: ParticleSilhouette) -> u32 {

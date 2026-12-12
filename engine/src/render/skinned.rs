@@ -11,6 +11,7 @@
 use crate::anim::{AnimatedModel, SkinMesh, MAX_JOINTS, MAX_MORPH_TARGETS};
 use crate::cloth::ClothBind;
 use crate::render::frustum::Bounds;
+use crate::render::gpu_kit as kit;
 use crate::render::material::{GpuMaterial, MapCache, NeutralMaps, SharedMap};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -947,68 +948,16 @@ pub fn create_skinned_pipelines(
     let compute_skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("skin-compute-layout"),
         entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        std::mem::size_of::<SkinParams>() as u64
-                    ),
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: false },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 5,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: true },
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
+            kit::uniform_sized(
+                0,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::BufferSize::new(std::mem::size_of::<SkinParams>() as u64),
+            ),
+            kit::storage(1, wgpu::ShaderStages::COMPUTE, true),
+            kit::storage(2, wgpu::ShaderStages::COMPUTE, true),
+            kit::storage(3, wgpu::ShaderStages::COMPUTE, false),
+            kit::storage(4, wgpu::ShaderStages::COMPUTE, true),
+            kit::storage(5, wgpu::ShaderStages::COMPUTE, true),
         ],
     });
     let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

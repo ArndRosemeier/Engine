@@ -1,4 +1,5 @@
 use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::render::gpu_kit as kit;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -3085,16 +3086,12 @@ pub fn create_pipelines(
     };
 
     let albedo_layout = super::material::material_layout(device);
-    let albedo_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("mesh-albedo-sampler"),
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        address_mode_w: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
+    let albedo_sampler = kit::linear_sampler(
+        device,
+        "mesh-albedo-sampler",
+        wgpu::AddressMode::ClampToEdge,
+        1,
+    );
     let material_sampler = super::material::material_sampler(device);
     let neutral_maps = super::material::NeutralMaps::new(device, queue);
     let white_albedo = super::material::GpuMaterial::new(
@@ -3645,16 +3642,7 @@ pub struct GpuCustomMaterial {
 pub fn custom_params_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("custom-material-params-layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
+        entries: &[kit::uniform(0, wgpu::ShaderStages::FRAGMENT)],
     })
 }
 

@@ -6,6 +6,7 @@
 use crate::anim::MAX_JOINTS;
 use crate::contact::ContactSnapshot;
 use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::render::gpu_kit as kit;
 use crate::space::{RenderOrigin, RenderPosition};
 use crate::terrain::TerrainRules;
 use crate::world::{ShadowSettings, SurfaceMaterialRef, World};
@@ -780,81 +781,52 @@ fn cascade_bytes(m: Mat4, wind: [f32; 4]) -> Vec<u8> {
 }
 
 fn lamp_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
+    kit::storage(
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+        wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        true,
+    )
 }
 
 fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 24] {
     [
-        wgpu::BindGroupLayoutEntry {
-            binding: base,
-            visibility: wgpu::ShaderStages::VERTEX
-                | wgpu::ShaderStages::FRAGMENT
-                | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 1,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Depth,
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 2,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 3,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 4,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
-            count: None,
-        },
+        kit::uniform(
+            base,
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        ),
+        kit::texture_of(
+            base + 1,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::TextureSampleType::Depth,
+            wgpu::TextureViewDimension::D2Array,
+        ),
+        kit::sampler(
+            base + 2,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::SamplerBindingType::Comparison,
+        ),
+        kit::texture_of(
+            base + 3,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::TextureSampleType::Float { filterable: false },
+            wgpu::TextureViewDimension::D2,
+        ),
+        kit::sampler(
+            base + 4,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::SamplerBindingType::NonFiltering,
+        ),
         // Screen-space ambient occlusion (see `ssao.rs`).
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 5,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 6,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        },
+        kit::texture(
+            base + 5,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::TextureViewDimension::D2,
+        ),
+        kit::sampler(
+            base + 6,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::SamplerBindingType::Filtering,
+        ),
         // Light probes, red/green/blue linear SH (see `gi.rs`).
         gi_probe_entry(base + 7),
         gi_probe_entry(base + 8),
@@ -863,108 +835,56 @@ fn resource_layout_entries(base: u32) -> [wgpu::BindGroupLayoutEntry; 24] {
         lamp_storage_entry(base + 10),
         lamp_storage_entry(base + 11),
         lamp_storage_entry(base + 12),
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 13,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Depth,
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
+        kit::texture_of(
+            base + 13,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::TextureSampleType::Depth,
+            wgpu::TextureViewDimension::D2Array,
+        ),
         element_state_entry(base + 14),
         // Reflections (see `reflect.rs`): last frame's image with depth,
         // its sampler, the probe cube maps and their uniforms.
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 15,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 16,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 17,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::CubeArray,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 18,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        },
+        kit::texture(
+            base + 15,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2,
+        ),
+        kit::sampler(
+            base + 16,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::SamplerBindingType::Filtering,
+        ),
+        kit::texture(
+            base + 17,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::CubeArray,
+        ),
+        kit::uniform(base + 18, wgpu::ShaderStages::FRAGMENT),
         // Decals (see `decals.rs`): the list, its grid, the albedo array.
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 19,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 20,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Uint,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 21,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
+        kit::uniform(base + 19, wgpu::ShaderStages::FRAGMENT),
+        kit::texture_of(
+            base + 20,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureSampleType::Uint,
+            wgpu::TextureViewDimension::D2,
+        ),
+        kit::texture(
+            base + 21,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2Array,
+        ),
         // The clouds' shadow map (`cloud_shadow.rs`), read through ao_samp.
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 22,
-            visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        },
+        kit::texture(
+            base + 22,
+            wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+            wgpu::TextureViewDimension::D2,
+        ),
         // Decal material array (linear Rgba8Unorm: normal xy, roughness, metalness).
-        wgpu::BindGroupLayoutEntry {
-            binding: base + 23,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2Array,
-                multisampled: false,
-            },
-            count: None,
-        },
+        kit::texture(
+            base + 23,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D2Array,
+        ),
     ]
 }
 
@@ -975,18 +895,11 @@ pub const ELEMENT_STATE_WORDS: usize = 1 << 17;
 /// The element state bits, readable by vertex shaders so dead elements
 /// collapse to nothing without touching the mesh.
 pub(crate) fn element_state_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
+    kit::storage(
         binding,
-        visibility: wgpu::ShaderStages::VERTEX
-            | wgpu::ShaderStages::FRAGMENT
-            | wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
+        wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        true,
+    )
 }
 
 /// WGSL: is element `e` (1-based; 0 = not an element) gone?
@@ -1006,16 +919,11 @@ fn element_dead(word: u32) -> bool {{
 }
 
 fn gi_probe_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
+    kit::texture(
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-            view_dimension: wgpu::TextureViewDimension::D3,
-            multisampled: false,
-        },
-        count: None,
-    }
+        wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
+        wgpu::TextureViewDimension::D3,
+    )
 }
 
 fn upload_atlas(queue: &wgpu::Queue, texture: &wgpu::Texture, pixels: &[f32], size: u32) {
@@ -1739,16 +1647,7 @@ impl ShadowGpu {
         let cascade_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow-cascade-layout"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                kit::uniform(0, wgpu::ShaderStages::VERTEX),
                 element_state_entry(1),
             ],
         });
@@ -1975,43 +1874,27 @@ impl ShadowGpu {
     }
 
     pub fn scene_layout_entries() -> Vec<wgpu::BindGroupLayoutEntry> {
-        let mut entries = vec![wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }];
+        let mut entries = vec![kit::uniform(
+            0,
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        )];
         entries.extend(resource_layout_entries(1));
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 25,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        });
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 26,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        });
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 27,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        });
+        entries.push(kit::texture(
+            25,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureViewDimension::D3,
+        ));
+        entries.push(kit::sampler(
+            26,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::SamplerBindingType::Filtering,
+        ));
+        entries.push(kit::texture_of(
+            27,
+            wgpu::ShaderStages::FRAGMENT,
+            wgpu::TextureSampleType::Float { filterable: false },
+            wgpu::TextureViewDimension::D2,
+        ));
         entries
     }
 
@@ -2508,12 +2391,8 @@ impl ShadowGpu {
 fn lamp_shadow_budget_env() -> Option<usize> {
     static N: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        let v = std::env::var("ENGINE_LAMP_SHADOWS").ok()?;
-        let n: usize = v
-            .trim()
-            .parse()
-            .unwrap_or_else(|_| panic!("ENGINE_LAMP_SHADOWS={v}: give a number of lamps (0 to 8)"));
-        Some(n.min(crate::lamps::MAX_SHADOW_LAMPS))
+        crate::env::number::<usize>("ENGINE_LAMP_SHADOWS")
+            .map(|n| n.min(crate::lamps::MAX_SHADOW_LAMPS))
     })
 }
 

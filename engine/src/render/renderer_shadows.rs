@@ -10,12 +10,7 @@ use super::*;
 /// 4 = never, the old way).
 fn shadow_still_sway_from() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| match std::env::var("ENGINE_SHADOW_STILL_SWAY_FROM") {
-        Ok(v) => v.trim().parse().unwrap_or_else(|_| {
-            panic!("ENGINE_SHADOW_STILL_SWAY_FROM={v}: give a cascade number (0 to 4)")
-        }),
-        Err(_) => 2,
-    })
+    *N.get_or_init(|| crate::env::number("ENGINE_SHADOW_STILL_SWAY_FROM").unwrap_or(2))
 }
 
 impl Renderer {
