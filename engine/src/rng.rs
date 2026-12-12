@@ -4,6 +4,7 @@
 //!
 //! - [`SplitMix64`]: a tiny generator for streams of numbers (0..1, ranges,
 //!   chances, points in a disc). [`splitmix64`] is its step on a bare `u64`.
+//! - [`mix64`]: splitmix64's scrambler alone, to hash a key into a number.
 //! - [`xorshift64`]: a cheaper step for state kept as a bare `u64`.
 //! - [`lowbias32`], [`hash2i`], [`unit_of_u32`]: stateless hashes of
 //!   integers and grid cells.
@@ -15,7 +16,13 @@
 #[inline]
 pub fn splitmix64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
+    mix64(*state)
+}
+
+/// splitmix64's finaliser: scrambles a key (say a seed xor'd with a few
+/// salted ids) into well-spread bits, with no state. Same key, same bits.
+#[inline]
+pub fn mix64(mut z: u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
