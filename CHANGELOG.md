@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.327 (2026-12-14)
+
+- Songbirds settle on uneven ground and take flight when you approach, even if part of the flock is still landing.
+
 ## 0.326 (2026-12-13)
 
 - Keep mapped rivers wet as the water window moves. Currents continue downstream and extra water can still move across the banks.
