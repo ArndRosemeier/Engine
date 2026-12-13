@@ -919,6 +919,7 @@ fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
     };
     let mut old = window(4.);
     old.fill_channels(level, |_, _, _| true);
+    old.set_open_edges(level);
     let volume = old.total_volume();
     run(&mut old, 0.25);
     assert!((old.total_volume() - volume).abs() < 0.001);
@@ -929,7 +930,12 @@ fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
 
     let mut next = window(0.);
     next.fill_channels(level, |_, _, _| true);
+    next.set_open_edges(level);
     next.adopt_state(&old);
+    assert_eq!(
+        next.sample(p).unwrap().current,
+        old.sample(p).unwrap().current
+    );
     run(&mut next, 0.1);
     for x in [0.5, 3.5, 4.5, 8.5, 15.5] {
         let p = Vec3::new(x, bed(x, 1.5) + 0.2, 1.5);
@@ -939,12 +945,17 @@ fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
     let mut finite = window(0.);
     finite.fill_levels(level);
     assert!(finite.pour(p, -10.) < -0.9);
+    next.set_open_edges(|_, _| None);
     next.adopt_state(&finite);
     assert!(next.is_submerged(p));
     next.pour(p, 0.5);
     run(&mut next, 0.2);
     assert!(next.sample(p).unwrap().water_depth < 1.49);
     assert!((next.total_volume() - volume - 0.5).abs() < 0.001);
+    next.clear();
+    assert_eq!(next.pour(p, -10.), 0.);
+    run(&mut next, 0.05);
+    assert_eq!(next.total_volume(), 0.);
 }
 
 /// A window that moves on keeps the water of the old one, and only that: a

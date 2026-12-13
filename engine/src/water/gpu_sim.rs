@@ -2104,6 +2104,24 @@ mod tests {
     }
 
     #[test]
+    fn perennial_current_does_not_spend_its_bed_on_the_gpu() {
+        if !gpu_tests_enabled() {
+            return;
+        }
+        let (device, queue) = device();
+        let bed = |x: f32, _: f32| 8.0 - 0.25 * x;
+        let region = WaterRegion::new(Vec2::ZERO, Vec2::new(16., 5.), 1., -4., 15.);
+        let mut water = Water::new(region, &HeightMapTerrain(bed)).with_backend(WaterBackend::Gpu);
+        let level = |x, z| Some(bed(x, z) + 1.0);
+        water.fill_channels(level, |_, _, _| true);
+        water.set_open_edges(level);
+        let mut sim = GpuWaterSim::new(&device);
+        run_gpu(&mut sim, &device, &queue, &mut water, 30, 1.0 / 60.0);
+        assert!(water.depth.iter().all(|d| (d - 1.).abs() < 0.001));
+        assert!(water.sample(Vec3::new(8.5, 6., 1.5)).unwrap().current.x > 0.05);
+    }
+
+    #[test]
     fn the_gpu_dam_break_matches_the_cpu_one() {
         if !gpu_tests_enabled() {
             return;

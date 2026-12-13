@@ -214,7 +214,7 @@ pub struct Water {
     pub(crate) cell_col: Vec<u32>,
     /// Water per unit area (metres). Above `ceil - floor` the cell is pressurised.
     pub(crate) depth: Vec<f32>,
-    // Mutate only via fill_channels and topology remapping in set_cells.
+    // Mutate only via fill_channels, clear and topology remapping in set_cells.
     channel: Vec<f32>,
     pub(crate) links: Vec<Link>,
     pub(crate) q: Vec<f32>,
@@ -508,13 +508,25 @@ impl Water {
         self.time_step_reset();
         self.wake_all();
         self.state_rev += 1;
-        self.boundary_rev = next_rev();
+        self.rebuild_boundary();
         self.total_volume() - before
+    }
+
+    // The highest link is the only one that can join two open river cells.
+    fn channel_link(&self, group: usize) -> Option<usize> {
+        let end = self.link_group[group + 1];
+        if end == self.link_group[group] {
+            return None;
+        }
+        let i = end as usize - 1;
+        let l = self.links[i];
+        (self.channel[l.a as usize] > 0.0 && self.channel[l.b as usize] > 0.0).then_some(i)
     }
 
     /// Take over the water of `old` (a window this one replaces) wherever
     /// the two overlap: each cell copies the depth and marks of the old cell
-    /// whose span it overlaps most. Flow restarts from rest there.
+    /// whose span it overlaps most. Keep river currents across matching
+    /// channel faces. Other flows restart from rest.
     pub fn adopt_state(&mut self, old: &Water) {
         if old.region.cell_size != self.region.cell_size {
             return;
@@ -551,6 +563,16 @@ impl Water {
                             0.0
                         };
                         self.depth[cell] = depth.max(self.channel[cell]);
+                        if self.channel[cell] > 0.0 && old.channel[o] > 0.0 {
+                            for axis in 0..2 {
+                                if let (Some(i), Some(j)) = (
+                                    self.channel_link(2 * c + axis),
+                                    old.channel_link(2 * oc + axis),
+                                ) {
+                                    self.q[i] = old.q[j];
+                                }
+                            }
+                        }
                         if let (Some(m), Some(om)) = (self.marks.get_mut(cell), old.marks.get(o)) {
                             *m = *om;
                         }
@@ -686,7 +708,9 @@ impl Water {
 
     /// Remove all water.
     pub fn clear(&mut self) {
-        self.depth.iter_mut().for_each(|d| *d = 0.0);
+        self.depth.fill(0.0);
+        self.channel.fill(0.0);
+        self.rebuild_boundary();
         self.q.iter_mut().for_each(|q| *q = 0.0);
         self.wake_all();
         self.state_rev += 1;
