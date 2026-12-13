@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.317 (2026-12-13)
+
+- Minimaps can point beyond their rim: MapPin::Pointer(deg) is a brass arrowhead for the dial's ring
+
 ## 0.316 (2026-12-13)
 
 - Doorways no longer go black in the last steps before them, the look calls keep a game's field of view and near plane, and bounce light from small lamps no longer flickers
