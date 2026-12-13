@@ -215,6 +215,18 @@ fn hud(frame: &Frame, health: f32, paused: &mut bool, world: &mut World) {
     }
 }
 
+/// Route a window close through the game's usual quit confirmation.
+fn setup_close(world: &mut World) {
+    world.set_handle_close(true);
+    world.set_escape_quits(false);
+}
+fn check_close(world: &mut World, confirm_quit: &mut bool) {
+    if world.take_close_requested() {
+        *confirm_quit = true;
+    }
+    // Call world.request_exit() when the player confirms and the save finishes.
+}
+
 /// Text in the world: a name that follows an entity, a number that rises and fades.
 fn setup_names(world: &mut World, orc: EntityId) -> EngineResult<()> {
     world.set_label(orc, Label::new("Orc").size(16.0).color(rgb(255, 120, 90)))
@@ -359,6 +371,7 @@ shader looks see the next section.
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
+| Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 
 ## A custom material
 

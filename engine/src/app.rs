@@ -1093,7 +1093,17 @@ impl ApplicationHandler for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                // A fatal error stops the game callback. The error window
+                // must still close even if the game opted into saving.
+                if self.fatal_error.is_none() && self.world.defer_close_request() {
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                } else {
+                    event_loop.exit();
+                }
+            }
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
