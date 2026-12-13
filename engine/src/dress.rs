@@ -220,16 +220,10 @@ pub struct Dresser {
     pairs: HashMap<(String, String, u64), PairCut>,
 }
 
-/// Keep skin cuts per garment and per face. Garments layered under other
-/// garments still need the wider trim to avoid stretched slivers in motion.
-#[derive(Clone, Debug)]
-enum PairCut {
-    Skin(Vec<Vec<usize>>),
-    Cloth {
-        covered: Vec<Vec<u32>>,
-        through: Vec<Vec<u32>>,
-    },
-}
+/// Faces to omit from each inner mesh for one outer garment.
+/// Mutate only via Dresser::pair_cut. Cache face numbers, never vertex
+/// masks that could be combined across unrelated hems.
+type PairCut = Vec<Vec<usize>>;
 
 fn covered_triangles(
     indices: &[u32],
@@ -547,8 +541,6 @@ impl Dresser {
         }
         hold_between(&mut model, &layers);
         // Every pair of layers: what the outer one takes out of the inner one.
-        let mut covered: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
-        let mut through: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
         let mut removed: HashMap<usize, Vec<bool>> = HashMap::new();
         for (o, (okey, olayer, omeshes)) in groups.iter().enumerate() {
             for (ikey, ilayer, imeshes) in groups[..o].iter() {
@@ -565,35 +557,18 @@ impl Dresser {
                     let cut = self.pair_cut(&model, imeshes, *ilayer, omeshes, *olayer)?;
                     self.pairs.insert(pk.clone(), cut);
                 }
-                let cut = &self.pairs[&pk];
-                match cut {
-                    PairCut::Skin(triangles) => {
-                        for (k, &mi) in imeshes.iter().enumerate() {
-                            if triangles[k].is_empty() {
-                                continue;
-                            }
-                            let faces = removed
-                                .entry(mi)
-                                .or_insert_with(|| vec![false; model.meshes[mi].indices.len() / 3]);
-                            for &face in &triangles[k] {
-                                faces[face] = true;
-                            }
-                        }
+                // Decide whole faces per pair, then combine the decisions.
+                // Two outer pieces may cover three corners between them
+                // while leaving the middle of the inner face in plain sight.
+                for (&mi, cut) in imeshes.iter().zip(&self.pairs[&pk]) {
+                    if cut.is_empty() {
+                        continue;
                     }
-                    PairCut::Cloth {
-                        covered: inside,
-                        through: crossing,
-                    } => {
-                        for (k, &mi) in imeshes.iter().enumerate() {
-                            covered
-                                .entry(mi)
-                                .or_default()
-                                .extend(inside[k].iter().copied());
-                            through
-                                .entry(mi)
-                                .or_default()
-                                .extend(crossing[k].iter().copied());
-                        }
+                    let faces = removed
+                        .entry(mi)
+                        .or_insert_with(|| vec![false; model.meshes[mi].indices.len() / 3]);
+                    for &face in cut {
+                        faces[face] = true;
                     }
                 }
             }
@@ -602,24 +577,6 @@ impl Dresser {
         // drawn, but still holds the cloth together (a tunic's skirt hangs
         // from its body under a jerkin).
         let rig = crate::cloth::ClothRig::of(&model, &layers);
-        for (mi, m) in model.meshes.iter_mut().enumerate() {
-            let (c, t) = (covered.get(&mi), through.get(&mi));
-            if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
-                continue;
-            }
-            let kept: Vec<u32> = m
-                .indices
-                .chunks_exact(3)
-                .filter(|tri| {
-                    let all_covered = c.is_some_and(|c| tri.iter().all(|v| c.contains(v)));
-                    let any_through = t.is_some_and(|t| tri.iter().any(|v| t.contains(v)));
-                    !all_covered && !any_through
-                })
-                .flatten()
-                .copied()
-                .collect();
-            m.indices = kept;
-        }
         for (mi, removed) in removed {
             let m = &mut model.meshes[mi];
             m.indices = m
@@ -697,25 +654,9 @@ impl Dresser {
                 true,
             )?
         };
-        if inner_layer > 0.0 {
-            let covered = hidden
-                .iter()
-                .take(inner.len())
-                .map(|mask| {
-                    mask.iter()
-                        .enumerate()
-                        .filter_map(|(v, &inside)| inside.then_some(v as u32))
-                        .collect()
-                })
-                .collect();
-            let mut through = vec![vec![]; inner.len()];
-            for (k, set) in spread(&light.meshes, &found.spots, &found.watched) {
-                if k < inner.len() {
-                    through[k] = set.into_iter().collect();
-                }
-            }
-            return Ok(PairCut::Cloth { covered, through });
-        }
+        // A stride can make a single vertex of the hose cross a tunic.
+        // Cut the crossing itself, but guard its neighbours at the hem
+        // exactly as we do for skin. This decision persists in every pose.
         let mut triangles = Vec::with_capacity(inner.len());
         for (k, &mi) in inner.iter().enumerate() {
             let mask = |points: &[(usize, u32)]| {
@@ -734,7 +675,7 @@ impl Dresser {
                 &mask(&found.spots),
             ));
         }
-        Ok(PairCut::Skin(triangles))
+        Ok(triangles)
     }
 }
 
@@ -2535,34 +2476,6 @@ fn hide(meshes: &mut [SkinMesh], layers: &[Layered], hidden: &[Vec<bool>]) {
     }
 }
 
-/// The vertices to leave out around crossings, per mesh: each one that came
-/// through (`spots`, (mesh, vertex) pairs) and its covered (`watched`)
-/// neighbours; a crossing seen at one sampled time spreads a little before
-/// and after it. A triangle with any of them goes, so what goes reaches at
-/// most one triangle past what the outer layer covers.
-fn spread(
-    meshes: &[SkinMesh],
-    spots: &[(usize, u32)],
-    watched: &[(usize, u32)],
-) -> HashMap<usize, std::collections::HashSet<u32>> {
-    let mut by_mesh: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
-    for (m, v) in spots {
-        by_mesh.entry(*m).or_default().insert(*v);
-    }
-    for (m, vs) in by_mesh.iter_mut() {
-        let ring: Vec<u32> = meshes[*m]
-            .indices
-            .chunks_exact(3)
-            .filter(|t| t.iter().any(|v| vs.contains(v)))
-            .flatten()
-            .copied()
-            .filter(|v| watched.binary_search(&(*m, *v)).is_ok())
-            .collect();
-        vs.extend(ring);
-    }
-    by_mesh
-}
-
 /// The open edges of a garment (hem, cuffs, collar, slits): edges of one
 /// triangle once seams are welded.
 struct Openings {
@@ -2659,6 +2572,51 @@ mod tests {
         assert!(
             covered_triangles(&indices, &[false, false, false, true], &inside, &inside).is_empty()
         );
+    }
+
+    #[test]
+    fn separate_hems_cannot_erase_the_cloth_visible_between_them() {
+        // Tiny rigid panels isolate the cut from wrapping and simulation.
+        // The lower panel covers both bottom corners, the upper one the tip.
+        let panel = |name: &str, y0, y1, width: f32, z| {
+            arm(vec![SkinMesh {
+                positions: vec![
+                    Vec3::new(-width, y0, z),
+                    Vec3::new(width, y0, z),
+                    Vec3::new(0., y1, z),
+                ],
+                normals: vec![Vec3::Z; 3],
+                colors: vec![Vec4::ONE; 3],
+                uvs: vec![[0.; 2]; 3],
+                joints: vec![[0; 4]; 3],
+                weights: vec![[1., 0., 0., 0.]; 3],
+                indices: vec![0, 1, 2],
+                double_sided: true,
+                albedo: None,
+                maps: MaterialMaps::default(),
+                morphs: vec![],
+                material: name.into(),
+                push: vec![],
+            }])
+        };
+        let body = panel("skin", 0.40, 0.50, 0.03, 0.);
+        let hose = panel("hose", 0.40, 0.50, 0.03, 0.01);
+        let boot = panel("boot", 0.39, 0.43, 0.06, 0.02);
+        let hem = panel("hem", 0.46, 0.51, 0.06, 0.02);
+        let robe = panel("robe", 0.39, 0.51, 0.06, 0.02);
+        let mut style = DressStyle::skin(&["skin"]);
+        style.opening_margin = 0.;
+        let mut dresser = Dresser::new(Arc::new(body), style).unwrap();
+        let short = [("hose", &hose, 1.), ("boot", &boot, 2.), ("hem", &hem, 3.)];
+        let (shown, _) = dresser.dress(&short).unwrap();
+        assert_eq!(shown.meshes[1].indices, [0, 1, 2]);
+        let (hidden, _) = dresser
+            .dress(&[("hose", &hose, 1.), ("robe", &robe, 3.)])
+            .unwrap();
+        assert!(hidden.meshes[1].indices.is_empty());
+        // Putting the shorter garment back exercises the pair cache.
+        let (again, _) = dresser.dress(&short).unwrap();
+        assert_eq!(again.meshes[1].indices, [0, 1, 2]);
     }
 
     #[test]

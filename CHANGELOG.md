@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.315 (2026-12-13)
+
+- Keep inner cloth visible between garment hems and beside isolated crossings (#393)
+
 ## 0.314 (2026-12-13)
 
 - Keep field tracks off town walls and retain connected yard fences (#391)
