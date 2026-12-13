@@ -1628,8 +1628,9 @@ wanted) and `ui.dial(id, center, radius, north_deg)` the brass ring round it
 the same dial round an inked eight-point star, for a map page;
 `ui.page_edges(rect, strength)` darkens a page's rim like old vellum over
 tiles drawn on it; `ui.map_pin(at, MapPin::You(deg), alpha)` (also `Friend`,
-`Foe`, `Quest`, `Spot`) marks things on either. Solvane's world map and
-minimap are built from these.
+`Foe`, `Quest`, `Spot`) marks things on either, and `MapPin::Pointer(deg)`
+is a brass arrowhead for the dial's ring, pointing at something beyond a
+minimap's rim. Solvane's world map and minimap are built from these.
 
 **A loading screen that never stutters:** `world.show_loading(LoadingScreen::new(paint).skin(&skin))`
 hands the window to a thread of its own, which paints `paint(&UiFrame, &LoadingFrame)`
