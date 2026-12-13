@@ -905,6 +905,59 @@ fn a_river_runs_through_open_edges_and_keeps_its_levels() {
     assert!(open.surface_at(Vec3::new(10.0, 9.0, 1.0)).is_none());
 }
 
+#[test]
+fn a_perennial_slope_keeps_its_current_and_depth_across_a_window_step() {
+    // Flow to +X. The adjacent shelf is lower than the upstream surface:
+    // an unlimited refill after each step would flood it.
+    let bed = |x: f32, z: f32| 8.0 - 0.25 * x + if z >= 3.0 { 0.25 } else { 0.0 };
+    let level = |x, z| (z < 3.0).then(|| bed(x, z) + 1.0);
+    let window = |x| {
+        Water::new(
+            WaterRegion::new(Vec2::new(x, 0.), Vec2::new(x + 16., 5.), 1., -4., 15.),
+            &HeightMapTerrain(bed),
+        )
+    };
+    let mut old = window(4.);
+    old.fill_channels(level, |_, _, _| true);
+    old.set_open_edges(level);
+    let volume = old.total_volume();
+    run(&mut old, 0.25);
+    assert!((old.total_volume() - volume).abs() < 0.001);
+    let p = Vec3::new(8.5, 6., 1.5);
+    assert!(old.sample(p).unwrap().current.x > 0.05);
+    assert_eq!(old.pour(p, -10.), 0.);
+    assert!(old.surface_at(Vec3::new(8.5, 6.5, 3.5)).is_none());
+
+    let mut next = window(0.);
+    next.fill_channels(level, |_, _, _| true);
+    next.set_open_edges(level);
+    next.adopt_state(&old);
+    assert_eq!(
+        next.sample(p).unwrap().current,
+        old.sample(p).unwrap().current
+    );
+    run(&mut next, 0.1);
+    for x in [0.5, 3.5, 4.5, 8.5, 15.5] {
+        let p = Vec3::new(x, bed(x, 1.5) + 0.2, 1.5);
+        assert!((next.surface_at(p).unwrap() - level(x, 1.5).unwrap()).abs() < 0.001);
+    }
+    // A natural pool can drain and the extra volume in a river can move.
+    let mut finite = window(0.);
+    finite.fill_levels(level);
+    assert!(finite.pour(p, -10.) < -0.9);
+    next.set_open_edges(|_, _| None);
+    next.adopt_state(&finite);
+    assert!(next.is_submerged(p));
+    next.pour(p, 0.5);
+    run(&mut next, 0.2);
+    assert!(next.sample(p).unwrap().water_depth < 1.49);
+    assert!((next.total_volume() - volume - 0.5).abs() < 0.001);
+    next.clear();
+    assert_eq!(next.pour(p, -10.), 0.);
+    run(&mut next, 0.05);
+    assert_eq!(next.total_volume(), 0.);
+}
+
 /// A window that moves on keeps the water of the old one, and only that: a
 /// dry column of the old window stays dry in the new one even where the old
 /// window's bottom cut the ground off higher up (a cave far under the old

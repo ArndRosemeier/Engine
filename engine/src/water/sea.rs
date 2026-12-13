@@ -212,7 +212,14 @@ impl Water {
                     list.push(Boundary {
                         cell,
                         at: f.at,
-                        level: f.level,
+                        // A sloping channel already carries its own current.
+                        // Comparing the face with the cell centre would add
+                        // half a cell of head at every upstream window edge.
+                        level: if self.channel_depth(i) > 0.0 {
+                            self.floor[i] + self.channel_depth(i)
+                        } else {
+                            f.level
+                        },
                     });
                 }
             }
