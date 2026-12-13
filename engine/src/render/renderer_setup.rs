@@ -690,6 +690,7 @@ impl Renderer {
             batch_water: Vec::new(),
             gpu_stats: GpuFrameStats::default(),
             next_scene_uniform_slot: 0,
+            scene_slots_reserved: 0,
             gpu_profiler,
             instance_cull,
             mega_instances,

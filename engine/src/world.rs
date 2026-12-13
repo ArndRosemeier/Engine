@@ -1912,6 +1912,9 @@ pub struct OcclusionStats {
     /// their far side because something hid the opening.
     pub doorways: u32,
     pub doorways_hidden: u32,
+    /// Doorways (at any depth) that showed nothing beyond them because too
+    /// many doorways were in view for the frame's budget of views.
+    pub doorways_over_budget: u32,
     /// Views through a doorway or rift into another space that drew that
     /// space's particles this frame.
     pub doorway_particle_views: u32,

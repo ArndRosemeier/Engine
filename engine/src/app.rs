@@ -833,6 +833,7 @@ impl App {
                     hidden: gpu.occlusion_hidden,
                     doorways: gpu.portal_views,
                     doorways_hidden: gpu.portal_views_hidden,
+                    doorways_over_budget: gpu.portal_views_over_budget,
                     doorway_particle_views: gpu.portal_particle_views,
                 });
             let mut notes = self.world.take_hitch_spans();

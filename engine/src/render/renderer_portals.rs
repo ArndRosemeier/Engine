@@ -181,8 +181,27 @@ impl Renderer {
         // The main view asks the GPU which doorways show at all, and skips
         // the far side of one that rock or a wall has hidden lately.
         let main_view = level == 0 && use_cull;
-        for visible in portals.into_iter().filter(|_| looks_through) {
-            if !self.portal_in_frustum(world, visible.src, camera.eye()) {
+        let doorways: Vec<_> = portals
+            .into_iter()
+            .filter(|_| looks_through)
+            .filter(|v| self.portal_in_frustum(world, v.src, camera.eye()))
+            .collect();
+        let count = doorways.len();
+        for (i, visible) in doorways.into_iter().enumerate() {
+            // A view through a doorway takes three scene uniform slots (its
+            // stencil, its far side, the way back) and its own doorways
+            // more; a frame has SCENE_UNIFORM_SLOTS. The doorways still to
+            // come at this level keep three each, so near doorways show
+            // before the ones seen through them. Past the budget a doorway
+            // shows nothing beyond it this frame (counted in
+            // `OcclusionStats::doorways_over_budget`) instead of a panic.
+            let later = 3 * (count - 1 - i);
+            if !doorway_fits(
+                self.next_scene_uniform_slot,
+                self.scene_slots_reserved,
+                later,
+            ) {
+                self.gpu_stats.portal_views_over_budget += 1;
                 continue;
             }
             let src_plane = world
@@ -240,6 +259,8 @@ impl Renderer {
             self.frustum = self.through_frustum(&render_cam, &virt, visible.src);
             self.collect_draws(world, visible.dest_space, true, false, false);
 
+            // The way back from this view and this level's later doorways.
+            self.scene_slots_reserved += 1 + later;
             self.render_portal_level(
                 pass,
                 world,
@@ -257,6 +278,7 @@ impl Renderer {
                 main_cull,
                 None,
             );
+            self.scene_slots_reserved -= 1 + later;
             let restore_uniform_slot =
                 self.write_scene_uniforms(world, camera, clip_plane, SceneUniformTarget::Portal);
             self.collect_draws(
@@ -593,5 +615,52 @@ mod through_tests {
             radius: 1.0,
         };
         assert!(screen_rect(vp, behind).is_none());
+    }
+}
+
+/// Whether one more view through a doorway fits this frame's scene uniform
+/// slots: its own three, `later` kept for this level's doorways still to
+/// come and `reserved` for the views around it.
+pub(super) fn doorway_fits(next_slot: usize, reserved: usize, later: usize) -> bool {
+    next_slot + 3 + later + reserved <= pipeline::SCENE_UNIFORM_SLOTS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hall full of doorways seen through doorways: every view takes its
+    /// slots in drawing order, the budget is never passed (passing it
+    /// panicked), and the near doorways all show before deeper ones.
+    #[test]
+    fn doorway_views_stay_within_the_slot_budget() {
+        fn level(next: &mut usize, reserved: &mut usize, depth: u32, shown: &mut Vec<u32>) {
+            *next += 1; // this level's own view
+            if depth == 3 {
+                return;
+            }
+            let count = 11;
+            for i in 0..count {
+                let later = 3 * (count - 1 - i);
+                if !doorway_fits(*next, *reserved, later) {
+                    continue;
+                }
+                *next += 1; // stencil
+                shown.push(depth + 1);
+                *reserved += 1 + later;
+                level(next, reserved, depth + 1, shown);
+                *reserved -= 1 + later;
+                *next += 1; // the way back
+                assert!(*next <= pipeline::SCENE_UNIFORM_SLOTS);
+            }
+        }
+        let (mut next, mut reserved, mut shown) = (0, 0, Vec::new());
+        level(&mut next, &mut reserved, 0, &mut shown);
+        assert!(next <= pipeline::SCENE_UNIFORM_SLOTS);
+        assert_eq!(
+            shown.iter().filter(|&&d| d == 1).count(),
+            11,
+            "every near doorway shows"
+        );
     }
 }
