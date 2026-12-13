@@ -34,6 +34,33 @@ const RAYS: u32 = 16;
 const MAX_STEPS: u32 = 48;
 /// Weight of this frame's rays in the probes; history keeps the rest.
 const BLEND: f32 = 0.12;
+/// The weight once nothing has moved or changed for [`SETTLE_FRAMES`]: a
+/// longer history, so the few rays that find a small bright patch (a
+/// picture light on a wall) no longer make the bounce shimmer in a room
+/// full of them (Arnd: floor and ceiling flicker in big rooms).
+const BLEND_STILL: f32 = 0.03;
+/// Frames over which the weight eases from [`BLEND`] to [`BLEND_STILL`].
+const SETTLE_FRAMES: u32 = 60;
+
+/// This frame's weight, `still` frames after the box last moved or the
+/// scene last changed.
+fn blend_after(still: u32) -> f32 {
+    if still >= SETTLE_FRAMES {
+        return BLEND_STILL;
+    }
+    let t = still as f32 / SETTLE_FRAMES as f32;
+    BLEND + (BLEND_STILL - BLEND) * t
+}
+
+/// How many probes the box moved by, from `old` to `new`, when the probes
+/// can keep their history across the move (same spacing and size).
+fn probe_shift(old: &GiPlacement, new: &GiPlacement) -> Option<[i32; 3]> {
+    if (old.spacing - new.spacing).abs() > 1e-6 || old.dims != new.dims {
+        return None;
+    }
+    let d = ((new.origin - old.origin) / new.spacing).round();
+    Some([d.x as i32, d.y as i32, d.z as i32])
+}
 /// Frames a changed scene waits for new voxels after the last rebuild.
 const SCENE_CHANGE_WAIT: u32 = 8;
 /// Frames after which the voxels are rebuilt anyway, for props that moved.
@@ -77,11 +104,13 @@ struct GiParams {
     light_color: [f32; 3],
     lamp_bounce: f32,
     sky_up: [f32; 3],
-    _p1: f32,
+    /// Probes the box moved by since last frame: the history of new probe
+    /// `c` is at old probe `c + shift`.
+    shift_x: i32,
     sky_horizon: [f32; 3],
-    _p2: f32,
+    shift_y: i32,
     sky_down: [f32; 3],
-    _p3: f32,
+    shift_z: i32,
     light_dir: [f32; 3],
     _p4: f32,
 }
@@ -162,6 +191,8 @@ pub struct GiVolume {
     /// Placement and scene epoch the voxels were last built for.
     built: Option<(GiPlacement, u64)>,
     frames_since_build: u32,
+    /// Frames since the box moved or the scene changed (for the blend).
+    still: u32,
 }
 
 fn texture_3d(
@@ -454,6 +485,7 @@ impl GiVolume {
             frame: 0,
             built: None,
             frames_since_build: 0,
+            still: 0,
         }
     }
 
@@ -473,6 +505,20 @@ impl GiVolume {
         let placement = frame.placement;
         let rebuild = voxels_are_stale(self.built, placement, scene_epoch, self.frames_since_build);
         let moved = self.built.is_none_or(|(p, _)| p != placement);
+        let changed = self.built.is_none_or(|(_, e)| e != scene_epoch);
+        // A box that moved keeps the history of the probes that are still
+        // inside it (shifted); before, every probe started again from one
+        // frame's rays at each step of the box, a flicker while walking.
+        let shift = match self.built {
+            Some((old, _)) if moved => probe_shift(&old, &placement),
+            Some(_) => Some([0, 0, 0]),
+            None => None,
+        };
+        if moved || changed {
+            self.still = 0;
+        } else {
+            self.still = self.still.saturating_add(1);
+        }
         if rebuild {
             self.built = Some((placement, scene_epoch));
             self.frames_since_build = 0;
@@ -486,18 +532,22 @@ impl GiVolume {
             vox_dims: VOXEL_DIMS,
             frame: self.frame,
             probe_dims: PROBE_DIMS,
-            // A moved box has no history at the new probe positions.
-            blend: if moved { 1.0 } else { BLEND },
+            // No history at all (first frame, other spacing): fresh rays.
+            blend: if shift.is_none() {
+                1.0
+            } else {
+                blend_after(self.still)
+            },
             eye: frame.eye.into(),
             ambient: frame.ambient,
             light_color: frame.light_color.into(),
             lamp_bounce: frame.lamp_bounce,
             sky_up: frame.sky.up,
-            _p1: 0.0,
+            shift_x: shift.map_or(0, |s| s[0]),
             sky_horizon: frame.sky.horizon,
-            _p2: 0.0,
+            shift_y: shift.map_or(0, |s| s[1]),
             sky_down: frame.sky.down,
-            _p3: 0.0,
+            shift_z: shift.map_or(0, |s| s[2]),
             light_dir: frame.light_dir.normalize_or_zero().into(),
             _p4: 0.0,
         };
@@ -605,11 +655,11 @@ struct GiParams {
     light_color: vec3<f32>,
     lamp_bounce: f32,
     sky_up: vec3<f32>,
-    _p1: f32,
+    shift_x: i32,
     sky_horizon: vec3<f32>,
-    _p2: f32,
+    shift_y: i32,
     sky_down: vec3<f32>,
-    _p3: f32,
+    shift_z: i32,
     light_dir: vec3<f32>,
     _p4: f32,
 };
@@ -809,9 +859,13 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh_g = vec4<f32>(mean.g * k, lin_g * 3.0 * k);
     let fresh_b = vec4<f32>(mean.b * k, lin_b * 3.0 * k);
     let c = vec3<i32>(id);
-    var old_r = textureLoad(gi_probe_r, c, 0);
-    var old_g = textureLoad(gi_probe_g, c, 0);
-    var old_b = textureLoad(gi_probe_b, c, 0);
+    // This probe's history: where it stood in last frame's box.
+    let h = c + vec3<i32>(gi.shift_x, gi.shift_y, gi.shift_z);
+    let has_history = all(h >= vec3<i32>(0)) && all(h < vec3<i32>(gi.probe_dims));
+    let hc = clamp(h, vec3<i32>(0), vec3<i32>(gi.probe_dims) - vec3<i32>(1));
+    var old_r = textureLoad(gi_probe_r, hc, 0);
+    var old_g = textureLoad(gi_probe_g, hc, 0);
+    var old_b = textureLoad(gi_probe_b, hc, 0);
     // A NaN or infinite value must never stay in the history: it would
     // spread to every probe and every lit pixel. A broken fresh value is
     // dropped this frame; a broken old one is replaced. `mix` with a blend
@@ -821,7 +875,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     var blend = gi.blend;
-    if old_r.x < 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
+    if !has_history || old_r.x < 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
         blend = 1.0;
     }
     let fresh_only = blend >= 1.0;
@@ -946,6 +1000,23 @@ mod tests {
         ));
         // Nothing changed: still refreshed for things that moved.
         assert!(voxels_are_stale(Some((here, 1)), here, 1, REFRESH_FRAMES));
+    }
+
+    #[test]
+    fn probes_keep_their_history_when_the_box_steps_and_settle_when_still() {
+        let here = GiPlacement::around(Vec3::ZERO, 2.0);
+        let step = GiPlacement::around(Vec3::new(2.0, 0.0, -4.0), 2.0);
+        assert_eq!(probe_shift(&here, &step), Some([1, 0, -2]));
+        assert_eq!(probe_shift(&here, &here), Some([0, 0, 0]));
+        assert_eq!(
+            probe_shift(&here, &GiPlacement::around(Vec3::ZERO, 1.0)),
+            None
+        );
+        assert_eq!(blend_after(0), BLEND);
+        assert!(
+            blend_after(SETTLE_FRAMES / 2) < BLEND && blend_after(SETTLE_FRAMES / 2) > BLEND_STILL
+        );
+        assert_eq!(blend_after(SETTLE_FRAMES * 10), BLEND_STILL);
     }
 
     #[test]
