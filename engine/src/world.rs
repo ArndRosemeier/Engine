@@ -1363,6 +1363,9 @@ pub struct World {
     pub(crate) residency_wait: u32,
     /// PNG paths the game asked to capture after the next drawn frame.
     screenshot_queue: Vec<PathBuf>,
+    /// None closes immediately. Some records whether the game has a pending close.
+    /// Mutate only via set_handle_close, defer_close_request and take_close_requested.
+    close_request: Option<bool>,
     /// Close the window after this frame (and any queued shots) finish.
     exit_requested: bool,
     /// Set by the game when the scene is ready for a waiting screenshot harness.
@@ -1578,6 +1581,7 @@ impl Default for World {
             remeshed: Vec::new(),
             residency_wait: 0,
             screenshot_queue: Vec::new(),
+            close_request: None,
             exit_requested: false,
             ready: false,
             collision: CollisionWorld::new(),

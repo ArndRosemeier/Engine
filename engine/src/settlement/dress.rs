@@ -80,7 +80,9 @@ fn all_yard_spans(plan: &TownPlan) -> Vec<([f64; 4], [f64; 2])> {
     let mut done = SpanGrid::default();
     let mut spans = Vec::new();
     let mut fenced: Vec<&[f64]> = Vec::new();
+    let mut candidates = Vec::new();
     for (_, yi) in order {
+        candidates.clear();
         let p = &plan.yards[yi].outer;
         // (Nothing inside a bigger yard fenced before: where yards overlap, it holds the ground.)
         let inside = |x: f64, z: f64| fenced.iter().any(|q| point_in_poly(q, x, z));
@@ -107,13 +109,54 @@ fn all_yard_spans(plan: &TownPlan) -> Vec<([f64; 4], [f64; 2])> {
                     && done.clear(span)
                 {
                     done.add(span);
-                    spans.push((span, mid));
+                    candidates.push((span, mid));
                 }
             }
         }
+        // Decide on a whole boundary before splitting it between render cells.
+        // Clipping an irregular yard often leaves isolated rails and straight
+        // strips across empty ground. Keep one connected return per yard.
+        spans.extend_from_slice(yard_boundary(&mut candidates));
         fenced.push(p);
     }
     spans
+}
+
+type YardSpan = ([f64; 4], [f64; 2]);
+
+fn yard_boundary(spans: &mut [YardSpan]) -> &[YardSpan] {
+    use super::geom2::dist_sq_point_seg;
+    if spans.is_empty() {
+        return spans;
+    }
+    let joins = |a: &YardSpan, b: &YardSpan| (a.0[2] - b.0[0]).hypot(a.0[3] - b.0[1]) < 0.001;
+    // A cut on the far side of the polygon can leave a single run
+    // straddling vertex zero. Start just after a gap.
+    if let Some(i) = spans.windows(2).position(|w| !joins(&w[0], &w[1])) {
+        spans.rotate_left(i + 1);
+    }
+    let mut best = &spans[..0];
+    let mut longest = 0.0;
+    for run in spans.chunk_by(joins) {
+        let [ax, az, ..] = run[0].0;
+        let [_, _, bx, bz] = run[run.len() - 1].0;
+        let length: f64 = run
+            .iter()
+            .map(|([x, z, u, v], _)| (u - x).hypot(v - z))
+            .sum();
+        // At least four bays, wrapping far enough round the garden that
+        // the return is visible (one bay away from the end-to-end chord).
+        if length >= 4.0 * POST_STEP
+            && length > longest
+            && run.iter().any(|([x, z, ..], _)| {
+                dist_sq_point_seg(*x, *z, ax, az, bx, bz) >= POST_STEP.powi(2)
+            })
+        {
+            best = run;
+            longest = length;
+        }
+    }
+    best
 }
 
 /// The fence stretches laid so far, by 4 m cell, to find a twin or a
@@ -282,6 +325,25 @@ mod tests {
             outer: vec![x0, z0, x1, z0, x1, z1, x0, z1],
             holes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn yard_boundary_wraps_a_corner_and_drops_isolated_rails() {
+        let edge = |a, b, c, d| ([a, b, c, d], [0., 0.]);
+        let mut spans = vec![
+            edge(0., 0., 1.5, 0.),
+            edge(1.5, 0., 3., 0.),
+            edge(3., 0., 4.5, 0.),
+            edge(9., 6., 9., 7.),
+            edge(0., 3., 0., 1.5),
+            edge(0., 1.5, 0., 0.),
+        ];
+        assert_eq!(yard_boundary(&mut spans).len(), 5);
+        let mut strip: Vec<_> = (0..8)
+            .map(|i| edge(i as f64, 0., (i + 1) as f64, 0.))
+            .collect();
+        assert!(yard_boundary(&mut strip).is_empty());
+        assert!(yard_boundary(&mut spans[..2]).is_empty());
     }
 
     /// Yards that share an edge fence it once, yards that overlap do not

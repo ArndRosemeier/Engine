@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.314 (2026-12-13)
+## 0.316 (2026-12-13)
 
 - Doorways no longer go black in the last steps before them, the look calls keep a game's field of view and near plane, and bounce light from small lamps no longer flickers
+
+## 0.315 (2026-12-13)
+
+- Let games save or ask for confirmation when the player closes the window (#394)
+
+## 0.314 (2026-12-13)
+
+- Keep field tracks off town walls and retain connected yard fences (#391)
 
 ## 0.313 (2026-12-13)
 

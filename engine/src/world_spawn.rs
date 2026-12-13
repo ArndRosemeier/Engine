@@ -545,6 +545,34 @@ impl World {
         self.ready
     }
 
+    /// Let the game handle the window close button and OS close shortcuts
+    /// on the next update. By default they exit immediately. Turning this
+    /// off discards a pending request. Escape has its own setting,
+    /// [`Self::set_escape_quits`].
+    pub fn set_handle_close(&mut self, enabled: bool) {
+        if enabled {
+            self.close_request.get_or_insert(false);
+        } else {
+            self.close_request = None;
+        }
+    }
+
+    /// Consume one or more window close requests since the last call.
+    /// After opting in with [`Self::set_handle_close`], call this every
+    /// update and use [`Self::request_exit`] once it is safe to quit.
+    pub fn take_close_requested(&mut self) -> bool {
+        self.close_request.as_mut().is_some_and(std::mem::take)
+    }
+
+    /// True when the next game update owns the close decision.
+    pub(crate) fn defer_close_request(&mut self) -> bool {
+        let Some(pending) = &mut self.close_request else {
+            return false;
+        };
+        *pending = true;
+        true
+    }
+
     /// Close the window after this frame, once any queued shots have been written.
     pub fn request_exit(&mut self) {
         self.exit_requested = true;
@@ -562,5 +590,35 @@ impl World {
         let wanted = self.exit_requested;
         self.exit_requested = false;
         wanted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::World;
+
+    #[test]
+    fn window_close_is_immediate_unless_the_game_handles_it() {
+        let mut world = World::new();
+        assert!(!world.defer_close_request());
+        assert!(!world.take_close_requested());
+        world.set_handle_close(true);
+        assert!(world.defer_close_request());
+        assert!(world.defer_close_request());
+        world.set_handle_close(true);
+        assert!(world.take_close_requested());
+        assert!(!world.take_close_requested());
+        assert!(!world.take_exit_requested(), "the game may cancel");
+
+        assert!(world.defer_close_request());
+        world.set_handle_close(false);
+        assert!(!world.take_close_requested());
+        assert!(!world.defer_close_request());
+
+        world.set_handle_close(true);
+        assert!(world.defer_close_request());
+        assert!(world.take_close_requested());
+        world.request_exit();
+        assert!(world.take_exit_requested());
     }
 }
