@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.314 (2026-12-13)
+
+- Doorways no longer go black in the last steps before them, the look calls keep a game's field of view and near plane, and bounce light from small lamps no longer flickers
+
 ## 0.313 (2026-12-13)
 
 - Sparse oak leaves stay on their branches as detail changes. GPU texture compression keeps fully opaque and empty blocks exact, so solid surfaces stay solid. (#389)

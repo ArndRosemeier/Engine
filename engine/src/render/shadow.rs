@@ -2124,6 +2124,14 @@ impl ShadowGpu {
         self.atlas_wrote = false;
         let mut uniforms = ShadowUniforms::zeroed();
         let live = world.living_in();
+        // Lamps light the GI probes too (`lamp_bounce`): one behind the
+        // camera still bounces onto the floor in view. Leaving it off the
+        // list because it is out of view made bounce light change as the
+        // camera turned (Arnd: floors and ceilings flickering in a gallery).
+        let gi_box = world
+            .global_illumination()
+            .filter(|gi| gi.lamp_bounce() > 0.0)
+            .map(|gi| super::gi::GiPlacement::around(eye, gi.probe_spacing_m()).bounds());
         let lamp_frame = super::lights::build_frame(
             world
                 .lamps()
@@ -2139,8 +2147,9 @@ impl ShadowGpu {
             lamp_shadow_budget_env().unwrap_or(world.lamp_shadow_budget()),
             // Wet surfaces ask the rain view whether they are under a roof.
             (world.wetness() > 0.0).then(|| super::lights::rain_view(world.camera().target())),
-            // A lamp counts when the camera sees it directly or through a doorway.
-            |p, r| views.iter().any(|v| v.intersects_sphere(p, r)),
+            // A lamp counts when the camera sees it directly or through a
+            // doorway, or when it reaches the GI box.
+            |p, r| super::lights::lamp_counts(p, r, views, gi_box),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         uniforms.decal_origin = self.decals.upload(queue, world, eye);

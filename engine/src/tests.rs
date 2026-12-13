@@ -5876,3 +5876,19 @@ fn stock_thunder_variants_are_audible_and_finite() {
         assert!(s.duration() >= 4.0);
     }
 }
+
+/// The look calls move the camera and keep the game's lens: a field of view
+/// and near plane set once with `set_camera_lens` held for one frame only
+/// (a doorway went black with the default 0.1 m near plane).
+#[test]
+fn look_calls_keep_the_game_lens() {
+    let mut world = crate::world::World::new();
+    world.set_camera_lens(70.0, 0.05);
+    world.look_first_person(Vec3::new(0.0, 1.6, 0.0), 30.0, 5.0);
+    let lens = |w: &crate::world::World| (w.camera().fov_y_degrees(), w.camera().near());
+    assert_eq!(lens(&world), (70.0, 0.05), "first person");
+    world.look_follow(Vec3::ZERO, 0.0, 5.0, 2.0);
+    assert_eq!(lens(&world), (70.0, 0.05), "follow");
+    world.look_orbit(Vec3::ZERO, 5.0, 0.0, 20.0);
+    assert_eq!(lens(&world), (70.0, 0.05), "orbit");
+}

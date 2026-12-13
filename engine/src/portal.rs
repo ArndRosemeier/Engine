@@ -19,6 +19,9 @@ pub const PORTAL_TELEPORT_SETBACK: f32 = 0.42;
 /// Eye still grazes the plane within this band; keep drawing the portal.
 pub const PORTAL_VISIBILITY_PLANE_EPS: f32 = 0.04;
 const PORTAL_THRESHOLD_SETBACK: f32 = 0.12;
+/// The portal mesh shader draws an opening's stencil this far in front of
+/// the opening (towards the viewer), so coplanar floors do not block it.
+pub const PORTAL_STENCIL_NUDGE_M: f32 = 0.025;
 /// An open portal this near the camera (metres) has its far side loaded and
 /// drawn in detail (see [`crate::world::World::far_views`]).
 pub const FAR_VIEW_PULL_M: f32 = 300.0;
@@ -254,7 +257,11 @@ pub fn threshold_camera(
 /// last few centimetres before the plane.
 pub fn portal_render_camera(camera: &Camera, src_plane: PortalPlane) -> Camera {
     let dist = src_plane.signed_distance(camera.eye());
-    let min_dist = camera.near() + 0.02;
+    // The stencil is drawn PORTAL_STENCIL_NUDGE_M in front of the opening:
+    // it must stay past the near plane, or nothing marks the doorway and
+    // the view through it goes black (Arnd: black at one spot in a doorway,
+    // with a 0.1 m near plane the stencil sat 5 mm inside it).
+    let min_dist = camera.near() + PORTAL_STENCIL_NUDGE_M + 0.02;
     let target_dist = PORTAL_THRESHOLD_SETBACK.max(min_dist);
     if dist >= target_dist {
         return camera.clone();
@@ -541,6 +548,23 @@ mod tests {
             Vec3::new(0.0, 1.0, 1.0),
             plane
         ));
+    }
+
+    #[test]
+    fn the_doorway_stencil_stays_past_the_near_plane() {
+        let plane = PortalPlane::from_transform(door(Vec3::new(0.0, 1.0, 0.0), 0.0), 0.85, 1.35);
+        for near in [0.05, 0.1, 0.2] {
+            for d in [0.3, 0.12, 0.08, 0.02, 0.0] {
+                let cam = Camera::first_person(Vec3::new(0.0, 1.0, d), 180.0, 0.0)
+                    .with_lens(60.0, near, 100.0);
+                let render = portal_render_camera(&cam, plane);
+                let gap = plane.signed_distance(render.eye()) - PORTAL_STENCIL_NUDGE_M;
+                assert!(
+                    gap > near,
+                    "near {near}, eye {d} m off: stencil {gap} m away"
+                );
+            }
+        }
     }
 
     #[test]

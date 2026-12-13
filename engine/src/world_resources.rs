@@ -356,10 +356,11 @@ impl World {
         yaw_degrees: f32,
         pitch_degrees: f32,
     ) {
-        self.camera = Camera::first_person(eye, yaw_degrees, pitch_degrees);
-        self.camera = self.camera.clone().with_lens(
-            self.camera.fov_y_degrees(),
-            self.camera.near(),
+        // Keep the game's lens (World::set_camera_lens): only the pose changes.
+        let (fov, near) = (self.camera.fov_y_degrees(), self.camera.near());
+        self.camera = Camera::first_person(eye, yaw_degrees, pitch_degrees).with_lens(
+            fov,
+            near,
             self.view_distance,
         );
     }
@@ -372,10 +373,11 @@ impl World {
         distance: f32,
         height: f32,
     ) {
-        self.camera = Camera::follow(target, yaw_degrees, distance, height);
-        self.camera = self.camera.clone().with_lens(
-            self.camera.fov_y_degrees(),
-            self.camera.near(),
+        // Keep the game's lens (World::set_camera_lens): only the pose changes.
+        let (fov, near) = (self.camera.fov_y_degrees(), self.camera.near());
+        self.camera = Camera::follow(target, yaw_degrees, distance, height).with_lens(
+            fov,
+            near,
             self.view_distance,
         );
     }

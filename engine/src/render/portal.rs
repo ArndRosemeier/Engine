@@ -35,9 +35,6 @@ fn fs_main(in: VsOut) {
 "#;
 
 const MESH_VS: &str = r#"
-/// Pull the opening slightly along its local +Z so coplanar floors do not
-/// block stencil marking when depth testing is enabled.
-const STENCIL_NUDGE_M: f32 = 0.025;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
@@ -95,7 +92,14 @@ impl PortalGpu {
         let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("portal-mesh-shader"),
             source: wgpu::ShaderSource::Wgsl(
-                format!("{}{MESH_VS}{MESH_FS}", scene_shader_prefix()).into(),
+                format!(
+                    // Pull the opening slightly along its local +Z so coplanar
+                    // floors do not block stencil marking with depth testing.
+                    "{}const STENCIL_NUDGE_M: f32 = {:?};\n{MESH_VS}{MESH_FS}",
+                    scene_shader_prefix(),
+                    crate::portal::PORTAL_STENCIL_NUDGE_M
+                )
+                .into(),
             ),
         });
         let clear_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
