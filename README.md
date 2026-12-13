@@ -1590,6 +1590,14 @@ window by default; a game with its own pause menu calls
 `world.set_escape_quits(false)` and reads Escape itself (it still closes
 modals and releases a locked pointer first).
 
+**Saving on window close.** By default the window close button and
+Alt+F4 exit immediately. Call `world.set_handle_close(true)` during setup
+to handle them in the game. Poll `world.take_close_requested()` each
+update, including while paused. Repeated requests before the poll count
+as one. Run the same save or confirmation flow as your Quit command, then
+call `world.request_exit()` when ready. The window stays open if you cancel.
+Set `world.set_escape_quits(false)` separately if Escape opens your menu.
+
 **Windows and input in the skinned UI.** Every window, book and modal
 question goes through `ui.window(Window::titled(id, rect, "Cheats"))`
 (`Window::book(id, rect, spread)`, `Window::glass(id, rect, radii)`,
