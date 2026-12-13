@@ -195,6 +195,22 @@ pub fn town_wall(
     }
 }
 
+/// Is a lane of the given radius clear of the curtain and its towers?
+/// Sample each segment of the flat [x, z, ...] polyline at metre intervals,
+/// including both ends. Uses the same gate gaps as walking collision.
+pub fn lane_clear(w: &TownWall, pts: &[f64], radius: f64) -> bool {
+    pts.len() >= 4
+        && pts.len().is_multiple_of(2)
+        && pts.windows(4).step_by(2).all(|p| {
+            let (dx, dz) = (p[2] - p[0], p[3] - p[1]);
+            let n = dx.hypot(dz).ceil().max(1.);
+            (0..=n as usize).all(|k| {
+                let t = k as f64 / n;
+                !wall_blocks(w, p[0] + t * dx, p[1] + t * dz, radius)
+            })
+        })
+}
+
 /// Whether a walker of radius `r` at (x, z) runs into the wall: its towers,
 /// or its ring anywhere but through a gate.
 pub fn wall_blocks(w: &TownWall, x: f64, z: f64, r: f64) -> bool {
@@ -1908,6 +1924,10 @@ mod tests {
         assert!(!wall_blocks(&w, 7.5, 0., 0.4));
         assert!(stretch_stands(&w, 3));
         assert!(wall_blocks(&w, 10., 0., 0.4));
+        // A lane can have both ends clear and still cross the curtain.
+        assert!(!lane_clear(&w, &[11., -5., 11., 5.], 2.1));
+        assert!(!lane_clear(&w, &[11., -5., 11., -2.], 2.1));
+        assert!(lane_clear(&w, &[0., -5., 0., 5.], 2.1));
     }
 
     /// Each wall piece lands in exactly one of the cells cut from
@@ -1967,6 +1987,7 @@ mod tests {
     fn walled(kind: Rampart) -> crate::settlement::town::TownPlan {
         let flat = |_: f64, _: f64| 0.0;
         let mut site = TownSite::new(3, 0.0, 0.0, 3.0, &flat);
+        site.farmland = true;
         site.culture = if kind == Rampart::Palisade {
             Culture::frontier()
         } else {
@@ -1986,6 +2007,15 @@ mod tests {
         for kind in [Rampart::Palisade, Rampart::Stone] {
             let plan = walled(kind);
             let w = plan.wall.as_ref().expect("a walled town has its wall");
+            let mut tracks = plan
+                .streets
+                .iter()
+                .filter(|s| s.kind == StreetKind::Path)
+                .peekable();
+            assert!(tracks.peek().is_some());
+            for track in tracks {
+                assert!(lane_clear(w, &track.pts, track.width / 2.0 + 0.6));
+            }
             let roads = plan
                 .streets
                 .iter()

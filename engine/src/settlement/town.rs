@@ -28,7 +28,7 @@ use super::harbour::{plan_harbour, HarbourPlan, HarbourSite};
 use super::lots::{perimeter_lots, Lot, LotRules};
 use super::rng::{angle_diff, derive_seed, Noise, Part, Rng};
 use super::streets::organic_cuts;
-use super::town_wall::{town_wall, Rampart, TownWall};
+use super::town_wall::{lane_clear, town_wall, Rampart, TownWall};
 use super::wet::{edge_wets, poly_wet, wet_near};
 
 /// The named sizes of settlement, each a whole number on the size scale.
@@ -1245,17 +1245,6 @@ const QUAY_DOOR: f64 = 0.5;
 /// Where none fronts it, the harbour's trades take the nearest houses within this of the quay (m).
 const QUAY_NEAR: f64 = 30.0;
 
-fn port_lane_clear(w: &TownWall, pts: &[f64]) -> bool {
-    pts.windows(4).step_by(2).all(|p| {
-        let (dx, dz) = (p[2] - p[0], p[3] - p[1]);
-        let n = dx.hypot(dz).ceil().max(1.);
-        (0..=n as usize).all(|k| {
-            let t = k as f64 / n;
-            !super::town_wall::wall_blocks(w, p[0] + t * dx, p[1] + t * dz, 1.3)
-        })
-    })
-}
-
 /// The way from the market down to the quay: from the market's middle to the quay's middle, a little bent.
 fn harbour_way(market: &[f64], h: &HarbourPlan, bend_m: f64) -> Poly {
     let [mx, mz] = poly_centroid(market);
@@ -1433,12 +1422,12 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             // side of an open gate. Try alternate bends before cutting
             // plots. Retain the dry outline, and move gate and lane together.
             if let (Some(h), Some(w)) = (&harbour, &wall) {
-                if !port_lane_clear(w, &roads[through]) {
+                if !lane_clear(w, &roads[through], 1.3) {
                     let mut trial = roads.clone();
                     for bend in [0., -6., -12., -18., -24., -30., -36., 12., 18., 24.] {
                         trial[through] = harbour_way(&market, h, bend);
                         let next = town_wall(&outline, &trial, rules, ROAD_W, height, kind);
-                        if port_lane_clear(&next, &trial[through])
+                        if lane_clear(&next, &trial[through], 1.3)
                             && wet_spots(&outline, &keep_clear, Some(&next), rules.out).is_empty()
                         {
                             roads = trial;
@@ -2311,6 +2300,7 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
             cx,
             cz,
             outline: ring,
+            wall: wall.as_ref(),
             quay: harbour.as_ref().map(|h| &h.quay),
             roads: &roads,
             radius,
