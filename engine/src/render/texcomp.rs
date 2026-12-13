@@ -72,8 +72,16 @@ fn dequant(c: vec4<u32>, p: u32) -> vec4<f32> {
     return vec4<f32>((c << vec4<u32>(1u)) | vec4<u32>(p));
 }
 
-fn best_quant(e: vec4<f32>) -> vec4<u32> {
-    // x = 7-bit channels, packed with the shared bit in w's top bit.
+fn best_quant(e: vec4<f32>, alpha: vec2<f32>) -> vec4<u32> {
+    // Seven-bit channels, with the shared bit in w's top bit. Preserve
+    // coverage for solid and empty blocks. Trading one alpha step for
+    // lower RGB error would route opaque pixels into the glass dither.
+    if (alpha.x == 255.0) {
+        return vec4<u32>(quant_one(e, 1u).rgb, 255u);
+    }
+    if (alpha.y == 0.0) {
+        return vec4<u32>(quant_one(e, 0u).rgb, 0u);
+    }
     let a = quant_one(e, 0u);
     let b = quant_one(e, 1u);
     let da = dequant(a, 0u) - e;
@@ -172,13 +180,14 @@ fn encode(@builtin(global_invocation_id) gid: vec3<u32>) {
         e1 = clamp(mean + axis * tmax, vec4<f32>(0.0), vec4<f32>(255.0));
     }
 
-    var a = best_quant(e0);
-    var b = best_quant(e1);
+    let alpha = vec2<f32>(lo.a, hi.a);
+    var a = best_quant(e0, alpha);
+    var b = best_quant(e1, alpha);
     var err = assign(dequant(split(a), shared_bit(a)), dequant(split(b), shared_bit(b)));
     var best_idx = idx;
     // The bounding box's corners, for blocks the main axis misses.
-    let ba = best_quant(lo);
-    let bb = best_quant(hi);
+    let ba = best_quant(lo, alpha);
+    let bb = best_quant(hi, alpha);
     let berr = assign(dequant(split(ba), shared_bit(ba)), dequant(split(bb), shared_bit(bb)));
     if (berr < err) {
         a = ba;
@@ -209,8 +218,8 @@ fn encode(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         let f0 = clamp((s11 * x0 - s01 * x1) / det, vec4<f32>(0.0), vec4<f32>(255.0));
         let f1 = clamp((s00 * x1 - s01 * x0) / det, vec4<f32>(0.0), vec4<f32>(255.0));
-        let ra = best_quant(f0);
-        let rb = best_quant(f1);
+        let ra = best_quant(f0, alpha);
+        let rb = best_quant(f1, alpha);
         let rerr = assign(dequant(split(ra), shared_bit(ra)), dequant(split(rb), shared_bit(rb)));
         if (rerr >= err) {
             break;
@@ -529,6 +538,29 @@ pub(crate) mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let _reg = crate::render::mipgen::register(&device);
+        // Even RGB and odd alpha (and the reverse) favour the wrong
+        // shared bit if quantisation scores RGBA error alone. Include
+        // sub-block levels. Genuine translucency must also survive.
+        for pixel in [[90u8, 70, 50, 255], [91, 71, 51, 0], [91, 71, 51, 128]] {
+            let map = AlbedoMap {
+                width: 8,
+                height: 8,
+                rgba: pixel.repeat(64).into(),
+            };
+            let texture = upload_map(&device, &queue, &map, MapKind::Color);
+            assert!(texture.format().is_compressed());
+            for level in 0..texture.mip_level_count() {
+                let w = 8 >> level;
+                let got = read_bc7(&device, &queue, &texture, level, w, w);
+                let tolerance = u8::from(pixel[3] == 128);
+                for p in got.chunks_exact(4) {
+                    assert!(
+                        p[3].abs_diff(pixel[3]) <= tolerance,
+                        "{pixel:?} decoded to {p:?} at level {level}"
+                    );
+                }
+            }
+        }
         // Soft gradients with grain and a few hard edges, like real maps.
         let (w, h) = (64u32, 32u32);
         let mut seed = 777u32;
@@ -563,6 +595,10 @@ pub(crate) mod tests {
             // Level 0 against the source, every level for coverage.
             for (level, (lw, lh, want)) in cpu.iter().enumerate() {
                 let got = read_bc7(&device, &queue, &texture, level as u32, *lw, *lh);
+                assert!(
+                    got.chunks_exact(4).all(|p| p[3] == 255),
+                    "{kind:?} level {level} lost opaque coverage"
+                );
                 let mse: f64 = got
                     .iter()
                     .zip(want)

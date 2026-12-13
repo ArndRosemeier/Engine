@@ -301,7 +301,7 @@ fn decayed(kind: Kind, variant: u32, conifer: bool, d: &Decay) -> EngineResult<T
             })
         });
     let palm = kind == Kind::Tree(TreeSpecies::Palm);
-    let mut g = grow::grow(kind, variant, if palm { 0.0 } else { moss });
+    let mut g = grow::grow(kind, variant, if palm { 0.0 } else { moss }, sparse);
     let dead = sparse >= 0.97;
     // Bark: moss and lichen.
     let char_m = if d.char_m.is_finite() {
@@ -610,7 +610,7 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
             color: b.color.map(|c| c.clamp(0.0, 1.0)),
             share: b.share.min(1.0),
         });
-    let mut g = grow::grow(kind, variant, 0.0);
+    let mut g = grow::grow(kind, variant, 0.0, 0.0);
     if let Some(b) = bloom {
         // The far hull is plain vertex colour: paint its canopy (kind 1).
         let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];

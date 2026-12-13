@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.313 (2026-12-13)
+
+- Sparse oak leaves stay on their branches as detail changes. GPU texture compression keeps fully opaque and empty blocks exact, so solid surfaces stay solid. (#389)
+
 ## 0.312 (2026-12-13)
 
 - Many doorways in view no longer crash the renderer: near doorways show first, and ones past the frame's budget of views show nothing beyond them (counted in OcclusionStats::doorways_over_budget)
