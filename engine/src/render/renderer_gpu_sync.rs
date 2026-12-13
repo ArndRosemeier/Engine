@@ -1426,6 +1426,17 @@ impl Renderer {
             })
             .collect();
         for (id, cpu) in world.textures() {
+            let live = world.texture_is_live(*id);
+            // Rewritten by the game since it went up compressed: store it
+            // again, uncompressed, and remake its material with the new view.
+            let compressed = self
+                .gpu_textures
+                .get(id)
+                .is_some_and(|g| g.texture.format() != wgpu::TextureFormat::Rgba8UnormSrgb);
+            if live && compressed {
+                self.gpu_textures.remove(id);
+                self.gpu_mesh_albedo.remove(id);
+            }
             if self.gpu_textures.contains_key(id) {
                 continue;
             }
@@ -1434,7 +1445,14 @@ impl Renderer {
             if world.surface_maps(*id).is_some() && !terrain.contains(id) {
                 continue;
             }
-            let gpu = upload_texture(&self.device, &self.queue, cpu.width, cpu.height, &cpu.rgba);
+            let gpu = upload_texture(
+                &self.device,
+                &self.queue,
+                cpu.width,
+                cpu.height,
+                &cpu.rgba,
+                !live,
+            );
             self.gpu_textures.insert(*id, gpu);
         }
         self.gpu_textures

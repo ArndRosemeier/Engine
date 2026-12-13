@@ -127,6 +127,20 @@ impl World {
         if !self.texture_updates.contains(&id) {
             self.texture_updates.push(id);
         }
+        // The first rewrite: the renderer stores it again, uncompressed, and
+        // the meshes showing it pick up the new copy.
+        if self.live_textures.insert(id) {
+            let users: Vec<EntityId> = self
+                .entities
+                .iter()
+                .filter(|(_, e)| e.albedo == Some(id))
+                .map(|(k, _)| *k)
+                .collect();
+            for e in users {
+                self.redraw(e);
+            }
+            self.bump_resource_epoch();
+        }
         Ok(())
     }
 
@@ -165,6 +179,7 @@ impl World {
         self.surface_maps.remove(&id);
         self.texture_by_content.retain(|_, t| *t != id);
         self.texture_updates.retain(|t| *t != id);
+        self.live_textures.remove(&id);
         let users: Vec<EntityId> = self
             .entities
             .iter()
@@ -185,6 +200,12 @@ impl World {
     /// rewrites them on the card).
     pub(crate) fn take_texture_updates(&mut self) -> Vec<TextureId> {
         std::mem::take(&mut self.texture_updates)
+    }
+
+    /// Whether the game rewrites this texture ([`Self::update_texture_rgba`]):
+    /// such textures stay uncompressed on the card.
+    pub(crate) fn texture_is_live(&self, id: TextureId) -> bool {
+        self.live_textures.contains(&id)
     }
 
     /// Load a PNG from disk into an RGBA8 texture.

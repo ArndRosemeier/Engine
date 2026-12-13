@@ -1225,6 +1225,9 @@ pub struct World {
     /// Textures whose pixels the game replaced since the last drawn frame
     /// (`update_texture_rgba`): the renderer rewrites them in place.
     texture_updates: Vec<TextureId>,
+    /// Textures the game has rewritten at least once: kept uncompressed on
+    /// the card (writing raw pixels into a BC7 texture shows block garbage).
+    live_textures: HashSet<TextureId>,
     /// Light carried by the viewer (lantern / headlamp), when lit.
     torch: Option<TorchLight>,
     lamps: std::collections::BTreeMap<crate::lamps::LampId, (crate::lamps::Lamp, SpaceId)>,
@@ -1505,6 +1508,7 @@ impl Default for World {
             gpu_census: Default::default(),
             texture_sweep: false,
             texture_updates: Vec::new(),
+            live_textures: HashSet::new(),
             torch: None,
             lamps: std::collections::BTreeMap::new(),
             next_lamp: 1,

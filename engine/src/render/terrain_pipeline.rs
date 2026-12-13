@@ -399,12 +399,15 @@ fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     )
 }
 
+/// Upload an RGBA texture. `compress`: store it as BC7 where the GPU can
+/// (never for a texture the game rewrites, see `World::update_texture_rgba`).
 pub fn upload_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     width: u32,
     height: u32,
     rgba: &[u8],
+    compress: bool,
 ) -> GpuTexture {
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -443,6 +446,7 @@ pub fn upload_texture(
     );
     // Stored as BC7 where the GPU can: a quarter of the memory.
     let texture = super::mipgen::get(device)
+        .filter(|_| compress)
         .and_then(|gen| {
             gen.bc7.as_ref().and_then(|bc| {
                 bc.compress(device, queue, &texture, super::material::MapKind::Color)
