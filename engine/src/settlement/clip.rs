@@ -7,7 +7,7 @@ use clipper2_rust::{
     PolyTree64,
 };
 
-use super::geom2::Poly;
+use super::geom2::{point_in_poly, Poly};
 
 const S: f64 = 100.0;
 
@@ -18,6 +18,13 @@ pub struct Shape {
     pub outer: Poly,
     /// Holes (clockwise).
     pub holes: Vec<Poly>,
+}
+
+impl Shape {
+    /// Membership for clipped ground, excluding any cut-outs.
+    pub(super) fn contains(&self, x: f64, z: f64) -> bool {
+        point_in_poly(&self.outer, x, z) && !self.holes.iter().any(|h| point_in_poly(h, x, z))
+    }
 }
 
 fn to_path(p: &[f64]) -> Path64 {
