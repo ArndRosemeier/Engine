@@ -3500,8 +3500,7 @@ fn water_near(b: &TownBuilding, wet: &dyn Fn(f64, f64) -> bool, reach: f64) -> b
 }
 
 fn in_yard(yards: &[Shape], lots: &[Lot], x: f64, z: f64) -> bool {
-    lots.iter().any(|l| point_in_poly(&l.poly, x, z))
-        || yards.iter().any(|y| y.contains(x, z))
+    lots.iter().any(|l| point_in_poly(&l.poly, x, z)) || yards.iter().any(|y| y.contains(x, z))
 }
 
 /// Distance from a point to a polygon's outline.
