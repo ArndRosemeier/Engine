@@ -12,8 +12,8 @@
         After a rebase where another merge took your number: moves your
         entries on top of BASE_REF's newest version again.
 
-The version lives only in CHANGELOG.md (newest "## <version> (<date>)"
-heading first); the engine reads it at build time.
+The newest release in CHANGELOG.md sets the version for the runtime and
+the Engine crate. Both editing commands update Cargo. --check rejects drift.
 """
 
 from __future__ import annotations
@@ -53,6 +53,35 @@ def newest(text: str) -> int:
     return b[0] if b else 0
 
 
+def _release(text: str, *, check_only: bool = False) -> None:
+    """Derive both Cargo entries from the final changelog before writing any file."""
+    major, minor = divmod(newest(text), 1000)
+    version = f"{major}.{minor}.0"  # Cargo forbids padded numbers like 0.009.0.
+    changes = {}
+    for name, header in (("engine/Cargo.toml", "[package]"), ("Cargo.lock", "[[package]]")):
+        path = ROOT / name
+        original = path.read_bytes()
+        # Match the local engine package only. Keep other packages, comments
+        # and line endings byte-for-byte, even after Cargo regenerates the lock.
+        pattern = re.compile(
+            rb"^(" + re.escape(header.encode()) + rb'\r?\nname = "engine"\r?\nversion = ")[^"\r\n]+"',
+            re.M,
+        )
+        updated, count = pattern.subn(
+            lambda m: m[1] + f'{version}"'.encode(), original
+        )
+        if count != 1:
+            sys.exit(f"{name} must have exactly one engine package with an explicit version")
+        if updated != original:
+            if check_only:
+                sys.exit(f"{name} must report engine {version}. Run python tools/bump_version.py --renumber")
+            changes[path] = updated
+    if not check_only:
+        for path, contents in changes.items():
+            path.write_bytes(contents)
+        CHANGELOG.write_text(text, encoding="utf-8")
+
+
 def add(notes: list[str]) -> None:
     text = CHANGELOG.read_text(encoding="utf-8")
     m = HEADING.search(text)
@@ -62,12 +91,13 @@ def add(notes: list[str]) -> None:
     today = dt.date.today().isoformat()
     body = "\n".join(f"- {n.strip()}" for n in notes)
     entry = f"## {fmt(new)} ({today})\n\n{body}\n\n"
-    CHANGELOG.write_text(text[: m.start()] + entry + text[m.start():], encoding="utf-8")
+    _release(text[: m.start()] + entry + text[m.start():])
     print(f"Engine version is now {fmt(new)}")
 
 
 def check(ref: str) -> None:
-    mine, base = newest(CHANGELOG.read_text(encoding="utf-8")), newest(base_text(ref))
+    text = CHANGELOG.read_text(encoding="utf-8")
+    mine, base = newest(text), newest(base_text(ref))
     want = base + 1
     if mine != want:
         sys.exit(
@@ -76,6 +106,7 @@ def check(ref: str) -> None:
             "Run: python tools/bump_version.py \"what this merge brings\" "
             "(or --renumber after a rebase)."
         )
+    _release(text, check_only=True)
     print(f"OK: {fmt(base)} -> {fmt(want)}")
 
 
@@ -97,7 +128,7 @@ def renumber(ref: str) -> None:
     def repl(h: re.Match) -> str:
         return re.sub(r"\d+\.\d{3}", fmt(top + n - next(counter)), h.group(0), count=1)
 
-    CHANGELOG.write_text(HEADING.sub(repl, head) + tail, encoding="utf-8")
+    _release(HEADING.sub(repl, head) + tail)
     print(f"Renumbered {n} entr{'y' if n == 1 else 'ies'}; newest is now {fmt(top + n)}")
 
 

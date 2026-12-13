@@ -2244,7 +2244,7 @@ The examples add their own (listed at the top of each `main.rs`).
 ## Versioning
 
 The engine version starts at 0.001 and goes up by 0.001 with **every merge
-into `main`**. The only place it lives is [`CHANGELOG.md`](CHANGELOG.md):
+into `main`**. Its source of truth is [`CHANGELOG.md`](CHANGELOG.md):
 the newest `## <version> (<date>)` entry is the current version. The engine
 reads that file at build time, so `engine::version()`, every window title
 ("starter - Engine 0.004 - 144 FPS") and the "What's new" button in the
@@ -2256,7 +2256,12 @@ bottom right corner always match it. A game hides the button with
 and its window lists the game's changes first and the engine's below them,
 folded.
 
-Before merging a pull request:
+The release tool also writes the Engine package version in `engine/Cargo.toml`
+and `Cargo.lock`. Cargo requires three numbers without leading zeros. Release
+`0.322` becomes `0.322.0`, and `1.004` becomes `1.4.0`. Examples keep the
+workspace version.
+
+Before merging a pull request, run
 
 ```bash
 git fetch origin && git rebase origin/main
@@ -2266,9 +2271,10 @@ python tools/bump_version.py "What this merge brings, in plain words"
 One entry per pull request, in words a game developer understands. If
 another merge took your number while you were rebasing (a conflict at the
 top of `CHANGELOG.md`), keep both entries and run
-`python tools/bump_version.py --renumber` to move yours on top again. The
-`version` check on every pull request and `python tools/test.py` fail when
-the version was not raised by exactly 0.001.
+`python tools/bump_version.py --renumber` to move yours on top again. If the
+Cargo version lines conflict, keep the base version before renumbering.
+The pull request check `python tools/bump_version.py --check` verifies the
+0.001 increment and both Cargo entries.
 
 ## Testing
 
