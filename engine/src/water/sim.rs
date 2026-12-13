@@ -214,6 +214,8 @@ pub struct Water {
     pub(crate) cell_col: Vec<u32>,
     /// Water per unit area (metres). Above `ceil - floor` the cell is pressurised.
     pub(crate) depth: Vec<f32>,
+    // Mutate only via fill_channels and topology remapping in set_cells.
+    channel: Vec<f32>,
     pub(crate) links: Vec<Link>,
     pub(crate) q: Vec<f32>,
     /// Links of column c along axis k are link_group[2c + k]..link_group[2c + k + 1].
@@ -294,6 +296,7 @@ impl Water {
             ceil: Vec::new(),
             cell_col: Vec::new(),
             depth: Vec::new(),
+            channel: Vec::new(),
             links: Vec::new(),
             q: Vec::new(),
             link_group: Vec::new(),
@@ -460,6 +463,21 @@ impl Water {
     /// where it returns `None`): seas and lakes laid down from a world
     /// generator. Returns the cubic metres added.
     pub fn fill_levels(&mut self, level: impl Fn(f32, f32) -> Option<f32>) -> f64 {
+        self.fill_channels(level, |_, _, _| false)
+    }
+
+    pub(super) fn channel_depth(&self, i: usize) -> f32 {
+        self.channel[i]
+    }
+
+    /// Like fill_levels, designating permanent reaches during the same
+    /// terrain pass. Base water carries momentum but cannot be spent.
+    /// Additional rain, springs and displaced water move normally.
+    pub fn fill_channels(
+        &mut self,
+        level: impl Fn(f32, f32) -> Option<f32>,
+        perennial: impl Fn(f32, f32, f32) -> bool,
+    ) -> f64 {
         let before = self.total_volume();
         let (nx, nz) = (self.region.cells_x, self.region.cells_z);
         for z in 0..nz {
@@ -479,6 +497,9 @@ impl Water {
                     continue;
                 }
                 let target = self.depth_for_head(top, level);
+                if target > DRY && target.is_finite() && perennial(p.x, p.y, level) {
+                    self.channel[top] = target;
+                }
                 if target > self.depth[top] {
                     self.depth[top] = target;
                 }
@@ -487,6 +508,7 @@ impl Water {
         self.time_step_reset();
         self.wake_all();
         self.state_rev += 1;
+        self.boundary_rev = next_rev();
         self.total_volume() - before
     }
 
@@ -528,7 +550,7 @@ impl Water {
                         } else {
                             0.0
                         };
-                        self.depth[cell] = depth.max(0.0);
+                        self.depth[cell] = depth.max(self.channel[cell]);
                         if let (Some(m), Some(om)) = (self.marks.get_mut(cell), old.marks.get(o)) {
                             *m = *om;
                         }
@@ -571,7 +593,7 @@ impl Water {
         };
         let area = self.region.cell_size * self.region.cell_size;
         let i = cell as usize;
-        let new = (self.depth[i] + volume / area).max(0.0);
+        let new = (self.depth[i] + volume / area).max(self.channel[i]);
         let moved = (new - self.depth[i]) * area;
         self.depth[i] = new;
         self.wake_near(Vec2::new(at.x, at.z), 0.0);
@@ -588,7 +610,7 @@ impl Water {
             let end = self.col_start[c + 1];
             if end > self.col_start[c] {
                 let top = (end - 1) as usize;
-                self.depth[top] = (self.depth[top] + metres).max(0.0);
+                self.depth[top] = (self.depth[top] + metres).max(self.channel[top]);
             }
         }
         self.wake_all();
@@ -1019,7 +1041,10 @@ impl Water {
         let sea_speed = self.sea_fluxes(dt, &mut sea_out);
         let max_speed = max_speed.max(sea_speed);
 
-        // 3. Outflow limit per cell so no cell goes below empty.
+        // 3. Only surplus can change column volumes. Keep momentum on
+        // links within a perennial river for currents, swimmers and foam.
+        let channel = &self.channel;
+        let through = |l: &Link| channel[l.a as usize] > 0.0 && channel[l.b as usize] > 0.0;
         {
             let (cls, cl, q, depth, sea_out) = (
                 &self.cell_link_start,
@@ -1041,8 +1066,9 @@ impl Water {
                     }
                 }
                 out = (out + sea_out[i]) * k;
-                *sc = if out > depth[i] && out > 0.0 {
-                    depth[i] / out
+                let available = (depth[i] - channel[i]).max(0.0);
+                *sc = if out > available {
+                    available / out
                 } else {
                     1.0
                 };
@@ -1054,7 +1080,9 @@ impl Water {
             sweep.each(&mut self.q_new, link_start, |i, q| {
                 let l = links[i];
                 let donor = if *q > 0.0 { l.a } else { l.b } as usize;
-                *q *= scale[donor];
+                if !through(&l) {
+                    *q *= scale[donor];
+                }
                 0.0
             });
         }
@@ -1083,13 +1111,20 @@ impl Water {
                 &sea_out,
             );
             let k = dt / dx;
+            let (links, scale) = (&self.links, &self.scale);
             sweep.each(&mut self.depth, cell_start, |i, d| {
                 let mut net = sea_net[i];
                 for &entry in &cl[cls[i] as usize..cls[i + 1] as usize] {
-                    let qv = q[(entry & !B_SIDE) as usize];
+                    let id = (entry & !B_SIDE) as usize;
+                    let mut qv = q[id];
+                    if channel[i] > 0.0 && through(&links[id]) {
+                        let l = links[id];
+                        let donor = if qv > 0.0 { l.a } else { l.b } as usize;
+                        qv *= scale[donor];
+                    }
                     net += if entry & B_SIDE == 0 { -qv } else { qv };
                 }
-                *d = (*d + net * k).max(0.0);
+                *d = (*d + net * k).max(channel[i]);
                 0.0
             });
         }
@@ -1126,9 +1161,12 @@ impl Water {
         let old_start = std::mem::take(&mut self.col_start);
         let old_marks = std::mem::take(&mut self.marks);
         self.col_start = Vec::with_capacity(columns.len() + 1);
-        self.floor = Vec::with_capacity(total);
+        let old_floor = std::mem::replace(&mut self.floor, Vec::with_capacity(total));
         self.ceil = Vec::with_capacity(total);
         self.cell_col = Vec::with_capacity(total);
+        // Preserve the base only where the sky span is unchanged. An
+        // excavated or dammed column goes back to finite water.
+        let old_channel = std::mem::replace(&mut self.channel, vec![0.0; total]);
         self.depth = Vec::with_capacity(total);
         for (c, cells) in columns.into_iter().enumerate() {
             self.col_start.push(self.floor.len() as u32);
@@ -1149,6 +1187,13 @@ impl Water {
             for c in 0..old_start.len() - 1 {
                 let (o0, o1) = (old_start[c] as usize, old_start[c + 1] as usize);
                 let (n0, n1) = (self.col_start[c] as usize, self.col_start[c + 1] as usize);
+                if o1 > o0
+                    && n1 > n0
+                    && old_floor[o1 - 1] == self.floor[n1 - 1]
+                    && self.ceil[n1 - 1] >= self.region.y_max
+                {
+                    self.channel[n1 - 1] = old_channel[o1 - 1].min(self.depth[n1 - 1]);
+                }
                 if o1 - o0 == n1 - n0 && o1 <= old_marks.len() {
                     self.marks[n0..n1].copy_from_slice(&old_marks[o0..o1]);
                 }

@@ -870,7 +870,7 @@ impl GpuWaterSim {
                 [
                     water.floor[i],
                     water.ceil[i].min(1e30),
-                    f32::from_bits(top as u32),
+                    if top { water.channel_depth(i) } else { -1.0 },
                     f32::from_bits(packed),
                 ]
             })
@@ -1365,7 +1365,7 @@ struct Link {
 
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<uniform> F: Frame;
-// floor, ceil, top (bits), sea entries (bits: first << 2 | count).
+// floor, ceil, channel depth (-1 below top), sea entries (bits: first << 2 | count).
 @group(0) @binding(2) var<storage, read> statics: array<vec4<f32>>;
 // depth, head, outflow scale, 0.
 @group(0) @binding(3) var<storage, read_write> dyn_state: array<vec4<f32>>;
@@ -1423,6 +1423,10 @@ struct Args {
 };
 @group(0) @binding(17) var<storage, read_write> args: Args;
 
+fn channel_depth(i: u32) -> f32 {
+    return max(statics[i].z, 0.0);
+}
+
 fn listed(k: u32) -> u32 {
     return atomicLoad(&sim.w[P.slots.z + k]);
 }
@@ -1448,7 +1452,7 @@ fn k_frame_begin() {
         let e = F.edits[i];
         let at = bitcast<u32>(e.y);
         if e.x == 0.0 {
-            dyn_state[at].x = max(dyn_state[at].x + e.z, 0.0);
+            dyn_state[at].x = max(dyn_state[at].x + e.z, channel_depth(at));
             wake_cell(at);
         } else if e.x == 1.0 {
             q_old[at] += e.z;
@@ -1518,8 +1522,8 @@ fn k_rain(@builtin(global_invocation_id) gid: vec3<u32>) {
     if i >= P.counts.x {
         return;
     }
-    if bitcast<u32>(statics[i].z) != 0u {
-        dyn_state[i].x = max(dyn_state[i].x + F.a.y, 0.0);
+    if statics[i].z >= 0.0 {
+        dyn_state[i].x = max(dyn_state[i].x + F.a.y, channel_depth(i));
     }
 }
 
@@ -1536,7 +1540,7 @@ fn k_step_begin() {
     for (var i = 0u; i < F.counts.y; i++) {
         let s = F.sources[i];
         let c = bitcast<u32>(s.x);
-        dyn_state[c].x = max(dyn_state[c].x + s.y * dt, 0.0);
+        dyn_state[c].x = max(dyn_state[c].x + s.y * dt, channel_depth(c));
     }
 }
 
@@ -1699,7 +1703,7 @@ fn scale_cell(i: u32) {
         outflow += max(boundary[se.x + k].q, 0.0);
     }
     outflow *= sim.dt / P.a.x;
-    let d = dyn_state[i].x;
+    let d = max(dyn_state[i].x - channel_depth(i), 0.0);
     var sc = 1.0;
     if outflow > d && outflow > 0.0 {
         sc = d / outflow;
@@ -1714,7 +1718,13 @@ fn limit_link(i: u32) {
     if q > 0.0 {
         donor = l.a;
     }
-    q_new[i] = q * dyn_state[donor].z;
+    // The links pass finished reading q_old. Reuse it for transported
+    // volume so the next step can retain current within the channel.
+    let transported = q * dyn_state[donor].z;
+    q_old[i] = transported;
+    if statics[l.a].z <= 0.0 || statics[l.b].z <= 0.0 {
+        q_new[i] = transported;
+    }
 }
 
 fn depth_cell(i: u32) {
@@ -1723,7 +1733,7 @@ fn depth_cell(i: u32) {
     let e1 = adjacency[i + 1u];
     for (var e = e0; e < e1; e++) {
         let entry = adjacency[P.counts.w + e];
-        let qv = q_new[entry & ~B_SIDE];
+        let qv = q_old[entry & ~B_SIDE];
         if (entry & B_SIDE) != 0u {
             net += qv;
         } else {
@@ -1738,7 +1748,7 @@ fn depth_cell(i: u32) {
         }
         net -= q;
     }
-    dyn_state[i].x = max(dyn_state[i].x + net * sim.dt / P.a.x, 0.0);
+    dyn_state[i].x = max(dyn_state[i].x + net * sim.dt / P.a.x, channel_depth(i));
 }
 
 @compute @workgroup_size(1)
@@ -2034,6 +2044,13 @@ mod tests {
     use super::*;
     use crate::water::{HeightMapTerrain, Sea, SeaEdges, Swell, WaterBackend, WaterRegion};
     use glam::{Vec2, Vec3};
+
+    #[test]
+    fn water_compute_with_channel_transport_validates() {
+        crate::render::assert_valid_wgsl(&format!(
+            "{COMMON_WGSL}{TILES_WGSL}{SIM_WGSL_BODY}{SIM_TILED_WGSL}"
+        ));
+    }
 
     fn gpu_tests_enabled() -> bool {
         crate::env::flag("ENGINE_GPU_TESTS", false)

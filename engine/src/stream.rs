@@ -145,6 +145,14 @@ pub trait WorldGenerator: Send + Sync + 'static {
         self.sea().map(|s| s.level)
     }
 
+    /// True for a permanent channel whose ordinary depth belongs to the
+    /// landscape. Called only on wet, sky-facing cells when building a
+    /// window. Current still follows the slope. Added water can flood or
+    /// drain. Leave false for lakes, sluices and dammable streams.
+    fn perennial_channel(&self, _x: f32, _z: f32, _level: f32) -> bool {
+        false
+    }
+
     /// Springs inside a rectangle of ground (`min` to `max`, x and z): where
     /// water rises and how much, in cubic metres a second. They feed the
     /// rivers of the water window around the camera; without one a river
@@ -2383,7 +2391,10 @@ impl WorldStream {
             if let Some(look) = look {
                 water.set_look(look);
             }
-            water.fill_levels(|x, z| gen.water_level(x, z));
+            water.fill_channels(
+                |x, z| gen.water_level(x, z),
+                |x, z, level| gen.perennial_channel(x, z, level),
+            );
             if let Some(sea) = gen.sea() {
                 water.set_sea(Some(sea));
             }
