@@ -941,15 +941,20 @@ impl MegaInstances {
         }
     }
 
+    /// Release baked vertex/index handles while keeping all live slices.
+    pub(super) fn forget_page_bindings(&mut self) {
+        self.mark_layout_dirty();
+        self.prepass_solid_groups.clear();
+        self.world_groups.clear();
+    }
+
     /// Clear all batches (e.g. on `World::request_gpu_reupload`).
     pub fn clear(&mut self) {
         self.pool.clear();
         self.stamp = None;
-        self.layout_dirty = true;
+        self.forget_page_bindings();
         self.ranges_dirty = false;
         self.plan = MegaLayoutPlan::default();
-        self.prepass_solid_groups.clear();
-        self.world_groups.clear();
     }
 
     pub fn slice_of(&self, id: EntityId) -> Option<MegaSlice> {

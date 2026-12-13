@@ -663,6 +663,14 @@ impl InstanceCull {
         }
     }
 
+    /// Each compact page holds its source buffer. Release it even if GPU
+    /// culling is skipped. A reused slot gets its new target in `place`.
+    pub(super) fn forget_pages(&mut self, slots: &[u32]) {
+        for slot in slots {
+            self.pages.remove(slot);
+        }
+    }
+
     /// Give every GPU-culled batch its compact page and draw args, and set
     /// each one's [`GpuMesh::cull_target`]. True when a batch that had a
     /// target got another one: bundles that bake it must be recorded anew.

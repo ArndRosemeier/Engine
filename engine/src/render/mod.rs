@@ -1106,9 +1106,6 @@ pub struct Renderer {
     prepacked: HashMap<EntityId, gpu_mesh::PackedMesh>,
     /// Every mesh's vertices and indices, in shared pages.
     arenas: geometry::MeshArenas,
-    /// `arenas.geometry.pages_dropped()` when the draw caches last let go
-    /// of dropped pages (see `forget_dropped_pages`).
-    pages_dropped_seen: u64,
     /// The GPU draws many meshes per call (`MultiDraw`).
     multi_draw: bool,
     /// Opaque meshes kept on the GPU as rows the GPU culls and draws from

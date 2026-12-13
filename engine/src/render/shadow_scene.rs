@@ -237,6 +237,13 @@ pub struct ShadowScene {
 }
 
 impl ShadowScene {
+    /// Release buffers even if shadows stay off. Keep the old caster rows
+    /// and bounds so apply can still invalidate the right static layers.
+    pub(super) fn forget_page_bindings(&mut self) {
+        self.stamp = None;
+        self.groups.clear();
+    }
+
     pub fn new(device: &wgpu::Device) -> Self {
         let storage =
             |binding, read_only| kit::storage(binding, wgpu::ShaderStages::COMPUTE, read_only);

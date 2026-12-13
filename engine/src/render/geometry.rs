@@ -143,31 +143,39 @@ struct Pages {
     pages: Vec<Option<Page>>,
     /// Vertex room of each group's next new page.
     next_vertices: HashMap<u64, u64>,
-    /// Pages given back so far (see [`GeometryArena::pages_dropped`]).
-    dropped: u64,
+    /// Mutate only via Pages::trim and MeshArenas::take_dropped_pages.
+    dropped: bool,
     /// Tiny buffers for meshes with nothing in them (a LOD level whose
     /// mesh is off the card): they hold no page, so pages still empty and
     /// go when the last real mesh in them does.
     empty: Option<(wgpu::Buffer, wgpu::Buffer)>,
 }
 
+/// Both arenas keep one empty page for reuse. Only a page taken out of its
+/// slot has retired buffers, even if the slot is filled again this frame.
+fn retire_if_spare<T>(pages: &mut [Option<T>], at: usize, empty: impl Fn(&T) -> bool) -> Option<T> {
+    debug_assert!(pages[at].as_ref().is_some_and(&empty));
+    if pages
+        .iter()
+        .enumerate()
+        .any(|(i, p)| i != at && p.as_ref().is_some_and(&empty))
+    {
+        pages[at].take()
+    } else {
+        None
+    }
+}
+
 impl Pages {
-    /// Give a page that has emptied back to the device, keeping one empty
-    /// page (for any group) so a mesh that comes and goes doesn't make a
-    /// page each time.
+    /// The one spare, if kept, is available to every group.
     fn trim(&mut self, emptied: usize) {
-        let spare = self
-            .pages
-            .iter()
-            .enumerate()
-            .any(|(i, p)| i != emptied && p.as_ref().is_some_and(|p| p.vertices.is_empty()));
-        if spare {
-            if let Some(gone) = self.pages[emptied].take() {
-                self.dropped += 1;
-                if !self.pages.iter().flatten().any(|p| p.group == gone.group) {
-                    // The group is gone: its next page starts small again.
-                    self.next_vertices.remove(&gone.group);
-                }
+        if let Some(gone) = retire_if_spare(&mut self.pages, emptied, |p| {
+            p.vertices.is_empty() && p.indices.is_empty()
+        }) {
+            self.dropped = true;
+            if !self.pages.iter().flatten().any(|p| p.group == gone.group) {
+                // The group is gone: its next page starts small again.
+                self.next_vertices.remove(&gone.group);
             }
         } else if let Some(p) = self.pages[emptied].as_mut() {
             p.group = SPARE_GROUP;
@@ -213,6 +221,28 @@ pub(crate) struct MeshArenas {
 }
 
 impl MeshArenas {
+    /// Drain both arenas once after world sync. A slot can be reused before
+    /// then, so comparing page counts would miss a buffer replacement.
+    pub(super) fn take_dropped_pages(&self) -> (bool, Vec<u32>) {
+        let geometry = std::mem::take(
+            &mut self
+                .geometry
+                .pages
+                .lock()
+                .expect("geometry arena lock poisoned")
+                .dropped,
+        );
+        let instances = std::mem::take(
+            &mut self
+                .instances
+                .pages
+                .lock()
+                .expect("instance arena lock poisoned")
+                .dropped,
+        );
+        (geometry, instances)
+    }
+
     /// Bytes of GPU memory their pages take, used or not.
     pub fn reserved_bytes(&self) -> u64 {
         self.geometry.reserved_bytes() + self.instances.reserved_bytes()
@@ -382,17 +412,6 @@ impl GeometryArena {
             .sum()
     }
 
-    /// How many pages the arena has given back. A page's memory returns
-    /// only once nothing holds its buffers, and draw lists, bundles and
-    /// shadow caches hold them: when this changes the renderer records
-    /// those anew (see `Renderer::forget_dropped_pages`).
-    pub fn pages_dropped(&self) -> u64 {
-        self.pages
-            .lock()
-            .expect("geometry arena lock poisoned")
-            .dropped
-    }
-
     pub fn reserved_bytes(&self) -> u64 {
         let pages = self.pages.lock().expect("geometry arena lock poisoned");
         pages
@@ -418,6 +437,9 @@ struct InstancePage {
 #[derive(Default)]
 struct InstancePages {
     pages: Vec<Option<InstancePage>>,
+    /// Old compact cull targets are keyed by arena slot.
+    /// Mutate only via GpuInstances::drop and MeshArenas::take_dropped_pages.
+    dropped: Vec<u32>,
     next: u64,
 }
 
@@ -462,15 +484,10 @@ impl Drop for GpuInstances {
         };
         let first = u64::from(self.first);
         p.slots.release(first..first + u64::from(self.capacity));
-        if p.slots.is_empty() {
-            let spare = pages
-                .pages
-                .iter()
-                .enumerate()
-                .any(|(i, q)| i != at && q.as_ref().is_some_and(|q| q.slots.is_empty()));
-            if spare {
-                pages.pages[at] = None;
-            }
+        if p.slots.is_empty()
+            && retire_if_spare(&mut pages.pages, at, |p| p.slots.is_empty()).is_some()
+        {
+            pages.dropped.push(self.page);
         }
     }
 }
@@ -597,6 +614,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn retired_pages_leave_one_spare_and_notify_the_renderer_once() {
+        let arenas = super::MeshArenas::default();
+        let mut pages = [Some(RangeAlloc::new(4)), Some(RangeAlloc::new(4))];
+        let live = pages[1].as_mut().unwrap().alloc(1).unwrap();
+        assert!(super::retire_if_spare(&mut pages, 0, RangeAlloc::is_empty).is_none());
+        assert!(pages[0].is_some());
+        pages[1].as_mut().unwrap().release(live);
+        assert!(super::retire_if_spare(&mut pages, 1, RangeAlloc::is_empty).is_some());
+        assert!(pages[1].is_none());
+
+        // Simulate instance-only drops and mixed drops, through shared arena handles.
+        let worker = arenas.clone();
+        let retire_instance = || worker.instances.pages.lock().unwrap().dropped.push(1);
+        retire_instance();
+        assert_eq!(arenas.take_dropped_pages(), (false, vec![1]));
+        retire_instance();
+        worker.geometry.pages.lock().unwrap().dropped = true;
+        assert_eq!(arenas.take_dropped_pages(), (true, vec![1]));
+        assert_eq!(arenas.take_dropped_pages(), (false, vec![]));
+    }
+
+    #[test]
+    fn retired_page_handles_leave_even_skipped_render_passes() {
+        let sync = include_str!("renderer_sync.rs");
+        assert_eq!(sync.matches("self.forget_dropped_pages()").count(), 1);
+        let retire = sync
+            .split_once("fn forget_dropped_pages(")
+            .unwrap()
+            .1
+            .split_once("pub(super) fn drop_shadow_bundles")
+            .unwrap()
+            .0;
+        assert_eq!(sync.matches(".take_dropped_pages()").count(), 1);
+        assert!(retire.contains("self.instance_cull.forget_pages(&instances)"));
+        assert!(retire.contains("self.drop_shadow_bundles()"));
+        assert_eq!(retire.matches("scene.forget_page_bindings()").count(), 2);
+        assert!(retire.contains("mega.forget_page_bindings()"));
+        assert!(!retire.contains(".poll("));
+    }
+
     /// A town's meshes leave with the town: when one place's meshes are
     /// all dropped, its pages go back to the device even though meshes of
     /// another place were made between them.
@@ -611,7 +669,8 @@ mod tests {
             pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("device");
-        let arena = super::GeometryArena::default();
+        let arenas = super::MeshArenas::default();
+        let arena = &arenas.geometry;
         let verts = vec![crate::mesh::GpuVertex::default(); 20_000];
         let idx = vec![0u32; 60_000];
         let (town, home) = (
@@ -626,6 +685,7 @@ mod tests {
         }
         let both = arena.reserved_bytes();
         drop(town_meshes);
+        assert_eq!(arenas.take_dropped_pages(), (true, vec![]));
         let after = arena.reserved_bytes();
         let home_only = {
             let alone = super::GeometryArena::default();
@@ -645,6 +705,21 @@ mod tests {
             "the town left {} MiB behind",
             (after - home_only) >> 20
         );
+
+        // Two separate pages. Reusing the retired slot before sync cannot
+        // hide the old buffer from the instance cull or trigger a second drop.
+        let alloc = |capacity| arenas.instances.alloc(&device, &queue, &[], capacity);
+        let first = alloc(super::FIRST_INSTANCE_PAGE as usize);
+        let second = alloc(super::FIRST_INSTANCE_PAGE as usize);
+        let slot = second.page;
+        assert_ne!(first.page, slot);
+        drop(first);
+        assert_eq!(arenas.take_dropped_pages(), (false, vec![]));
+        drop(second);
+        let reused = alloc(super::FIRST_INSTANCE_PAGE as usize + 1);
+        assert_eq!(reused.page, slot);
+        assert_eq!(arenas.take_dropped_pages(), (false, vec![slot]));
+        assert_eq!(arenas.take_dropped_pages(), (false, vec![]));
     }
 
     #[test]

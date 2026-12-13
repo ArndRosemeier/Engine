@@ -606,7 +606,6 @@ impl Renderer {
             gpu_meshes: HashMap::new(),
             prepacked: HashMap::new(),
             arenas: geometry::MeshArenas::default(),
-            pages_dropped_seen: 0,
             multi_draw,
             gpu_scene: gpu_scene_on.then(gpu_scene::GpuScene::default),
             shadow_scene,

@@ -107,6 +107,14 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
+    /// Tombstones still own page buffers through both keys and groups.
+    /// Keep row identity and visibility history for the next apply.
+    pub(super) fn forget_page_bindings(&mut self) {
+        self.stamp = None;
+        self.keys.clear();
+        self.groups.clear();
+    }
+
     /// Take this frame's rows (any order); returns the ranges to write.
     /// `all` asks for every row to be written again (new GPU buffers).
     pub fn apply(&mut self, rows: Vec<SceneRow>, all: bool) -> Vec<RowWrite> {
@@ -139,6 +147,7 @@ impl GpuScene {
             .collect();
         let same_order = !all
             && rows.len() == self.ids.len()
+            && rows.len() == self.keys.len()
             && rows
                 .iter()
                 .zip(&self.ids)
