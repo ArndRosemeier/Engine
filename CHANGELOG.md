@@ -9,7 +9,6 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.315 (2026-12-13)
 
-- Keep inner cloth visible between garment hems and beside isolated crossings (#393)
 - Let games save or ask for confirmation when the player closes the window (#394)
 
 ## 0.314 (2026-12-13)
