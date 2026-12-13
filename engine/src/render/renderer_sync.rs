@@ -60,6 +60,34 @@ impl Renderer {
             self.synced_resource_epoch = world.resource_epoch();
             self.materials_synced += 1;
         }
+        // Pixels the game replaced (video frames): rewrite them in place.
+        for tid in world.take_texture_updates() {
+            if let (Some(gpu), Some(cpu)) =
+                (self.gpu_textures.get(&tid), world.textures().get(&tid))
+            {
+                if gpu.width == cpu.width && gpu.height == cpu.height {
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &gpu.texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &cpu.rgba,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(cpu.width * 4),
+                            rows_per_image: Some(cpu.height),
+                        },
+                        wgpu::Extent3d {
+                            width: cpu.width,
+                            height: cpu.height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+            }
+        }
 
         self.gpu_custom.sync(
             world,

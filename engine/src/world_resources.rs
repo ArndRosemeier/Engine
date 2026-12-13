@@ -105,6 +105,88 @@ impl World {
         Ok(id)
     }
 
+    /// Replace a texture's pixels with new ones of the same size: pictures
+    /// that change every frame, such as video or a painted canvas. Meshes
+    /// showing it ([`Self::set_entity_texture`]) change on the next drawn
+    /// frame, without a scene resync. Whether the texture has see-through
+    /// texels is decided when it is first drawn, so keep a video opaque.
+    pub fn update_texture_rgba(&mut self, id: TextureId, rgba: Vec<u8>) -> EngineResult<()> {
+        let t = self.textures.get_mut(&id).ok_or_else(|| {
+            EngineError::InvalidValue(format!("update_texture_rgba: no texture {id}"))
+        })?;
+        if rgba.len() != t.rgba.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "update_texture_rgba: {} bytes for a {}x{} texture (needs {})",
+                rgba.len(),
+                t.width,
+                t.height,
+                t.rgba.len()
+            )));
+        }
+        t.rgba = rgba;
+        if !self.texture_updates.contains(&id) {
+            self.texture_updates.push(id);
+        }
+        Ok(())
+    }
+
+    /// Draw an entity with a texture the game made
+    /// ([`Self::create_texture_rgba`]) in place of its mesh's own albedo
+    /// map, sampled with the mesh's UVs. Many entities may share one.
+    pub fn set_entity_texture(&mut self, id: EntityId, texture: TextureId) -> EngineResult<()> {
+        if !self.textures.contains_key(&texture) {
+            return Err(EngineError::InvalidValue(format!(
+                "set_entity_texture: no texture {texture}"
+            )));
+        }
+        let entity = self
+            .entities
+            .get_mut(&id)
+            .ok_or(EngineError::UnknownEntity)?;
+        if let Some(old) = entity.albedo.replace(texture) {
+            if old != texture && self.auto_textures.contains(&old) {
+                self.texture_sweep = true;
+            }
+        }
+        self.redraw(id);
+        self.bump_resource_epoch();
+        Ok(())
+    }
+
+    /// Free a texture the game made. Entities still showing it are drawn
+    /// without a texture (white) from then on.
+    pub fn remove_texture(&mut self, id: TextureId) -> EngineResult<()> {
+        if self.textures.remove(&id).is_none() {
+            return Err(EngineError::InvalidValue(format!(
+                "remove_texture: no texture {id}"
+            )));
+        }
+        self.auto_textures.remove(&id);
+        self.surface_maps.remove(&id);
+        self.texture_by_content.retain(|_, t| *t != id);
+        self.texture_updates.retain(|t| *t != id);
+        let users: Vec<EntityId> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| e.albedo == Some(id))
+            .map(|(k, _)| *k)
+            .collect();
+        for e in users {
+            if let Some(entity) = self.entities.get_mut(&e) {
+                entity.albedo = None;
+            }
+            self.redraw(e);
+        }
+        self.bump_resource_epoch();
+        Ok(())
+    }
+
+    /// The textures whose pixels changed since the last call (the renderer
+    /// rewrites them on the card).
+    pub(crate) fn take_texture_updates(&mut self) -> Vec<TextureId> {
+        std::mem::take(&mut self.texture_updates)
+    }
+
     /// Load a PNG from disk into an RGBA8 texture.
     pub fn load_texture_png(&mut self, path: impl AsRef<Path>) -> EngineResult<TextureId> {
         let (w, h, rgba) = load_rgba8_png(path)?;

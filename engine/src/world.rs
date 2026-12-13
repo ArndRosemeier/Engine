@@ -1222,6 +1222,9 @@ pub struct World {
     gpu_census: crate::census::GpuCensus,
     /// An entity holding an auto texture went away: sweep next tick.
     texture_sweep: bool,
+    /// Textures whose pixels the game replaced since the last drawn frame
+    /// (`update_texture_rgba`): the renderer rewrites them in place.
+    texture_updates: Vec<TextureId>,
     /// Light carried by the viewer (lantern / headlamp), when lit.
     torch: Option<TorchLight>,
     lamps: std::collections::BTreeMap<crate::lamps::LampId, (crate::lamps::Lamp, SpaceId)>,
@@ -1501,6 +1504,7 @@ impl Default for World {
             auto_textures: HashSet::new(),
             gpu_census: Default::default(),
             texture_sweep: false,
+            texture_updates: Vec::new(),
             torch: None,
             lamps: std::collections::BTreeMap::new(),
             next_lamp: 1,
