@@ -182,6 +182,9 @@ pub struct GpuFrameStats {
     /// far side because something hid them (see `portal_sight`).
     pub portal_views: u32,
     pub portal_views_hidden: u32,
+    /// Doorways (at any depth) whose far side was not drawn because the
+    /// frame's scene uniform slots ran out (too many doorways in view).
+    pub portal_views_over_budget: u32,
     /// Portal views into another space that drew that space's particles.
     pub portal_particle_views: u32,
     /// Sun cascades drawn anew this frame (0 to 3).
@@ -1247,6 +1250,10 @@ pub struct Renderer {
     batch_water: Vec<EntityId>,
     gpu_stats: GpuFrameStats,
     next_scene_uniform_slot: usize,
+    /// Scene uniform slots promised to views still to draw this frame (the
+    /// way back out of portal views, sibling doorways): see
+    /// `render_portal_level`.
+    scene_slots_reserved: usize,
     gpu_profiler: Option<GpuProfiler>,
     instance_cull: InstanceCull,
     /// Unified GPU mega-buffer & multi-draw manager for opaque instanced prop
