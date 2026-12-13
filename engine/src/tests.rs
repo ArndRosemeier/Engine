@@ -5892,3 +5892,39 @@ fn look_calls_keep_the_game_lens() {
     world.look_orbit(Vec3::ZERO, 5.0, 0.0, 20.0);
     assert_eq!(lens(&world), (70.0, 0.05), "orbit");
 }
+
+/// Video frames: a texture's pixels replaced in place reach the renderer
+/// once per frame, a wrong size is refused, and freeing a texture leaves
+/// no entity pointing at it (the renderer would find no GPU copy).
+#[test]
+fn game_textures_update_in_place_and_free_cleanly() {
+    let mut world = crate::world::World::new();
+    let tex = world.create_texture_rgba(2, 1, vec![0; 8]).unwrap();
+    let screen = world.spawn(
+        crate::mesh::Mesh::box_at(
+            (0.0, 0.0, 0.0),
+            (1.0, 1.0, 0.1),
+            crate::color::rgb(255, 255, 255),
+        )
+        .unwrap(),
+    );
+    world.set_entity_texture(screen, tex).unwrap();
+    assert_eq!(world.entity(screen).unwrap().albedo, Some(tex));
+    assert!(
+        world.update_texture_rgba(tex, vec![0; 4]).is_err(),
+        "wrong size"
+    );
+    world.update_texture_rgba(tex, vec![9; 8]).unwrap();
+    world.update_texture_rgba(tex, vec![7; 8]).unwrap();
+    assert_eq!(
+        world.take_texture_updates(),
+        vec![tex],
+        "one rewrite a frame"
+    );
+    assert!(world.take_texture_updates().is_empty());
+    world.update_texture_rgba(tex, vec![5; 8]).unwrap();
+    world.remove_texture(tex).unwrap();
+    assert_eq!(world.entity(screen).unwrap().albedo, None);
+    assert!(world.take_texture_updates().is_empty());
+    assert!(world.update_texture_rgba(tex, vec![0; 8]).is_err());
+}

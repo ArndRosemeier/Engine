@@ -2382,6 +2382,32 @@ It is measured in the world, so every piece of a ruin ages alike however it
 lies, and it is data on the material (`MaterialMaps::growth`): one call per
 material, no textures to paint.
 
+### Pictures that change every frame (video)
+
+A texture the game made can be shown on any mesh and have its pixels
+replaced each frame, for video or a painted canvas. The new pixels go to
+the card in place on the next drawn frame, with no scene resync. Keep the
+size, and keep it opaque.
+
+```rust,no_run
+use engine::prelude::*;
+
+fn setup_screen(world: &mut World) -> EngineResult<(EntityId, TextureId)> {
+    let screen = world.spawn(Shape::box_at((0.0, 0.0, 0.0), (1.6, 0.9, 0.02), rgb(255, 255, 255))?);
+    let tex = world.create_texture_rgba(1280, 720, vec![0; 1280 * 720 * 4])?;
+    world.set_entity_texture(screen, tex)?;
+    Ok((screen, tex))
+}
+
+fn show_frame(world: &mut World, tex: TextureId, rgba: Vec<u8>) -> EngineResult<()> {
+    world.update_texture_rgba(tex, rgba) // same 1280 x 720
+}
+# fn main() {}
+```
+
+`World::remove_texture` frees it when the screen goes. Sound that plays
+with it: a `LiveSound` (see "Sound"), following the screen.
+
 ## Safety
 
 - Bad mesh, colour or NaN input returns `EngineError`.

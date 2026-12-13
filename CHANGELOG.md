@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.318 (2026-12-13)
+
+- Textures the game made can be shown on a mesh and have their pixels replaced each frame (video), and be freed
+
 ## 0.317 (2026-12-13)
 
 - Minimaps can point beyond their rim: MapPin::Pointer(deg) is a brass arrowhead for the dial's ring
