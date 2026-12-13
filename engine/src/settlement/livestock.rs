@@ -326,6 +326,29 @@ mod tests {
     use crate::settlement::town::{plan_town, TownSite};
 
     #[test]
+    fn a_halfling_paddock_gets_stock_even_without_household_yards() {
+        use crate::settlement::{farmland::Paddock, town::Culture};
+        let flat = |_: f64, _: f64| 0.;
+        let mut plan = plan_town(&TownSite::new(5, 0., 0., 0., &flat));
+        plan.culture = Culture::halfling();
+        plan.yards.clear();
+        plan.farmland.paddocks = vec![Paddock {
+            id: 0,
+            poly: vec![0., 0., 15., 0., 15., 12., 0., 12.],
+            farm: 0,
+            animals: 2,
+            gate: [0., 6., 0.],
+        }];
+        let herds = plan_livestock(&plan);
+        let herd = herds
+            .iter()
+            .find(|h| h.place == HerdPlace::Paddock(0))
+            .unwrap();
+        assert_eq!(herd.pen, plan.farmland.paddocks[0].poly);
+        assert!(herd.count() >= 2);
+    }
+
+    #[test]
     #[ignore = "full"]
     fn a_farming_village_keeps_animals_in_its_paddocks_yards_and_pastures() {
         let height = |_x: f64, _z: f64| 0.0;

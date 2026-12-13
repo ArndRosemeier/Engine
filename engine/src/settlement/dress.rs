@@ -6,7 +6,7 @@
 
 use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::point_in_poly;
-use super::town::{dist_to_line, dist_to_poly, TownPlan};
+use super::town::{dist_to_line, dist_to_poly, FixtureKind, TownPlan};
 
 /// A colour a little lighter or darker (`w` in -1..1).
 fn shade(c: Rgb, w: f64) -> Rgb {
@@ -31,7 +31,7 @@ const TWIN_M: f64 = 0.9;
 /// plan coordinates: along the edges of the back yards, where they do not run
 /// into a house, a street or the market. Only the edges whose middle `take`
 /// accepts. Each edge is fenced once, however many yards share it, no fence
-/// crosses another, and scraps of yard (thin slivers) get none: the bigger
+/// crosses another. Empty plots and thin slivers get none. The bigger
 /// yards are fenced first and keep theirs. The same plan always gives the
 /// same fences, whatever `take` is.
 pub fn yard_fence_spans(plan: &TownPlan, take: &dyn Fn(f64, f64) -> bool) -> Vec<[f64; 4]> {
@@ -60,9 +60,24 @@ fn all_yard_spans(plan: &TownPlan) -> Vec<([f64; 4], [f64; 2])> {
             .iter()
             .any(|s| dist_to_line(&s.pts, x, z) < s.width / 2.0 + 0.4)
     };
+    // Subdivision also produces leftover plots between houses. Only working
+    // yards can claim a boundary. Farm paddocks have their own fences.
+    let uses: Vec<_> = plan
+        .fixtures
+        .iter()
+        .filter(|f| {
+            matches!(
+                f.kind,
+                FixtureKind::Garden | FixtureKind::Washline | FixtureKind::Chickens
+            )
+        })
+        .collect();
     // Bigger yards first; slivers left out.
     let mut order: Vec<(f64, usize)> = Vec::new();
     for (i, y) in plan.yards.iter().enumerate() {
+        if !uses.iter().any(|f| y.contains(f.x, f.z)) {
+            continue;
+        }
         let p = &y.outer;
         let k = p.len() / 2;
         let (mut a2, mut per) = (0.0, 0.0);
@@ -79,13 +94,13 @@ fn all_yard_spans(plan: &TownPlan) -> Vec<([f64; 4], [f64; 2])> {
     order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     let mut done = SpanGrid::default();
     let mut spans = Vec::new();
-    let mut fenced: Vec<&[f64]> = Vec::new();
+    let mut fenced: Vec<&super::clip::Shape> = Vec::new();
     let mut candidates = Vec::new();
     for (_, yi) in order {
         candidates.clear();
         let p = &plan.yards[yi].outer;
         // (Nothing inside a bigger yard fenced before: where yards overlap, it holds the ground.)
-        let inside = |x: f64, z: f64| fenced.iter().any(|q| point_in_poly(q, x, z));
+        let inside = |x: f64, z: f64| fenced.iter().any(|q| q.contains(x, z));
         let k = p.len() / 2;
         for i in 0..k {
             let j = (i + 1) % k;
@@ -117,7 +132,7 @@ fn all_yard_spans(plan: &TownPlan) -> Vec<([f64; 4], [f64; 2])> {
         // Clipping an irregular yard often leaves isolated rails and straight
         // strips across empty ground. Keep one connected return per yard.
         spans.extend_from_slice(yard_boundary(&mut candidates));
-        fenced.push(p);
+        fenced.push(&plan.yards[yi]);
     }
     spans
 }
@@ -318,7 +333,7 @@ pub fn yard_fences(
 mod tests {
     use super::*;
     use crate::settlement::clip::Shape;
-    use crate::settlement::town::{plan_town, TownSite};
+    use crate::settlement::town::{plan_town, Fixture, TownSite};
 
     fn square(x0: f64, z0: f64, x1: f64, z1: f64) -> Shape {
         Shape {
@@ -346,6 +361,49 @@ mod tests {
         assert!(yard_boundary(&mut spans[..2]).is_empty());
     }
 
+    fn fixture(kind: FixtureKind, x: f64, z: f64) -> Fixture {
+        Fixture {
+            id: 0,
+            kind,
+            x,
+            z,
+            yaw: 0.,
+            building: None,
+        }
+    }
+
+    #[test]
+    fn only_working_yards_get_mesh_collision_and_fence_posts() {
+        use crate::settlement::{perches::cat_spots, solids::yard_fence_solids, town::Culture};
+        let flat = |_: f64, _: f64| 0.0;
+        let mut plan = plan_town(&TownSite::new(5, 0., 0., 0., &flat));
+        plan.buildings.clear();
+        plan.streets.clear();
+        plan.market.clear();
+        plan.yards = vec![square(0., 0., 10., 10.)];
+        plan.yards[0].holes.push(square(3., 3., 7., 7.).outer);
+        for culture in [Culture::halfling(), Culture::human()] {
+            plan.culture = culture;
+            for (kind, x, used) in [
+                (FixtureKind::Garden, 5., false), // In the cut-out.
+                (FixtureKind::Chickens, 12., false),
+                (FixtureKind::Woodpile, 2., false),
+                (FixtureKind::Garden, 2., true),
+                (FixtureKind::Washline, 2., true),
+                (FixtureKind::Chickens, 2., true),
+            ] {
+                plan.fixtures = vec![fixture(kind, x, 5.)];
+                let mesh = yard_fences(&plan, &flat, [0.; 3], &|_, _| true);
+                assert_eq!(!mesh.index.is_empty(), used);
+                assert_eq!(!yard_fence_solids(&plan, &flat).is_empty(), used);
+                assert_eq!(
+                    !cat_spots(&plan, &flat).is_empty(),
+                    used && !plan.culture.hedges
+                );
+            }
+        }
+    }
+
     /// Yards that share an edge fence it once, yards that overlap do not
     /// cross their fences, and a sliver gets none: Grom-Vash's back yards
     /// were a maze of doubled and crossing fences (2026-12-12).
@@ -368,6 +426,12 @@ mod tests {
                 outer: vec![0.0, 30.0, 12.0, 30.0, 12.0, 30.8],
                 holes: Vec::new(),
             },
+        ];
+        plan.fixtures = vec![
+            fixture(FixtureKind::Garden, 2., 2.),
+            fixture(FixtureKind::Washline, 17., 4.),
+            fixture(FixtureKind::Chickens, 8., 12.),
+            fixture(FixtureKind::Garden, 6., 30.2),
         ];
         let spans = yard_fence_spans(&plan, &|_, _| true);
         let near_x = |x: f64| {
