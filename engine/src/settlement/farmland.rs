@@ -27,6 +27,7 @@ use super::town::{
     make_building, rect, too_steep, BuildingKind, FixtureKind, RoofCover, RoofKind, StreetKind,
     TownBuilding, TownSite, TownStreet, WallKind, HOUSE_SCALE,
 };
+use super::town_wall::{lane_clear, TownWall};
 use super::wet::{edge_wet, poly_wet};
 
 /// What grows on a field.
@@ -202,6 +203,7 @@ pub(crate) struct FarmlandInput<'a, 'b> {
     pub cz: f64,
     /// The town's outline (or its wall's ring).
     pub outline: &'b Poly,
+    pub wall: Option<&'b TownWall>,
     /// A port has occupied ground outside the wall too.
     pub quay: Option<&'b Poly>,
     /// The roads out (centre lines, long enough to reach the fields' edge).
@@ -229,6 +231,22 @@ pub fn farm_count(people: i64) -> usize {
 }
 
 const PATH_W: f64 = 3.0;
+
+/// A field cut can reach towards the edge track, but that track may be
+/// behind a wall. Reserve the entire painted path plus its field margin
+/// before accepting a cut or a farmstead. Never punch a gate for a rut.
+fn farm_path(wall: Option<&TownWall>, pts: Poly) -> Option<TownStreet> {
+    if wall.is_some_and(|w| !lane_clear(w, &pts, PATH_W / 2.0 + 0.6)) {
+        return None;
+    }
+    Some(TownStreet {
+        kind: StreetKind::Path,
+        pts,
+        width: PATH_W,
+        closed: false,
+    })
+}
+
 const KITCHEN: [CropKind; 4] = [
     CropKind::Cabbage,
     CropKind::Beans,
@@ -270,6 +288,7 @@ pub(crate) fn plan_farmland(input: FarmlandInput) -> Farmland {
         cx,
         cz,
         outline,
+        wall,
         quay,
         roads,
         radius,
@@ -365,13 +384,18 @@ pub(crate) fn plan_farmland(input: FarmlandInput) -> Farmland {
             if !farm_fits(&lay, site, streets, wet, &town, &in_edge, &footprints) {
                 continue;
             }
+            let [ex, ez] = lay.at(0.0, lay.yard.v);
+            let [sx, sz] = lay.at(0.0, -1.0);
+            let Some(path) = farm_path(wall, vec![lay.rx, lay.rz, sx, sz, ex, ez]) else {
+                continue;
+            };
+            streets.push(path);
             taken.push((fx, fz, st.road));
             footprints.push(lay.footprint.clone());
             add_farm(
                 &lay,
                 site,
                 buildings,
-                streets,
                 fix,
                 &mut farms,
                 &mut paddocks,
@@ -420,24 +444,22 @@ pub(crate) fn plan_farmland(input: FarmlandInput) -> Farmland {
                 }
             }
             let (j1, j2) = (lr.range(-2.0, 2.0), lr.range(-2.0, 2.0));
-            tracks.push(vec![
-                ax - ux * 4.0,
-                az - uz * 4.0,
-                (ax + bx) / 2.0 + j1 * uz,
-                (az + bz) / 2.0 - j2 * ux,
-                bx + ux * 4.0,
-                bz + uz * 4.0,
-            ]);
+            if let Some(path) = farm_path(
+                wall,
+                vec![
+                    ax - ux * 4.0,
+                    az - uz * 4.0,
+                    (ax + bx) / 2.0 + j1 * uz,
+                    (az + bz) / 2.0 - j2 * ux,
+                    bx + ux * 4.0,
+                    bz + uz * 4.0,
+                ],
+            ) {
+                tracks.push(path.pts.clone());
+                streets.push(path);
+            }
         }
         furlongs.extend(cuts.pieces);
-    }
-    for pts in &tracks {
-        streets.push(TownStreet {
-            kind: StreetKind::Path,
-            pts: pts.clone(),
-            width: PATH_W,
-            closed: false,
-        });
     }
     let mut cut = blocked;
     cut.extend(piece_strokes(&tracks, PATH_W / 2.0 + 0.6));
@@ -934,7 +956,6 @@ fn add_farm(
     l: &FarmLay,
     site: &TownSite,
     buildings: &mut Vec<TownBuilding>,
-    streets: &mut Vec<TownStreet>,
     fix: FixFn,
     farms: &mut Vec<Farm>,
     paddocks: &mut Vec<Paddock>,
@@ -1098,15 +1119,6 @@ fn add_farm(
         let [x, z] = l.at(l.barn.u + a, l.barn.v + l.barn.hv + b);
         props.push(haystack(x, z, site, r));
     }
-    // A track from the road into the yard.
-    let [ex, ez] = l.at(0.0, l.yard.v);
-    let [sx, sz] = l.at(0.0, -1.0);
-    streets.push(TownStreet {
-        kind: StreetKind::Path,
-        pts: vec![l.rx, l.rz, sx, sz, ex, ez],
-        width: PATH_W,
-        closed: false,
-    });
     farms.push(Farm {
         id,
         house,
