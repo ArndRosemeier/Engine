@@ -5914,8 +5914,20 @@ fn game_textures_update_in_place_and_free_cleanly() {
         world.update_texture_rgba(tex, vec![0; 4]).is_err(),
         "wrong size"
     );
+    assert!(!world.texture_is_live(tex));
+    let epoch = world.resource_epoch();
     world.update_texture_rgba(tex, vec![9; 8]).unwrap();
+    // Rewritten once: kept uncompressed from now on (BC7 garbled video on
+    // Arnd's card), and the renderer told to store it again.
+    assert!(world.texture_is_live(tex));
+    assert_ne!(world.resource_epoch(), epoch);
+    let epoch = world.resource_epoch();
     world.update_texture_rgba(tex, vec![7; 8]).unwrap();
+    assert_eq!(
+        world.resource_epoch(),
+        epoch,
+        "only the first rewrite resyncs"
+    );
     assert_eq!(
         world.take_texture_updates(),
         vec![tex],
@@ -5927,4 +5939,5 @@ fn game_textures_update_in_place_and_free_cleanly() {
     assert_eq!(world.entity(screen).unwrap().albedo, None);
     assert!(world.take_texture_updates().is_empty());
     assert!(world.update_texture_rgba(tex, vec![0; 8]).is_err());
+    assert!(!world.texture_is_live(tex));
 }

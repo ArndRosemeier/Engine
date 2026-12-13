@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.321 (2026-12-13)
+
+- Video textures stay uncompressed: a texture the game rewrites (update_texture_rgba) is stored again as plain RGBA, not BC7, so video frames no longer show as block garbage on cards with BC7
+
 ## 0.320 (2026-12-13)
 
 - Textures the game made can be shown on a mesh and have their pixels replaced each frame (video), and be freed

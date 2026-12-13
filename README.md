@@ -2438,7 +2438,9 @@ material, no textures to paint.
 A texture the game made can be shown on any mesh and have its pixels
 replaced each frame, for video or a painted canvas. The new pixels go to
 the card in place on the next drawn frame, with no scene resync. Keep the
-size, and keep it opaque.
+size, and keep it opaque. Textures are stored BC7-compressed where the card
+can; one the game rewrites is stored again uncompressed at its first rewrite
+(raw pixels written into a compressed texture show as block garbage).
 
 ```rust,no_run
 use engine::prelude::*;
