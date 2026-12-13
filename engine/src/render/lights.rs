@@ -130,6 +130,20 @@ fn layer_due(drawn: Option<Mat4>, vp: Mat4, layer: usize, frame_no: u64, every: 
     drawn != Some(vp) || (frame_no + layer as u64).is_multiple_of(u64::from(every.max(1)))
 }
 
+/// Whether a lamp at `p` reaching `r` metres belongs on this frame's list:
+/// its light touches one of the `views`, or the GI box (`gi_box`, lowest
+/// and highest corner), whose probes pick up lamplight from every side and
+/// carry it into view as bounce.
+pub fn lamp_counts(
+    p: Vec3,
+    r: f32,
+    views: &[super::frustum::Frustum],
+    gi_box: Option<(Vec3, Vec3)>,
+) -> bool {
+    views.iter().any(|v| v.intersects_sphere(p, r))
+        || gi_box.is_some_and(|(lo, hi)| p.clamp(lo, hi).distance_squared(p) <= r * r)
+}
+
 /// Choose this frame's lamps, give the most important ones shadow layers and
 /// build the cell grid. `visible` says whether a sphere touches the view.
 pub fn build_frame(
@@ -853,6 +867,31 @@ mod tests {
             p.x > 0.0
         });
         assert!(f.lamps.is_empty());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_lamp_behind_the_camera_still_lights_the_gi_box() {
+        // Camera at the origin looking down -Z; a lamp 6 m behind it.
+        let vp = glam::camera::rh::proj::directx::perspective(1.0, 1.6, 0.1, 100.0)
+            * glam::camera::rh::view::look_at_mat4(Vec3::ZERO, -Vec3::Z, Vec3::Y);
+        let views = [super::super::frustum::Frustum::from_view_projection(vp)];
+        let behind = Vec3::new(0.0, 2.0, 6.0);
+        assert!(
+            !lamp_counts(behind, 3.0, &views, None),
+            "out of view, no GI"
+        );
+        let gi = Some((Vec3::splat(-32.0), Vec3::splat(32.0)));
+        assert!(lamp_counts(behind, 3.0, &views, gi), "it bounces into view");
+        let far = Vec3::new(0.0, 2.0, 150.0);
+        assert!(
+            !lamp_counts(far, 3.0, &views, gi),
+            "outside the box it adds nothing"
+        );
+        assert!(
+            lamp_counts(Vec3::new(0.0, 0.0, -10.0), 3.0, &views, None),
+            "in view"
+        );
     }
 
     #[test]

@@ -110,6 +110,14 @@ impl GiPlacement {
             dims,
         }
     }
+
+    /// The box the probes fill: lowest and highest corner.
+    pub fn bounds(&self) -> (Vec3, Vec3) {
+        (
+            self.origin,
+            self.origin + self.dims.as_vec3() * self.spacing,
+        )
+    }
 }
 
 /// Frame inputs for the probe update.
@@ -682,7 +690,12 @@ fn gi_lamps(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     for (var i = 0u; i < count; i++) {
         let lamp = lamps[lamp_cells[offset + i]];
-        let falloff = lamp_falloff(lamp, p, 0.0);
+        // A voxel face stands for a patch a voxel wide, not a point: soften
+        // the falloff by its size, or the faces right by a small lamp (a
+        // picture light a hand from the wall) burn hundreds of times
+        // brighter than the patch really is, and the few probe rays that
+        // hit one each frame make the bounce flicker.
+        let falloff = lamp_falloff(lamp, p, gi.voxel * gi.voxel);
         let nl = dot(n, falloff.xyz);
         var a = falloff.w * nl;
         if a <= 1e-4 {
