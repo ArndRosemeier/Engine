@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.323 (2026-12-13)
+
+- Bounce light (GI) keeps its probe history when the probe box steps while walking, and settles over a second once the camera stands still, so lamp-lit floors and ceilings stop shimmering
+
 ## 0.322 (2026-12-13)
 
 - Cargo now reports the Engine release in build logs and dependency lockfiles. The release tool keeps both Cargo entries in sync with the changelog.
