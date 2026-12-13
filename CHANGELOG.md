@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.318 (2026-12-13)
+
+- Minimap pointers (MapPin::Pointer) are larger, with a dark edge and a stronger glow, so they read on the dial
+
 ## 0.317 (2026-12-13)
 
 - Minimaps can point beyond their rim: MapPin::Pointer(deg) is a brass arrowhead for the dial's ring
