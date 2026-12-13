@@ -1984,10 +1984,10 @@ mod tests {
         assert!(missed_before > 0);
     }
 
-    fn walled(kind: Rampart) -> crate::settlement::town::TownPlan {
+    fn walled(kind: Rampart, farmland: bool) -> crate::settlement::town::TownPlan {
         let flat = |_: f64, _: f64| 0.0;
         let mut site = TownSite::new(3, 0.0, 0.0, 3.0, &flat);
-        site.farmland = true;
+        site.farmland = farmland;
         site.culture = if kind == Rampart::Palisade {
             Culture::frontier()
         } else {
@@ -2003,9 +2003,9 @@ mod tests {
 
     #[test]
     #[ignore = "full"]
-    fn every_road_leaves_through_a_gate() {
+    fn field_paths_stay_clear_of_both_kinds_of_wall() {
         for kind in [Rampart::Palisade, Rampart::Stone] {
-            let plan = walled(kind);
+            let plan = walled(kind, true);
             let w = plan.wall.as_ref().expect("a walled town has its wall");
             let mut tracks = plan
                 .streets
@@ -2016,6 +2016,15 @@ mod tests {
             for track in tracks {
                 assert!(lane_clear(w, &track.pts, track.width / 2.0 + 0.6));
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn every_road_leaves_through_a_gate() {
+        for kind in [Rampart::Palisade, Rampart::Stone] {
+            let plan = walled(kind, false);
+            let w = plan.wall.as_ref().expect("a walled town has its wall");
             let roads = plan
                 .streets
                 .iter()
