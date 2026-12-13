@@ -2050,6 +2050,57 @@ driver compile. Nothing to call: it is automatic.
 | `proc` | `Noise`, carving helpers |
 | `props` | AssetGenerator `.fmpk` prop packs |
 
+### Structural masonry
+
+Use `Architecture` for a piece that characters walk on or through. Its
+mesh, local box colliders (pose and **half** extents) and visible doorway
+come from one cut. A pointed wall is centred on X and Z, with the feet of
+its jambs at Y=0. For a lancet, set a narrow wall on a sill. A matching
+pointed barrel vault starts at the spring height and runs along Z.
+
+```rust,no_run
+use engine::prelude::*;
+
+fn gate(world: &mut World, hall: RoomId, wall: Architecture, at: Vec3) -> EngineResult<()> {
+    for &(mut pose, half) in wall.solids() {
+        pose.position += at;
+        world.add_collider_box(pose, half)?;
+    }
+    if let Some(corners) = wall.opening() {
+        let q = corners.map(|p| p + at);
+        world.add_opening(Opening::door(hall, None, q), true)?;
+    }
+    let id = world.spawn(wall.into_mesh());
+    world.set_place(id, Place::new(at.x, at.y, at.z))?;
+    Ok(())
+}
+```
+
+For rotated modules, compose the same rigid transform with every pose and
+corner. Retain the handles to unload streamed pieces. The visibility quad
+bounds the whole opening through its point, including some stone. Use the
+solid boxes for shelter rays. For a broken window with wind blowing along
++Z, restrict rain to the clear rectangle below the spring, for example
+`RainBreach::new(at + Vec3::Y * (spring / 2.), Vec3::Z, Vec2::new(span, spring))`.
+Add it with `world.add_rain_breach` only at an exposed opening.
+
+A straight flight rises from (0,0,0) towards +Z. The curved variant bends
+from +X towards +Z around Y by up to 180 degrees. Both are solid down
+to the floor. Allow at least 0.8 m of width, 0.24 m of tread even at the
+inner edge and 0.08–0.25 m per riser. Join a landing at the full rise.
+A `slab` starts at its underside, so subtract its thickness when positioning
+it. Build a broken parapet from separated short slabs so its gap is also
+open to movement and sight.
+
+Each structural stone costs 48 triangles of chipped faces plus 12 for
+mortar. The structural modules use the course and block ranges, joints,
+chamfer, chipping and tint variation. Keep openings explicit rather than
+dropping random stones. Build in loading or on a worker, prepare the mesh
+there with `Mesh::prepare`, and share repeated pieces. Use a simple far
+LOD. For a joined two-storey route including a player-controller test,
+see `joined_gallery_has_a_dry_route_and_a_clear_lancet` in
+`engine/src/masonry/architecture.rs`.
+
 ## Examples
 
 ```bash

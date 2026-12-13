@@ -1,4 +1,4 @@
-# Custom materials
+# Engine architecture
 
 ## Canonical Spine
 
@@ -9,6 +9,15 @@
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
+| Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
+
+## Structural masonry
+
+Build the rendered piece, colliders and opening together with Architecture.
+The private builder cuts the same profile for the ring, vault and blockers.
+Solids are read-only and the optional culling quad encloses the arch.
+
+## Custom materials
 
 The world assigns sequential IDs to at most 64 materials. Registration
 resolves the first successful identical source once. The renderer owns the

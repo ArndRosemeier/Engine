@@ -60,7 +60,7 @@ pub use crate::living_lights::{
 pub use crate::loading_screen::{LoadingFrame, LoadingScreen, LoadingStats};
 pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
-pub use crate::masonry::{masonry_arch, masonry_box, Masonry};
+pub use crate::masonry::{masonry_arch, masonry_box, Architecture, Masonry};
 pub use crate::mesh::{
     EyeLook, Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
 };
