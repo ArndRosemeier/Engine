@@ -67,11 +67,11 @@ impl Architecture {
         let side = Vec3::X * half;
         b.piece.opening = Some([-side, side, side + Vec3::Y * top, -side + Vec3::Y * top]);
         let wall = size.x * 0.5;
+        b.arch(half, rise, spring, ring, Some(wall))?;
         for sign in [-1., 1.] {
             b.wall(sign, half, wall, 0., spring);
             b.bounds(sign, half, wall, 0., spring);
         }
-        b.arch(half, rise, spring, ring, Some(wall))?;
         b.wall(1., -wall, wall, top + ring, size.y);
         b.bounds(1., -wall, wall, top, size.y);
         b.finish(seed)
@@ -458,6 +458,10 @@ mod tests {
         let m = &Masonry::default();
         for size in [Vec3::new(4.1, 7., 1.), Vec3::new(6., 5., 1.), Vec3::NAN] {
             assert!(Architecture::pointed(size, 4., 3., 3., m, 0).is_err());
+        }
+        // Reject bad spans before walking jamb courses with unbounded length.
+        for span in [f32::NEG_INFINITY, -1.0, f32::NAN] {
+            assert!(Architecture::pointed(Vec3::new(7., 7., 1.), span, 3., 3., m, 0).is_err());
         }
         assert!(Architecture::vault(4., 1.5, 2., 0.4, m, 1).is_err());
         assert!(Architecture::stair(2., 2., 3., 0, m, 2).is_err());
