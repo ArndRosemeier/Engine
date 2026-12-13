@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.325 (2026-12-13)
+
+- Release cached draw buffers after mesh and instance pages retire, including when a render pass is skipped.
+
 ## 0.324 (2026-12-13)
 
 - Leave unused town plots open. Only gardens, wash lines and chicken coops get household hedges or fences.
