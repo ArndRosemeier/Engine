@@ -27,6 +27,15 @@ use super::postprocess::HDR_FORMAT;
 
 /// Share of the new frame in each blend; the rest comes from history.
 const BLEND: f32 = 0.1;
+/// The share where the view stands still (less than about half a pixel of
+/// motion): there the jitter's flips on a hard edge that falls between two
+/// pixel rows were blended in at 0.1 and showed as a flicker on that row
+/// (palace: frame edges round a video seen up close, sd up to 12 grey
+/// levels). The neighbourhood clamp still guards against ghosts.
+const BLEND_STILL: f32 = 0.035;
+/// The neighbourhood clamp (in sigmas) where the view stands still; 1.25
+/// while it moves.
+const CLAMP_STILL: f32 = 2.5;
 /// Jitter positions before the sequence repeats.
 const JITTER_PERIOD: u32 = 8;
 
@@ -42,7 +51,11 @@ struct TaaUniform {
     blend: f32,
     /// `1.0` when any reactive FX wrote to `reactive_tex` this frame, else `0.0`.
     has_reactive: f32,
-    _pad: [f32; 3],
+    /// The blend where the view stands still ([`BLEND_STILL`]).
+    blend_still: f32,
+    /// How far (in neighbourhood sigmas) the history may stray where the view stands still.
+    clamp_still: f32,
+    _pad: [f32; 1],
 }
 
 /// Sharpening after an upscale: robust contrast-adaptive sharpening (the
@@ -517,7 +530,9 @@ impl Taa {
             reset: if reset { 1.0 } else { 0.0 },
             blend: BLEND,
             has_reactive: if self.reactive_dirty { 1.0 } else { 0.0 },
-            _pad: [0.0; 3],
+            blend_still: BLEND_STILL,
+            clamp_still: CLAMP_STILL,
+            _pad: [0.0; 1],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         let read = self.current;
@@ -703,8 +718,8 @@ struct Taa {
     reset: f32,
     blend: f32,
     has_reactive: f32,
-    pad0: f32,
-    pad1: f32,
+    blend_still: f32,
+    clamp_still: f32,
     pad2: f32,
 };
 @group(0) @binding(0) var cur_tex: texture_2d<f32>;
@@ -833,9 +848,6 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
     }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
-    let lo = mean - sigma * 1.25;
-    let hi = mean + sigma * 1.25;
-
     let uv = (vec2<f32>(px) + 0.5) / vec2<f32>(size);
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - t.jitter;
     let found = history_uv(ndc, near_q, depth);
@@ -844,12 +856,22 @@ fn cs_taa(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
         textureStore(out_tex, px, vec4(clean(textureLoad(cur_tex, px, 0).rgb), 1.0));
         return;
     }
+    // Motion in pixels from the history, the jitter taken out. Where the view
+    // stands still the jitter alone flips a hard edge that falls between two
+    // pixel rows from frame to frame; a tight clamp then drags the history
+    // along with every flip. There the clamp opens and the history settles.
+    let moved = length((prev_uv - uv) * vec2<f32>(size) + t.jitter * vec2<f32>(0.5, -0.5) * vec2<f32>(size));
+    let moving = smoothstep(0.25, 1.0, moved);
+    let gamma = mix(t.clamp_still, 1.25, moving);
+    let lo = mean - sigma * gamma;
+    let hi = mean + sigma * gamma;
     let hist = clamp(squash(sample_history(prev_uv)), lo, hi);
     var react = 0.0;
     if t.has_reactive > 0.5 {
         react = textureLoad(reactive_tex, px, 0).r;
     }
-    let out = mix(hist, cur, mix(t.blend, 0.85, react));
+    let blend = mix(t.blend_still, t.blend, moving);
+    let out = mix(hist, cur, mix(blend, 0.85, react));
     textureStore(out_tex, px, vec4(unsquash(out), 1.0));
 }
 
