@@ -793,6 +793,7 @@ struct Bird {
     vel: Vec3,
     yaw: f32,
     pitch: f32,
+    // Mutate only via Critters::step_flocks.
     state: BirdState,
     phase: f32,
     /// Bounding flight: seconds left of this burst of beats (>0) or glide (<0).
@@ -800,6 +801,12 @@ struct Bird {
     hop: f32,
     peck: f32,
     tint: Color,
+}
+
+impl Bird {
+    fn can_startle(&self) -> bool {
+        self.state == BirdState::Ground
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -814,6 +821,7 @@ struct Flock {
     birds: Vec<Bird>,
     centre: Vec3,
     target: Vec3,
+    // Mutate only via Critters::step_flocks.
     state: FlockState,
     /// Seconds on the ground before the flock moves on by itself.
     restless: f32,
@@ -1735,7 +1743,9 @@ impl Critters {
         let roofs = &self.roofs;
         for flock in &mut self.flocks {
             let mut threat: Option<Vec3> = None;
-            if flock.state == FlockState::Ground {
+            // The first bird down can sound the alarm while the others are
+            // still landing. Birds waiting to lift already have a destination.
+            if flock.birds.iter().any(Bird::can_startle) {
                 for m in scene.movers {
                     if (m.with_y(0.0) - flock.centre.with_y(0.0)).length() < s.startle_m {
                         threat = Some(*m);
@@ -1746,6 +1756,8 @@ impl Critters {
                         threat = Some(*at);
                     }
                 }
+            }
+            if flock.state == FlockState::Ground {
                 flock.restless -= dt;
                 if threat.is_none() && flock.restless <= 0.0 {
                     // Moves on by itself: as if startled from a random side.
@@ -1780,7 +1792,8 @@ impl Critters {
                 flock.target = target;
                 flock.state = FlockState::Flying;
                 takeoffs += 1;
-                for b in &mut flock.birds {
+                // Birds still in the air turn towards the new target in flight.
+                for b in flock.birds.iter_mut().filter(|b| b.can_startle()) {
                     // The nearest birds go first.
                     let d = (b.pos - th).length();
                     b.state =
@@ -1860,7 +1873,6 @@ impl Critters {
                             8.5
                         };
                         let mut want = flat.normalize_or_zero() * speed;
-                        want.y = ((if landing { target.y + 0.1 } else { cruise }) - b.pos.y) * 1.2;
                         // Flocking: keep apart, keep together, fly alike.
                         let mut push = Vec3::ZERO;
                         for (j, p) in snapshot.iter().enumerate() {
@@ -1873,6 +1885,14 @@ impl Critters {
                             }
                         }
                         want += push * 6.0 + (centre - b.pos) * 0.3 + (avg_vel - b.vel) * 0.2;
+                        // On descent, steer apart horizontally but settle onto
+                        // the local perch. A neighbour below can otherwise hold
+                        // the last bird up indefinitely.
+                        if landing {
+                            want.y = (g + 0.1 - b.pos.y) * 1.2;
+                        } else {
+                            want.y += (cruise - b.pos.y) * 1.2;
+                        }
                         // Bounding flight: bursts of beats, then a short dip with wings shut.
                         b.bound -= dt;
                         if b.bound < -0.22 {
@@ -1883,6 +1903,13 @@ impl Critters {
                         }
                         b.vel += (want - b.vel) * (dt * 2.2).min(1.0);
                         b.pos += b.vel * dt;
+                        // A step can cross the edge of a crop or a bank.
+                        let touchdown = landing && dist < 1.5;
+                        let g = if touchdown {
+                            ground.perch(b.pos.x, b.pos.z)
+                        } else {
+                            g
+                        };
                         if b.pos.y < g + 0.05 {
                             b.pos.y = g + 0.05;
                             b.vel.y = b.vel.y.max(0.0);
@@ -1895,7 +1922,7 @@ impl Critters {
                             .atan2(hv.length().max(0.5))
                             .to_degrees()
                             .clamp(-40.0, 40.0);
-                        if landing && dist < 1.5 && b.pos.y - g < 0.25 {
+                        if touchdown && b.pos.y - g < 0.25 {
                             b.state = BirdState::Ground;
                             b.pos.y = g;
                             b.vel = Vec3::ZERO;
@@ -2175,6 +2202,112 @@ mod tests {
         };
         c.update(&mut world, &ground, &day, 1.0 / 60.0).unwrap();
         assert_eq!(c.stats().moths, 0);
+    }
+
+    fn landing_pair() -> Critters {
+        let mut c = Critters::new(CritterSettings::default(), 7).unwrap();
+        c.add_flock(&Flat(Habitat::Meadow), Vec3::ZERO, Songbird::Sparrow, 2)
+            .unwrap();
+        let flock = &mut c.flocks[0];
+        flock.state = FlockState::Flying;
+        flock.birds[0].pos = Vec3::ZERO;
+        flock.birds[0].hop = 3.0;
+        flock.birds[1].state = BirdState::Landing;
+        flock.birds[1].pos = Vec3::Y * 0.5;
+        c
+    }
+
+    #[test]
+    fn first_bird_down_can_flush_the_flock_once() {
+        let world = World::new();
+        let ground = Flat(Habitat::Meadow);
+        let near = [Vec3::X * 2.0];
+        for loud in [false, true] {
+            let mut c = landing_pair();
+            let far = [Vec3::X * c.settings.startle_m];
+            let mut scene = CritterScene {
+                focus: Vec3::ZERO,
+                daylight: 1.0,
+                movers: &far,
+            };
+            let rest = c.flocks[0].restless;
+            c.step_flocks(&world, &ground, &scene, &[], 0.05);
+            assert_eq!(c.stats().takeoffs, 0);
+            assert_eq!(c.flocks[0].restless, rest);
+
+            let noise = [(near[0], 3.0)];
+            let alarms = if loud {
+                &noise[..]
+            } else {
+                scene.movers = &near;
+                &[]
+            };
+            c.step_flocks(&world, &ground, &scene, alarms, 0.05);
+            assert_eq!(c.stats().takeoffs, 1);
+            // The airborne bird keeps flying without another takeoff delay.
+            assert_eq!(c.flocks[0].birds[1].state, BirdState::Flying);
+            let target = c.flocks[0].target;
+            for _ in 0..10 {
+                c.step_flocks(&world, &ground, &scene, alarms, 0.05);
+            }
+            assert_eq!(c.stats().takeoffs, 1);
+            assert_eq!(c.flocks[0].target, target);
+            assert!(c.bird_positions().all(|p| p.y > 0.1));
+        }
+    }
+
+    #[test]
+    fn the_last_bird_settles_at_local_ground_height() {
+        let world = World::new();
+        let quiet = CritterScene {
+            focus: Vec3::ZERO,
+            daylight: 1.0,
+            movers: &[],
+        };
+        for target_y in [0.0, 0.4] {
+            let mut c = landing_pair();
+            // The selected target may be higher than the ground at touchdown.
+            c.flocks[0].target.y = target_y;
+            for _ in 0..40 {
+                c.step_flocks(&world, &Flat(Habitat::Meadow), &quiet, &[], 0.05);
+            }
+            assert_eq!(c.flocks[0].state, FlockState::Ground);
+            assert_eq!(c.stats().birds_on_ground, 2);
+            assert!(c.bird_positions().all(|p| p.y == 0.0));
+        }
+    }
+
+    #[test]
+    fn touchdown_uses_the_perch_after_crossing_a_bank() {
+        struct Bank;
+        impl CritterGround for Bank {
+            fn height(&self, x: f32, _z: f32) -> f32 {
+                if x < 0.0 {
+                    0.0
+                } else {
+                    0.15
+                }
+            }
+            fn habitat(&self, _x: f32, _z: f32) -> Habitat {
+                Habitat::Meadow
+            }
+        }
+
+        let mut c = landing_pair();
+        let birds = &mut c.flocks[0].birds;
+        birds[0].pos.y = 0.15;
+        birds[1].pos = Vec3::new(-0.01, 0.2, 0.0);
+        birds[1].vel = Vec3::X;
+        let quiet = CritterScene {
+            focus: Vec3::ZERO,
+            daylight: 1.0,
+            movers: &[],
+        };
+        c.step_flocks(&World::new(), &Bank, &quiet, &[], 0.05);
+        let b = c.flocks[0].birds[1];
+        assert!(b.pos.x > 0.0);
+        assert_eq!(b.state, BirdState::Ground);
+        assert_eq!(b.pos.y, Bank.perch(b.pos.x, b.pos.z));
     }
 
     #[test]
