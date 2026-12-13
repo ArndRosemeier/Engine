@@ -28,6 +28,10 @@
 //! # Ok(()) }
 //! ```
 
+mod architecture;
+
+pub use architecture::Architecture;
+
 use glam::Vec3;
 
 use crate::color::Color;

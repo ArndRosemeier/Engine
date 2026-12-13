@@ -307,12 +307,12 @@ impl SkinUi<'_> {
                 let x = xf.then(Xf::rotate_deg(deg));
                 let shadow = Xf::translate(at.x + 1.0, at.y + 1.5).then(Xf::rotate_deg(deg));
                 let head = [
-                    pos2(0.0, -8.0),
-                    pos2(7.0, 5.0),
-                    pos2(0.0, 2.0),
-                    pos2(-7.0, 5.0),
+                    pos2(0.0, -11.0),
+                    pos2(9.5, 7.0),
+                    pos2(0.0, 3.0),
+                    pos2(-9.5, 7.0),
                 ];
-                self.glow(xf, c, 2.0, 12.0, self.skin.rgba("warm"), 0.45 * alpha);
+                self.glow(xf, c, 3.0, 17.0, self.skin.rgba("warm"), 0.6 * alpha);
                 self.polygon(shadow, &head, black, 0.45 * alpha);
                 let brass = self.skin.rgba("brass_hi");
                 self.polygon(x, &[head[0], head[1], head[2]], brass, alpha);
@@ -320,7 +320,7 @@ impl SkinUi<'_> {
                 self.polygon(x, &[head[0], head[2], head[3]], dark, alpha);
                 let mut ring = head.to_vec();
                 ring.push(head[0]);
-                self.line(x, &ring, 1.0, self.skin.rgba("outline"), 0.8 * alpha);
+                self.line(x, &ring, 1.4, black, 0.75 * alpha);
             }
         }
     }

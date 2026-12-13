@@ -372,6 +372,23 @@ shader looks see the next section.
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
+| Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
+
+### Walkable stone architecture
+
+```rust,no_run
+use engine::prelude::*;
+# fn make() -> EngineResult<()> {
+let m = Masonry::default();
+let gate = Architecture::pointed(Vec3::new(7., 7., 1.), 4., 3., 3., &m, 1)?;
+let roof = Architecture::vault(4., 3., 6., 0.5, &m, 2)?; // place at (0, 3, 3.5)
+let stairs = Architecture::stair(1.8, 3., 6., 15, &m, 3)?; // at (0, 0, 0.5)
+let landing = Architecture::slab(Vec3::new(2., 0.4, 2.), &m, 4)?; // at (0, 2.6, 7.5)
+# Ok(()) }
+```
+
+Use the same placement for each mesh, its `solids()` and its `opening()`.
+See README “Structural masonry” for room openings and rain.
 
 ## A custom material
 

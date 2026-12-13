@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.318 (2026-12-13)
+## 0.320 (2026-12-13)
 
 - Textures the game made can be shown on a mesh and have their pixels replaced each frame (video), and be freed
+
+## 0.319 (2026-12-13)
+
+- Build walkable stone galleries, vaulted bays, pointed gates, lancets and straight or curved stairs with matching collision and opening bounds.
+
+## 0.318 (2026-12-13)
+
+- Minimap pointers (MapPin::Pointer) are larger, with a dark edge and a stronger glow, so they read on the dial
 
 ## 0.317 (2026-12-13)
 
