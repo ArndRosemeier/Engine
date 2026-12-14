@@ -426,6 +426,13 @@ pub(crate) fn image_to_albedo(image: &gltf::image::Data) -> EngineResult<AlbedoM
             .iter()
             .flat_map(|v| [*v, *v, *v, 255])
             .collect(),
+        // Grey with alpha: what exporters write for a greyscale texture
+        // with transparency (a garment's lace or a worn hem).
+        gltf::image::Format::R8G8 => image
+            .pixels
+            .chunks_exact(2)
+            .flat_map(|la| [la[0], la[0], la[0], la[1]])
+            .collect(),
         other => {
             return Err(EngineError::Model(format!(
                 "unsupported glTF image format {other:?}"
@@ -1567,5 +1574,20 @@ mod scene_tests {
             Model::load_scene_bytes_with(&glb, &no_tris),
             Err(EngineError::ResourceLimit(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod grey_alpha_tests {
+    #[test]
+    fn grey_with_alpha_textures_load_as_rgba() {
+        let image = gltf::image::Data {
+            pixels: vec![10, 200, 90, 0],
+            format: gltf::image::Format::R8G8,
+            width: 2,
+            height: 1,
+        };
+        let map = super::image_to_albedo(&image).unwrap();
+        assert_eq!(&map.rgba[..], &[10, 10, 10, 200, 90, 90, 90, 0]);
     }
 }
