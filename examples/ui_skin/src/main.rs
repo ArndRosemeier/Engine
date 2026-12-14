@@ -993,7 +993,7 @@ fn main() -> EngineResult<()> {
             "hp-rate",
             pos2(20.0, 112.0),
             &RateChevrons {
-                color: "health_hi",
+                color: "health",
                 level: 1.6,
                 count: 3,
                 boosted: false,
