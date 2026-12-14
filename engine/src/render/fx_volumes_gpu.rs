@@ -17,6 +17,7 @@
 //! effect volumes: a turned box drawn the same way, marched with the sun's
 //! shadow cascades, the sky and probe light and the lamps.
 
+use crate::fx_liquids::{FxLiquid, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS};
 use crate::fx_volumes::{FxLook, FxVolume, MAX_FX_VOLUMES};
 use crate::local_fog::{FogShape, LocalFog, MAX_LOCAL_FOGS};
 use crate::render::gpu_kit as kit;
@@ -47,6 +48,21 @@ struct ViewRaw {
     size: [f32; 2],
     frame: f32,
     _pad: f32,
+}
+
+/// The volume, shimmer, fog and liquid shaders with what they include.
+fn render_source(depth_type: &str) -> String {
+    format!(
+        "{}{}{}{}{}{}{}{RENDER_WGSL}{LIQUID_WGSL}",
+        super::pipeline::LIGHTING_WGSL,
+        super::pipeline::SCENE_UNIFORMS_WGSL,
+        super::pipeline::AIR_PERSPECTIVE_WGSL,
+        super::shadow::SHADOW_UNIFORMS_WGSL,
+        super::shadow::SCENE_SHADOW_WGSL,
+        super::shadow::SHADOW_EVAL_WGSL,
+        super::lights::LAMP_EVAL_WGSL,
+    )
+    .replace("DEPTH_TYPE", depth_type)
 }
 
 fn depth_only(depth: &wgpu::Texture) -> wgpu::TextureView {
@@ -110,6 +126,45 @@ fn fog_raw(f: &LocalFog) -> VolumeRaw {
 const FOG_CODE: u32 = 10;
 
 /// Far to near from `eye`, so overlapping volumes blend in order.
+/// A liquid body as rows: its header (the box round it and its look; the
+/// first blob's row is filled in when the rows are laid out) and its blobs.
+fn liquid_raw(l: &FxLiquid) -> Option<(VolumeRaw, Vec<VolumeRaw>)> {
+    let (lo, hi) = l.bounds()?;
+    let centre = (lo + hi) * 0.5;
+    let half = (hi - lo) * 0.5;
+    let c = l.color;
+    let a = l.absorption;
+    let head = VolumeRaw {
+        center_radius: [centre.x, centre.y, centre.z, l.blend],
+        axis_half: [half.x, half.y, half.z, l.ripple],
+        color_density: [c.r, c.g, c.b, l.refraction],
+        flow_heat: [l.flow.x, l.flow.y, l.flow.z, l.foam],
+        params: [a.x, a.y, a.z, l.opacity],
+        meta: [
+            0,
+            l.blobs.len().min(MAX_LIQUID_BLOBS) as u32,
+            l.seed,
+            l.detail.to_bits(),
+        ],
+        extra: [l.glow.x, l.glow.y, l.glow.z, 0.0],
+    };
+    let blobs = l
+        .blobs
+        .iter()
+        .take(MAX_LIQUID_BLOBS)
+        .map(|b| VolumeRaw {
+            center_radius: [b.a.x, b.a.y, b.a.z, b.ra],
+            axis_half: [b.b.x, b.b.y, b.b.z, b.rb],
+            color_density: [0.0; 4],
+            flow_heat: [0.0; 4],
+            params: [0.0; 4],
+            meta: [0; 4],
+            extra: [0.0; 4],
+        })
+        .collect();
+    Some((head, blobs))
+}
+
 fn sorted(volumes: &[VolumeRaw], eye: Vec3) -> Vec<VolumeRaw> {
     let mut out = volumes.to_vec();
     let dist = |v: &VolumeRaw| {
@@ -126,6 +181,7 @@ pub struct FxVolumeGpu {
     volume_pipeline: wgpu::RenderPipeline,
     shimmer_pipeline: wgpu::RenderPipeline,
     fog_pipeline: wgpu::RenderPipeline,
+    liquid_pipeline: wgpu::RenderPipeline,
     noise: Option<(wgpu::Texture, wgpu::TextureView)>,
     bake: Option<wgpu::ComputePipeline>,
     bake_layout: wgpu::BindGroupLayout,
@@ -140,6 +196,8 @@ pub struct FxVolumeGpu {
     shimmer: Vec<VolumeRaw>,
     /// This frame's local fogs.
     fog: Vec<VolumeRaw>,
+    /// This frame's liquid bodies: a header row each and its blob rows.
+    liquids: Vec<(VolumeRaw, Vec<VolumeRaw>)>,
     time: f32,
     frame: u32,
     /// Where each volume was at the last sync, to tell moving ones apart.
@@ -161,7 +219,8 @@ impl FxVolumeGpu {
         let multisampled = depth.sample_count() > 1;
         let volumes = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("fx-volumes"),
-            size: ((2 * MAX_FX_VOLUMES + MAX_LOCAL_FOGS) * size_of::<VolumeRaw>()) as u64,
+            size: ((2 * MAX_FX_VOLUMES + MAX_LOCAL_FOGS + MAX_FX_LIQUIDS * (1 + MAX_LIQUID_BLOBS))
+                * size_of::<VolumeRaw>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -229,17 +288,7 @@ impl FxVolumeGpu {
         } else {
             "texture_depth_2d"
         };
-        let src = format!(
-            "{}{}{}{}{}{}{}{RENDER_WGSL}",
-            super::pipeline::LIGHTING_WGSL,
-            super::pipeline::SCENE_UNIFORMS_WGSL,
-            super::pipeline::AIR_PERSPECTIVE_WGSL,
-            super::shadow::SHADOW_UNIFORMS_WGSL,
-            super::shadow::SCENE_SHADOW_WGSL,
-            super::shadow::SHADOW_EVAL_WGSL,
-            super::lights::LAMP_EVAL_WGSL,
-        )
-        .replace("DEPTH_TYPE", depth_type);
+        let src = render_source(depth_type);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fx-volumes"),
             source: wgpu::ShaderSource::Wgsl(src.into()),
@@ -304,6 +353,12 @@ impl FxVolumeGpu {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let shimmer_pipeline = pipeline("fx-shimmer", "vs_shimmer", "fs_shimmer", None);
+        let liquid_pipeline = pipeline(
+            "fx-liquids",
+            "vs_liquid",
+            "fs_liquid",
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let fog_pipeline = pipeline(
             "local-fog",
             "vs_fog",
@@ -321,6 +376,7 @@ impl FxVolumeGpu {
             volume_pipeline,
             shimmer_pipeline,
             fog_pipeline,
+            liquid_pipeline,
             noise: None,
             bake: None,
             bake_layout,
@@ -333,6 +389,7 @@ impl FxVolumeGpu {
             draw: Vec::new(),
             shimmer: Vec::new(),
             fog: Vec::new(),
+            liquids: Vec::new(),
             time: 0.0,
             frame: 0,
             last_centres: Default::default(),
@@ -381,8 +438,17 @@ impl FxVolumeGpu {
         self.fog.extend(fogs.map(fog_raw));
     }
 
+    /// Take this frame's liquid bodies from the world.
+    pub fn sync_liquids<'a>(&mut self, liquids: impl Iterator<Item = &'a FxLiquid>) {
+        self.liquids.clear();
+        self.liquids.extend(liquids.filter_map(liquid_raw));
+    }
+
     pub fn active(&self) -> bool {
-        !self.draw.is_empty() || !self.shimmer.is_empty() || !self.fog.is_empty()
+        !self.draw.is_empty()
+            || !self.shimmer.is_empty()
+            || !self.fog.is_empty()
+            || !self.liquids.is_empty()
     }
 
     fn ensure_noise(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder) {
@@ -498,9 +564,29 @@ impl FxVolumeGpu {
         rows.extend(sorted(&self.draw, eye));
         let shimmer_start = rows.len() as u32;
         rows.extend(sorted(&self.shimmer, eye));
+        // Liquid headers (far to near), then every body's blobs.
+        let liquid_start = rows.len() as u32;
+        let mut order: Vec<usize> = (0..self.liquids.len()).collect();
+        let far = |i: &usize| {
+            let c = self.liquids[*i].0.center_radius;
+            Vec3::new(c[0], c[1], c[2]).distance_squared(eye)
+        };
+        order.sort_by(|a, b| far(b).total_cmp(&far(a)));
+        let mut next_blob = liquid_start + order.len() as u32;
+        let mut blobs = Vec::new();
+        for &i in &order {
+            let (head, body) = &self.liquids[i];
+            let mut head = *head;
+            head.meta[0] = next_blob;
+            next_blob += body.len() as u32;
+            rows.push(head);
+            blobs.extend_from_slice(body);
+        }
+        let liquid_end = rows.len() as u32;
+        rows.extend(blobs);
         queue.write_buffer(&self.volumes, 0, bytemuck::cast_slice(&rows));
         let bind = self.bind.as_ref().expect("bind made");
-        if !self.shimmer.is_empty() {
+        if !self.shimmer.is_empty() || liquid_end > liquid_start {
             let copy = &self.copy.as_ref().expect("copy made").0;
             encoder.copy_texture_to_texture(
                 scene_texture.as_image_copy(),
@@ -546,6 +632,11 @@ impl FxVolumeGpu {
         if fog_end > 0 {
             pass.set_pipeline(&self.fog_pipeline);
             pass.draw(0..36, 0..fog_end);
+        }
+        // Liquids under the volumes: spray and steam drift over the water.
+        if liquid_end > liquid_start {
+            pass.set_pipeline(&self.liquid_pipeline);
+            pass.draw(0..36, liquid_start..liquid_end);
         }
         if shimmer_start > fog_end {
             pass.set_pipeline(&self.volume_pipeline);
@@ -638,9 +729,9 @@ impl FxVolumeGpu {
     ) -> (u32, u32) {
         self.ensure_noise(device, encoder);
         let size = (scene_texture.width(), scene_texture.height());
-        // The copy is only read by shimmers, but the bind group always
+        // The copy is only read by shimmers and liquids, but the bind group always
         // needs one: a 1×1 stand-in until a shimmer appears.
-        let copy_size = if self.shimmer.is_empty() {
+        let copy_size = if self.shimmer.is_empty() && self.liquids.is_empty() {
             self.copy.as_ref().map_or((1, 1), |c| c.2)
         } else {
             size
@@ -1596,6 +1687,223 @@ fn fog_ambient(p: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
 }
 "#;
 
+const LIQUID_WGSL: &str = r#"
+// ---- Liquid shapes (crate::FxLiquid) ----
+// A header row: box centre + blend, box half size + ripple, linear colour
+// + refraction, flow + foam, absorption + opacity, (first blob, blobs,
+// seed, detail bits), glow. A blob row: a + ra, b + rb.
+
+@vertex fn vs_liquid(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> BoxOut {
+  let v = vols[ii];
+  let p = v.center_radius.xyz + BOX_V[BOX_I[vi]] * v.axis_half.xyz * 1.02;
+  var o: BoxOut;
+  o.clip = u.view_proj * vec4<f32>(p, 1.0);
+  o.world = p;
+  o.id = ii;
+  return o;
+}
+
+fn liquid_smin(a: f32, b: f32, k: f32) -> f32 {
+  if (k <= 0.0) { return min(a, b); }
+  let h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+// Distance to a capsule from a (radius ra) to b (radius rb).
+fn liquid_blob(p: vec3<f32>, b: Vol) -> f32 {
+  let pa = p - b.center_radius.xyz;
+  let ba = b.axis_half.xyz - b.center_radius.xyz;
+  let len2 = dot(ba, ba);
+  var h = 0.0;
+  if (len2 > 1e-8) { h = clamp(dot(pa, ba) / len2, 0.0, 1.0); }
+  return length(pa - ba * h) - mix(b.center_radius.w, b.axis_half.w, h);
+}
+// The body without its ripples.
+fn liquid_core(v: Vol, p: vec3<f32>) -> f32 {
+  var d = 1e9;
+  let first = v.kind.x;
+  for (var i = 0u; i < v.kind.y; i++) {
+    d = liquid_smin(d, liquid_blob(p, vols[first + i]), v.center_radius.w);
+  }
+  return d;
+}
+// Flowing ripples on the skin: two noise layers streaming with the flow
+// and cross-faded, so the water runs over the body instead of sliding.
+fn liquid_ripple(v: Vol, p: vec3<f32>) -> f32 {
+  let size = max(max(v.axis_half.x, v.axis_half.z), 0.2);
+  let scale = bitcast<f32>(v.kind.w) / (4.0 * size);
+  let off = seed_offset(v.kind.z);
+  let flow = v.flow_heat.xyz * scale;
+  // Ripples are drawn out along the flow: water running over the body
+  // shows as streaks, not as round bumps.
+  let speed = length(flow);
+  var q = p * scale + off;
+  if (speed > 1e-4) {
+    let f = flow / speed;
+    q -= f * dot(q, f) * 0.6;
+  }
+  // Two layers, each streaming for four seconds then starting over,
+  // cross-faded so neither restart shows, plus a slow drift of the whole
+  // field so no stretch of the skin ever repeats.
+  let drift = vec3<f32>(sin(view.time * 0.071), cos(view.time * 0.053), sin(view.time * 0.037)) * 0.6;
+  let p0 = fract(view.time * 0.25);
+  let p1 = fract(view.time * 0.25 + 0.5);
+  let a = noise(q + drift - flow * p0 * 4.0);
+  let b = noise(q * 1.07 + drift + vec3<f32>(0.41, 0.23, 0.67) - flow * p1 * 4.0);
+  let n = mix(a, b, abs(p0 * 2.0 - 1.0));
+  let fine = noise(q * 2.6 - flow * view.time * 2.2 + drift.zxy);
+  return (n.r * 0.7 + n.g * 0.3 - 0.5) * 2.0 + (fine.r - 0.5) * 0.35;
+}
+fn liquid_sdf(v: Vol, p: vec3<f32>) -> f32 {
+  let d = liquid_core(v, p);
+  // Ripples only near the skin: far inside or outside, the plain body.
+  if (abs(d) > v.axis_half.w * 4.0 + 0.05) { return d; }
+  return d - v.axis_half.w * liquid_ripple(v, p);
+}
+fn liquid_normal(v: Vol, p: vec3<f32>, e: f32) -> vec3<f32> {
+  let k = vec2<f32>(1.0, -1.0);
+  return normalize(
+    k.xyy * liquid_sdf(v, p + k.xyy * e) + k.yyx * liquid_sdf(v, p + k.yyx * e)
+    + k.yxy * liquid_sdf(v, p + k.yxy * e) + k.xxx * liquid_sdf(v, p + k.xxx * e));
+}
+fn liquid_box(v: Vol, ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {
+  let o = ro - v.center_radius.xyz;
+  let inv = 1.0 / select(rd, vec3<f32>(1e-6), abs(rd) < vec3<f32>(1e-6));
+  let t0 = (-v.axis_half.xyz - o) * inv;
+  let t1 = (v.axis_half.xyz - o) * inv;
+  let tmin = min(t0, t1);
+  let tmax = max(t0, t1);
+  return vec2<f32>(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
+}
+fn liquid_light() -> SceneLight {
+  var light: SceneLight;
+  light.dir = normalize(u.light_dir);
+  light.color = u.light_color;
+  light.ambient = u.ambient;
+  light.sky_up = u.sky_up;
+  light.sky_horizon = u.sky_horizon;
+  light.sky_down = u.sky_down;
+  light.sky_side = u.sky_side.rgb;
+  light.env_strength = u.env_strength;
+  light.ao = 1.0;
+  light.gi = vec4<f32>(0.0);
+  return light;
+}
+fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
+  let c = u.view_proj * vec4<f32>(p, 1.0);
+  let ndc = c.xy / max(c.w, 1e-4);
+  return vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+@fragment fn fs_liquid(in: BoxOut) -> FxOut {
+  let v = vols[in.id];
+  let rd = normalize(in.world - view.eye);
+  let hit = liquid_box(v, view.eye, rd);
+  let behind = scene_distance(in.clip, rd);
+  let t0 = max(hit.x, 0.0);
+  let t1 = min(hit.y, behind);
+  if (t1 <= t0) { discard; }
+  // March to the skin. Ripples make the distance a little too hopeful,
+  // so steps are short; a ray that grazes the skin without crossing it
+  // still counts (no pinholes at the silhouette).
+  var t = t0;
+  var found = false;
+  var best_d = 1e9;
+  var best_t = t0;
+  for (var i = 0; i < 96; i++) {
+    let p = view.eye + rd * t;
+    let d = liquid_sdf(v, p);
+    if (d < best_d) { best_d = d; best_t = t; }
+    if (d < 0.0008 + t * 0.0006) { found = true; break; }
+    t += max(d * 0.6, 0.002);
+    if (t > t1) { break; }
+  }
+  if (!found) {
+    if (best_d > 0.004 + best_t * 0.0015) { discard; }
+    t = best_t;
+  }
+  let p = view.eye + rd * t;
+  let pix = max(t * 0.0015, 0.004);
+  var n = liquid_normal(v, p, pix);
+  if (!(dot(n, n) > 0.5)) { n = -rd; }
+  let vdir = -rd;
+  let nv = max(dot(n, vdir), 0.0);
+  let light = liquid_light();
+  let sun_dir = light.dir;
+  // Through the body: bend the ray in, march to where it leaves.
+  let ior = 1.0 / mix(1.0, 1.333, clamp(v.color_density.w, 0.0, 1.0));
+  var r_in = refract(rd, n, ior);
+  if (dot(r_in, r_in) < 1e-4) { r_in = rd; }
+  var s = 0.02;
+  for (var i = 0; i < 24; i++) {
+    let d = -liquid_core(v, p + r_in * s);
+    if (d < 0.004) { break; }
+    s += max(d * 0.9, 0.01);
+  }
+  let thick = max(s, 0.02);
+  // The scene behind, seen bent through the water (only what lies behind
+  // the skin: nearer things keep the straight view).
+  let exit_p = p + r_in * thick;
+  let bent_p = exit_p + r_in * min(behind - t, 2.0) * 0.5;
+  var uv = liquid_screen(bent_p);
+  let straight_uv = in.clip.xy / view.size;
+  uv = mix(straight_uv, uv, clamp(v.color_density.w, 0.0, 1.5));
+  uv = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+  let d_bent = scene_distance(vec4<f32>(uv * view.size, 0.0, 1.0), rd);
+  if (d_bent < t) { uv = straight_uv; }
+  let behind_rgb = textureSampleLevel(scene_copy, scene_samp, uv, 0.0).rgb;
+  // Beer-Lambert absorption over the path inside, and the light scattered
+  // back toward the eye on the way (the water's own colour).
+  let absorb = v.params.xyz;
+  let trans = exp(-absorb * thick);
+  let sun_vis = sun_visibility_tap(p, n, u.eye);
+  let sun = light.color * (1.0 - light.ambient) * sun_vis;
+  let sky = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * light.ambient;
+  let lamps = lamp_scatter(p, 0.1);
+  let inner = v.color_density.rgb * (sun * 0.6 + sky * 1.4 + lamps * 0.6);
+  let mean_a = max(dot(absorb, vec3<f32>(0.333)), 0.05);
+  var body = behind_rgb * trans + inner * (1.0 - trans) * 0.8 / (1.0 + mean_a * 0.2);
+  // Light from inside (magic water, a glowing slime): stronger where thick.
+  body += v.extra.rgb * (1.0 - exp(-thick * 2.0));
+  // The skin mirrors the sky and the sun.
+  let refl_dir = reflect(rd, n);
+  let refl = sky_radiance(refl_dir, 0.08, light) * light.ambient * 1.6;
+  let fresnel = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+  let h = safe_half(sun_dir, vdir);
+  let nh = max(dot(n, h), 0.0);
+  let a2 = 0.004;
+  let dd = nh * nh * (a2 - 1.0) + 1.0;
+  let ggx = a2 / (3.14159 * dd * dd);
+  let nl = max(dot(n, sun_dir), 0.0);
+  let spec = sun * ggx * fresnel * nl * 0.9;
+  var col = mix(body, refl, fresnel) + spec;
+  // White water: lace that streams with the flow, thickest where the body
+  // is thin and fast (edges, spray, the churning base).
+  let size = max(max(v.axis_half.x, v.axis_half.z), 0.2);
+  // Foam streaks drawn out along the flow, a few to the metre.
+  var fq = p * bitcast<f32>(v.kind.w) * 0.3 / size + seed_offset(v.kind.z);
+  let fl = length(v.flow_heat.xyz);
+  if (fl > 1e-4) {
+    let f = v.flow_heat.xyz / fl;
+    fq -= f * dot(fq, f) * 0.7;
+  }
+  fq -= v.flow_heat.xyz * view.time * 0.3 / size;
+  let lace = noise(fq).r * 0.6 + noise(fq * 2.3 + vec3<f32>(0.3, 0.1, 0.5)).r * 0.4;
+  let thin = 1.0 - smoothstep(0.08, 0.5, thick);
+  let base = 1.0 - smoothstep(0.0, 0.45, p.y - (v.center_radius.y - v.axis_half.y));
+  // Rims: where the skin turns away, the water is thin and breaking.
+  let rim = pow(1.0 - nv, 3.0);
+  let churn = clamp(v.flow_heat.w * (0.1 + thin * 0.5 + base * 1.0 + rim * 0.7), 0.0, 1.0);
+  let edge = mix(0.5, 0.18, churn);
+  let foam = smoothstep(edge, edge + 0.1, lace) * min(churn * 1.4, 1.0);
+  let foam_light = sun * (nl * 0.7 + 0.3) + sky_irradiance(n, light) * light.ambient + lamps;
+  col = mix(col, foam_light * 1.15, clamp(foam, 0.0, 0.95));
+  let alpha = v.params.w;
+  let hz = haze_amount(p);
+  col = mix(col, u.haze_color, hz * 0.8);
+  return FxOut(vec4<f32>(hdr_safe(col) * alpha, alpha), vec4<f32>(alpha, 0.0, 0.0, 0.0));
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1613,18 +1921,7 @@ mod tests {
     #[ignore = "full"]
     fn the_volume_shaders_validate() {
         for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
-            let src = format!(
-                "{}{}{}{}{}{}{}{RENDER_WGSL}",
-                super::super::pipeline::LIGHTING_WGSL,
-                super::super::pipeline::SCENE_UNIFORMS_WGSL,
-                super::super::pipeline::AIR_PERSPECTIVE_WGSL,
-                super::super::shadow::SHADOW_UNIFORMS_WGSL,
-                super::super::shadow::SCENE_SHADOW_WGSL,
-                super::super::shadow::SHADOW_EVAL_WGSL,
-                super::super::lights::LAMP_EVAL_WGSL,
-            )
-            .replace("DEPTH_TYPE", depth);
-            crate::render::assert_valid_wgsl(&src);
+            crate::render::assert_valid_wgsl(&render_source(depth));
         }
         crate::render::assert_valid_wgsl(BAKE_WGSL);
         for depth in ["texture_depth_2d", "texture_depth_multisampled_2d"] {

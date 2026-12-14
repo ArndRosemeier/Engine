@@ -241,6 +241,9 @@ jobs:
       - name: "glow_cave (Living lights and strange minerals in a dark cave: glow-jell)"
         run: python3 tools/verify.py glow_cave --frames 600 --width 640 --height 360
 
+      - name: "liquid_shapes (A body of water made of blobs: a water spirit rising out of )"
+        run: python3 tools/verify.py liquid_shapes --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -70,6 +70,7 @@ pub mod fracture;
 mod frame_clock;
 pub mod fx;
 pub mod fx_lines;
+pub mod fx_liquids;
 pub mod fx_roots;
 pub mod fx_volumes;
 pub mod gpu_field;
@@ -185,6 +186,9 @@ pub use debris::Shatter;
 pub use error::{EngineError, EngineResult};
 pub use fx::{Fx, FxEnd, FxHandle, FxPlay, FxPlayer};
 pub use fx_lines::{shapes, FxLine, FxLineId, FxLines, MAX_FX_LINE_SEGMENTS};
+pub use fx_liquids::{
+    FxLiquid, FxLiquidId, FxLiquids, LiquidBlob, MAX_FX_LIQUIDS, MAX_LIQUID_BLOBS,
+};
 pub use fx_roots::{root_mesh, RootSpec};
 pub use fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes, MAX_FX_VOLUMES};
 /// The maths types the engine's API uses (`Vec3`, `Mat4`, `Quat`...).

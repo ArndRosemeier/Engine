@@ -2253,6 +2253,7 @@ cargo run --release -p <name>
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
 | `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
 | `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
+| `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
