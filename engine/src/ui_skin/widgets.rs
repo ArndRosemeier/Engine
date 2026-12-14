@@ -41,7 +41,7 @@ pub struct Portrait<'a> {
 /// bottom chevron round to point down.
 #[derive(Clone, Copy, Debug)]
 pub struct RateChevrons<'a> {
-    /// Palette colour of the lit chevrons ("health_hi", "power_hi").
+    /// Palette colour of the lit chevrons ("health", "power").
     pub color: &'a str,
     /// The rate against normal: 1 lights one chevron, `count` lights all;
     /// below 0 it drains.
@@ -1214,9 +1214,9 @@ impl SkinUi<'_> {
     /// A [`RateChevrons`] stack centred on `at`. The hit covers the stack,
     /// for a tooltip that says why it is so.
     pub fn rate_chevrons(&self, id: impl Hash, at: Pos2, g: &RateChevrons) -> Hit {
-        const W: f32 = 7.0; // half width
-        const H: f32 = 4.5; // rise of the tip
-        const STEP: f32 = 9.0;
+        const W: f32 = 9.0; // half width
+        const H: f32 = 6.0; // rise of the tip
+        const STEP: f32 = 11.0;
         let n = g.count.max(1);
         let xf = Xf::IDENTITY;
         let tall = STEP * (n as f32 - 1.0);
@@ -1243,8 +1243,8 @@ impl SkinUi<'_> {
                 pos2(at.x + W, y - tip * 0.5),
             ];
             // The groove every chevron has, lit or not.
-            self.line(xf, &pts, 4.0, self.skin.rgba("iron_lo"), 0.85 * idle);
-            self.line(xf, &pts, 2.6, self.skin.rgba("brass_dk"), 0.9 * idle);
+            self.line(xf, &pts, 5.5, self.skin.rgba("iron_lo"), 0.8 * idle);
+            self.line(xf, &pts, 3.2, self.skin.rgba("iron_hi"), 0.95 * idle);
             let lit = if draining {
                 if down {
                     level.min(1.0)
@@ -1264,7 +1264,7 @@ impl SkinUi<'_> {
                 xf,
                 pos2(at.x, y),
                 1.0,
-                9.0 + 3.0 * pulse,
+                11.0 + 4.0 * pulse,
                 color,
                 (0.18 + 0.4 * pulse) * lit * idle,
             );
