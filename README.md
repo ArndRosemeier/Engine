@@ -2141,6 +2141,38 @@ LOD. For a joined two-storey route including a player-controller test,
 see `joined_gallery_has_a_dry_route_and_a_clear_lancet` in
 `engine/src/masonry/architecture.rs`.
 
+### Round masonry: towers, columns, spires
+
+`Architecture::tower` builds a round, tapering tower or column of curved
+blocks in courses that break joint, chamfered and chipped like the rest of
+the masonry: a lighthouse, a pillar, a wizard's spire. Its foot is at
+`y = 0`, centred on X and Z. A `Shear` ends it on a slanted plane, `low` m
+on one side and `high` m on the side the yaw `toward_deg` faces: with
+`ragged: 0.0` the blocks are cut clean along the plane (a spire sheared by
+a cataclysm), above 0 whole blocks fall out down to that far below it (a
+column snapped in a storm). Inside the top band, rings of blocks fill the
+round, so the cut or the break shows stone laid through, not a flat core.
+The solids are two boxes turned 45 degrees (an octagon) up to the lowest
+point of the top.
+
+```rust,no_run
+use engine::prelude::*;
+# fn make() -> EngineResult<()> {
+let m = Masonry::default();
+let lighthouse = Architecture::tower(&Tower { radius: [4.5, 3.1], height: 26.0, shear: None }, &m, 1)?;
+let snapped = Tower {
+    shear: Some(Shear { low: 11.0, high: 16.0, toward_deg: 40.0, ragged: 2.5 }),
+    ..Tower::column(2.2, 24.0)
+};
+let pillar = Architecture::tower(&snapped, &m, 2)?;
+# Ok(()) }
+```
+
+About 50 triangles a block; a 26 m lighthouse is some 40 000. Build it on
+a worker, `Mesh::prepare` it there, and give it a plain far level.
+`examples/masonry_towers` shows all three (`MASONRY_TOWERS_VIEW=close` for
+the cut face).
+
 ## Examples
 
 ```bash
@@ -2206,6 +2238,7 @@ cargo run --release -p <name>
 | `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
 | `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
+| `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.329 (2026-12-14)
+
+- Round masonry towers, columns and spires: whole, sheared clean along a slanted plane, or snapped off (Architecture::tower)
+
 ## 0.328 (2026-12-14)
 
 - Distant characters use smaller textures. When video memory gets tight, the engine also compacts animated meshes, releases distant building detail sooner and streams a coarser horizon.
