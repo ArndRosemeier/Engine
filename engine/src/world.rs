@@ -1410,6 +1410,7 @@ pub struct World {
     auto_audio: world_audio::AutoAudio,
     ribbons: RibbonWorld,
     fx_volumes: crate::fx_volumes::FxVolumes,
+    fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
@@ -1621,6 +1622,7 @@ impl Default for World {
             auto_audio: Default::default(),
             ribbons: RibbonWorld::default(),
             fx_volumes: crate::fx_volumes::FxVolumes::default(),
+            fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
@@ -1679,6 +1681,14 @@ impl World {
     }
     pub fn fx_volumes(&self) -> &crate::fx_volumes::FxVolumes {
         &self.fx_volumes
+    }
+    /// Liquid shapes: bodies of water made of blobs that melt together
+    /// ([`crate::FxLiquid`]), shaded like the lakes.
+    pub fn fx_liquids_mut(&mut self) -> &mut crate::fx_liquids::FxLiquids {
+        &mut self.fx_liquids
+    }
+    pub fn fx_liquids(&self) -> &crate::fx_liquids::FxLiquids {
+        &self.fx_liquids
     }
     /// Fog that sits in places: ground mist, haze in a hall, a fog bank
     /// ([`crate::LocalFog`]), lit by the sun, sky and lamps.
