@@ -120,8 +120,8 @@ pub use crate::townsfolk::{LifeTownId, LookId, PersonLook, PersonView, Townsfolk
 pub use crate::ui::{UiFrame, UiPanel};
 pub use crate::ui_skin::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, InkWords, LabelSide,
-    MapPin, MenuBarHit, MenuBarLayout, MenuIcon, Portrait, SkinUi, SlotView, Target, Tooltip,
-    UiSkin,
+    MapPin, MenuBarHit, MenuBarLayout, MenuIcon, Portrait, RateChevrons, SkinUi, SlotView, Target,
+    Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
     deadwood_model_charred, deadwood_model_mossy, fern_model, hedge_model, log_model, reed_model,

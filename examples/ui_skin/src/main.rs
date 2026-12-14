@@ -987,6 +987,30 @@ fn main() -> EngineResult<()> {
             },
         );
         ui.pips(pos2(118.0, 262.0), 5, game.zeal);
+        // Recovery beside each crescent: health quick (a song on top),
+        // mana slow while the pool is low.
+        ui.rate_chevrons(
+            "hp-rate",
+            pos2(20.0, 112.0),
+            &RateChevrons {
+                color: "health",
+                level: 1.6,
+                count: 3,
+                boosted: false,
+                idle: false,
+            },
+        );
+        ui.rate_chevrons(
+            "mp-rate",
+            pos2(216.0, 104.0),
+            &RateChevrons {
+                color: "power",
+                level: 0.05 + 0.95 * game.mp * game.mp,
+                count: 3,
+                boosted: false,
+                idle: false,
+            },
+        );
         let party = [
             ("Brannoc", "Cleric 14", "img/po_dwarf.webp", 0.7),
             ("Aelith", "Ranger 13", "img/po_elf.webp", 0.5),

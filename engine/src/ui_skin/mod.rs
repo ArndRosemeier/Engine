@@ -42,6 +42,6 @@ pub use textures::BUILT_IN as BUILT_IN_TEXTURES;
 pub use ui::{Hit, SkinUi};
 pub use widgets::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, HotbarHit, LabelSide, Portrait,
-    Target, Tooltip,
+    RateChevrons, Target, Tooltip,
 };
 pub use window::{Window, WindowLook, WindowOut};
