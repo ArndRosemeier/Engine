@@ -1541,6 +1541,10 @@ frost over like a moon's phase and a glint runs round when they clear; an
 on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
 halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
+`ui.rate_chevrons(id, at, &RateChevrons { color, level, count, boosted, idle })`
+(a stack of chevrons for how fast a pool refills: one lights per `level`
+1.0, the next partly, a glow runs up faster as it quickens, a gold rim for a
+boost, the bottom one turns down for a drain; returns a hit for a tooltip),
 `ui.round_button(..)` (glyphs: `Bag`, `Close`, `Swords`, an image or text),
 `ui.round_toggle(.., on)` (the same button, lit with a warm breathing halo
 and a bright ring while `on`: auto-attack, a stance), `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),

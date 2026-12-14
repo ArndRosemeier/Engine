@@ -34,6 +34,26 @@ pub struct Portrait<'a> {
     pub label: LabelSide,
 }
 
+/// A small stack of chevrons that shows how fast something refills (health,
+/// mana): unlit, they say nothing comes back; each one lights in turn as the
+/// rate climbs, with a partly lit one for the part in between, and a glow
+/// that runs up the stack faster the quicker it goes. A drain turns the
+/// bottom chevron round to point down.
+#[derive(Clone, Copy, Debug)]
+pub struct RateChevrons<'a> {
+    /// Palette colour of the lit chevrons ("health_hi", "power_hi").
+    pub color: &'a str,
+    /// The rate against normal: 1 lights one chevron, `count` lights all;
+    /// below 0 it drains.
+    pub level: f32,
+    /// How many chevrons stand in the stack.
+    pub count: usize,
+    /// A golden rim on the lit ones: a boost (sitting) speeds it up.
+    pub boosted: bool,
+    /// Dimmed: the pool is full, nothing is coming back.
+    pub idle: bool,
+}
+
 /// A mark on the compass: a cardinal letter, a place, a flame for a camp.
 #[derive(Clone, Copy, Debug)]
 pub struct CompassMark<'a> {
@@ -1189,6 +1209,79 @@ impl SkinUi<'_> {
             self.glow(xf, p, r * 0.3, r * 3.0, col, a * 0.35);
             self.fill_color(xf, &paint::disc(p, r, px), col, a);
         }
+    }
+
+    /// A [`RateChevrons`] stack centred on `at`. The hit covers the stack,
+    /// for a tooltip that says why it is so.
+    pub fn rate_chevrons(&self, id: impl Hash, at: Pos2, g: &RateChevrons) -> Hit {
+        const W: f32 = 7.0; // half width
+        const H: f32 = 4.5; // rise of the tip
+        const STEP: f32 = 9.0;
+        let n = g.count.max(1);
+        let xf = Xf::IDENTITY;
+        let tall = STEP * (n as f32 - 1.0);
+        let base_y = at.y + tall * 0.5;
+        let color = self.skin.rgba(g.color);
+        let gold = self.skin.rgba("zeal");
+        let draining = g.level < 0.0;
+        let level = g.level.abs();
+        let idle = if g.idle { 0.45 } else { 1.0 };
+        // The pulse runs bottom to top; quicker as the rate climbs.
+        let period = (1.6 / level.max(0.25)).clamp(0.35, 6.4);
+        let run = if self.reduced() {
+            -1.0
+        } else {
+            (self.loop_t() / period).fract() * (n as f32 + 1.0) - 0.5
+        };
+        for i in 0..n {
+            let y = base_y - STEP * i as f32;
+            let down = draining && i == 0;
+            let tip = if down { H } else { -H };
+            let pts = [
+                pos2(at.x - W, y - tip * 0.5),
+                pos2(at.x, y + tip * 0.5),
+                pos2(at.x + W, y - tip * 0.5),
+            ];
+            // The groove every chevron has, lit or not.
+            self.line(xf, &pts, 4.0, self.skin.rgba("iron_lo"), 0.85 * idle);
+            self.line(xf, &pts, 2.6, self.skin.rgba("brass_dk"), 0.9 * idle);
+            let lit = if draining {
+                if down {
+                    level.min(1.0)
+                } else {
+                    0.0
+                }
+            } else {
+                (level - i as f32).clamp(0.0, 1.0)
+            };
+            if lit <= 0.0 {
+                continue;
+            }
+            let near = (1.0 - (run - i as f32).abs()).max(0.0);
+            let pulse = if g.idle { 0.0 } else { near * near };
+            let a = (0.35 + 0.65 * lit) * idle;
+            self.glow(
+                xf,
+                pos2(at.x, y),
+                1.0,
+                9.0 + 3.0 * pulse,
+                color,
+                (0.18 + 0.4 * pulse) * lit * idle,
+            );
+            if g.boosted {
+                self.line(xf, &pts, 3.4, gold, 0.75 * lit * idle);
+            }
+            self.line(xf, &pts, 2.0, color, a);
+            self.line(
+                xf,
+                &pts,
+                0.8,
+                [1.0, 1.0, 1.0, 1.0],
+                0.55 * pulse * lit * idle,
+            );
+        }
+        let r = Rect::from_center_size(at, vec2(2.0 * W + 6.0, tall + 2.0 * H + 8.0));
+        self.hit_rect(id, r)
     }
 
     /// A thin bar with notches (experience).
