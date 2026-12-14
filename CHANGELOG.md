@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.328 (2026-12-14)
+
+- Distant characters use smaller textures. When video memory gets tight, the engine also compacts animated meshes, releases distant building detail sooner and streams a coarser horizon.
+- Automatic quality now adjusts ground and character texture resolution during sustained rendering slowdowns and restores detail as performance recovers.
+
 ## 0.327 (2026-12-14)
 
 - Songbirds settle on uneven ground and take flight when you approach, even if part of the flock is still landing.

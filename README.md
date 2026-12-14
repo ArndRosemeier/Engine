@@ -1816,6 +1816,46 @@ traded, and room to spare steps it back up, one step at a time and only
 where the frame rate would still hold. The scale set here is the most it
 draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
+#### Adaptive memory and texture resolution
+
+`world.memory_pressure()` tracks the driver's current local video memory budget.
+It moves up at 85%, 90%, 95% and 100% usage. Coming down takes six consecutive
+census readings at least five percentage points below the entry threshold per
+step. With no driver budget the pressure stays `Normal`. The renderer also
+estimates incoming character, building and ground costs before choosing detail.
+These are estimates. Driver allocations, compression, sharing and in-flight work
+can change the actual cost.
+
+- Houses and other sets with `set_lod_detail_unload` keep less unused detail
+  in memory as pressure rises. The last level stays available throughout.
+- From `Tight` onwards, streamed terrain can halve the cell count on each axis
+  of outer tiles (quadtree levels 2 and higher). The old tile covers the area
+  until its replacement arrives. Nearby voxels and collision stay unchanged.
+- Animated models can use smaller vertex, morph, cloth and deformation buffers.
+  Instances sharing a model use the finest detail needed by any view. A worker
+  builds the replacement while the old model remains visible. The renderer
+  switches at most one resident model per frame.
+- Distant characters can use smaller maps even at normal pressure. The FPS
+  tuner can also trim character and painted ground maps after three seconds
+  of slow frames dominated by rendering. Render time includes waiting for the
+  swapchain, so it only approximates GPU load. Twelve seconds near or above
+  target allow a step back up. The stronger of memory and FPS reductions wins.
+  Turning off target FPS leaves the distance and memory policies in place.
+
+`world.texture_mip_drop()` is the requested reduction (0–2 levels). Power-of-two
+ground arrays go down to 256 px and character maps to 128 px, with smaller
+sources left alone. Ground arrays give up their largest levels one array at a
+time. Restoring detail uploads one layer per frame. The resource census includes
+`gpu_compact_models`, `gpu_character_map_mib` (included in character memory)
+and `gpu_ground_layer_mib`. These counts track steady allocations. A swap can
+briefly keep both versions alive.
+
+For a game-specific ceiling call `limit_texture_size(max_side)` on a `Mesh`,
+`SkinMesh` or `TextureLayer` on the loading worker. This selects whole mip
+steps before upload, preserving tile size, linear-light colour filtering and
+normalized normals. The source files stay intact. The game must reload from
+source to exceed this ceiling.
+
 **Motion vectors** (automatic with TAA): things that move on their own write
 how far each of their pixels moved on screen since the last frame, so TAA
 (and the render-scale upscale) fetches their history from where they really

@@ -8,7 +8,8 @@
 //! [`DEFAULT_MIN_RENDER_SCALE`] unless the game sets another floor), then
 //! pulls LOD distances in, and only drops a whole feature (GI first, then
 //! AO) when that is not enough; with room to spare it brings LOD distances
-//! and the render scale back.
+//! and the render scale back. Sustained render-heavy slowdowns can also
+//! reduce the resolution of ground and character maps by up to two levels.
 //!
 //! The tuner measures wall-clock frame time, so it reads best with vsync off;
 //! with vsync on it still steps down when frames miss the target.
@@ -144,6 +145,9 @@ pub(crate) struct AutoTune {
     pub max_bias: f32,
     /// The game's render scale: the tuner never goes above it.
     pub max_scale: f32,
+    pub texture_drop: u8,
+    render_slow_s: f32,
+    texture_calm_s: f32,
     window_s: f32,
     window_frames: u32,
     slow_windows: u32,
@@ -159,12 +163,44 @@ impl AutoTune {
             target_fps,
             max_bias,
             max_scale,
+            texture_drop: 0,
+            render_slow_s: 0.0,
+            texture_calm_s: 0.0,
             window_s: 0.0,
             window_frames: 0,
             slow_windows: 0,
             calm_windows: 0,
             up_windows: FIRST_UP_WINDOWS,
             since_raise: None,
+        }
+    }
+
+    /// Render wall time includes waiting for the swapchain. It is a proxy
+    /// for graphics pressure, so require a sustained deficit. Slow update
+    /// and simulation frames alone should never cost texture detail.
+    pub fn observe_render(&mut self, dt: f32, render_ms: f32) {
+        if !(0.0..0.5).contains(&dt) || dt == 0.0 || !render_ms.is_finite() {
+            return;
+        }
+        let target = self.target_fps.recip();
+        if dt > target * 1.08 && render_ms > dt * 500.0 {
+            self.render_slow_s += dt;
+            self.texture_calm_s = 0.0;
+            if self.render_slow_s >= 3.0 {
+                self.texture_drop = (self.texture_drop + 1).min(2);
+                self.render_slow_s = 0.0;
+            }
+        } else {
+            self.render_slow_s = (self.render_slow_s - dt * 2.0).max(0.0);
+            if dt <= target * 1.02 {
+                self.texture_calm_s += dt;
+                if self.texture_calm_s >= 12.0 {
+                    self.texture_drop = self.texture_drop.saturating_sub(1);
+                    self.texture_calm_s = 0.0;
+                }
+            } else {
+                self.texture_calm_s = (self.texture_calm_s - dt * 2.0).max(0.0);
+            }
         }
     }
 
@@ -299,6 +335,27 @@ mod tests {
                 TuneStep::Hold => {}
             }
         }
+    }
+
+    #[test]
+    fn cpu_stalls_cannot_trigger_texture_churn() {
+        let mut t = AutoTune::new(60., 1., 1.);
+        for _ in 0..240 {
+            t.observe_render(0.06, 17.);
+        }
+        assert_eq!(t.texture_drop, 0);
+        for _ in 0..100 {
+            t.observe_render(0.04, 31.);
+        }
+        assert_eq!(t.texture_drop, 1);
+        for _ in 0..240 {
+            t.observe_render(0.04, 31.);
+        }
+        assert_eq!(t.texture_drop, 2);
+        for _ in 0..1300 {
+            t.observe_render(0.01, 7.);
+        }
+        assert_eq!(t.texture_drop, 1);
     }
 
     fn knobs() -> Knobs {

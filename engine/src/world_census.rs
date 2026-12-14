@@ -30,6 +30,26 @@ impl World {
     }
 
     pub(crate) fn set_gpu_census(&mut self, gpu: GpuCensus) {
+        self.memory_budget
+            .sample(gpu.vram_used_mib, gpu.vram_budget_mib);
         self.gpu_census = gpu;
+    }
+
+    /// Current driver pressure, after smoothing. No driver budget means Normal.
+    pub fn memory_pressure(&self) -> crate::memory_budget::Pressure {
+        self.memory_budget.pressure
+    }
+
+    /// Requested reduction in texture resolution for scalable assets, in mip levels.
+    pub fn texture_mip_drop(&self) -> u8 {
+        self.memory_pressure()
+            .texture_drop()
+            .max(self.auto_tune.as_ref().map_or(0, |t| t.texture_drop))
+    }
+
+    pub(crate) fn observe_render_cost(&mut self, dt: f32, render_ms: f32) {
+        if let Some(tuner) = &mut self.auto_tune {
+            tuner.observe_render(dt, render_ms);
+        }
     }
 }

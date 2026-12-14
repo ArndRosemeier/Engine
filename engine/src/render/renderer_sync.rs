@@ -120,6 +120,7 @@ impl Renderer {
             world.voxel_terrain().and_then(|t| t.ground_layers()),
             world.ground_paint(),
             sward,
+            world,
         );
         self.cpu_spans.mark("sync.ground_paint", &mut t);
 
@@ -368,20 +369,78 @@ impl Renderer {
         self.cpu_spans.mark("sync.meshes", &mut t);
         self.gpu_skinned
             .retain(|id, _| world.contains_animated(*id));
-        let live_models: HashSet<usize> = world
-            .animated_entities()
-            .map(|(_, anim)| Arc::as_ptr(anim.animator.model()) as usize)
-            .collect();
-        self.gpu_skinned_meshes
-            .retain(|k, _| live_models.contains(k));
-        self.skinned_reach.retain(|k, _| live_models.contains(k));
-        self.skin_prep.retain(|k| live_models.contains(k));
 
         // Finalize any animated entities whose pose changed after `tick_animations`
         // (e.g. ragdolls or late mutations); already-finalized entities are O(1) skips.
         world.finalize_animated_poses();
         let animated: Vec<(&EntityId, &crate::world::AnimatedEntity)> =
             world.animated_entities().collect();
+        // A shared rig gets the best detail needed by any instance, including
+        // portal views. Measure in model units per screen pixel so zooming in
+        // restores detail even without moving the player.
+        let camera = Self::main_scene_camera(world);
+        let pixel_scale = 2. * (camera.fov_y_degrees().to_radians() * 0.5).tan()
+            / self.config.height.max(1) as f32;
+        let views = world.far_views();
+        let mut demand = HashMap::new();
+        let mut incoming = 0u64;
+        for (_, anim) in &animated {
+            let model = anim.animator.model();
+            let key = Arc::as_ptr(model) as usize;
+            let pos = anim.transform.w_axis.truncate();
+            let d = views
+                .iter()
+                .map(|(p, _)| pos.distance(*p))
+                .fold(pos.distance(camera.eye()), f32::min);
+            let scale = [
+                anim.transform.x_axis,
+                anim.transform.y_axis,
+                anim.transform.z_axis,
+            ]
+            .iter()
+            .map(|v| v.length())
+            .fold(0.001, f32::max);
+            let pixel = d * pixel_scale / scale;
+            let entry = demand.entry(key).or_insert_with(|| {
+                if let Some(gpu) = self.gpu_skinned_meshes.get(&key) {
+                    return (pixel, gpu.source_size.0, gpu.source_size.1);
+                }
+                let (bytes, largest, vertices) = skinned::estimate_skin_bytes(model);
+                incoming += bytes;
+                (pixel, largest, vertices)
+            });
+            entry.0 = entry.0.min(pixel);
+        }
+        self.gpu_skinned_meshes
+            .retain(|k, _| demand.contains_key(k));
+        self.skinned_reach.retain(|k, _| demand.contains_key(k));
+        let forecast = world.memory_budget.forecast(incoming);
+        let mut targets = HashMap::new();
+        for (key, (pixel, largest, vertices)) in demand {
+            let old = self.gpu_skinned_meshes.get(&key).map(|m| m.tier);
+            let tier = skinned::SkinTier::choose(
+                pixel,
+                forecast,
+                world.texture_mip_drop(),
+                old,
+                largest,
+                vertices,
+            );
+            if Some(tier) != old {
+                targets.insert(key, tier);
+            }
+        }
+        self.skin_prep.retain(|(key, tier)| {
+            let Some(desired) = targets.get_mut(key) else {
+                return false;
+            };
+            // New characters must become visible even while the camera
+            // crosses several thresholds. Finish the initial job first.
+            if !self.gpu_skinned_meshes.contains_key(key) {
+                *desired = *tier;
+            }
+            desired == tier
+        });
         // Compute world bounds in parallel for models already uploaded whose
         // pose or transform actually changed since the last bounds update.
         let skinned_reach = &self.skinned_reach;
@@ -581,32 +640,37 @@ impl Renderer {
         // morph table, reach and map hashes are made on a background thread
         // (SkinPrep); here only the GPU buffers and maps go up.
         let mut new_model_ms = 0.0_f32;
+        let mut charged = 0;
+        let mut switched = false;
+
         for (i, (id, anim)) in animated.into_iter().enumerate() {
             let joints = anim
                 .animator
                 .cached_skin_matrices()
                 .expect("finalize_animated_poses populated skin matrices");
             let key = Arc::as_ptr(anim.animator.model()) as usize;
-            if !self.gpu_skinned_meshes.contains_key(&key) {
-                let model = Arc::clone(anim.animator.model());
-                if !self
-                    .skin_prep
-                    .ready(key, move || skinned::SkinPrep::of(&model))
+            let resident = self.gpu_skinned_meshes.contains_key(&key);
+            let job = targets.remove(&key).map(|tier| (key, tier));
+            let ready = job.filter(|job| {
+                // Commit only on the first instance, so a shared model
+                // changes atomically. Keep drawing the previous buffers
+                // until the new ones are ready. Bound speculative work.
+                if resident
+                    && (switched || (self.skin_prep.len() >= 2 && !self.skin_prep.contains(job)))
                 {
-                    // Preserve any active cloth state while SkinPrep completes.
-                    if let Some(entry) = cloth_of.remove(&i) {
-                        self.cloths.insert(*id, entry);
-                    }
-                    // Not made yet: the character shows from the frame it
-                    // is (after an outfit change it keeps the old look).
-                    self.gpu_stats.skinned_waiting += 1;
-                    continue;
+                    return false;
                 }
-                let prep = self.skin_prep.take(&key).expect("ready");
+                let model = Arc::clone(anim.animator.model());
+                let tier = job.1;
+                self.skin_prep
+                    .ready(*job, move || skinned::SkinPrep::of(&model, tier))
+            });
+            if let Some(job) = ready {
+                let prep = self.skin_prep.take(&job).expect("ready");
                 let t = std::time::Instant::now();
                 let model = anim.animator.model();
-                let uploaded: Vec<GpuSkinnedMesh> = model
-                    .meshes
+                let uploaded: Vec<GpuSkinnedMesh> = prep
+                    .surfaces
                     .iter()
                     .enumerate()
                     .map(|(mi, m)| {
@@ -631,19 +695,35 @@ impl Renderer {
                 let total_vertices = u32::try_from(prep.source_vertices.len())
                     .expect("skinned model vertex count exceeds u32");
                 new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
-                self.gpu_skinned_meshes.insert(
-                    key,
-                    GpuSkinnedModel {
-                        meshes: uploaded,
-                        source_buf,
-                        morph_table,
-                        cloth_binds,
-                        cloth_particles: prep.cloth_particles,
-                        total_vertices,
-                    },
-                );
+                if resident {
+                    switched = true;
+                    // The entity's bind groups reference the previous static
+                    // buffers even if its model pointer has not changed.
+                    self.gpu_skinned.retain(|_, g| g.model_key != key);
+                }
+                let (_, largest, vertices) = skinned::estimate_skin_bytes(model);
+                let next = GpuSkinnedModel {
+                    source_size: (largest, vertices),
+                    tier: job.1,
+                    _source: Arc::downgrade(model),
+                    meshes: uploaded,
+                    source_buf,
+                    morph_table,
+                    cloth_binds,
+                    cloth_particles: prep.cloth_particles,
+                    total_vertices,
+                };
+                let bytes = next.buffer_bytes();
+                let previous = self.gpu_skinned_meshes.insert(key, next);
+                charged += bytes.saturating_sub(previous.map_or(0, |p| p.buffer_bytes()));
                 self.skinned_reach.insert(key, prep.reach);
                 self.gpu_stats.skinned_model_uploads += 1;
+            } else if !resident {
+                if let Some(entry) = cloth_of.remove(&i) {
+                    self.cloths.insert(*id, entry);
+                }
+                self.gpu_stats.skinned_waiting += 1;
+                continue;
             }
             let bounds = precomputed_bounds[i].unwrap_or_else(|| {
                 self.skinned_reach
@@ -676,6 +756,9 @@ impl Renderer {
                     gpu.bounds = bounds;
                     gpu.bounds_rev = pose_rev;
                     gpu.bounds_transform = anim.transform;
+                    if !resident {
+                        charged += gpu.deformed_bytes();
+                    }
                     gpu.model_key = key;
                     self.gpu_skinned.insert(*id, gpu);
                 }
@@ -702,6 +785,8 @@ impl Renderer {
                 apply_cloth_rev(prev_blend, 0.0, false, &mut gpu.cloth_rev);
             }
         }
+        charged += std::mem::take(&mut self.skinned_maps.uploaded_bytes);
+        world.memory_budget.charge(charged);
         self.cpu_spans.mark("sync.skinned", &mut t);
         self.forget_dropped_pages();
         // Parts of sync.skinned when a model was drawn for the first time.

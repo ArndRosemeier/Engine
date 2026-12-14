@@ -798,6 +798,9 @@ impl App {
             }
             let render_ms = elapsed_ms(render_t);
             let done_cpu = cpu_now!(self);
+            if draw_world && self.loading.is_none() {
+                self.world.observe_render_cost(raw_dt, render_ms);
+            }
             // How long the main thread itself ran in each phase. Update's
             // share ends where the ticks start, and so on down the frame.
             let on_cpu = (|| {

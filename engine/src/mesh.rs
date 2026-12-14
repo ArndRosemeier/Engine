@@ -1322,6 +1322,17 @@ impl Mesh {
         self.albedo.as_ref()
     }
 
+    /// Fit this material to a texture budget before preparing or sharing
+    /// the mesh. Keeps UVs and the scale of a triplanar material unchanged.
+    pub fn limit_texture_size(&mut self, max_side: u32) {
+        use crate::render::material::{limit_map, limit_maps, MapKind};
+        if let Some(maps) = &mut self.maps {
+            limit_maps(&mut self.albedo, maps, max_side);
+        } else if let Some(map) = &mut self.albedo {
+            limit_map(map, MapKind::Color, max_side);
+        }
+    }
+
     /// Attach normal, occlusion-roughness-metallic and emissive maps.
     /// Neutral maps are dropped, so plain meshes keep the cheap path.
     pub fn set_material_maps(&mut self, maps: MaterialMaps) -> EngineResult<()> {

@@ -1186,8 +1186,8 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            mesh,
-            material,
+            &mesh.indices,
+            (material.albedo.as_ref(), &material.maps),
             vertex_buf,
             0,
             vertices.len() as u32,
@@ -1206,7 +1206,7 @@ impl GpuSkinnedMesh {
         material_sampler: &wgpu::Sampler,
         neutral: &NeutralMaps,
         cache: &mut MapCache,
-        mesh: &SkinMesh,
+        surface: &SkinSurface,
         vertices: &[StaticSkinnedVertex],
         vertex_offset: u32,
         solid: bool,
@@ -1230,8 +1230,8 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            mesh,
-            mesh,
+            &surface.indices,
+            (surface.albedo.as_ref(), &surface.maps),
             vertex_buf,
             vertex_offset,
             vertices.len() as u32,
@@ -1248,8 +1248,8 @@ impl GpuSkinnedMesh {
         material_sampler: &wgpu::Sampler,
         neutral: &NeutralMaps,
         cache: &mut MapCache,
-        mesh: &SkinMesh,
-        material: &SkinMesh,
+        base: &[u32],
+        material: (Option<&crate::mesh::AlbedoMap>, &crate::mesh::MaterialMaps),
         vertex_buf: wgpu::Buffer,
         vertex_offset: u32,
         vertex_count: u32,
@@ -1257,8 +1257,8 @@ impl GpuSkinnedMesh {
         lods: &[Vec<u32>],
     ) -> Self {
         // The detail levels follow the mesh's own indices.
-        let mut indices = mesh.indices.clone();
-        let full = 0..mesh.indices.len() as u32;
+        let mut indices = base.to_vec();
+        let full = 0..base.len() as u32;
         let mut levels = [full.clone(), full.clone(), full.clone(), full];
         for (k, lod) in lods.iter().take(3).enumerate() {
             let start = indices.len() as u32;
@@ -1285,13 +1285,13 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            material.albedo.as_ref(),
-            &material.maps,
+            material.0,
+            material.1,
         );
         Self {
             vertex_buf,
             index_buf,
-            index_count: mesh.indices.len() as u32,
+            index_count: base.len() as u32,
             vertex_offset,
             vertex_count,
             solid,
@@ -1316,6 +1316,11 @@ impl GpuSkinnedMesh {
 /// wearing that model.
 #[derive(Clone)]
 pub struct GpuSkinnedModel {
+    pub tier: SkinTier,
+    pub source_size: (u32, usize),
+    /// Keep the pointer key unique even if a game replaces the last Arc
+    /// between renderer syncs.
+    pub _source: std::sync::Weak<AnimatedModel>,
     pub meshes: Vec<GpuSkinnedMesh>,
     /// Packed bind-pose positions, normals, joints, weights and morph rows for
     /// every submesh, read by `cs_skin`.
@@ -1395,11 +1400,16 @@ fn append_skin_sources(mesh: &SkinMesh, morph_rows: &[u32], out: &mut Vec<SkinSo
     }
 }
 
+#[path = "skin_budget.rs"]
+mod skin_budget;
+pub(super) use skin_budget::{estimate_skin_bytes, SkinSurface, SkinTier};
+
 /// Everything a model's first drawing needs that is only arithmetic: its
 /// static and compute-skinning vertices, solid/cutout tags, morph table, LODs,
 /// reach, and map hashes. Made on a background thread when the renderer first
 /// meets the model.
 pub struct SkinPrep {
+    pub surfaces: Vec<SkinSurface>,
     pub static_vertices: Vec<Vec<StaticSkinnedVertex>>,
     pub source_vertices: Vec<SkinSourceVertex>,
     pub vertex_offsets: Vec<u32>,
@@ -1414,7 +1424,7 @@ pub struct SkinPrep {
 }
 
 impl SkinPrep {
-    pub fn of(model: &AnimatedModel) -> Self {
+    pub fn of(model: &AnimatedModel, tier: SkinTier) -> Self {
         model.prepare();
         let (rows, morph_table) = morph_table(model);
         let mut static_vertices = Vec::with_capacity(model.meshes.len());
@@ -1443,7 +1453,8 @@ impl SkinPrep {
             solid.push(skin_mesh_is_solid(m));
         }
         let lods = model.meshes.iter().map(skin_lods).collect();
-        Self {
+        let mut prep = Self {
+            surfaces: Vec::new(),
             static_vertices,
             source_vertices,
             vertex_offsets,
@@ -1453,7 +1464,9 @@ impl SkinPrep {
             cloth_binds,
             cloth_particles: model.cloth.as_ref().map_or(0, |c| c.particles() as u32),
             reach: Arc::new(SkinReach::of(model)),
-        }
+        };
+        prep.adapt(model, tier);
+        prep
     }
 }
 

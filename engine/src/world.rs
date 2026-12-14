@@ -1219,6 +1219,7 @@ pub struct World {
     /// the game creates (`create_texture_rgba`) are never in here.
     auto_textures: HashSet<TextureId>,
     /// The renderer's last count (see [`crate::census`]).
+    pub(crate) memory_budget: crate::memory_budget::MemoryBudget,
     gpu_census: crate::census::GpuCensus,
     /// An entity holding an auto texture went away: sweep next tick.
     texture_sweep: bool,
@@ -1505,6 +1506,7 @@ impl Default for World {
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
             texture_by_content: HashMap::new(),
             auto_textures: HashSet::new(),
+            memory_budget: Default::default(),
             gpu_census: Default::default(),
             texture_sweep: false,
             texture_updates: Vec::new(),

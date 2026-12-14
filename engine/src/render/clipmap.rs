@@ -874,7 +874,16 @@ pub(crate) fn layer_arrays(
     sets: &[std::sync::Arc<crate::texgen::TextureLayer>],
     label: &str,
 ) -> [wgpu::TextureView; 3] {
-    layer_arrays_from(device, queue, &layer_mips(sets), label)
+    layer_arrays_from(device, queue, &layer_mips(sets), label, 0)
+        .each_ref()
+        .map(layer_view)
+}
+
+pub(crate) fn layer_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
 }
 
 /// The CPU half of [`layer_arrays`]: every set's three maps with their mip
@@ -952,9 +961,10 @@ pub(crate) fn layer_arrays_from(
     queue: &wgpu::Queue,
     mips: &LayerMips,
     label: &str,
-) -> [wgpu::TextureView; 3] {
+    skip: u32,
+) -> [wgpu::Texture; 3] {
     use super::material::MapKind;
-    let size = mips.size;
+    let size = mips.size >> skip;
     let make = |kind: MapKind, chains: &[MipChain]| {
         let count = chains.len().max(1) as u32;
         let format = if kind == MapKind::Color {
@@ -969,11 +979,13 @@ pub(crate) fn layer_arrays_from(
                 height: size,
                 depth_or_array_layers: count,
             },
-            mip_level_count: chains[0].len() as u32,
+            mip_level_count: chains[0].len() as u32 - skip,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
             // The BC7 encoder reads sRGB maps' raw bytes.
             view_formats: if format == wgpu::TextureFormat::Rgba8UnormSrgb {
                 &[wgpu::TextureFormat::Rgba8Unorm]
@@ -982,7 +994,7 @@ pub(crate) fn layer_arrays_from(
             },
         });
         for (layer, chain) in chains.iter().enumerate() {
-            for (level, (w, h, data)) in chain.iter().enumerate() {
+            for (level, (w, h, data)) in chain.iter().skip(skip as usize).enumerate() {
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &texture,
@@ -1009,17 +1021,13 @@ pub(crate) fn layer_arrays_from(
             }
         }
         // Stored as BC7 where the GPU can: a quarter of the memory.
-        let texture = super::mipgen::get(device)
+        super::mipgen::get(device)
             .and_then(|gen| {
                 gen.bc7
                     .as_ref()
                     .and_then(|bc| bc.compress(device, queue, &texture, kind))
             })
-            .unwrap_or(texture);
-        texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
+            .unwrap_or(texture)
     };
     let albedo = make(MapKind::Color, &mips.kinds[0]);
     let normal = make(MapKind::Normal, &mips.kinds[1]);

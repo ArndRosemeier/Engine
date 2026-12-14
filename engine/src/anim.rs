@@ -78,6 +78,13 @@ pub struct SkinMesh {
 }
 
 impl SkinMesh {
+    /// Limit all four maps to at most this many pixels on the longest side.
+    /// Uses whole mip steps with linear-light colour filtering and normalized
+    /// normals. Use while loading an asset, before sharing it with the world.
+    pub fn limit_texture_size(&mut self, max_side: u32) {
+        crate::render::material::limit_maps(&mut self.albedo, &mut self.maps, max_side);
+    }
+
     /// The mesh's normals with the unusable ones repaired: a vertex whose
     /// normal is zero or not a number gets the average normal of the faces
     /// it belongs to (straight up when it belongs to none). A zero normal

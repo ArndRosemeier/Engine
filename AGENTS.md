@@ -583,6 +583,22 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
 `///` comments in `engine/src/`. Search for a method with
 `grep -rn "pub fn <name>" engine/src`.
 
+### Sizing textures before upload
+
+Apply a chosen material budget once on the loading thread before sharing meshes.
+For adaptive detail and telemetry see README “Adaptive memory and texture resolution”.
+
+```rust,no_run
+# use engine::prelude::*;
+# fn load(world: &World, model: &mut AnimatedModel, stone: &mut TextureLayer) {
+for mesh in &mut model.meshes {
+    mesh.limit_texture_size(512);
+}
+stone.limit_texture_size(512);
+let _current = (world.memory_pressure(), world.texture_mip_drop());
+# }
+```
+
 ## Changing the engine itself
 
 - Work on a branch and open a pull request into `main`. CI must be green:

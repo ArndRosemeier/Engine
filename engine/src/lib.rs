@@ -93,6 +93,7 @@ pub mod loading_screen;
 pub mod local_fog;
 pub mod lod;
 pub mod masonry;
+pub mod memory_budget;
 pub mod mesh;
 pub mod minerals;
 pub mod model;

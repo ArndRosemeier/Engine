@@ -395,60 +395,95 @@ use crate::color::{linear_to_srgb, srgb_to_linear};
 /// light, normals are renormalised so distant bumps flatten correctly.
 pub(crate) fn mip_chain(map: &AlbedoMap, kind: MapKind) -> Vec<(u32, u32, Vec<u8>)> {
     let mut levels = vec![(map.width, map.height, map.rgba.to_vec())];
-    let to_lin: Vec<f32> = (0..=255u8).map(srgb_to_linear).collect();
     loop {
         let (w, h, src) = levels.last().expect("level 0");
         if *w == 1 && *h == 1 {
             break;
         }
-        let (w, h) = (*w as usize, *h as usize);
-        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut out = vec![0u8; nw * nh * 4];
-        for y in 0..nh {
-            for x in 0..nw {
-                let mut acc = [0.0f32; 4];
-                let mut count = 0.0;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let sx = (x * 2 + dx).min(w - 1);
-                    let sy = (y * 2 + dy).min(h - 1);
-                    let i = (sy * w + sx) * 4;
-                    for c in 0..4 {
-                        let v = src[i + c];
-                        acc[c] += if kind == MapKind::Color && c < 3 {
-                            to_lin[v as usize]
-                        } else {
-                            v as f32 / 255.0
-                        };
-                    }
-                    count += 1.0;
-                }
-                let o = (y * nw + x) * 4;
-                match kind {
-                    MapKind::Color => {
-                        for c in 0..3 {
-                            out[o + c] = linear_to_srgb(acc[c] / count);
-                        }
-                    }
-                    MapKind::Data => {
-                        for c in 0..3 {
-                            out[o + c] = (acc[c] / count * 255.0 + 0.5) as u8;
-                        }
-                    }
-                    MapKind::Normal => {
-                        let n =
-                            glam::Vec3::new(acc[0], acc[1], acc[2]) / count * 2.0 - glam::Vec3::ONE;
-                        let n = n.try_normalize().unwrap_or(glam::Vec3::Z);
-                        for c in 0..3 {
-                            out[o + c] = ((n[c] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
-                        }
-                    }
-                }
-                out[o + 3] = (acc[3] / count * 255.0 + 0.5) as u8;
-            }
-        }
-        levels.push((nw as u32, nh as u32, out));
+        levels.push(next_mip(*w, *h, src, kind));
     }
     levels
+}
+
+fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
+    static TO_LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    let to_lin = TO_LINEAR.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as u8)));
+    let (w, h) = (w as usize, h as usize);
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut out = vec![0u8; nw * nh * 4];
+    for y in 0..nh {
+        for x in 0..nw {
+            let mut acc = [0.0f32; 4];
+            let mut count = 0.0;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let sx = (x * 2 + dx).min(w - 1);
+                let sy = (y * 2 + dy).min(h - 1);
+                let i = (sy * w + sx) * 4;
+                for c in 0..4 {
+                    let v = src[i + c];
+                    acc[c] += if kind == MapKind::Color && c < 3 {
+                        to_lin[v as usize]
+                    } else {
+                        v as f32 / 255.0
+                    };
+                }
+                count += 1.0;
+            }
+            let o = (y * nw + x) * 4;
+            match kind {
+                MapKind::Color => {
+                    for c in 0..3 {
+                        out[o + c] = linear_to_srgb(acc[c] / count);
+                    }
+                }
+                MapKind::Data => {
+                    for c in 0..3 {
+                        out[o + c] = (acc[c] / count * 255.0 + 0.5) as u8;
+                    }
+                }
+                MapKind::Normal => {
+                    let n = glam::Vec3::new(acc[0], acc[1], acc[2]) / count * 2.0 - glam::Vec3::ONE;
+                    let n = n.try_normalize().unwrap_or(glam::Vec3::Z);
+                    for c in 0..3 {
+                        out[o + c] = ((n[c] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
+                    }
+                }
+            }
+            out[o + 3] = (acc[3] / count * 255.0 + 0.5) as u8;
+        }
+    }
+    (nw as u32, nh as u32, out)
+}
+
+/// Retain only the current level while resizing an asset on its worker.
+/// Cloned meshes still reference the original, unmodified pixels.
+pub(crate) fn limit_map(m: &mut AlbedoMap, kind: MapKind, cap: u32) {
+    let cap = cap.max(1);
+    if m.width.max(m.height) <= cap {
+        return;
+    }
+    while m.width.max(m.height) > cap {
+        let (width, height, rgba) = next_mip(m.width, m.height, &m.rgba, kind);
+        *m = AlbedoMap {
+            width,
+            height,
+            rgba: rgba.into(),
+        };
+    }
+    m.rgba.content_hash();
+}
+
+pub(crate) fn limit_maps(albedo: &mut Option<AlbedoMap>, maps: &mut MaterialMaps, cap: u32) {
+    for (map, kind) in [
+        (albedo, MapKind::Color),
+        (&mut maps.normal, MapKind::Normal),
+        (&mut maps.orm, MapKind::Data),
+        (&mut maps.emissive, MapKind::Color),
+    ] {
+        if let Some(m) = map {
+            limit_map(m, kind, cap);
+        }
+    }
 }
 
 /// 1x1 fallbacks for maps a material does not have.
@@ -626,6 +661,7 @@ pub struct MapCache {
     /// milliseconds: hashing (a map nobody hashed before) and uploading.
     pub hash_ms: f32,
     pub upload_ms: f32,
+    pub uploaded_bytes: u64,
 }
 
 impl MapCache {
@@ -655,6 +691,7 @@ impl MapCache {
         let view = texture.create_view(&Default::default());
         self.upload_ms += t.elapsed().as_secs_f32() * 1000.0;
         let m = Arc::new(SharedMap { view, bytes });
+        self.uploaded_bytes += bytes;
         self.inserts += 1;
         if self.inserts.is_multiple_of(64) {
             self.maps.retain(|_, w| w.strong_count() > 0);
