@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.329 (2026-12-14)
+
+- World::reset starts the world afresh while the program runs (back to a game's menu without a restart): the scene goes, settings and the sound device stay, ids keep counting, and the renderer drops every GPU copy of the old scene
+
 ## 0.328 (2026-12-14)
 
 - Distant characters use smaller textures. When video memory gets tight, the engine also compacts animated meshes, releases distant building detail sooner and streams a coarser horizon.

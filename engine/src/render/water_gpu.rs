@@ -147,6 +147,20 @@ pub struct WaterGpu {
 }
 
 impl WaterGpu {
+    /// After `World::reset`: the old water's buffers and simulation go, and
+    /// the next water is uploaded whole (its revisions start again).
+    pub fn forget(&mut self) {
+        self.buffers = None;
+        self.surface_bind = None;
+        self.ground_bind = None;
+        self.sim = None;
+        self.synced_boundary = u64::MAX;
+        self.synced_topology = u64::MAX;
+        self.corners.clear();
+        self.state.clear();
+        self.draw.clear();
+    }
+
     /// True once the startup worker building the simulation finished.
     pub fn prewarm_ready(&self) -> bool {
         self.sim_warm.is_ready()

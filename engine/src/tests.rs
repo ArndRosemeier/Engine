@@ -5941,3 +5941,54 @@ fn game_textures_update_in_place_and_free_cleanly() {
     assert!(world.update_texture_rgba(tex, vec![0; 8]).is_err());
     assert!(!world.texture_is_live(tex));
 }
+
+/// A game that leaves a session for its menu resets the world: the scene
+/// goes, the program's settings stay, and an id from before names nothing.
+#[test]
+fn reset_clears_the_scene_keeps_settings_and_never_reuses_ids() {
+    use crate::prelude::*;
+    struct Loot(#[allow(dead_code)] u32);
+    let mut world = World::new();
+    world.set_quality(Quality::Low);
+    world.set_escape_quits(false);
+    world.set_handle_close(true);
+    world.audio_mut().set_master_volume(0.3);
+    world.audio_mut().set_muted(true);
+    world.set_physical_sky(Some(PhysicalSky::at_hour(15.0)));
+    let crate_box =
+        world.spawn(Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(150, 110, 70)).unwrap());
+    world
+        .set_place(crate_box, Place::new(0.0, 3.0, 0.0))
+        .unwrap();
+    world.add_body(crate_box, Body::dynamic()).unwrap();
+    world.insert(crate_box, Loot(5)).unwrap();
+    let lamp = world
+        .add_lamp(Lamp::point((0.0, 2.0, 0.0), rgb(255, 150, 70), 6.0, 12.0))
+        .unwrap();
+    world.report("before", 1);
+    let generation = world.generation();
+
+    world.reset();
+
+    assert_eq!(world.generation(), generation + 1);
+    assert_eq!(world.entity_count(), 0);
+    assert_eq!(world.body_count().0, 0);
+    assert_eq!(world.lamps().count(), 0);
+    assert!(world.physical_sky().is_none());
+    assert!(
+        world.world_transform(crate_box).is_err(),
+        "an old id names nothing"
+    );
+    assert!(world.get::<Loot>(crate_box).is_none());
+    assert!(world.lamps().all(|(id, ..)| id != lamp));
+    // The program's settings stay.
+    assert_eq!(world.quality(), Quality::Low);
+    assert!(!world.escape_quits());
+    assert!(world.audio().muted());
+    assert!((world.audio().master_volume() - 0.3).abs() < 1e-6);
+    // New things get new ids.
+    let next =
+        world.spawn(Shape::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(90, 120, 70)).unwrap());
+    assert_ne!(next, crate_box);
+    assert_eq!(world.entity_count(), 1);
+}

@@ -91,6 +91,7 @@ mod renderer_frame;
 mod renderer_gpu_sync;
 mod renderer_opaque;
 mod renderer_portals;
+mod renderer_reset;
 mod renderer_setup;
 mod renderer_shadows;
 mod renderer_space;
@@ -1164,6 +1165,8 @@ pub struct Renderer {
     audit_frame: u64,
     /// The world's re-upload requests already carried out.
     reupload_seen: (u64, u64),
+    /// The world's generation last synced (see `World::reset`).
+    world_generation: u64,
     gpu_check_seen: u64,
     rebuild_seen: (u64, u64),
     gpu_materials: HashMap<MaterialId, GpuTerrainMaterial>,

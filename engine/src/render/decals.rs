@@ -167,6 +167,13 @@ pub struct DecalGpu {
 }
 
 impl DecalGpu {
+    /// After `World::reset`: the new scene's images go up from the first,
+    /// and the old decals' count is cleared on the next upload.
+    pub fn forget(&mut self) {
+        self.uploaded_custom = 0;
+        self.had_decals = true;
+    }
+
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("decal-list"),

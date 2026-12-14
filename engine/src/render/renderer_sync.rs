@@ -7,6 +7,7 @@ use super::*;
 impl Renderer {
     pub fn sync_world(&mut self, world: &mut World) {
         let mut t = std::time::Instant::now();
+        self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
         self.rebuild_if_asked(world);
         self.apply_present_mode(world.vsync());
