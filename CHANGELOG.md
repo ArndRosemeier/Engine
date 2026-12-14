@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.332 (2026-12-14)
+
+- Garment and model textures saved as grey with transparency (R8G8) load instead of stopping the game
+
 ## 0.331 (2026-12-14)
 
 - Rate chevrons: a small HUD gauge for how fast health or mana refills
