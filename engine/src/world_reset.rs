@@ -227,6 +227,7 @@ impl World {
             auto_audio: _,
             ribbons: _,
             fx_volumes: _,
+            fx_liquids: _,
             local_fog: _,
             body_fx: _,
             fx_lines: _,

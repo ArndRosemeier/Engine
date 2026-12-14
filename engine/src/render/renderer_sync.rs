@@ -37,6 +37,7 @@ impl Renderer {
             world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
             world.time(),
         );
+        self.fx_volumes.sync_liquids(world.fx_liquids().visible());
         // ENGINE_LOCAL_FOG=0 hides every local fog (a debug switch).
         if crate::lens::env_switch("ENGINE_LOCAL_FOG") == Some(false) {
             self.fx_volumes.sync_fog(std::iter::empty());

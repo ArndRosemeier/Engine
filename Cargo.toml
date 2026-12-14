@@ -67,6 +67,7 @@ members = [
     "examples/town_churn",
     "examples/glow_cave",
     "examples/masonry_towers",
+    "examples/liquid_shapes",
 ]
 default-members = ["engine"]
 

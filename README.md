@@ -1499,6 +1499,31 @@ denser, so a strong spell looks the part. A layer is one of:
 - `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
   for the layer's life).
 
+**Liquid shapes:** a body of water that is not a lake (a water spirit, a jet,
+a wave, an ooze) is an `FxLiquid` in `world.fx_liquids_mut()`: up to
+`MAX_LIQUID_BLOBS` blobs (`LiquidBlob::ball`, or `capsule` with a radius at
+each end) that melt together (`blend` metres of smooth union). It is
+sphere-traced and shaded like the lake: it bends the scene behind it
+(`refraction`), tints by thickness (`absorption` per channel, Beer-Lambert),
+reflects the sky with Fresnel and the sun with a highlight, ripples
+(`ripple`, `detail`) and flows (`flow`, m/s, the ripples run along it without
+a loop showing), foams where it is thin, churned or meets the ground
+(`foam`) and may glow (`glow`, linear). Move a body by changing its blobs
+every frame through `get_mut`. `FxLiquid::water()` is a clear river water;
+`examples/liquid_shapes` has a water spirit and a slime.
+
+```rust,no_run
+use engine::prelude::*;
+fn spirit(world: &mut World, t: f32) -> EngineResult<FxLiquidId> {
+    let sway = (t * 0.7).sin() * 0.2;
+    world.fx_liquids_mut().spawn(
+        FxLiquid::water()
+            .blob(LiquidBlob::capsule(Vec3::ZERO, Vec3::new(sway, 1.4, 0.0), 0.55, 0.3))
+            .blob(LiquidBlob::ball(Vec3::new(sway, 1.75, 0.0), 0.28)),
+    )
+}
+```
+
 Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
 `target_top`, `projectile` and `between`. The layer's `offset` follows its
 frame, with z toward the target.
@@ -2257,6 +2282,7 @@ cargo run --release -p <name>
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
 | `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
 | `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
+| `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
