@@ -13,6 +13,9 @@
 //! - [`masonry_arch`]: a semicircular arch in a square frame, the springing
 //!   at `y = 0`, the opening centred on x: a ring of wedge-shaped voussoirs
 //!   with a keystone, and the spandrels in courses that follow the ring.
+//! - [`Architecture::tower`]: a round, tapering tower or column of curved
+//!   blocks (a lighthouse, a pillar, a spire), whole, sheared clean along a
+//!   slanted plane, or snapped off with a ragged top ([`Tower`], [`Shear`]).
 //!
 //! About 50 triangles a block: give a big monument's pieces a plainer far
 //! level (`World::spawn_lod`). Texture the result like any mesh (a plain
@@ -29,8 +32,10 @@
 //! ```
 
 mod architecture;
+mod tower;
 
 pub use architecture::Architecture;
+pub use tower::{Shear, Tower};
 
 use glam::Vec3;
 
