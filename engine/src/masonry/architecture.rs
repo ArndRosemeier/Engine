@@ -15,9 +15,9 @@ use glam::{Vec2, Vec3};
 /// }
 /// ```
 pub struct Architecture {
-    mesh: Mesh,
-    solids: Vec<(Place, Vec3)>,
-    opening: Option<[Vec3; 4]>,
+    pub(super) mesh: Mesh,
+    pub(super) solids: Vec<(Place, Vec3)>,
+    pub(super) opening: Option<[Vec3; 4]>,
 }
 
 impl Architecture {
