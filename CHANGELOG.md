@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.332 (2026-12-14)
+
+- Liquid shapes: bodies of water made of blobs that melt together (FxLiquid), refracting, tinted by depth, rippling and foaming like the lake; a water spirit and a slime in examples/liquid_shapes
+
 ## 0.331 (2026-12-14)
 
 - Rate chevrons: a small HUD gauge for how fast health or mana refills
