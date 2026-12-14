@@ -688,7 +688,7 @@ impl VoxelTerrainGpu {
         self.present && (!self.drawn.is_empty() || self.far.values().any(|f| !f.hidden))
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         let keys: Vec<NodeKey> = self.nodes.keys().copied().collect();
         for key in keys {
             self.free_node(key);

@@ -493,6 +493,19 @@ impl AudioScene {
         }
     }
 
+    /// After [`crate::World::reset`]: every sound and the music stop (a short
+    /// fade, no click) and the place's acoustics go; the device, master and
+    /// bus volumes and mute stay.
+    pub(crate) fn reset_scene(&mut self) {
+        self.stop_all(0.05);
+        self.stop_music(0.05);
+        self.intensity = 0.0;
+        self.acoustics_override = None;
+        self.acoustics_target = Acoustics::OUTDOORS;
+        self.listener_last = None;
+        self.listener_velocity = Vec3::ZERO;
+    }
+
     /// Whether the sound is still playing (one-shots end by themselves).
     pub fn is_playing(&self, id: SoundId) -> bool {
         self.voices.contains_key(&id.0)

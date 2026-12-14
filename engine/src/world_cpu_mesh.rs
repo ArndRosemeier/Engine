@@ -52,6 +52,11 @@ pub(crate) struct CpuMeshState {
 }
 
 impl CpuMeshState {
+    /// After [`World::reset`]: the policy stays, nothing of the old scene waits.
+    pub(crate) fn forget_scene(&mut self) {
+        self.pending.clear();
+    }
+
     pub(crate) fn spawned(&mut self, id: EntityId) {
         if self.policy == CpuMeshes::Release {
             self.pending.insert(id);

@@ -433,6 +433,13 @@ pub(crate) struct CrowdGpu {
 }
 
 impl CrowdGpu {
+    /// After `World::reset`: no crowd of the old scene is drawn again (they
+    /// are keyed by index and model address, which new ones may reuse).
+    pub fn forget(&mut self) {
+        self.draws.clear();
+        self.preps.retain(|_| false);
+    }
+
     /// Video memory of the crowds' vertex and index buffers (bytes).
     pub fn buffer_bytes(&self) -> u64 {
         self.draws

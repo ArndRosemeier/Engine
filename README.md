@@ -1598,6 +1598,20 @@ as one. Run the same save or confirmation flow as your Quit command, then
 call `world.request_exit()` when ready. The window stays open if you cancel.
 Set `world.set_escape_quits(false)` separately if Escape opens your menu.
 
+**Back to the menu without restarting:** `world.reset()` starts the world
+afresh, as a new program would have it: entities and components, models,
+lamps, terrain and the world stream, water, sky and weather, physics,
+characters, navigation, crowds, spaces, particles and effects, decals,
+prefabs, textures and materials go, and playing sounds stop. The program's
+settings stay: the startup `Settings`, the display and quality settings as
+they are now, close and Escape handling, the loading screen, the hitch log,
+the sound device with its volumes and mute, the game clock and a verify run's
+checks. Ids keep counting, so an old `EntityId` is an error afterwards, never
+another thing; the renderer drops every GPU copy of the old scene before the
+next frame, and the old scene is freed on a background thread. Drop your own
+state of the session with it (keep it in one value you replace), then build
+the menu again as on the first frame. `world.generation()` counts resets.
+
 **Windows and input in the skinned UI.** Every window, book and modal
 question goes through `ui.window(Window::titled(id, rect, "Cheats"))`
 (`Window::book(id, rect, spread)`, `Window::glass(id, rect, radii)`,

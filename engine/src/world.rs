@@ -88,6 +88,8 @@ mod world_lod_quality;
 mod world_lod_residency;
 #[path = "world_physics.rs"]
 mod world_physics;
+#[path = "world_reset.rs"]
+mod world_reset;
 #[path = "world_resources.rs"]
 mod world_resources;
 #[path = "world_sim.rs"]
@@ -1422,6 +1424,9 @@ pub struct World {
     tone_map: ToneMap,
     grass: f32,
     auto_tune: Option<crate::quality::AutoTune>,
+    /// How many times the world was reset ([`World::reset`]); the renderer
+    /// drops the old scene's GPU copies when it changes.
+    generation: u64,
 }
 
 impl Default for World {
@@ -1629,6 +1634,7 @@ impl Default for World {
             tone_map: ToneMap::default(),
             grass: 1.0,
             auto_tune: None,
+            generation: 0,
         }
     }
 }

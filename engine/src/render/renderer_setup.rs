@@ -631,6 +631,7 @@ impl Renderer {
             non_opaque_albedo: HashSet::new(),
             audit_frame: 0,
             reupload_seen: (0, 0),
+            world_generation: 0,
             gpu_check_seen: 0,
             rebuild_seen: (0, 0),
             gpu_materials: HashMap::new(),
