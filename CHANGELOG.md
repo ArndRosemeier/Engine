@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.334 (2026-12-15)
+
+- Masonry walls show their stones again: the mortar sat in front of the worn block edges and covered all but each block's middle (dark walls flecked with pale dots)
+
 ## 0.333 (2026-12-14)
 
 - Garment and model textures saved as grey with transparency (R8G8) load instead of stopping the game

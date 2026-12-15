@@ -249,7 +249,7 @@ impl Architecture {
         }
         let mut mesh = Mesh::new();
         for blk in &l.blocks {
-            add_block(&mut mesh, blk, m)?;
+            add_block(&mut mesh, blk, m, f32::INFINITY)?;
         }
         add_core(&mut mesh, t, m.depth, fill_below)?;
         finish(&mut mesh, seed);
