@@ -635,6 +635,15 @@ haystacks are in `settlement::solids::town_solids`, and
 `draw::spawn_town_solids_on(world, &plan, interiors, &height)` adds the
 fences or hedges round the back yards too.
 
+### Standalone walk-in buildings
+
+For an estate or a single framed house, use `building::open_building_mesh` for
+the shell. Pass one `interior::plan_interior` result to both
+`interior::interior_mesh` and `solids::append_open_building_solids`. The latter
+appends the walls, floors, stairs, furniture, landing and approach to your
+collision boxes in the building's world frame. This works even for buildings
+a town would keep closed. These modules live under `engine::settlement`.
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,
