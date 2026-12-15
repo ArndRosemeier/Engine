@@ -1,3 +1,5 @@
+#[cfg(all(test, target_os = "linux"))]
+mod adaptive_gpu;
 mod audit;
 pub(crate) mod clipmap;
 mod cloud_shadow;
@@ -21,7 +23,7 @@ mod instance_cull;
 mod instance_tally;
 mod lens_gpu;
 mod lights;
-mod material;
+pub(crate) mod material;
 mod material_table;
 mod mega_instance;
 mod mipgen;
@@ -89,6 +91,7 @@ mod renderer_frame;
 mod renderer_gpu_sync;
 mod renderer_opaque;
 mod renderer_portals;
+mod renderer_reset;
 mod renderer_setup;
 mod renderer_shadows;
 mod renderer_space;
@@ -1145,7 +1148,7 @@ pub struct Renderer {
     /// Per model (same key): how far its skin reaches from its joints.
     skinned_reach: HashMap<usize, Arc<skinned::SkinReach>>,
     /// Models met for the first time, prepared on a background thread.
-    skin_prep: crate::parallel::Beside<usize, skinned::SkinPrep>,
+    skin_prep: crate::parallel::Beside<(usize, skinned::SkinTier), skinned::SkinPrep>,
     /// Characters' maps, one GPU copy per content (see [`material::MapCache`]).
     skinned_maps: material::MapCache,
     /// Keeps the GPU mip generator registered for this device.
@@ -1162,6 +1165,8 @@ pub struct Renderer {
     audit_frame: u64,
     /// The world's re-upload requests already carried out.
     reupload_seen: (u64, u64),
+    /// The world's generation last synced (see `World::reset`).
+    world_generation: u64,
     gpu_check_seen: u64,
     rebuild_seen: (u64, u64),
     gpu_materials: HashMap<MaterialId, GpuTerrainMaterial>,

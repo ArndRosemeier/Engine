@@ -510,7 +510,7 @@ fn tube(
         let mut r = b.rad[i];
         let y = c.y;
         if let Some(t) = trunk {
-            r *= 1.0 + t.flare * (-y.max(0.0) / 0.45).exp();
+            r *= 1.0 + t.flare * (-y.max(0.0) / t.flare_m).exp();
         }
         let w = (b.d0 + b.arc[i]) / max_path;
         let mut occ = 0.0;
@@ -529,7 +529,8 @@ fn tube(
             if let Some(t) = trunk.filter(|t| t.lobes > 0.0) {
                 let k = noise2(0x7ee5, ca * 1.3 + seed as f32 * 0.01, y * 0.35) * 0.6
                     + noise2(0x7ee5, sa * 2.1, y * 0.9 + 4.2) * 0.4;
-                rr *= 1.0 + t.lobes * k * (1.0 + 1.5 * (-y.max(0.0) / 0.8).exp());
+                rr *= 1.0
+                    + t.lobes * k * (1.0 + 1.5 * (-y.max(0.0) / (0.8 * t.flare_m / 0.45)).exp());
             }
             part.vert(
                 c + nn * rr,
@@ -925,7 +926,7 @@ fn build_curtains(cfg: &SpeciesCfg, sk: &Skeleton, rng: &mut Rng, keep: f32) -> 
         }
         let (tip, _, _) = b.sample(1.0);
         let dist = (horiz(tip).length() / env.rx.max(0.1)).clamp(0.0, 1.0);
-        let hem = 0.3 + 2.7 * (1.0 - dist).powf(1.5) + rng.range(0.0, 0.9);
+        let hem = cfg.hem_m + 0.3 + 2.7 * (1.0 - dist).powf(1.5) + rng.range(0.0, 0.9);
         // A few tresses never formed: gaps to see the trunk through.
         let bare = rng.chance(0.14) || (dist < 0.35 && rng.chance(0.7));
         tresses.push(Tress { from, hem, bare });

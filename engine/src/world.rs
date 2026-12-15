@@ -88,6 +88,8 @@ mod world_lod_quality;
 mod world_lod_residency;
 #[path = "world_physics.rs"]
 mod world_physics;
+#[path = "world_reset.rs"]
+mod world_reset;
 #[path = "world_resources.rs"]
 mod world_resources;
 #[path = "world_sim.rs"]
@@ -1219,6 +1221,7 @@ pub struct World {
     /// the game creates (`create_texture_rgba`) are never in here.
     auto_textures: HashSet<TextureId>,
     /// The renderer's last count (see [`crate::census`]).
+    pub(crate) memory_budget: crate::memory_budget::MemoryBudget,
     gpu_census: crate::census::GpuCensus,
     /// An entity holding an auto texture went away: sweep next tick.
     texture_sweep: bool,
@@ -1407,6 +1410,7 @@ pub struct World {
     auto_audio: world_audio::AutoAudio,
     ribbons: RibbonWorld,
     fx_volumes: crate::fx_volumes::FxVolumes,
+    fx_liquids: crate::fx_liquids::FxLiquids,
     local_fog: crate::local_fog::LocalFogs,
     body_fx: crate::body_fx::BodyFxs,
     fx_lines: crate::fx_lines::FxLines,
@@ -1421,6 +1425,9 @@ pub struct World {
     tone_map: ToneMap,
     grass: f32,
     auto_tune: Option<crate::quality::AutoTune>,
+    /// How many times the world was reset ([`World::reset`]); the renderer
+    /// drops the old scene's GPU copies when it changes.
+    generation: u64,
 }
 
 impl Default for World {
@@ -1505,6 +1512,7 @@ impl Default for World {
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
             texture_by_content: HashMap::new(),
             auto_textures: HashSet::new(),
+            memory_budget: Default::default(),
             gpu_census: Default::default(),
             texture_sweep: false,
             texture_updates: Vec::new(),
@@ -1614,6 +1622,7 @@ impl Default for World {
             auto_audio: Default::default(),
             ribbons: RibbonWorld::default(),
             fx_volumes: crate::fx_volumes::FxVolumes::default(),
+            fx_liquids: crate::fx_liquids::FxLiquids::default(),
             local_fog: crate::local_fog::LocalFogs::default(),
             body_fx: crate::body_fx::BodyFxs::default(),
             fx_lines: crate::fx_lines::FxLines::default(),
@@ -1627,6 +1636,7 @@ impl Default for World {
             tone_map: ToneMap::default(),
             grass: 1.0,
             auto_tune: None,
+            generation: 0,
         }
     }
 }
@@ -1671,6 +1681,14 @@ impl World {
     }
     pub fn fx_volumes(&self) -> &crate::fx_volumes::FxVolumes {
         &self.fx_volumes
+    }
+    /// Liquid shapes: bodies of water made of blobs that melt together
+    /// ([`crate::FxLiquid`]), shaded like the lakes.
+    pub fn fx_liquids_mut(&mut self) -> &mut crate::fx_liquids::FxLiquids {
+        &mut self.fx_liquids
+    }
+    pub fn fx_liquids(&self) -> &crate::fx_liquids::FxLiquids {
+        &self.fx_liquids
     }
     /// Fog that sits in places: ground mist, haze in a hall, a fog bank
     /// ([`crate::LocalFog`]), lit by the sun, sky and lamps.

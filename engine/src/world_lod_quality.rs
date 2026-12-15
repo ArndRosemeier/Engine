@@ -496,7 +496,10 @@ impl World {
     /// within the current [`Self::set_quality`] preset: render scale first
     /// (down to [`Self::set_min_render_scale`]; TAA rebuilds the detail),
     /// then LOD distances, then GI, then AO. The game's own
-    /// [`Self::set_render_scale`] is the most it draws at. `None` stops tuning and leaves things as they are.
+    /// [`Self::set_render_scale`] is the most it draws at. Sustained render
+    /// pressure can also shrink distant character and ground maps. `None`
+    /// stops FPS tuning and removes its texture reduction. Driver memory
+    /// pressure and distance still apply.
     /// See [`crate::quality`].
     pub fn set_target_fps(&mut self, fps: Option<f32>) -> EngineResult<()> {
         match fps {

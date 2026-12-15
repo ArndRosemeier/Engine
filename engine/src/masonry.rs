@@ -13,6 +13,9 @@
 //! - [`masonry_arch`]: a semicircular arch in a square frame, the springing
 //!   at `y = 0`, the opening centred on x: a ring of wedge-shaped voussoirs
 //!   with a keystone, and the spandrels in courses that follow the ring.
+//! - [`Architecture::tower`]: a round, tapering tower or column of curved
+//!   blocks (a lighthouse, a pillar, a spire), whole, sheared clean along a
+//!   slanted plane, or snapped off with a ragged top ([`Tower`], [`Shear`]).
 //!
 //! About 50 triangles a block: give a big monument's pieces a plainer far
 //! level (`World::spawn_lod`). Texture the result like any mesh (a plain
@@ -29,8 +32,10 @@
 //! ```
 
 mod architecture;
+mod tower;
 
 pub use architecture::Architecture;
+pub use tower::{Shear, Tower};
 
 use glam::Vec3;
 
@@ -301,7 +306,7 @@ pub fn masonry_box(size: Vec3, m: &Masonry, seed: u32) -> EngineResult<Mesh> {
     }
     let mut mesh = Mesh::new();
     for blk in &l.blocks {
-        add_block(&mut mesh, blk, m)?;
+        add_block(&mut mesh, blk, m, f32::INFINITY)?;
     }
     add_core_box(&mut mesh, Vec3::new(hw - b, h - b, hd - b))?;
     // The corners stand outside the core: posts close them just behind the
@@ -408,7 +413,7 @@ pub fn masonry_arch(size: Vec3, m: &Masonry, seed: u32) -> EngineResult<Mesh> {
     }
     let mut mesh = Mesh::new();
     for blk in &l.blocks {
-        add_block(&mut mesh, blk, m)?;
+        add_block(&mut mesh, blk, m, f32::INFINITY)?;
     }
     let core = hd - m.depth.min(hd * 0.9);
     add_core_arch(&mut mesh, hw, h, core, outer)?;
@@ -435,7 +440,10 @@ fn tri(c: &[Vec3; 8], p: Vec3) -> Vec3 {
 }
 
 /// A block as six 2 x 2 faces, their edges worn back by the chamfer.
-fn add_block(mesh: &mut Mesh, b: &Block, m: &Masonry) -> EngineResult<()> {
+/// `sink`: how far a worn edge may fall back behind its face (m); a block set
+/// in mortar keeps it shallower than the mortar's own set-back, or the mortar
+/// shows over the stone.
+fn add_block(mesh: &mut Mesh, b: &Block, m: &Masonry, sink: f32) -> EngineResult<()> {
     let n = 2usize;
     let centre = b.c.iter().copied().sum::<Vec3>() / 8.0;
     for axis in 0..3 {
@@ -444,6 +452,9 @@ fn add_block(mesh: &mut Mesh, b: &Block, m: &Masonry) -> EngineResult<()> {
                 continue;
             }
             let (ua, va) = ((axis + 1) % 3, (axis + 2) % 3);
+            let mut mid = Vec3::splat(0.5);
+            mid[axis] = side as f32;
+            let out = (tri(&b.c, mid) - centre).normalize_or_zero();
             let mut pts = Vec::with_capacity((n + 1) * (n + 1));
             for jv in 0..=n {
                 for iu in 0..=n {
@@ -463,7 +474,12 @@ fn add_block(mesh: &mut Mesh, b: &Block, m: &Masonry) -> EngineResult<()> {
                                 pull *= extra;
                             }
                         }
-                        q += (centre - q).normalize_or_zero() * pull;
+                        let mut v = (centre - q).normalize_or_zero() * pull;
+                        let back = -v.dot(out);
+                        if back > sink {
+                            v += out * (back - sink);
+                        }
+                        q += v;
                     }
                     pts.push(q);
                 }

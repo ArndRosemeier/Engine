@@ -7,9 +7,58 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.328 (2026-12-15)
+## 0.340 (2026-12-15)
 
-- Ponds and rivers on the land no longer flood caves and vaults far below them: a character there stopped swimming for a moment under surface water
+- Standalone buildings can share one interior plan for rendering and collision, including furniture and entrance steps
+
+## 0.339 (2026-12-15)
+
+- Bald cypress: a swamp tree on a flared, fluted foot, hung with curtains of Spanish moss
+
+## 0.338 (2026-12-15)
+
+- Footstep moments measured from each walk or run clip (AnimatedModel::footfalls), so steps sound where the feet land
+
+## 0.337 (2026-12-15)
+
+- Improve hair and alpha-cutout rendering with alpha-weighted coverage-preserving mipmaps, alpha-tested skinned shadows, richer Kajiya-Kay strand shading, and border-locked cutout LODs.
+
+## 0.336 (2026-12-15)
+
+- Spell layers spiral around a hand, projectile or target, and cast effects now grow throughout the charge.
+
+## 0.335 (2026-12-15)
+
+- Opt into flowing filaments in fire and cloud, fine wavelets and torn foam on liquid, with texture size in metres that holds steady as a shape stretches.
+
+## 0.334 (2026-12-15)
+
+- Masonry walls show their stones again: the mortar sat in front of the worn block edges and covered all but each block's middle (dark walls flecked with pale dots)
+
+## 0.333 (2026-12-14)
+
+- Garment and model textures saved as grey with transparency (R8G8) load instead of stopping the game
+
+## 0.332 (2026-12-14)
+
+- Liquid shapes: bodies of water made of blobs that melt together (FxLiquid), refracting, tinted by depth, rippling and foaming like the lake; a water spirit and a slime in examples/liquid_shapes
+
+## 0.331 (2026-12-14)
+
+- Rate chevrons: a small HUD gauge for how fast health or mana refills
+
+## 0.330 (2026-12-14)
+
+- World::reset starts the world afresh while the program runs (back to a game's menu without a restart): the scene goes, settings and the sound device stay, ids keep counting, and the renderer drops every GPU copy of the old scene
+
+## 0.329 (2026-12-14)
+
+- Round masonry towers, columns and spires: whole, sheared clean along a slanted plane, or snapped off (Architecture::tower)
+
+## 0.328 (2026-12-14)
+
+- Distant characters use smaller textures. When video memory gets tight, the engine also compacts animated meshes, releases distant building detail sooner and streams a coarser horizon.
+- Automatic quality now adjusts ground and character texture resolution during sustained rendering slowdowns and restores detail as performance recovers.
 
 ## 0.327 (2026-12-14)
 

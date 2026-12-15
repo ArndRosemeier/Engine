@@ -743,6 +743,12 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         }
         if mat.strand.x > 0.0 {
             look.strand = vec4<f32>(uv_direction_frame(n, frame, mat.strand.y), mat.strand.x);
+            let s_a = sin(mat.strand.y);
+            let c_a = cos(mat.strand.y);
+            let across = -in.uv.x * s_a + in.uv.y * c_a;
+            let along = in.uv.x * c_a + in.uv.y * s_a;
+            look.strand_shift = sin(across * 95.0 + sin(along * 12.0) * 1.4) * 0.075
+                + sin(across * 213.0 + along * 5.0) * 0.035;
         }
     }
     let orm = material_orm_grad(in.uv, duv_x_lod, duv_y_lod);
@@ -1186,8 +1192,8 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            mesh,
-            material,
+            &mesh.indices,
+            (material.albedo.as_ref(), &material.maps),
             vertex_buf,
             0,
             vertices.len() as u32,
@@ -1206,7 +1212,7 @@ impl GpuSkinnedMesh {
         material_sampler: &wgpu::Sampler,
         neutral: &NeutralMaps,
         cache: &mut MapCache,
-        mesh: &SkinMesh,
+        surface: &SkinSurface,
         vertices: &[StaticSkinnedVertex],
         vertex_offset: u32,
         solid: bool,
@@ -1230,8 +1236,8 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            mesh,
-            mesh,
+            &surface.indices,
+            (surface.albedo.as_ref(), &surface.maps),
             vertex_buf,
             vertex_offset,
             vertices.len() as u32,
@@ -1248,8 +1254,8 @@ impl GpuSkinnedMesh {
         material_sampler: &wgpu::Sampler,
         neutral: &NeutralMaps,
         cache: &mut MapCache,
-        mesh: &SkinMesh,
-        material: &SkinMesh,
+        base: &[u32],
+        material: (Option<&crate::mesh::AlbedoMap>, &crate::mesh::MaterialMaps),
         vertex_buf: wgpu::Buffer,
         vertex_offset: u32,
         vertex_count: u32,
@@ -1257,8 +1263,8 @@ impl GpuSkinnedMesh {
         lods: &[Vec<u32>],
     ) -> Self {
         // The detail levels follow the mesh's own indices.
-        let mut indices = mesh.indices.clone();
-        let full = 0..mesh.indices.len() as u32;
+        let mut indices = base.to_vec();
+        let full = 0..base.len() as u32;
         let mut levels = [full.clone(), full.clone(), full.clone(), full];
         for (k, lod) in lods.iter().take(3).enumerate() {
             let start = indices.len() as u32;
@@ -1285,13 +1291,13 @@ impl GpuSkinnedMesh {
             material_sampler,
             neutral,
             cache,
-            material.albedo.as_ref(),
-            &material.maps,
+            material.0,
+            material.1,
         );
         Self {
             vertex_buf,
             index_buf,
-            index_count: mesh.indices.len() as u32,
+            index_count: base.len() as u32,
             vertex_offset,
             vertex_count,
             solid,
@@ -1316,6 +1322,11 @@ impl GpuSkinnedMesh {
 /// wearing that model.
 #[derive(Clone)]
 pub struct GpuSkinnedModel {
+    pub tier: SkinTier,
+    pub source_size: (u32, usize),
+    /// Keep the pointer key unique even if a game replaces the last Arc
+    /// between renderer syncs.
+    pub _source: std::sync::Weak<AnimatedModel>,
     pub meshes: Vec<GpuSkinnedMesh>,
     /// Packed bind-pose positions, normals, joints, weights and morph rows for
     /// every submesh, read by `cs_skin`.
@@ -1395,11 +1406,16 @@ fn append_skin_sources(mesh: &SkinMesh, morph_rows: &[u32], out: &mut Vec<SkinSo
     }
 }
 
+#[path = "skin_budget.rs"]
+mod skin_budget;
+pub(super) use skin_budget::{estimate_skin_bytes, SkinSurface, SkinTier};
+
 /// Everything a model's first drawing needs that is only arithmetic: its
 /// static and compute-skinning vertices, solid/cutout tags, morph table, LODs,
 /// reach, and map hashes. Made on a background thread when the renderer first
 /// meets the model.
 pub struct SkinPrep {
+    pub surfaces: Vec<SkinSurface>,
     pub static_vertices: Vec<Vec<StaticSkinnedVertex>>,
     pub source_vertices: Vec<SkinSourceVertex>,
     pub vertex_offsets: Vec<u32>,
@@ -1414,7 +1430,7 @@ pub struct SkinPrep {
 }
 
 impl SkinPrep {
-    pub fn of(model: &AnimatedModel) -> Self {
+    pub fn of(model: &AnimatedModel, tier: SkinTier) -> Self {
         model.prepare();
         let (rows, morph_table) = morph_table(model);
         let mut static_vertices = Vec::with_capacity(model.meshes.len());
@@ -1443,7 +1459,8 @@ impl SkinPrep {
             solid.push(skin_mesh_is_solid(m));
         }
         let lods = model.meshes.iter().map(skin_lods).collect();
-        Self {
+        let mut prep = Self {
+            surfaces: Vec::new(),
             static_vertices,
             source_vertices,
             vertex_offsets,
@@ -1453,7 +1470,9 @@ impl SkinPrep {
             cloth_binds,
             cloth_particles: model.cloth.as_ref().map_or(0, |c| c.particles() as u32),
             reach: Arc::new(SkinReach::of(model)),
-        }
+        };
+        prep.adapt(model, tier);
+        prep
     }
 }
 
@@ -1472,10 +1491,13 @@ pub fn skin_level(footprint: f32) -> usize {
 }
 
 /// Coarser index lists over `mesh`'s own vertices for skin detail levels
-/// 1 to 3: about a half, a quarter and an eighth of the triangles, each
-/// stopping early where the surface would move more than its
-/// [`SKIN_LOD_ERROR`].
+/// 1 to 3: about a half, a quarter and an eighth of the triangles on solid
+/// meshes, each stopping early where the surface would move more than its
+/// [`SKIN_LOD_ERROR`]. Cutout submeshes (`!skin_mesh_is_solid`, such as hair
+/// cards and lashes) lock open card borders and step down more gently so
+/// disconnected micro-cards do not collapse into bald holes.
 pub fn skin_lods(mesh: &SkinMesh) -> Vec<Vec<u32>> {
+    let solid = skin_mesh_is_solid(mesh);
     let mut out: Vec<Vec<u32>> = Vec::with_capacity(3);
     let tris = mesh.indices.len() / 3;
     if tris < 64 || mesh.positions.is_empty() {
@@ -1486,15 +1508,28 @@ pub fn skin_lods(mesh: &SkinMesh) -> Vec<Vec<u32>> {
         return out;
     };
     let scale = meshopt::simplify_scale(&adapter).max(1e-6);
+    let (fractions, options, err_scale) = if solid {
+        (
+            [(1usize, 0.5f32), (2, 0.25), (3, 0.125)],
+            meshopt::SimplifyOptions::None,
+            1.0f32,
+        )
+    } else {
+        (
+            [(1usize, 0.75f32), (2, 0.5), (3, 0.3)],
+            meshopt::SimplifyOptions::LockBorder,
+            0.5f32,
+        )
+    };
     let mut prev: &[u32] = &mesh.indices;
-    for (level, fraction) in [(1usize, 0.5f32), (2, 0.25), (3, 0.125)] {
+    for (level, fraction) in fractions {
         let target = ((tris as f32 * fraction) as usize).max(16) * 3;
         let cut = meshopt::simplify(
             prev,
             &adapter,
             target,
-            SKIN_LOD_ERROR[level] / scale,
-            meshopt::SimplifyOptions::None,
+            SKIN_LOD_ERROR[level] * err_scale / scale,
+            options,
             None,
         );
         let keep = if cut.is_empty() || cut.len() * 10 > prev.len() * 9 {
@@ -2035,6 +2070,72 @@ mod tests {
         assert!(
             !skin_mesh_is_solid(&mesh),
             "translucent vertex color is not solid"
+        );
+    }
+
+    #[test]
+    fn cutout_skin_lods_preserve_disconnected_hair_cards() {
+        // 48 disconnected 2-triangle micro-cards (96 tris), like a scalp of hair cards.
+        let mut mesh = crate::anim::tests::morph_model(Vec::new(), &[]).meshes[0].clone();
+        mesh.positions.clear();
+        mesh.normals.clear();
+        mesh.colors.clear();
+        mesh.uvs.clear();
+        mesh.joints.clear();
+        mesh.weights.clear();
+        mesh.indices.clear();
+        let cards = 48u32;
+        for c in 0..cards {
+            let x = (c % 8) as f32 * 0.04;
+            let z = (c / 8) as f32 * 0.04;
+            let base = mesh.positions.len() as u32;
+            mesh.positions.extend([
+                Vec3::new(x, 0.0, z),
+                Vec3::new(x + 0.03, 0.0, z),
+                Vec3::new(x + 0.03, 0.06, z + 0.005),
+                Vec3::new(x, 0.06, z + 0.005),
+            ]);
+            mesh.normals.extend([Vec3::Z; 4]);
+            mesh.colors.extend([glam::Vec4::ONE; 4]);
+            mesh.uvs
+                .extend([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+            mesh.joints.extend([[0; 4]; 4]);
+            mesh.weights.extend([[1.0, 0.0, 0.0, 0.0]; 4]);
+            mesh.indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+
+        // Solid version: unrestricted simplification collapses cards aggressively.
+        assert!(skin_mesh_is_solid(&mesh));
+        let solid_lods = skin_lods(&mesh);
+        assert_eq!(solid_lods.len(), 3);
+
+        // Cutout hair-card version (alpha < 255): LockBorder keeps every open
+        // micro-card border intact so LOD 1..3 never punch bald holes.
+        mesh.albedo = Some(crate::mesh::AlbedoMap {
+            width: 2,
+            height: 1,
+            rgba: vec![200, 160, 120, 255, 0, 0, 0, 0].into(),
+        });
+        assert!(!skin_mesh_is_solid(&mesh));
+        let cutout_lods = skin_lods(&mesh);
+        assert_eq!(cutout_lods.len(), 3);
+        for (level, (cutout, solid)) in cutout_lods.iter().zip(&solid_lods).enumerate() {
+            assert_eq!(
+                cutout.len(),
+                mesh.indices.len(),
+                "cutout level {} must preserve disconnected card borders",
+                level + 1
+            );
+            assert!(
+                cutout.len() >= solid.len(),
+                "cutout level {} kept fewer indices than solid",
+                level + 1
+            );
+        }
+        assert!(
+            solid_lods[2].len() < cutout_lods[2].len(),
+            "solid LOD 3 should still simplify more aggressively than cutout"
         );
     }
 

@@ -531,6 +531,13 @@ impl Renderer {
             mesh_mib: mesh_bytes >> 20,
             texture_mib: texture_bytes >> 20,
             character_mib: (people + people_maps) >> 20,
+            character_map_mib: people_maps >> 20,
+            compact_models: self
+                .gpu_skinned_meshes
+                .values()
+                .filter(|model| model.tier.level > 0)
+                .count(),
+            ground_layer_mib: self.ground_paint.layer_bytes() >> 20,
             allocated_mib: self
                 .device
                 .generate_allocator_report()

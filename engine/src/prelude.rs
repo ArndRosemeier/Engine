@@ -36,6 +36,7 @@ pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};
 pub use crate::fx_lines::{shapes, FxLine, FxLineId, FxLines};
+pub use crate::fx_liquids::{FxLiquid, FxLiquidId, FxLiquids, LiquidBlob};
 pub use crate::fx_roots::{root_mesh, RootSpec};
 pub use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId, FxVolumes};
 pub use crate::grading::{ColorGrade, ColorMix, FogVolume, FogVolumeId, VolumeFog};
@@ -60,7 +61,7 @@ pub use crate::living_lights::{
 pub use crate::loading_screen::{LoadingFrame, LoadingScreen, LoadingStats};
 pub use crate::local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs};
 pub use crate::lod::{LodId, LodLevel};
-pub use crate::masonry::{masonry_arch, masonry_box, Architecture, Masonry};
+pub use crate::masonry::{masonry_arch, masonry_box, Architecture, Masonry, Shear, Tower};
 pub use crate::mesh::{
     EyeLook, Growth, Mesh, PointId, PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
 };
@@ -119,8 +120,8 @@ pub use crate::townsfolk::{LifeTownId, LookId, PersonLook, PersonView, Townsfolk
 pub use crate::ui::{UiFrame, UiPanel};
 pub use crate::ui_skin::{
     AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, InkMark, InkWords, LabelSide,
-    MapPin, MenuBarHit, MenuBarLayout, MenuIcon, Portrait, SkinUi, SlotView, Target, Tooltip,
-    UiSkin,
+    MapPin, MenuBarHit, MenuBarLayout, MenuIcon, Portrait, RateChevrons, SkinUi, SlotView, Target,
+    Tooltip, UiSkin,
 };
 pub use crate::vegetation::{
     deadwood_model_charred, deadwood_model_mossy, fern_model, hedge_model, log_model, reed_model,

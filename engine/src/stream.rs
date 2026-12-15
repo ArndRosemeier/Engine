@@ -518,6 +518,7 @@ enum JobOut {
     },
     Far {
         key: FarTileKey,
+        cells: usize,
         mesh: Arc<FarTileMesh>,
     },
     Tile {
@@ -1042,7 +1043,8 @@ pub struct WorldStream {
     edits: HashMap<IVec3, EditedChunk>,
     seen_layout: u64,
     // Far terrain.
-    far_built: HashMap<FarTileKey, Arc<FarTileMesh>>,
+    far_built: HashMap<FarTileKey, (usize, Arc<FarTileMesh>)>,
+    coarse_horizon: bool,
     far_shown: HashSet<FarTileKey>,
     far_wanted: Vec<FarTileKey>,
     // Populated tiles.
@@ -1130,6 +1132,7 @@ impl WorldStream {
             edits: HashMap::new(),
             seen_layout: u64::MAX,
             far_built: HashMap::new(),
+            coarse_horizon: false,
             far_shown: HashSet::new(),
             far_wanted: Vec::new(),
             tiles: HashMap::new(),
@@ -1320,7 +1323,11 @@ impl WorldStream {
             .last_plan_focus
             .is_none_or(|p| p.distance_squared(focus) > tol_sq);
         let views_changed = self.views != self.last_plan_views;
-        let need_plan = received
+        let coarse = world.memory_pressure() >= crate::memory_budget::Pressure::Tight;
+        let changed = self.coarse_horizon != coarse;
+        self.coarse_horizon = coarse;
+        let need_plan = changed
+            || received
             || focus_moved
             || views_changed
             || has_terrain != self.had_terrain
@@ -1438,9 +1445,9 @@ impl WorldStream {
                     self.inflight.remove(&JobKey::Block(block));
                     self.ready_blocks.push((block, chunks));
                 }
-                JobOut::Far { key, mesh } => {
+                JobOut::Far { key, cells, mesh } => {
                     self.inflight.remove(&JobKey::Far(key));
-                    self.far_built.insert(key, mesh);
+                    self.far_built.insert(key, (cells, mesh));
                 }
                 JobOut::Tile { coord, tile } => {
                     self.inflight.remove(&JobKey::Tile(coord));
@@ -1696,7 +1703,12 @@ impl WorldStream {
         let mut ranked: Vec<(f32, JobKey)> = Vec::new();
         let views = self.view_points();
         for k in far.leaves.iter().copied() {
-            if self.far_built.contains_key(&k) {
+            if let Some((cells, _)) = self.far_built.get(&k) {
+                // Quality changes are optional. Keep the old surface until
+                // the replacement is ready and put coverage jobs first.
+                if *cells != self.far_cells(k) {
+                    ranked.push((1.0e8 + self.far_nearest(k, f, &views), JobKey::Far(k)));
+                }
                 continue;
             }
             let d = self.far_nearest(k, f, &views);
@@ -1738,6 +1750,7 @@ impl WorldStream {
         }
         ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
         jobs.extend(ranked.into_iter().map(|(_, j)| j));
+        let mut replacements = 0;
         for job in jobs {
             if self.inflight.len() >= max {
                 break;
@@ -1745,14 +1758,33 @@ impl WorldStream {
             if self.inflight.contains(&job) {
                 continue;
             }
+            if matches!(job, JobKey::Far(k) if self.far_built.contains_key(&k)) {
+                if replacements >= 2 {
+                    continue;
+                }
+                replacements += 1;
+            }
             self.spawn_job(job);
+        }
+    }
+
+    // Keep the voxel transition and its first ring at the original density.
+    // Tile keys, the height function and the collision world stay identical.
+    fn far_cells(&self, key: FarTileKey) -> usize {
+        if self.coarse_horizon && key.level >= 2 {
+            (self.settings.far_cells / 2).max(2)
+        } else {
+            self.settings.far_cells
         }
     }
 
     fn spawn_job(&mut self, job: JobKey) {
         self.inflight.insert(job);
         let gen = self.gen.clone();
-        let settings = self.settings.clone();
+        let mut settings = self.settings.clone();
+        if let JobKey::Far(key) = job {
+            settings.far_cells = self.far_cells(key);
+        }
         let tx = self.tx.clone();
         self.pool.spawn(move || {
             let out = match job {
@@ -1762,6 +1794,7 @@ impl WorldStream {
                 },
                 JobKey::Far(key) => JobOut::Far {
                     key,
+                    cells: settings.far_cells,
                     mesh: Arc::new(build_far(&*gen, &settings, key)),
                 },
                 JobKey::Tile(coord) => JobOut::Tile {
@@ -1891,9 +1924,16 @@ impl WorldStream {
         for key in self.far_shown.difference(&shown_set) {
             terrain.remove_far_tile(*key);
         }
-        for key in shown_set.difference(&self.far_shown) {
-            if let Some(mesh) = self.far_built.get(key) {
-                terrain.set_far_tile(*key, mesh.clone());
+        for key in &shown_set {
+            if let Some((_, mesh)) = self.far_built.get(key) {
+                if !terrain
+                    .far_tiles()
+                    .tiles
+                    .get(key)
+                    .is_some_and(|old| Arc::ptr_eq(old, mesh))
+                {
+                    terrain.set_far_tile(*key, mesh.clone());
+                }
             }
         }
         self.far_shown = shown_set;
@@ -2501,6 +2541,50 @@ mod tests {
     use super::*;
     use crate::color::rgb;
     use crate::mesh::Shape;
+
+    #[test]
+    fn horizon_replacements_keep_the_same_footprint_and_the_old_tile_until_ready() {
+        let mut stream = WorldStream::new(
+            TestWorld {
+                model: None,
+                water: false,
+            },
+            StreamSettings {
+                threads: 1,
+                far_cells: 8,
+                ..Default::default()
+            },
+        );
+        let key = FarTileKey {
+            level: 2,
+            x: 3,
+            z: -1,
+        };
+        let tree = FarTree {
+            roots: vec![key],
+            leaves: HashSet::from([key]),
+            split: HashSet::new(),
+        };
+        let mut world = World::default();
+        world.set_voxel_terrain(Some(VoxelTerrain::new(Volume::new(1.))));
+        let original = Arc::new(build_far(&*stream.gen, &stream.settings, key));
+        stream.far_built.insert(key, (8, original.clone()));
+        stream.update_far(&mut world, &tree);
+        stream.coarse_horizon = true;
+        assert_eq!(stream.far_cells(FarTileKey { level: 1, ..key }), 8);
+        let mut settings = stream.settings.clone();
+        settings.far_cells = stream.far_cells(key);
+        assert_eq!(settings.far_cells, 4);
+        stream.update_far(&mut world, &tree);
+        let shown = |w: &World| w.voxel_terrain().unwrap().far_tiles().tiles[&key].clone();
+        assert!(Arc::ptr_eq(&shown(&world), &original));
+        let next = Arc::new(build_far(&*stream.gen, &settings, key));
+        assert_eq!(original.footprint, next.footprint);
+        assert!(next.indices.len() < original.indices.len());
+        stream.far_built.insert(key, (4, next.clone()));
+        stream.update_far(&mut world, &tree);
+        assert!(Arc::ptr_eq(&shown(&world), &next));
+    }
 
     /// Gentle hills with a sea below 0 and a model on every tile.
     struct TestWorld {

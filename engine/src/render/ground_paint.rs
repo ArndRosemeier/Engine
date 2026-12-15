@@ -476,7 +476,12 @@ impl ParamsStamp {
     }
 }
 
+#[path = "ground_resolution.rs"]
+mod resolution;
+
 pub(crate) struct GroundPaintGpu {
+    textures: [wgpu::Texture; 3],
+    restoring: Option<resolution::Restore>,
     bind: wgpu::BindGroup,
     /// The sward's grass map and far map.
     swards: [SwardTex; 2],
@@ -497,7 +502,14 @@ pub(crate) struct GroundPaintGpu {
 
 impl GroundPaintGpu {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Self {
-        let arrays = super::clipmap::layer_arrays(device, queue, &[], "ground-paint-layers");
+        let textures = super::clipmap::layer_arrays_from(
+            device,
+            queue,
+            &super::clipmap::layer_mips(&[]),
+            "ground-paint-layers",
+            0,
+        );
+        let arrays = textures.each_ref().map(super::clipmap::layer_view);
         let layer_sampler = super::clipmap::layer_sampler(device);
         let map_sampler = kit::bilinear_sampler(device, "ground-paint-map-sampler");
         let maps = [
@@ -529,6 +541,8 @@ impl GroundPaintGpu {
             map_sampler,
             maps,
             params,
+            textures,
+            restoring: None,
             layers_for: 0,
             params_stamp: None,
             generation: 1,
@@ -616,6 +630,7 @@ impl GroundPaintGpu {
     }
 
     /// Upload what changed: the texture sets, any paint map.
+    #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
         device: &wgpu::Device,
@@ -624,6 +639,7 @@ impl GroundPaintGpu {
         layers: Option<&Arc<GroundLayers>>,
         paint: &[Option<Arc<PaintMap>>; 3],
         sward: Option<Sward<'_>>,
+        world: &crate::World,
     ) {
         let mut rebind = false;
         if let Some(s) = &sward {
@@ -640,10 +656,32 @@ impl GroundPaintGpu {
             let mips = layers
                 .and_then(|l| l.take_mips())
                 .unwrap_or_else(|| super::clipmap::layer_mips(sets));
-            self.arrays =
-                super::clipmap::layer_arrays_from(device, queue, &mips, "ground-paint-layers");
+            self.restoring = None;
+            let skip = sets.first().map_or(0, |set| {
+                let full = super::texcomp::map_bytes(
+                    set.size,
+                    set.size,
+                    set.size.ilog2() + 1,
+                    super::texcomp::wanted(device.features()),
+                ) * sets.len() as u64
+                    * 3;
+                let drop = world
+                    .texture_mip_drop()
+                    .max(world.memory_budget.forecast(full).texture_drop());
+                resolution::skip(set.size, drop)
+            });
+            self.textures = super::clipmap::layer_arrays_from(
+                device,
+                queue,
+                &mips,
+                "ground-paint-layers",
+                skip,
+            );
+            self.arrays = self.textures.each_ref().map(super::clipmap::layer_view);
             self.layers_for = layers_rev;
             rebind = true;
+        } else if let Some(layers) = layers {
+            rebind |= self.resize_layers(device, queue, layers, world);
         }
         for (level, map) in paint.iter().enumerate() {
             let key = map.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);

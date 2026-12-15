@@ -105,6 +105,30 @@ impl TextureLayer {
         })
     }
 
+    /// Reduce the pixel density of the whole set on a loading worker.
+    /// The same area in metres still repeats. All three maps stay aligned.
+    pub fn limit_texture_size(&mut self, max_side: u32) {
+        use crate::render::material::{limit_map, MapKind};
+        if self.size <= max_side.max(1) {
+            return;
+        }
+        let size = self.size;
+        for (bytes, kind) in [
+            (&mut self.albedo, MapKind::Color),
+            (&mut self.normal, MapKind::Normal),
+            (&mut self.orm, MapKind::Data),
+        ] {
+            let mut map = AlbedoMap {
+                width: size,
+                height: size,
+                rgba: bytes.clone(),
+            };
+            limit_map(&mut map, kind, max_side);
+            *bytes = map.rgba;
+            self.size = map.width;
+        }
+    }
+
     /// One of the layer's maps, sharing its bytes.
     fn map(&self, rgba: &MapBytes) -> AlbedoMap {
         AlbedoMap {
@@ -584,6 +608,17 @@ mod tests {
         let normal = |m: &Mesh| maps(m).normal.expect("normal").rgba;
         let orm = |m: &Mesh| maps(m).orm.expect("orm").rgba;
         assert!(normal(&a).shares_with(&normal(&b)) && orm(&a).shares_with(&layer.orm));
+        b.limit_texture_size(2);
+        assert_eq!(rgba(&a).len(), 64);
+        assert_eq!(rgba(&b).len(), 16);
+        assert_eq!(maps(&b).triplanar, 2.0);
+        let mut smaller = layer.clone();
+        smaller.limit_texture_size(2);
+        assert_eq!(smaller.size, 2);
+        assert_eq!(smaller.tile_metres, layer.tile_metres);
+        assert_eq!(smaller.albedo, rgba(&b));
+        assert_eq!(smaller.normal, normal(&b));
+        assert_eq!(smaller.orm, orm(&b));
     }
 
     #[test]

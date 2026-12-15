@@ -12,7 +12,7 @@ use super::dress::{yard_fence_spans, FENCE_POST_TOP};
 use super::farmland::{TownProp, RAIL_SPAN};
 use super::fixtures::fixture_solid;
 use super::interior::{
-    enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorUse,
+    enterable, interior_solids, plan_interior, InteriorFixtureKind, InteriorPlan, InteriorUse,
 };
 use super::town::{BuildingForm, FixtureKind, TownBuilding, TownPlan};
 use super::town_wall::{stretch_stands, TownWall};
@@ -50,12 +50,13 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
     }
     for b in &plan.buildings {
         if interiors && b.form == BuildingForm::Framed && enterable(b) {
-            inside_boxes(b, &mut out);
+            let inside = plan_interior(b, InteriorUse::Own);
+            append_open_building_solids(b, &inside, &mut out);
         } else {
             closed_box(b, &mut out);
-        }
-        if b.form == BuildingForm::Framed {
-            entrance_boxes(b, &mut out);
+            if b.form == BuildingForm::Framed {
+                entrance_boxes(b, &mut out);
+            }
         }
     }
     for f in &plan.fixtures {
@@ -258,8 +259,10 @@ fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     }
 }
 
-fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
-    let plan = plan_interior(b, InteriorUse::Own);
+/// Append collision for one walk-in building, including the porch and
+/// approach. Pass the same plan used to draw its interior. Standalone sites
+/// can open any framed building without adopting a town's trade policy.
+pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &mut Vec<SolidBox>) {
     let (ux, uz) = (b.angle.cos(), b.angle.sin());
     let yaw = yaw_of(b);
     let mut push = |a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64| {
@@ -284,7 +287,7 @@ fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     if below > ground {
         push(-b.hu, b.hu, ground, below, -b.hv, b.hv);
     }
-    for q in interior_solids(&plan) {
+    for q in interior_solids(plan) {
         push(q.a0, q.a1, q.y0, q.y1, q.b0, q.b1);
     }
     // The furniture one walks round (interior_solids has the walls, floors,
@@ -315,6 +318,7 @@ fn inside_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
             f.b + f.d / 2.0,
         );
     }
+    entrance_boxes(b, out);
 }
 
 fn wall_boxes(w: &TownWall, out: &mut Vec<SolidBox>) {
@@ -398,6 +402,15 @@ mod tests {
             hit(at(house, 0.0, 1.0, 0.0)),
             "inside a closed house is solid"
         );
+        // An estate can open that same house without changing town policy.
+        let inside_house = plan_interior(house, InteriorUse::Own);
+        let mut standalone = Vec::new();
+        append_open_building_solids(house, &inside_house, &mut standalone);
+        let g = inside_house.storeys[0];
+        let blocked = |p| standalone.iter().any(|s| inside(s, p));
+        assert!(!blocked(at(house, 0.0, g.y + 1.0, g.b0 - 0.1)));
+        assert!(blocked(at(house, g.a0 - 0.1, g.y + 1.0, 0.0)));
+        assert!(blocked(at(house, 0.0, g.y - 0.3, 0.0)));
         // The inn: open floor inside and in the doorway, walls beside the door.
         let inn = plan
             .buildings

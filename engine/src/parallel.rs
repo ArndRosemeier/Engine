@@ -631,6 +631,14 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(crate) fn contains(&self, key: &K) -> bool {
+        self.slots.contains_key(key)
+    }
+
     /// Whether the value for `key` is made; the first call starts `make`.
     /// A `make` that panics stops the game with its message (the pool's
     /// panic handler), so a value is never silently missing.

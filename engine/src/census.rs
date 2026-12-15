@@ -41,6 +41,12 @@ pub struct GpuCensus {
     pub mesh_mib: u64,
     pub texture_mib: u64,
     pub character_mib: u64,
+    /// Skin models uploaded with compact vertex and morph buffers.
+    pub compact_models: usize,
+    /// Maps shared by characters, included in character_mib.
+    pub character_map_mib: u64,
+    /// Painted ground material arrays including all resident mip levels.
+    pub ground_layer_mib: u64,
     pub allocated_mib: u64,
     /// `mesh_mib` by part: vertex and index pages, and the instance
     /// buffers (instance pages, the GPU cull's buffers, the mega-instance
@@ -111,6 +117,9 @@ impl ResourceCensus {
             ("gpu_mesh_mib", g.mesh_mib),
             ("gpu_texture_mib", g.texture_mib),
             ("gpu_character_mib", g.character_mib),
+            ("gpu_compact_models", g.compact_models as u64),
+            ("gpu_character_map_mib", g.character_map_mib),
+            ("gpu_ground_layer_mib", g.ground_layer_mib),
             ("gpu_allocated_mib", g.allocated_mib),
             ("gpu_geometry_mib", g.geometry_mib),
             ("gpu_pages_live_mib", g.pages_live_mib),

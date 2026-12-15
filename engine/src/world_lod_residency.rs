@@ -170,9 +170,18 @@ impl World {
             .map(|id| (self.lod_set_distance(id, &eyes), id))
             .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1 .0.cmp(&b.1 .0)));
-        let mut budget = BRING_BACK_VERTICES;
+        let mut budget = self.return_budget();
         for (_, id) in order {
             self.residency_pass_on(id, &eyes, &mut budget);
+        }
+    }
+
+    fn return_budget(&self) -> usize {
+        match self.memory_pressure() {
+            crate::memory_budget::Pressure::Critical | crate::memory_budget::Pressure::Over => {
+                BRING_BACK_VERTICES / 4
+            }
+            _ => BRING_BACK_VERTICES,
         }
     }
 
@@ -208,10 +217,22 @@ impl World {
                 continue;
             }
             let parked = self.parked_meshes.contains_key(e);
-            if !parked && d > end * PARK_AT {
+            use crate::memory_budget::Pressure;
+            let mesh = self.resident_or_parked_mesh(*e);
+            let bytes = mesh.map_or(0, |m| {
+                m.vertex_count() as u64 * 48 + m.index_count() as u64 * 4
+            });
+            let (park_at, back_at) = match self.memory_budget.forecast(bytes) {
+                Pressure::Normal => (PARK_AT, BRING_BACK_AT),
+                Pressure::Guarded => (2.0, 1.65),
+                Pressure::Tight => (1.65, 1.4),
+                Pressure::Critical => (1.45, 1.2),
+                Pressure::Over => (1.3, 1.1),
+            };
+            if !parked && d > end * park_at {
                 park.push((k, *e));
-            } else if parked && d < end * BRING_BACK_AT {
-                back.push((k, *e));
+            } else if parked && d < end * back_at {
+                back.push((k, *e, bytes));
             }
         }
         let mut changed = false;
@@ -223,7 +244,7 @@ impl World {
                 changed = true;
             }
         }
-        for (k, e) in back {
+        for (k, e, bytes) in back {
             if *budget == 0 {
                 break;
             }
@@ -236,10 +257,11 @@ impl World {
                 continue;
             }
             let n = self.parked_meshes.get(&e).map_or(0, |m| m.vertex_count());
-            if n > *budget && *budget < BRING_BACK_VERTICES {
+            if n > *budget && *budget < self.return_budget() {
                 *budget = 0;
                 break;
             }
+            self.memory_budget.charge(bytes);
             *budget = budget.saturating_sub(n);
             let packed = self.packing.take(&e);
             self.bring_back(e, packed);
@@ -318,6 +340,20 @@ mod tests {
             .unwrap();
         world.set_lod_detail_unload(id, true).unwrap();
         id
+    }
+
+    #[test]
+    fn pressure_parks_detail_earlier_but_keeps_the_near_house() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        world.set_gpu_census(crate::census::GpuCensus {
+            vram_used_mib: 7000,
+            vram_budget_mib: 7188,
+            ..Default::default()
+        });
+        house(&mut world, 100.);
+        house(&mut world, 180.);
+        assert_eq!(world.lod_parked().0, 1);
     }
 
     /// Guards the town memory fix: a far town's close-up meshes must leave

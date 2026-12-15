@@ -538,6 +538,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Sound made while it plays: generated music, a synthesizer, a stream (`LiveSound`, `world.play_live`) | README "Sound" (live sounds) |
 | Recorded music and other long sound files, played while they are read (`SoundStream`, with a clock to go on from later) | README "Sound" (streamed sounds) |
 | Save and load | README "Save and load" |
+| Leave a session for the menu, or switch characters, without starting the program again: the scene goes, settings stay, old ids name nothing (`World::reset`) | README "Back to the menu without restarting" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |
 | Water that pours, fills basins and follows a gravity field (3D) | `examples/fluids` |
@@ -568,6 +569,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Fen and swamp trees the opposite of pristine: hung with moss, lichen-crusted, thin sickly crowns, dead snags, mossy logs; fire-charred trunks, stumps and logs (`tree_model_decayed`, `Decay::fen()`, `Decay::dead()`, `Decay::char_m`, `deadwood_model_mossy`, `deadwood_model_charred`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=9`) |
 | Weeping willows whose tresses hang to the ground, near and far (`TreeSpecies::Willow`) | `examples/vegetation` (`ENGINE_VEG_NEW=6`) |
 | Mediterranean trees: umbrella-crowned stone pines and silver-green, twisted olives (`TreeSpecies::StonePine`, `TreeSpecies::Olive`) | `examples/vegetation` (`ENGINE_VEG_NEW=12`) |
+| Swamp trees: bald cypresses on hugely flared, fluted feet, shrouded in curtains of grey Spanish moss that end above the water (`TreeSpecies::BaldCypress`, with `Decay::fen()`) | `examples/vegetation` (`ENGINE_VEG_NEW=13`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `engine/src/rng.rs` |
@@ -576,12 +578,59 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
 | A rift at a caster that shows a pocket world of another plane: a small animated space behind a torn opening (Mesh::rift_opening, named spaces, view-only portals; shader materials and particles draw through it) | `examples/rift_planes` |
 | Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |
+| Round stone towers, lighthouses, columns and spires: whole, sheared clean along a slanted plane, or snapped off (Architecture::tower, Tower, Shear) | `examples/masonry_towers` |
+| Bodies of water that are not lakes: a water spirit, a jet, a wave, an ooze made of blobs that melt together, refracting and foaming (FxLiquid, LiquidBlob) | `examples/liquid_shapes` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
 The API docs are in the code: `cargo doc -p engine --open`, or read the
 `///` comments in `engine/src/`. Search for a method with
 `grep -rn "pub fn <name>" engine/src`.
+
+### Moving detail on a changing effect
+
+Use `flow_scale_m` in a volume recipe or on a constructed volume or
+liquid. See README “Flowing textures for spells and liquid”.
+
+```rust
+use engine::prelude::*;
+
+let plume = FxVolume::fire(Vec3::Y, 0.35)
+    .flow(Vec3::Y).density(0.7).flow_scale_m(0.14);
+let jet = FxLiquid::water()
+    .blob(LiquidBlob::capsule(Vec3::ZERO, Vec3::Y, 0.2, 0.08))
+    .flow(Vec3::Y).flow_scale_m(0.18);
+assert!(plume.validate().is_ok() && jet.validate().is_ok());
+```
+
+For a curling volume, use an orbit on the timeline. See README
+“Curving spell layers around a moving anchor”.
+
+```rust
+use engine::prelude::*;
+let spiral = Fx::from_json(r#"{"layers":[
+  {"phase":"impact","at":"target_feet","duration":0.6,
+   "kind":"volume","look":"mist","radius":[0.12,0.05],
+   "orbit":{"axis":"up","radius":[0.55,0.2],"advance":1,"turns":0.8,"wake":0.1}}
+]}"#, std::path::Path::new(".")).unwrap();
+assert_eq!(spiral.layers.len(), 1);
+```
+
+### Sizing textures before upload
+
+Apply a chosen material budget once on the loading thread before sharing meshes.
+For adaptive detail and telemetry see README “Adaptive memory and texture resolution”.
+
+```rust,no_run
+# use engine::prelude::*;
+# fn load(world: &World, model: &mut AnimatedModel, stone: &mut TextureLayer) {
+for mesh in &mut model.meshes {
+    mesh.limit_texture_size(512);
+}
+stone.limit_texture_size(512);
+let _current = (world.memory_pressure(), world.texture_mip_drop());
+# }
+```
 
 ## Changing the engine itself
 

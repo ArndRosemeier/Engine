@@ -635,6 +635,15 @@ haystacks are in `settlement::solids::town_solids`, and
 `draw::spawn_town_solids_on(world, &plan, interiors, &height)` adds the
 fences or hedges round the back yards too.
 
+### Standalone walk-in buildings
+
+For an estate or a single framed house, use `building::open_building_mesh` for
+the shell. Pass one `interior::plan_interior` result to both
+`interior::interior_mesh` and `solids::append_open_building_solids`. The latter
+appends the walls, floors, stairs, furniture, landing and approach to your
+collision boxes in the building's world frame. This works even for buildings
+a town would keep closed. These modules live under `engine::settlement`.
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,
@@ -1252,6 +1261,10 @@ for e in world.take_anim_events() { /* e.entity, e.name, e.state */ }
 first transition that holds wins, one per frame. `world.anim_state(id)` says
 where it is. Misspelt states, clips or value names are errors that list the
 right ones. See `examples/anim_states`.
+Footsteps where the feet really land: `model.footfalls("walk")` gives the
+moments each foot plants in a walk, run, strafe or backward clip (measured
+from the clip, so mocap that starts mid-stride still sounds right); put a
+`.event(clip, at, "footstep")` at each.
 
 **Blend spaces:** one state that mixes several clips by one or two values,
 so the gait changes smoothly with speed instead of switching, and a
@@ -1499,6 +1512,31 @@ denser, so a strong spell looks the part. A layer is one of:
 - `particles`, `light`, `decal` and `sound` (played at the anchor; `looped`
   for the layer's life).
 
+**Liquid shapes:** a body of water that is not a lake (a water spirit, a jet,
+a wave, an ooze) is an `FxLiquid` in `world.fx_liquids_mut()`: up to
+`MAX_LIQUID_BLOBS` blobs (`LiquidBlob::ball`, or `capsule` with a radius at
+each end) that melt together (`blend` metres of smooth union). It is
+sphere-traced and shaded like the lake: it bends the scene behind it
+(`refraction`), tints by thickness (`absorption` per channel, Beer-Lambert),
+reflects the sky with Fresnel and the sun with a highlight, ripples
+(`ripple`, `detail`) and flows (`flow`, m/s, the ripples run along it without
+a loop showing), foams where it is thin, churned or meets the ground
+(`foam`) and may glow (`glow`, linear). Move a body by changing its blobs
+every frame through `get_mut`. `FxLiquid::water()` is a clear river water;
+`examples/liquid_shapes` has a water spirit and a slime.
+
+```rust,no_run
+use engine::prelude::*;
+fn spirit(world: &mut World, t: f32) -> EngineResult<FxLiquidId> {
+    let sway = (t * 0.7).sin() * 0.2;
+    world.fx_liquids_mut().spawn(
+        FxLiquid::water()
+            .blob(LiquidBlob::capsule(Vec3::ZERO, Vec3::new(sway, 1.4, 0.0), 0.55, 0.3))
+            .blob(LiquidBlob::ball(Vec3::new(sway, 1.75, 0.0), 0.28)),
+    )
+}
+```
+
 Anchors are `caster`, `caster_hand`, `caster_feet`, `target`, `target_feet`,
 `target_top`, `projectile` and `between`. The layer's `offset` follows its
 frame, with z toward the target.
@@ -1514,6 +1552,62 @@ For `FxPlay::points`, the target point represents the chest, so the top is
 mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
+
+**Curving spell layers around a moving anchor**
+
+Add an optional `orbit` to a volume, moving particle stream, light or
+sigil. A pair of motes with opposite phases can leave one hand, split in
+flight and meet at the hit. Use the same speed for both. The path moves
+the visual within its phase and leaves the hit time alone.
+
+```json
+{"phase":"travel","at":"projectile","kind":"volume","look":"glow",
+ "radius":[0.06,0.09],"heat":[2,1.4],"flow_scale_m":0.09,
+ "orbit":{"radius":[0,0],"bow":0.28,"turns":0.75,"phase":0.5}}
+```
+
+- The default axis is the flight direction. Use `"axis":"up"` for a
+  horizontal spiral in world space. Phase and turns are in revolutions.
+- The two radii interpolate over the layer. Bow adds a parabolic bulge
+  peaking halfway. Advance moves along the axis. All distances are
+  metres before power scaling.
+- On a volume without a fixed length, `"wake":0.12` connects the head to
+  the point 12% of the path earlier, relative to the same anchor. Use a
+  small taper for a soft tail. This costs one capsule, sampled analytically.
+- For a status give the moving layer a finite duration. For particles
+  use a positive rate so the source keeps moving after the first burst.
+
+**Flowing textures for spells and liquid**
+
+Give a volume or liquid a positive `flow_scale_m` to choose the width of
+its main eddies in metres. A growing bolt or an arm made of water can now
+stretch without stretching the grain. Zero keeps the original materials.
+When upgrading a Rust struct literal, add `flow_scale_m: 0.0` for the
+original look. Constructors and JSON already default to zero.
+
+- **Fire** looks hottest where turbulent fuel mixes with air. Start at
+  0.12 m for a torch, with density around 0.7. For a whip, tune the width
+  against its thickest section. Thin ends will naturally lose detail.
+- **Cloud and smoke** catch light on ridges. For a funnel, give each
+  section a flow tangent to the curve. Use a constant eddy width along
+  the funnel so the texture moves continuously as the sections change size.
+- **Liquid** uses its first blob's start as the texture origin. Keep that
+  blob at the root and append splashes after it. Use `ripple` for the wave
+  height, `detail` for the secondary chop, and `foam` for the broken white
+  edges. Fine wavelets affect highlights without changing the silhouette.
+
+A spell recipe can set the same value on any fire, smoke, mist, frost or
+glow layer. Power scales the width with the rest of the effect.
+
+```json
+{"layers":[{"phase":"impact","at":"target","kind":"volume","look":"fire",
+  "duration":0.55,"fade_out":0.25,"radius":[0.18,0.68],"flow":[0,1.2,0],
+  "flow_scale_m":0.16,"detail":3.0,"turbulence":1.3,"erosion":0.75}]}
+```
+
+These materials share the existing 128³ noise texture. The additional
+sampling cost grows with the number of covered pixels. Check a close
+view and a distant view before enabling them across many effects.
 
 **Input:** `frame.input.down(Key::W)`, `pressed(Key::Space)` (this frame only),
 `mouse_down(MouseButton::Left)`, `move_xz()` for WASD, `mouse_delta()`.
@@ -1541,6 +1635,10 @@ frost over like a moon's phase and a glint runs round when they clear; an
 on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
 halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
+`ui.rate_chevrons(id, at, &RateChevrons { color, level, count, boosted, idle })`
+(a stack of chevrons for how fast a pool refills: one lights per `level`
+1.0, the next partly, a glow runs up faster as it quickens, a gold rim for a
+boost, the bottom one turns down for a drain; returns a hit for a tooltip),
 `ui.round_button(..)` (glyphs: `Bag`, `Close`, `Swords`, an image or text),
 `ui.round_toggle(.., on)` (the same button, lit with a warm breathing halo
 and a bright ring while `on`: auto-attack, a stance), `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
@@ -1597,6 +1695,20 @@ update, including while paused. Repeated requests before the poll count
 as one. Run the same save or confirmation flow as your Quit command, then
 call `world.request_exit()` when ready. The window stays open if you cancel.
 Set `world.set_escape_quits(false)` separately if Escape opens your menu.
+
+**Back to the menu without restarting:** `world.reset()` starts the world
+afresh, as a new program would have it: entities and components, models,
+lamps, terrain and the world stream, water, sky and weather, physics,
+characters, navigation, crowds, spaces, particles and effects, decals,
+prefabs, textures and materials go, and playing sounds stop. The program's
+settings stay: the startup `Settings`, the display and quality settings as
+they are now, close and Escape handling, the loading screen, the hitch log,
+the sound device with its volumes and mute, the game clock and a verify run's
+checks. Ids keep counting, so an old `EntityId` is an error afterwards, never
+another thing; the renderer drops every GPU copy of the old scene before the
+next frame, and the old scene is freed on a background thread. Drop your own
+state of the session with it (keep it in one value you replace), then build
+the menu again as on the first frame. `world.generation()` counts resets.
 
 **Windows and input in the skinned UI.** Every window, book and modal
 question goes through `ui.window(Window::titled(id, rect, "Cheats"))`
@@ -1816,6 +1928,46 @@ traded, and room to spare steps it back up, one step at a time and only
 where the frame rate would still hold. The scale set here is the most it
 draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
+#### Adaptive memory and texture resolution
+
+`world.memory_pressure()` tracks the driver's current local video memory budget.
+It moves up at 85%, 90%, 95% and 100% usage. Coming down takes six consecutive
+census readings at least five percentage points below the entry threshold per
+step. With no driver budget the pressure stays `Normal`. The renderer also
+estimates incoming character, building and ground costs before choosing detail.
+These are estimates. Driver allocations, compression, sharing and in-flight work
+can change the actual cost.
+
+- Houses and other sets with `set_lod_detail_unload` keep less unused detail
+  in memory as pressure rises. The last level stays available throughout.
+- From `Tight` onwards, streamed terrain can halve the cell count on each axis
+  of outer tiles (quadtree levels 2 and higher). The old tile covers the area
+  until its replacement arrives. Nearby voxels and collision stay unchanged.
+- Animated models can use smaller vertex, morph, cloth and deformation buffers.
+  Instances sharing a model use the finest detail needed by any view. A worker
+  builds the replacement while the old model remains visible. The renderer
+  switches at most one resident model per frame.
+- Distant characters can use smaller maps even at normal pressure. The FPS
+  tuner can also trim character and painted ground maps after three seconds
+  of slow frames dominated by rendering. Render time includes waiting for the
+  swapchain, so it only approximates GPU load. Twelve seconds near or above
+  target allow a step back up. The stronger of memory and FPS reductions wins.
+  Turning off target FPS leaves the distance and memory policies in place.
+
+`world.texture_mip_drop()` is the requested reduction (0–2 levels). Power-of-two
+ground arrays go down to 256 px and character maps to 128 px, with smaller
+sources left alone. Ground arrays give up their largest levels one array at a
+time. Restoring detail uploads one layer per frame. The resource census includes
+`gpu_compact_models`, `gpu_character_map_mib` (included in character memory)
+and `gpu_ground_layer_mib`. These counts track steady allocations. A swap can
+briefly keep both versions alive.
+
+For a game-specific ceiling call `limit_texture_size(max_side)` on a `Mesh`,
+`SkinMesh` or `TextureLayer` on the loading worker. This selects whole mip
+steps before upload, preserving tile size, linear-light colour filtering and
+normalized normals. The source files stay intact. The game must reload from
+source to exceed this ceiling.
+
 **Motion vectors** (automatic with TAA): things that move on their own write
 how far each of their pixels moved on screen since the last frame, so TAA
 (and the render-scale upscale) fetches their history from where they really
@@ -2029,7 +2181,7 @@ driver compile. Nothing to call: it is automatic.
 
 | Module | Makes |
 |---|---|
-| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Nineteen species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark), and `Ponderosa` (a tall orange-plated stem, bare below, under an open crown of needle tufts; `examples/vegetation` `ENGINE_VEG_NEW=4`), and the Mediterranean `StonePine` (a tall bare reddish stem under one wide, flat umbrella of dark needle tufts) and `Olive` (a short, thick, twisted grey trunk under a loose, airy crown of silver-grey-green leaves; `ENGINE_VEG_NEW=12`)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year. `stump_model(species, variant)` and `log_model(species, variant)`: deadwood in that tree's own bark, cut ends with growth rings (a stump stands with its foot in the ground; a log lies along +x, so give it a yaw), still in the wind. `fern_model(variant)`: a knee-high bracken rosette of arching fronds for forest floors and shady banks. `reed_model(variant)`: a clump of reeds (bulrushes), tall blades and a few brown seed heads, for the shallows of still water (stand it where the water is 0 to 0.5 m deep; `ENGINE_VEG_NEW=5`). The `Willow` weeps: tresses of thin leafy strands hang from its arching limbs nearly to the ground, the hem ragged and the trunk showing between them, near and far (`ENGINE_VEG_NEW=6`). `hedge_model(&Hedge::trimmed(), variant)` (or `Hedge::wild()`, `.bank(0.6)` for an earth bank, `.bloom(Bloom::new(rgb(246, 242, 228), 0.3))` for hawthorn in flower, `.height(h)`): a hedgerow section along x that joins its neighbours without a seam (a dark core under leaf cards, bare stems at the foot, leaves over open ends); `HedgeModel::places_along(&line, ground)` fills a line with sections, `place_between(from, to)` sets one between two points on the ground, `solid(&place)` stops walkers (`ENGINE_VEG_NEW=7` and `8`). Trees the opposite of pristine: `tree_model_decayed(species, variant, &Decay::fen())` hangs long grey-green moss beards from the limbs, greens the tops of the bark with moss and crusts it with pale lichen, and leaves a thin, ragged, dull yellow-olive crown; `Decay::dead()` is a bare lichen-crusted snag; set `moss`, `lichen`, `sparse` (0 full .. 1 bare) and `sickly` yourself for anything between (`shrub_model_decayed` for bushes). `deadwood_model_mossy(species, variant, log, lichen)`: stumps and logs mossed over (`ENGINE_VEG_NEW=9`, a fen wood; `11` looks up into a fen oak's moss). Woods a fire swept through: `Decay { char_m: 1.6, .. }` chars the bark black from the foot up to about that height, with a ragged edge (white birch too), and `deadwood_model_charred(species, variant, log, char_m, lichen)` burns stumps to that height and logs in long black patches (a birch in the fen wood shows it) |
+| `vegetation` | `tree_model(species, variant)`, `shrub_model(variant)`: three LOD meshes, wind, seasons. Twenty species (`TreeSpecies::ALL`: street and forest trees, palm, umbrella-crowned `Acacia`, gnarled `Juniper`, weeping `Willow`, bottle-trunked `Baobab`, the dark conifers `Spruce` (drooping tiers, scaly bark) and `Fir` (level tiers, smooth blistered bark), and `Ponderosa` (a tall orange-plated stem, bare below, under an open crown of needle tufts; `examples/vegetation` `ENGINE_VEG_NEW=4`), and the Mediterranean `StonePine` (a tall bare reddish stem under one wide, flat umbrella of dark needle tufts) and `Olive` (a short, thick, twisted grey trunk under a loose, airy crown of silver-grey-green leaves; `ENGINE_VEG_NEW=12`), and the swamp's `BaldCypress` (a hugely flared, fluted foot, a tall stem and level limbs shrouded in curtains of grey Spanish moss that end well above the water; `ENGINE_VEG_NEW=13`)). `tree_model_in_bloom(species, variant, Bloom::new(rgb(150, 90, 230), 1.0))` colours the crown (blossom, or leaves of another world), near and far, all year. `stump_model(species, variant)` and `log_model(species, variant)`: deadwood in that tree's own bark, cut ends with growth rings (a stump stands with its foot in the ground; a log lies along +x, so give it a yaw), still in the wind. `fern_model(variant)`: a knee-high bracken rosette of arching fronds for forest floors and shady banks. `reed_model(variant)`: a clump of reeds (bulrushes), tall blades and a few brown seed heads, for the shallows of still water (stand it where the water is 0 to 0.5 m deep; `ENGINE_VEG_NEW=5`). The `Willow` weeps: tresses of thin leafy strands hang from its arching limbs nearly to the ground, the hem ragged and the trunk showing between them, near and far (`ENGINE_VEG_NEW=6`). `hedge_model(&Hedge::trimmed(), variant)` (or `Hedge::wild()`, `.bank(0.6)` for an earth bank, `.bloom(Bloom::new(rgb(246, 242, 228), 0.3))` for hawthorn in flower, `.height(h)`): a hedgerow section along x that joins its neighbours without a seam (a dark core under leaf cards, bare stems at the foot, leaves over open ends); `HedgeModel::places_along(&line, ground)` fills a line with sections, `place_between(from, to)` sets one between two points on the ground, `solid(&place)` stops walkers (`ENGINE_VEG_NEW=7` and `8`). Trees the opposite of pristine: `tree_model_decayed(species, variant, &Decay::fen())` hangs long grey-green moss beards from the limbs, greens the tops of the bark with moss and crusts it with pale lichen, and leaves a thin, ragged, dull yellow-olive crown; `Decay::dead()` is a bare lichen-crusted snag; set `moss`, `lichen`, `sparse` (0 full .. 1 bare) and `sickly` yourself for anything between (`shrub_model_decayed` for bushes). `deadwood_model_mossy(species, variant, log, lichen)`: stumps and logs mossed over (`ENGINE_VEG_NEW=9`, a fen wood; `11` looks up into a fen oak's moss). Woods a fire swept through: `Decay { char_m: 1.6, .. }` chars the bark black from the foot up to about that height, with a ragged edge (white birch too), and `deadwood_model_charred(species, variant, log, char_m, lichen)` burns stumps to that height and logs in long black patches (a birch in the fen wood shows it) |
 | `rocks` | `rock_model(shape, seed)`: boulders, blocks, slabs, spires with LOD |
 | `walls` | `drystone_wall(&WallSpec::default().height(1.4), seed)`: dry-stone field walls built stone by stone (courses that break joint, through-stones, closed ends, a coping of stones on edge), three LOD meshes; place sections with `set_lod_places` and give them bodies with `World::add_collider_box` (`examples/drystone_walls`) |
 | `masonry` | `masonry_box(size, &Masonry::default(), seed)` and `masonry_arch(size, ..)`: cut-stone piers, ledges and arches built block by block in relief (chamfered and chipped edges, blocks a little proud or sunk, a few missing, deep joints over a dark core, interlocking corners, voussoirs with a keystone); about 50 triangles a block, so pair it with a plain far level in `spawn_lod_at`; texture it triplanar with a plain stone face and age it with `Growth` |
@@ -2101,6 +2253,38 @@ LOD. For a joined two-storey route including a player-controller test,
 see `joined_gallery_has_a_dry_route_and_a_clear_lancet` in
 `engine/src/masonry/architecture.rs`.
 
+### Round masonry: towers, columns, spires
+
+`Architecture::tower` builds a round, tapering tower or column of curved
+blocks in courses that break joint, chamfered and chipped like the rest of
+the masonry: a lighthouse, a pillar, a wizard's spire. Its foot is at
+`y = 0`, centred on X and Z. A `Shear` ends it on a slanted plane, `low` m
+on one side and `high` m on the side the yaw `toward_deg` faces: with
+`ragged: 0.0` the blocks are cut clean along the plane (a spire sheared by
+a cataclysm), above 0 whole blocks fall out down to that far below it (a
+column snapped in a storm). Inside the top band, rings of blocks fill the
+round, so the cut or the break shows stone laid through, not a flat core.
+The solids are two boxes turned 45 degrees (an octagon) up to the lowest
+point of the top.
+
+```rust,no_run
+use engine::prelude::*;
+# fn make() -> EngineResult<()> {
+let m = Masonry::default();
+let lighthouse = Architecture::tower(&Tower { radius: [4.5, 3.1], height: 26.0, shear: None }, &m, 1)?;
+let snapped = Tower {
+    shear: Some(Shear { low: 11.0, high: 16.0, toward_deg: 40.0, ragged: 2.5 }),
+    ..Tower::column(2.2, 24.0)
+};
+let pillar = Architecture::tower(&snapped, &m, 2)?;
+# Ok(()) }
+```
+
+About 50 triangles a block; a 26 m lighthouse is some 40 000. Build it on
+a worker, `Mesh::prepare` it there, and give it a plain far level.
+`examples/masonry_towers` shows all three (`MASONRY_TOWERS_VIEW=close` for
+the cut face).
+
 ## Examples
 
 ```bash
@@ -2166,6 +2350,8 @@ cargo run --release -p <name>
 | `rift_planes` | A spell rift: a torn opening at a caster shows a small animated pocket world (its own space) with shader-animated surfaces and particles |
 | `town_churn` | A town that comes and goes: its video memory comes back when it is despawned |
 | `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
+| `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
+| `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

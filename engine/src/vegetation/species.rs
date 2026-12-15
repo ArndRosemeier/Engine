@@ -41,10 +41,15 @@ pub enum TreeSpecies {
     /// Olive: a short, thick, twisted grey trunk, low and wide, under a
     /// loose, airy crown of small silver-grey-green leaves.
     Olive,
+    /// Bald cypress: a swamp tree on a hugely flared, fluted foot, a tall
+    /// straight stem and crooked level limbs hung with long curtains of grey
+    /// Spanish moss (its crown is the moss); `Decay::fen()` adds beards and
+    /// lichen.
+    BaldCypress,
 }
 
 impl TreeSpecies {
-    pub const ALL: [TreeSpecies; 19] = [
+    pub const ALL: [TreeSpecies; 20] = [
         TreeSpecies::Plane,
         TreeSpecies::Linden,
         TreeSpecies::Maple,
@@ -64,6 +69,7 @@ impl TreeSpecies {
         TreeSpecies::Ponderosa,
         TreeSpecies::StonePine,
         TreeSpecies::Olive,
+        TreeSpecies::BaldCypress,
     ];
 
     pub fn name(self) -> &'static str {
@@ -87,6 +93,7 @@ impl TreeSpecies {
             TreeSpecies::Ponderosa => "ponderosa",
             TreeSpecies::StonePine => "stone_pine",
             TreeSpecies::Olive => "olive",
+            TreeSpecies::BaldCypress => "bald_cypress",
         }
     }
 
@@ -101,6 +108,7 @@ impl TreeSpecies {
                 | TreeSpecies::Fir
                 | TreeSpecies::Ponderosa
                 | TreeSpecies::StonePine
+                | TreeSpecies::BaldCypress
         )
     }
 }
@@ -201,6 +209,13 @@ pub(crate) struct SpeciesCfg {
     pub trunk_curve: f32,
     pub lean: f32,
     pub flare: f32,
+    /// How high the flare and the lobes reach up the foot (m, e-folding):
+    /// a hand's breadth on most trees, metres on a swamp cypress.
+    pub flare_m: f32,
+    /// How high above the ground hanging curtains (`CardMode::Hang`) end at
+    /// the least (m): 0 lets a willow's tresses sweep the ground; a swamp
+    /// cypress's moss stops well above the water.
+    pub hem_m: f32,
     pub lobes: f32,
     pub levels: Vec<Level>,
     /// Levels whose branches carry leaves (default: the last level).
@@ -239,6 +254,8 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
         trunk_curve: 0.05,
         lean: 0.02,
         flare: 0.3,
+        flare_m: 0.45,
+        hem_m: 0.0,
         lobes: 0.03,
         levels: Vec::new(),
         leaf_levels: None,
@@ -768,6 +785,67 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             ],
             far_color: [0.14, 0.25, 0.12],
             autumn: [0.14, 0.25, 0.12],
+            evergreen: true,
+            cross: 2,
+            ..base
+        },
+        Kind::Tree(TreeSpecies::BaldCypress) => SpeciesCfg {
+            // A swamp tree: a foot flared out into fluted buttresses metres
+            // up, a tall straight stem, and crooked, nearly level limbs
+            // shrouded in long curtains of grey Spanish moss that end well
+            // above the water.
+            height: (15.0, 20.0),
+            trunk_r: 0.42,
+            bark: 6,
+            leaf_cell: 20,
+            cards: Some(4200),
+            leaf_size: 0.9,
+            density: 4.0,
+            leaf_start: 0.4,
+            card_mode: CardMode::Hang,
+            width: 5.6,
+            crown_base: 0.38,
+            // Full width early, a flat top, gaps between the limbs.
+            prof: |t| (0.4 + 0.6 * t.powf(0.6)).min(1.0) * (1.0 - t.powf(5.0)).max(0.0).powf(0.4),
+            trunk_top: 0.95,
+            trunk_up: 0.02,
+            trunk_curve: 0.06,
+            lean: 0.04,
+            flare: 2.2,
+            flare_m: 1.3,
+            hem_m: 4.5,
+            lobes: 0.45,
+            levels: vec![
+                Level {
+                    start: 0.38,
+                    end: 0.98,
+                    angle: 80.0,
+                    angle_var: 18.0,
+                    len: 0.85,
+                    len_ref: LenRef::Width,
+                    rr: 0.36,
+                    segs: 5,
+                    radial: 5,
+                    up: -0.04,
+                    curve: 0.5,
+                    ..lv((18, 26))
+                },
+                Level {
+                    start: 0.3,
+                    end: 1.0,
+                    angle: 48.0,
+                    angle_var: 16.0,
+                    len: 0.42,
+                    rr: 0.5,
+                    segs: 3,
+                    radial: 3,
+                    up: 0.04,
+                    curve: 0.35,
+                    ..lv((6, 10))
+                },
+            ],
+            far_color: [0.17, 0.24, 0.12],
+            autumn: [0.17, 0.24, 0.12],
             evergreen: true,
             cross: 2,
             ..base
