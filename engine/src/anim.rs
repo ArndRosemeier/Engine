@@ -900,11 +900,15 @@ impl AnimatedModel {
                 eprintln!("{clip} sign {sign}\n  {row}\n  {hy}");
             }
             let planted = |i: usize| planted[i % N];
-            // The foot starts back under the hips while it is still coming
-            // down: it lands once the ankle is within a quarter of its lift
-            // of where it rests in this stance.
+            // The foot lands where it stops coming down (a heel strike, or
+            // the toes of a runner), in the lower half of its lift; that can
+            // be a little before or after it starts back under the hips.
             let lift = foot.iter().map(|p| p.y).fold(f32::MIN, f32::max)
                 - foot.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            let vy: Vec<f32> = (0..N)
+                .map(|i| (foot[(i + 1) % N].y - foot[(i + N - 1) % N].y) / (2.0 * dt))
+                .collect();
+            let drop = vy.iter().map(|v| -v).fold(0.0f32, f32::max);
             // Each stance long enough to carry weight starts a footfall.
             for start in (0..N).filter(|&i| planted(i) && !planted(i + N - 1)) {
                 let len = (0..N).take_while(|&k| planted(start + k)).count();
@@ -912,10 +916,11 @@ impl AnimatedModel {
                     let rest = (0..len)
                         .map(|k| foot[(start + k) % N].y)
                         .fold(f32::MAX, f32::min);
-                    let land = (0..len / 2)
-                        .find(|&k| foot[(start + k) % N].y <= rest + lift * 0.25)
-                        .unwrap_or(0);
-                    out.push(((start + land) % N) as f32 * dt);
+                    let land = (0..N / 10 + len / 2)
+                        .map(|k| (start + N * 2 - N / 10 + k) % N)
+                        .find(|&i| foot[i].y <= rest + lift * 0.5 && vy[i] >= -drop * 0.2)
+                        .unwrap_or(start);
+                    out.push(land as f32 * dt);
                 }
             }
         }
