@@ -1719,7 +1719,10 @@ floor under the window, draws the frame, title and close button, and returns
 `WindowOut { rect, book, closed, .. }`: `closed` is the close button or
 Escape. Input follows drawing order everywhere: a click goes to the topmost
 widget under the press, and is a click when the release lands on the same
-widget, whatever frames lie between; the wheel goes to the topmost
+widget, whatever frames lie between; a second click on the same widget
+within `DOUBLE_CLICK_S` (0.4 s), close to the first, also sets
+`Hit::double_clicked` (and `ItemHit::double_clicked` on item cells: buy,
+sell, equip); the wheel goes to the topmost
 `ui.wheel_rect(id, rect)` (a list, a map) unless a window lies over it;
 Escape goes to the topmost window only (modal first), and
 `frame.ui.escape_for_game()` says when no window took it (read that, not the

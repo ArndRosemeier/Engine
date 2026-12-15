@@ -13,6 +13,8 @@ use std::hash::Hash;
 pub struct ItemHit {
     pub hovered: bool,
     pub clicked: bool,
+    /// Clicked twice quickly (buy, sell, equip).
+    pub double_clicked: bool,
     /// Right-clicked (use, buy, sell).
     pub secondary_clicked: bool,
     /// An item was dragged here and let go: the key of the slot it came from.
@@ -269,6 +271,7 @@ impl SkinUi<'_> {
         let mut out = ItemHit {
             hovered: hit.hovered,
             clicked: hit.clicked,
+            double_clicked: hit.double_clicked,
             secondary_clicked: hit.secondary_clicked,
             dropped_from: None,
         };
