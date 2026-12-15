@@ -905,11 +905,17 @@ impl Renderer {
 /// decal and cloud shadow maps plus a material's or the ground's own), which
 /// is more than the default 16 per stage. Every desktop GPU offers it.
 pub(super) fn scene_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
+    let base = wgpu::Limits::default();
+    let card = adapter.limits();
     wgpu::Limits {
-        max_sampled_textures_per_shader_stage: adapter
-            .limits()
+        max_sampled_textures_per_shader_stage: card
             .max_sampled_textures_per_shader_stage
             .clamp(16, 32),
-        ..wgpu::Limits::default()
+        // Big scenes outgrow the portable 128 MiB storage binding and 256 MiB
+        // buffer (the instance mega-buffer reached 192 MiB after a doorway
+        // into a town). Ask for what the card offers, up to 1 GiB / 2 GiB.
+        max_storage_buffer_binding_size: card.max_storage_buffer_binding_size.min(1 << 30),
+        max_buffer_size: card.max_buffer_size.min(2 << 30),
+        ..base
     }
 }

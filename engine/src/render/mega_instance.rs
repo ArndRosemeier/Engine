@@ -62,19 +62,50 @@ pub(crate) struct MegaSlice {
     pub capacity: u32,
 }
 
+/// One live slice that a repack moves to a new place in fresh buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SliceMove {
+    pub from: u32,
+    pub to: u32,
+    pub len: u32,
+}
+
+/// What the backing buffers must do after [`MegaPool::allocate_or_resize`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PoolChange {
+    /// The slice fit in the buffers as they are.
+    Fits,
+    /// The buffers grow to this many instances; every slice keeps its place.
+    Grow(u32),
+    /// Growing at the end would pass the device's binding limit, so every live
+    /// slice is packed tightly into fresh buffers of `capacity` instances.
+    Repack {
+        capacity: u32,
+        moves: Vec<SliceMove>,
+    },
+}
+
 /// Pure CPU slice allocator for the unified instance mega-buffer (unit-tested
 /// independently of GPU buffers).
 #[derive(Debug)]
 pub(crate) struct MegaPool {
     alloc: RangeAlloc,
     slices: HashMap<EntityId, MegaSlice>,
+    /// Most instances one buffer may hold: the device's storage binding and
+    /// buffer size limits. Growth never passes it.
+    max_capacity: u64,
+    /// Instances held by all slices together.
+    live: u64,
 }
 
 impl MegaPool {
-    pub fn new(initial_capacity: u32) -> Self {
+    pub fn new(initial_capacity: u32, max_capacity: u32) -> Self {
+        let max_capacity = u64::from(max_capacity.max(1));
         Self {
-            alloc: RangeAlloc::new(u64::from(initial_capacity.max(1))),
+            alloc: RangeAlloc::new(u64::from(initial_capacity.max(1)).min(max_capacity)),
             slices: HashMap::new(),
+            max_capacity,
+            live: 0,
         }
     }
 
@@ -98,47 +129,103 @@ impl MegaPool {
 
     /// Allocate or resize `id`'s contiguous slice to hold at least `capacity`
     /// instances. Reuses the existing slice in place when its capacity already
-    /// matches `capacity`. Returns `(slice, Some(new_pool_capacity))` when the
-    /// backing buffer must grow (amortized doubling).
-    pub fn allocate_or_resize(&mut self, id: EntityId, capacity: u32) -> (MegaSlice, Option<u32>) {
-        let wanted = capacity.max(1);
-        if let Some(existing) = self.slices.get(&id).copied() {
-            if existing.capacity == wanted {
-                return (existing, None);
+    /// matches `capacity`. When the free space is too broken up, the backing
+    /// buffers grow (amortized doubling) or, where doubling would pass the
+    /// device limit, every slice is repacked tightly. `None` (and nothing
+    /// changed) when all slices together cannot fit under the limit.
+    pub fn allocate_or_resize(
+        &mut self,
+        id: EntityId,
+        capacity: u32,
+    ) -> Option<(MegaSlice, PoolChange)> {
+        let wanted = u64::from(capacity.max(1));
+        let existing = self.slices.get(&id).copied();
+        if let Some(existing) = existing {
+            if u64::from(existing.capacity) == wanted {
+                return Some((existing, PoolChange::Fits));
             }
-            self.alloc.release(
-                u64::from(existing.base)..u64::from(existing.base) + u64::from(existing.capacity),
-            );
-            self.slices.remove(&id);
         }
-        let mut grew_to = None;
-        let range = match self.alloc.alloc(u64::from(wanted)) {
-            Some(r) => r,
-            None => {
-                let min_cap = self
-                    .alloc
-                    .capacity
-                    .checked_add(u64::from(wanted))
-                    .expect("mega instance pool size overflow");
+        let others = self.live - existing.map_or(0, |s| u64::from(s.capacity));
+        if others + wanted > self.max_capacity {
+            return None;
+        }
+        if existing.is_some() {
+            self.remove(id);
+        }
+        let (range, change) = match self.alloc.alloc(wanted) {
+            Some(r) => (r, PoolChange::Fits),
+            None if self.alloc.capacity + wanted <= self.max_capacity => {
                 let new_cap = (self.alloc.capacity * 2)
-                    .max(min_cap)
+                    .max(self.alloc.capacity + wanted)
                     .checked_next_power_of_two()
-                    .expect("mega instance pool capacity overflow");
-                let new_cap_u32 =
-                    u32::try_from(new_cap).expect("mega instance pool capacity exceeds u32");
+                    .expect("mega instance pool capacity overflow")
+                    .min(self.max_capacity);
                 self.alloc.grow(new_cap);
-                grew_to = Some(new_cap_u32);
-                self.alloc
-                    .alloc(u64::from(wanted))
-                    .expect("grown mega pool holds requested slice")
+                let r = self
+                    .alloc
+                    .alloc(wanted)
+                    .expect("grown mega pool holds requested slice");
+                (r, PoolChange::Grow(to_u32(new_cap)))
+            }
+            None => {
+                let new_cap = (others + wanted)
+                    .checked_next_power_of_two()
+                    .expect("mega instance pool capacity overflow")
+                    .max(self.alloc.capacity)
+                    .min(self.max_capacity);
+                let moves = self.repack(new_cap);
+                let r = self
+                    .alloc
+                    .alloc(wanted)
+                    .expect("repacked mega pool holds requested slice");
+                (
+                    r,
+                    PoolChange::Repack {
+                        capacity: to_u32(new_cap),
+                        moves,
+                    },
+                )
             }
         };
         let slice = MegaSlice {
-            base: u32::try_from(range.start).expect("mega slice base exceeds u32"),
-            capacity: wanted,
+            base: to_u32(range.start),
+            capacity: to_u32(wanted),
         };
         self.slices.insert(id, slice);
-        (slice, grew_to)
+        self.live += wanted;
+        Some((slice, change))
+    }
+
+    /// Lay every slice out from 0 in its current order, in a pool of
+    /// `capacity` instances; returns where each one moved from and to.
+    fn repack(&mut self, capacity: u64) -> Vec<SliceMove> {
+        let mut order: Vec<(EntityId, MegaSlice)> =
+            self.slices.iter().map(|(id, s)| (*id, *s)).collect();
+        order.sort_by_key(|(_, s)| s.base);
+        let mut moves = Vec::with_capacity(order.len());
+        let mut cursor = 0u32;
+        for (id, slice) in order {
+            moves.push(SliceMove {
+                from: slice.base,
+                to: cursor,
+                len: slice.capacity,
+            });
+            self.slices.insert(
+                id,
+                MegaSlice {
+                    base: cursor,
+                    capacity: slice.capacity,
+                },
+            );
+            cursor += slice.capacity;
+        }
+        self.alloc = RangeAlloc::new(capacity);
+        if cursor > 0 {
+            self.alloc
+                .alloc(u64::from(cursor))
+                .expect("repacked slices fit the new pool");
+        }
+        moves
     }
 
     /// Release `id`'s slice back to the pool for coalesced reuse.
@@ -146,6 +233,7 @@ impl MegaPool {
         let slice = self.slices.remove(&id)?;
         self.alloc
             .release(u64::from(slice.base)..u64::from(slice.base) + u64::from(slice.capacity));
+        self.live -= u64::from(slice.capacity);
         Some(slice)
     }
 
@@ -170,6 +258,7 @@ impl MegaPool {
     /// Drop all slices while preserving the current buffer capacity.
     pub fn clear(&mut self) {
         self.slices.clear();
+        self.live = 0;
         self.alloc = RangeAlloc::new(self.alloc.capacity);
     }
 }
@@ -644,6 +733,9 @@ pub(crate) struct MegaInstances {
     /// Cached bind group for group 1 (`src`, `dst`, `draws`, `batches`, `jobs`).
     tables_bind: Option<wgpu::BindGroup>,
     pool: MegaPool,
+    /// A batch did not fit under the device's buffer limit even after a
+    /// repack; the renderer then draws without the mega-buffer.
+    full: bool,
     stamp: Option<MegaStamp>,
     layout_dirty: bool,
     ranges_dirty: bool,
@@ -754,7 +846,10 @@ impl MegaInstances {
         });
         let params_bind = make_params_bind(device, &params_layout, &params_buf);
 
-        let (src_buf, dst_buf) = make_instance_buffers(device, INITIAL_MEGA_INSTANCES);
+        let (src_buf, dst_buf) = make_instance_buffers(
+            device,
+            INITIAL_MEGA_INSTANCES.min(max_mega_instances(device)),
+        );
         let batches_capacity = 64;
         let batches_buf = make_storage_buf(
             device,
@@ -806,7 +901,8 @@ impl MegaInstances {
             args_buf,
             args_capacity,
             tables_bind: None,
-            pool: MegaPool::new(INITIAL_MEGA_INSTANCES),
+            pool: MegaPool::new(INITIAL_MEGA_INSTANCES, max_mega_instances(device)),
+            full: false,
             stamp: None,
             layout_dirty: true,
             ranges_dirty: false,
@@ -816,21 +912,64 @@ impl MegaInstances {
         }
     }
 
-    /// Grow `src_buf` and `dst_buf` to `new_capacity` instances, preserving all
-    /// existing batches on the GPU via `copy_buffer_to_buffer`.
-    fn grow_instance_buffers(
+    /// Make room for `id`'s slice of `capacity` instances, growing or
+    /// repacking the buffers on the GPU as the pool says. `None` marks the
+    /// mega-buffer full (see [`Self::is_full`]).
+    fn place_slice(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: EntityId,
+        capacity: u32,
+    ) -> Option<MegaSlice> {
+        if self.full {
+            return None;
+        }
+        let Some((slice, change)) = self.pool.allocate_or_resize(id, capacity) else {
+            self.full = true;
+            return None;
+        };
+        match change {
+            PoolChange::Fits => {}
+            PoolChange::Grow(new_capacity) => {
+                // Every slice keeps its place: copy the whole old buffer.
+                let whole = SliceMove {
+                    from: 0,
+                    to: 0,
+                    len: to_u32(self.src_buf.size() / INSTANCE_SIZE),
+                };
+                self.replace_instance_buffers(device, queue, new_capacity, &[whole]);
+            }
+            PoolChange::Repack { capacity, moves } => {
+                self.replace_instance_buffers(device, queue, capacity, &moves);
+            }
+        }
+        Some(slice)
+    }
+
+    /// New `src_buf` and `dst_buf` of `new_capacity` instances, with the
+    /// listed ranges of the old source copied over on the GPU.
+    fn replace_instance_buffers(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         new_capacity: u32,
+        moves: &[SliceMove],
     ) {
         let (new_src, new_dst) = make_instance_buffers(device, new_capacity);
-        let copy_bytes = self.src_buf.size();
-        if copy_bytes > 0 {
+        if moves.iter().any(|m| m.len > 0) {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mega-instance-grow-copy"),
             });
-            encoder.copy_buffer_to_buffer(&self.src_buf, 0, &new_src, 0, copy_bytes);
+            for m in moves.iter().filter(|m| m.len > 0) {
+                encoder.copy_buffer_to_buffer(
+                    &self.src_buf,
+                    u64::from(m.from) * INSTANCE_SIZE,
+                    &new_src,
+                    u64::from(m.to) * INSTANCE_SIZE,
+                    u64::from(m.len) * INSTANCE_SIZE,
+                );
+            }
             // Submitting flushes any prior staged writes to `self.src_buf`
             // before copying them into `new_src`.
             queue.submit(std::iter::once(encoder.finish()));
@@ -839,6 +978,12 @@ impl MegaInstances {
         self.dst_buf = new_dst;
         self.tables_bind = None;
         self.layout_dirty = true;
+    }
+
+    /// A batch could not fit under the device's buffer limit: the renderer
+    /// must stop drawing through the mega-buffer.
+    pub fn is_full(&self) -> bool {
+        self.full
     }
 
     /// Insert or replace one batch's full instance slice (e.g. first creation
@@ -853,10 +998,9 @@ impl MegaInstances {
     ) {
         let cap_u32 = u32::try_from(capacity.max(instances.len()).max(1))
             .expect("mega batch capacity exceeds u32");
-        let (slice, grew) = self.pool.allocate_or_resize(id, cap_u32);
-        if let Some(new_cap) = grew {
-            self.grow_instance_buffers(device, queue, new_cap);
-        }
+        let Some(slice) = self.place_slice(device, queue, id, cap_u32) else {
+            return;
+        };
         if !instances.is_empty() {
             queue.write_buffer(
                 &self.src_buf,
@@ -880,10 +1024,9 @@ impl MegaInstances {
         src_first_instance: u32,
     ) {
         let cap_u32 = u32::try_from(capacity.max(1)).expect("mega batch capacity exceeds u32");
-        let (slice, grew) = self.pool.allocate_or_resize(id, cap_u32);
-        if let Some(new_cap) = grew {
-            self.grow_instance_buffers(device, queue, new_cap);
-        }
+        let Some(slice) = self.place_slice(device, queue, id, cap_u32) else {
+            return;
+        };
         let copy_bytes = u64::from(cap_u32) * INSTANCE_SIZE;
         let src_offset = u64::from(src_first_instance) * INSTANCE_SIZE;
         let dst_offset = u64::from(slice.base) * INSTANCE_SIZE;
@@ -1384,6 +1527,18 @@ impl MegaInstances {
     }
 }
 
+fn to_u32(n: u64) -> u32 {
+    u32::try_from(n).expect("mega instance pool exceeds u32")
+}
+
+/// Most instances one mega-buffer may hold on `device`: both buffers are bound
+/// whole as storage, so the binding limit counts as well as the buffer size.
+fn max_mega_instances(device: &wgpu::Device) -> u32 {
+    let limits = device.limits();
+    let bytes = u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size);
+    u32::try_from(bytes / INSTANCE_SIZE).unwrap_or(u32::MAX)
+}
+
 fn make_instance_buffers(device: &wgpu::Device, capacity: u32) -> (wgpu::Buffer, wgpu::Buffer) {
     let bytes = u64::from(capacity.max(1)) * INSTANCE_SIZE;
     let src = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1464,11 +1619,13 @@ mod tests {
 
     #[test]
     fn mega_pool_allocates_updates_grows_and_reuses_without_leaks() {
-        let mut pool = MegaPool::new(64);
+        let mut pool = MegaPool::new(64, 1 << 20);
         assert_eq!(pool.capacity(), 64);
         assert!(pool.is_empty());
 
-        let (a, grew) = pool.allocate_or_resize(EntityId::test(1), 24);
+        let (a, grew) = pool
+            .allocate_or_resize(EntityId::test(1), 24)
+            .expect("fits");
         assert_eq!(
             a,
             MegaSlice {
@@ -1476,9 +1633,11 @@ mod tests {
                 capacity: 24
             }
         );
-        assert_eq!(grew, None);
+        assert_eq!(grew, PoolChange::Fits);
 
-        let (b, grew) = pool.allocate_or_resize(EntityId::test(2), 24);
+        let (b, grew) = pool
+            .allocate_or_resize(EntityId::test(2), 24)
+            .expect("fits");
         assert_eq!(
             b,
             MegaSlice {
@@ -1486,16 +1645,20 @@ mod tests {
                 capacity: 24
             }
         );
-        assert_eq!(grew, None);
+        assert_eq!(grew, PoolChange::Fits);
 
         // Same-capacity update reuses exact slice in place.
-        let (a2, grew) = pool.allocate_or_resize(EntityId::test(1), 24);
+        let (a2, grew) = pool
+            .allocate_or_resize(EntityId::test(1), 24)
+            .expect("fits");
         assert_eq!(a2, a);
-        assert_eq!(grew, None);
+        assert_eq!(grew, PoolChange::Fits);
 
         // Removing tile batch A returns 0..24; a new batch C of 24 reuses it immediately.
         assert_eq!(pool.remove(EntityId::test(1)), Some(a));
-        let (c, grew) = pool.allocate_or_resize(EntityId::test(3), 24);
+        let (c, grew) = pool
+            .allocate_or_resize(EntityId::test(3), 24)
+            .expect("fits");
         assert_eq!(
             c,
             MegaSlice {
@@ -1503,13 +1666,15 @@ mod tests {
                 capacity: 24
             }
         );
-        assert_eq!(grew, None);
+        assert_eq!(grew, PoolChange::Fits);
 
         // Removing both C and B coalesces 0..64 so a 64-slot batch fits without growth.
         pool.remove(EntityId::test(3));
         pool.remove(EntityId::test(2));
         assert!(pool.is_empty());
-        let (d, grew) = pool.allocate_or_resize(EntityId::test(4), 64);
+        let (d, grew) = pool
+            .allocate_or_resize(EntityId::test(4), 64)
+            .expect("fits");
         assert_eq!(
             d,
             MegaSlice {
@@ -1517,11 +1682,13 @@ mod tests {
                 capacity: 64
             }
         );
-        assert_eq!(grew, None);
+        assert_eq!(grew, PoolChange::Fits);
 
         // Adding E triggers amortized power-of-two growth (64 -> 128) without moving D.
-        let (e, grew) = pool.allocate_or_resize(EntityId::test(5), 32);
-        assert_eq!(grew, Some(128));
+        let (e, grew) = pool
+            .allocate_or_resize(EntityId::test(5), 32)
+            .expect("fits");
+        assert_eq!(grew, PoolChange::Grow(128));
         assert_eq!(pool.capacity(), 128);
         assert_eq!(pool.slice(EntityId::test(4)), Some(d));
         assert_eq!(
@@ -1538,6 +1705,74 @@ mod tests {
         assert_eq!(pool.len(), 1);
         assert_eq!(pool.slice(EntityId::test(5)), None);
         assert_eq!(pool.slice(EntityId::test(4)), Some(d));
+    }
+
+    #[test]
+    fn mega_pool_repacks_instead_of_growing_past_the_device_limit() {
+        // Streaming in after a doorway: old batches leave holes, and a batch
+        // that grows cannot fit any hole. Doubling would pass the limit (the
+        // crash: a 192 MiB binding over a 128 MiB limit), so the pool packs
+        // every slice tightly and stays within it.
+        let mut pool = MegaPool::new(64, 100);
+        for i in 0..4 {
+            pool.allocate_or_resize(EntityId::test(i), 16)
+                .expect("fits");
+        }
+        pool.remove(EntityId::test(0));
+        pool.remove(EntityId::test(2));
+        // 32 live in two holes of 16; a 40-slot batch needs a repack.
+        let (slice, change) = pool
+            .allocate_or_resize(EntityId::test(9), 40)
+            .expect("fits");
+        let PoolChange::Repack { capacity, moves } = change else {
+            panic!("expected a repack, got {change:?}");
+        };
+        assert!(capacity <= 100, "capacity {capacity} passes the limit");
+        assert_eq!(
+            moves,
+            vec![
+                SliceMove {
+                    from: 16,
+                    to: 0,
+                    len: 16
+                },
+                SliceMove {
+                    from: 48,
+                    to: 16,
+                    len: 16
+                },
+            ]
+        );
+        assert_eq!(
+            pool.slice(EntityId::test(1)),
+            Some(MegaSlice {
+                base: 0,
+                capacity: 16
+            })
+        );
+        assert_eq!(
+            pool.slice(EntityId::test(3)),
+            Some(MegaSlice {
+                base: 16,
+                capacity: 16
+            })
+        );
+        assert_eq!(
+            slice,
+            MegaSlice {
+                base: 32,
+                capacity: 40
+            }
+        );
+        // More than the limit holds at all: refused, nothing changed.
+        assert!(pool.allocate_or_resize(EntityId::test(10), 40).is_none());
+        assert_eq!(pool.len(), 3);
+        // Resizing one's own slice counts only the others against the limit.
+        let (s, _) = pool
+            .allocate_or_resize(EntityId::test(9), 60)
+            .expect("fits");
+        assert_eq!(s.capacity, 60);
+        assert!(pool.capacity() <= 100);
     }
 
     #[test]

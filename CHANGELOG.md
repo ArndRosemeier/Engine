@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.343 (2026-12-15)
+
+- No crash when the GPU instance buffer outgrows the card's limit after a doorway into a town: Engine asks for the card's real buffer limits and repacks instead of growing past them
+
 ## 0.342 (2026-12-15)
 
 - Skinned hair now draws dense locks with solid depth and blends fine wisps over them, with stable coverage during movement.
