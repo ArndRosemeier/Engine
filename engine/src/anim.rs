@@ -772,7 +772,7 @@ impl AnimatedModel {
     /// When each foot comes down in `clip`, in seconds from its start,
     /// sorted: the moment a foot stops swinging forward and starts its
     /// steady stance (planted, it moves under the hips against the way the
-    /// body travels) and its sole reaches the floor. Put footstep sounds or dust here, not at fixed
+    /// body travels) and is down. Put footstep sounds or dust here, not at fixed
     /// points of the loop: a walk or run then sounds where the heel or toe
     /// really meets the ground. Works for walks, runs, strafes and walking
     /// backwards (the swing is told from the stance by height: the planted
@@ -794,9 +794,6 @@ impl AnimatedModel {
         let (mut locals, mut global) = (Vec::new(), Vec::new());
         // Each foot's place relative to the hips (the middle of the thighs).
         let mut feet = [Vec::with_capacity(N), Vec::with_capacity(N)];
-        // And the height of each sole's lowest point (heel or toe).
-        let soles = legs.map(|l| self.sole_points(l.foot));
-        let mut low = [Vec::with_capacity(N), Vec::with_capacity(N)];
         for i in 0..N {
             sample_locals(self, ci, i as f32 * dt, &mut locals);
             globals_from_locals(&self.skeleton, &locals, &mut global);
@@ -804,19 +801,13 @@ impl AnimatedModel {
             let hips = (at(legs[0].thigh) + at(legs[1].thigh)) * 0.5;
             for (k, leg) in legs.iter().enumerate() {
                 feet[k].push(at(leg.foot) - hips);
-                let m = global[leg.foot];
-                let y = soles[k]
-                    .iter()
-                    .map(|p| m.transform_point3(*p).y)
-                    .fold(f32::MAX, f32::min);
-                low[k].push(y - hips.y);
             }
         }
         let leg_len = (feet[0].iter().chain(&feet[1]))
             .map(|p| -p.y)
             .fold(0.0f32, f32::max);
         let mut out = Vec::new();
-        for (foot, low) in feet.iter().zip(&low) {
+        for foot in &feet {
             // The line the foot swings along: the main axis of its path
             // over the ground (forward for a walk, sideways for a strafe).
             let mean = foot.iter().fold(Vec3::ZERO, |a, p| a + *p) / N as f32;
@@ -906,31 +897,24 @@ impl AnimatedModel {
                         )
                     })
                     .collect();
-                let lo: String = (0..N)
-                    .step_by(4)
-                    .map(|i| {
-                        char::from(
-                            b'0' + ((low[i] - low.iter().copied().fold(f32::MAX, f32::min))
-                                / leg_len
-                                * 40.0)
-                                .clamp(0.0, 9.0) as u8,
-                        )
-                    })
-                    .collect();
-                eprintln!("{clip} sign {sign}\n  {row}\n  {hy}\n  {lo}");
+                eprintln!("{clip} sign {sign}\n  {row}\n  {hy}");
             }
             let planted = |i: usize| planted[i % N];
             // The foot starts back under the hips while it is still coming
-            // down: it lands when its sole reaches the floor (within an
-            // eighth of how high it lifts).
-            let floor = low.iter().copied().fold(f32::MAX, f32::min);
-            let lift = low.iter().copied().fold(f32::MIN, f32::max) - floor;
-            let down = |i: usize| low[i % N] <= floor + lift * 0.125;
+            // down: it lands once the ankle is within a quarter of its lift
+            // of where it rests in this stance.
+            let lift = foot.iter().map(|p| p.y).fold(f32::MIN, f32::max)
+                - foot.iter().map(|p| p.y).fold(f32::MAX, f32::min);
             // Each stance long enough to carry weight starts a footfall.
             for start in (0..N).filter(|&i| planted(i) && !planted(i + N - 1)) {
                 let len = (0..N).take_while(|&k| planted(start + k)).count();
                 if len >= N / 10 {
-                    let land = (0..len / 2).find(|&k| down(start + k)).unwrap_or(0);
+                    let rest = (0..len)
+                        .map(|k| foot[(start + k) % N].y)
+                        .fold(f32::MAX, f32::min);
+                    let land = (0..len / 2)
+                        .find(|&k| foot[(start + k) % N].y <= rest + lift * 0.25)
+                        .unwrap_or(0);
                     out.push(((start + land) % N) as f32 * dt);
                 }
             }
