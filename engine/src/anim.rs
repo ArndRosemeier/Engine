@@ -769,6 +769,105 @@ impl AnimatedModel {
         Some(speeds.iter().sum::<f32>() / speeds.len() as f32)
     }
 
+    /// When each foot comes down in `clip`, in seconds from its start,
+    /// sorted: the moment a foot stops swinging forward and starts its
+    /// steady stance (planted, it moves under the hips against the way the
+    /// body travels). Put footstep sounds or dust here, not at fixed
+    /// points of the loop: a walk or run then sounds where the heel or toe
+    /// really meets the ground. Works for walks, runs, strafes and walking
+    /// backwards (the swing is told from the stance by height: the planted
+    /// foot is the lower). Empty for an unknown clip, a model without two
+    /// legs or a clip whose feet do not step (an idle).
+    pub fn footfalls(&self, clip: &str) -> Vec<f32> {
+        let Some(ci) = self.clips.iter().position(|c| c.name == clip) else {
+            return Vec::new();
+        };
+        let duration = self.clips[ci].duration;
+        let Some(legs) = self.skeleton.find_legs() else {
+            return Vec::new();
+        };
+        if duration.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return Vec::new();
+        }
+        const N: usize = 240;
+        let dt = duration / N as f32;
+        let (mut locals, mut global) = (Vec::new(), Vec::new());
+        // Each foot's place relative to the hips (the middle of the thighs).
+        let mut feet = [Vec::with_capacity(N), Vec::with_capacity(N)];
+        for i in 0..N {
+            sample_locals(self, ci, i as f32 * dt, &mut locals);
+            globals_from_locals(&self.skeleton, &locals, &mut global);
+            let at = |j: usize| global[j].w_axis.truncate();
+            let hips = (at(legs[0].thigh) + at(legs[1].thigh)) * 0.5;
+            for (k, leg) in legs.iter().enumerate() {
+                feet[k].push(at(leg.foot) - hips);
+            }
+        }
+        let leg_len = (feet[0].iter().chain(&feet[1]))
+            .map(|p| -p.y)
+            .fold(0.0f32, f32::max);
+        let mut out = Vec::new();
+        for foot in &feet {
+            // The line the foot swings along: the main axis of its path
+            // over the ground (forward for a walk, sideways for a strafe).
+            let mean = foot.iter().fold(Vec3::ZERO, |a, p| a + *p) / N as f32;
+            let (mut xx, mut xz, mut zz) = (0.0f32, 0.0f32, 0.0f32);
+            for p in foot {
+                let d = *p - mean;
+                xx += d.x * d.x;
+                xz += d.x * d.z;
+                zz += d.z * d.z;
+            }
+            let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
+            let axis = Vec3::new(angle.cos(), 0.0, angle.sin());
+            let s: Vec<f32> = foot.iter().map(|p| p.dot(axis)).collect();
+            let reach = s.iter().copied().fold(f32::MIN, f32::max)
+                - s.iter().copied().fold(f32::MAX, f32::min);
+            // A foot that hardly moves is not stepping (an idle sway).
+            if reach < leg_len * 0.08 {
+                continue;
+            }
+            let v: Vec<f32> = (0..N)
+                .map(|i| (s[(i + 1) % N] - s[(i + N - 1) % N]) / (2.0 * dt))
+                .collect();
+            // Which way along the line is the stance: the way the foot
+            // moves while it is lower.
+            let (mut lo_pos, mut n_pos, mut lo_neg, mut n_neg) = (0.0f32, 0, 0.0f32, 0);
+            for (p, vi) in foot.iter().zip(&v) {
+                if *vi > 0.0 {
+                    lo_pos += p.y;
+                    n_pos += 1;
+                } else {
+                    lo_neg += p.y;
+                    n_neg += 1;
+                }
+            }
+            if n_pos == 0 || n_neg == 0 {
+                continue;
+            }
+            let sign = if lo_pos / n_pos as f32 <= lo_neg / n_neg as f32 {
+                1.0
+            } else {
+                -1.0
+            };
+            let back: Vec<f32> = v.iter().map(|x| x * sign).collect();
+            let most = back.iter().copied().fold(0.0f32, f32::max);
+            if most <= 1e-3 {
+                continue;
+            }
+            let planted = |i: usize| back[i % N] > most * 0.3;
+            // Each stance long enough to carry weight starts a footfall.
+            for start in (0..N).filter(|&i| planted(i) && !planted(i + N - 1)) {
+                let len = (0..N).take_while(|&k| planted(start + k)).count();
+                if len >= N / 10 {
+                    out.push(start as f32 * dt);
+                }
+            }
+        }
+        out.sort_by(f32::total_cmp);
+        out
+    }
+
     /// The heel and toe of a foot's sole, in the foot joint's space: the
     /// lowest skin of the foot (and the toes below it) in the bind pose, at
     /// its back and front. A foot without skin weights gets the point

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.337 (2026-12-15)
+
+- Footstep moments measured from each walk or run clip (AnimatedModel::footfalls), so steps sound where the feet land
+
 ## 0.336 (2026-12-15)
 
 - Spell layers spiral around a hand, projectile or target, and cast effects now grow throughout the charge.
