@@ -13,6 +13,7 @@ use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+mod hitch_file;
 mod slow_frames;
 
 type UpdateFn = Box<dyn FnMut(&mut World, &Frame) -> EngineResult<()>>;
@@ -58,6 +59,9 @@ struct App {
     /// When the last frame's work ended, to see time lost between frames
     /// (window events, the OS) in the hitch log.
     frame_done_at: Option<Instant>,
+    /// How long the last frame ran after its render (its reports, the
+    /// hitch log, the census) before it ended (ms).
+    tail_ms: f32,
     /// Time spent resizing the swapchain since the last frame (ms).
     resize_ms: f32,
     frame_index: u32,
@@ -170,6 +174,7 @@ impl App {
             start: now,
             last: now,
             frame_done_at: None,
+            tail_ms: 0.0,
             resize_ms: 0.0,
             frame_index: 0,
             shown_frames: 0,
@@ -618,6 +623,7 @@ impl App {
             (ui_result, full_output)
         };
         let update_ms = elapsed_ms(update_t);
+        let update_end = Instant::now();
         self.input.end_frame();
         if let Some(thread) = self.loading.as_ref() {
             thread.update(
@@ -650,6 +656,11 @@ impl App {
         self.apply_fullscreen(&window, wants_fullscreen);
 
         let anim_t = Instant::now();
+        // Parts of the frame outside the four phases (the window title and
+        // monitor, the pointer and fullscreen requests): in the hitch log,
+        // so a stall there is seen, not lost.
+        let untimed_head_ms = (update_t - now).as_secs_f32() * 1000.0;
+        let untimed_mid_ms = (anim_t - update_end).as_secs_f32() * 1000.0;
         let anim_cpu = cpu_now!(self);
         self.world.step_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
         if self.fatal_error.is_none() {
@@ -805,6 +816,7 @@ impl App {
                 }
             }
             let render_ms = elapsed_ms(render_t);
+            let render_end = Instant::now();
             let done_cpu = cpu_now!(self);
             if draw_world && self.loading.is_none() {
                 self.world.observe_render_cost(raw_dt, render_ms);
@@ -872,6 +884,11 @@ impl App {
                 between_ms,
                 pace_ms,
                 resize_ms,
+                untimed: [
+                    untimed_head_ms,
+                    untimed_mid_ms,
+                    std::mem::take(&mut self.tail_ms),
+                ],
                 on_cpu,
                 process_cpu,
                 machine_busy: self.machine_busy,
@@ -913,6 +930,7 @@ impl App {
             if shown {
                 self.shown_frames += 1;
             }
+            self.tail_ms = elapsed_ms(render_end);
             // Nothing waits for the display while a loading screen shows
             // the window: a frame with little to load must not spin. On a
             // fixed step (verify runs) each frame takes its step in real
@@ -1226,6 +1244,10 @@ struct HitchPhases {
     between_ms: f32,
     pace_ms: f32,
     resize_ms: f32,
+    /// Main-thread time outside the phases and outside the time between
+    /// frames: before update, between update and the ticks, and after the
+    /// last frame's render (its reports and hitch log line) (ms).
+    untimed: [f32; 3],
     /// The main thread's own CPU time from the start of update, of the
     /// ticks, of sync and of render to the start of the next (the last: to
     /// the end of render), where the system has a clock for it.
@@ -1243,7 +1265,7 @@ struct HitchPhases {
 
 impl HitchPhases {
     fn frame_ms(&self) -> f32 {
-        self.work_ms() + self.between_ms
+        self.work_ms() + self.between_ms + self.untimed.iter().sum::<f32>()
     }
 
     fn is_slow(&self, threshold: f32) -> bool {
@@ -1264,7 +1286,6 @@ fn emit_hitch(
     notes: &[HitchSpan],
     gpu: &GpuFrameStats,
 ) {
-    use std::io::Write;
     let work_ms = phases.work_ms();
     let mut text = format!(
         "HITCH work={work_ms:.1}ms wall={wall_ms:.1}ms frame={frame_index} fps={fps:.0}  phases update={:.1} anim={:.1} sync={:.1} render={:.1}\n",
@@ -1278,6 +1299,13 @@ fn emit_hitch(
         text.push_str(&format!(
             "  between frames {:.1}ms (resizing the window {:.1}ms; the pacer then waited {:.1}ms)\n",
             phases.between_ms, phases.resize_ms, phases.pace_ms
+        ));
+    }
+    if phases.untimed.iter().any(|ms| *ms >= 1.0) {
+        let [head, mid, tail] = phases.untimed;
+        text.push_str(&format!(
+            "  outside the phases {:.1}ms: before update {head:.1}ms, between update and the ticks {mid:.1}ms, after the last frame's render {tail:.1}ms\n",
+            head + mid + tail
         ));
     }
     if let Some([update, anim, sync, render]) = phases.on_cpu {
@@ -1339,18 +1367,7 @@ fn emit_hitch(
         phases.render_ms,
         gpu.draw_line()
     ));
-    let written = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut file| file.write_all(text.as_bytes()));
-    if let Err(e) = written {
-        // A diagnostics file must never stop the game.
-        eprintln!(
-            "[engine] hitch log {} could not be written: {e}",
-            path.display()
-        );
-    }
+    hitch_file::append(path, text);
 }
 
 /// The engine's own slow steps of a hitch frame (ticks, sync and render

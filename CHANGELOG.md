@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.348 (2026-12-15)
+
+- No more long freeze when a camp of new creatures comes into view: their models go up a few per frame instead of all in one frame (ten took half a second).
+- The hitch log is written by its own thread, and it now shows the main thread's time outside the four phases, so no stall goes unseen.
+
 ## 0.347 (2026-12-15)
 
 - Skinned UI widgets and item cells know a double click (Hit::double_clicked, ItemHit::double_clicked): two clicks on the same widget within 0.4 s.

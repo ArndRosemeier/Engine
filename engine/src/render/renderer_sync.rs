@@ -47,6 +47,9 @@ impl BatchSourceState {
 pub(super) struct UploadSlice {
     clock: Option<(std::time::Instant, std::time::Duration)>,
     started: bool,
+    /// A loading screen covers the window: frames may be long, and the
+    /// upload budgets of play don't apply.
+    covered: bool,
 }
 
 impl UploadSlice {
@@ -54,6 +57,7 @@ impl UploadSlice {
         Self {
             clock: budget.map(|limit| (std::time::Instant::now(), limit)),
             started: false,
+            covered: false,
         }
     }
 
@@ -70,7 +74,9 @@ impl Renderer {
 
     pub(crate) fn sync_covered(&mut self, world: &mut World) -> bool {
         let budget = world.loading.upload_budget;
-        let done = self.sync_scene(world, UploadSlice::new(budget));
+        let mut slice = UploadSlice::new(budget);
+        slice.covered = true;
+        let done = self.sync_scene(world, slice);
         if !done {
             // No world draw on a partial frame. Submit the staged writes
             // now so staging buffers do not accumulate behind the screen.
@@ -727,6 +733,9 @@ impl Renderer {
         // morph table, reach and map hashes are made on a background thread
         // (SkinPrep); here only the GPU buffers and maps go up.
         let mut new_model_ms = 0.0_f32;
+        // Under a loading screen, and in verify runs (the same frames every
+        // time), every ready model goes up at once.
+        let all_at_once = slice.covered || crate::verify::steady_frames();
         let mut charged = 0;
         let mut switched = false;
 
@@ -749,8 +758,14 @@ impl Renderer {
                 }
                 let model = Arc::clone(anim.animator.model());
                 let tier = job.1;
-                self.skin_prep
-                    .ready(*job, move || skinned::SkinPrep::of(&model, tier))
+                let made = self
+                    .skin_prep
+                    .ready(*job, move || skinned::SkinPrep::of(&model, tier));
+                // A camp coming into view brings many new models whose
+                // preparations finish together: one frame must not upload
+                // them all (ten models took 490 ms in one frame). The rest
+                // stay ready and go up in the next frames.
+                made && (all_at_once || skin_upload_admitted(new_model_ms))
             });
             if let Some(job) = ready {
                 let prep = self.skin_prep.take(&job).expect("ready");
@@ -1932,6 +1947,17 @@ impl Renderer {
     }
 }
 
+/// Milliseconds of skinned model uploads (buffers and maps) one frame may
+/// spend before further ready models wait for the next frame. The first
+/// model of a frame always goes up, however long it takes.
+const SKIN_UPLOAD_BUDGET_MS: f32 = 4.0;
+
+/// Whether another ready skinned model may go up this frame, after
+/// `spent_ms` of model uploads already.
+fn skin_upload_admitted(spent_ms: f32) -> bool {
+    spent_ms < SKIN_UPLOAD_BUDGET_MS
+}
+
 /// How near the camera (metres) a character's loose cloth is simulated;
 /// further away it rides purely on GPU bone skinning with zero CPU/GPU cost.
 const CLOTH_NEAR: f32 = 12.0;
@@ -2029,6 +2055,14 @@ fn covered_uploads_always_advance_and_uncovered_frames_finish() {
     assert!(!slice.admit());
     let mut open = UploadSlice::new(None);
     assert!(open.admit() && open.admit());
+}
+
+#[test]
+fn many_ready_skinned_models_go_up_over_several_frames() {
+    // The first model of a frame always goes up; after the budget, the rest wait.
+    assert!(skin_upload_admitted(0.0));
+    assert!(!skin_upload_admitted(SKIN_UPLOAD_BUDGET_MS));
+    assert!(!skin_upload_admitted(42.0));
 }
 
 #[cfg(test)]
