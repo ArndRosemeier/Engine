@@ -31,7 +31,7 @@ mod widgets;
 mod window;
 
 pub(crate) use input::finish as finish_input;
-pub use input::pointer_over_ui;
+pub use input::{pointer_over_ui, DOUBLE_CLICK_S};
 pub use maps::MapPin;
 pub use menu::{ButtonKind, FieldHit};
 pub use menu_bar::{MenuBarHit, MenuBarLayout, MenuIcon};
