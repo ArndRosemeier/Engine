@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.341 (2026-12-15)
+
+- Ponds and rivers on the land no longer flood caves and vaults far below them: a character there stopped swimming for a moment under surface water
+
 ## 0.340 (2026-12-15)
 
 - Standalone buildings can share one interior plan for rendering and collision, including furniture and entrance steps
