@@ -876,29 +876,6 @@ impl AnimatedModel {
                     i += pause.max(1);
                 }
             }
-            if std::env::var("FOOTFALL_DEBUG").is_ok() {
-                let row: String = (0..N)
-                    .step_by(4)
-                    .map(|i| {
-                        if planted[i] {
-                            '#'
-                        } else if back[i] < 0.0 {
-                            '.'
-                        } else {
-                            '-'
-                        }
-                    })
-                    .collect();
-                let hy: String = (0..N)
-                    .step_by(4)
-                    .map(|i| {
-                        char::from(
-                            b'0' + ((foot[i].y + leg_len) / leg_len * 40.0).clamp(0.0, 9.0) as u8,
-                        )
-                    })
-                    .collect();
-                eprintln!("{clip} sign {sign}\n  {row}\n  {hy}");
-            }
             let planted = |i: usize| planted[i % N];
             // The foot lands where it is down: near where it rests in this
             // stance, or stopped low right after a fall (a heel strike, the
@@ -929,9 +906,6 @@ impl AnimatedModel {
                         .map(|k| (start + N * 2 - N / 10 + k) % N)
                         .find(|&i| down(i))
                         .unwrap_or(start);
-                    if std::env::var("FOOTFALL_DEBUG").is_ok() {
-                        eprintln!("  land col {} (stance from {})", land / 4, start / 4);
-                    }
                     out.push(land as f32 * dt);
                 }
             }
