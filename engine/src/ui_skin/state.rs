@@ -2,13 +2,16 @@
 //! at the size they are seen, since egui has no mipmaps), images with their
 //! own smaller copies, and the little animation states of widgets.
 
+use super::ui::SkinUi;
+use crate::error::{EngineError, EngineResult};
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct SkinState {
     pub textures: HashMap<(String, u32), TextureHandle>,
-    pub images: HashMap<String, ImageSlot>,
+    // Mutate only via SkinState::image.
+    images: HashMap<String, ImageSlot>,
     pub fonts_set: bool,
     pub anims: HashMap<Id, Anim>,
     /// Time of this frame and the one before (from the game's clock).
@@ -60,15 +63,15 @@ impl Default for Anim {
     }
 }
 
-pub(crate) struct ImageMips {
+struct ImageMips {
     /// Largest first; each the next one halved.
-    pub levels: Vec<(TextureHandle, u32)>,
-    pub aspect: f32,
+    levels: Vec<(TextureHandle, u32)>,
+    aspect: f32,
 }
 
 impl ImageMips {
     /// The smallest copy at least `px` pixels across.
-    pub fn level_for(&self, px: f32) -> &TextureHandle {
+    fn level_for(&self, px: f32) -> &TextureHandle {
         let mut best = &self.levels[0].0;
         for (t, size) in &self.levels {
             if (*size as f32) >= px * 0.95 {
@@ -82,15 +85,15 @@ impl ImageMips {
 }
 
 /// An image file of the skin: being read, there, or not readable.
-pub(crate) enum ImageSlot {
+enum ImageSlot {
     /// A background thread reads and shrinks it; nothing is drawn yet.
     Reading(std::sync::mpsc::Receiver<Result<ImageRead, String>>),
     Ready(ImageMips),
-    /// It could not be read (said once on stderr).
-    Missing,
+    /// Keep the cause even if a widget observed the failure first.
+    Missing(String),
 }
 
-/// Decoded images by path, shared between copies of a skin.
+/// Decoded images by path. Mutate only via SkinState::image and UiSkin::forget_decoded.
 pub(crate) type DecodedImages =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, ImageRead>>>;
 
@@ -98,14 +101,14 @@ pub(crate) type DecodedImages =
 /// everything that takes time, done before the textures are made.
 #[derive(Clone)]
 pub(crate) struct ImageRead {
-    levels: Vec<(ColorImage, u32)>,
+    levels: Vec<(std::sync::Arc<ColorImage>, u32)>,
     aspect: f32,
 }
 
 /// Open and decode `path` and make its smaller copies. Opening a file can
 /// take tens of milliseconds the first time (the disk, a virus scanner),
 /// so a running game calls this off the main thread ([`read_image_beside`]).
-pub(crate) fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
+fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
     let base = std::env::current_dir().map_err(|e| e.to_string())?;
     let path = crate::model::resolve_allowed_path(path, &base).map_err(|e| e.to_string())?;
     let _watch = crate::cpu_trace::load_watch("UI image", &path);
@@ -116,7 +119,7 @@ pub(crate) fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
     loop {
         let (w, h) = rgba.dimensions();
         let color = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
-        levels.push((color, w.max(h)));
+        levels.push((color.into(), w.max(h)));
         if w.max(h) <= 24 {
             break;
         }
@@ -127,7 +130,7 @@ pub(crate) fn read_image(path: &std::path::Path) -> Result<ImageRead, String> {
 }
 
 /// [`read_image`] on a background thread; the result arrives on the channel.
-pub(crate) fn read_image_beside(
+fn read_image_beside(
     path: std::path::PathBuf,
 ) -> std::sync::mpsc::Receiver<Result<ImageRead, String>> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -139,12 +142,7 @@ pub(crate) fn read_image_beside(
 }
 
 /// The textures of a read image (quick: egui copies them up after the frame).
-pub(crate) fn image_textures(
-    ctx: &Context,
-    read: ImageRead,
-    key: &str,
-    options: TextureOptions,
-) -> ImageMips {
+fn image_textures(ctx: &Context, read: ImageRead, key: &str, options: TextureOptions) -> ImageMips {
     let levels = read
         .levels
         .into_iter()
@@ -160,18 +158,146 @@ pub(crate) fn image_textures(
     }
 }
 
-/// Read an image and make its textures, all at once (setup, verify runs).
-pub(crate) fn load_image(
-    ctx: &Context,
-    path: &std::path::Path,
-    key: &str,
-) -> Result<ImageMips, String> {
-    Ok(image_textures(
-        ctx,
-        read_image(path)?,
-        key,
-        TextureOptions::LINEAR,
-    ))
+/// Limit both outstanding reads and newly registered mip chains when
+/// polling the same list once per frame. Already cached paths cost no slot.
+const PRELOAD_BATCH: usize = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageRequest {
+    Draw,
+    Poll,
+    Setup,
+}
+
+impl SkinState {
+    /// One transition for drawing, required loading and synchronous setup.
+    /// The worker owns file access and resizing. Only egui owns the handles.
+    fn image(
+        &mut self,
+        ui: &SkinUi<'_>,
+        path: &str,
+        repeat: bool,
+        request: ImageRequest,
+    ) -> Result<Option<&ImageMips>, &str> {
+        let repeated;
+        let key = if repeat {
+            repeated = format!("rep:{path}");
+            repeated.as_str()
+        } else {
+            path
+        };
+        let decoded = || {
+            let cache = ui.skin.decoded.as_ref()?;
+            let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.get(path).cloned()
+        };
+        let stopped = || "the thread reading it stopped".to_owned();
+        let result = match self.images.get(key) {
+            None => {
+                if let Some(read) = decoded() {
+                    Ok(read)
+                } else {
+                    let full = ui.skin.dir.join(path);
+                    // Only a first draw has the screenshot/verify exception.
+                    let synchronous = match request {
+                        ImageRequest::Draw => {
+                            crate::verify::steady_frames()
+                                || crate::env::is_set("ENGINE_SCREENSHOT")
+                        }
+                        ImageRequest::Poll => false,
+                        ImageRequest::Setup => true,
+                    };
+                    if !synchronous {
+                        let slot = ImageSlot::Reading(read_image_beside(full));
+                        self.images.insert(key.to_owned(), slot);
+                        return Ok(None);
+                    }
+                    read_image(&full)
+                }
+            }
+            Some(ImageSlot::Reading(rx)) if request == ImageRequest::Setup => {
+                rx.recv().unwrap_or_else(|_| Err(stopped()))
+            }
+            Some(ImageSlot::Reading(rx)) => match rx.try_recv() {
+                Ok(read) => read,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(stopped()),
+            },
+            Some(ImageSlot::Ready(_) | ImageSlot::Missing(_)) => return self.cached(key),
+        };
+        let slot = match result {
+            Ok(read) => {
+                if let Some(cache) = &ui.skin.decoded {
+                    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+                    cache.entry(path.to_owned()).or_insert_with(|| read.clone());
+                }
+                let options = if repeat {
+                    TextureOptions::LINEAR_REPEAT
+                } else {
+                    TextureOptions::LINEAR
+                };
+                ImageSlot::Ready(image_textures(&ui.ctx, read, key, options))
+            }
+            Err(error) => {
+                if self.warned.insert(error.clone()) {
+                    eprintln!("[engine] UI image {path}: {error}");
+                }
+                ImageSlot::Missing(error)
+            }
+        };
+        self.images.insert(key.to_owned(), slot);
+        self.cached(key)
+    }
+
+    fn cached(&self, key: &str) -> Result<Option<&ImageMips>, &str> {
+        match self.images.get(key) {
+            Some(ImageSlot::Ready(image)) => Ok(Some(image)),
+            Some(ImageSlot::Missing(error)) => Err(error),
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn image_level(
+        &mut self,
+        ui: &SkinUi<'_>,
+        path: &str,
+        px: f32,
+        repeat: bool,
+    ) -> Option<(egui::TextureId, f32)> {
+        let image = self.image(ui, path, repeat, ImageRequest::Draw).ok()??;
+        Some((image.level_for(px).id(), image.aspect))
+    }
+
+    pub(super) fn preload(
+        &mut self,
+        ui: &SkinUi<'_>,
+        paths: &[&str],
+        synchronous: bool,
+    ) -> EngineResult<bool> {
+        let mode = if synchronous {
+            ImageRequest::Setup
+        } else {
+            ImageRequest::Poll
+        };
+        let mut budget = PRELOAD_BATCH;
+        let mut ready = true;
+        for &path in paths {
+            if matches!(self.images.get(path), Some(ImageSlot::Ready(_))) {
+                continue;
+            }
+            if !synchronous {
+                if budget == 0 {
+                    return Ok(false);
+                }
+                budget -= 1;
+            }
+            let image = self
+                .image(ui, path, false, mode)
+                .map_err(|error| EngineError::InvalidValue(format!("UI image {path}: {error}")))?;
+            ready &= image.is_some();
+        }
+        Ok(ready)
+    }
 }
 
 /// Small deterministic random numbers.
@@ -202,6 +328,72 @@ pub(crate) fn hash01(a: u64, b: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_images_poll_in_batches_and_keep_the_drawn_texture_or_error() {
+        let skin = super::super::UiSkin::moon_glass().share_images();
+        let frame = crate::ui::UiFrame::new(Context::default(), Default::default());
+        let read = ImageRead {
+            levels: vec![(
+                ColorImage::from_rgba_unmultiplied([1, 1], &[255; 4]).into(),
+                1,
+            )],
+            aspect: 1.0,
+        };
+        // Feed the real cache without disk, threads or a GPU. A path that
+        // hasn't completed must not prevent the rest of the batch starting.
+        let (tx, rx) = std::sync::mpsc::channel();
+        skin.state()
+            .images
+            .insert("first".into(), ImageSlot::Reading(rx));
+        let paths = ["first", "a", "b", "c", "d", "e"];
+        for path in &paths[1..] {
+            skin.decoded
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .insert((*path).into(), read.clone());
+        }
+        frame.ctx().begin_pass(Default::default());
+        {
+            let ui = frame.skin(&skin, 0.0);
+            assert!(!ui.poll_preload(&paths).unwrap());
+            assert_eq!(skin.state().images.len(), PRELOAD_BATCH);
+            let id = ui.image_texture("a", 1.0, false).unwrap();
+            assert!(ui.image_texture("first", 1.0, false).is_none());
+            tx.send(Ok(read.clone())).unwrap();
+            assert!(ui.poll_preload(&paths).unwrap());
+            assert!(ui.poll_preload(&paths).unwrap());
+            ui.preload(&paths).unwrap();
+            assert_eq!(ui.image_texture("a", 1.0, false), Some(id));
+            assert_ne!(ui.image_texture("a", 1.0, true).unwrap(), id);
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            skin.state()
+                .images
+                .insert("bad".into(), ImageSlot::Reading(rx));
+            tx.send(Err("invalid pixels".into())).unwrap();
+            assert!(ui.image_texture("bad", 1.0, false).is_none());
+            for error in [
+                ui.poll_preload(&["bad"]).unwrap_err(),
+                ui.preload(&["bad"]).unwrap_err(),
+            ] {
+                assert!(error.to_string().contains("bad: invalid pixels"));
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            skin.state()
+                .images
+                .insert("lost".into(), ImageSlot::Reading(rx));
+            drop(tx);
+            assert!(ui
+                .poll_preload(&["lost"])
+                .unwrap_err()
+                .to_string()
+                .contains("lost: the thread"));
+        }
+        let _ = frame.ctx().end_pass();
+    }
 
     #[test]
     #[ignore = "full"]
