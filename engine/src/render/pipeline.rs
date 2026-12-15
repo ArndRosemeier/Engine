@@ -651,6 +651,9 @@ struct SurfaceLook {
     // Hair: the strands' direction in the world (xyz, zero: no strands) and
     // the strength of their highlights (w).
     strand: vec4<f32>,
+    // Hair: deterministic cross-strand tangent shift from card UV so specular
+    // lobes break up into individual fibres instead of one flat stripe.
+    strand_shift: f32,
     // Multiplies the sun's diffuse for skin's wrap the way the caller's
     // `sun_diffuse` does (characters keep their full-strength sun); 0 is 1.
     sun_boost: f32,
@@ -703,23 +706,31 @@ fn look_sheen(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, nl: f32) -> vec3<f32> {
 
 // Hair highlights from one light (Kajiya-Kay along the strand, two lobes as
 // Scheuermann's: a white one shifted toward the root, a longer one in the
-// hair's own colour toward the tip), in the specular term's units.
+// hair's own colour toward the tip, broken up across fibres by `strand_shift`,
+// plus soft backlit transmission along the silhouette), in the specular term's
+// units. Zero whenever `look.strand.w <= 0`.
 fn look_strands(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>) -> vec3<f32> {
     let t = look.strand.xyz;
     if dot(t, t) < 0.25 || look.strand.w <= 0.0 {
         return vec3<f32>(0.0);
     }
     let h = safe_half(l, v);
-    let t1 = normalize(t + n * 0.1);
-    let t2 = normalize(t - n * 0.15);
+    let shift = look.strand_shift;
+    let t1 = normalize(t + n * (0.08 + shift));
+    let t2 = normalize(t + n * (-0.16 + shift * 1.3));
     let th1 = dot(t1, h);
     let th2 = dot(t2, h);
-    let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), 120.0);
-    let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 24.0);
+    let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), 110.0);
+    let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), 26.0);
     // Cards face every way: light from behind the head still reaches the
     // strands on top, so fade on the wrapped facing, not plain n.l.
     let facing = smoothstep(-0.2, 0.4, dot(n, l));
-    return (vec3<f32>(s1 * 0.12) + base * (s2 * 0.35)) * (look.strand.w * facing);
+    let lobes = (vec3<f32>(s1 * 0.14) + base * (s2 * 0.38)) * facing;
+    // Soft backlit transmission / rim glow through thin sunlit strands.
+    let back = smoothstep(0.15, 0.95, dot(-l, v));
+    let rim = 1.0 - max(dot(n, v), 0.0);
+    let transmit = base * (back * back * (0.14 + 0.36 * rim * rim));
+    return (lobes + transmit) * look.strand.w;
 }
 
 fn pbr_shade(
@@ -762,6 +773,13 @@ fn pbr_shade(
     }
     let coat = select(look.coat, 1.0, look.coat <= 0.0);
     spec *= coat;
+    // Hair cards carry anisotropic Kajiya-Kay lobes; damping the flat isotropic
+    // GGX lobe avoids plastic rectangular glare on card quads. Untouched for
+    // non-hair materials (`look.strand.w == 0`).
+    let strand_w = clamp(look.strand.w, 0.0, 1.0);
+    if strand_w > 0.0 {
+        spec *= 1.0 - strand_w * 0.65;
+    }
     // The caller's sun diffuse is already soft (characters wrap it), so skin
     // only moves its colour at the shadow line toward red, at the same
     // brightness, rather than adding light there (lamps add it: see lamp_light).
@@ -798,10 +816,24 @@ fn pbr_shade(
     if light.reflection.a > 0.0 {
         env_rad = mix(env_rad, light.reflection.rgb, light.reflection.a);
     }
-    let env_spec = fr * env_rad * light.env_strength * coat;
+    var env_spec = fr * env_rad * light.env_strength * coat;
     let env_diffuse = diffuse_color * sky_e * (vec3<f32>(1.0) - fr);
     // Sheen in sky light: a soft rim (a fit of the sheen's directional albedo).
     let env_sheen = look.sheen.rgb * sky_e * select(0.0, 0.1 + 0.35 * pow(1.0 - nv, 3.0), look.sheen.a > 0.0);
+    if strand_w > 0.0 {
+        env_spec *= 1.0 - strand_w * 0.55;
+        let t = look.strand.xyz;
+        if dot(t, t) >= 0.25 {
+            // Subtle sky/hemisphere anisotropic sheen so shaded hair stays silky.
+            let sky_dir = normalize(vec3<f32>(0.0, 1.0, 0.0) + n * 0.35);
+            let h_sky = safe_half(sky_dir, v);
+            let t_sky = normalize(t + n * (0.08 + look.strand_shift));
+            let th_sky = dot(t_sky, h_sky);
+            let lobe_sky = pow(sqrt(max(1.0 - th_sky * th_sky, 0.0)), 18.0);
+            let env_strand = mix(base, vec3<f32>(1.0), 0.25) * sky_e * (lobe_sky * 0.32 * strand_w);
+            return direct + (env_diffuse + env_spec + env_sheen + env_strand) * light.ao;
+        }
+    }
     return direct + (env_diffuse + env_spec + env_sheen) * light.ao;
 }
 "#;
@@ -3621,5 +3653,17 @@ pub fn create_bindless_pipelines(
         opaque,
         opaque_nowrite,
         depth_prepass,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lighting_shader_with_hair_strands_is_valid_wgsl() {
+        assert!(LIGHTING_WGSL.contains("strand_shift: f32"));
+        assert!(LIGHTING_WGSL.contains("fn look_strands"));
+        crate::render::assert_valid_wgsl(LIGHTING_WGSL);
     }
 }
