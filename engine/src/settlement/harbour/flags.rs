@@ -55,14 +55,16 @@ fn grille(o: &mut Out, y: f64, corners: [Sample; 4]) {
             tint,
         );
     };
-    let rim = [135, 97, 62];
+    // Hammered iron already has a dark albedo. A second dark tint
+    // flattens the bars and openings into a black rectangle in shade.
+    let rim = [255, 207, 135];
     inset(0., 1., 0., 0.12, rim);
     inset(0., 1., 0.88, 1., rim);
     for j in 0..11 {
         let colour = if j % 2 == 1 {
             [20, 23, 21]
         } else {
-            [106, 108, 97]
+            [255, 251, 233]
         };
         inset(j as f64 / 11., (j + 1) as f64 / 11., 0.12, 0.88, colour);
     }
@@ -208,6 +210,8 @@ mod tests {
         let mesh = out.m;
         assert!(mesh.mat.iter().all(|m| *m == BuildingMat::Iron));
         assert!(mesh.position.iter().all(|p| p[1] == 2.));
+        assert!(mesh.tint.iter().any(|c| c[1] >= 230));
+        assert!(mesh.tint.iter().any(|c| c[1] < 30));
         let area: f32 = mesh
             .index
             .chunks_exact(3)
