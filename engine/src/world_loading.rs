@@ -15,6 +15,7 @@ impl World {
         self.loading.request = Some(LoadingRequest::Show(Box::new(screen)));
         self.loading.shown = true;
         self.loading.stats = LoadingStats::default();
+        self.set_loading_upload_budget(None);
     }
 
     /// How far the loading is, 0..1 ([`crate::loading_screen::LoadingFrame::progress`]).
@@ -39,6 +40,27 @@ impl World {
             });
         }
         self.loading.shown = false;
+        self.set_loading_upload_budget(None);
+    }
+
+    /// Spread initial geometry and material uploads over covered frames.
+    /// Set after showing the screen. Each slice admits at least one indivisible
+    /// upload. Check loading_uploads_pending on the next update before adding
+    /// more work or revealing the world. Hiding always completes a full sync.
+    pub fn set_loading_upload_budget(&mut self, budget: Option<std::time::Duration>) {
+        self.loading.upload_budget = budget.filter(|_| self.loading.shown);
+        if self.loading.upload_budget.is_none() {
+            self.loading.uploads_pending = false;
+        }
+    }
+
+    /// The preceding covered frame yielded before publishing the scene.
+    pub fn loading_uploads_pending(&self) -> bool {
+        self.loading.uploads_pending
+    }
+
+    pub(crate) fn finish_loading_uploads(&mut self, complete: bool) {
+        self.loading.uploads_pending = !complete && self.loading.upload_budget.is_some();
     }
 
     /// Whether a loading screen is up (shown and not yet hidden).

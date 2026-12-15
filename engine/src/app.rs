@@ -697,7 +697,14 @@ impl App {
             }
             self.world
                 .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
-            renderer.sync_world(&mut self.world);
+            // Only a separate loading presenter may cover an unfinished scene.
+            let complete = if self.loading.is_some() && !loading_shot {
+                renderer.sync_covered(&mut self.world)
+            } else {
+                renderer.sync_world(&mut self.world);
+                true
+            };
+            self.world.finish_loading_uploads(complete);
             let sync_ms = elapsed_ms(sync_t);
             let ui_backend = self.ui_backend.as_mut().expect("ui backend");
             // Frames under a loading screen don't count (verify runs,
@@ -725,18 +732,19 @@ impl App {
             // pipelines and land its data, without taking the GPU from the
             // loading screen (and the CPU from loading) every frame.
             renderer.set_presenting(self.loading.is_none() || loading_shot);
-            let draw_world = match (self.loading.is_some(), self.loading_drawn_at) {
-                (true, _) if loading_shot => true,
-                (false, _) => {
-                    self.loading_drawn_at = None;
-                    true
-                }
-                (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
-                (true, _) => {
-                    self.loading_drawn_at = Some(Instant::now());
-                    true
-                }
-            };
+            let draw_world = complete
+                && match (self.loading.is_some(), self.loading_drawn_at) {
+                    (true, _) if loading_shot => true,
+                    (false, _) => {
+                        self.loading_drawn_at = None;
+                        true
+                    }
+                    (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
+                    (true, _) => {
+                        self.loading_drawn_at = Some(Instant::now());
+                        true
+                    }
+                };
             let mut ui_output = Some(full_output);
             let rendered = if !draw_world {
                 Ok(())
