@@ -44,7 +44,9 @@ impl World {
 
     /// The water surface over (x, z) near height `y`, as swimming characters
     /// see it: the game's level, else the water simulation's surface, else
-    /// the streamed world's water level. `None` where it is dry.
+    /// the streamed world's water level. `None` where it is dry, and in a
+    /// cave more than a metre or so under the streamed ground: water over
+    /// the land does not reach down into it.
     pub fn water_level_at(&self, x: f32, y: f32, z: f32) -> Option<f32> {
         water_surface(
             self.water_level.as_ref(),
@@ -385,5 +387,37 @@ pub(crate) fn water_surface(
     {
         return Some(s);
     }
-    stream.and_then(|s| s.generator().water_level(p.x, p.z))
+    stream.and_then(|s| stream_water(s.generator().as_ref(), p))
+}
+
+/// How far under the streamed ground a point may be and still be in that
+/// ground's water: a swimmer on a lake bed, a foot in the voxel rough.
+const BURIED_M: f32 = 1.5;
+
+/// The streamed world's water at `p`, unless `p` is in a cave under the
+/// land: a pond or a river overhead does not flood a vault far below it.
+fn stream_water(generator: &dyn crate::stream::WorldGenerator, p: glam::Vec3) -> Option<f32> {
+    let level = generator.water_level(p.x, p.z)?;
+    (p.y > generator.height(p.x, p.z) - BURIED_M).then_some(level)
+}
+
+#[cfg(test)]
+mod water_tests {
+    struct Fen;
+    impl crate::stream::WorldGenerator for Fen {
+        fn height(&self, _: f32, _: f32) -> f32 {
+            0.0
+        }
+        fn water_level(&self, _: f32, _: f32) -> Option<f32> {
+            Some(1.2)
+        }
+    }
+
+    #[test]
+    fn a_pond_overhead_does_not_flood_a_cave_below() {
+        let at = |y| super::stream_water(&Fen, glam::Vec3::new(3.0, y, -2.0));
+        assert_eq!(at(0.0), Some(1.2), "wading in the pond");
+        assert_eq!(at(-1.0), Some(1.2), "a swimmer down on its bed");
+        assert_eq!(at(-21.5), None, "a vault under the pond");
+    }
 }

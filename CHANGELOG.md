@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.328 (2026-12-15)
+
+- Ponds and rivers on the land no longer flood caves and vaults far below them: a character there stopped swimming for a moment under surface water
+
 ## 0.327 (2026-12-14)
 
 - Songbirds settle on uneven ground and take flight when you approach, even if part of the flock is still landing.
