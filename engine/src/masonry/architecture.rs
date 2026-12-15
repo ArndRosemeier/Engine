@@ -194,6 +194,12 @@ fn check_steps(width: f32, rise: f32, steps: u32, tread: f32) -> EngineResult<()
     )
 }
 
+/// How far the mortar stands behind the stones' nominal faces (m): behind
+/// the joints' own set-back and the worn edges.
+fn mortar_set_back(m: &Masonry) -> f32 {
+    (m.joint * 0.5 + 0.008).max(0.014)
+}
+
 // Mutate only via Builder. Nominal stone corners are shared by the structural
 // envelope and the detailed surface, before joints, chips and bevels.
 struct Builder<'a> {
@@ -382,7 +388,7 @@ impl<'a> Builder<'a> {
                     if n.dot(face[0] - centre) < 0. {
                         face.reverse();
                     }
-                    let shift = n.normalize_or_zero() * 0.008;
+                    let shift = n.normalize_or_zero() * mortar_set_back(self.layer.m);
                     for p in &mut face {
                         *p -= shift * n.dot(*p - centre).signum();
                     }
@@ -392,7 +398,10 @@ impl<'a> Builder<'a> {
             for p in &mut block.c {
                 *p += (centre - *p).normalize_or_zero() * (self.layer.m.joint * 0.5);
             }
-            add_block(mesh, block, self.layer.m)?;
+            // Worn edges stay in front of the mortar: deeper, the mortar
+            // covered all of a block's face but its middle.
+            let sink = mortar_set_back(self.layer.m) - self.layer.m.joint * 0.5 - 0.002;
+            add_block(mesh, block, self.layer.m, sink.max(0.))?;
         }
         finish(mesh, seed);
         Ok(self.piece)
@@ -450,6 +459,60 @@ mod tests {
             let point = Vec2::new(x, y);
             assert_eq!(blocked(&gate, point.extend(0.)), solid, "solid {point}");
             assert_eq!(covered(&gate, point), solid, "mesh {point}");
+        }
+    }
+
+    // A wall's face is its stones: the mortar shows only in the joints, never
+    // over the worn edges of the blocks (it covered all but each block's
+    // middle, a dark wall flecked with pale dots).
+    #[test]
+    #[ignore = "full"]
+    fn mortar_stays_behind_the_stones() {
+        for m in [
+            Masonry::default(),
+            Masonry {
+                chamfer: 0.02,
+                joint: 0.01,
+                ..Masonry::default()
+            },
+        ] {
+            let wall = Architecture::slab(Vec3::new(3., 2., 0.6), &m, 7).unwrap();
+            let b = wall.mesh().build();
+            let (mut stone, mut mortar) = (0, 0);
+            for i in 0..40 {
+                for j in 0..30 {
+                    let p = Vec2::new(
+                        -1.4 + 2.8 * (i as f32 + 0.5) / 40.,
+                        0.1 + 1.8 * (j as f32 + 0.5) / 30.,
+                    );
+                    let mut top: Option<(f32, bool)> = None;
+                    for t in b.indices.chunks(3) {
+                        let [a, bb, c] = [0, 1, 2].map(|k| b.positions[t[k] as usize]);
+                        let area = (bb - a).truncate().perp_dot((c - a).truncate());
+                        if area <= 1e-9 {
+                            continue; // back-facing or edge-on from +Z
+                        }
+                        let u = (p - a.truncate()).perp_dot((c - a).truncate()) / area;
+                        let v = (bb - a).truncate().perp_dot(p - a.truncate()) / area;
+                        if u < 0. || v < 0. || u + v > 1. {
+                            continue;
+                        }
+                        let z = a.z + (c.z - a.z) * u + (bb.z - a.z) * v;
+                        let col = b.colors[t[0] as usize];
+                        let core = (col.x - super::super::CORE.r).abs() < 1e-4;
+                        if top.is_none_or(|(tz, _)| z > tz) {
+                            top = Some((z, core));
+                        }
+                    }
+                    match top {
+                        Some((_, true)) => mortar += 1,
+                        Some((_, false)) => stone += 1,
+                        None => {}
+                    }
+                }
+            }
+            let share = mortar as f32 / (stone + mortar) as f32;
+            assert!(share < 0.12, "mortar on {:.0}% of the face", share * 100.);
         }
     }
 
