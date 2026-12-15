@@ -916,10 +916,20 @@ impl AnimatedModel {
                     let rest = (0..len)
                         .map(|k| foot[(start + k) % N].y)
                         .fold(f32::MAX, f32::min);
+                    // Down: near where it rests, or stopped low right after
+                    // a fall (a heel or toes meeting the floor).
+                    let fell = |i: usize| (1..=N / 10).any(|k| vy[(i + N - k) % N] < -drop * 0.5);
+                    let down = |i: usize| {
+                        foot[i].y <= rest + lift * 0.25
+                            || (foot[i].y <= rest + lift * 0.5 && vy[i] >= -drop * 0.2 && fell(i))
+                    };
                     let land = (0..N / 10 + len / 2)
                         .map(|k| (start + N * 2 - N / 10 + k) % N)
-                        .find(|&i| foot[i].y <= rest + lift * 0.5 && vy[i] >= -drop * 0.2)
+                        .find(|&i| down(i))
                         .unwrap_or(start);
+                    if std::env::var("FOOTFALL_DEBUG").is_ok() {
+                        eprintln!("  land col {} (stance from {})", land / 4, start / 4);
+                    }
                     out.push(land as f32 * dt);
                 }
             }
