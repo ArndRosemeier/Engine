@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-use super::skinned::{DeformedVertex, SkinnedInstanceRaw};
+use super::skinned::{DeformedVertex, SkinnedInstanceRaw, StaticSkinnedVertex};
 use super::terrain_shadow::{GroundSource, HorizonMap};
 
 const _: () = assert!(MAX_JOINTS == 128);
@@ -770,6 +770,45 @@ fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     return cascade * (model * vec4<f32>(v.position, 1.0));
 }
+
+struct CutoutIn {
+    @location(0) position: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+};
+
+struct CutoutOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) alpha: f32,
+};
+
+@vertex
+fn vs_cutout(v: CutoutIn) -> CutoutOut {
+    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    var out: CutoutOut;
+    out.clip = cascade * (model * vec4<f32>(v.position, 1.0));
+    out.uv = v.uv;
+    out.alpha = v.color.a;
+    return out;
+}
+
+@group(1) @binding(0) var albedo_tex: texture_2d<f32>;
+@group(1) @binding(1) var albedo_sampler: sampler;
+
+// Alpha-tested skinned casters (hair cards, lashes, torn cloth): transparent
+// regions cast no shadow.
+@fragment
+fn fs_cutout(in: CutoutOut) {
+    let a = in.alpha * textureSample(albedo_tex, albedo_sampler, in.uv).a;
+    if a < 0.35 {
+        discard;
+    }
+}
 "#;
 
 /// The cascade uniform: view-projection, then (time, wind, 0, 0).
@@ -1156,6 +1195,10 @@ pub struct ShadowGpu {
     pub(crate) depth_state: wgpu::DepthStencilState,
     pub voxel_pipeline: wgpu::RenderPipeline,
     pub skinned_pipeline: wgpu::RenderPipeline,
+    /// Alpha-tested skinned casters (hair cards, lashes, torn cloth); built by
+    /// [`Self::init_cutout`] once the mesh material layout exists.
+    pub skinned_cutout_pipeline: Option<wgpu::RenderPipeline>,
+    skinned_shader: wgpu::ShaderModule,
     pub layer_views: [wgpu::TextureView; CASCADE_COUNT],
     #[allow(dead_code)]
     pub(crate) depth_texture: wgpu::Texture,
@@ -1826,6 +1869,8 @@ impl ShadowGpu {
             depth_state,
             voxel_pipeline,
             skinned_pipeline,
+            skinned_cutout_pipeline: None,
+            skinned_shader,
             layer_views,
             depth_texture,
             static_cache: None,
@@ -2060,7 +2105,8 @@ impl ShadowGpu {
         self.rebuild_resource_bind(device);
     }
 
-    /// Build the alpha-tested caster pipeline over the mesh material layout.
+    /// Build the alpha-tested caster pipelines (static meshes and non-solid
+    /// skinned meshes) over the shared mesh material layout.
     pub fn init_cutout(&mut self, device: &wgpu::Device, albedo_layout: &wgpu::BindGroupLayout) {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow-cutout-layout"),
@@ -2087,6 +2133,38 @@ impl ShadowGpu {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     front_face: wgpu::FrontFace::Ccw,
                     cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(self.depth_state.clone()),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: crate::render::pipeline_cache::get(device).as_ref(),
+            },
+        ));
+        self.skinned_cutout_pipeline = Some(device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("shadow-skinned-cutout-depth"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.skinned_shader,
+                    entry_point: Some("vs_cutout"),
+                    buffers: &[
+                        DeformedVertex::POS_LAYOUT,
+                        SkinnedInstanceRaw::CUR_LAYOUT,
+                        StaticSkinnedVertex::SHADED_LAYOUT,
+                    ],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.skinned_shader,
+                    entry_point: Some("fs_cutout"),
+                    targets: &[],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
                     ..Default::default()
                 },
                 depth_stencil: Some(self.depth_state.clone()),
@@ -2903,6 +2981,8 @@ mod tests {
 
     #[test]
     fn skinned_depth_shader_is_valid_wgsl() {
+        assert!(SKINNED_DEPTH_WGSL.contains("fn vs_cutout"));
+        assert!(SKINNED_DEPTH_WGSL.contains("fn fs_cutout"));
         crate::render::assert_valid_wgsl(SKINNED_DEPTH_WGSL);
     }
 }

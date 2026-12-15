@@ -225,7 +225,7 @@ mod tests {
         let map = AlbedoMap {
             width: 2,
             height: 1,
-            rgba: vec![0, 0, 0, 0, 255, 255, 255, 255].into(),
+            rgba: vec![0, 0, 0, 255, 255, 255, 255, 255].into(),
         };
         mesh.albedo = Some(map.clone());
         mesh.maps.orm = Some(map.clone());

@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.337 (2026-12-15)
 
-- Footstep moments measured from each walk or run clip (AnimatedModel::footfalls), so steps sound where the feet land
+- Improve hair and alpha-cutout rendering with alpha-weighted coverage-preserving mipmaps, alpha-tested skinned shadows, richer Kajiya-Kay strand shading, and border-locked cutout LODs.
 
 ## 0.336 (2026-12-15)
 
