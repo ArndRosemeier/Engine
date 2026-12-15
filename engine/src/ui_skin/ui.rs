@@ -20,6 +20,9 @@ use std::hash::Hash;
 pub struct Hit {
     pub hovered: bool,
     pub clicked: bool,
+    /// Clicked twice in a row, quickly, at one place (the second click is
+    /// also `clicked`; see [`DOUBLE_CLICK_S`](super::DOUBLE_CLICK_S)).
+    pub double_clicked: bool,
     /// The pointer is held down on it.
     pub pressed: bool,
     pub drag_started: bool,
@@ -886,6 +889,7 @@ impl<'a> SkinUi<'a> {
             Hit {
                 hovered: r.hovered(id),
                 clicked: r.clicked(id),
+                double_clicked: r.double_clicked(id),
                 pressed: r.pressed(id),
                 drag_started: r.drag_started(id),
                 released: r.released(id),

@@ -13,6 +13,8 @@
 //!   however many frames lay between (a stall drops nothing, and there is
 //!   no time limit). The wheel goes to the topmost wheel taker under the
 //!   pointer, unless a window floor lies over it.
+//! - A second click on the same spot within [`DOUBLE_CLICK_S`] seconds,
+//!   close to the first, is also its double click (a third starts afresh).
 //! - Escape goes to the topmost window that can be closed (a modal one
 //!   first), and only to it. [`UiFrame::escape_for_game`] says whether it
 //!   was left for the game.
@@ -27,6 +29,10 @@ use std::sync::{Arc, Mutex};
 
 /// How far (screen points) a press may move before it is a drag, not a click.
 const DRAG_START: f32 = 6.0;
+/// Most seconds between the two clicks of a double click.
+pub const DOUBLE_CLICK_S: f64 = 0.4;
+/// How far (screen points) the second click of a double click may land from the first.
+const DOUBLE_CLICK_DIST: f32 = 8.0;
 /// Most pointer positions kept per frame (moves between are dropped).
 const MAX_POINTS: usize = 24;
 
@@ -64,6 +70,7 @@ enum Ev {
 struct Out {
     hovered: Option<Id>,
     clicked: HashSet<Id>,
+    double_clicked: HashSet<Id>,
     secondary: Option<Id>,
     released: Option<Id>,
     drag_started: Option<Id>,
@@ -95,6 +102,10 @@ pub(crate) struct Router {
     /// The spot the right button was pressed on.
     owner2: Option<Id>,
     press_at: Option<Pos2>,
+    /// The last click that may start a double click: spot, time, place.
+    last_click: Option<(Id, f64, Pos2)>,
+    /// The egui time of this pass (its events happened then).
+    time: f64,
     down: bool,
     dragging: bool,
     /// Ids met twice in one frame: their input is unreliable.
@@ -144,14 +155,16 @@ impl Router {
         self.events.clear();
         self.seen.clear();
         self.wheel = Vec2::ZERO;
-        let (events, hover, wheel, escape) = ctx.input(|i| {
+        let (events, hover, wheel, escape, time) = ctx.input(|i| {
             (
                 i.events.clone(),
                 i.pointer.hover_pos(),
                 i.raw_scroll_delta,
                 i.key_pressed(egui::Key::Escape),
+                i.time,
             )
         });
+        self.time = time;
         // Escape in a text field only leaves the field.
         let typing = ctx.memory(|m| m.focused().is_some());
         for e in events {
@@ -302,6 +315,18 @@ impl Router {
                     if let Some(o) = self.owner {
                         if !self.dragging && top == Some(o) {
                             out.clicked.insert(o);
+                            let at = self.points[k];
+                            let double = self.last_click.is_some_and(|(id, t, p)| {
+                                id == o
+                                    && self.time - t <= DOUBLE_CLICK_S
+                                    && (at - p).length() <= DOUBLE_CLICK_DIST
+                            });
+                            if double {
+                                out.double_clicked.insert(o);
+                                self.last_click = None;
+                            } else {
+                                self.last_click = Some((o, self.time, at));
+                            }
                         }
                     }
                     out.released = top;
@@ -362,6 +387,9 @@ impl Router {
     }
     pub(crate) fn clicked(&self, id: Id) -> bool {
         self.out.clicked.contains(&id)
+    }
+    pub(crate) fn double_clicked(&self, id: Id) -> bool {
+        self.out.double_clicked.contains(&id)
     }
     pub(crate) fn pressed(&self, id: Id) -> bool {
         self.down && self.owner == Some(id)
@@ -425,9 +453,19 @@ mod tests {
         }
         /// One frame: `draw` makes the UI in drawing order.
         fn pass(&self, events: Vec<Event>, draw: &mut Draw) -> Vec<(&'static str, Hit)> {
+            self.pass_at(None, events, draw)
+        }
+        /// One frame at egui time `time` (seconds; `None` runs on 1/60 s).
+        fn pass_at(
+            &self,
+            time: Option<f64>,
+            events: Vec<Event>,
+            draw: &mut Draw,
+        ) -> Vec<(&'static str, Hit)> {
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
                 events,
+                time,
                 ..Default::default()
             };
             let mut out = vec![];
@@ -696,6 +734,37 @@ mod tests {
         rig.pass(vec![Event::PointerMoved(pos2(700.0, 450.0))], &mut d);
         super::finish(rig.frame.ctx());
         assert!(!rig.frame.pointer_over_ui());
+    }
+
+    #[test]
+    fn two_quick_clicks_on_one_spot_are_a_double_click() {
+        let rig = Rig::new();
+        let a = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 50.0));
+        let b = Rect::from_min_size(pos2(200.0, 10.0), vec2(50.0, 50.0));
+        let mut d = |ui: &SkinUi, o: &mut Vec<(&'static str, Hit)>| {
+            o.push(("a", ui.hit_rect("a", a)));
+            o.push(("b", ui.hit_rect("b", b)));
+        };
+        // Clicks after these pauses (s) on these rects; the double clicks seen.
+        let mut t = 100.0;
+        let mut doubles = |clicks: &[(f64, Rect)]| {
+            let mut got = vec![];
+            for &(at, r) in clicks {
+                t += at;
+                let ev = vec![button(r.center(), true), button(r.center(), false)];
+                rig.pass_at(Some(t), ev, &mut d);
+                let h = rig.pass_at(Some(t + 0.01), vec![], &mut d);
+                got.extend(h.iter().filter(|h| h.1.double_clicked).map(|h| h.0));
+                assert!(h.iter().any(|h| h.1.clicked), "every click still counts");
+            }
+            t += 10.0;
+            got
+        };
+        assert_eq!(doubles(&[(0.0, a), (0.2, a)]), vec!["a"]);
+        assert!(doubles(&[(0.0, a), (0.8, a)]).is_empty(), "too slow");
+        assert!(doubles(&[(0.0, a), (0.2, b)]).is_empty(), "another spot");
+        // A third quick click starts afresh: one double click, not two.
+        assert_eq!(doubles(&[(0.0, a), (0.15, a), (0.15, a)]), vec!["a"]);
     }
 
     #[test]

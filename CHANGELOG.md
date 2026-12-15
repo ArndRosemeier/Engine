@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.347 (2026-12-15)
+
+- Skinned UI widgets and item cells know a double click (Hit::double_clicked, ItemHit::double_clicked): two clicks on the same widget within 0.4 s.
+
 ## 0.346 (2026-12-15)
 
 - Stage initial mesh and material uploads behind the loading screen, prepare maps and camp scenery on workers, and share HUD image requests.
