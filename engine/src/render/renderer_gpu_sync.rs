@@ -89,7 +89,7 @@ impl Renderer {
             resource: self.materials_synced,
             table: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: world.room_vis_rev(),
+            room_vis: world.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
         let removed = std::mem::take(&mut self.scene_removed);
@@ -273,7 +273,7 @@ impl Renderer {
                 .albedo
                 .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
         );
-        let instance_count = if world.room_hidden(id) {
+        let instance_count = if world.not_drawn(id) {
             0
         } else {
             u32::try_from(gpu.instance_count).expect("instance count exceeds u32")
@@ -599,7 +599,7 @@ impl Renderer {
             render: self.full_syncs,
             resource: self.materials_synced,
             space,
-            room_vis: world.room_vis_rev(),
+            room_vis: world.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
         let mut changed = Vec::new();
@@ -741,7 +741,7 @@ impl Renderer {
                 base_vertex: gpu.base_vertex,
                 first_instance: gpu.first_instance,
             },
-            visible: !world.room_hidden(id),
+            visible: !world.not_drawn(id),
             static_kind,
         })
     }
@@ -951,7 +951,7 @@ impl Renderer {
             materials_synced: self.materials_synced,
             table_version: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: world.room_vis_rev(),
+            room_vis: world.draw_vis_rev(),
         };
         if mega.is_clean(stamp) {
             self.mega_instances = Some(mega);
@@ -1239,7 +1239,7 @@ impl Renderer {
             }))
             .collect();
         for (&id, anim) in world.animated_entities() {
-            if anim.space() != space || world.room_hidden(id) {
+            if anim.space() != space || world.not_drawn(id) || self.veiled.contains(&id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(&id) else {

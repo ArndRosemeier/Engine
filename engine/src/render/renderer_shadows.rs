@@ -283,7 +283,9 @@ impl Renderer {
                 world
                     .animated_entities()
                     .filter(|(id, anim)| {
-                        anim.space() == world.living_in() && !world.room_hidden(**id)
+                        anim.space() == world.living_in()
+                            && !world.not_drawn(**id)
+                            && !self.veiled.contains(*id)
                     })
                     // A lamp's carrier does not block its own lamp.
                     .filter(|(id, _)| {

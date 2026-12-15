@@ -41,7 +41,7 @@ pub use skin::{Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
 pub use textures::BUILT_IN as BUILT_IN_TEXTURES;
 pub use ui::{Hit, SkinUi};
 pub use widgets::{
-    AbilitySlot, Buff, CompassIcon, CompassMark, Glyph, Hotbar, HotbarHit, LabelSide, Portrait,
-    RateChevrons, Target, Tooltip,
+    AbilitySlot, Buff, BuffsHit, CompassIcon, CompassMark, Glyph, Hotbar, HotbarHit, LabelSide,
+    Portrait, RateChevrons, Target, Tooltip,
 };
 pub use window::{Window, WindowLook, WindowOut};

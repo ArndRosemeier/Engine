@@ -1288,6 +1288,9 @@ pub struct Renderer {
     capture_next_frame: bool,
     particles: ParticleGpu,
     fx_volumes: fx_volumes_gpu::FxVolumeGpu,
+    /// Animated entities a body veil hides this frame (`BodyFxs::veils`):
+    /// skinned, but drawn in no pass but their body looks.
+    veiled: HashSet<EntityId>,
     fx_lines: fx_lines_gpu::FxLinesGpu,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,

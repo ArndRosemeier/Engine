@@ -850,7 +850,7 @@ impl Renderer {
         // fragment-less prepass for solid surfaces, including the face.
         pass.set_pipeline(&self.skinned.depth_prepass_solid);
         for (id, anim) in world.animated_entities() {
-            if anim.space() != space || world.room_hidden(*id) {
+            if anim.space() != space || world.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(id) else {

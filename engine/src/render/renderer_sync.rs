@@ -113,6 +113,14 @@ impl Renderer {
         }
         self.ribbons.sync(&self.queue, world.ribbon_frame());
         self.fx_lines.sync(world.fx_lines().visible());
+        self.veiled.clear();
+        self.veiled.extend(
+            world
+                .body_fx()
+                .visible()
+                .map(|fx| fx.entity)
+                .filter(|e| world.body_fx().veils(*e)),
+        );
         self.fx_volumes.sync(
             world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
             world.time(),

@@ -256,6 +256,9 @@ impl World {
         self.entity_names.remove(&id);
         self.forget_ragdoll(id);
         self.entity_rooms.remove(&id);
+        if self.unseen.remove(&id) {
+            self.unseen_rev += 1;
+        }
         if self.buildings.contains_key(&id) || self.falling.iter().any(|p| p.building == id) {
             self.forget_building(id);
         }

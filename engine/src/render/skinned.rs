@@ -127,15 +127,23 @@ impl StaticSkinnedVertex {
         ],
     };
 
-    /// Bind-pose position at `@location(4)` for body FX shells.
+    /// UV at `@location(3)` (cards cut to shape) and bind-pose position at
+    /// `@location(4)` for body FX shells.
     pub const BODY_FX_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<StaticSkinnedVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &[wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x3,
-            offset: 24,
-            shader_location: 4,
-        }],
+        attributes: &[
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 16,
+                shader_location: 3,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: 24,
+                shader_location: 4,
+            },
+        ],
     };
 }
 

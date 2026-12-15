@@ -178,6 +178,8 @@ impl World {
             crowds: _,
             ssr,
             entity_rooms: _,
+            unseen: _,
+            unseen_rev: _,
             zfight: _,
             verify,
             components: _,

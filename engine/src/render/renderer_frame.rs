@@ -137,13 +137,14 @@ impl Renderer {
                         .then(|| (gpu, fx_volumes_gpu::BodyRaw::of(fx)))
                 })
                 .collect();
-            self.fx_volumes.encode_bodies(
+            let drew_veils = self.fx_volumes.encode_bodies(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 &scene_view,
                 &scene_texture,
                 self.pipelines.scene_bind_group(self.main_uniform_slot),
+                self.taa.reactive_view(),
                 view_proj,
                 camera.eye(),
                 &bodies,
@@ -171,7 +172,7 @@ impl Renderer {
                 camera.projection_matrix(aspect),
                 camera.eye(),
             );
-            if drew_volumes || drew_lines {
+            if drew_veils || drew_volumes || drew_lines {
                 self.taa.mark_reactive_dirty();
             }
             self.particles.encode_draw(
