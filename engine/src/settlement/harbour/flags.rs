@@ -40,6 +40,34 @@ fn weather(noise: &Noise, p: DVec2, across: f64) -> Rgb {
     shade(tint, 1.06 + grain * 0.14 - (1. - wheel) * track)
 }
 
+// A flush iron grille occupies the cover itself. The slots are dark
+// insets, so there is no hole at the surface and nothing to trip over.
+fn grille(o: &mut Out, y: f64, corners: [Sample; 4]) {
+    let [a, b, c, d] = corners.map(|s| s.p);
+    let at = |u, v| a.lerp(b, u).lerp(d.lerp(c, u), v);
+    let mut inset = |u0, u1, v0, v1, tint| {
+        let p = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+        o.quad(
+            p.map(|q| [q.x, y, q.y]),
+            [0., 1., 0.],
+            p.map(|q| q.to_array()),
+            BuildingMat::Iron,
+            tint,
+        );
+    };
+    let rim = [135, 97, 62];
+    inset(0., 1., 0., 0.12, rim);
+    inset(0., 1., 0.88, 1., rim);
+    for j in 0..11 {
+        let colour = if j % 2 == 1 {
+            [20, 23, 21]
+        } else {
+            [106, 108, 97]
+        };
+        inset(j as f64 / 11., (j + 1) as f64 / 11., 0.12, 0.88, colour);
+    }
+}
+
 /// Lay each course directly between corresponding water and inland points.
 /// Accumulated metres keep stone joints in register around bends.
 pub(super) fn lay(o: &mut Out, h: &HarbourPlan, detail: bool) {
@@ -90,14 +118,27 @@ pub(super) fn lay(o: &mut Out, h: &HarbourPlan, detail: bool) {
         let mut left = column(0);
         for k in 1..=count {
             let right = column(k);
+            // Vary individual coping blocks inside a section. Keep
+            // the end samples identical on either side of every join.
+            let stone = if detail && k > 1 && k < count {
+                super::wobble((i * 8 + k) as u32, 0x7ab5)
+            } else {
+                0.
+            };
+
             for j in 0..ROWS.len() - 1 {
                 let corners = [left[j], right[j], right[j + 1], left[j + 1]];
+                let grate = i % 3 == 2 && (4..=5).contains(&k);
+                if detail && j == 17 && grate {
+                    grille(o, y, corners);
+                    continue;
+                }
                 let course = match j {
                     // A change of bond and stone at the margins, with
                     // a shadowed joint down the middle of the gutter.
-                    3 | 16 | 18 => Some(COPING),
-                    4 => Some([121, 115, 98]),
-                    17 => Some([65, 65, 59]),
+                    3 | 16 | 18 => Some(shade(COPING, 0.94 + stone * 0.22)),
+                    4 => Some(shade([142, 135, 117], 1. - stone * 0.1)),
+                    17 => Some(shade([121, 106, 92], 1. + stone * 0.43)),
                     _ => None,
                 };
                 let uv = corners.map(|s| {
@@ -121,7 +162,7 @@ pub(super) fn lay(o: &mut Out, h: &HarbourPlan, detail: bool) {
                 // Out writes the four vertices in corner order, correcting
                 // winding only in its indices.
                 for (dst, s) in o.m.tint[start..].iter_mut().zip(corners) {
-                    *dst = course.map_or(s.tint, |stone| mix(s.tint, stone, 0.79));
+                    *dst = course.map_or(s.tint, |stone| mix(s.tint, stone, 0.65));
                 }
             }
             left = right;
@@ -134,6 +175,50 @@ pub(super) fn lay(o: &mut Out, h: &HarbourPlan, detail: bool) {
 mod tests {
     use super::*;
     use crate::settlement::harbour::harbour_mesh;
+
+    #[test]
+    #[ignore = "full"]
+    fn grille_replaces_exactly_one_cover_without_overlap() {
+        use crate::settlement::building::{BuildingMesh, Frame};
+        let mut out = Out {
+            t: Frame {
+                cx: 0.,
+                cz: 0.,
+                ux: 1.,
+                uz: 0.,
+                vx: 0.,
+                vz: 1.,
+                y: 0.,
+                o: [0.; 3],
+            },
+            m: BuildingMesh::default(),
+            dress: false,
+            open: false,
+        };
+        let corners = [[0., 0.], [1., 0.], [0.9, 0.5], [0.1, 0.5]];
+        grille(
+            &mut out,
+            2.,
+            corners.map(|uv| Sample {
+                p: DVec2::from_array(uv),
+                uv,
+                tint: PAVING,
+            }),
+        );
+        let mesh = out.m;
+        assert!(mesh.mat.iter().all(|m| *m == BuildingMat::Iron));
+        assert!(mesh.position.iter().all(|p| p[1] == 2.));
+        let area: f32 = mesh
+            .index
+            .chunks_exact(3)
+            .map(|indices| {
+                let [a, b, c] = [indices[0], indices[1], indices[2]]
+                    .map(|i| glam::Vec3::from_array(mesh.position[i as usize]));
+                (b - a).cross(c - a).y * 0.5
+            })
+            .sum();
+        assert!((area - 0.45).abs() < 0.00001);
+    }
 
     #[test]
     #[ignore = "full"]
