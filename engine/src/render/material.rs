@@ -405,6 +405,13 @@ pub(crate) fn mip_chain(map: &AlbedoMap, kind: MapKind) -> Vec<(u32, u32, Vec<u8
     levels
 }
 
+/// Coverage-preserving alpha blend weight for `MapKind::Color` mip halving
+/// (kept in lockstep with `fs_color` in `mipgen.rs`):
+/// `mix(avg_a, sqrt(avg_a * max_a), w)`. Bit-identical at `a = 0` and `a = 1`.
+const COLOR_MIP_ALPHA_KEEP: f32 = 0.45;
+/// Alpha threshold (`>= 0.3`) used to preserve cutout coverage in [`limit_map`].
+const LIMIT_COVERAGE_CUTOFF: u8 = 77;
+
 fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
     static TO_LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
     let to_lin = TO_LINEAR.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as u8)));
@@ -413,6 +420,38 @@ fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
     let mut out = vec![0u8; nw * nh * 4];
     for y in 0..nh {
         for x in 0..nw {
+            let o = (y * nw + x) * 4;
+            if kind == MapKind::Color {
+                let mut rgb_w = [0.0f32; 3];
+                let mut rgb_raw = [0.0f32; 3];
+                let mut a_sum = 0.0f32;
+                let mut a_max = 0.0f32;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let sx = (x * 2 + dx).min(w - 1);
+                    let sy = (y * 2 + dy).min(h - 1);
+                    let i = (sy * w + sx) * 4;
+                    let a = src[i + 3] as f32 / 255.0;
+                    a_sum += a;
+                    a_max = a_max.max(a);
+                    for c in 0..3 {
+                        let lin = to_lin[src[i + c] as usize];
+                        rgb_w[c] += lin * a;
+                        rgb_raw[c] += lin;
+                    }
+                }
+                for c in 0..3 {
+                    let lin = if a_sum > 1e-5 {
+                        rgb_w[c] / a_sum
+                    } else {
+                        rgb_raw[c] * 0.25
+                    };
+                    out[o + c] = linear_to_srgb(lin);
+                }
+                let avg_a = a_sum * 0.25;
+                let cov_a = avg_a + ((avg_a * a_max).sqrt() - avg_a) * COLOR_MIP_ALPHA_KEEP;
+                out[o + 3] = (cov_a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                continue;
+            }
             let mut acc = [0.0f32; 4];
             let mut count = 0.0;
             for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -420,22 +459,12 @@ fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
                 let sy = (y * 2 + dy).min(h - 1);
                 let i = (sy * w + sx) * 4;
                 for c in 0..4 {
-                    let v = src[i + c];
-                    acc[c] += if kind == MapKind::Color && c < 3 {
-                        to_lin[v as usize]
-                    } else {
-                        v as f32 / 255.0
-                    };
+                    acc[c] += src[i + c] as f32 / 255.0;
                 }
                 count += 1.0;
             }
-            let o = (y * nw + x) * 4;
             match kind {
-                MapKind::Color => {
-                    for c in 0..3 {
-                        out[o + c] = linear_to_srgb(acc[c] / count);
-                    }
-                }
+                MapKind::Color => unreachable!(),
                 MapKind::Data => {
                     for c in 0..3 {
                         out[o + c] = (acc[c] / count * 255.0 + 0.5) as u8;
@@ -455,6 +484,95 @@ fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
     (nw as u32, nh as u32, out)
 }
 
+/// Coverage fraction of texels with alpha `>= 0.3` when a map has mixed alpha
+/// (some transparent and some non-transparent texels); `None` for opaque or
+/// completely empty maps.
+fn mixed_alpha_coverage(rgba: &[u8]) -> Option<f32> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let total = pixels.len();
+    if total == 0 {
+        return None;
+    }
+    let mut any_transparent = false;
+    let mut any_visible = false;
+    let mut covered = 0usize;
+    for px in pixels {
+        let a = px[3];
+        if a < 255 {
+            any_transparent = true;
+        }
+        if a > 0 {
+            any_visible = true;
+        }
+        if a >= LIMIT_COVERAGE_CUTOFF {
+            covered += 1;
+        }
+    }
+    if any_transparent && any_visible && covered > 0 && covered < total {
+        Some(covered as f32 / total as f32)
+    } else {
+        None
+    }
+}
+
+/// Rescale intermediate alpha (`1..=254`) so the fraction of texels `>= 0.3`
+/// matches `target_cov` as closely as possible, keeping `0` at `0` and `255`
+/// at `255`.
+fn preserve_alpha_coverage(rgba: &mut [u8], target_cov: f32) {
+    let pixels = rgba.as_chunks_mut::<4>().0;
+    let total = pixels.len();
+    if total == 0 {
+        return;
+    }
+    let mut hist = [0usize; 256];
+    for px in pixels.iter() {
+        hist[px[3] as usize] += 1;
+    }
+    let cov_for = |scale: f32| -> f32 {
+        let mut covered = hist[255];
+        for (a, &count) in hist.iter().enumerate().take(255).skip(1) {
+            if count == 0 {
+                continue;
+            }
+            let scaled = ((a as f32 * scale + 0.5) as u32).min(255) as u8;
+            if scaled >= LIMIT_COVERAGE_CUTOFF {
+                covered += count;
+            }
+        }
+        covered as f32 / total as f32
+    };
+    let base_err = (cov_for(1.0) - target_cov).abs();
+    let mut lo = 0.25f32;
+    let mut hi = 4.0f32;
+    let mut best_scale = 1.0f32;
+    let mut best_err = base_err;
+    for _ in 0..14 {
+        let mid = 0.5 * (lo + hi);
+        let c = cov_for(mid);
+        let err = (c - target_cov).abs();
+        if err < best_err {
+            best_err = err;
+            best_scale = mid;
+        }
+        if c < target_cov {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if best_err + 1e-6 >= base_err {
+        return;
+    }
+    let mut lut = [0u8; 256];
+    lut[255] = 255;
+    for (a, slot) in lut.iter_mut().enumerate().take(255).skip(1) {
+        *slot = ((a as f32 * best_scale + 0.5) as u32).min(255) as u8;
+    }
+    for px in pixels {
+        px[3] = lut[px[3] as usize];
+    }
+}
+
 /// Retain only the current level while resizing an asset on its worker.
 /// Cloned meshes still reference the original, unmodified pixels.
 pub(crate) fn limit_map(m: &mut AlbedoMap, kind: MapKind, cap: u32) {
@@ -462,14 +580,24 @@ pub(crate) fn limit_map(m: &mut AlbedoMap, kind: MapKind, cap: u32) {
     if m.width.max(m.height) <= cap {
         return;
     }
-    while m.width.max(m.height) > cap {
-        let (width, height, rgba) = next_mip(m.width, m.height, &m.rgba, kind);
-        *m = AlbedoMap {
-            width,
-            height,
-            rgba: rgba.into(),
-        };
+    let target_cov = (kind == MapKind::Color)
+        .then(|| mixed_alpha_coverage(&m.rgba))
+        .flatten();
+    let (mut width, mut height, mut rgba) = next_mip(m.width, m.height, &m.rgba, kind);
+    while width.max(height) > cap {
+        let next = next_mip(width, height, &rgba, kind);
+        width = next.0;
+        height = next.1;
+        rgba = next.2;
     }
+    if let Some(target_cov) = target_cov {
+        preserve_alpha_coverage(&mut rgba, target_cov);
+    }
+    *m = AlbedoMap {
+        width,
+        height,
+        rgba: rgba.into(),
+    };
     m.rgba.content_hash();
 }
 
@@ -772,6 +900,103 @@ mod tests {
         let levels = mip_chain(&map, MapKind::Color);
         let px = &levels[1].2;
         assert!((185..=190).contains(&px[0]), "got {}", px[0]);
+        assert_eq!(px[3], 255, "opaque texels stay opaque");
+    }
+
+    #[test]
+    fn colour_mips_weight_rgb_by_alpha_without_black_halos() {
+        // One bright blonde strand beside three empty black voids: RGB must
+        // keep the strand colour (no dark halo), and alpha must stay lifted
+        // above the plain 1/4 average (64) to preserve thin-strand coverage.
+        let map = AlbedoMap {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                240, 200, 120, 255, // visible strand
+                0, 0, 0, 0, // empty void
+                0, 0, 0, 0, // empty void
+                0, 0, 0, 0, // empty void
+            ]
+            .into(),
+        };
+        let levels = mip_chain(&map, MapKind::Color);
+        let px = &levels[1].2;
+        assert!(
+            (px[0] as i32 - 240).abs() <= 1
+                && (px[1] as i32 - 200).abs() <= 1
+                && (px[2] as i32 - 120).abs() <= 1,
+            "transparent black voids must not darken strand RGB: got {:?}",
+            &px[..3]
+        );
+        // avg_a = 0.25, max_a = 1.0 -> mix(0.25, 0.5, 0.45) = 0.3625 (~92).
+        assert!(
+            (90..=95).contains(&px[3]),
+            "coverage-preserving alpha expected ~92, got {}",
+            px[3]
+        );
+
+        // Completely empty block stays exact zero.
+        let empty = AlbedoMap {
+            width: 2,
+            height: 2,
+            rgba: vec![0u8; 16].into(),
+        };
+        assert_eq!(mip_chain(&empty, MapKind::Color)[1].2, vec![0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn limit_map_preserves_alpha_coverage_and_keeps_extremes() {
+        // 16x16 feathered strand map: empty void (a=0), feathered edges (1..254),
+        // and solid strand cores (a=255), all with bright RGB where visible and
+        // black RGB where transparent.
+        let (w, h) = (16u32, 16u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let a = match x % 8 {
+                    0 | 1 => 255,
+                    2 => 160,
+                    3 => 90,
+                    4 => 40,
+                    _ => 0,
+                };
+                if a == 0 {
+                    rgba.extend_from_slice(&[0, 0, 0, 0]);
+                } else {
+                    let g = 180 + (y as u8 % 4) * 5;
+                    rgba.extend_from_slice(&[230, g, 110, a]);
+                }
+            }
+        }
+        let src_cov = mixed_alpha_coverage(&rgba).expect("mixed alpha");
+        let mut map = AlbedoMap {
+            width: w,
+            height: h,
+            rgba: rgba.into(),
+        };
+        limit_map(&mut map, MapKind::Color, 4);
+        assert_eq!((map.width, map.height), (4, 4));
+        let mut covered = 0usize;
+        for px in map.rgba.as_chunks::<4>().0 {
+            if px[3] >= LIMIT_COVERAGE_CUTOFF {
+                covered += 1;
+                assert!(px[0] >= 220, "strand colour kept bright: {:?}", px);
+            }
+        }
+        let dst_cov = covered as f32 / 16.0;
+        assert!(
+            (dst_cov - src_cov).abs() <= 0.15,
+            "coverage drifted: src={src_cov:.3}, dst={dst_cov:.3}"
+        );
+
+        // Opaque map stays strictly alpha == 255 everywhere.
+        let mut opaque = AlbedoMap {
+            width: 8,
+            height: 8,
+            rgba: [180u8, 120, 80, 255].repeat(64).into(),
+        };
+        limit_map(&mut opaque, MapKind::Color, 2);
+        assert!(opaque.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
     }
 }
 

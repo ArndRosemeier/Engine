@@ -725,8 +725,6 @@ impl Renderer {
                 draw_voxel(&mut pass);
             }
             if !skinned.is_empty() {
-                pass.set_pipeline(&this.shadow.skinned_pipeline);
-                pass.set_bind_group(0, view_bind, &[]);
                 // A sun cascade's texel decides how coarse a character may be
                 // drawn into it; lamp faces take the main view's level.
                 let texel = if slot < CASCADES {
@@ -734,6 +732,11 @@ impl Renderer {
                 } else {
                     None
                 };
+                // Solid submeshes stay on the fast depth-only pipeline; cutout
+                // submeshes (hair cards, lashes, torn cloth) discard alpha < 0.35
+                // so transparent card regions never cast solid rectangular shadows.
+                let cutout_pipe = this.shadow.skinned_cutout_pipeline.as_ref();
+                let mut active_cutout: Option<bool> = None;
                 for gpu in skinned {
                     let level = match texel {
                         Some(texel) => skinned::skin_level(texel),
@@ -741,7 +744,21 @@ impl Renderer {
                     };
                     pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
                     for mesh in &gpu.meshes {
+                        let want_cutout = !mesh.solid && cutout_pipe.is_some();
+                        if active_cutout != Some(want_cutout) {
+                            if want_cutout {
+                                pass.set_pipeline(cutout_pipe.expect("checked above"));
+                            } else {
+                                pass.set_pipeline(&this.shadow.skinned_pipeline);
+                            }
+                            pass.set_bind_group(0, view_bind, &[]);
+                            active_cutout = Some(want_cutout);
+                        }
                         pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
+                        if want_cutout {
+                            pass.set_vertex_buffer(2, mesh.vertex_buf.slice(..));
+                            pass.set_bind_group(1, &mesh.albedo_bind, &[]);
+                        }
                         pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(mesh.level(level), 0, 0..1);
                     }
