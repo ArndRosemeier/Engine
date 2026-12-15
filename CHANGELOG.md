@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.346 (2026-12-15)
+
+- Stage initial mesh and material uploads behind the loading screen, prepare maps and camp scenery on workers, and share HUD image requests.
+
 ## 0.345 (2026-12-15)
 
 - Stream town buildings and shared scenery without rebuilding the whole scene or refreshing distant foot placement. Prepared maps now keep shared pixels and classify transparency before upload.

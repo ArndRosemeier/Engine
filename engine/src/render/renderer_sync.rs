@@ -42,8 +42,44 @@ impl BatchSourceState {
     }
 }
 
+/// Mutate only via admit. Always make forward progress, even after an
+/// expensive preceding step. Uncovered frames have no time limit.
+pub(super) struct UploadSlice {
+    clock: Option<(std::time::Instant, std::time::Duration)>,
+    started: bool,
+}
+
+impl UploadSlice {
+    fn new(budget: Option<std::time::Duration>) -> Self {
+        Self {
+            clock: budget.map(|limit| (std::time::Instant::now(), limit)),
+            started: false,
+        }
+    }
+
+    pub(super) fn admit(&mut self) -> bool {
+        let first = !std::mem::replace(&mut self.started, true);
+        first || self.clock.is_none_or(|(t, limit)| t.elapsed() < limit)
+    }
+}
+
 impl Renderer {
     pub fn sync_world(&mut self, world: &mut World) {
+        self.sync_scene(world, UploadSlice::new(None));
+    }
+
+    pub(crate) fn sync_covered(&mut self, world: &mut World) -> bool {
+        let budget = world.loading.upload_budget;
+        let done = self.sync_scene(world, UploadSlice::new(budget));
+        if !done {
+            // No world draw on a partial frame. Submit the staged writes
+            // now so staging buffers do not accumulate behind the screen.
+            self.queue.submit([]);
+        }
+        done
+    }
+
+    fn sync_scene(&mut self, world: &mut World, mut slice: UploadSlice) -> bool {
         let mut t = std::time::Instant::now();
         self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
@@ -96,9 +132,20 @@ impl Renderer {
         if self.synced_resource_epoch != world.resource_epoch()
             || self.terrain_origin != world.render_origin()
         {
-            self.sync_textures_and_materials(world);
+            if !self.sync_textures_and_materials(world, &mut slice) {
+                self.cpu_spans.mark("sync.materials", &mut t);
+                return false;
+            }
             self.synced_resource_epoch = world.resource_epoch();
             self.materials_synced += 1;
+        }
+        if slice.clock.is_some() {
+            self.cpu_spans.mark("sync.loading_maps", &mut t);
+            let ready = self.stage_loading_meshes(world, &mut slice);
+            self.cpu_spans.mark("sync.loading_meshes", &mut t);
+            if !ready {
+                return false;
+            }
         }
         // Pixels the game replaced (video frames): rewrite them in place.
         for tid in world.take_texture_updates() {
@@ -845,6 +892,41 @@ impl Renderer {
                 self.cpu_spans.note(name, ms);
             }
         }
+        true
+    }
+
+    /// Pre-fill only missing owners. Leave world changes queued until the
+    /// regular sync can publish all copies, draw lists and shadows together.
+    /// Each pack group is bounded, and the renderer retains no world borrows.
+    fn stage_loading_meshes(&mut self, world: &World, slice: &mut UploadSlice) -> bool {
+        let mut entities = world.entities();
+        loop {
+            let mut group = Vec::new();
+            let mut vertices = 0;
+            for (id, entity) in entities.by_ref() {
+                if entity.instance_of.is_some() || self.gpu_meshes.contains_key(&id) {
+                    continue;
+                }
+                if group.is_empty() && !slice.admit() {
+                    return false;
+                }
+                group.push((id, entity.mesh()));
+                vertices += entity.vertex_count();
+                if vertices >= 192_000 || group.len() >= 128 {
+                    break;
+                }
+            }
+            if group.is_empty() {
+                return true;
+            }
+            let packed = crate::parallel::frame_map(&group, |&(id, mesh)| {
+                (id, super::gpu_mesh::PackedMesh::new(mesh))
+            });
+            for (id, mesh) in packed {
+                self.prepacked.insert(id, mesh);
+                self.sync_entity_mesh(world, id, world.entity(id).expect("live owner"));
+            }
+        }
     }
 
     /// Single-pass GPU compute skinning for every character visible in the
@@ -1321,13 +1403,14 @@ impl Renderer {
                 }
             } else if entity.instance_of.is_none() {
                 let packed = self.packed_mesh(id, entity);
+                let group = mesh_group(world, id, entity, packed.centre());
                 let mut gpu = GpuMesh::upload_packed(
                     &self.device,
                     &self.queue,
                     &self.arenas,
                     packed,
                     &[],
-                    mesh_group(world, id, entity),
+                    group,
                 );
                 gpu.xform_rev = entity.xform_rev;
                 self.gpu_meshes.insert(id, gpu);
@@ -1374,13 +1457,14 @@ impl Renderer {
                         .prepacked
                         .remove(&id)
                         .unwrap_or_else(|| super::gpu_mesh::PackedMesh::new(entity.mesh()));
+                    let group = mesh_group(world, id, entity, packed.centre());
                     *gpu = GpuMesh::upload_packed(
                         &self.device,
                         &self.queue,
                         &self.arenas,
                         packed,
                         &self.instance_scratch,
-                        mesh_group(world, id, entity),
+                        group,
                     );
                     self.gpu_stats.mesh_rebuild += 1;
                     true
@@ -1412,13 +1496,14 @@ impl Renderer {
                     )
                 } else {
                     let packed = self.packed_mesh(id, entity);
+                    let group = mesh_group(world, id, entity, packed.centre());
                     GpuMesh::upload_packed(
                         &self.device,
                         &self.queue,
                         &self.arenas,
                         packed,
                         &self.instance_scratch,
-                        mesh_group(world, id, entity),
+                        group,
                     )
                 };
                 gpu.xform_rev = entity.xform_rev;
@@ -1904,17 +1989,11 @@ fn apply_cloth_rev(prev_blend: f32, next_blend: f32, uploaded: bool, rev: &mut u
 /// mesh whose places lie close together, such as a town's buildings) joins
 /// the meshes around it, so they leave together; one drawn across a wider
 /// area is shared.
-fn mesh_group(world: &World, id: EntityId, entity: &Entity) -> u64 {
+fn mesh_group(world: &World, id: EntityId, entity: &Entity, middle: Option<glam::Vec3>) -> u64 {
     use super::geometry::{detail_group, place_group, PLACE_CELL_M, SHARED_GROUP};
-    let mesh = entity.mesh();
-    if mesh.positions.is_empty() {
+    let Some(middle) = middle else {
         return SHARED_GROUP;
-    }
-    let (lo, hi) = mesh.positions.iter().fold(
-        (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
-        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
-    );
-    let middle = (lo + hi) * 0.5;
+    };
     let mut at = Vec::new();
     if let Some(places) = world.lod_places_of(id) {
         at.extend(places.iter().map(|p| p.transform));
@@ -1941,6 +2020,15 @@ fn mesh_group(world: &World, id: EntityId, entity: &Entity) -> u64 {
         return detail_group((lo + hi) * 0.5);
     }
     place_group((lo + hi) * 0.5)
+}
+
+#[test]
+fn covered_uploads_always_advance_and_uncovered_frames_finish() {
+    let mut slice = UploadSlice::new(Some(std::time::Duration::ZERO));
+    assert!(slice.admit());
+    assert!(!slice.admit());
+    let mut open = UploadSlice::new(None);
+    assert!(open.admit() && open.admit());
 }
 
 #[cfg(test)]

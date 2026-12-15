@@ -162,6 +162,9 @@ pub(crate) struct LoadingControl {
     pub shown: bool,
     pub progress: f32,
     pub stats: LoadingStats,
+    // Mutate only via World::set_loading_upload_budget and finish_loading_uploads.
+    pub(super) upload_budget: Option<std::time::Duration>,
+    pub(super) uploads_pending: bool,
 }
 
 /// Shared between the main thread and the screen's thread.

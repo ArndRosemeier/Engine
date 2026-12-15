@@ -5706,7 +5706,12 @@ fn a_loading_screen_is_up_from_show_until_hide() {
     assert_eq!(world.loading.progress, 0.0);
     world.set_loading_progress(2.0);
     assert_eq!(world.loading.progress, 1.0);
+    world.set_loading_upload_budget(Some(std::time::Duration::ZERO));
+    world.finish_loading_uploads(false);
+    assert!(world.loading_uploads_pending());
     world.hide_loading(f32::INFINITY);
+    assert!(!world.loading_uploads_pending());
+    assert!(world.loading.upload_budget.is_none());
     assert!(!world.loading_shown());
     assert!(matches!(
         world.take_loading_request(),

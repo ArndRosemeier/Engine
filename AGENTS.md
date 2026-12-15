@@ -366,6 +366,7 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Spread first uploads under a loading screen | World::set_loading_upload_budget, World::loading_uploads_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
 | Register a shader program | World::add_material | Exact source, valid code and finite values |
 | Animate a material | World::set_material_param | Independent revisions |
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |

@@ -1353,7 +1353,11 @@ impl Renderer {
         }
     }
 
-    pub(super) fn sync_textures_and_materials(&mut self, world: &World) {
+    pub(super) fn sync_textures_and_materials(
+        &mut self,
+        world: &World,
+        slice: &mut super::renderer_sync::UploadSlice,
+    ) -> bool {
         // Textures that terrain materials sample as they are.
         let terrain: HashSet<TextureId> = world
             .materials()
@@ -1392,6 +1396,9 @@ impl Renderer {
             if world.surface_maps(*id).is_some() && !terrain.contains(id) {
                 continue;
             }
+            if !slice.admit() {
+                return false;
+            }
             let gpu = upload_texture(
                 &self.device,
                 &self.queue,
@@ -1411,6 +1418,9 @@ impl Renderer {
             };
             if self.gpu_mesh_albedo.contains_key(&tid) {
                 continue;
+            }
+            if !slice.admit() {
+                return false;
             }
             let p = &self.pipelines;
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
@@ -1554,6 +1564,7 @@ impl Renderer {
                 mat.write_origin(&self.queue, self.terrain_origin);
             }
         }
+        true
     }
 }
 

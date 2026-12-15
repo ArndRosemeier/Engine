@@ -47,6 +47,11 @@ impl std::fmt::Debug for PackedMesh {
 }
 
 impl PackedMesh {
+    /// Reuse the box measured during packing for geometry page ownership.
+    pub(super) fn centre(&self) -> Option<glam::Vec3> {
+        self.local_box.as_ref().map(|b| (b.min + b.max) * 0.5)
+    }
+
     pub(crate) fn new(mesh: &BuiltMesh) -> Self {
         let interleaved = mesh.to_interleaved();
         let vertices: Vec<_> = interleaved.iter().map(|v| v.to_gpu()).collect();

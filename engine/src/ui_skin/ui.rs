@@ -581,89 +581,23 @@ impl<'a> SkinUi<'a> {
     /// The copy of image `path` to draw `px` pixels across and the image's
     /// aspect, once it is read; `repeat` for textures that tile.
     fn image_level_as(&self, path: &str, px: f32, repeat: bool) -> Option<(egui::TextureId, f32)> {
-        use super::state::ImageSlot;
-        let (repeated, options);
-        let key = if repeat {
-            repeated = format!("rep:{path}");
-            options = TextureOptions::LINEAR_REPEAT;
-            repeated.as_str()
-        } else {
-            options = TextureOptions::LINEAR;
-            path
-        };
-        let mut st = self.state();
-        // First asked for: a background thread reads the file (opening and
-        // decoding it here stopped a frame for tens of milliseconds), and
-        // the image shows a frame or two later. Verify and screenshot runs
-        // read it at once, so their frames stay the same every time.
-        let shared = |read: &super::state::ImageRead| {
-            if let Some(d) = &self.skin.decoded {
-                let mut d = d.lock().unwrap_or_else(|e| e.into_inner());
-                d.entry(path.to_string()).or_insert_with(|| read.clone());
-            }
-        };
-        let decoded = || {
-            let d = self.skin.decoded.as_ref()?;
-            let d = d.lock().unwrap_or_else(|e| e.into_inner());
-            d.get(path).cloned()
-        };
-        let read = match st.images.get(key) {
-            None => {
-                let full = self.skin.dir.join(path);
-                if let Some(read) = decoded() {
-                    Some(Ok(read))
-                } else if crate::verify::steady_frames() || crate::env::is_set("ENGINE_SCREENSHOT")
-                {
-                    Some(super::state::read_image(&full))
-                } else {
-                    let slot = ImageSlot::Reading(super::state::read_image_beside(full));
-                    st.images.insert(key.to_string(), slot);
-                    None
-                }
-            }
-            Some(ImageSlot::Reading(rx)) => match rx.try_recv() {
-                Ok(read) => Some(read),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("the thread reading it stopped".to_string()))
-                }
-            },
-            Some(ImageSlot::Ready(_) | ImageSlot::Missing) => None,
-        };
-        match read {
-            Some(Ok(read)) => {
-                shared(&read);
-                let m = super::state::image_textures(&self.ctx, read, key, options);
-                st.images.insert(key.to_string(), ImageSlot::Ready(m));
-            }
-            Some(Err(e)) => {
-                if st.warned.insert(e.clone()) {
-                    eprintln!("[engine] UI image {path}: {e}");
-                }
-                st.images.insert(key.to_string(), ImageSlot::Missing);
-            }
-            None => {}
-        }
-        match st.images.get(key)? {
-            ImageSlot::Ready(m) => Some((m.level_for(px).id(), m.aspect)),
-            ImageSlot::Reading(_) | ImageSlot::Missing => None,
-        }
+        self.state().image_level(self, path, px, repeat)
     }
 
     /// Load these images now (at setup), so a missing file is an error at
     /// once rather than an empty circle later. Paths are relative to the
     /// skin's folder (the working directory for the built-in skin).
     pub fn preload(&self, paths: &[&str]) -> crate::error::EngineResult<()> {
-        for p in paths {
-            let full = self.skin.dir.join(p);
-            let m = super::state::load_image(&self.ctx, &full, p).map_err(|e| {
-                crate::error::EngineError::InvalidValue(format!("UI image {p}: {e}"))
-            })?;
-            self.state()
-                .images
-                .insert(p.to_string(), super::state::ImageSlot::Ready(m));
-        }
-        Ok(())
+        self.state().preload(self, paths, true).map(|_| ())
+    }
+
+    /// Call once per loading frame with the same required paths as
+    /// [`preload`](Self::preload). Starts or polls a small batch without
+    /// waiting, even in verify runs. Returns true when every texture can
+    /// be drawn, or an error naming a file that failed. Drawing and both
+    /// kinds of preload share completed textures and pending reads.
+    pub fn poll_preload(&self, paths: &[&str]) -> crate::error::EngineResult<bool> {
+        self.state().preload(self, paths, false)
     }
 
     pub(crate) fn warn(&self, msg: String) {
