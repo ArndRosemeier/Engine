@@ -929,6 +929,9 @@ impl Renderer {
         let Some(mut mega) = self.mega_instances.take() else {
             return false;
         };
+        if mega.is_full() {
+            return give_up_mega(&mega);
+        }
         let stamp = mega_instance::MegaStamp {
             full_syncs: self.full_syncs,
             materials_synced: self.materials_synced,
@@ -981,6 +984,10 @@ impl Renderer {
                     batch.gpu.first_instance,
                 );
             }
+        }
+
+        if mega.is_full() {
+            return give_up_mega(&mega);
         }
 
         let table = self.bindless.as_ref().map(|b| &b.table);
@@ -1616,6 +1623,19 @@ impl Renderer {
             }
         }
     }
+}
+
+/// The opaque instanced batches no longer fit one mega-buffer under the
+/// device's buffer limit: the mega-buffer is dropped (the caller does not put
+/// it back) and every batch is drawn the plain instanced way from now on.
+fn give_up_mega(mega: &mega_instance::MegaInstances) -> bool {
+    eprintln!(
+        "[engine] the opaque instance batches ({} of them) no longer fit one GPU \
+         buffer under this card's limit; drawing them without GPU-driven \
+         instancing from now on",
+        mega.tracked_batch_count()
+    );
+    false
 }
 
 #[cfg(test)]
