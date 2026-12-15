@@ -2671,6 +2671,22 @@ mod animation_blending {
         assert!(model.ground_speed("no such clip").is_none());
     }
 
+    #[test]
+    #[ignore = "full"]
+    fn footfalls_come_once_per_foot_where_it_plants() {
+        let Some(model) = character() else { return };
+        for clip in ["walk", "jog"] {
+            let d = model.find_clip(clip).unwrap().duration;
+            let falls = model.footfalls(clip);
+            eprintln!("{clip}: {d:.3} s, footfalls {falls:?}");
+            assert_eq!(falls.len(), 2, "{clip}: {falls:?}");
+            // Left and right half a loop apart.
+            let gap = (falls[1] - falls[0]) / d;
+            assert!((0.4..0.6).contains(&gap), "{clip}: gap {gap}");
+        }
+        assert!(model.footfalls("no such clip").is_empty());
+    }
+
     fn joint(world: &World, id: EntityId, bone: &str) -> Vec3 {
         world.bone_transform(id, bone).unwrap().w_axis.truncate()
     }

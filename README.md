@@ -1252,6 +1252,10 @@ for e in world.take_anim_events() { /* e.entity, e.name, e.state */ }
 first transition that holds wins, one per frame. `world.anim_state(id)` says
 where it is. Misspelt states, clips or value names are errors that list the
 right ones. See `examples/anim_states`.
+Footsteps where the feet really land: `model.footfalls("walk")` gives the
+moments each foot plants in a walk, run, strafe or backward clip (measured
+from the clip, so mocap that starts mid-stride still sounds right); put a
+`.event(clip, at, "footstep")` at each.
 
 **Blend spaces:** one state that mixes several clips by one or two values,
 so the gait changes smoothly with speed instead of switching, and a
