@@ -35,6 +35,31 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
     return o;
 }
 
+// Exact 2x2 alpha-weighted linear RGB average and coverage-preserving alpha
+// for sRGB colour maps (matches `next_mip` in `material.rs`). `src` is an sRGB
+// view, so `textureLoad` decodes to linear light and the sRGB target encodes
+// back on store. Transparent voids (a == 0) never bleed dark halos into hair
+// or foliage edges, while opaque (a == 1) and empty (a == 0) blocks stay exact.
+@fragment
+fn fs_color(v: VsOut) -> @location(0) vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(src, 0));
+    let max_c = max(dims - vec2<i32>(1, 1), vec2<i32>(0, 0));
+    let base = vec2<i32>(floor(v.pos.xy)) * 2;
+    let s00 = textureLoad(src, clamp(base + vec2<i32>(0, 0), vec2<i32>(0), max_c), 0);
+    let s10 = textureLoad(src, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), max_c), 0);
+    let s01 = textureLoad(src, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), max_c), 0);
+    let s11 = textureLoad(src, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), max_c), 0);
+    let a_sum = s00.a + s10.a + s01.a + s11.a;
+    let a_max = max(max(s00.a, s10.a), max(s01.a, s11.a));
+    let avg_a = a_sum * 0.25;
+    let out_a = mix(avg_a, sqrt(avg_a * a_max), 0.45);
+    var rgb = (s00.rgb + s10.rgb + s01.rgb + s11.rgb) * 0.25;
+    if (a_sum > 1e-5) {
+        rgb = (s00.rgb * s00.a + s10.rgb * s10.a + s01.rgb * s01.a + s11.rgb * s11.a) / a_sum;
+    }
+    return vec4<f32>(rgb, out_a);
+}
+
 // The linear filter at the centre of a target texel averages the 2x2 source
 // texels under it.
 @fragment
@@ -176,7 +201,7 @@ impl MipGen {
                 .then(|| super::texcomp::Bc7Encoder::new(device)),
             color: make(
                 "mipgen-color",
-                "fs_average",
+                "fs_color",
                 wgpu::TextureFormat::Rgba8UnormSrgb,
             ),
             data: make("mipgen-data", "fs_average", wgpu::TextureFormat::Rgba8Unorm),
@@ -315,6 +340,12 @@ pub(super) mod tests {
             out.extend_from_slice(&data[s..s + (w * 4) as usize]);
         }
         out
+    }
+
+    #[test]
+    fn mipgen_shader_is_valid_wgsl() {
+        assert!(SHADER.contains("fn fs_color"));
+        crate::render::assert_valid_wgsl(SHADER);
     }
 
     /// The GPU's levels match the CPU chain they replace (within rounding).
