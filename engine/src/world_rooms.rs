@@ -1,6 +1,6 @@
 //! Rooms and openings on the World: see [`crate::rooms`].
 
-use super::{EntityId, World};
+use super::{EntityId, SpaceId, World};
 use crate::error::{EngineError, EngineResult};
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
 
@@ -143,15 +143,28 @@ impl World {
     }
 
     pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
-        if !self.rooms.enabled
-            || !self.rooms.computed
-            || self.rooms.bypass.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return false;
+        self.hidden_rooms()(id)
+    }
+
+    fn hidden_rooms(&self) -> impl Fn(EntityId) -> bool + Sync + '_ {
+        let active = self.rooms.enabled
+            && self.rooms.computed
+            && !self.rooms.bypass.load(std::sync::atomic::Ordering::Relaxed);
+        let rooms = &self.entity_rooms;
+        let visible = &self.rooms.visible;
+        move |id| {
+            active
+                && rooms
+                    .get(&id)
+                    .is_some_and(|r| visible.get(r.0 as usize) == Some(&false))
         }
-        self.entity_rooms
-            .get(&id)
-            .is_some_and(|r| self.rooms.visible.get(r.0 as usize) == Some(&false))
+    }
+
+    /// Borrow just the immutable tables needed by the frame workers.
+    pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + '_ {
+        let entities = &self.entities;
+        let hidden = self.hidden_rooms();
+        move |id| entities.get(&id).expect("draw source is live").space() == space && !hidden(id)
     }
 }
 

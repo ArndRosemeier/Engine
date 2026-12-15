@@ -44,6 +44,28 @@ fn shadow_batch_submit(
     }
 }
 
+/// Keep the serial path for small lists. For a large list, workers read
+/// the same immutable view and mark visibility. Compact in source order so
+/// material groups, ties in depth sorting and portal draws remain stable.
+fn collect_visible(
+    source: &[EntityId],
+    out: &mut Vec<EntityId>,
+    visible: impl Fn(EntityId) -> bool + Sync,
+) {
+    out.clear();
+    if !parallel_draw_list(source.len()) {
+        out.extend(source.iter().copied().filter(|&id| visible(id)));
+        return;
+    }
+    let keep = crate::parallel::frame_map(source, |&id| visible(id));
+    out.extend(
+        source
+            .iter()
+            .zip(keep)
+            .filter_map(|(&id, keep)| keep.then_some(id)),
+    );
+}
+
 impl Renderer {
     /// Bring the GPU scene's rows up to date with the live space; its row
     /// count, or `None` without a GPU scene.
@@ -835,21 +857,10 @@ impl Renderer {
         // The main view culls twice with occlusion on: frustum, then depth.
         let main = if self.occlusion_active { 2 } else { 1 };
         let views = main + sun + self.shadow.lamps.frame_views.len();
-        let ranges = self
-            .gpu_instance_batches
-            .values()
-            .map(|batch| batch.active_ranges.len())
-            .sum::<usize>();
-        let mut batches: Vec<(EntityId, &mut GpuMesh)> = self
-            .gpu_instance_batches
-            .iter_mut()
-            .map(|(id, batch)| (*id, &mut batch.gpu))
-            .collect();
-        let count = batches.len();
-        let moved = self.instance_cull.place(&self.device, &mut batches);
-        self.instance_cull
-            .begin_frame(&self.device, views, count, ranges);
-        if moved {
+        if self
+            .instance_cull
+            .begin_frame(&self.device, views, &mut self.gpu_instance_batches)
+        {
             self.invalidate_shadow_bundles();
         }
     }
@@ -947,16 +958,16 @@ impl Renderer {
         // solid_depth, same room/material stamp) -> patch only jobs_buf.
         if mega.can_fast_update_ranges(stamp) {
             let gpu_batches = &self.gpu_instance_batches;
-            if mega.sync_ranges_only(
-                &self.device,
-                &self.queue,
-                |id| entity_in_space(world, id, space),
-                |id| {
+            let in_space = world.draw_membership(space);
+            if mega.sync_ranges_only(&self.device, &self.queue, |id| {
+                if in_space(id) {
                     gpu_batches
                         .get(&id)
                         .map_or(&[][..], |b| &b.active_ranges[..])
-                },
-            ) {
+                } else {
+                    &[]
+                }
+            }) {
                 self.mega_instances = Some(mega);
                 return true;
             }
@@ -1139,15 +1150,7 @@ impl Renderer {
             self.draw_source_epoch = self.full_syncs;
         }
 
-        self.draw_opaque.clear();
-        self.draw_terrain.clear();
-        self.draw_transparent.clear();
-        self.draw_water.clear();
-        self.batch_opaque.clear();
-        self.batch_terrain.clear();
-        self.batch_transparent.clear();
-        self.batch_water.clear();
-
+        let in_space = world.draw_membership(space);
         let frustum = self.frustum;
         let visible = |gpu: &GpuMesh| {
             gpu.instance_count > 0
@@ -1158,15 +1161,8 @@ impl Renderer {
         } else {
             &self.source_opaque
         };
-        for &id in opaque_sources {
-            if !entity_in_space(world, id, space) {
-                continue;
-            }
-            let gpu = self.gpu_meshes.get(&id).expect("opaque source is synced");
-            if visible(gpu) {
-                self.draw_opaque.push(id);
-            }
-        }
+        let mesh_visible = |id| in_space(id) && visible(&self.gpu_meshes[&id]);
+        collect_visible(opaque_sources, &mut self.draw_opaque, mesh_visible);
         // Rough front-to-back order reduces Early-Z / prepass overdraw with
         // zero extra draw calls.
         if self.draw_opaque.len() > 1 {
@@ -1179,90 +1175,35 @@ impl Renderer {
                 d2.to_bits()
             });
         }
-        for &id in &self.source_terrain {
-            if !entity_in_space(world, id, space) {
-                continue;
-            }
-            let gpu = self.gpu_meshes.get(&id).expect("terrain source is synced");
-            if visible(gpu) {
-                self.draw_terrain.push(id);
-            }
-        }
-        for &id in &self.source_transparent {
-            if !entity_in_space(world, id, space) {
-                continue;
-            }
-            let gpu = self
-                .gpu_meshes
-                .get(&id)
-                .expect("transparent source is synced");
-            if visible(gpu) {
-                self.draw_transparent.push(id);
-            }
-        }
-        for &id in &self.source_water {
-            if !entity_in_space(world, id, space) {
-                continue;
-            }
-            let gpu = self.gpu_meshes.get(&id).expect("water source is synced");
-            if visible(gpu) {
-                self.draw_water.push(id);
-            }
-        }
-        if !skip_mega {
-            for &prototype in &self.batch_source_opaque {
-                if !entity_in_space(world, prototype, space) {
-                    continue;
-                }
-                let gpu = &self
-                    .gpu_instance_batches
-                    .get(&prototype)
-                    .expect("opaque batch source is synced")
-                    .gpu;
-                if visible(gpu) {
-                    self.batch_opaque.push(prototype);
-                }
-            }
-        }
-        for &prototype in &self.batch_source_terrain {
-            if !entity_in_space(world, prototype, space) {
-                continue;
-            }
-            let gpu = &self
-                .gpu_instance_batches
-                .get(&prototype)
-                .expect("terrain batch source is synced")
-                .gpu;
-            if visible(gpu) {
-                self.batch_terrain.push(prototype);
-            }
-        }
-        for &prototype in &self.batch_source_transparent {
-            if !entity_in_space(world, prototype, space) {
-                continue;
-            }
-            let gpu = &self
-                .gpu_instance_batches
-                .get(&prototype)
-                .expect("transparent batch source is synced")
-                .gpu;
-            if visible(gpu) {
-                self.batch_transparent.push(prototype);
-            }
-        }
-        for &prototype in &self.batch_source_water {
-            if !entity_in_space(world, prototype, space) {
-                continue;
-            }
-            let gpu = &self
-                .gpu_instance_batches
-                .get(&prototype)
-                .expect("water batch source is synced")
-                .gpu;
-            if visible(gpu) {
-                self.batch_water.push(prototype);
-            }
-        }
+        collect_visible(&self.source_terrain, &mut self.draw_terrain, mesh_visible);
+        collect_visible(
+            &self.source_transparent,
+            &mut self.draw_transparent,
+            mesh_visible,
+        );
+        collect_visible(&self.source_water, &mut self.draw_water, mesh_visible);
+        let batch_visible = |id| in_space(id) && visible(&self.gpu_instance_batches[&id].gpu);
+        let opaque = if skip_mega {
+            &[][..]
+        } else {
+            &self.batch_source_opaque
+        };
+        collect_visible(opaque, &mut self.batch_opaque, batch_visible);
+        collect_visible(
+            &self.batch_source_terrain,
+            &mut self.batch_terrain,
+            batch_visible,
+        );
+        collect_visible(
+            &self.batch_source_transparent,
+            &mut self.batch_transparent,
+            batch_visible,
+        );
+        collect_visible(
+            &self.batch_source_water,
+            &mut self.batch_water,
+            batch_visible,
+        );
         self.draw_custom.clear();
         for &draw in &self.source_custom {
             let (id, gpu) = match draw {
@@ -1272,7 +1213,7 @@ impl Renderer {
                     (id, self.gpu_instance_batches.get(&id).map(|b| &b.gpu))
                 }
             };
-            if entity_in_space(world, id, space) && gpu.is_some_and(visible) {
+            if in_space(id) && gpu.is_some_and(visible) {
                 self.draw_custom.push(draw);
             }
         }
@@ -1741,5 +1682,22 @@ mod shadow_batch_tests {
         );
         assert_eq!(batches.matches("selection.batch_draws.push(").count(), 1);
         assert!(!batches.contains("frustum.classify("));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn visibility_keeps_source_order_and_clears_previous_results() {
+        let source: Vec<_> = (0..7374).rev().map(EntityId::test).collect();
+        let mut draws = vec![EntityId::test(10000)];
+        for n in [7374, 17, 2048, 0] {
+            let visible = |id: EntityId| id.raw() % 3 == 1;
+            collect_visible(&source[..n], &mut draws, visible);
+            let expected: Vec<_> = source[..n]
+                .iter()
+                .copied()
+                .filter(|&id| visible(id))
+                .collect();
+            assert_eq!(draws, expected);
+        }
     }
 }

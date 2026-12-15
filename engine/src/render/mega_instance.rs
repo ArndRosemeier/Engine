@@ -408,38 +408,15 @@ pub(crate) fn plan_mega_layout<'a>(
         )
     });
 
-    let mut order = Vec::with_capacity(indices.len());
-    let mut descs = Vec::with_capacity(indices.len());
-    let mut jobs = Vec::new();
-    let mut total_groups = 0u32;
-    let mut total_instances = 0u64;
-    let mut active_batches = 0u32;
-    let mut batch_active = Vec::with_capacity(indices.len());
-
-    for (slot, &idx) in indices.iter().enumerate() {
+    let mut plan = MegaLayoutPlan {
+        order: Vec::with_capacity(indices.len()),
+        descs: Vec::with_capacity(indices.len()),
+        ..Default::default()
+    };
+    for &idx in &indices {
         let b = &inputs[idx];
-        let slot_u32 = u32::try_from(slot).expect("mega batch count exceeds u32");
-        let ranges = ranges_of(b.id);
-        let has_work = b.visible && !ranges.is_empty();
-        if has_work {
-            active_batches += 1;
-            for r in ranges {
-                debug_assert!(r.count > 0, "mega active instance range must not be empty");
-                jobs.push(MegaJobRaw {
-                    source: b.mega_base + r.start,
-                    count: r.count,
-                    batch_idx: slot_u32,
-                    group_start: total_groups,
-                });
-                total_groups = total_groups
-                    .checked_add(r.count.div_ceil(WORKGROUP))
-                    .expect("mega instance workgroup count overflow");
-                total_instances += u64::from(r.count);
-            }
-        }
-        order.push(b.id);
-        batch_active.push(has_work);
-        descs.push(MegaBatchDesc {
+        plan.order.push(b.id);
+        plan.descs.push(MegaBatchDesc {
             centre: b.centre,
             radius: b.radius,
             index_count: b.index_count,
@@ -447,11 +424,20 @@ pub(crate) fn plan_mega_layout<'a>(
             base_vertex: b.base_vertex,
             out_base: b.mega_base,
             material_slot: b.material_slot,
-            visible: u32::from(has_work),
+            visible: 0,
             stamp_material: u32::from(b.bindless),
             _pad: 0,
         });
     }
+
+    plan.fill_jobs(indices.iter().map(|&idx| {
+        let b = &inputs[idx];
+        if b.visible {
+            ranges_of(b.id)
+        } else {
+            &[]
+        }
+    }));
 
     let build_buckets = |solid_prepass: bool| -> Vec<MegaBucketSpan> {
         let mut out: Vec<(MegaBucketSpan, bool)> = Vec::new();
@@ -464,7 +450,7 @@ pub(crate) fn plan_mega_layout<'a>(
             } else {
                 (MegaPipe::Plain, b.bind_key)
             };
-            let active = batch_active[slot];
+            let active = plan.descs[slot].visible != 0;
             match out.last_mut() {
                 Some((last, any_active))
                     if last.pipe == pipe
@@ -492,57 +478,61 @@ pub(crate) fn plan_mega_layout<'a>(
             .collect()
     };
 
-    let prepass_solid_buckets = build_buckets(true);
-    let world_buckets = build_buckets(false);
-
-    MegaLayoutPlan {
-        order,
-        descs,
-        jobs,
-        total_groups,
-        total_instances,
-        active_batches,
-        prepass_solid_buckets,
-        world_buckets,
-    }
+    plan.prepass_solid_buckets = build_buckets(true);
+    plan.world_buckets = build_buckets(false);
+    plan
 }
 
-/// Rebuild only the job table for an existing sorted batch order (fast path
-/// when a tile's LOD ranges changed without altering bucket layout or solid
-/// depth status). Returns `(jobs, total_groups, total_instances, active_batches)`.
-pub(crate) fn plan_mega_jobs<'a>(
-    order: &[EntityId],
-    descs: &mut [MegaBatchDesc],
-    visible_of: impl Fn(EntityId) -> bool,
-    ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
-) -> (Vec<MegaJobRaw>, u32, u64, u32) {
-    let mut jobs = Vec::new();
-    let mut total_groups = 0u32;
-    let mut total_instances = 0u64;
-    let mut active_batches = 0u32;
-    for (slot, (&id, desc)) in order.iter().zip(descs.iter_mut()).enumerate() {
-        let ranges = ranges_of(id);
-        let has_work = visible_of(id) && !ranges.is_empty();
-        desc.visible = u32::from(has_work);
-        if has_work {
-            active_batches += 1;
-            let slot_u32 = u32::try_from(slot).expect("mega batch count exceeds u32");
-            for r in ranges {
-                debug_assert!(r.count > 0, "mega active instance range must not be empty");
-                jobs.push(MegaJobRaw {
-                    source: desc.out_base + r.start,
-                    count: r.count,
-                    batch_idx: slot_u32,
-                    group_start: total_groups,
-                });
-                total_groups = total_groups
-                    .checked_add(r.count.div_ceil(WORKGROUP))
-                    .expect("mega instance workgroup count overflow");
-                total_instances += u64::from(r.count);
-            }
+impl MegaLayoutPlan {
+    /// Resolve entity and range lookups independently. Job offsets are a
+    /// prefix sum, so publish them in the same sorted order on every path.
+    fn update_ranges<'a>(
+        &mut self,
+        ranges: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
+    ) -> bool {
+        if super::parallel_draw_list(self.order.len()) {
+            let rows = crate::parallel::frame_map(&self.order, |&id| ranges(id));
+            self.fill_jobs(rows)
+        } else {
+            let order = std::mem::take(&mut self.order);
+            let changed = self.fill_jobs(order.iter().copied().map(ranges));
+            self.order = order;
+            changed
         }
     }
-    (jobs, total_groups, total_instances, active_batches)
+
+    /// The initial layout and later LOD updates use the same job builder.
+    /// Empty ranges include batches outside the live space or visible rooms.
+    /// A change in activity requires rebuilding the affected draw buckets.
+    fn fill_jobs<'a>(&mut self, rows: impl IntoIterator<Item = &'a [ActiveInstanceRange]>) -> bool {
+        self.jobs.clear();
+        self.active_batches = 0;
+        self.total_groups = 0;
+        self.total_instances = 0;
+        let mut changed = false;
+        for (slot, (desc, ranges)) in self.descs.iter_mut().zip(rows).enumerate() {
+            let active = u32::from(!ranges.is_empty());
+            changed |= desc.visible != active;
+            desc.visible = active;
+            self.active_batches += active;
+            let batch_idx = u32::try_from(slot).expect("mega batch count exceeds u32");
+            for r in ranges {
+                debug_assert!(r.count > 0, "mega active instance range must not be empty");
+                self.jobs.push(MegaJobRaw {
+                    source: desc.out_base + r.start,
+                    count: r.count,
+                    batch_idx,
+                    group_start: self.total_groups,
+                });
+                self.total_groups = self
+                    .total_groups
+                    .checked_add(r.count.div_ceil(WORKGROUP))
+                    .expect("mega instance workgroup count overflow");
+                self.total_instances += u64::from(r.count);
+            }
+        }
+        changed
+    }
 }
 
 const MEGA_CULL_SHADER: &str = r#"
@@ -1132,32 +1122,12 @@ impl MegaInstances {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        visible_of: impl Fn(EntityId) -> bool,
-        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
     ) -> bool {
-        let prev_vis: Vec<u32> = self.plan.descs.iter().map(|d| d.visible).collect();
-        let (jobs, total_groups, total_instances, active_batches) = plan_mega_jobs(
-            &self.plan.order,
-            &mut self.plan.descs,
-            visible_of,
-            ranges_of,
-        );
-        // If any batch flipped between empty and non-empty, refresh the cached
-        // bucket spans so empty buckets stay skipped and newly active ones draw.
-        if self
-            .plan
-            .descs
-            .iter()
-            .zip(&prev_vis)
-            .any(|(d, &v)| d.visible != v)
-        {
+        if self.plan.update_ranges(ranges_of) {
             self.layout_dirty = true;
             return false;
         }
-        self.plan.jobs = jobs;
-        self.plan.total_groups = total_groups;
-        self.plan.total_instances = total_instances;
-        self.plan.active_batches = active_batches;
         self.upload_jobs(device, queue);
         self.ranges_dirty = false;
         true
@@ -1935,6 +1905,43 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
+    fn dense_range_update_matches_full_layout_in_bucket_order() {
+        let inputs: Vec<_> = (0..7374u32)
+            .rev()
+            .map(|n| {
+                sample_input(
+                    u64::from(n),
+                    n % 2 == 1,
+                    true,
+                    0,
+                    n % 5,
+                    n * 256,
+                    n % 3 != 1,
+                )
+            })
+            .collect();
+        let ranges = [
+            ActiveInstanceRange {
+                start: 5,
+                count: 70,
+            },
+            ActiveInstanceRange {
+                start: 90,
+                count: 12,
+            },
+        ];
+        let mut plan = plan_mega_layout(&inputs, |_| &ranges[..1]);
+        let expected = plan_mega_layout(&inputs, |_| &ranges);
+        assert!(!plan.update_ranges(|id| if id.raw() % 3 != 1 { &ranges } else { &[] }));
+        assert_eq!(plan.descs, expected.descs);
+        assert_eq!(plan.jobs, expected.jobs);
+        assert_eq!(plan.total_instances, expected.total_instances);
+        assert_eq!(plan.total_groups, expected.total_groups);
+        assert_eq!(plan.active_batches, expected.active_batches);
+    }
+
+    #[test]
     fn incremental_job_update_tracks_lod_ranges_and_room_visibility() {
         let inputs = vec![
             sample_input(1, true, true, 0, 0, 100, true),
@@ -1966,21 +1973,15 @@ mod tests {
                 count: 10,
             },
         ];
-        let (jobs, groups, insts, active) = plan_mega_jobs(
-            &plan.order,
-            &mut plan.descs,
-            |id| id.raw() == 1,
-            |id| match id.raw() {
-                1 => &r1_b[..],
-                _ => &r2_a[..],
-            },
-        );
-        assert_eq!(active, 1);
-        assert_eq!(insts, 80);
-        assert_eq!(groups, 2 + 1);
-        assert_eq!(jobs.len(), 2);
-        assert_eq!(jobs[0].source, 100);
-        assert_eq!(jobs[1].source, 180);
+        assert!(!plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &r2_a }));
+        assert_eq!(plan.total_instances, 120);
+        assert!(plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &[] }));
+        assert_eq!(plan.active_batches, 1);
+        assert_eq!(plan.total_instances, 80);
+        assert_eq!(plan.total_groups, 2 + 1);
+        assert_eq!(plan.jobs.len(), 2);
+        assert_eq!(plan.jobs[0].source, 100);
+        assert_eq!(plan.jobs[1].source, 180);
         assert_eq!(plan.descs[0].visible, 1);
         assert_eq!(plan.descs[1].visible, 0);
     }

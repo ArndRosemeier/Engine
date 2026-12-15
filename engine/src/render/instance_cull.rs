@@ -15,6 +15,7 @@
 
 use super::frustum::{Bounds, Frustum};
 use super::gpu_mesh::GpuMesh;
+use super::GpuInstanceBatch;
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
@@ -469,6 +470,7 @@ pub struct InstanceCull {
     reset_scratch: Vec<ResetRaw>,
     /// Compact pages by instance arena page.
     pages: HashMap<u32, CompactPage>,
+    pages_retired: bool,
     /// Every batch's pair of draw args.
     args_buf: wgpu::Buffer,
     args_capacity: u32,
@@ -626,6 +628,7 @@ impl InstanceCull {
             job_scratch: Vec::new(),
             reset_scratch: Vec::new(),
             pages: HashMap::new(),
+            pages_retired: false,
             args_buf: args_buffer(device, args_capacity),
             args_capacity,
             args_slots: HashMap::new(),
@@ -635,16 +638,29 @@ impl InstanceCull {
         }
     }
 
-    /// Start a frame's culls. `views`, `batches` and `ranges` size the
-    /// frame's tables up front (a table that still fills up is replaced by
-    /// a bigger one mid-frame, which is safe but costs a buffer).
-    pub fn begin_frame(
+    /// Reuse compact pages and indirect slots across changes to visibility,
+    /// transforms and LOD ranges. A new or replaced batch starts without a
+    /// target, even when the number of batches stays the same. A pure removal
+    /// changes the count. Check both during the required range count.
+    pub(super) fn begin_frame(
         &mut self,
         device: &wgpu::Device,
         views: usize,
-        batches: usize,
-        ranges: usize,
-    ) {
+        batches: &mut HashMap<EntityId, GpuInstanceBatch>,
+    ) -> bool {
+        let mut place = self.pages_retired || self.args_slots.len() != batches.len();
+        let mut ranges = 0;
+        for batch in batches.values() {
+            ranges += batch.active_ranges.len();
+            let gpu = &batch.gpu;
+            place |= gpu.cull_target.as_ref().is_none_or(|target| {
+                target.page != gpu.instance_page() || target.compact_bytes != gpu.instance_bytes()
+            });
+        }
+        let moved = place && self.place(device, batches);
+        self.pages_retired = false;
+        // The per-view tables and cursors still change every frame.
+        let batches = batches.len();
         self.params.cursor = 0;
         self.jobs.cursor = 0;
         self.resets.cursor = 0;
@@ -661,34 +677,34 @@ impl InstanceCull {
         if replaced {
             self.bind_gen += 1;
         }
+        moved
     }
 
     /// Each compact page holds its source buffer. Release it even if GPU
     /// culling is skipped. A reused slot gets its new target in `place`.
     pub(super) fn forget_pages(&mut self, slots: &[u32]) {
         for slot in slots {
-            self.pages.remove(slot);
+            self.pages_retired |= self.pages.remove(slot).is_some();
         }
     }
 
     /// Give every GPU-culled batch its compact page and draw args, and set
     /// each one's [`GpuMesh::cull_target`]. True when a batch that had a
     /// target got another one: bundles that bake it must be recorded anew.
-    pub fn place(
+    fn place(
         &mut self,
         device: &wgpu::Device,
-        batches: &mut [(EntityId, &mut GpuMesh)],
+        batches: &mut HashMap<EntityId, GpuInstanceBatch>,
     ) -> bool {
-        let live: HashSet<EntityId> = batches.iter().map(|(id, _)| *id).collect();
         let free = &mut self.args_free;
         self.args_slots.retain(|id, slot| {
-            let keep = live.contains(id);
+            let keep = batches.contains_key(id);
             if !keep {
                 free.push(*slot);
             }
             keep
         });
-        for (id, _) in batches.iter() {
+        for id in batches.keys() {
             if !self.args_slots.contains_key(id) {
                 let slot = self.args_free.pop().unwrap_or_else(|| {
                     let slot = self.args_next;
@@ -708,7 +724,8 @@ impl InstanceCull {
         }
 
         let mut used = HashSet::new();
-        for (_, gpu) in batches.iter() {
+        for batch in batches.values() {
+            let gpu = &batch.gpu;
             let page = gpu.instance_page();
             used.insert(page);
             let fresh = self
@@ -735,7 +752,8 @@ impl InstanceCull {
         self.pages.retain(|page, _| used.contains(page));
 
         let mut moved = false;
-        for (id, gpu) in batches.iter_mut() {
+        for (id, batch) in batches.iter_mut() {
+            let gpu = &mut batch.gpu;
             let page = gpu.instance_page();
             let target = CullTarget {
                 compact: self.pages[&page].dst.clone(),

@@ -634,6 +634,12 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
 
 ## Changing the engine itself
 
+- Keep heavy work off the main thread, including startup and transitions.
+  Skip redundant work first. Use the existing frame workers for independent
+  work needed this frame and background jobs for work that can finish later.
+  Bound concurrency and memory. Preserve ordering, check readiness before
+  handoff and keep owner-only work small. Explain unavoidable main-thread costs.
+
 - Work on a branch and open a pull request into `main`. CI must be green:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
   on Windows and Linux, and `python tools/test.py` (the essential tests) on

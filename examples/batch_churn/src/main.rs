@@ -9,6 +9,10 @@ const SPAWN: u32 = 5;
 const CHANGE: u32 = 15;
 const CLEAR: u32 = 25;
 const AGAIN: u32 = 35;
+const REPLACE: u32 = 40;
+const GROW: u32 = 45;
+const DIRECT: u32 = 50;
+const INDIRECT: u32 = 55;
 const END: u32 = 60;
 
 fn lamp() -> EngineResult<Mesh> {
@@ -56,6 +60,17 @@ fn main() -> EngineResult<()> {
                     rounds += 1;
                 }
             }
+            // The batch count is unchanged but the old target is gone.
+            REPLACE => {
+                world.despawn(batch.take().expect("second row"));
+                let proto = world.spawn_instanced(lamp()?);
+                world.set_instances(proto, &row(8, 3.0))?;
+                batch = Some(proto);
+            }
+            // Force a new allocation, then skip GPU culling for a few frames.
+            GROW => world.set_instances(batch.expect("replacement"), &row(128, 5.0))?,
+            DIRECT => world.set_instance_submit(InstanceSubmit::CpuIndexed),
+            INDIRECT => world.set_instance_submit(InstanceSubmit::GpuIndirect),
             _ => {}
         }
         world.check(

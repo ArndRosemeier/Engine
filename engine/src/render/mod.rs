@@ -1505,8 +1505,12 @@ fn submit_occluded_draw(
     pass.draw_indexed_indirect(args, occlusion::OcclusionFrame::offset(slot, range_offset));
 }
 
+fn parallel_draw_list(len: usize) -> bool {
+    len >= 2048 && crate::parallel::frame_pool().threads() > 1
+}
+
 fn entity_in_space(world: &World, id: EntityId, space: SpaceId) -> bool {
-    world.entity(id).expect("draw source is live").space() == space && !world.room_hidden(id)
+    world.draw_membership(space)(id)
 }
 
 /// The GPU scene's groups as multi-draws over one of `frame`'s packed
