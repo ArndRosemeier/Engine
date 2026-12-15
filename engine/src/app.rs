@@ -13,6 +13,7 @@ use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+mod display_watch;
 mod hitch_file;
 mod slow_frames;
 
@@ -95,6 +96,8 @@ struct App {
     frame_stats: Option<crate::frame_clock::FrameStats>,
     pacer: crate::frame_clock::FramePacer,
     refresh_hz: Option<f32>,
+    /// Asks the display's refresh rate off the main thread.
+    display: display_watch::DisplayWatch,
     /// ENGINE_PRESENT_MODE or a screenshot run: never pace.
     no_pacing: bool,
     fatal_error: Option<String>,
@@ -199,6 +202,7 @@ impl App {
             frame_stats: crate::frame_clock::FrameStats::from_env(),
             pacer: crate::frame_clock::FramePacer::new(),
             refresh_hz: None,
+            display: display_watch::DisplayWatch::start(),
             no_pacing: crate::env::is_set("ENGINE_PRESENT_MODE")
                 || crate::env::is_set("ENGINE_SCREENSHOT")
                 || verify.is_some()
@@ -430,12 +434,13 @@ impl App {
             self.fps = self.fps_frames as f32 / self.fps_accum_s;
             self.fps_accum_s = 0.0;
             self.fps_frames = 0;
-            self.refresh_hz = self
-                .window
-                .as_ref()
-                .and_then(|w| w.current_monitor())
-                .and_then(|m| m.refresh_rate_millihertz())
-                .map(|mhz| mhz as f32 / 1000.0);
+            // Which monitor is cheap to ask; its refresh rate is asked on a
+            // thread (see `display_watch`), so a display that is busy
+            // changing mode cannot stop the frame.
+            if let Some(monitor) = self.window.as_ref().and_then(|w| w.current_monitor()) {
+                self.display.ask(monitor);
+            }
+            self.refresh_hz = self.display.refresh_hz();
             self.pacer
                 .observe(self.world.vsync(), self.fps, self.refresh_hz);
             if let Some(window) = &self.window {
@@ -531,7 +536,7 @@ impl App {
                 .is_some_and(|v| v.shots.contains(&(self.shown_frames + 1)));
         let mut loading_shot = false;
         let update_t = Instant::now();
-        let (modal_was_open, full_output) = {
+        let (modal_was_open, mut full_output) = {
             let (ui_result, full_output) = ui_backend.run_ui(&window, |ui| {
                 ui.set_bind_listen(world.bind_listen());
                 let frame = Frame {
@@ -622,6 +627,8 @@ impl App {
             });
             (ui_result, full_output)
         };
+        // The UI's triangles are made while the world syncs and draws.
+        ui_backend.begin_tessellation(&mut full_output);
         let update_ms = elapsed_ms(update_t);
         let update_end = Instant::now();
         self.input.end_frame();
@@ -1423,6 +1430,12 @@ pub fn run_with_settings(
     crate::parallel::frame_thread_priority();
     // A worker's panic stops the run (see `thread_panic`).
     crate::thread_panic::watch();
+    // A held console window (a click into it, Ctrl+S) must not stop the
+    // game at its next printed line (see `console_relay`).
+    // `ENGINE_CONSOLE_RELAY=0` writes to the console directly, as before.
+    let _console = crate::env::flag("ENGINE_CONSOLE_RELAY", true)
+        .then(crate::console_relay::ConsoleRelay::start)
+        .flatten();
     let mut app = App::new(title.into(), settings, Box::new(update))?;
     let event_loop = EventLoop::new().map_err(EngineError::EventLoopCreation)?;
     event_loop.set_control_flow(ControlFlow::Poll);

@@ -54,6 +54,7 @@ pub mod cloth;
 pub mod clouds;
 pub mod collision;
 pub mod color;
+mod console_relay;
 pub mod contact;
 mod cpu_trace;
 pub mod critters;
