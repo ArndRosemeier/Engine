@@ -392,7 +392,7 @@ impl World {
             Some((lod, _)) => self.lods.get(lod),
             None => None,
         };
-        if self.ground.ignored.contains(&id) {
+        if self.ground.ignored.contains(&id) || self.rides_on_animated(id) {
             return None;
         }
         let e = self.entities.get(&id)?;
@@ -991,6 +991,47 @@ mod tests {
             &grid,
             &world.ground.place_grids[&here]
         ));
+    }
+
+    /// A sword in a hand moves with every frame of the walk: if it were
+    /// ground, the feet of whoever carries it would search the ground again
+    /// every frame (about a millisecond in a busy scene). Gear never counts.
+    #[test]
+    fn gear_on_a_character_is_never_ground() {
+        let mut world = World::new();
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        let model = std::sync::Arc::new(crate::anim::tests::morph_model(Vec::new(), &[]));
+        let walker = world
+            .spawn_animated_shared(model, Place::default())
+            .unwrap();
+        let sword = world.spawn(slab(0.5));
+        world.set_place(sword, Place::new(0.0, 0.0, 0.0)).unwrap();
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.5));
+        world
+            .attach_to_bone(sword, walker, "root", Place::default())
+            .unwrap();
+        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
+        let (_, held) = world.ground_changed_near(&[]);
+        for x in 1..4 {
+            world
+                .set_place(walker, Place::new(x as f32 * 0.1, 0.0, 0.0))
+                .unwrap();
+            world.tick_hierarchy();
+            let (changed, rev) = world.ground_changed_near(&[(held, Vec3::ZERO, 5.5)]);
+            assert_eq!(
+                (changed, rev),
+                (vec![false], held),
+                "a carried sword moved the ground"
+            );
+        }
+        // Put down, it is ground again.
+        world.detach(sword).unwrap();
+        assert_eq!(world.ground_below(Vec3::new(0.8, 1.0, 0.5), 2.0), Some(0.5));
     }
 
     /// Drawing changes can require a full render sync. Changing water or

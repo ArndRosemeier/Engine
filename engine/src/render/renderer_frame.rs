@@ -1053,15 +1053,22 @@ impl Renderer {
 
         self.cpu_spans.mark("world.probes_fx", &mut t);
         let live = world.living_in();
+        // Finer spans inside world.collect_draws (their own clock).
+        let mut td = std::time::Instant::now();
         let scene_rows = self.sync_gpu_scene(world, live);
+        self.cpu_spans.mark("draws.gpu_scene", &mut td);
         self.mega_active = self.sync_mega_instances(world, live);
+        self.cpu_spans.mark("draws.mega", &mut td);
+        // (Its own spans: draws.opaque, draws.others, draws.transparent.)
         self.collect_draws(world, live, true, scene_rows.is_some(), self.mega_active);
+        td = std::time::Instant::now();
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
                 .visible_in_into(&self.frustum, &mut self.main_voxel_draws);
         } else {
             self.main_voxel_draws.clear();
         }
+        self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
         self.prepare_terrain_bundle(world);
         let submit = world.instance_submit();
