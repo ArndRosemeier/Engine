@@ -27,6 +27,7 @@ const CHANGES_KEPT: usize = 4096;
 
 /// Ground meshes made so far, by the entity owning the mesh, which entities
 /// feet ignore, and a persistent 2D spatial hash grid of ground candidates.
+/// Mutate only via mark_dirty, forget_ground or mark_rebuild.
 #[derive(Debug)]
 pub(crate) struct GroundState {
     /// `None`: the mesh has no upward faces.
@@ -43,7 +44,7 @@ pub(crate) struct GroundState {
     entries: HashMap<EntityId, GridEntry>,
     /// Entities added or moved since the grid was last updated.
     dirty: Vec<EntityId>,
-    /// Full grid rebuild needed (initial state or after `bump_render_epoch`).
+    /// Full grid rebuild needed (initial state, rebase or dirty list overflow).
     needs_rebuild: bool,
     /// Monotonic revision bumped whenever walkable ground geometry or transforms change.
     world_rev: u64,
@@ -160,6 +161,22 @@ fn ground_cell(x: f32, z: f32) -> glam::IVec2 {
 }
 
 impl GroundState {
+    fn supports_feet(material: Option<SurfaceMaterialRef>) -> bool {
+        !matches!(material, Some(SurfaceMaterialRef::Water(_)))
+    }
+
+    /// The material affects contact only when a surface becomes or stops being water.
+    pub(super) fn material_changed(
+        &mut self,
+        id: EntityId,
+        before: Option<SurfaceMaterialRef>,
+        after: Option<SurfaceMaterialRef>,
+    ) {
+        if Self::supports_feet(before) != Self::supports_feet(after) {
+            self.mark_dirty(id);
+        }
+    }
+
     /// Bytes held in ground meshes.
     pub(crate) fn bytes(&self) -> usize {
         self.meshes.values().flatten().map(|m| m.bytes()).sum()
@@ -206,6 +223,18 @@ impl GroundState {
             })
     }
 
+    /// A valid patch has now seen every change. Keep its original centre
+    /// and advance only the revision, otherwise each foot replays the
+    /// entire history until the ring wraps and all feet miss together.
+    pub(super) fn validate_patch(&self, since: &mut u64, at: Vec3, reach: f32) -> bool {
+        debug_assert!(!self.needs_rebuild && self.dirty.is_empty());
+        if self.changed_near(*since, at, reach) {
+            return false;
+        }
+        *since = self.world_rev;
+        true
+    }
+
     /// Request a full rebuild of the spatial index on next query.
     pub(crate) fn mark_rebuild(&mut self) {
         self.needs_rebuild = true;
@@ -218,10 +247,17 @@ impl GroundState {
     /// The revision moves on only if the entity is or was ground, when the
     /// grid takes it in.
     pub(crate) fn mark_dirty(&mut self, id: EntityId) {
-        self.place_grids.remove(&id);
-        if !self.needs_rebuild {
-            self.dirty.push(id);
+        // Tools and games with no active feet can render indefinitely between
+        // queries. Bound this queue independently of the renderer's change list.
+        if self.needs_rebuild {
+            return;
         }
+        if self.dirty.len() >= super::TOUCHED_LIMIT {
+            self.mark_rebuild();
+            return;
+        }
+        self.place_grids.remove(&id);
+        self.dirty.push(id);
     }
 
     /// Remove `id` from the spatial index if present; the area it had.
@@ -360,7 +396,7 @@ impl World {
             return None;
         }
         let e = self.entities.get(&id)?;
-        if matches!(e.material, Some(SurfaceMaterialRef::Water(_))) {
+        if !GroundState::supports_feet(e.material) {
             return None;
         }
         let has_places = match set {
@@ -475,15 +511,20 @@ impl World {
         }
     }
 
-    /// For each `(since, at, reach)`, whether the ground in that disc may
-    /// have changed since revision `since`; and the revision now.
-    pub(crate) fn ground_changed_near(&mut self, asks: &[(u64, Vec3, f32)]) -> (Vec<bool>, u64) {
+    /// Apply changes once before validating the character patches for this frame.
+    pub(super) fn ground_revision(&mut self) -> u64 {
         self.ensure_ground_grid();
+        self.ground.world_rev
+    }
+
+    #[cfg(test)]
+    fn ground_changed_near(&mut self, asks: &[(u64, Vec3, f32)]) -> (Vec<bool>, u64) {
+        let rev = self.ground_revision();
         let out = asks
             .iter()
-            .map(|&(since, at, reach)| self.ground.changed_near(since, at, reach))
+            .map(|&(mut since, at, reach)| !self.ground.validate_patch(&mut since, at, reach))
             .collect();
-        (out, self.ground.world_rev)
+        (out, rev)
     }
 
     /// Index the places of every big LOD set or instanced entity among
@@ -725,7 +766,7 @@ impl World {
         let Some(e) = self.entities.get(&id) else {
             return Scanned::Nothing;
         };
-        if matches!(e.material, Some(SurfaceMaterialRef::Water(_))) {
+        if !GroundState::supports_feet(e.material) {
             return Scanned::Nothing;
         }
         let owner = e.instance_of.unwrap_or(id);
@@ -893,6 +934,115 @@ mod tests {
         world.set_lod_places(set, &moved).unwrap();
         assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
         assert_eq!(world.ground_below(Vec3::new(5.5, 1.0, 0.5), 2.0), Some(0.3));
+    }
+
+    /// Reproduce the streaming path. Every slice used to evict the grid
+    /// under a distant character, even when only drawing detail changed.
+    #[test]
+    fn arriving_town_keeps_distant_feet_and_tracks_its_own_floor() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        world
+            .set_physics_settings(PhysicsSettings {
+                ground: PhysicsGround::None,
+                ..Default::default()
+            })
+            .unwrap();
+        let here = world
+            .spawn_many(slab(0.5), vec![Place::default(); super::PLACE_GRID_MIN])
+            .unwrap();
+        let at = |x| Vec3::new(x, 2.0, 0.0);
+        assert_eq!(world.ground_below(at(0.0), 3.0), Some(0.5));
+        let grid = world.ground.place_grids[&here].clone();
+        let (_, start) = world.ground_changed_near(&[]);
+        let ask = |rev| [0.0, 900.0, 950.0].map(|x| (rev, at(x), 5.5));
+
+        let town = world
+            .spawn_lod_prepared(vec![
+                (slab(1.0).prepare(), 50.0),
+                (slab(0.25).prepare(), 2000.0),
+            ])
+            .unwrap();
+        world
+            .set_lod_places(town, &[Place::new(900.0, 0.0, 0.0)])
+            .unwrap();
+        world.set_lod_detail_unload(town, true).unwrap();
+        assert_eq!(world.lod_parked().0, 1);
+        let (changes, arrived) = world.ground_changed_near(&ask(start));
+        assert_eq!(changes, [false, true, false]);
+        assert_eq!(world.ground_below(at(900.0), 3.0), Some(1.0));
+
+        world.set_lod_detail_unload(town, false).unwrap();
+        assert_eq!(world.ground_changed_near(&[]).1, arrived);
+        world
+            .set_lod_places(town, &[Place::new(950.0, 0.0, 0.0)])
+            .unwrap();
+        let (changes, moved) = world.ground_changed_near(&ask(arrived));
+        assert_eq!(changes, [false, true, true]);
+        assert_eq!(world.ground_below(at(900.0), 3.0), None);
+        assert_eq!(world.ground_below(at(950.0), 3.0), Some(1.0));
+        world.despawn_lod(town);
+        assert_eq!(
+            world.ground_changed_near(&ask(moved)).0,
+            [false, false, true]
+        );
+        assert_eq!(world.ground_below(at(950.0), 3.0), None);
+        assert!(std::sync::Arc::ptr_eq(
+            &grid,
+            &world.ground.place_grids[&here]
+        ));
+    }
+
+    /// Drawing changes can require a full render sync. Changing water or
+    /// replacing placements must still update contacts on both backends.
+    #[test]
+    fn only_ground_changes_invalidate_contact() {
+        use crate::world::{InstanceSubmit, SurfaceMaterialRef};
+
+        let mut world = World::new();
+        let id = world.spawn_instanced(slab(0.5));
+        world.take_members();
+        let (_, rev) = world.ground_changed_near(&[]);
+        for submit in [InstanceSubmit::CpuIndexed, InstanceSubmit::GpuIndirect] {
+            world.set_instance_submit(submit);
+            let (_, before) = world.ground_changed_near(&[]);
+            world.set_instances(id, &[Place::default()]).unwrap();
+            let (changed, standing) = world.ground_changed_near(&[(before, Vec3::ZERO, 1.0)]);
+            assert_eq!(changed, [true]);
+            world.set_casts_shadow(id, false).unwrap();
+            world.reserve_instances(id, 32).unwrap();
+            assert_eq!(world.ground_changed_near(&[]).1, standing);
+            let water = world.create_water_material(Default::default()).unwrap();
+            world
+                .set_entity_material(id, Some(SurfaceMaterialRef::Water(water)))
+                .unwrap();
+            assert!(world.ground_changed_near(&[(standing, Vec3::ZERO, 1.0)]).0[0]);
+            assert!(!world.ground.entries.contains_key(&id));
+            world.set_entity_material(id, None).unwrap();
+            world.ground_changed_near(&[]);
+            assert!(world.ground.entries.contains_key(&id));
+            world.set_instances(id, &[]).unwrap();
+            world.ground_changed_near(&[]);
+            assert!(!world.ground.entries.contains_key(&id));
+        }
+        assert!(!world.ground_changed_near(&[(rev, Vec3::X * 50.0, 1.0)]).0[0]);
+    }
+
+    #[test]
+    fn unchanged_feet_advance_only_over_distant_changes() {
+        let mut world = World::new();
+        let mut checked = world.ground_revision();
+        world.place(slab(0.5), Place::new(700.0, 0.0, 0.0)).unwrap();
+        let distant = world.ground_revision();
+        assert_ne!(checked, distant);
+        assert!(world.ground.validate_patch(&mut checked, Vec3::ZERO, 5.5));
+        assert_eq!(checked, distant);
+
+        // A genuine change must remain pending until the patch is rebuilt.
+        world.spawn(slab(0.5));
+        world.ground_revision();
+        assert!(!world.ground.validate_patch(&mut checked, Vec3::ZERO, 5.5));
+        assert_eq!(checked, distant);
     }
 
     /// A foot's cached ground stays good while things move elsewhere, and

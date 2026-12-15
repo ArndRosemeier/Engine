@@ -307,6 +307,7 @@ impl World {
         if e.material == material {
             return Ok(());
         }
+        self.ground.material_changed(id, e.material, material);
         e.material = material;
         self.redraw(id);
         Ok(())
@@ -342,6 +343,8 @@ impl World {
         // going from them is a change to what is drawn (with GPU batches
         // not even that, see `batched_instances`).
         if was_empty != e.instances.is_empty() && !self.batched_instances() {
+            // The CPU path skips touch, but the placements still changed.
+            self.ground.mark_dirty(id);
             self.bump_render_epoch();
         } else {
             self.touch(id);
@@ -375,7 +378,7 @@ impl World {
             return Ok(());
         }
         entity.instance_reserve = minimum_capacity;
-        self.bump_render_epoch();
+        self.redraw(id);
         Ok(())
     }
 

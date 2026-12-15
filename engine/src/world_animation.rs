@@ -623,40 +623,27 @@ impl World {
         // within it (things moving elsewhere in town don't count).
         let mut miss_ids: Vec<(EntityId, Vec3)> = Vec::new();
         let mut miss_discs: Vec<(Vec3, f32)> = Vec::new();
-        let mut asks: Vec<(u64, Vec3, f32)> = Vec::new();
-        let mut asked: Vec<(EntityId, Vec3)> = Vec::new();
+        let ground_rev = self.ground_revision();
         for &(id, root, _, _, _) in &legs {
-            let cached = self
+            let valid = self
                 .animated
-                .get(&id)
-                .and_then(|e| e.animator.ik.as_ref())
-                .and_then(|ik| ik.patch_cache.as_ref())
-                .filter(|(cached_root, _, _)| {
+                .get_mut(&id)
+                .and_then(|e| e.animator.ik.as_mut())
+                .and_then(|ik| ik.patch_cache.as_mut())
+                .is_some_and(|(cached_root, rev, _)| {
                     (root.x - cached_root.x).hypot(root.z - cached_root.z) <= PATCH_PAD_XZ - 0.1
                         && (root.y - cached_root.y).abs() <= PATCH_PAD_Y
-                })
-                .map(|(cached_root, rev, _)| (*rev, *cached_root));
-            match cached {
-                Some((rev, at)) => {
-                    asks.push((rev, at, 1.5 + PATCH_PAD_XZ));
-                    asked.push((id, root));
-                }
-                None => miss_ids.push((id, root)),
+                        && self
+                            .ground
+                            .validate_patch(rev, *cached_root, 1.5 + PATCH_PAD_XZ)
+                });
+            if !valid {
+                miss_ids.push((id, root));
+                miss_discs.push((
+                    Vec3::new(root.x, root.y + PATCH_PAD_Y, root.z),
+                    1.5 + PATCH_PAD_XZ,
+                ));
             }
-        }
-        let (changed, ground_rev) = self.ground_changed_near(&asks);
-        miss_ids.extend(
-            asked
-                .into_iter()
-                .zip(changed)
-                .filter(|(_, changed)| *changed)
-                .map(|(miss, _)| miss),
-        );
-        for &(_, root) in &miss_ids {
-            miss_discs.push((
-                Vec3::new(root.x, root.y + PATCH_PAD_Y, root.z),
-                1.5 + PATCH_PAD_XZ,
-            ));
         }
         if !miss_discs.is_empty() {
             let fresh = self.ground_patches(&miss_discs);
