@@ -367,6 +367,7 @@ impl Renderer {
             ),
         );
         self.mark_gpu(&mut encoder, Mark::PostDone);
+        self.cpu_spans.mark("render.post", &mut t);
         after(&self.device, &self.queue, &mut encoder, &view);
         if std::mem::take(&mut self.capture_next_frame) {
             self.store_composited(&mut encoder, &frame.texture);

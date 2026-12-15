@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.350 (2026-12-15)
+
+- A console window can no longer freeze the game: what the game prints goes to the console through a background thread, so a click into the console window (which on Windows stops every write until the selection ends) holds only that thread. ENGINE_CONSOLE_RELAY=0 turns it off.
+- The display's refresh rate is asked on a background thread; asking the display driver on the main thread twice a second could wait for seconds while a display changed mode.
+- The UI's triangles are made on a thread of their own while the world syncs and draws, instead of on the main thread after it. The hitch log now times post-processing (render.post) apart from the UI (render.post_ui).
+
 ## 0.349 (2026-12-15)
 
 - Invisible bodies: a veil body look turns a character to glass that bends the scene behind it (no shadow), unseen entities for what it holds, and buff icons that report clicks
