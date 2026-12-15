@@ -900,9 +900,11 @@ impl AnimatedModel {
                 eprintln!("{clip} sign {sign}\n  {row}\n  {hy}");
             }
             let planted = |i: usize| planted[i % N];
-            // The foot lands where it stops coming down (a heel strike, or
-            // the toes of a runner), in the lower half of its lift; that can
-            // be a little before or after it starts back under the hips.
+            // The foot lands where it is down: near where it rests in this
+            // stance, or stopped low right after a fall (a heel strike, the
+            // toes of a runner). That can be a little before or after it
+            // starts back under the hips; a foot that hardly lifts (mocap
+            // that shuffles) shows no such moment and lands at the start.
             let lift = foot.iter().map(|p| p.y).fold(f32::MIN, f32::max)
                 - foot.iter().map(|p| p.y).fold(f32::MAX, f32::min);
             let vy: Vec<f32> = (0..N)
@@ -923,7 +925,7 @@ impl AnimatedModel {
                         foot[i].y <= rest + lift * 0.25
                             || (foot[i].y <= rest + lift * 0.5 && vy[i] >= -drop * 0.2 && fell(i))
                     };
-                    let land = (0..N / 10 + len / 2)
+                    let land = (0..N / 10 + (N / 12).min(len / 2))
                         .map(|k| (start + N * 2 - N / 10 + k) % N)
                         .find(|&i| down(i))
                         .unwrap_or(start);
