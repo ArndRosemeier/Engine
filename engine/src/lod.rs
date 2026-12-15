@@ -114,8 +114,9 @@ pub(crate) struct LodSet {
     /// from every instance (see `World::set_lod_detail_unload`).
     pub detail_unload: bool,
     /// Levels whose mesh is off the graphics card now (bit per level).
+    /// Mutate only via World::mark_parked.
     pub parked: u64,
-    /// Some like-set ([`crate::World::spawn_lod_like`]) draws its meshes.
+    /// A shared instance or like-set ([`crate::World::spawn_lod_like`]) draws its meshes.
     pub liked: bool,
 }
 

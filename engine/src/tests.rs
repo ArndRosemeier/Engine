@@ -703,7 +703,8 @@ fn static_render_epoch_changes_only_for_effective_render_mutations() {
     let mut world = World::new();
     let initial = world.render_epoch();
     let id = world.spawn_instanced(unit_quad());
-    assert!(world.render_epoch() > initial);
+    assert_eq!(world.render_epoch(), initial);
+    assert_eq!(world.take_members().0, vec![id]);
 
     let unchanged = world.render_epoch();
     world.set_casts_shadow(id, true).expect("same shadow state");
@@ -5092,6 +5093,26 @@ mod texture_lifetime {
     }
 
     #[test]
+    fn prepared_albedo_reaches_the_renderer_without_copying_or_rescanning() {
+        let mut world = World::new();
+        let m = textured(255, 4);
+        let mut bytes = m.albedo().unwrap().rgba.clone();
+        let prepared = m.prepare();
+        assert!(bytes.alpha_ready());
+        let id = world.spawn_prepared(prepared);
+        let tid = world.entity(id).unwrap().albedo.unwrap();
+        let stored = &world.textures()[&tid].rgba;
+        assert!(stored.shares_with(&bytes));
+        assert!(!stored.texel_alpha().non_opaque);
+        bytes[3] = 127;
+        assert!(bytes.texel_alpha().cutout);
+        assert!(!stored.texel_alpha().cutout);
+        bytes[3] = 128;
+        assert!(!bytes.texel_alpha().cutout);
+        assert!(bytes.texel_alpha().non_opaque);
+    }
+
+    #[test]
     #[ignore = "full"]
     fn streamed_meshes_do_not_pile_up_textures() {
         let mut world = World::new();
@@ -5231,17 +5252,27 @@ fn plain_spawns_and_despawns_are_listed_not_render_changes() {
     assert_eq!(world.render_epoch(), epoch);
     world.despawn(old);
     assert_eq!(world.render_epoch(), epoch);
-    assert_eq!(world.take_members(), (vec![new], vec![old]));
+    assert_eq!(
+        world.take_members(),
+        (
+            vec![new],
+            vec![crate::world::Departure {
+                id: old,
+                prototype: None
+            }]
+        )
+    );
     assert_eq!(world.take_members(), (vec![], vec![]));
 
     // Once seen, the same change is one.
     world.set_casts_shadow(new, true).expect("shadow");
     assert!(world.render_epoch() > epoch);
 
-    // Instanced meshes still change the render epoch when they go.
     let epoch = world.render_epoch();
     world.despawn(many);
-    assert!(world.render_epoch() > epoch);
+    assert_eq!(world.render_epoch(), epoch);
+    assert_eq!(world.take_members().1[0].id, many);
+    world.set_instance_submit(crate::world::InstanceSubmit::CpuIndexed);
     // ...which covers what was listed before.
     let epoch = world.render_epoch();
     let gone = world.spawn(unit_quad());
@@ -5926,6 +5957,10 @@ fn game_textures_update_in_place_and_free_cleanly() {
     );
     world.set_entity_texture(screen, tex).unwrap();
     assert_eq!(world.entity(screen).unwrap().albedo, Some(tex));
+    let _ = world.take_members();
+    let epochs = (world.render_epoch(), world.resource_epoch());
+    world.set_entity_texture(screen, tex).unwrap();
+    assert_eq!((world.render_epoch(), world.resource_epoch()), epochs);
     assert!(
         world.update_texture_rgba(tex, vec![0; 4]).is_err(),
         "wrong size"

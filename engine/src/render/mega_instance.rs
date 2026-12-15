@@ -1067,6 +1067,13 @@ impl MegaInstances {
         self.ranges_dirty = true;
     }
 
+    /// Release just the streamed prototype, without scanning every other slice.
+    pub(super) fn remove_batch(&mut self, id: EntityId) {
+        if self.pool.remove(id).is_some() {
+            self.mark_layout_dirty();
+        }
+    }
+
     /// Free slices belonging to prototypes no longer present.
     pub fn retain_batches(&mut self, keep: &HashSet<EntityId>) {
         if self.pool.retain_only(keep) {

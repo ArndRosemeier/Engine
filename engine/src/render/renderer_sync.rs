@@ -4,6 +4,44 @@
 
 use super::*;
 
+type Replacement = (EntityId, Option<super::gpu_mesh::PackedMesh>);
+
+impl BatchSourceState {
+    fn from_world(world: &World, id: EntityId, entity: &Entity) -> Self {
+        let prototype = entity.instance_of.unwrap_or(id);
+        let prototype_entity = world.entity(prototype).unwrap_or_else(|_| {
+            panic!("instanced entity {id} references missing prototype {prototype}")
+        });
+        if entity.material != prototype_entity.material
+            || entity.albedo != prototype_entity.albedo
+            || entity.casts_shadow != prototype_entity.casts_shadow
+        {
+            panic!("instanced entity {id} is not render-compatible with prototype {prototype}");
+        }
+        Self {
+            id,
+            prototype,
+            xform_rev: entity.xform_rev,
+            instance_count: entity.instances.len(),
+            instance_reserve: entity.instance_reserve,
+            material: entity.material,
+            albedo: entity.albedo,
+            casts_shadow: entity.casts_shadow,
+            prototype_material: prototype_entity.material,
+            prototype_albedo: prototype_entity.albedo,
+            prototype_casts_shadow: prototype_entity.casts_shadow,
+        }
+    }
+    fn build_source(&self) -> BatchBuildSource {
+        BatchBuildSource {
+            id: self.id,
+            xform_rev: self.xform_rev,
+            instance_count: self.instance_count,
+            instance_reserve: self.instance_reserve,
+        }
+    }
+}
+
 impl Renderer {
     pub fn sync_world(&mut self, world: &mut World) {
         let mut t = std::time::Instant::now();
@@ -295,9 +333,9 @@ impl Renderer {
         touched.sort_unstable();
         touched.dedup();
         let (spawned, despawned) = world.take_members();
-        let remeshed = world.take_remeshed();
-        let mut full = self.synced_render_epoch != world.render_epoch() || !remeshed.is_empty();
-        if !full && !self.sync_members(world, &spawned, &despawned) {
+        let mut remeshed = world.take_remeshed();
+        let mut full = self.synced_render_epoch != world.render_epoch();
+        if !full && !self.sync_members(world, &spawned, &despawned, &mut remeshed) {
             full = true;
             // What the world last changed in full is not it this time.
             self.note_full_sync(None);
@@ -925,49 +963,93 @@ impl Renderer {
         self.wait_for_workers = wait;
     }
 
-    /// Brings the `touched` entities (moved, or with a new instance list of
-    /// the same emptiness) up to date: their instance buffers, and the
-    /// instance batches they belong to. Nothing else can have changed, or
-    /// the world's render epoch would have moved.
-    /// Adds the plain meshes the world spawned and drops those it
-    /// despawned (see `World::take_members`) without a full sync: their GPU
-    /// meshes, their places in the draw and shadow source lists, and (on
-    /// their next sync) their GPU scene rows. False, having changed
-    /// nothing, when one of them needs the full sync (a portal surface, a
-    /// custom or water material, an instance batch prototype).
+    /// Stream ordinary meshes and GPU batches. Validate the whole change before
+    /// mutating any lists. Shared copies affect their owner's slots only.
     fn sync_members(
         &mut self,
         world: &World,
         spawned: &[EntityId],
-        despawned: &[EntityId],
+        despawned: &[crate::world::Departure],
+        remeshed: &mut Vec<Replacement>,
     ) -> bool {
-        if spawned.is_empty() && despawned.is_empty() {
+        if spawned.is_empty() && despawned.is_empty() && remeshed.is_empty() {
             return true;
         }
-        let simple = spawned.iter().all(|&id| match world.entity(id) {
-            Ok(e) => {
-                !e.instanced
-                    && e.instance_of.is_none()
-                    && !world.is_portal_surface(id)
-                    && matches!(e.material, None | Some(SurfaceMaterialRef::Terrain(_)))
+        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
+        let mut changed = HashMap::<EntityId, Vec<EntityId>>::new();
+        let mut owners = Vec::new();
+        for id in spawned.iter().copied().chain(remeshed.iter().map(|r| r.0)) {
+            let Ok(entity) = world.entity(id) else {
+                continue;
+            };
+            if world.is_portal_surface(id)
+                || !matches!(entity.material, None | Some(SurfaceMaterialRef::Terrain(_)))
+                || (entity.instanced && !gpu_batches)
+            {
+                return false;
             }
-            // Spawned and despawned again since the last sync.
-            Err(_) => true,
-        }) && despawned
-            .iter()
-            .all(|id| !self.gpu_instance_batches.contains_key(id));
-        if !simple {
+            if entity.instanced {
+                let owner = entity.instance_of.unwrap_or(id);
+                if owner == id {
+                    owners.push(id);
+                }
+                changed.entry(owner).or_default().push(id);
+            }
+        }
+        for departure in despawned {
+            if let Some(owner) = departure.prototype {
+                if world.contains_entity(owner) {
+                    changed.entry(owner).or_default();
+                }
+            } else if let Some(batch) = self.gpu_instance_batches.get(&departure.id) {
+                if batch
+                    .slots
+                    .iter()
+                    .any(|slot| world.contains_entity(slot.id))
+                {
+                    return false;
+                }
+            }
+        }
+        // A prototype with surviving copies may never disappear. The full
+        // validator diagnoses this even for a copy created in this sync.
+        if changed.keys().any(|id| !world.contains_entity(*id)) {
             return false;
         }
         self.scene_gen += 1;
-        let gone: HashSet<EntityId> = despawned
-            .iter()
-            .copied()
-            .filter(|id| {
-                self.moved_at.remove(id);
-                self.gpu_meshes.remove(id).is_some()
-            })
-            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        let mut gone = HashSet::new();
+        let mut retired = HashSet::new();
+        for departure in despawned {
+            let id = departure.id;
+            self.moved_at.remove(&id);
+            if self.gpu_meshes.remove(&id).is_some() {
+                if self.remove_batch(id) {
+                    retired.insert(id);
+                } else {
+                    gone.insert(id);
+                }
+            }
+        }
+        // A level can arrive already parked or change residency several times
+        // before sync. Only the final packing belongs to the live mesh.
+        for (id, packed) in remeshed.drain(..) {
+            self.forget_level(id, packed);
+            if self.remove_batch(id) {
+                retired.insert(id);
+            }
+        }
+        if !retired.is_empty() {
+            let keep = |id: &EntityId| !retired.contains(id);
+            self.batch_source_opaque.retain(keep);
+            self.batch_source_terrain.retain(keep);
+            self.batch_source_transparent.retain(keep);
+            self.batch_source_water.retain(keep);
+            self.source_custom
+                .retain(|d| !matches!(d, TransparentDraw::Batch(id) if retired.contains(id)));
+            self.gpu_batch_sources_stale = true;
+        }
         if !gone.is_empty() {
             let keep = |id: &EntityId| !gone.contains(id);
             self.source_opaque.retain(keep);
@@ -991,82 +1073,96 @@ impl Renderer {
                 self.shadow_removed.extend(gone.iter().copied());
             }
         }
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
         for &id in spawned {
             let Ok(entity) = world.entity(id) else {
                 continue;
             };
+            if entity.instanced {
+                continue;
+            }
             self.sync_entity_mesh(world, id, entity);
+            self.add_draw_source(world, id, entity, false);
             let Some(gpu) = self.gpu_meshes.get(&id) else {
                 continue;
             };
-            // As `rebuild_draw_sources` and `rebuild_shadow_sources` sort it.
-            let has_opaque = gpu.opaque_index_count > 0;
-            let has_xlucent = gpu.opaque_index_count < gpu.index_count;
-            // An opening is a hole, not a wall: it never casts a shadow.
-            let casts = entity.casts_shadow()
-                && !world.is_portal_surface(id)
-                && material_casts_shadow(entity.material())
-                && gpu.instance_count > 0
-                && has_opaque
-                && !(gpu_batches && entity.instanced());
-            match entity.material {
-                Some(SurfaceMaterialRef::Terrain(_)) if has_opaque => {
-                    self.source_terrain.push(id);
-                }
-                None if has_opaque => {
-                    self.source_opaque.push(id);
-                    if self.gpu_scene.is_some() {
-                        self.scene_added.push(id);
-                    }
-                }
-                _ => {}
+            if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
+                self.scene_added.push(id);
             }
-            if has_xlucent {
-                self.source_transparent.push(id);
-            }
-            if casts {
+            if super::renderer_gpu_sync::casts_from_mesh(world, id, entity, gpu) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
                 }
             }
         }
+        for &id in &owners {
+            self.sync_entity_mesh(world, id, world.entity(id).expect("live level"));
+        }
+        let batches_changed = !changed.is_empty() || !retired.is_empty();
+        if !changed.is_empty() {
+            let builds = changed
+                .into_iter()
+                .map(|(owner, mut ids)| {
+                    if let Some(batch) = self.gpu_instance_batches.get(&owner) {
+                        ids.extend(batch.slots.iter().map(|s| s.id));
+                    }
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let sources = ids
+                        .into_iter()
+                        .filter_map(|id| {
+                            let entity = world.entity(id).ok()?;
+                            Some(BatchSourceState::from_world(world, id, entity).build_source())
+                        })
+                        .collect();
+                    (owner, BatchBuild { sources })
+                })
+                .collect();
+            self.build_batches(world, builds);
+            self.gpu_batch_sources_stale = true;
+            for id in owners {
+                self.add_draw_source(world, id, world.entity(id).expect("live level"), true);
+            }
+        }
+        if batches_changed {
+            self.drop_shadow_bundles();
+            if self.shadow_source_epoch == self.full_syncs {
+                self.rebuild_shadow_batch_sources(world);
+            }
+        }
+        self.prepacked.clear();
         true
     }
 
-    /// LOD levels whose mesh left the card or came back (see
-    /// `World::set_lod_detail_unload`): their GPU mesh and batch go, so the
-    /// full sync this comes with uploads them afresh (a batch keeps its
-    /// prototype's old buffers otherwise).
-    fn forget_remeshed(&mut self, remeshed: Vec<(EntityId, Option<super::gpu_mesh::PackedMesh>)>) {
+    fn remove_batch(&mut self, id: EntityId) -> bool {
+        if self.gpu_instance_batches.remove(&id).is_none() {
+            return false;
+        }
+        if let Some(mega) = self.mega_instances.as_mut() {
+            mega.remove_batch(id);
+        }
+        true
+    }
+
+    fn forget_level(&mut self, id: EntityId, packed: Option<super::gpu_mesh::PackedMesh>) {
+        self.gpu_meshes.remove(&id);
+        self.moved_at.remove(&id);
+        if let Some(packed) = packed {
+            self.prepacked.insert(id, packed);
+        } else {
+            self.prepacked.remove(&id);
+        }
+    }
+
+    fn forget_remeshed(&mut self, remeshed: Vec<Replacement>) {
         if remeshed.is_empty() {
             return;
         }
-        let mut ids = Vec::with_capacity(remeshed.len());
         for (id, packed) in remeshed {
-            // Those coming back were packed on a background thread: their
-            // upload only copies.
-            if let Some(packed) = packed {
-                self.prepacked.insert(id, packed);
-            }
-            ids.push(id);
-        }
-        let remeshed = &ids;
-        let mut batches = false;
-        for id in remeshed {
-            self.gpu_meshes.remove(id);
-            self.moved_at.remove(id);
-            batches |= self.gpu_instance_batches.remove(id).is_some();
-        }
-        if batches {
-            if let Some(mega) = self.mega_instances.as_mut() {
-                let live: HashSet<EntityId> = self.gpu_instance_batches.keys().copied().collect();
-                mega.retain_batches(&live);
-            }
+            self.forget_level(id, packed);
+            self.remove_batch(id);
         }
         self.gpu_batch_sources_stale = true;
-        self.static_shadow_epoch += 1;
         self.invalidate_shadow_bundles();
     }
 
@@ -1124,6 +1220,11 @@ impl Renderer {
                 self.source_terrain.clone(),
                 self.source_transparent.clone(),
                 self.source_water.clone(),
+                self.batch_source_opaque.clone(),
+                self.batch_source_terrain.clone(),
+                self.batch_source_transparent.clone(),
+                self.batch_source_water.clone(),
+                self.source_custom.clone(),
             );
             self.rebuild_draw_sources(world);
             let built = (
@@ -1131,9 +1232,15 @@ impl Renderer {
                 &self.source_terrain,
                 &self.source_transparent,
                 &self.source_water,
+                &self.batch_source_opaque,
+                &self.batch_source_terrain,
+                &self.batch_source_transparent,
+                &self.batch_source_water,
+                &self.source_custom,
             );
             assert!(
-                (&held.0, &held.1, &held.2, &held.3) == built,
+                (&held.0, &held.1, &held.2, &held.3, &held.4, &held.5, &held.6, &held.7, &held.8)
+                    == built,
                 "ENGINE_SCENE_CHECK: the draw source lists differ from a rebuild"
             );
         }
@@ -1425,6 +1532,7 @@ impl Renderer {
                     slot.id == source.id
                         && slot.xform_rev == source.xform_rev
                         && slot.active_count == source.instance_count
+                        && slot.capacity >= source.instance_reserve
                 });
         if unchanged {
             return true;
@@ -1499,7 +1607,10 @@ impl Renderer {
             .collect();
         kept.sort_by_key(|slot| order[&slot.id]);
         for (slot, source) in kept.iter_mut().zip(&build.sources) {
-            if slot.xform_rev == source.xform_rev && slot.active_count == source.instance_count {
+            if slot.xform_rev == source.xform_rev
+                && slot.active_count == source.instance_count
+                && slot.capacity >= source.instance_reserve
+            {
                 continue;
             }
             let entity = world
@@ -1559,29 +1670,8 @@ impl Renderer {
             if !entity.instanced {
                 continue;
             }
-            let prototype = entity.instance_of.unwrap_or(id);
-            let prototype_entity = world.entity(prototype).unwrap_or_else(|_| {
-                panic!("instanced entity {id} references missing prototype {prototype}")
-            });
-            if entity.material != prototype_entity.material
-                || entity.albedo != prototype_entity.albedo
-                || entity.casts_shadow != prototype_entity.casts_shadow
-            {
-                panic!("instanced entity {id} is not render-compatible with prototype {prototype}");
-            }
-            self.gpu_batch_source_scratch.push(BatchSourceState {
-                id,
-                prototype,
-                xform_rev: entity.xform_rev,
-                instance_count: entity.instances.len(),
-                instance_reserve: entity.instance_reserve,
-                material: entity.material,
-                albedo: entity.albedo,
-                casts_shadow: entity.casts_shadow,
-                prototype_material: prototype_entity.material,
-                prototype_albedo: prototype_entity.albedo,
-                prototype_casts_shadow: prototype_entity.casts_shadow,
-            });
+            self.gpu_batch_source_scratch
+                .push(BatchSourceState::from_world(world, id, entity));
         }
 
         if !self.gpu_batch_sources_stale && self.gpu_batch_source_scratch == self.gpu_batch_sources
@@ -1597,12 +1687,7 @@ impl Renderer {
                 .entry(source.prototype)
                 .or_default()
                 .sources
-                .push(BatchBuildSource {
-                    id: source.id,
-                    xform_rev: source.xform_rev,
-                    instance_count: source.instance_count,
-                    instance_reserve: source.instance_reserve,
-                });
+                .push(source.build_source());
         }
 
         let batch_count_before = self.gpu_instance_batches.len();

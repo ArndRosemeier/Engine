@@ -85,6 +85,15 @@ impl World {
         let albedo = src.albedo;
         let material = src.material;
         let casts_shadow = src.casts_shadow;
+        // A copy of even one level may draw it while its owner is far away.
+        // Pin it here so direct copies and whole like-sets cannot diverge.
+        if let Some(&(lod, _)) = self.lod_members.get(&prototype) {
+            self.set_lod_detail_unload(lod, false)?;
+            self.lods
+                .get_mut(&lod)
+                .ok_or(EngineError::UnknownEntity)?
+                .liked = true;
+        }
         let id = EntityId(self.next_id);
         self.next_id += 1;
         self.entities.insert(
@@ -105,7 +114,7 @@ impl World {
             },
         );
         self.order.push(id);
-        self.bump_render_epoch();
+        self.spawned_member(id);
         Ok(id)
     }
 
@@ -131,7 +140,7 @@ impl World {
         );
         self.order.push(id);
         self.cpu_meshes.spawned(id);
-        self.spawned_plain(id);
+        self.spawned_member(id);
         id
     }
 
@@ -162,7 +171,7 @@ impl World {
         );
         self.order.push(id);
         self.cpu_meshes.spawned(id);
-        self.bump_render_epoch();
+        self.spawned_member(id);
         id
     }
 
@@ -220,7 +229,7 @@ impl World {
         let tid = match shared {
             Some(tid) => tid,
             None => {
-                let tid = self.create_texture_rgba(map.width, map.height, map.rgba.into_vec())?;
+                let tid = self.register_texture(map)?;
                 if let Some(maps) = maps {
                     self.surface_maps.insert(tid, std::sync::Arc::new(maps));
                 }
@@ -231,13 +240,7 @@ impl World {
                 tid
             }
         };
-        let entity = self.entities.get_mut(&id).expect("entity was just spawned");
-        if let Some(old) = entity.albedo.replace(tid) {
-            if old != tid && self.auto_textures.contains(&old) {
-                self.texture_sweep = true;
-            }
-        }
-        self.redraw(id);
+        self.replace_albedo(id, Some(tid))?;
         Ok(())
     }
 
@@ -274,12 +277,19 @@ impl World {
         self.physics.remove(id);
         let removed = self.entities.remove(&id);
         let removed_static = removed.is_some();
-        // A plain mesh the renderer can drop on its own (see `despawned`).
-        let plain = removed
+        let prototype = removed.as_ref().and_then(|e| e.instance_of);
+        let incremental = removed
             .as_ref()
-            .is_some_and(|e| !e.instanced && e.instance_of.is_none());
+            .is_some_and(|e| !e.instanced || self.batched_instances());
         if let Some(tid) = removed.and_then(|e| e.albedo) {
-            if self.auto_textures.contains(&tid) {
+            // The prototype still holds this map. Its own removal or
+            // texture change will schedule the sweep when needed.
+            if self.auto_textures.contains(&tid)
+                && prototype
+                    .and_then(|p| self.entities.get(&p))
+                    .and_then(|e| e.albedo)
+                    != Some(tid)
+            {
                 self.texture_sweep = true;
             }
         }
@@ -299,8 +309,8 @@ impl World {
         self.anchored_chunks.retain(|_, c| c.entity != id);
         let linked = self.portals.iter().any(|p| p.a() == id || p.b() == id);
         self.portals.retain(|p| p.a() != id && p.b() != id);
-        if plain && !linked {
-            self.despawned_plain(id);
+        if incremental && !linked {
+            self.despawned_member(id, prototype);
         } else if removed_static || linked {
             self.bump_render_epoch();
         }
@@ -321,6 +331,7 @@ impl World {
         if self.render_origin == origin {
             return Ok(());
         }
+        self.ground.mark_rebuild();
         self.render_origin = origin;
         let places: Vec<(EntityId, GlobalPlace)> = self
             .anchored_entities

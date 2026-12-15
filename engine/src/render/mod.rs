@@ -1635,20 +1635,6 @@ fn draw_shadow_scene(
     }
 }
 
-/// Whether an RGBA8 texture has texels the shadow alpha test can cut
-/// (alpha below one half). Without any, filtering and mips stay at or above
-/// one half too, so the test never discards and plain depth is the same.
-fn has_cutout_texels(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4).any(|px| px[3] < 128)
-}
-
-/// Whether an RGBA8 texture has any texel with alpha below 255 (which
-/// `fs_depth`'s `< 0.999` check can discard, disqualifying it from
-/// `depth_prepass_solid`).
-fn has_non_opaque_texels(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4).any(|px| px[3] < 255)
-}
-
 fn caster_hash(selection: &ShadowCullSelection, space: SpaceId) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1762,17 +1748,17 @@ mod active_instance_range_tests {
     #[test]
     fn non_opaque_texel_check_catches_translucent_alpha_below_255() {
         let opaque = [255, 255, 255, 255, 10, 20, 30, 255];
-        assert!(!has_cutout_texels(&opaque));
-        assert!(!has_non_opaque_texels(&opaque));
+        assert!(!crate::mesh::TexelAlpha::of(&opaque).cutout);
+        assert!(!crate::mesh::TexelAlpha::of(&opaque).non_opaque);
 
         // Alpha 200 is not a shadow cutout (< 128) but DOES discard in fs_depth (< 0.999).
         let semi = [255, 255, 255, 255, 10, 20, 30, 200];
-        assert!(!has_cutout_texels(&semi));
-        assert!(has_non_opaque_texels(&semi));
+        assert!(!crate::mesh::TexelAlpha::of(&semi).cutout);
+        assert!(crate::mesh::TexelAlpha::of(&semi).non_opaque);
 
         let cutout = [255, 255, 255, 0];
-        assert!(has_cutout_texels(&cutout));
-        assert!(has_non_opaque_texels(&cutout));
+        assert!(crate::mesh::TexelAlpha::of(&cutout).cutout);
+        assert!(crate::mesh::TexelAlpha::of(&cutout).non_opaque);
     }
 }
 
@@ -1910,8 +1896,8 @@ mod vsync_tests {
 
     #[test]
     fn only_see_through_texels_need_the_shadow_alpha_test() {
-        assert!(!has_cutout_texels(&[10, 20, 30, 255, 0, 0, 0, 128]));
-        assert!(has_cutout_texels(&[10, 20, 30, 255, 0, 0, 0, 127]));
+        assert!(!crate::mesh::TexelAlpha::of(&[10, 20, 30, 255, 0, 0, 0, 128]).cutout);
+        assert!(crate::mesh::TexelAlpha::of(&[10, 20, 30, 255, 0, 0, 0, 127]).cutout);
     }
 
     #[test]

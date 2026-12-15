@@ -4,6 +4,15 @@
 
 use super::*;
 
+pub(super) fn casts_from_mesh(world: &World, id: EntityId, entity: &Entity, gpu: &GpuMesh) -> bool {
+    !world.is_portal_surface(id)
+        && !(world.instance_submit() == InstanceSubmit::GpuIndirect && entity.instanced())
+        && entity.casts_shadow()
+        && material_casts_shadow(entity.material())
+        && gpu.instance_count > 0
+        && gpu.opaque_index_count > 0
+}
+
 /// `ENGINE_SCENE_CHECK=1`: after each sync, compare the GPU scene and the
 /// GPU shadow scene with what a rebuild from scratch would hold, and stop
 /// with the first difference (the rows patched for moved entities must
@@ -742,17 +751,11 @@ impl Renderer {
         self.shadow_batch_sources.clear();
         let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
-            if world.is_portal_surface(id)
-                || (gpu_batches && entity.instanced())
-                || !entity.casts_shadow()
-                || !material_casts_shadow(entity.material())
+            if self
+                .gpu_meshes
+                .get(&id)
+                .is_some_and(|gpu| casts_from_mesh(world, id, entity, gpu))
             {
-                continue;
-            }
-            let Some(gpu) = self.gpu_meshes.get(&id) else {
-                continue;
-            };
-            if gpu.instance_count > 0 && gpu.opaque_index_count > 0 {
                 self.shadow_mesh_sources.push(id);
             }
         }
@@ -1268,101 +1271,83 @@ impl Renderer {
 
         let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
-            if world.is_portal_surface(id) {
-                continue;
-            }
-            if gpu_batches && entity.instanced() {
-                continue;
-            }
-            let (has_opaque, has_xlucent) = {
-                let Some(gpu) = self.gpu_meshes.get(&id) else {
-                    continue;
-                };
-                (
-                    gpu.opaque_index_count > 0,
-                    gpu.opaque_index_count < gpu.index_count,
-                )
-            };
-            match entity.material {
-                None => {
-                    if has_opaque {
-                        self.source_opaque.push(id);
-                    }
-                    if has_xlucent {
-                        self.source_transparent.push(id);
-                    }
-                }
-                Some(SurfaceMaterialRef::Terrain(_)) => {
-                    if has_opaque {
-                        self.source_terrain.push(id);
-                    }
-                    if has_xlucent {
-                        self.source_transparent.push(id);
-                    }
-                }
-                Some(SurfaceMaterialRef::Water(_)) => {
-                    if has_xlucent {
-                        self.source_water.push(id);
-                    }
-                }
-                Some(SurfaceMaterialRef::Custom(mid)) => {
-                    if world.custom_material(mid).is_some_and(|m| m.see_through) {
-                        self.source_transparent.push(id);
-                    } else {
-                        self.source_custom.push(TransparentDraw::Mesh(id));
-                    }
-                }
+            if !world.is_portal_surface(id) && !(gpu_batches && entity.instanced()) {
+                self.add_draw_source(world, id, entity, false);
             }
         }
         if gpu_batches {
-            let mut seen = HashSet::new();
+            // Prototypes precede their copies in spawn order.
             for (id, entity) in world.entities() {
-                if !entity.instanced() {
-                    continue;
+                if entity.instanced() && entity.instance_of.is_none() {
+                    self.add_draw_source(world, id, entity, true);
                 }
-                let prototype = entity.instance_of.unwrap_or(id);
-                if !seen.insert(prototype) {
-                    continue;
+            }
+        }
+    }
+
+    /// The same pass selection for initial sync, streamed arrivals and returning
+    /// close-ups. A returning level can precede an already visible sibling.
+    pub(super) fn add_draw_source(
+        &mut self,
+        world: &World,
+        id: EntityId,
+        entity: &Entity,
+        batch: bool,
+    ) {
+        let (gpu, opaque, terrain, transparent, water, draw) = if batch {
+            (
+                &self.gpu_instance_batches[&id].gpu,
+                &mut self.batch_source_opaque,
+                &mut self.batch_source_terrain,
+                &mut self.batch_source_transparent,
+                &mut self.batch_source_water,
+                TransparentDraw::Batch(id),
+            )
+        } else {
+            let Some(gpu) = self.gpu_meshes.get(&id) else {
+                return;
+            };
+            (
+                gpu,
+                &mut self.source_opaque,
+                &mut self.source_terrain,
+                &mut self.source_transparent,
+                &mut self.source_water,
+                TransparentDraw::Mesh(id),
+            )
+        };
+        let add = |list: &mut Vec<EntityId>| {
+            if list.last().is_none_or(|&last| last < id) {
+                list.push(id);
+            } else if let Err(index) = list.binary_search(&id) {
+                list.insert(index, id);
+            }
+        };
+        let solid = gpu.opaque_index_count > 0;
+        let glass = gpu.opaque_index_count < gpu.index_count;
+        match entity.material {
+            None | Some(SurfaceMaterialRef::Terrain(_)) => {
+                if solid {
+                    add(if entity.material.is_none() {
+                        opaque
+                    } else {
+                        terrain
+                    });
                 }
-                let batch = self
-                    .gpu_instance_batches
-                    .get(&prototype)
-                    .unwrap_or_else(|| panic!("instance batch {prototype} is not synced"));
-                let gpu = &batch.gpu;
-                let entity = world
-                    .entity(prototype)
-                    .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
-                let has_opaque = gpu.opaque_index_count > 0;
-                let has_xlucent = gpu.opaque_index_count < gpu.index_count;
-                match entity.material {
-                    None => {
-                        if has_opaque {
-                            self.batch_source_opaque.push(prototype);
-                        }
-                        if has_xlucent {
-                            self.batch_source_transparent.push(prototype);
-                        }
-                    }
-                    Some(SurfaceMaterialRef::Terrain(_)) => {
-                        if has_opaque {
-                            self.batch_source_terrain.push(prototype);
-                        }
-                        if has_xlucent {
-                            self.batch_source_transparent.push(prototype);
-                        }
-                    }
-                    Some(SurfaceMaterialRef::Water(_)) => {
-                        if has_xlucent {
-                            self.batch_source_water.push(prototype);
-                        }
-                    }
-                    Some(SurfaceMaterialRef::Custom(mid)) => {
-                        if world.custom_material(mid).is_some_and(|m| m.see_through) {
-                            self.batch_source_transparent.push(prototype);
-                        } else {
-                            self.source_custom.push(TransparentDraw::Batch(prototype));
-                        }
-                    }
+                if glass {
+                    add(transparent);
+                }
+            }
+            Some(SurfaceMaterialRef::Water(_)) => {
+                if glass {
+                    add(water);
+                }
+            }
+            Some(SurfaceMaterialRef::Custom(mid)) => {
+                if world.custom_material(mid).is_some_and(|m| m.see_through) {
+                    add(transparent);
+                } else {
+                    self.source_custom.push(draw);
                 }
             }
         }
@@ -1431,17 +1416,9 @@ impl Renderer {
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
                 // Imported material sets: mipmapped, repeating, full PBR.
                 let cpu = &world.textures()[&tid];
-                let albedo = material::upload_map(
-                    &self.device,
-                    &self.queue,
-                    &crate::mesh::AlbedoMap {
-                        width: cpu.width,
-                        height: cpu.height,
-                        rgba: cpu.rgba.clone().into(),
-                    },
-                    material::MapKind::Color,
-                )
-                .create_view(&Default::default());
+                let albedo =
+                    material::upload_map(&self.device, &self.queue, cpu, material::MapKind::Color)
+                        .create_view(&Default::default());
                 let material = material::GpuMaterial::new(
                     &self.device,
                     &self.queue,
@@ -1473,13 +1450,13 @@ impl Renderer {
                     .insert(&self.queue, Some(tid), &gpu_material, repeat);
             }
             let bind = gpu_material.bind;
-            let rgba = &world.textures()[&tid].rgba;
-            if has_cutout_texels(rgba) {
+            let alpha = world.textures()[&tid].rgba.texel_alpha();
+            if alpha.cutout {
                 self.cutout_albedo.insert(tid, bind.clone());
             } else {
                 self.cutout_albedo.remove(&tid);
             }
-            if has_non_opaque_texels(rgba) {
+            if alpha.non_opaque {
                 self.non_opaque_albedo.insert(tid);
             } else {
                 self.non_opaque_albedo.remove(&tid);
