@@ -14,7 +14,7 @@ use super::solids::SolidBox;
 use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
 use crate::error::EngineResult;
-use crate::lod::{LodId, LodLevel};
+use crate::lod::LodId;
 use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial};
 use crate::place::Place;
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
@@ -1056,6 +1056,55 @@ fn add_solid(world: &mut World, s: &SolidBox) -> EngineResult<ColliderBox> {
     )
 }
 
+/// A camp's near and far meshes, in material order, with their common origin.
+/// Mutate only via [`prepare_camp`] and [`PreparedCamp::spawn`].
+pub struct PreparedCamp {
+    place: Place,
+    sets: Vec<[(PreparedMesh, f32); 2]>,
+}
+
+/// Build a planned camp on a worker, without a [`World`]. Ground sampling,
+/// material assignment and vertex preparation all finish here.
+pub fn prepare_camp(
+    plan: &super::camp::CampPlan,
+    height: &(dyn Fn(f64, f64) -> f64 + Sync),
+    age: f32,
+) -> EngineResult<PreparedCamp> {
+    let [cx, cz] = plan.centre;
+    let origin = [cx, height(cx, cz), cz];
+    let near = split_by_mat(&super::camp::camp_mesh(plan, height, origin, true));
+    let far = split_by_mat(&super::camp::camp_mesh(plan, height, origin, false));
+    let mut sets = Vec::new();
+    for (k, (n, f)) in near.into_iter().zip(far).enumerate() {
+        if n.index.is_empty() && f.index.is_empty() {
+            continue;
+        }
+        let mat = BuildingMat::ALL[k];
+        sets.push([
+            (engine_mesh(&n, mat, age)?.prepare(), TOWN_NEAR),
+            (engine_mesh(&f, mat, age)?.prepare(), TOWN_FAR),
+        ]);
+    }
+    Ok(PreparedCamp {
+        place: Place::new(cx as f32, origin[1] as f32, cz as f32),
+        sets,
+    })
+}
+
+impl PreparedCamp {
+    /// Place the prepared meshes. As with [`spawn_camp`], add colliders
+    /// separately with [`spawn_camp_solids`] if the camp blocks walkers.
+    pub fn spawn(self, world: &mut World) -> EngineResult<Vec<LodId>> {
+        let mut ids = Vec::with_capacity(self.sets.len());
+        for levels in self.sets {
+            let id = world.spawn_lod_prepared(levels.into())?;
+            world.set_lod_places(id, &[self.place])?;
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+}
+
 /// Spawns a planned war-camp: one LOD set per material (near and far
 /// meshes), placed at the camp's middle. Its fires are
 /// [`CampPlan::fires`](super::camp::CampPlan::fires): add flames and lamps there.
@@ -1065,37 +1114,43 @@ pub fn spawn_camp(
     height: &(dyn Fn(f64, f64) -> f64 + Sync),
     age: f32,
 ) -> EngineResult<Vec<LodId>> {
-    let [cx, cz] = plan.centre;
-    let origin = [cx, height(cx, cz), cz];
-    let near = split_by_mat(&super::camp::camp_mesh(plan, height, origin, true));
-    let far = split_by_mat(&super::camp::camp_mesh(plan, height, origin, false));
-    let mut ids = Vec::new();
-    for (k, (n, f)) in near.iter().zip(&far).enumerate() {
-        if n.index.is_empty() && f.index.is_empty() {
-            continue;
-        }
-        let mat = BuildingMat::ALL[k];
-        let id = world.spawn_lod(vec![
-            LodLevel::new(engine_mesh(n, mat, age)?, TOWN_NEAR),
-            LodLevel::new(engine_mesh(f, mat, age)?, TOWN_FAR),
-        ])?;
-        world.set_lod_places(
-            id,
-            &[Place::new(
-                origin[0] as f32,
-                origin[1] as f32,
-                origin[2] as f32,
-            )],
-        )?;
-        ids.push(id);
-    }
-    Ok(ids)
+    prepare_camp(plan, height, age)?.spawn(world)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::settlement::town::{plan_town, TownSite};
+
+    #[test]
+    #[ignore = "full"]
+    fn prepared_camp_keeps_both_levels_at_the_surveyed_origin() {
+        use crate::settlement::camp::{plan_bivouac, BivouacSite};
+
+        let camp = std::thread::spawn(|| {
+            crate::parallel::background_thread();
+            let high = |x: f64, z: f64| 300.0 + 0.02 * x + 0.01 * z;
+            let plan = plan_bivouac(&BivouacSite::new(1, 100., -50., 1, &high));
+            prepare_camp(&plan, &high, 0.45).unwrap()
+        })
+        .join()
+        .unwrap();
+        let mut world = World::new();
+        let sets = camp.spawn(&mut world).unwrap();
+        assert!(!sets.is_empty());
+        for set in sets {
+            let levels = world.lod_levels(set).unwrap();
+            assert_eq!(levels.len(), 2);
+            for level in levels {
+                let places = world.lod_places_of(level).unwrap();
+                assert_eq!(places.len(), 1);
+                assert_eq!(
+                    places[0].transform.w_axis.truncate(),
+                    Vec3::new(100., 301.5, -50.)
+                );
+            }
+        }
+    }
 
     /// A town on high ground: each piece is placed at the ground's height,
     /// so the camera's distance to it (which picks the near or the far
