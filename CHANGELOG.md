@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.345 (2026-12-15)
 
-- Stream town buildings and shared scenery without rebuilding the whole scene or refreshing distant foot placement.
+- Stream town buildings and shared scenery without rebuilding the whole scene or refreshing distant foot placement. Prepared maps now keep shared pixels and classify transparency before upload.
 
 ## 0.344 (2026-12-15)
 

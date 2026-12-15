@@ -36,12 +36,8 @@ impl fmt::Display for MaterialId {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct CpuTexture {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
+/// Keep worker-prepared bytes and their alpha classification through upload.
+pub(crate) type CpuTexture = crate::mesh::AlbedoMap;
 
 /// Description for a world-XZ terrain material.
 ///

@@ -36,6 +36,7 @@ pub struct AlbedoMap {
 #[derive(Clone, Default)]
 pub struct MapBytes(std::sync::Arc<MapData>);
 
+/// Mutate only via MapBytes::deref_mut to invalidate both caches.
 /// A map's bytes with their hash, worked out once and kept: megabytes are
 /// read through only the first time a renderer asks (a town's people share
 /// their maps, and each new one asked again).
@@ -43,6 +44,7 @@ pub struct MapBytes(std::sync::Arc<MapData>);
 struct MapData {
     bytes: Vec<u8>,
     hash: std::sync::OnceLock<u64>,
+    alpha: std::sync::OnceLock<TexelAlpha>,
 }
 
 impl Clone for MapData {
@@ -50,7 +52,7 @@ impl Clone for MapData {
     fn clone(&self) -> Self {
         Self {
             bytes: self.bytes.clone(),
-            hash: std::sync::OnceLock::new(),
+            ..Self::default()
         }
     }
 }
@@ -63,7 +65,40 @@ impl PartialEq for MapBytes {
 
 impl Eq for MapBytes {}
 
+/// One classification for the shadow cutout and the solid depth prepass.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TexelAlpha {
+    pub cutout: bool,
+    pub non_opaque: bool,
+}
+
+impl TexelAlpha {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        let mut flags = Self::default();
+        for p in bytes.chunks_exact(4) {
+            // Shadow clips below half. Solid depth also rejects partial alpha.
+            if p[3] < 255 {
+                flags.non_opaque = true;
+                if p[3] < 128 {
+                    flags.cutout = true;
+                    break;
+                }
+            }
+        }
+        flags
+    }
+}
+
 impl MapBytes {
+    pub(crate) fn texel_alpha(&self) -> TexelAlpha {
+        *self.0.alpha.get_or_init(|| TexelAlpha::of(self))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alpha_ready(&self) -> bool {
+        self.0.alpha.get().is_some()
+    }
+
     /// True when both hold the very same bytes in memory (one is a clone of
     /// the other and neither was written since).
     pub fn shares_with(&self, other: &MapBytes) -> bool {
@@ -107,7 +142,7 @@ impl From<Vec<u8>> for MapBytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self(std::sync::Arc::new(MapData {
             bytes,
-            hash: std::sync::OnceLock::new(),
+            ..MapData::default()
         }))
     }
 }
@@ -131,6 +166,7 @@ impl std::ops::DerefMut for MapBytes {
         let data = std::sync::Arc::make_mut(&mut self.0);
         // (The bytes may change now: the hash is worked out again.)
         data.hash = std::sync::OnceLock::new();
+        data.alpha = std::sync::OnceLock::new();
         &mut data.bytes
     }
 }
@@ -1642,6 +1678,10 @@ impl Mesh {
     pub fn prepare(mut self) -> PreparedMesh {
         let built = self.build();
         let (albedo, maps) = (self.albedo.take(), self.maps.take());
+        // On the preparation worker, before the renderer needs either alpha test.
+        if let Some(map) = &albedo {
+            map.rgba.texel_alpha();
+        }
         let key = crate::world::texture_key(albedo.as_ref(), maps.as_ref(), false);
         PreparedMesh {
             built,

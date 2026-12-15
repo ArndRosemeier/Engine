@@ -211,7 +211,7 @@ impl World {
         let last = set.levels.len() - 1;
         let mut park = Vec::new();
         let mut back = Vec::new();
-        for (k, (e, end)) in set.levels.iter().enumerate().take(last) {
+        for (e, end) in set.levels.iter().take(last) {
             let end = end * bias;
             if !end.is_finite() {
                 continue;
@@ -230,21 +230,16 @@ impl World {
                 Pressure::Over => (1.3, 1.1),
             };
             if !parked && d > end * park_at {
-                park.push((k, *e));
+                park.push(*e);
             } else if parked && d < end * back_at {
-                back.push((k, *e, bytes));
+                back.push((*e, bytes));
             }
         }
         let mut changed = false;
-        for (k, e) in park {
-            if self.park(e) {
-                if let Some(set) = self.lods.get_mut(&id) {
-                    set.parked |= 1 << k.min(63);
-                }
-                changed = true;
-            }
+        for e in park {
+            changed |= self.park(e);
         }
-        for (k, e, bytes) in back {
+        for (e, bytes) in back {
             if *budget == 0 {
                 break;
             }
@@ -265,15 +260,27 @@ impl World {
             *budget = budget.saturating_sub(n);
             let packed = self.packing.take(&e);
             self.bring_back(e, packed);
-            if let Some(set) = self.lods.get_mut(&id) {
-                set.parked &= !(1 << k.min(63));
-            }
             changed = true;
         }
         if changed {
             self.after_residency_change(&[id]);
         }
         changed
+    }
+
+    /// Both camera-driven and explicit residency changes update the assignment mask.
+    fn mark_parked(&mut self, e: EntityId, parked: bool) {
+        let &(id, k) = self
+            .lod_members
+            .get(&e)
+            .expect("a resident level belongs to a set");
+        let set = self.lods.get_mut(&id).expect("live LOD set");
+        let bit = 1 << k.min(63);
+        if parked {
+            set.parked |= bit;
+        } else {
+            set.parked &= !bit;
+        }
     }
 
     /// Takes level entity `e`'s mesh off the card (into the world's store).
@@ -290,6 +297,7 @@ impl World {
         ent.instances.clear();
         ent.bump_xform();
         self.parked_meshes.insert(e, Arc::new(mesh));
+        self.mark_parked(e, true);
         self.remeshed.push((e, None));
         true
     }
@@ -305,6 +313,7 @@ impl World {
             // The packing job let go of its handle when it finished.
             ent.mesh = Arc::try_unwrap(mesh).unwrap_or_else(|shared| (*shared).clone());
             ent.bump_xform();
+            self.mark_parked(e, false);
             self.remeshed.push((e, packed));
         }
     }
@@ -346,6 +355,26 @@ mod tests {
             .unwrap();
         world.set_lod_detail_unload(id, true).unwrap();
         id
+    }
+
+    #[test]
+    fn a_single_copy_pins_its_parked_prototype_just_like_a_whole_set() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let town = house(&mut world, 900.);
+        let near = world.lod_levels(town).unwrap()[0];
+        assert_eq!(world.lod_parked().0, 1);
+        let copy = world.spawn_instanced_like(near).unwrap();
+        assert_eq!(world.lod_parked().0, 0);
+        world.set_lod_detail_unload(town, true).unwrap();
+        assert!(!world.lod_detail_unload(town));
+        world
+            .set_lod_places(town, &[Place::new(8., 0., 0.)])
+            .unwrap();
+        world.tick_lods();
+        assert_eq!(world.entity(near).unwrap().instances.len(), 1);
+        world.despawn(copy);
+        world.despawn_lod(town);
     }
 
     #[test]

@@ -966,6 +966,7 @@ pub struct Entity {
     pub(crate) instanced: bool,
     pub(crate) material: Option<SurfaceMaterialRef>,
     /// Optional baked albedo sampled with mesh UVs. `None` uses a white 1ÃƒÆ’Ã¢â‚¬â€1.
+    /// Mutate only via World::replace_albedo after spawn.
     pub(crate) albedo: Option<TextureId>,
     /// Bumped when transform or instance list changes. The renderer skips
     /// rewriting the GPU instance buffer when this matches the last upload.

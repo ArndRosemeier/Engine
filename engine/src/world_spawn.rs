@@ -85,6 +85,15 @@ impl World {
         let albedo = src.albedo;
         let material = src.material;
         let casts_shadow = src.casts_shadow;
+        // A copy of even one level may draw it while its owner is far away.
+        // Pin it here so direct copies and whole like-sets cannot diverge.
+        if let Some(&(lod, _)) = self.lod_members.get(&prototype) {
+            self.set_lod_detail_unload(lod, false)?;
+            self.lods
+                .get_mut(&lod)
+                .ok_or(EngineError::UnknownEntity)?
+                .liked = true;
+        }
         let id = EntityId(self.next_id);
         self.next_id += 1;
         self.entities.insert(
@@ -220,7 +229,7 @@ impl World {
         let tid = match shared {
             Some(tid) => tid,
             None => {
-                let tid = self.create_texture_rgba(map.width, map.height, map.rgba.into_vec())?;
+                let tid = self.register_texture(map)?;
                 if let Some(maps) = maps {
                     self.surface_maps.insert(tid, std::sync::Arc::new(maps));
                 }
@@ -231,13 +240,7 @@ impl World {
                 tid
             }
         };
-        let entity = self.entities.get_mut(&id).expect("entity was just spawned");
-        if let Some(old) = entity.albedo.replace(tid) {
-            if old != tid && self.auto_textures.contains(&old) {
-                self.texture_sweep = true;
-            }
-        }
-        self.redraw(id);
+        self.replace_albedo(id, Some(tid))?;
         Ok(())
     }
 
@@ -279,7 +282,14 @@ impl World {
             .as_ref()
             .is_some_and(|e| !e.instanced || self.batched_instances());
         if let Some(tid) = removed.and_then(|e| e.albedo) {
-            if self.auto_textures.contains(&tid) {
+            // The prototype still holds this map. Its own removal or
+            // texture change will schedule the sweep when needed.
+            if self.auto_textures.contains(&tid)
+                && prototype
+                    .and_then(|p| self.entities.get(&p))
+                    .and_then(|e| e.albedo)
+                    != Some(tid)
+            {
                 self.texture_sweep = true;
             }
         }

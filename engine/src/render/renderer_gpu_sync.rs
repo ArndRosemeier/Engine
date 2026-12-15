@@ -1416,17 +1416,9 @@ impl Renderer {
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
                 // Imported material sets: mipmapped, repeating, full PBR.
                 let cpu = &world.textures()[&tid];
-                let albedo = material::upload_map(
-                    &self.device,
-                    &self.queue,
-                    &crate::mesh::AlbedoMap {
-                        width: cpu.width,
-                        height: cpu.height,
-                        rgba: cpu.rgba.clone().into(),
-                    },
-                    material::MapKind::Color,
-                )
-                .create_view(&Default::default());
+                let albedo =
+                    material::upload_map(&self.device, &self.queue, cpu, material::MapKind::Color)
+                        .create_view(&Default::default());
                 let material = material::GpuMaterial::new(
                     &self.device,
                     &self.queue,
@@ -1458,13 +1450,13 @@ impl Renderer {
                     .insert(&self.queue, Some(tid), &gpu_material, repeat);
             }
             let bind = gpu_material.bind;
-            let rgba = &world.textures()[&tid].rgba;
-            if has_cutout_texels(rgba) {
+            let alpha = world.textures()[&tid].rgba.texel_alpha();
+            if alpha.cutout {
                 self.cutout_albedo.insert(tid, bind.clone());
             } else {
                 self.cutout_albedo.remove(&tid);
             }
-            if has_non_opaque_texels(rgba) {
+            if alpha.non_opaque {
                 self.non_opaque_albedo.insert(tid);
             } else {
                 self.non_opaque_albedo.remove(&tid);

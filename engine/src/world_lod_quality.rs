@@ -112,13 +112,7 @@ impl World {
     /// same batches, so many small sets (one per streamed tile, say) cost
     /// about as much as one big one. Despawn the like-sets before `model`.
     pub fn spawn_lod_like(&mut self, model: LodId, places: &[Place]) -> EngineResult<LodId> {
-        // Its meshes are drawn elsewhere too: they stay on the card.
-        self.set_lod_detail_unload(model, false)?;
-        let set = self
-            .lods
-            .get_mut(&model)
-            .ok_or(EngineError::UnknownEntity)?;
-        set.liked = true;
+        let set = self.lods.get(&model).ok_or(EngineError::UnknownEntity)?;
         let levels: Vec<(EntityId, f32)> = set.levels.clone();
         let mut ids = Vec::with_capacity(levels.len());
         for (prototype, max_distance) in levels {
@@ -138,24 +132,7 @@ impl World {
                 }
             }
         }
-        let id = LodId(self.next_lod);
-        self.next_lod += 1;
-        self.lods.insert(
-            id,
-            LodSet {
-                levels: ids,
-                places: Vec::new(),
-                assigned_for: None,
-                assigned_views: Vec::new(),
-                bounds: None,
-                max_scale: 0.0,
-                assigned_zone: None,
-                detail_unload: false,
-                parked: 0,
-                liked: false,
-            },
-        );
-        self.remember_lod_levels(id);
+        let id = self.add_lod_set(ids);
         if let Err(e) = self.set_lod_places(id, places) {
             self.despawn_lod(id);
             return Err(e);

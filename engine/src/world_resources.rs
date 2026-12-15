@@ -74,6 +74,15 @@ impl World {
         height: u32,
         rgba: Vec<u8>,
     ) -> EngineResult<TextureId> {
+        self.register_texture(CpuTexture {
+            width,
+            height,
+            rgba: rgba.into(),
+        })
+    }
+
+    pub(super) fn register_texture(&mut self, map: CpuTexture) -> EngineResult<TextureId> {
+        let (width, height) = (map.width, map.height);
         if width == 0 || height == 0 {
             return Err(EngineError::InvalidValue(
                 "texture size must be non-zero".into(),
@@ -83,24 +92,17 @@ impl World {
             .checked_mul(height as usize)
             .and_then(|n| n.checked_mul(4))
             .ok_or_else(|| EngineError::InvalidValue("texture dimensions overflow".into()))?;
-        if rgba.len() != expected {
+        if map.rgba.len() != expected {
             return Err(EngineError::InvalidValue(format!(
                 "texture rgba len {} != {}x{}x4",
-                rgba.len(),
+                map.rgba.len(),
                 width,
                 height
             )));
         }
         let id = TextureId(self.next_texture_id);
         self.next_texture_id += 1;
-        self.textures.insert(
-            id,
-            CpuTexture {
-                width,
-                height,
-                rgba,
-            },
-        );
+        self.textures.insert(id, map);
         self.bump_resource_epoch();
         Ok(id)
     }
@@ -123,7 +125,7 @@ impl World {
                 t.rgba.len()
             )));
         }
-        t.rgba = rgba;
+        t.rgba = rgba.into();
         if !self.texture_updates.contains(&id) {
             self.texture_updates.push(id);
         }
@@ -153,18 +155,35 @@ impl World {
                 "set_entity_texture: no texture {texture}"
             )));
         }
+        if self.replace_albedo(id, Some(texture))? {
+            self.bump_resource_epoch();
+        }
+        Ok(())
+    }
+
+    /// The one change path for an existing entity's map. Reapplying
+    /// the same binding must not invalidate the entire renderer.
+    pub(super) fn replace_albedo(
+        &mut self,
+        id: EntityId,
+        texture: Option<TextureId>,
+    ) -> EngineResult<bool> {
         let entity = self
             .entities
             .get_mut(&id)
             .ok_or(EngineError::UnknownEntity)?;
-        if let Some(old) = entity.albedo.replace(texture) {
-            if old != texture && self.auto_textures.contains(&old) {
-                self.texture_sweep = true;
-            }
+        if entity.albedo == texture {
+            return Ok(false);
         }
+        if entity
+            .albedo
+            .is_some_and(|old| self.auto_textures.contains(&old))
+        {
+            self.texture_sweep = true;
+        }
+        entity.albedo = texture;
         self.redraw(id);
-        self.bump_resource_epoch();
-        Ok(())
+        Ok(true)
     }
 
     /// Free a texture the game made. Entities still showing it are drawn
@@ -187,10 +206,7 @@ impl World {
             .map(|(k, _)| *k)
             .collect();
         for e in users {
-            if let Some(entity) = self.entities.get_mut(&e) {
-                entity.albedo = None;
-            }
-            self.redraw(e);
+            self.replace_albedo(e, None)?;
         }
         self.bump_resource_epoch();
         Ok(())

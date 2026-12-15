@@ -5093,6 +5093,26 @@ mod texture_lifetime {
     }
 
     #[test]
+    fn prepared_albedo_reaches_the_renderer_without_copying_or_rescanning() {
+        let mut world = World::new();
+        let m = textured(255, 4);
+        let mut bytes = m.albedo().unwrap().rgba.clone();
+        let prepared = m.prepare();
+        assert!(bytes.alpha_ready());
+        let id = world.spawn_prepared(prepared);
+        let tid = world.entity(id).unwrap().albedo.unwrap();
+        let stored = &world.textures()[&tid].rgba;
+        assert!(stored.shares_with(&bytes));
+        assert!(!stored.texel_alpha().non_opaque);
+        bytes[3] = 127;
+        assert!(bytes.texel_alpha().cutout);
+        assert!(!stored.texel_alpha().cutout);
+        bytes[3] = 128;
+        assert!(!bytes.texel_alpha().cutout);
+        assert!(bytes.texel_alpha().non_opaque);
+    }
+
+    #[test]
     #[ignore = "full"]
     fn streamed_meshes_do_not_pile_up_textures() {
         let mut world = World::new();
@@ -5937,6 +5957,10 @@ fn game_textures_update_in_place_and_free_cleanly() {
     );
     world.set_entity_texture(screen, tex).unwrap();
     assert_eq!(world.entity(screen).unwrap().albedo, Some(tex));
+    let _ = world.take_members();
+    let epochs = (world.render_epoch(), world.resource_epoch());
+    world.set_entity_texture(screen, tex).unwrap();
+    assert_eq!((world.render_epoch(), world.resource_epoch()), epochs);
     assert!(
         world.update_texture_rgba(tex, vec![0; 4]).is_err(),
         "wrong size"
