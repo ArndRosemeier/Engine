@@ -1540,6 +1540,38 @@ mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
 
+**Flowing textures for spells and liquid**
+
+Give a volume or liquid a positive `flow_scale_m` to choose the width of
+its main eddies in metres. A growing bolt or an arm made of water can now
+stretch without stretching the grain. Zero keeps the original materials.
+When upgrading a Rust struct literal, add `flow_scale_m: 0.0` for the
+original look. Constructors and JSON already default to zero.
+
+- **Fire** looks hottest where turbulent fuel mixes with air. Start at
+  0.12 m for a torch, with density around 0.7. For a whip, tune the width
+  against its thickest section. Thin ends will naturally lose detail.
+- **Cloud and smoke** catch light on ridges. For a funnel, give each
+  section a flow tangent to the curve. Use a constant eddy width along
+  the funnel so the texture moves continuously as the sections change size.
+- **Liquid** uses its first blob's start as the texture origin. Keep that
+  blob at the root and append splashes after it. Use `ripple` for the wave
+  height, `detail` for the secondary chop, and `foam` for the broken white
+  edges. Fine wavelets affect highlights without changing the silhouette.
+
+A spell recipe can set the same value on any fire, smoke, mist, frost or
+glow layer. Power scales the width with the rest of the effect.
+
+```json
+{"layers":[{"phase":"impact","at":"target","kind":"volume","look":"fire",
+  "duration":0.55,"fade_out":0.25,"radius":[0.18,0.68],"flow":[0,1.2,0],
+  "flow_scale_m":0.16,"detail":3.0,"turbulence":1.3,"erosion":0.75}]}
+```
+
+These materials share the existing 128³ noise texture. The additional
+sampling cost grows with the number of covered pixels. Check a close
+view and a distant view before enabling them across many effects.
+
 **Input:** `frame.input.down(Key::W)`, `pressed(Key::Space)` (this frame only),
 `mouse_down(MouseButton::Left)`, `move_xz()` for WASD, `mouse_delta()`.
 `FlyCamera` does all of it for a free camera.

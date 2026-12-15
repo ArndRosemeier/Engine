@@ -89,6 +89,8 @@ pub struct FxLiquid {
     /// How the liquid streams over its skin (m/s): up a rising body, down
     /// a falling one.
     pub flow: Vec3,
+    /// Width of the main eddies in metres. Zero keeps shape-relative noise.
+    pub flow_scale_m: f32,
     /// White water: 0 none, 1 a body that churns all over.
     pub foam: f32,
     /// Light from inside (linear rgb, bloom from about 1): a glowing slime,
@@ -110,6 +112,7 @@ impl FxLiquid {
             refraction: 1.0,
             ripple: 0.03,
             detail: 5.0,
+            flow_scale_m: 0.0,
             flow: Vec3::Y * 0.6,
             foam: 0.35,
             glow: Vec3::ZERO,
@@ -159,6 +162,12 @@ impl FxLiquid {
         self.opacity = v;
         self
     }
+    /// Use flow-aligned texture with eddies of a fixed width in metres.
+    /// The default (zero) sizes the texture relative to the shape.
+    pub fn flow_scale_m(mut self, metres: f32) -> Self {
+        self.flow_scale_m = metres;
+        self
+    }
     pub fn seed(mut self, v: u32) -> Self {
         self.seed = v;
         self
@@ -177,6 +186,11 @@ impl FxLiquid {
     }
 
     pub fn validate(&self) -> EngineResult<()> {
+        if !self.flow_scale_m.is_finite() || self.flow_scale_m < 0.0 {
+            return Err(EngineError::InvalidValue(
+                "flow_scale_m must be finite and non-negative".into(),
+            ));
+        }
         let bad = |m: String| Err(EngineError::InvalidValue(format!("fx liquid: {m}")));
         if self.blobs.is_empty() || self.blobs.len() > MAX_LIQUID_BLOBS {
             return bad(format!(

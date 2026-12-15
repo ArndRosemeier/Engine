@@ -586,6 +586,22 @@ The API docs are in the code: `cargo doc -p engine --open`, or read the
 `///` comments in `engine/src/`. Search for a method with
 `grep -rn "pub fn <name>" engine/src`.
 
+### Moving detail on a changing effect
+
+Use `flow_scale_m` in a volume recipe or on a constructed volume or
+liquid. See README “Flowing textures for spells and liquid”.
+
+```rust
+use engine::prelude::*;
+
+let plume = FxVolume::fire(Vec3::Y, 0.35)
+    .flow(Vec3::Y).density(0.7).flow_scale_m(0.14);
+let jet = FxLiquid::water()
+    .blob(LiquidBlob::capsule(Vec3::ZERO, Vec3::Y, 0.2, 0.08))
+    .flow(Vec3::Y).flow_scale_m(0.18);
+assert!(plume.validate().is_ok() && jet.validate().is_ok());
+```
+
 ### Sizing textures before upload
 
 Apply a chosen material budget once on the loading thread before sharing meshes.

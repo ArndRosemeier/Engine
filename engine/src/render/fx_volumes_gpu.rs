@@ -35,7 +35,7 @@ struct VolumeRaw {
     flow_heat: [f32; 4],
     params: [f32; 4],
     meta: [u32; 4],
-    /// Local fog: glow (rgb). Effect volumes leave it zero.
+    /// Fog and liquid glow (rgb), volume and liquid flow scale in metres (w).
     extra: [f32; 4],
 }
 
@@ -92,7 +92,7 @@ fn to_raw(v: &FxVolume) -> VolumeRaw {
         flow_heat: [v.flow.x, v.flow.y, v.flow.z, v.heat],
         params: [v.detail, v.turbulence, v.erosion, v.opacity],
         meta: [look_code(v.look), v.seed, v.taper.to_bits(), 0],
-        extra: [0.0; 4],
+        extra: [0., 0., 0., v.flow_scale_m],
     }
 }
 
@@ -146,7 +146,7 @@ fn liquid_raw(l: &FxLiquid) -> Option<(VolumeRaw, Vec<VolumeRaw>)> {
             l.seed,
             l.detail.to_bits(),
         ],
-        extra: [l.glow.x, l.glow.y, l.glow.z, 0.0],
+        extra: [l.glow.x, l.glow.y, l.glow.z, l.flow_scale_m],
     };
     let blobs = l
         .blobs
@@ -1251,15 +1251,75 @@ fn ign(p: vec2<f32>) -> f32 {
 }
 
 struct Medium { density: f32, heat: f32, ridge: f32, tail: f32 };
+// A pair of moving 3D fields. Each resets only at zero weight, so
+// changing speed, direction or width cannot integrate hours of travel.
+// One tile contains four main billows. Stretch those along the flow.
+struct Stream { a: vec3<f32>, b: vec3<f32>, weight: f32 };
+fn stream(local: vec3<f32>, flow: vec3<f32>, metres: f32, seed: u32) -> Stream {
+  let inv = 0.25 / max(metres, 0.001);
+  let speed = length(flow);
+  let dir = flow / max(0.001, speed);
+  let stretch = 0.72 * smoothstep(0.0, 0.45, speed);
+  let q = (local - dir * (dot(local, dir) * stretch)) * inv + seed_offset(seed);
+  let tick = view.time * 0.65 + fract(f32(seed % 103u) * 0.173);
+  let phase = fract(tick);
+  let delta = flow * ((1.0 - stretch) * inv / 0.65);
+  // Choose new patches while invisible, even on a stationary effect.
+  let stride = vec3<f32>(0.23607, 0.41421, 0.73205);
+  let a = fract(floor(tick) * stride);
+  let b = fract(floor(tick + 0.5) * stride.zxy + vec3<f32>(0.31, 0.71, 0.29));
+  return Stream(q + a - phase * delta, q + b - fract(tick + 0.5) * delta,
+                smoothstep(0.0, 1.0, abs(2.0 * phase - 1.0)));
+}
+fn current(st: Stream, scale: f32, warp: vec3<f32>) -> vec4<f32> {
+  // Cross-fading independent samples halves variance at mid-blend.
+  // Restore their contrast so foam and flame do not pulse in unison.
+  let n = mix(noise(st.a * scale + warp), noise(st.b * scale + warp), st.weight);
+  let mean = vec4<f32>(0.4, 0.5, 0.5, 0.55);
+  return mean + (n - mean) * inverseSqrt(1.0 - 2.0 * st.weight * (1.0 - st.weight));
+}
+
+// One field controls both extinction and light. Dense billows absorb
+// light, their torn folds carry bright sheets of flame or thin vapour.
+fn flowing_medium(v: Vol, p: vec3<f32>, sh: vec2<f32>, shadow: bool) -> Medium {
+  let st = stream(p - v.center_radius.xyz, v.flow_heat.xyz, v.extra.w, v.kind.y);
+  let swell = current(st, 0.53, vec3<f32>(0.0));
+  let fold = (swell.gbr - vec3<f32>(0.5, 0.5, 0.4)) * (0.37 * v.params.y);
+  let eddy = current(st, 1.0, fold);
+  // Shadow taps integrate across a large fraction of the volume. Reuse
+  // the coarse eddies there and reserve the fine pair for camera rays.
+  var fine = eddy;
+  if (!shadow) { fine = current(st, max(v.params.x, 1.0), fold.zxy * 1.4); }
+  let ridge = mix(eddy.a, fine.a, 0.34);
+  let mass = 0.29 * swell.g + 0.37 * eddy.r + 0.34 * eddy.g +
+             0.28 * (fine.g - 0.5) + 0.17 * (ridge - 0.5);
+  let edge = mix(0.27, 0.76, pow(1.0 - sh.x, 1.45));
+  let band = mix(0.19, 0.052, v.params.z);
+  let coverage = smoothstep(edge - band, edge + band, mass) * smoothstep(0.0, 0.28, sh.x);
+  // A flame radiates most strongly on the folded mixing surface between
+  // fuel and air. Keep a cooler, translucent interior behind the sheet.
+  let front = 1.0 - smoothstep(0.002, 0.085, abs(mass - edge - 0.04));
+  let hot = smoothstep(0.4, 0.87, ridge);
+  let cool = sh.y * max(1.0 - bitcast<f32>(v.kind.z), 0.0) * 0.34;
+  // Large pockets of cold gas isolate the bright folds. Small-scale
+  // detail alone averages out over a ray and leaves a solid orange bar.
+  let fuel = smoothstep(0.34, 0.67, swell.g * 0.64 + eddy.g * 0.36);
+  let temperature = clamp(0.065 + 0.21 * sh.x + 0.21 * fuel +
+      (0.32 + 0.40 * hot) * front + 0.41 * hot * fuel - cool, 0.0, 1.0);
+  let depth = coverage * (0.07 + 0.76 * fuel + 0.8 * hot * hot);
+  return Medium(depth, temperature, ridge, sh.y);
+}
+
 // The medium at `p`: how much of it there is, how hot (fire) and how much
 // filament (mist, glow). `detail` is billows across the volume's width, so
 // a bigger volume keeps its look.
-fn medium(v: Vol, p: vec3<f32>, look: u32) -> Medium {
+fn medium(v: Vol, p: vec3<f32>, look: u32, shadow: bool) -> Medium {
   var m: Medium;
   let sh = shape(v, p);
   let s = sh.x;
   m.tail = sh.y;
   if (s <= 0.0) { return m; }
+  if (v.extra.w > 0.0) { return flowing_medium(v, p, sh, shadow); }
   // Billows sized to the capsule's middle width, so a spreading trail
   // keeps the look along its length.
   let r = v.center_radius.w * (1.0 + bitcast<f32>(v.kind.z)) * 0.5;
@@ -1364,7 +1424,7 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
   for (var i = 0; i < steps; i++) {
     let t = t0 + (f32(i) + jitter) * dt;
     let p = view.eye + rd * t;
-    let m = medium(v, p, look);
+    let m = medium(v, p, look, false);
     if (m.density <= 0.001) { continue; }
     let lamps = mix(lamps_head, lamps_tail, m.tail);
     var sigma_t = m.density * sigma_scale;
@@ -1387,9 +1447,9 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
     } else {
       // Smoke, mist and frost: lit by sun (one shadow step toward it),
       // sky and nearby lamps.
-      let s1 = medium(v, p + sun_dir * r * 0.12, look).density;
-      let s2 = medium(v, p + sun_dir * r * 0.35, look).density;
-      let s3 = medium(v, p + sun_dir * r * 0.8, look).density;
+      let s1 = medium(v, p + sun_dir * r * 0.12, look, true).density;
+      let s2 = medium(v, p + sun_dir * r * 0.35, look, true).density;
+      let s3 = medium(v, p + sun_dir * r * 0.8, look, true).density;
       let sun_vis = exp(-(s1 * 0.12 + s2 * 0.23 + s3 * 0.45) * sigma_scale * r * 1.2);
       var albedo = tint;
       var g = 0.25;
@@ -1405,11 +1465,16 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
       if (lamp_d > r * 0.1) {
         let ld = to_lamp / lamp_d;
         let reach = min(lamp_d, r * 1.5);
-        let l1 = medium(v, p + ld * reach * 0.25, look).density;
-        let l2 = medium(v, p + ld * reach * 0.7, look).density;
+        let l1 = medium(v, p + ld * reach * 0.25, look, true).density;
+        let l2 = medium(v, p + ld * reach * 0.7, look, true).density;
         lamp_vis = exp(-(l1 * 0.3 + l2 * 0.5) * sigma_scale * reach * 1.5);
       }
       scatter = albedo * (sun * phase_hg(cos_t, g) * 4.0 * sun_vis * powder + sky + lamps * lamp_vis * powder);
+      // Light caught on the thinning filaments of a dense roll.
+      if (v.extra.w > 0.0 && look != 2u) {
+        let sheen = smoothstep(0.48, 0.90, m.ridge) * (1.0 - 0.55 * powder);
+        scatter *= 0.58 + 3.2 * sheen;
+      }
       if (look == 2u) {
         let fil = smoothstep(0.8, 0.97, m.ridge);
         emit = tint * heat * fil * m.density * (0.8 / r);
@@ -1456,10 +1521,16 @@ struct FxOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> }
   cover = clamp(cover / 8.0 * 2.5, 0.0, 1.0);
   if (cover <= 0.002) { discard; }
   let mid = view.eye + rd * (t0 + t1) * 0.5;
-  let scale = v.params.x / (8.0 * v.center_radius.w);
-  let q = (mid - v.center_radius.xyz) * scale - v.flow_heat.xyz * scale * view.time
-    + seed_offset(v.kind.y);
-  let n = noise(q).gb - noise(q * 1.9 + vec3<f32>(0.5, 0.2, 0.7)).br;
+  var n: vec2<f32>;
+  if (v.extra.w > 0.0) {
+    let st = stream(mid - v.center_radius.xyz, v.flow_heat.xyz, v.extra.w, v.kind.y);
+    n = current(st, 1.0, vec3<f32>(0.0)).gb - current(st, 1.9, vec3<f32>(0.5, 0.2, 0.7)).br;
+  } else {
+    let scale = v.params.x / (8.0 * v.center_radius.w);
+    let q = (mid - v.center_radius.xyz) * scale - v.flow_heat.xyz * scale * view.time
+      + seed_offset(v.kind.y);
+    n = noise(q).gb - noise(q * 1.9 + vec3<f32>(0.5, 0.2, 0.7)).br;
+  }
   let dist = max(distance(view.eye, v.center_radius.xyz), 0.5);
   let bend = n * v.flow_heat.w * cover * 0.06 * v.center_radius.w / dist;
   let uv = in.clip.xy / view.size;
@@ -1730,6 +1801,13 @@ fn liquid_core(v: Vol, p: vec3<f32>) -> f32 {
 // and cross-faded, so the water runs over the body instead of sliding.
 fn liquid_ripple(v: Vol, p: vec3<f32>) -> f32 {
   let size = max(max(v.axis_half.x, v.axis_half.z), 0.2);
+  if (v.extra.w > 0.0) {
+    let anchor = vols[v.kind.x].center_radius.xyz;
+    let st = stream(p - anchor, v.flow_heat.xyz, v.extra.w, v.kind.z);
+    let swell = current(st, 0.72, vec3<f32>(0.0));
+    let chop = current(st, max(1.0, bitcast<f32>(v.kind.w) * 0.25), (swell.gbr - vec3<f32>(0.5)) * 0.22);
+    return (swell.r - 0.4) * 0.92 + (swell.g - 0.5) * 0.56 + (chop.g - 0.5) * 0.29;
+  }
   let scale = bitcast<f32>(v.kind.w) / (4.0 * size);
   let off = seed_offset(v.kind.z);
   let flow = v.flow_heat.xyz * scale;
@@ -1825,6 +1903,27 @@ fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
   let pix = max(t * 0.0015, 0.004);
   var n = liquid_normal(v, p, pix);
   if (!(dot(n, n) > 0.5)) { n = -rd; }
+  // Sub-pixel ripples live in the normal only. Fade them over a pixel
+  // footprint so the distant surface does not glitter. Use the first
+  // blob as a moving origin, independent of the changing bounding box.
+  var froth = 0.0;
+  var vein = 0.0;
+  var rough = 0.0;
+  if (v.extra.w > 0.0) {
+    let anchor = vols[v.kind.x].center_radius.xyz;
+    let st = stream(p - anchor, v.flow_heat.xyz, v.extra.w, v.kind.z);
+    let wave = current(st, 1.0, vec3<f32>(0.0));
+    let warp = (wave.gbr - vec3<f32>(0.5, 0.5, 0.4)) * 0.29;
+    let chop = current(st, 2.8, warp);
+    let fine = current(st, 6.7, warp.yzx * 1.6);
+    let resolved = smoothstep(2.0, 12.0, v.extra.w / pix);
+    let slope = vec3<f32>(wave.gb - vec2<f32>(0.5), wave.r - 0.4) +
+                (chop.gbr - vec3<f32>(0.5, 0.5, 0.4)) * resolved * 0.56;
+    rough = min(1.0, 8.0 * v.axis_half.w / max(0.001, v.extra.w));
+    n = normalize(n + (slope - n * dot(slope, n)) * rough);
+    vein = smoothstep(0.47, 0.94, mix(wave.a, chop.a, 0.35)) * (0.3 + 0.7 * resolved);
+    froth = (wave.g * 0.29 + chop.g * 0.38 + mix(0.55, fine.a, resolved) * 0.18 + vein * 0.15);
+  }
   let vdir = -rd;
   let nv = max(dot(n, vdir), 0.0);
   let light = liquid_light();
@@ -1879,24 +1978,35 @@ fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
   // White water: lace that streams with the flow, thickest where the body
   // is thin and fast (edges, spray, the churning base).
   let size = max(max(v.axis_half.x, v.axis_half.z), 0.2);
-  // Foam streaks drawn out along the flow, a few to the metre.
-  var fq = p * bitcast<f32>(v.kind.w) * 0.3 / size + seed_offset(v.kind.z);
-  let fl = length(v.flow_heat.xyz);
-  if (fl > 1e-4) {
-    let f = v.flow_heat.xyz / fl;
-    fq -= f * dot(fq, f) * 0.7;
-  }
-  fq -= v.flow_heat.xyz * view.time * 0.3 / size;
-  let lace = noise(fq).r * 0.6 + noise(fq * 2.3 + vec3<f32>(0.3, 0.1, 0.5)).r * 0.4;
   let thin = 1.0 - smoothstep(0.08, 0.5, thick);
   let base = 1.0 - smoothstep(0.0, 0.45, p.y - (v.center_radius.y - v.axis_half.y));
   // Rims: where the skin turns away, the water is thin and breaking.
   let rim = pow(1.0 - nv, 3.0);
-  let churn = clamp(v.flow_heat.w * (0.1 + thin * 0.5 + base * 1.0 + rim * 0.7), 0.0, 1.0);
-  let edge = mix(0.5, 0.18, churn);
-  let foam = smoothstep(edge, edge + 0.1, lace) * min(churn * 1.4, 1.0);
+  var whitewater = 0.0;
+  if (v.extra.w == 0.0) {
+    // Foam streaks drawn out along the flow, a few to the metre.
+    var fq = p * bitcast<f32>(v.kind.w) * 0.3 / size + seed_offset(v.kind.z);
+    let fl = length(v.flow_heat.xyz);
+    if (fl > 1e-4) {
+      let f = v.flow_heat.xyz / fl;
+      fq -= f * dot(fq, f) * 0.7;
+    }
+    fq -= v.flow_heat.xyz * view.time * 0.3 / size;
+    let lace = noise(fq).r * 0.6 + noise(fq * 2.3 + vec3<f32>(0.3, 0.1, 0.5)).r * 0.4;
+    let churn = clamp(v.flow_heat.w * (0.1 + thin * 0.5 + base * 1.0 + rim * 0.7), 0.0, 1.0);
+    let edge = mix(0.5, 0.18, churn);
+    whitewater = smoothstep(edge, edge + 0.1, lace) * min(churn * 1.4, 1.0);
+  } else {
+    // Stretch thin highlights down the streams. Foam clumps in broken
+    // crests and sheet edges, with occasional bubbles in the deep water.
+    let glint = vein * rough * (0.08 + 0.65 * fresnel + 0.22 * thin);
+    col += glint * (refl + sky * 0.8 + sun * nl * 0.28);
+    let aeration = clamp((0.23 + thin * 0.64 + base * 0.75 + rim * 0.9) * v.flow_heat.w, 0.0, 1.0);
+    let cutoff = 0.746 - 0.31 * aeration;
+    whitewater = smoothstep(cutoff - 0.06, cutoff + 0.09, froth) * sqrt(aeration);
+  }
   let foam_light = sun * (nl * 0.7 + 0.3) + sky_irradiance(n, light) * light.ambient + lamps;
-  col = mix(col, foam_light * 1.15, clamp(foam, 0.0, 0.95));
+  col = mix(col, foam_light * 1.15, clamp(whitewater, 0.0, 0.95));
   let alpha = v.params.w;
   let hz = haze_amount(p);
   col = mix(col, u.haze_color, hz * 0.8);
@@ -1907,6 +2017,20 @@ fn liquid_screen(p: vec3<f32>) -> vec2<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_flow_scales_cannot_reach_the_gpu() {
+        let v = FxVolume::fire(Vec3::Y, 0.1);
+        let l = FxLiquid::water().blob(crate::LiquidBlob::ball(Vec3::ZERO, 0.2));
+        for bad in [f32::NAN, f32::INFINITY, -0.02] {
+            assert!(v.flow_scale_m(bad).validate().is_err());
+            assert!(l.clone().flow_scale_m(bad).validate().is_err());
+        }
+        assert_eq!(to_raw(&v).extra[3], 0.0);
+        assert_eq!(liquid_raw(&l).unwrap().0.extra[3], 0.0);
+        assert_eq!(to_raw(&v.flow_scale_m(0.13)).extra[3], 0.13);
+        assert_eq!(liquid_raw(&l.flow_scale_m(0.14)).unwrap().0.extra[3], 0.14);
+    }
 
     #[test]
     #[ignore = "full"]

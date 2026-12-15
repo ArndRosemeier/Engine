@@ -74,6 +74,8 @@ pub struct FxVolume {
     /// How the medium flows through the volume, in m/s (fire rises,
     /// frost sinks, a bolt's trail streams back).
     pub flow: Vec3,
+    /// Width of the main eddies in metres. Zero keeps shape-relative noise.
+    pub flow_scale_m: f32,
     /// How many billows across the volume's width (3 a few big rolls, 8
     /// fine curls). The same number looks the same at any size.
     pub detail: f32,
@@ -102,6 +104,7 @@ impl FxVolume {
             color: Color::WHITE,
             density: 1.0,
             heat: 0.0,
+            flow_scale_m: 0.0,
             flow: Vec3::ZERO,
             detail: 5.0,
             turbulence: 0.6,
@@ -235,6 +238,12 @@ impl FxVolume {
         self.opacity = v;
         self
     }
+    /// Use flow-aligned texture with eddies of a fixed width in metres.
+    /// The default (zero) sizes the texture relative to the shape.
+    pub fn flow_scale_m(mut self, metres: f32) -> Self {
+        self.flow_scale_m = metres;
+        self
+    }
     pub fn seed(mut self, v: u32) -> Self {
         self.seed = v;
         self
@@ -246,6 +255,11 @@ impl FxVolume {
     }
 
     pub fn validate(&self) -> EngineResult<()> {
+        if !self.flow_scale_m.is_finite() || self.flow_scale_m < 0.0 {
+            return Err(EngineError::InvalidValue(
+                "flow_scale_m must be finite and non-negative".into(),
+            ));
+        }
         let finite = self.center.is_finite()
             && self.axis.is_finite()
             && self.flow.is_finite()

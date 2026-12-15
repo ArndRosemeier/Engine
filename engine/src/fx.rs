@@ -174,6 +174,9 @@ pub struct FxVolumeLayer {
     /// Flow in the layer frame (x right, y up, z toward the target), m/s.
     #[serde(default)]
     pub flow: Option<[f32; 3]>,
+    /// Width of the moving eddies in metres at power 1.
+    #[serde(default)]
+    pub flow_scale_m: f32,
     #[serde(default)]
     pub detail: Option<f32>,
     #[serde(default)]
@@ -582,6 +585,9 @@ impl Fx {
             }
             match &l.what {
                 FxWhat::Volume(v) => {
+                    if !v.flow_scale_m.is_finite() || v.flow_scale_m < 0.0 {
+                        return bad(format!("layer {i}: invalid flow_scale_m"));
+                    }
                     if !(v.radius[0] >= 0.0 && v.radius[1] >= 0.0)
                         || v.radius[0].max(v.radius[1]) <= 0.0
                     {
@@ -1487,6 +1493,7 @@ fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
     if let Some(e) = v.erosion {
         out.erosion = e;
     }
+    out.flow_scale_m = v.flow_scale_m * s.grow;
     out.taper = v.taper;
     out.opacity = s.fade.clamp(0.0, 1.0);
     out.seed = s.seed;
@@ -1636,6 +1643,27 @@ mod tests {
           "color": "#ffd080", "size": 0.03, "lifetime": 0.8, "jitter": [3, 3, 3] }
       ]
     }"##;
+
+    #[test]
+    fn volume_recipes_reject_an_invalid_flow_scale_before_playback() {
+        let dir = Path::new(".");
+        let json = r#"{"layers":[{"phase":"status","at":"target","kind":"volume",
+            "look":"fire","radius":[0.18,0.68],"flow_scale_m":0.16}]}"#;
+        assert!(Fx::from_json(&json.replace("0.16", "-1"), dir).is_err());
+        let mut world = World::new();
+        for desc in [json.to_owned(), json.replace(r#","flow_scale_m":0.16"#, "")] {
+            let fx = Fx::from_json(&desc, dir).unwrap();
+            world
+                .play_fx(&fx, FxPlay::points(Vec3::ZERO, Vec3::Y))
+                .unwrap();
+        }
+        world.tick_fx(0.016);
+        let volumes = world.fx_volumes();
+        assert_eq!(volumes.len(), 2);
+        for expected in [0.0, 0.16] {
+            assert!(volumes.visible().any(|(_, v)| v.flow_scale_m == expected));
+        }
+    }
 
     #[test]
     fn target_top_keeps_a_vertical_gap_at_different_body_heights() {

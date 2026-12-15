@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.335 (2026-12-15)
+
+- Opt into flowing filaments in fire and cloud, fine wavelets and torn foam on liquid, with texture size in metres that holds steady as a shape stretches.
+
 ## 0.334 (2026-12-15)
 
 - Masonry walls show their stones again: the mortar sat in front of the worn block edges and covered all but each block's middle (dark walls flecked with pale dots)
