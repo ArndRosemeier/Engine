@@ -136,6 +136,18 @@ pub struct Hotbar<'a> {
     pub cast: Option<(&'a str, f32)>,
 }
 
+/// What happened on a row of buffs ([`SkinUi::buffs_hit`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuffsHit {
+    pub hovered: Option<usize>,
+    /// The hovered buff's centre (for a tooltip beside it).
+    pub hovered_at: Pos2,
+    /// Clicked (a game ends its own buff on a click).
+    pub clicked: Option<usize>,
+    /// Right-clicked.
+    pub secondary_clicked: Option<usize>,
+}
+
 /// What happened on the ability arc.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HotbarHit {
@@ -798,9 +810,15 @@ impl SkinUi<'_> {
     /// Buffs in a row from `at`, `spacing` apart: little moons breathing a
     /// soft glow, their phase the time used up. Returns the hovered one.
     pub fn buffs(&self, id: impl Hash, at: Pos2, spacing: f32, buffs: &[Buff]) -> Option<usize> {
+        self.buffs_hit(id, at, spacing, buffs).hovered
+    }
+
+    /// [`Self::buffs`], also saying which buff was clicked or right-clicked
+    /// (to end one's own buff) and where the hovered one is.
+    pub fn buffs_hit(&self, id: impl Hash, at: Pos2, spacing: f32, buffs: &[Buff]) -> BuffsHit {
         let id = Id::new(("skin-buffs", Id::new(id)));
         let m = self.skin.motion.clone();
-        let mut hovered = None;
+        let mut out = BuffsHit::default();
         for (i, b) in buffs.iter().enumerate() {
             let xf = Xf::translate(at.x + i as f32 * spacing, at.y);
             let px = self.px(xf);
@@ -816,8 +834,16 @@ impl SkinUi<'_> {
                 col,
                 (0.45 + 0.5 * breath) * if b.warm { 0.85 } else { 0.7 },
             );
-            if self.hit_circle(id.with(i), xf, c, 22.0).hovered {
-                hovered = Some(i);
+            let hit = self.hit_circle(id.with(i), xf, c, 22.0);
+            if hit.hovered {
+                out.hovered = Some(i);
+                out.hovered_at = pos2(at.x + i as f32 * spacing, at.y);
+            }
+            if hit.clicked {
+                out.clicked = Some(i);
+            }
+            if hit.secondary_clicked {
+                out.secondary_clicked = Some(i);
             }
             self.fill_color(
                 xf,
@@ -864,7 +890,7 @@ impl SkinUi<'_> {
                 1.0,
             );
         }
-        hovered
+        out
     }
 
     /// The ability arc. Cooldowns frost the sockets over like a moon's

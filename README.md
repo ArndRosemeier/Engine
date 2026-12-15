@@ -1499,8 +1499,16 @@ denser, so a strong spell looks the part. A layer is one of:
   or spreads it into smoke.
 - `body`: a look that grows over the caster's or target's animated mesh
   (`BodyFx`, `world.body_fx_mut()`): `frost` rime, `char` with ember
-  cracks, `veins` with a running pulse, `holy` light, a `glow` rim. It sticks
-  to the skin as the body moves and `amount` grows it.
+  cracks, `veins` with a running pulse, `holy` light, a `glow` rim, or a
+  `veil`: the body turns unseen (invisibility, hiding). It sticks to the
+  skin as the body moves and `amount` grows it. A veil past `amount` 0.5
+  hides the body itself and its shadow and leaves a glass shell that bends
+  the scene behind it, with a faint rim of `color`; below that it shimmers
+  over the still visible body, so a fade in turns the body to glass. What
+  the body holds or wears as separate entities (a sword on the hand bone)
+  goes with `world.set_unseen(sword, true)`: an unseen entity is drawn in
+  no pass (no colour, depth, shadow or motion) but still moves, collides
+  and keeps its body looks.
 - `sigil`: crisp lines of light (`FxLine`, `world.fx_lines_mut()`, figures
   in `shapes`): a `polygon` or `star` halo or seal, a `ring`, a tumbling
   crystal `lattice`, forked `lightning` from hand to target.
@@ -1634,7 +1642,7 @@ threat ring), `ui.hotbar(id, &Hotbar { .. })` (sockets on an arc; cooldowns
 frost over like a moon's phase and a glint runs round when they clear; an
 on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
 halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
-`ui.buffs(..)` (breathing glows), `ui.pips(..)`, `ui.notched_bar(..)`,
+`ui.buffs(..)` (breathing glows; `ui.buffs_hit(..)` also returns the clicked one, so a click can end the player's own buff), `ui.pips(..)`, `ui.notched_bar(..)`,
 `ui.rate_chevrons(id, at, &RateChevrons { color, level, count, boosted, idle })`
 (a stack of chevrons for how fast a pool refills: one lights per `level`
 1.0, the next partly, a glow runs up faster as it quickens, a gold rim for a

@@ -1,5 +1,6 @@
 //! Looks that grow on a body: frost rime, charred skin with glowing cracks,
-//! shadow veins, holy light (like Unreal's overlay materials).
+//! shadow veins, holy light (like Unreal's overlay materials), and the veil
+//! of an invisible body: glass that bends what is behind it.
 //!
 //! A [`BodyFx`] draws a thin shell over an animated entity's own mesh, in
 //! the same pose, every frame. Its pattern lives on the body (it moves with
@@ -41,7 +42,17 @@ pub enum BodyLook {
     Holy,
     /// A soft rim of `color` around the body (marks, auras, highlights).
     Glow,
+    /// Unseen (invisibility, hiding): from `amount` 0.5 on the body itself
+    /// is not drawn (nor its shadow), and a glassy shell in its shape bends
+    /// the scene behind it, with a faint rim of `color` at its edges and a
+    /// slow ripple running up it. Below 0.5 the shell shimmers over the
+    /// still visible body, so a fade in turns the body to glass. Things
+    /// held or worn as separate entities: [`crate::World::set_unseen`].
+    Veil,
 }
+
+/// From this amount on a [`BodyLook::Veil`] hides the body it is on.
+pub const VEIL_HIDES_AT: f32 = 0.5;
 
 /// One look on one animated entity.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,6 +100,10 @@ impl BodyFx {
     /// A rim of `color`.
     pub fn glow(entity: EntityId, color: Color) -> Self {
         Self::base(entity, BodyLook::Glow, color, 1.5)
+    }
+    /// The body turns to bending glass (see [`BodyLook::Veil`]).
+    pub fn veil(entity: EntityId) -> Self {
+        Self::base(entity, BodyLook::Veil, Color::rgb(170, 215, 255), 0.35)
     }
     pub fn amount(mut self, v: f32) -> Self {
         self.amount = v;
@@ -186,6 +201,12 @@ impl BodyFxs {
         self.items.is_empty()
     }
 
+    /// Whether a [`BodyLook::Veil`] hides `entity`'s own body now.
+    pub fn veils(&self, entity: EntityId) -> bool {
+        self.visible()
+            .any(|v| v.entity == entity && v.look == BodyLook::Veil && v.amount >= VEIL_HIDES_AT)
+    }
+
     /// Every look that is valid and shows, for the renderer.
     pub(crate) fn visible(&self) -> impl Iterator<Item = &BodyFx> {
         self.items
@@ -214,5 +235,26 @@ mod tests {
         assert_eq!(fx.visible().count(), 1);
         fx.remove_on(a);
         assert!(fx.is_empty());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_veil_hides_its_body_from_half_way() {
+        let mut world = crate::World::new();
+        let a = world.spawn(crate::Shape::ball((0.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap());
+        let b = world.spawn(crate::Shape::ball((2.0, 0.0, 0.0), 0.5, Color::WHITE).unwrap());
+        let fx = world.body_fx_mut();
+        let veil = fx.spawn(BodyFx::veil(a).amount(0.3)).unwrap();
+        fx.spawn(BodyFx::glow(b, Color::WHITE)).unwrap();
+        assert!(!fx.veils(a), "a thin veil still shows the body");
+        fx.get_mut(veil).unwrap().amount = 0.5;
+        assert!(fx.veils(a));
+        assert!(!fx.veils(b), "only a veil hides");
+        // A sword in the veiled hand goes unseen by hand, until despawned.
+        world.set_unseen(b, true).unwrap();
+        assert!(world.is_unseen(b) && world.not_drawn(b));
+        world.despawn(b);
+        assert!(!world.is_unseen(b));
+        assert!(world.set_unseen(b, true).is_err(), "no such entity");
     }
 }

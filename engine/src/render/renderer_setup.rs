@@ -514,6 +514,7 @@ impl Renderer {
             &device,
             HDR_FORMAT,
             &pipelines.bind_layout,
+            &pipelines.albedo_layout,
             &depth_texture,
         );
         let fx_lines = fx_lines_gpu::FxLinesGpu::new(
@@ -711,6 +712,7 @@ impl Renderer {
             last_color: None,
             capture_next_frame: false,
             fx_volumes,
+            veiled: HashSet::new(),
             fx_lines,
             particles,
             cpu_spans: crate::cpu_trace::Spans::default(),

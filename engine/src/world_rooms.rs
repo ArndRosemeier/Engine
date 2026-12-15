@@ -146,6 +146,43 @@ impl World {
         self.hidden_rooms()(id)
     }
 
+    /// Draw `id` in no pass, or again (`false`): no colour, depth, shadow
+    /// or motion. It still moves, collides, triggers and animates, and its
+    /// body looks ([`crate::BodyFx`]) still draw: a sword held by a body
+    /// under a [`crate::BodyLook::Veil`] goes unseen with it. Only `id`,
+    /// not its children.
+    pub fn set_unseen(&mut self, id: EntityId, unseen: bool) -> EngineResult<()> {
+        if !self.entities.contains_key(&id) {
+            return Err(EngineError::UnknownEntity);
+        }
+        let changed = if unseen {
+            self.unseen.insert(id)
+        } else {
+            self.unseen.remove(&id)
+        };
+        if changed {
+            self.unseen_rev += 1;
+        }
+        Ok(())
+    }
+
+    /// Whether [`Self::set_unseen`] keeps `id` from being drawn.
+    pub fn is_unseen(&self, id: EntityId) -> bool {
+        self.unseen.contains(&id)
+    }
+
+    /// Not drawn this frame: in a hidden room or unseen. (Skinning still
+    /// runs for an unseen body, so its body looks keep its pose.)
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.unseen.contains(&id) || self.room_hidden(id)
+    }
+
+    /// Changes whenever what [`Self::not_drawn`] says may have changed.
+    pub(crate) fn draw_vis_rev(&self) -> u64 {
+        self.room_vis_rev()
+            .wrapping_add(self.unseen_rev.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
     fn hidden_rooms(&self) -> impl Fn(EntityId) -> bool + Sync + '_ {
         let active = self.rooms.enabled
             && self.rooms.computed
@@ -164,7 +201,12 @@ impl World {
     pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + '_ {
         let entities = &self.entities;
         let hidden = self.hidden_rooms();
-        move |id| entities.get(&id).expect("draw source is live").space() == space && !hidden(id)
+        let unseen = &self.unseen;
+        move |id| {
+            entities.get(&id).expect("draw source is live").space() == space
+                && !hidden(id)
+                && !unseen.contains(&id)
+        }
     }
 }
 

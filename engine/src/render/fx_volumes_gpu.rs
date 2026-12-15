@@ -214,6 +214,7 @@ impl FxVolumeGpu {
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         scene: &wgpu::BindGroupLayout,
+        albedo: &wgpu::BindGroupLayout,
         depth: &wgpu::Texture,
     ) -> Self {
         let multisampled = depth.sample_count() > 1;
@@ -366,7 +367,7 @@ impl FxVolumeGpu {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
         let (body_pipeline, body_layout, body_params) =
-            body_pipeline(device, format, scene, &layout, depth_type);
+            body_pipeline(device, format, scene, &layout, albedo, depth_type);
         let sampler = kit::linear_sampler(device, "fx-noise-sampler", wgpu::AddressMode::Repeat, 1);
         let linear_clamp = kit::bilinear_sampler(device, "fx-scene-sampler");
         Self {
@@ -556,7 +557,7 @@ impl FxVolumeGpu {
             return false;
         }
         self.frame = self.frame.wrapping_add(1);
-        let size = self.prepare(device, queue, encoder, scene_texture, view_proj, eye);
+        let size = self.prepare(device, queue, encoder, scene_texture, view_proj, eye, false);
         // Fogs first, then volumes (each sorted), shimmers after them in
         // the same buffer.
         let mut rows = sorted(&self.fog, eye);
@@ -657,14 +658,37 @@ impl FxVolumeGpu {
         scene_view: &wgpu::TextureView,
         scene_texture: &wgpu::Texture,
         scene: &wgpu::BindGroup,
+        reactive: &wgpu::TextureView,
         view_proj: Mat4,
         eye: Vec3,
         bodies: &[(&super::skinned::GpuSkinnedEntity, BodyRaw)],
-    ) {
+    ) -> bool {
         if bodies.is_empty() {
-            return;
+            return false;
         }
-        self.prepare(device, queue, encoder, scene_texture, view_proj, eye);
+        // A veil bends the scene drawn so far: copy it first.
+        let veiled = bodies.iter().any(|(_, b)| b.look_seed[0] == VEIL_LOOK);
+        let size = self.prepare(
+            device,
+            queue,
+            encoder,
+            scene_texture,
+            view_proj,
+            eye,
+            veiled,
+        );
+        if veiled {
+            let copy = &self.copy.as_ref().expect("copy made").0;
+            encoder.copy_texture_to_texture(
+                scene_texture.as_image_copy(),
+                copy.as_image_copy(),
+                wgpu::Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
         let count = bodies.len().min(crate::body_fx::MAX_BODY_FX);
         let mut bytes = vec![0u8; count * BODY_STRIDE];
         for (i, (_, raw)) in bodies.iter().take(count).enumerate() {
@@ -690,14 +714,24 @@ impl FxVolumeGpu {
         let body_bind = self.body_bind.as_ref().expect("body bind made");
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("body-fx"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: scene_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: scene_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: reactive,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
             depth_stencil_attachment: None,
             occlusion_query_set: None,
             timestamp_writes: None,
@@ -709,15 +743,19 @@ impl FxVolumeGpu {
             pass.set_bind_group(2, body_bind, &[(i * BODY_STRIDE) as u32]);
             pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
             for mesh in &gpu.meshes {
+                pass.set_bind_group(3, &mesh.albedo_bind, &[]);
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                 pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
+        veiled
     }
 
-    /// Noise, scene copy, bind group and view constants for this frame.
+    /// Noise, scene copy (full size when `veiled` or a shimmer or liquid
+    /// reads it), bind group and view constants for this frame.
+    #[allow(clippy::too_many_arguments)]
     fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -726,12 +764,13 @@ impl FxVolumeGpu {
         scene_texture: &wgpu::Texture,
         view_proj: Mat4,
         eye: Vec3,
+        veiled: bool,
     ) -> (u32, u32) {
         self.ensure_noise(device, encoder);
         let size = (scene_texture.width(), scene_texture.height());
-        // The copy is only read by shimmers and liquids, but the bind group always
-        // needs one: a 1×1 stand-in until a shimmer appears.
-        let copy_size = if self.shimmer.is_empty() && self.liquids.is_empty() {
+        // The copy is only read by shimmers, liquids and body veils, but the
+        // bind group always needs one: a 1×1 stand-in until one appears.
+        let copy_size = if self.shimmer.is_empty() && self.liquids.is_empty() && !veiled {
             self.copy.as_ref().map_or((1, 1), |c| c.2)
         } else {
             size
@@ -792,11 +831,14 @@ impl FxVolumeGpu {
     }
 }
 
+/// The shader's number for [`crate::BodyLook::Veil`].
+const VEIL_LOOK: u32 = 5;
+
 /// One body look as the shell shader reads it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct BodyRaw {
-    /// x: look (0 frost, 1 char, 2 veins, 3 holy, 4 glow), y: seed.
+    /// x: look (0 frost, 1 char, 2 veins, 3 holy, 4 glow, 5 veil), y: seed.
     pub look_seed: [u32; 4],
     /// rgb: linear colour, a: amount.
     pub color_amount: [f32; 4],
@@ -813,6 +855,7 @@ impl BodyRaw {
             BodyLook::Veins => (2, 0.002),
             BodyLook::Holy => (3, 0.008),
             BodyLook::Glow => (4, 0.012),
+            BodyLook::Veil => (VEIL_LOOK, 0.004),
         };
         let c = fx.color;
         Self {
@@ -832,6 +875,7 @@ fn body_pipeline(
     format: wgpu::TextureFormat,
     scene: &wgpu::BindGroupLayout,
     fx: &wgpu::BindGroupLayout,
+    albedo: &wgpu::BindGroupLayout,
     depth_type: &str,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout, wgpu::Buffer) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -861,7 +905,7 @@ fn body_pipeline(
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("body-fx-pipeline-layout"),
-        bind_group_layouts: &[scene, fx, &layout],
+        bind_group_layouts: &[scene, fx, &layout, albedo],
         push_constant_ranges: &[],
     });
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -880,11 +924,27 @@ fn body_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs_body"),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::COLOR,
-            })],
+            targets: &[
+                Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::COLOR,
+                }),
+                // The TAA reactive mask: a veiled body has no motion
+                // vectors of its own, so its glass must not smear.
+                Some(wgpu::ColorTargetState {
+                    format: super::taa::REACTIVE_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Max,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::RED,
+                }),
+            ],
             compilation_options: Default::default(),
         }),
         primitive: wgpu::PrimitiveState {
@@ -908,12 +968,19 @@ struct FxView { inv_vp: mat4x4<f32>, eye: vec3<f32>, time: f32, size: vec2<f32>,
 @group(1) @binding(2) var depth_tex: DEPTH_TYPE;
 @group(1) @binding(3) var noise_tex: texture_3d<f32>;
 @group(1) @binding(4) var noise_samp: sampler;
+// The scene as drawn so far (a veil bends it).
+@group(1) @binding(5) var scene_copy: texture_2d<f32>;
+@group(1) @binding(6) var scene_samp: sampler;
 struct Body { look_seed: vec4<u32>, color_amount: vec4<f32>, params: vec4<f32> };
 @group(2) @binding(0) var<uniform> body: Body;
+// The mesh's own albedo: its alpha cuts hair cards and lashes to shape.
+@group(3) @binding(0) var body_albedo: texture_2d<f32>;
+@group(3) @binding(1) var body_albedo_samp: sampler;
 
 struct BodyIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
+    @location(3) uv: vec2<f32>,
     @location(4) bind_pos: vec3<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
@@ -926,7 +993,15 @@ struct BodyOut {
     @location(1) world_n: vec3<f32>,
     // Where on the body (bind pose, metres): the pattern sticks to the skin.
     @location(2) obj: vec3<f32>,
+    @location(3) uv: vec2<f32>,
 };
+struct BodyFsOut { @location(0) color: vec4<f32>, @location(1) reactive: vec4<f32> };
+fn body_out(c: vec4<f32>, reactive: f32) -> BodyFsOut {
+    var o: BodyFsOut;
+    o.color = c;
+    o.reactive = vec4<f32>(reactive, 0.0, 0.0, 0.0);
+    return o;
+}
 
 fn body_noise(q: vec3<f32>) -> vec4<f32> {
     return textureSampleLevel(noise_tex, noise_samp, q, 0.0);
@@ -955,6 +1030,7 @@ fn vs_body(v: BodyIn) -> BodyOut {
     out.world_p = p;
     out.world_n = n;
     out.obj = obj;
+    out.uv = v.uv;
     return out;
 }
 
@@ -977,8 +1053,12 @@ fn body_fire(t: f32) -> vec3<f32> {
 }
 
 @fragment
-fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> BodyFsOut {
+    // Cards (hair, lashes): only where the texture is (sampled before any
+    // discard, in uniform control flow).
+    let cover = textureSample(body_albedo, body_albedo_samp, in.uv).a;
     if (body_hidden(in.clip, in.world_p)) { discard; }
+    if (cover < 0.5) { discard; }
     var n = safe_normal(in.world_n);
     if (!front) { n = -n; }
     let v = normalize(u.eye - in.world_p);
@@ -1017,7 +1097,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let rim = tint * glow * fres * (0.5 + thick);
         let alpha = cover * mix(0.35, 0.95, max(thick * 0.8, crystal));
         let emit = (u.light_color * glint * 8.0 + rim) * cover;
-        return vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha);
+        return body_out(vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha), 0.0);
     }
     if (look == 1u) {
         // Char: black crust, thin glowing cracks that flicker, hottest
@@ -1037,7 +1117,7 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let heat = clamp(crack * flick * fresh, 0.0, 1.0);
         let emit = body_fire(heat) * tint * glow * heat * cover;
         let alpha = cover * 0.94;
-        return vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha);
+        return body_out(vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha), 0.0);
     }
     if (look == 2u) {
         // Veins: dark lines creeping from patches, a pulse running through.
@@ -1056,18 +1136,44 @@ fn fs_body(in: BodyOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         let lit = shade_surface(albedo, n, in.world_p, 0.6, 0.0, vis, ndl, in.clip.xy);
         let pulse = pow(0.5 + 0.5 * sin(t * 3.5 - reach * 14.0), 4.0);
         let emit = tint * glow * line * (0.08 + pulse * 0.8);
-        return vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha);
+        return body_out(vec4<f32>(haze(lit, in.world_p) * alpha + emit, alpha), 0.0);
     }
     if (look == 3u) {
         // Holy: a golden rim and drifting filigree of light, no cover.
         let fil = body_noise(o * 1.9 + vec3<f32>(0.0, -t * 0.12, 0.0)).a;
         let lace = smoothstep(0.94, 0.995, fil);
         let emit = tint * glow * amount * (pow(1.0 - ndv, 4.0) * 1.1 + lace * 0.5);
-        return vec4<f32>(emit, 0.0);
+        return body_out(vec4<f32>(emit, 0.0), 0.0);
+    }
+    if (look == 5u) {
+        // Veil: the body is gone (or going); a glass shell in its shape
+        // bends the scene behind it. Only the near side: the far side would
+        // bend it twice.
+        if (!front) { discard; }
+        let ndc = vec2<f32>(in.clip.x / fxv.size.x * 2.0 - 1.0, 1.0 - in.clip.y / fxv.size.y * 2.0);
+        // The normal on screen: where a point a little out along it lands.
+        let q = u.view_proj * vec4<f32>(in.world_p + n * 0.05, 1.0);
+        var push = q.xy / max(q.w, 1e-4) - ndc;
+        // A slow ripple running up the body.
+        let rip = body_noise(o * 1.4 + vec3<f32>(0.0, -t * 0.35, 0.0)).rg - 0.5;
+        push = push * (1.5 + 4.0 * fres) + rip * 0.012;
+        let off = vec2<f32>(push.x, -push.y) * 0.5 * amount;
+        let uv = clamp(in.clip.xy / fxv.size + off, vec2<f32>(0.001), vec2<f32>(0.999));
+        let bent = textureSampleLevel(scene_copy, scene_samp, uv, 0.0).rgb;
+        // Glass catches the sun; its edges and a few motes glint in `color`.
+        let r = reflect(-v, n);
+        let sheen = pow(max(dot(r, l), 0.0), 80.0) * vis * 0.25;
+        let mote = smoothstep(0.985, 1.0, body_noise(o * 7.0 + vec3<f32>(0.0, t * 0.2, 0.0)).a);
+        // Only the very edge shows: the body is mostly what is behind it.
+        let rim = pow(1.0 - ndv, 5.0);
+        let edge = tint * glow * (rim * 1.2 + mote * 1.5);
+        let a = clamp(amount * 1.5, 0.0, 1.0);
+        let c = mix(bent, bent * tint, rim * 0.3) + (u.light_color * sheen + edge) * a;
+        return body_out(vec4<f32>(c * a, a), 0.7 * a);
     }
     // Glow: a soft rim.
     let emit = tint * glow * amount * (fres * 1.5 + 0.01);
-    return vec4<f32>(emit, 0.0);
+    return body_out(vec4<f32>(emit, 0.0), 0.0);
 }
 "#;
 

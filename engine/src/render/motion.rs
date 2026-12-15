@@ -278,7 +278,7 @@ impl Renderer {
                 };
                 let drawn = world
                     .entity(*id)
-                    .is_ok_and(|e| e.space == space && !world.room_hidden(*id));
+                    .is_ok_and(|e| e.space == space && !world.not_drawn(*id));
                 if !drawn
                     || gpu.sways
                     || gpu.opaque_index_count == 0
@@ -387,7 +387,7 @@ impl Renderer {
         let scene_bind = self.pipelines.scene_bind_group(self.main_uniform_slot);
         let mut visible: Vec<(&super::skinned::GpuSkinnedEntity, usize)> = Vec::new();
         for (id, anim) in world.animated_entities() {
-            if anim.space() != space || world.room_hidden(*id) {
+            if anim.space() != space || world.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(id) else {

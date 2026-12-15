@@ -415,6 +415,8 @@ pub enum FxBodyLook {
     Veins,
     Holy,
     Glow,
+    /// Unseen: the body turns to glass that bends the scene behind it.
+    Veil,
 }
 
 /// A look on the anchor's body (caster or target; animated bodies only):
@@ -1373,6 +1375,7 @@ impl World {
                     FxBodyLook::Veins => BodyFx::veins(entity, Color::rgb(150, 70, 255)),
                     FxBodyLook::Holy => BodyFx::holy(entity),
                     FxBodyLook::Glow => BodyFx::glow(entity, Color::WHITE),
+                    FxBodyLook::Veil => BodyFx::veil(entity),
                 };
                 let amount = (b.amount[0] + (b.amount[1] - b.amount[0]) * s.k) * s.fade;
                 let mut fx = base.amount(amount.clamp(0.0, 1.0)).seed(s.seed);

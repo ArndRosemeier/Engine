@@ -1330,6 +1330,10 @@ pub struct World {
     pub(crate) crowds: Vec<Option<crate::crowd::Crowd>>,
     ssr: Option<crate::reflections::ScreenSpaceReflections>,
     entity_rooms: HashMap<EntityId, crate::rooms::RoomId>,
+    /// Entities drawn in no pass ([`World::set_unseen`]).
+    unseen: std::collections::HashSet<EntityId>,
+    /// Bumped when `unseen` changes, so cached draw lists notice.
+    unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
     zfight: world_zfight::ZFightState,
     /// [`Self::check`] and [`Self::report`] results for verify runs.
@@ -1582,6 +1586,8 @@ impl Default for World {
             crowds: Vec::new(),
             ssr: Some(Default::default()),
             entity_rooms: HashMap::new(),
+            unseen: Default::default(),
+            unseen_rev: 0,
             zfight: Default::default(),
             verify: Default::default(),
             components: Default::default(),

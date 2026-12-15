@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.347 (2026-12-15)
+
+- Invisible bodies: a veil body look turns a character to glass that bends the scene behind it (no shadow), unseen entities for what it holds, and buff icons that report clicks
+
 ## 0.346 (2026-12-15)
 
 - Stage initial mesh and material uploads behind the loading screen, prepare maps and camp scenery on workers, and share HUD image requests.
