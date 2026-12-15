@@ -1540,6 +1540,30 @@ mesmerize, lightning and a druid's root with their sounds, a gallery to try them
 (`SPELL_FX=heal`, `SPELL_FX_POWER=4`, `SPELL_FX_VIEW=side`) and
 `SPELL_FX_BODY=frost` to watch a body look grow.
 
+**Curving spell layers around a moving anchor**
+
+Add an optional `orbit` to a volume, moving particle stream, light or
+sigil. A pair of motes with opposite phases can leave one hand, split in
+flight and meet at the hit. Use the same speed for both. The path moves
+the visual within its phase and leaves the hit time alone.
+
+```json
+{"phase":"travel","at":"projectile","kind":"volume","look":"glow",
+ "radius":[0.06,0.09],"heat":[2,1.4],"flow_scale_m":0.09,
+ "orbit":{"radius":[0,0],"bow":0.28,"turns":0.75,"phase":0.5}}
+```
+
+- The default axis is the flight direction. Use `"axis":"up"` for a
+  horizontal spiral in world space. Phase and turns are in revolutions.
+- The two radii interpolate over the layer. Bow adds a parabolic bulge
+  peaking halfway. Advance moves along the axis. All distances are
+  metres before power scaling.
+- On a volume without a fixed length, `"wake":0.12` connects the head to
+  the point 12% of the path earlier, relative to the same anchor. Use a
+  small taper for a soft tail. This costs one capsule, sampled analytically.
+- For a status give the moving layer a finite duration. For particles
+  use a positive rate so the source keeps moving after the first burst.
+
 **Flowing textures for spells and liquid**
 
 Give a volume or liquid a positive `flow_scale_m` to choose the width of

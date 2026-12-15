@@ -602,6 +602,19 @@ let jet = FxLiquid::water()
 assert!(plume.validate().is_ok() && jet.validate().is_ok());
 ```
 
+For a curling volume, use an orbit on the timeline. See README
+“Curving spell layers around a moving anchor”.
+
+```rust
+use engine::prelude::*;
+let spiral = Fx::from_json(r#"{"layers":[
+  {"phase":"impact","at":"target_feet","duration":0.6,
+   "kind":"volume","look":"mist","radius":[0.12,0.05],
+   "orbit":{"axis":"up","radius":[0.55,0.2],"advance":1,"turns":0.8,"wake":0.1}}
+]}"#, std::path::Path::new(".")).unwrap();
+assert_eq!(spiral.layers.len(), 1);
+```
+
 ### Sizing textures before upload
 
 Apply a chosen material budget once on the loading thread before sharing meshes.

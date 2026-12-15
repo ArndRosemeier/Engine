@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.336 (2026-12-15)
+
+- Spell layers spiral around a hand, projectile or target, and cast effects now grow throughout the charge.
+
 ## 0.335 (2026-12-15)
 
 - Opt into flowing filaments in fire and cloud, fine wavelets and torn foam on liquid, with texture size in metres that holds steady as a shape stretches.

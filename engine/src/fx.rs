@@ -501,6 +501,43 @@ pub enum FxWhat {
     Decal(FxDecalLayer),
 }
 
+/// A turn around an anchor, over one finite layer. Distances are metres
+/// at power 1. Phase and turns are in revolutions, signed for handedness.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxOrbit {
+    #[serde(default)]
+    pub axis: FxAxis,
+    pub radius: [f32; 2],
+    /// Extra reach halfway along the path. Zero endpoints with a positive
+    /// bow let a pair of projectiles split and meet at their destination.
+    #[serde(default)]
+    pub bow: f32,
+    #[serde(default)]
+    pub phase: f32,
+    pub turns: f32,
+    /// Displacement along the axis over the layer's lifetime.
+    #[serde(default)]
+    pub advance: f32,
+    /// A volume can stretch back along this fraction of the path.
+    #[serde(default)]
+    pub wake: f32,
+}
+
+impl FxOrbit {
+    fn point(&self, frame: &Frame, t: f32) -> Vec3 {
+        let r = self.radius[0]
+            + (self.radius[1] - self.radius[0]) * t
+            + self.bow * (4.0 * t * (1.0 - t));
+        let (sin, cos) = (std::f32::consts::TAU * (self.phase + self.turns * t)).sin_cos();
+        // Keep ground spirals level even on steep casts and self casts.
+        match self.axis {
+            FxAxis::Up => Vec3::new(r * cos, self.advance * t, r * sin),
+            FxAxis::Travel => frame.apply([r * cos, r * sin, self.advance * t]),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct FxLayer {
     pub phase: FxPhase,
@@ -515,6 +552,8 @@ pub struct FxLayer {
     /// the target), metres at power 1.
     #[serde(default)]
     pub offset: [f32; 3],
+    #[serde(default)]
+    pub orbit: Option<FxOrbit>,
     #[serde(default)]
     pub fade_in: f32,
     #[serde(default)]
@@ -582,6 +621,27 @@ impl Fx {
             }
             if l.duration.is_some_and(|d| d.is_nan() || d <= 0.0) {
                 return bad(format!("layer {i}: duration must be above 0"));
+            }
+            if let Some(o) = l.orbit {
+                if !o.radius.iter().all(|n| n.is_finite() && *n >= 0.)
+                    || !o.bow.is_finite()
+                    || o.bow < 0.
+                    || !o.phase.is_finite()
+                    || !o.turns.is_finite()
+                    || !o.advance.is_finite()
+                    || !(0.0..=1.0).contains(&o.wake)
+                    || (l.phase == FxPhase::Status && l.duration.is_none())
+                    || !matches!(
+                        l.what,
+                        FxWhat::Volume(_)
+                            | FxWhat::Particles(_)
+                            | FxWhat::Light(_)
+                            | FxWhat::Sigil(_)
+                    )
+                    || (o.wake > 0. && !matches!(&l.what, FxWhat::Volume(v) if v.length.is_none()))
+                {
+                    return bad(format!("layer {i}: orbit needs a finite moving layer, nonnegative radius and bow, and wake in 0..=1 on a volume without length"));
+                }
             }
             match &l.what {
                 FxWhat::Volume(v) => {
@@ -1012,8 +1072,9 @@ impl World {
             // The layer's window on the timeline.
             let (start, end) = match layer.phase {
                 FxPhase::Cast => {
-                    let end = p.impact.map_or(p.stopped.unwrap_or(f32::MAX), |_| p.launch);
-                    (0.0, end)
+                    // The launch time is known while charging. An open-ended
+                    // span would pin every interpolated cast at its first key.
+                    (0.0, p.launch)
                 }
                 FxPhase::Travel => match p.impact {
                     Some(i) => (p.launch, i),
@@ -1041,6 +1102,20 @@ impl World {
                 }
                 continue;
             }
+            // An interrupt shortens visibility, not the authored path.
+            // Hold the last position through the fade and skip future bursts.
+            let span = (end - start).max(1e-3);
+            let mut sample = p.time;
+            let mut end = end;
+            if fizzled {
+                let stop = p.stopped.unwrap();
+                if start >= stop {
+                    self.end_layer(&mut p.live[i], layer);
+                    continue;
+                }
+                sample = stop;
+                end = end.min(stop);
+            }
             let fade_end = end + layer.fade_out;
             if p.time < start {
                 continue;
@@ -1049,8 +1124,7 @@ impl World {
                 self.end_layer(&mut p.live[i], layer);
                 continue;
             }
-            let span = (end - start).max(1e-3);
-            let k = ((p.time - start) / span).clamp(0.0, 1.0);
+            let k = ((sample - start) / span).clamp(0.0, 1.0);
             let mut fade = 1.0;
             if layer.fade_in > 0.0 {
                 fade *= ((p.time - start) / layer.fade_in).clamp(0.0, 1.0);
@@ -1086,7 +1160,16 @@ impl World {
                 }
                 FxAnchor::Between => (flight.0 + flight.1) * 0.5,
             };
-            let at = base + frame.apply(layer.offset) * grow;
+            let mut at = base + frame.apply(layer.offset) * grow;
+            let mut wake = Vec3::ZERO;
+            if let Some(orbit) = layer.orbit {
+                let head = orbit.point(&frame, k);
+                at += head * grow;
+                if orbit.wake > 0. {
+                    // Evaluate the chord analytically, independent of frame rate.
+                    wake = (head - orbit.point(&frame, (k - orbit.wake).max(0.))) * grow;
+                }
+            }
             let travelled = if layer.at == FxAnchor::Projectile {
                 base.distance(flight.0)
             } else {
@@ -1098,6 +1181,7 @@ impl World {
                 layer,
                 LayerState {
                     at,
+                    wake,
                     frame,
                     k,
                     fade,
@@ -1411,6 +1495,7 @@ fn ease_out_back(t: f32) -> f32 {
 
 struct LayerState {
     at: Vec3,
+    wake: Vec3,
     frame: Frame,
     /// 0..1 through the layer's life.
     k: f32,
@@ -1471,7 +1556,10 @@ fn volume_of(v: &FxVolumeLayer, s: &LayerState) -> FxVolume {
     } else {
         length
     };
-    if length > 0.01 {
+    if s.wake.length_squared() > 0.0001 {
+        out = out.capsule(s.wake.normalize(), s.wake.length());
+        out.center -= s.wake * 0.5;
+    } else if length > 0.01 {
         out = out.capsule(axis, length);
         out.center += axis * length * v.shift;
     }
@@ -1645,6 +1733,59 @@ mod tests {
     }"##;
 
     #[test]
+    fn cast_progress_and_orbit_follow_the_same_clock_before_launch() {
+        let json = r#"{"layers":[{"phase":"cast","at":"caster_hand","kind":"volume","fade_out":0.1,
+            "look":"glow","radius":[0.1,0.5],"orbit":{"axis":"up","radius":[1,0],
+            "advance":2,"turns":0.5,"wake":0.5}}]}"#;
+        let fx = Fx::from_json(json, Path::new(".")).unwrap();
+        let mut world = World::new();
+        let h = world
+            .play_fx(&fx, FxPlay::points(Vec3::ZERO, Vec3::Y).cast_time(2.))
+            .unwrap();
+        world.tick_fx(1.);
+        let (_, v) = world.fx_volumes().visible().next().unwrap();
+        assert!((v.radius - 0.4).abs() < 1e-5);
+        assert!((v.center + v.axis * v.half_length).distance(Vec3::new(0., 1., 0.5)) < 1e-5);
+        assert!((v.center - v.axis * v.half_length).distance(Vec3::X) < 1e-5);
+        let center = v.center;
+        world.stop_fx(h);
+        world.tick_fx(0.01);
+        assert!(
+            world
+                .fx_volumes()
+                .visible()
+                .next()
+                .unwrap()
+                .1
+                .center
+                .distance(center)
+                < 1e-5
+        );
+        world.tick_fx(0.11);
+        assert!(!world.fx_player().is_playing(h));
+        assert_eq!(world.fx_volumes().len(), 0);
+        for bad in [
+            json.replace("cast", "status"),
+            json.replace("[1,0]", "[-1,0]"),
+            json.replace("0.5", "1.5"),
+        ] {
+            assert!(Fx::from_json(&bad, Path::new(".")).is_err());
+        }
+    }
+
+    #[test]
+    fn bowed_flight_meets_at_both_ends_even_on_a_vertical_cast() {
+        let orbit: FxOrbit =
+            serde_json::from_str(r#"{"radius":[0,0],"bow":0.4,"turns":-1}"#).unwrap();
+        let frame = Frame::toward(Vec3::Y);
+        for t in [0., 1.] {
+            assert_eq!(orbit.point(&frame, t), Vec3::ZERO);
+        }
+        let mid = orbit.point(&frame, 0.5);
+        assert!((mid.length() - 0.4).abs() < 1e-5 && mid.y.abs() < 1e-5);
+    }
+
+    #[test]
     fn volume_recipes_reject_an_invalid_flow_scale_before_playback() {
         let dir = Path::new(".");
         let json = r#"{"layers":[{"phase":"status","at":"target","kind":"volume",
@@ -1725,6 +1866,7 @@ mod tests {
         };
         assert_eq!(p.burst, 0);
         let sample = LayerState {
+            wake: Vec3::ZERO,
             at: Vec3::ZERO,
             frame: Frame::toward(Vec3::Z),
             k: 0.0,
