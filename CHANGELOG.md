@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.351 (2026-12-16)
+
+- Harbour paving follows the shore, with worn cart tracks, salt-darkened stone and a drain along the warehouses.
+
 ## 0.350 (2026-12-15)
 
 - A console window can no longer freeze the game: what the game prints goes to the console through a background thread, so a click into the console window (which on Windows stops every write until the selection ends) holds only that thread. ENGINE_CONSOLE_RELAY=0 turns it off.

@@ -11,6 +11,7 @@ use super::town::GroundFn;
 use glam::DVec2;
 
 mod deck;
+mod flags;
 
 /// Where a harbour goes: a point on the shore near the town and the way out
 /// to sea from it (a unit vector).
@@ -1381,16 +1382,9 @@ pub fn harbour_mesh(
     let e = |i: usize| (h.edge[i * 2], h.edge[i * 2 + 1]);
     let bk = |i: usize| (h.back[i * 2], h.back[i * 2 + 1]);
     let bed = |x: f64, z: f64| LOWEST.min(height(x, z) - SUNK);
+    flags::lay(&mut o, h, detail);
     for i in 0..n.saturating_sub(1) {
         let ((ax, az), (bx, bz), (cx, cz), (dx, dz)) = (e(i), e(i + 1), bk(i + 1), bk(i));
-        // Paving.
-        o.quad(
-            [[ax, y, az], [bx, y, bz], [cx, y, cz], [dx, y, dz]],
-            [0.0, 1.0, 0.0],
-            [[ax, az], [bx, bz], [cx, cz], [dx, dz]],
-            BuildingMat::Flags,
-            PAVING,
-        );
         // The face to the sea, down past the bed.
         let fx = (h.out[i * 2] + h.out[i * 2 + 2]) / 2.0;
         let fz = (h.out[i * 2 + 1] + h.out[i * 2 + 3]) / 2.0;
