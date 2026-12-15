@@ -283,11 +283,7 @@ impl Renderer {
                     });
                     bound_read_only = Some(read_only);
                 }
-                pass.set_bind_group(1, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(mesh.level(level), 0, 0..1);
+                gpu.draw_mesh(pass, mesh, level);
             }
         }
         if space == SpaceId::DEFAULT {
@@ -303,7 +299,9 @@ impl Renderer {
         {
             for i in 0..self.draw_custom.len() {
                 let draw = self.draw_custom[i];
-                let (TransparentDraw::Mesh(id) | TransparentDraw::Batch(id)) = draw;
+                let (TransparentDraw::Mesh(id) | TransparentDraw::Batch(id)) = draw else {
+                    unreachable!("custom materials are static meshes")
+                };
                 if !entity_in_space(world, id, space) {
                     continue;
                 }
@@ -326,6 +324,7 @@ impl Renderer {
                 pass.set_bind_group(1, albedo, &[]);
                 pass.set_bind_group(2, &custom.bind, &[]);
                 match draw {
+                    TransparentDraw::Strands(_) => unreachable!(),
                     TransparentDraw::Mesh(_) => {
                         let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
                         submit_mesh_draw(
@@ -424,6 +423,24 @@ impl Renderer {
         // Far to near, single meshes and instanced batches together.
         for i in 0..self.transparent_order.len() {
             match self.transparent_order[i] {
+                TransparentDraw::Strands(id) => {
+                    let gpu = &self.gpu_skinned[&id];
+                    let level = if stamp {
+                        self.skin_level_of(gpu.bounds)
+                    } else {
+                        0
+                    };
+                    pass.set_pipeline(if portal_mask {
+                        &self.skinned.fringe_portal
+                    } else {
+                        &self.skinned.fringe
+                    });
+                    pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
+                    for mesh in gpu.meshes.iter().filter(|m| m.fringe) {
+                        gpu.draw_mesh(pass, mesh, level);
+                    }
+                    pass.set_pipeline(transparent_pipeline);
+                }
                 TransparentDraw::Mesh(id) => {
                     if !entity_in_space(world, id, space) {
                         continue;

@@ -2600,11 +2600,16 @@ see them. A glTF file says it with the standard extensions
 (`KHR_materials_diffuse_transmission` for skin, `KHR_materials_anisotropy`
 for hair, `KHR_materials_sheen` for cloth); a game can set it on a loaded
 model by material name: `hero.set_look("skin", SurfaceLook::skin())`.
-Without MSAA (the default with TAA), see-through texels on characters (hair
-cards, lashes, brows) are cut at a threshold that changes per pixel and
-frame, so TAA blends strands' soft edges and thin tips instead of a hard
-cut at half.
 
+**Two-pass skinned hair.** Give the cards a strand look with
+`hero.set_look("hair", SurfaceLook::hair())`. Their texture and vertex
+alpha multiply. Values of 0.60 and above write opaque colour, depth and
+motion together. Values above 0.02 and below 0.60 blend over the finished
+opaque scene without writing depth. This works with TAA, MSAA and through
+portals. The transparent queue orders characters and glass far to near.
+Cards within one character use authored triangle order. Opaque hair
+meshes keep the solid path. Other cutouts retain temporal dithering or
+MSAA coverage. Distant agents baked into crowds keep their single pass.
 
 ### Age: moss, lichen and rain stains
 

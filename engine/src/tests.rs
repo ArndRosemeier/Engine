@@ -4912,7 +4912,7 @@ mod transparency_order {
         let mut draws = vec![
             (Vec3::new(0.0, 0.0, 2.0), TransparentDraw::Mesh(id(1))),
             (Vec3::new(0.0, 0.0, 9.0), TransparentDraw::Batch(id(2))),
-            (Vec3::new(0.0, 0.0, 5.0), TransparentDraw::Mesh(id(3))),
+            (Vec3::new(0.0, 0.0, 5.0), TransparentDraw::Strands(id(3))),
             (Vec3::new(0.0, 5.0, 0.0), TransparentDraw::Mesh(id(4))),
         ];
         back_to_front(Vec3::ZERO, &mut draws);
@@ -4921,7 +4921,7 @@ mod transparency_order {
             order,
             vec![
                 TransparentDraw::Batch(id(2)),
-                TransparentDraw::Mesh(id(3)),
+                TransparentDraw::Strands(id(3)),
                 TransparentDraw::Mesh(id(4)),
                 TransparentDraw::Mesh(id(1)),
             ],
@@ -4935,7 +4935,7 @@ mod transparency_order {
             vec![
                 TransparentDraw::Mesh(id(4)),
                 TransparentDraw::Mesh(id(1)),
-                TransparentDraw::Mesh(id(3)),
+                TransparentDraw::Strands(id(3)),
                 TransparentDraw::Batch(id(2)),
             ]
         );

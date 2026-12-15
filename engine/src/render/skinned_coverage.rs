@@ -26,9 +26,28 @@ fn skinned_cutouts_keep_their_coverage_over_an_opaque_surface() {
     eprintln!("Testing on {:?}", adapter.get_info());
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     for samples in [1, 4] {
+        // The red wisp (40%) and the darker crossing one (30%) are
+        // both in front of green. A depth-writing fringe loses the latter.
+        for prepass in [false, true] {
+            let rgba = draw(&device, &queue, samples, 0, prepass, true);
+            let at = |x: usize| &rgba[(32 * 64 + x) * 4..][..3];
+            assert_eq!(at(3), [0, 255, 0], "clear texels pass through");
+            assert_eq!(at(12), [255, 0, 0], "opaque lock owns depth");
+            assert!(
+                at(21)[0].abs_diff(102) <= 1 && at(21)[1].abs_diff(153) <= 1,
+                "{:?}",
+                at(21)
+            );
+            assert!(
+                at(32)[1].abs_diff(107) <= 2,
+                "both fringes blend: {:?}",
+                at(32)
+            );
+            assert!(rgba.chunks_exact(4).all(|p| p[2] == 0));
+        }
         for frame in [0, 1] {
-            let reference = draw(&device, &queue, samples, frame, false);
-            let actual = draw(&device, &queue, samples, frame, true);
+            let reference = draw(&device, &queue, samples, frame, false, false);
+            let actual = draw(&device, &queue, samples, frame, true, false);
             let visible = reference.chunks_exact(4).filter(|p| p[0] > 0).count();
             assert!(visible > 200 && visible < 3000, "{visible} ribbon pixels");
             let mismatch = actual
@@ -52,6 +71,7 @@ fn draw(
     samples: u32,
     frame: u32,
     prepass: bool,
+    strands: bool,
 ) -> Vec<u8> {
     let src = format!(
         r#"
@@ -63,7 +83,12 @@ fn draw(
         {SKIN_SURFACE}
         @fragment
         fn flat_color(v: VsOut) -> @location(0) vec4f {{
-            let c = skin_texel(v.uv, dpdx(v.uv), dpdy(v.uv), v.color.a, v.clip.xy);
+            let c = skin_texel(v.uv, dpdx(v.uv), dpdy(v.uv), v.color.a, v.clip.xy, {strands}, false);
+            return vec4f(c.rgb * v.color.rgb, c.a);
+        }}
+        @fragment
+        fn wisp(v: VsOut) -> @location(0) vec4f {{
+            let c = skin_texel(v.uv, dpdx(v.uv), dpdy(v.uv), v.color.a, v.clip.xy, true, true);
             return vec4f(c.rgb * v.color.rgb, c.a);
         }}
     "#,
@@ -73,8 +98,12 @@ fn draw(
         label: None,
         source: wgpu::ShaderSource::Wgsl(src.into()),
     });
-    let targets = [Some(FORMAT.into())];
-    let pipeline = |depth: bool, write: bool| {
+    let pipeline = |depth: bool, write: bool, fringe: bool| {
+        let targets = [Some(wgpu::ColorTargetState {
+            format: FORMAT,
+            blend: fringe.then_some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
@@ -94,7 +123,7 @@ fn draw(
             },
             fragment: (!depth).then_some(wgpu::FragmentState {
                 module: &module,
-                entry_point: Some("flat_color"),
+                entry_point: Some(if fringe { "wisp" } else { "flat_color" }),
                 targets: &targets,
                 compilation_options: Default::default(),
             }),
@@ -109,7 +138,7 @@ fn draw(
             multisample: wgpu::MultisampleState {
                 count: samples,
                 mask: !0,
-                alpha_to_coverage_enabled: samples > 1 && !depth,
+                alpha_to_coverage_enabled: samples > 1 && !depth && !fringe,
             },
             multiview: None,
             cache: None,
@@ -149,12 +178,25 @@ fn draw(
     let mut vertices = Vec::new();
     // Front to back: invisible card, moving thin red hair ribbon, darker
     // crossing lock, then a green opaque surface. Clear colour is blue.
-    for (z, x0, x1, color, repeats) in [
-        (0.9, -1.0, 1.0, [0.0, 0.0, 1.0, 0.0], 1.0),
-        (0.8, -0.75, 0.25, [1.0, 0.0, 0.0, 0.8], 48.0),
-        (0.6, -0.25, 0.75, [0.5, 0.0, 0.0, 0.6], 4.0),
-        (0.2, -1.0, 1.0, [0.0, 1.0, 0.0, 1.0], 0.0),
-    ] {
+    let layers = if strands {
+        [
+            (0.9, -1.0, 1.0, [0.0, 0.0, 1.0, 0.01], 0.0),
+            (0.8, -0.75, -0.5, [1.0, 0.0, 0.0, 0.6], 0.0),
+            (0.7, -0.75, 0.25, [1., 0., 0., 0.4], 0.),
+            (0.6, -0.25, 0.75, [0.5, 0., 0., 0.3], 0.),
+            (0.2, -1.0, 1.0, [0.0, 1.0, 0.0, 1.0], 0.0),
+        ]
+        .as_slice()
+    } else {
+        [
+            (0.9, -1.0, 1.0, [0.0, 0.0, 1.0, 0.0], 1.0),
+            (0.8, -0.75, 0.25, [1.0, 0.0, 0.0, 0.8], 48.0),
+            (0.6, -0.25, 0.75, [0.5, 0.0, 0.0, 0.6], 4.0),
+            (0.2, -1.0, 1.0, [0.0, 1.0, 0.0, 1.0], 0.0),
+        ]
+        .as_slice()
+    };
+    for &(z, x0, x1, color, repeats) in layers {
         for (x, y) in [(0., 0.), (1., 0.), (0., 1.), (1., 0.), (1., 1.), (0., 1.)] {
             let shift = if z > 0.5 {
                 frame as f32 * y * 0.17
@@ -216,17 +258,25 @@ fn draw(
             ..Default::default()
         });
         pass.set_vertex_buffer(0, pos.slice(..));
-        for (solid, range) in [(false, 0..18), (true, 18..24)] {
+        let end = positions.len() as u32;
+        for (solid, fringe, range) in [
+            (false, false, 0..end - 6),
+            (true, false, end - 6..end),
+            (false, true, 0..end - 6),
+        ] {
+            if fringe && !strands {
+                continue;
+            }
             let covered = prepassed(solid, prepass);
             if depth_only {
                 if covered {
-                    pass.set_pipeline(&pipeline(true, true));
+                    pass.set_pipeline(&pipeline(true, true, false));
                     pass.set_vertex_buffer(1, inst.slice(..));
                     pass.draw(range, 0..1);
                 }
                 continue;
             }
-            let pipe = pipeline(false, !covered);
+            let pipe = pipeline(false, !covered && !fringe, fringe);
             let empty = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipe.get_bind_group_layout(0),

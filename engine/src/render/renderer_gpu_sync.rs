@@ -1266,6 +1266,7 @@ impl Renderer {
         self.draw_custom.clear();
         for &draw in &self.source_custom {
             let (id, gpu) = match draw {
+                TransparentDraw::Strands(_) => unreachable!("custom materials are static meshes"),
                 TransparentDraw::Mesh(id) => (id, self.gpu_meshes.get(&id)),
                 TransparentDraw::Batch(id) => {
                     (id, self.gpu_instance_batches.get(&id).map(|b| &b.gpu))
@@ -1275,11 +1276,11 @@ impl Renderer {
                 self.draw_custom.push(draw);
             }
         }
-        self.sort_transparent();
+        self.sort_transparent(world, space, frustum_cull);
     }
 
     /// See-through draws far to near, so each blends over what is behind it.
-    fn sort_transparent(&mut self) {
+    fn sort_transparent(&mut self, world: &World, space: SpaceId, frustum_cull: bool) {
         use super::{back_to_front, TransparentDraw};
         let centre = |gpu: &GpuMesh| gpu.bounds.map_or(glam::Vec3::ZERO, |b| b.centre);
         let mut keyed: Vec<(glam::Vec3, TransparentDraw)> = self
@@ -1293,6 +1294,19 @@ impl Renderer {
                 )
             }))
             .collect();
+        for (&id, anim) in world.animated_entities() {
+            if anim.space() != space || world.room_hidden(id) {
+                continue;
+            }
+            let Some(gpu) = self.gpu_skinned.get(&id) else {
+                continue;
+            };
+            if (!frustum_cull || self.frustum.intersects(gpu.bounds))
+                && gpu.meshes.iter().any(|m| m.fringe)
+            {
+                keyed.push((gpu.bounds.centre, TransparentDraw::Strands(id)));
+            }
+        }
         back_to_front(self.view_eye, &mut keyed);
         self.transparent_order.clear();
         self.transparent_order

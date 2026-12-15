@@ -1247,7 +1247,7 @@ pub struct Renderer {
     gpu_custom: custom::Materials,
     /// Fixed-step runs wait for worker results (see `set_wait_for_workers`).
     wait_for_workers: bool,
-    /// `draw_transparent` and `batch_transparent` together, farthest first.
+    /// Glass, instanced transparency and animated fringes, farthest first.
     transparent_order: Vec<TransparentDraw>,
     batch_water: Vec<EntityId>,
     gpu_stats: GpuFrameStats,
@@ -1924,9 +1924,10 @@ struct Bindless {
     pipes: pipeline::BindlessPipelines,
 }
 
-/// One see-through draw: a single mesh or an instanced batch.
+/// One see-through draw, sorted with the other surfaces in this view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TransparentDraw {
+    Strands(EntityId),
     Mesh(EntityId),
     Batch(EntityId),
 }
@@ -1937,6 +1938,7 @@ pub(crate) fn back_to_front(eye: glam::Vec3, draws: &mut [(glam::Vec3, Transpare
     let key = |d: &TransparentDraw| match *d {
         TransparentDraw::Mesh(id) => (id.raw(), 0),
         TransparentDraw::Batch(id) => (id.raw(), 1),
+        TransparentDraw::Strands(id) => (id.raw(), 2),
     };
     draws.sort_by(|a, b| {
         b.0.distance_squared(eye)

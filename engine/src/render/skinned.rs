@@ -586,11 +586,21 @@ fn vs_depth_solid(v: DepthSolidIn) -> @builtin(position) @invariant vec4<f32> {
     return u.view_proj * world;
 }
 
-// One alpha decision for shaded fragments and their motion. Only the shaded
-// pass can turn alpha into the hardware's per-sample coverage under MSAA.
-fn skin_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex_a: f32, pixel: vec2<f32>) -> vec4<f32> {
+// The colour and velocity passes agree on which hair texels own depth.
+// The fringe only contributes colour, after the opaque scene and sky.
+const STRAND_CORE: f32 = 0.60;
+fn skin_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, vertex_a: f32, pixel: vec2<f32>, strands: bool, fringe: bool) -> vec4<f32> {
     let texel = textureSampleGrad(albedo_tex, albedo_sampler, uv, dx, dy);
     let alpha = vertex_a * texel.a;
+    if fringe {
+        if alpha <= 0.02 || alpha >= STRAND_CORE { discard; }
+        return vec4<f32>(texel.rgb, alpha);
+    }
+    if strands {
+        if alpha < STRAND_CORE { discard; }
+        // Full sample coverage in the depth-writing pass, also with MSAA.
+        return vec4<f32>(texel.rgb, 1.0);
+    }
     if SKIN_ALPHA_DITHER {
         let hash = fract(dot(floor(pixel), vec2<f32>(0.06711056, 0.00583715)));
         let cut = fract(52.9829189 * hash + u.dither_frame * 0.618034);
@@ -683,6 +693,15 @@ fn eye_surface(uv: vec2<f32>, p: vec3<f32>, n: vec3<f32>, dp_x: vec3<f32>, dp_y:
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_skin(in, front, false);
+}
+
+@fragment
+fn fs_fringe(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return shade_skin(in, front, true);
+}
+
+fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     // Derivatives in uniform control flow before the alpha discard below.
     let dp_x = dpdx(in.world_p);
     let dp_y = dpdy(in.world_p);
@@ -730,7 +749,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if any(mat.scatter.rgb > vec3<f32>(0.0)) {
         curvature = length(fwidth(geo_n)) / max(length(abs(dp_x) + abs(dp_y)), 1e-6);
     }
-    let texel = skin_texel(tex_uv, duv_x, duv_y, in.color.a, in.clip.xy);
+    let texel = skin_texel(tex_uv, duv_x, duv_y, in.color.a, in.clip.xy, mat.strand.x > 0.0, fringe);
     let base = vec4<f32>(in.color.rgb * texel.rgb * eye_occ, texel.a);
     let lod_k = exp2(u.weathering.w);
     let duv_x_lod = duv_x * lod_k;
@@ -823,7 +842,7 @@ fn vs_velocity(v: VelIn) -> VelOut {
 // motion lands only where the strand was drawn.
 @fragment
 fn fs_velocity(in: VelOut) -> @location(0) vec4<f32> {
-    _ = skin_texel(in.uv, dpdx(in.uv), dpdy(in.uv), in.color_a, in.clip.xy);
+    _ = skin_texel(in.uv, dpdx(in.uv), dpdy(in.uv), in.color_a, in.clip.xy, mat.strand.x > 0.0, false);
     let cur = in.cur.xy / in.cur.w;
     let prev = in.prev.xy / in.prev.w;
     return vec4<f32>((cur - prev) * vec2<f32>(0.5, -0.5), 0.0, 1.0);
@@ -903,6 +922,8 @@ pub struct SkinnedPipelines {
     /// After a depth prepass: same shading, depth test only (restores Early-Z).
     pub opaque_nowrite: wgpu::RenderPipeline,
     pub opaque_portal: wgpu::RenderPipeline,
+    pub fringe: wgpu::RenderPipeline,
+    pub fringe_portal: wgpu::RenderPipeline,
     /// Solid depth-only prepass (`fragment: None`, no albedo bind or texture fetch).
     pub depth_prepass_solid: wgpu::RenderPipeline,
     /// Writes motion vectors for cutout submeshes (none under MSAA).
@@ -967,10 +988,14 @@ pub fn create_skinned_pipelines(
         push_constant_ranges: &[],
     });
 
-    let make_shaded = |label: &str, depth_stencil: wgpu::DepthStencilState| {
+    let make_shaded = |label: &str, depth_stencil: wgpu::DepthStencilState, fringe: bool| {
         let color_targets = [Some(wgpu::ColorTargetState {
             format,
-            blend: Some(wgpu::BlendState::REPLACE),
+            blend: Some(if fringe {
+                wgpu::BlendState::ALPHA_BLENDING
+            } else {
+                wgpu::BlendState::REPLACE
+            }),
             write_mask: wgpu::ColorWrites::ALL,
         })];
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -988,7 +1013,7 @@ pub fn create_skinned_pipelines(
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(if fringe { "fs_fringe" } else { "fs_main" }),
                 targets: &color_targets,
                 compilation_options: Default::default(),
             }),
@@ -999,8 +1024,8 @@ pub fn create_skinned_pipelines(
                 ..Default::default()
             },
             depth_stencil: Some(depth_stencil),
-            // The shaded passes turn alpha into coverage.
-            multisample: super::stencil::scene_multisample(true),
+            // Blended alpha must never also modulate the MSAA sample mask.
+            multisample: super::stencil::scene_multisample(!fringe),
             multiview: None,
             cache: crate::render::pipeline_cache::get(device).as_ref(),
         })
@@ -1009,14 +1034,27 @@ pub fn create_skinned_pipelines(
     let opaque = make_shaded(
         "skinned-opaque",
         super::stencil::scene_depth_stencil_unmasked(),
+        false,
     );
     let opaque_nowrite = make_shaded(
         "skinned-opaque-nowrite",
         super::stencil::scene_depth_stencil_unmasked_write(false),
+        false,
     );
     let opaque_portal = make_shaded(
         "skinned-opaque-portal",
         super::stencil::scene_depth_stencil_masked(),
+        false,
+    );
+    let fringe = make_shaded(
+        "skinned-fringe",
+        super::stencil::scene_depth_stencil_unmasked_write(false),
+        true,
+    );
+    let fringe_portal = make_shaded(
+        "skinned-fringe-portal",
+        super::stencil::scene_depth_stencil_masked_write(false),
+        true,
     );
     let depth_prepass_solid = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("skinned-depth-prepass-solid"),
@@ -1136,6 +1174,8 @@ pub fn create_skinned_pipelines(
         opaque,
         opaque_nowrite,
         opaque_portal,
+        fringe,
+        fringe_portal,
         depth_prepass_solid,
         velocity,
         velocity_solid,
@@ -1157,6 +1197,8 @@ pub struct GpuSkinnedMesh {
     /// opaque albedo map), enabling `fragment: None` depth prepass and
     /// early-Z motion vectors.
     pub solid: bool,
+    /// Only alpha-bearing strand materials need the second draw.
+    pub fringe: bool,
     /// Each detail level's indices in `index_buf` (level 0 the mesh).
     levels: [std::ops::Range<u32>; 4],
     pub albedo_bind: wgpu::BindGroup,
@@ -1284,6 +1326,7 @@ impl GpuSkinnedMesh {
             }),
             usage: wgpu::BufferUsages::INDEX,
         });
+        let fringe = !solid && material.1.look.strands > 0.;
         let (material, maps) = GpuMaterial::shared(
             device,
             queue,
@@ -1301,6 +1344,7 @@ impl GpuSkinnedMesh {
             vertex_offset,
             vertex_count,
             solid,
+            fringe,
             levels,
             albedo_bind: material.bind,
             _maps: maps,
@@ -1872,6 +1916,15 @@ impl GpuSkinnedEntity {
             state: SkinFrameState::new(transform),
             params_scratch: params,
         }
+    }
+
+    /// Both colour passes use the same deformation and triangle selection.
+    pub fn draw_mesh(&self, pass: &mut wgpu::RenderPass<'_>, mesh: &GpuSkinnedMesh, level: usize) {
+        pass.set_bind_group(1, &mesh.albedo_bind, &[]);
+        pass.set_vertex_buffer(0, self.deformed_cur_slice(mesh));
+        pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
+        pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(mesh.level(level), 0, 0..1);
     }
 
     /// Byte slice of `mesh`'s current deformed vertices in `deformed[cur_slot]`.
