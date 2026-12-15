@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.339 (2026-12-15)
+
+- Bald cypress: a swamp tree on a flared, fluted foot, hung with curtains of Spanish moss
+
 ## 0.338 (2026-12-15)
 
 - Footstep moments measured from each walk or run clip (AnimatedModel::footfalls), so steps sound where the feet land

@@ -569,6 +569,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Fen and swamp trees the opposite of pristine: hung with moss, lichen-crusted, thin sickly crowns, dead snags, mossy logs; fire-charred trunks, stumps and logs (`tree_model_decayed`, `Decay::fen()`, `Decay::dead()`, `Decay::char_m`, `deadwood_model_mossy`, `deadwood_model_charred`) | README "Engine modules" (`vegetation`), `examples/vegetation` (`ENGINE_VEG_NEW=9`) |
 | Weeping willows whose tresses hang to the ground, near and far (`TreeSpecies::Willow`) | `examples/vegetation` (`ENGINE_VEG_NEW=6`) |
 | Mediterranean trees: umbrella-crowned stone pines and silver-green, twisted olives (`TreeSpecies::StonePine`, `TreeSpecies::Olive`) | `examples/vegetation` (`ENGINE_VEG_NEW=12`) |
+| Swamp trees: bald cypresses on hugely flared, fluted feet, shrouded in curtains of grey Spanish moss that end above the water (`TreeSpecies::BaldCypress`, with `Decay::fen()`) | `examples/vegetation` (`ENGINE_VEG_NEW=13`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
 | Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `engine/src/rng.rs` |

@@ -15,7 +15,8 @@
 //! `ENGINE_VEG_NEW=9` at a fen wood: mossy, sickly oaks and willows, dead
 //! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
 //! the fen wood far off, `ENGINE_VEG_NEW=11` up into a fen oak's moss and
-//! `ENGINE_VEG_NEW=12` at stone pines and olives.
+//! `ENGINE_VEG_NEW=12` at stone pines and olives, `ENGINE_VEG_NEW=13` at bald
+//! cypresses in a swamp, hung with moss.
 use engine::prelude::*;
 
 fn env(name: &str, default: f32) -> f32 {
@@ -217,6 +218,36 @@ fn main() -> EngineResult<()> {
                 let id = world.spawn_lod(model.lod_levels())?;
                 world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 97.0)?])?;
             }
+            // A swamp of bald cypresses (view ENGINE_VEG_NEW=13): two hung
+            // with moss, one bare.
+            for (i, (decay, x, z)) in [
+                (
+                    Decay {
+                        moss: 1.0,
+                        sparse: 0.35,
+                        ..Decay::fen()
+                    },
+                    676.0,
+                    40.0,
+                ),
+                (
+                    Decay {
+                        moss: 0.7,
+                        sparse: 0.2,
+                        ..Decay::fen()
+                    },
+                    692.0,
+                    52.0,
+                ),
+                (Decay::default(), 708.0, 38.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let model = tree_model_decayed(TreeSpecies::BaldCypress, 50 + i as u32, &decay)?;
+                let id = world.spawn_lod(model.lod_levels())?;
+                world.set_lod_places(id, &[Place::at(x, 0.0, z)?.yaw_deg(i as f32 * 113.0)?])?;
+            }
             // Rocks: every shape twice in front, then strewn through the wood.
             for (i, shape) in RockShape::ALL.iter().enumerate() {
                 for seed in 0..2u32 {
@@ -309,7 +340,10 @@ fn main() -> EngineResult<()> {
         let x = -70.0 + (t * 0.03).sin() * 60.0;
         if let Some(which) = std::env::var_os("ENGINE_VEG_NEW") {
             // The newest species, spruce and fir (1), or the trees in bloom (2).
-            if which == "12" {
+            if which == "13" {
+                // The bald cypresses, whole, from standing height.
+                world.look_first_person(Vec3::new(692.0, 2.0, 6.0), 0.0, 14.0);
+            } else if which == "12" {
                 // The Mediterranean grove: olives in front, stone pines behind.
                 world.look_first_person(Vec3::new(620.0, 2.2, 6.0), 0.0, 9.0);
             } else if which == "11" {
