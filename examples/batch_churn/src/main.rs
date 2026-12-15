@@ -29,6 +29,8 @@ fn main() -> EngineResult<()> {
     let mut n = 0u32;
     let mut batch: Option<EntityId> = None;
     let mut rounds = 0u32;
+    let mut tile = None;
+    let mut house = None;
     Engine::run("batch churn", move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(15.0)));
@@ -46,6 +48,33 @@ fn main() -> EngineResult<()> {
                 let proto = world.spawn_instanced(lamp()?);
                 world.set_instances(proto, &row(8, 5.0))?;
                 batch = Some(proto);
+            }
+            7 | 17 => {
+                let copy = world.spawn_instanced_like(batch.expect("lamp model"))?;
+                world.set_instances(copy, &row(4, 9.0))?;
+                if let Some(old) = tile.replace(copy) {
+                    world.despawn(old);
+                }
+            }
+            8 => {
+                let id = world.spawn_lod_prepared(vec![
+                    (lamp()?.prepare(), 50.0),
+                    (lamp()?.prepare(), 3000.0),
+                ])?;
+                world.set_lod_places(id, &[Place::new(900.0, 0.0, 0.0)])?;
+                world.set_lod_detail_unload(id, true)?;
+                world.check("the streamed detail parks", world.lod_parked().0 == 1);
+                house = Some(id);
+            }
+            12 => {
+                let id = house.expect("streamed house");
+                world.set_lod_detail_unload(id, false)?;
+                world.set_lod_places(id, &row(1, 1.0))?;
+                world.check("the close level returns", world.lod_parked().0 == 0);
+            }
+            22 => {
+                world.despawn(tile.take().expect("tile copy"));
+                world.despawn_lod(house.take().expect("streamed house"));
             }
             // A touch: the same batch gets other places (updated in place).
             CHANGE => {

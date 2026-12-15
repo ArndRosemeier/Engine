@@ -105,7 +105,7 @@ impl World {
             },
         );
         self.order.push(id);
-        self.bump_render_epoch();
+        self.spawned_member(id);
         Ok(id)
     }
 
@@ -131,7 +131,7 @@ impl World {
         );
         self.order.push(id);
         self.cpu_meshes.spawned(id);
-        self.spawned_plain(id);
+        self.spawned_member(id);
         id
     }
 
@@ -162,7 +162,7 @@ impl World {
         );
         self.order.push(id);
         self.cpu_meshes.spawned(id);
-        self.bump_render_epoch();
+        self.spawned_member(id);
         id
     }
 
@@ -274,10 +274,10 @@ impl World {
         self.physics.remove(id);
         let removed = self.entities.remove(&id);
         let removed_static = removed.is_some();
-        // A plain mesh the renderer can drop on its own (see `despawned`).
-        let plain = removed
+        let prototype = removed.as_ref().and_then(|e| e.instance_of);
+        let incremental = removed
             .as_ref()
-            .is_some_and(|e| !e.instanced && e.instance_of.is_none());
+            .is_some_and(|e| !e.instanced || self.batched_instances());
         if let Some(tid) = removed.and_then(|e| e.albedo) {
             if self.auto_textures.contains(&tid) {
                 self.texture_sweep = true;
@@ -299,8 +299,8 @@ impl World {
         self.anchored_chunks.retain(|_, c| c.entity != id);
         let linked = self.portals.iter().any(|p| p.a() == id || p.b() == id);
         self.portals.retain(|p| p.a() != id && p.b() != id);
-        if plain && !linked {
-            self.despawned_plain(id);
+        if incremental && !linked {
+            self.despawned_member(id, prototype);
         } else if removed_static || linked {
             self.bump_render_epoch();
         }
@@ -321,6 +321,7 @@ impl World {
         if self.render_origin == origin {
             return Ok(());
         }
+        self.ground.mark_rebuild();
         self.render_origin = origin;
         let places: Vec<(EntityId, GlobalPlace)> = self
             .anchored_entities

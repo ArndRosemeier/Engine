@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.345 (2026-12-15)
+
+- Stream town buildings and shared scenery without rebuilding the whole scene or refreshing distant foot placement.
+
 ## 0.344 (2026-12-15)
 
 - Reuse instance culling buffers when only positions or visibility change. Share large draw lists across frame workers.

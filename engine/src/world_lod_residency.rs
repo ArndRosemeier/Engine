@@ -317,7 +317,13 @@ impl World {
                 set.assigned_zone = None;
             }
         }
-        self.bump_render_epoch();
+        // The CPU mesh used for ground tests stays available while parked.
+        // GPU batches consume the exact replacements from take_remeshed.
+        if self.batched_instances() {
+            self.scene_epoch += 1;
+        } else {
+            self.bump_render_epoch();
+        }
     }
 }
 
@@ -340,6 +346,34 @@ mod tests {
             .unwrap();
         world.set_lod_detail_unload(id, true).unwrap();
         id
+    }
+
+    #[test]
+    fn streaming_reports_only_affected_owners_and_levels() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let epoch = world.render_epoch();
+        let town = house(&mut world, 900.);
+        let levels = world.lod_levels(town).unwrap();
+        assert_eq!(world.take_members().0, levels);
+        assert_eq!(world.take_remeshed()[0].0, levels[0]);
+        world.set_lod_detail_unload(town, false).unwrap();
+        assert_eq!(world.take_remeshed()[0].0, levels[0]);
+        let tile = world
+            .spawn_lod_like(town, &[Place::new(7., 0., 0.)])
+            .unwrap();
+        let copies = world.lod_levels(tile).unwrap();
+        assert_eq!(world.take_members().0, copies);
+        world.despawn_lod(tile);
+        let departures = world.take_members().1;
+        assert_eq!(departures.len(), levels.len());
+        for (i, d) in departures.iter().enumerate() {
+            assert_eq!(d.id, copies[i]);
+            assert_eq!(d.prototype, Some(levels[i]));
+        }
+        world.despawn_lod(town);
+        assert_eq!(world.take_members().1.len(), levels.len());
+        assert_eq!(world.render_epoch(), epoch);
     }
 
     #[test]

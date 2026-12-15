@@ -939,6 +939,13 @@ pub enum SurfaceMaterialRef {
     Custom(crate::custom_material::CustomMaterialId),
 }
 
+/// A streamed mesh no longer present when the renderer consumes membership.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Departure {
+    pub id: EntityId,
+    pub prototype: Option<EntityId>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Entity {
     /// The mesh as built. Empty once [`Self::released`] is set.
@@ -1126,15 +1133,16 @@ pub struct World {
     /// just these (their instance buffers and GPU scene rows) instead of
     /// walking every entity. May hold an id twice, or a despawned one.
     touched: Vec<EntityId>,
-    /// Plain meshes spawned since the renderer last synced (see
+    /// Mutate only via spawned_member, despawned_member and take_members.
+    /// Mesh owners and their copies spawned since the renderer last synced (see
     /// [`Self::take_members`]); the renderer adds just these instead of
     /// rebuilding everything. Changes to one of them before that sync need
     /// no render epoch: the renderer reads them when it adds it.
     spawned: Vec<EntityId>,
     /// `spawned` as a set, for those changes.
     fresh: HashSet<EntityId>,
-    /// Plain meshes despawned since the renderer last synced.
-    despawned: Vec<EntityId>,
+    /// Departures retain the shared prototype so its batch can remove the slot.
+    despawned: Vec<Departure>,
     /// Moves with every change to what is drawn: the render epoch, touches,
     /// meshes spawned or despawned (the z-fighting watch rescans).
     scene_epoch: u64,
@@ -1758,7 +1766,6 @@ impl World {
         self.spawned.clear();
         self.fresh.clear();
         self.despawned.clear();
-        self.ground.mark_rebuild();
         self.render_epoch = self
             .render_epoch
             .checked_add(1)
@@ -1810,11 +1817,13 @@ impl World {
         self.instance_submit == InstanceSubmit::GpuIndirect
     }
 
-    /// Notes a plain mesh just spawned (see `spawned`).
+    /// Notes a mesh just spawned (see `spawned`).
     #[track_caller]
-    pub(super) fn spawned_plain(&mut self, id: EntityId) {
+    pub(super) fn spawned_member(&mut self, id: EntityId) {
         self.ground.mark_dirty(id);
-        if self.spawned.len() >= TOUCHED_LIMIT {
+        if self.spawned.len() >= TOUCHED_LIMIT
+            || (!self.batched_instances() && self.entities[&id].instanced)
+        {
             self.bump_render_epoch();
             return;
         }
@@ -1823,17 +1832,16 @@ impl World {
         self.fresh.insert(id);
     }
 
-    /// Notes a plain mesh just despawned (see `despawned`).
+    /// Notes a mesh just despawned (see `despawned`).
     #[track_caller]
-    pub(super) fn despawned_plain(&mut self, id: EntityId) {
-        self.ground.mark_dirty(id);
+    pub(super) fn despawned_member(&mut self, id: EntityId, prototype: Option<EntityId>) {
         if self.despawned.len() >= TOUCHED_LIMIT {
             self.bump_render_epoch();
             return;
         }
         self.scene_epoch += 1;
         self.fresh.remove(&id);
-        self.despawned.push(id);
+        self.despawned.push(Departure { id, prototype });
     }
 
     /// Something that decides how entity `id` is drawn changed (its
@@ -1842,15 +1850,14 @@ impl World {
     #[track_caller]
     pub(super) fn redraw(&mut self, id: EntityId) {
         self.scene_epoch += 1;
-        self.ground.mark_dirty(id);
         if !self.fresh.contains(&id) {
             self.bump_render_epoch();
         }
     }
 
-    /// The plain meshes spawned and despawned since the last call, for the
+    /// The meshes spawned and despawned since the last call, for the
     /// renderer. An id may be in both (spawned, then despawned).
-    pub(crate) fn take_members(&mut self) -> (Vec<EntityId>, Vec<EntityId>) {
+    pub(crate) fn take_members(&mut self) -> (Vec<EntityId>, Vec<Departure>) {
         self.fresh.clear();
         (
             std::mem::take(&mut self.spawned),

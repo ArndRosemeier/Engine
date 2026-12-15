@@ -703,7 +703,8 @@ fn static_render_epoch_changes_only_for_effective_render_mutations() {
     let mut world = World::new();
     let initial = world.render_epoch();
     let id = world.spawn_instanced(unit_quad());
-    assert!(world.render_epoch() > initial);
+    assert_eq!(world.render_epoch(), initial);
+    assert_eq!(world.take_members().0, vec![id]);
 
     let unchanged = world.render_epoch();
     world.set_casts_shadow(id, true).expect("same shadow state");
@@ -5231,17 +5232,27 @@ fn plain_spawns_and_despawns_are_listed_not_render_changes() {
     assert_eq!(world.render_epoch(), epoch);
     world.despawn(old);
     assert_eq!(world.render_epoch(), epoch);
-    assert_eq!(world.take_members(), (vec![new], vec![old]));
+    assert_eq!(
+        world.take_members(),
+        (
+            vec![new],
+            vec![crate::world::Departure {
+                id: old,
+                prototype: None
+            }]
+        )
+    );
     assert_eq!(world.take_members(), (vec![], vec![]));
 
     // Once seen, the same change is one.
     world.set_casts_shadow(new, true).expect("shadow");
     assert!(world.render_epoch() > epoch);
 
-    // Instanced meshes still change the render epoch when they go.
     let epoch = world.render_epoch();
     world.despawn(many);
-    assert!(world.render_epoch() > epoch);
+    assert_eq!(world.render_epoch(), epoch);
+    assert_eq!(world.take_members().1[0].id, many);
+    world.set_instance_submit(crate::world::InstanceSubmit::CpuIndexed);
     // ...which covers what was listed before.
     let epoch = world.render_epoch();
     let gone = world.spawn(unit_quad());
