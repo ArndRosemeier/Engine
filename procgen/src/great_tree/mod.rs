@@ -56,6 +56,16 @@ pub struct Landing {
     pub limb: usize,
 }
 
+/// A ring can surround the trunk here. Both values use local metres.
+/// Keep the deck outside the opening and connect it to the plan's landing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerraceSite {
+    /// Centre of the leaning trunk at deck elevation.
+    pub center: Vec3,
+    /// Allow for the fluted bark and the lean below and above the deck.
+    pub opening_radius: f32,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct TreePlan {
     pub(super) tree: GreatTree,
@@ -86,9 +96,44 @@ impl GreatTree {
     /// Plan in local space. The height range covers garden trees through
     /// city-scale trees and keeps the geometry well within f32 precision.
     pub fn plan(self) -> Result<TreePlan, &'static str> {
+        self.checked_plan(false)
+    }
+
+    /// Keep a full circuit clear at the height of the landing by growing
+    /// the low fans and first boughs above it. Use this same plan at all LODs.
+    /// Tall structures still need to account for the canopy.
+    pub fn plan_for_terrace(self) -> Result<(TreePlan, TerraceSite), &'static str> {
+        let plan = self.checked_plan(true)?;
+        let trunk = &plan.limbs[0].joints;
+        let y = plan.landing.deck.y;
+        let i = trunk.partition_point(|j| j.center.y < y);
+        let (a, b) = (trunk[i - 1].center, trunk[i].center);
+        let center = a.lerp(b, (y - a.y) / (b.y - a.y)).with_y(y);
+        // Bound each swept segment by its two end rings. Include nominal
+        // relief, and the space from the underside up to a walker's head.
+        let margin = self.height * 0.025;
+        let opening_radius = trunk
+            .windows(2)
+            .filter(|pair| {
+                pair[0].center.y - 1.25 * pair[0].radius < y + margin
+                    && pair[1].center.y + 1.25 * pair[0].radius > y - margin * 0.25
+            })
+            .flatten()
+            .map(|j| j.center.with_y(y).distance(center) + 1.25 * j.radius)
+            .fold(0., f32::max);
+        Ok((
+            plan,
+            TerraceSite {
+                center,
+                opening_radius,
+            },
+        ))
+    }
+
+    fn checked_plan(self, terrace: bool) -> Result<TreePlan, &'static str> {
         if !(20.0..=1000.0).contains(&self.height) || !self.heading_deg.is_finite() {
             return Err("great tree needs a finite heading and height in 20..=1000 metres");
         }
-        Ok(growth::plan(self))
+        Ok(growth::plan(self, terrace))
     }
 }

@@ -5,7 +5,7 @@ mod wood;
 
 use super::{grow::Part, textured_mesh_core};
 use crate::{tree::TreeLod, EngineResult, Mesh};
-pub use engine_procgen::great_tree::{GreatTree, Landing, TreePlan};
+pub use engine_procgen::great_tree::{GreatTree, Landing, TerraceSite, TreePlan};
 
 /// Build only the requested detail level. The plan stays independent of
 /// graphics. Prepare the resulting mesh on the same worker before handoff.

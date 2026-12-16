@@ -4,7 +4,7 @@ use engine::prelude::*;
 
 /// Per-face vertices retain the sharp change of reflection across each cut.
 /// The shader reconstructs the third barycentric coordinate for the bevel.
-fn facet(glass: &mut Mesh, [a, b, c]: [Vec3; 3], color: Color) -> EngineResult<()> {
+pub(super) fn facet(glass: &mut Mesh, [a, b, c]: [Vec3; 3], color: Color) -> EngineResult<()> {
     let n = (b - a).cross(c - a).normalize();
     let mut ids = Vec::new();
     for (p, uv) in [(a, [0., 0.]), (b, [1., 0.]), (c, [0., 1.])] {
@@ -19,15 +19,14 @@ fn facet(glass: &mut Mesh, [a, b, c]: [Vec3; 3], color: Color) -> EngineResult<(
     glass.add_face(&ids)
 }
 
-fn petal(
+pub(super) fn petal(
     out: &mut Mesh,
-    panes: &mut Vec<PreparedMesh>,
+    glass: &mut Mesh,
     a: Vec3,
     tip: Vec3,
     across: Vec3,
     width: f32,
 ) -> EngineResult<()> {
-    let mut glass = Mesh::new();
     let front = (tip - a).cross(across).normalize();
     let axis = front.cross(tip - a).normalize();
     let ridge = [
@@ -55,14 +54,14 @@ fn petal(
         for i in 0..4 {
             if i != 3 {
                 facet(
-                    &mut glass,
+                    glass,
                     [rim[i], rim[i + 1], ridge[i + 1]],
                     tones[(i + side * 2) % 4],
                 )?;
             }
             if i != 0 {
                 facet(
-                    &mut glass,
+                    glass,
                     [rim[i], ridge[i + 1], ridge[i]],
                     tones[(i + 1 + side) % 4],
                 )?;
@@ -70,7 +69,7 @@ fn petal(
         }
         rib(out, &rim.map(|p| (p, 0.056)), rgb(197, 218, 236))?;
     }
-    panes.push(glass.prepare());
+
     rib(out, &ridge.map(|p| (p, 0.029)), rgb(235, 202, 137))
 }
 
@@ -81,6 +80,7 @@ pub fn vault(
     back: [Vec3; 2],
     entry: [Vec3; 2],
 ) -> EngineResult<()> {
+    let mut glass = Mesh::new();
     let y = Vec3::Y;
     let across = (back[1] - back[0]).normalize();
     let center = back[0].lerp(back[1], 0.5);
@@ -92,10 +92,10 @@ pub fn vault(
         let d = (b - a).normalize();
         lancet(out, a, b, 9., 0.38)?;
         lancet(out, a, b, 12., 0.19)?;
-        petal(out, panes, a, a + y * 16. - d * 1.6, d, 1.35)?;
-        petal(out, panes, b, b + y * 12. + d * 2.2, d, 1.04)?;
+        petal(out, &mut glass, a, a + y * 16. - d * 1.6, d, 1.35)?;
+        petal(out, &mut glass, b, b + y * 12. + d * 2.2, d, 1.04)?;
         let sill = a.lerp(b, 0.5);
-        petal(out, panes, sill + y * 6., apex, d, 2.15)?;
+        petal(out, &mut glass, sill + y * 6., apex, d, 2.15)?;
         for p in [a, b] {
             let control = p + y * 9.5;
             let path: [_; 17] = std::array::from_fn(|j| {
@@ -110,8 +110,16 @@ pub fn vault(
     }
     lancet(out, back[0], back[1], 13., 0.44)?;
     lancet(out, entry[0], entry[1], 9.5, 0.32)?;
-    petal(out, panes, center + y * 12.9, apex + y * 3., across, 2.18)?;
-    petal(out, panes, front + y * 9.4, apex, across, 1.86)?;
+    petal(
+        out,
+        &mut glass,
+        center + y * 12.9,
+        apex + y * 3.,
+        across,
+        2.18,
+    )?;
+    petal(out, &mut glass, front + y * 9.4, apex, across, 1.86)?;
+    panes.push(glass.prepare());
     let hook = front.lerp(center, 0.48);
     rib(
         out,

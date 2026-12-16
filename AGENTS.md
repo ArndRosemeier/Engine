@@ -411,15 +411,19 @@ landing. Keep the floor collider on the deck. Swap only the visual tree.
 ```rust,no_run
 use engine::{prelude::*, tree::TreeLod, vegetation::great_tree::{self, GreatTree}};
 # fn build() -> EngineResult<()> {
-let plan = GreatTree { seed: 73, height: 154., heading_deg: 90. }
-    .plan().map_err(|why| EngineError::InvalidValue(why.into()))?;
+let (plan, site) = GreatTree { seed: 73, height: 154., heading_deg: 90. }
+    .plan_for_terrace().map_err(|why| EngineError::InvalidValue(why.into()))?;
 let landing = plan.landing();
 let approach = landing.deck + landing.out * 15.;
+let inner_edge = site.center + landing.out * (site.opening_radius + 0.45);
 let mesh = great_tree::mesh(&plan, TreeLod::Hero)?.prepare();
 # Ok(()) }
 ```
 
-See `examples/great_tree` for two connected landings and the worker handoff.
+Use `plan()` for an isolated landing. A full terrace uses `plan_for_terrace()`
+to raise the low branches. Keep the deck outside the opening around the
+leaning trunk. See `examples/great_tree` for the worker handoff, several
+bridges per terrace and floor and collision checks through furnished bays.
 Use `engine_procgen::great_tree` directly for layout tools without graphics.
 
 ### Walkable stone architecture

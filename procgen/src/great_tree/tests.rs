@@ -85,3 +85,35 @@ fn invalid_dimensions_are_rejected() {
     .plan()
     .is_err());
 }
+
+#[test]
+#[ignore = "full"]
+fn terraces_follow_the_lean_and_leave_a_full_circuit() {
+    for seed in 0..128 {
+        let tree = GreatTree {
+            heading_deg: seed as f32 * 137.5,
+            ..spec(seed)
+        };
+        let (p, site) = tree.plan_for_terrace().unwrap();
+        let original = tree.plan().unwrap();
+        assert_eq!(p.landing(), original.landing());
+        assert_eq!(p.limbs()[0], original.limbs()[0]);
+        let deck = p.landing().deck;
+        assert_eq!(site.center.y, deck.y);
+        assert!(site.opening_radius + 6. < deck.distance(site.center));
+        for limb in &p.limbs()[1..] {
+            for j in &limb.joints {
+                let d = j.center - site.center;
+                let r = j.radius * 1.25;
+                assert!(
+                    d.y + r < 0. || d.y - r > 4. || d.with_y(0.).length() + r < site.opening_radius,
+                    "{seed} {j:?}"
+                );
+            }
+        }
+        for c in p.crowns() {
+            let tip = p.limbs()[c.limb].joints.last().unwrap();
+            assert!(tip.center.y - c.radii.y > deck.y + 4.);
+        }
+    }
+}

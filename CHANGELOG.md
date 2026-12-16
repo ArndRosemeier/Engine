@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.377 (2026-12-16)
+
+- Walk through a crystal city on fourteen great trees. Plan a terrace around a leaning trunk and cross the gorge on 27 bridges.
+
 ## 0.376 (2026-12-16)
 
 - Plan monumental trees without a GPU, then grow detailed bark and seasonal crowns at three levels of detail

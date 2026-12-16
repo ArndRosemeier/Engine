@@ -2268,16 +2268,45 @@ driver compile. Nothing to call: it is automatic.
 
 ### Monumental trees
 
-Run `cargo run -p great_tree` to fly between two trees carrying a footbridge.
-Use WASD and the right mouse button. Set `GREAT_TREE_VIEW` to `grove`, `walk`
-or `roots` for a different starting view. The verification tour (`tour`)
-visits all four views in twelve frames.
+Run `cargo run -p great_tree` to explore a crystal city above a gorge.
+Fourteen living trees carry the markets, orchards and observatories.
+Twenty-seven bridges join them to each other and to the suspended court.
+The example uses static figures to show scale.
+
+Move with WASD, hold the right mouse button to look, and hold Shift for
+speed. In flight, E rises and Q descends. F puts you on foot on the original
+bridge or returns you to flight where you stand. Walking uses the actual
+floor triangles and slides against rails, columns, furniture and people.
+
+| Key | View | `GREAT_TREE_VIEW` |
+| --- | --- | --- |
+| 1 | Valley | `grove` |
+| 2 | Arrival, the default | `balcony` |
+| 3 | Central spire | `court` |
+| 4 | On the bridge, walking | `walk` |
+| 5 | Market, walking | `market` |
+| 6 | Above the court | `high` |
+| 7 | From upriver | `arcade` |
+
+The original `roots` view is also available. Set `GREAT_TREE_VIEW=tour`
+for verification. Capture frames 3, 6, 9, 12, 15, 18 and 21. The verifier
+checks the floor and clearance around each trunk, at each entrance,
+along every span and through the furnished bays. To check the routes
+without a window run `cargo test -p great_tree -- --include-ignored`.
+
+To build another city, start with the tree sites and connections in
+`examples/great_tree/src/city.rs`. The bridge ends cut the openings in each
+terrace. The free arcs between them determine the room for pavilions.
 
 1. Choose a stable seed, mature height (20 through 1000 metres) and the
    heading towards the next tree (degrees from +Z towards +X). Call
    `engine::vegetation::great_tree::GreatTree::plan` once. The standalone
    `engine_procgen` crate provides the same layout without window or GPU
-   dependencies. Limb indices refer to this plan only.
+   dependencies. Limb indices refer to this plan only. For a complete
+   ring call `plan_for_terrace()` instead. It returns the tree and a
+   `TerraceSite` with the centre at deck height and a minimum opening
+   radius. It grows the low branches higher. Use that same plan for
+   every visual detail level and check tall roofs against the canopy.
 2. Build the route from `plan.landing()`. The deck centre, outward direction
    and usable radius are local to the tree. The support grows towards the
    deck from below. Clearance scales with height, so check character and
@@ -2461,7 +2490,7 @@ cargo run --release -p <name>
 | `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
 | `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
-| `great_tree` | A crossing between two living trees |
+| `great_tree` | Walk or fly through a city of crystal terraces and bridges |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

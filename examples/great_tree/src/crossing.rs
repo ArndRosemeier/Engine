@@ -1,34 +1,123 @@
-//! Follow the two bearing limbs. All rails and arches come off actual deck edges.
-use engine::{
-    architecture::{sweep, FloorIndex, Section, Walkway},
-    prelude::*,
+//! Join the tree sites with one continuous floor and locally culled architecture.
+use crate::{
+    city::{Site, COURT, HEART, STREETS},
+    terrace::Ring,
 };
-use std::f32::consts::{PI, TAU};
+use engine::{architecture::FloorIndex, prelude::*, vegetation::great_tree::TerraceSite};
+mod street;
+pub(super) use street::{lancet, rail, rib};
 
-pub struct Bridge {
-    deck: PreparedMesh,
-    floor: FloorIndex,
-    edges: PreparedMesh,
-    panes: Vec<PreparedMesh>,
-    lanterns: PreparedMesh,
-    vines: PreparedMesh,
-    feet: [Vec3; 2],
+/// Shared materials and batched geometry for bridges and districts.
+pub struct Works {
+    pub frame: Mesh,
+    pub glow: Mesh,
+    pub decor: Mesh,
+    pub panes: Vec<PreparedMesh>,
+    pub lamps: Vec<Vec3>,
+    pub ivy: IvyGrowth,
+    pub orchard: Vec<Vec3>,
+    pub solids: Vec<Solid>,
+    pub aisles: Vec<(Vec3, Vec3)>,
+    opaque: Vec<PreparedMesh>,
 }
 
-impl Bridge {
-    pub fn install(self, world: &mut World) -> EngineResult<()> {
-        world.check(
-            "both landings reach the deck",
-            self.feet.iter().all(|p| {
-                self.floor
-                    .height_at(p.x, p.z, p.y - 0.01, p.y + 0.01)
-                    .is_some()
-            }),
-        );
+impl Works {
+    // Split opaque geometry by district for culling. Never bake the whole
+    // city into one static object or spawn each arch as a separate entity.
+    fn finish_section(&mut self) {
+        self.frame.set_surface_material(SurfaceMaterial {
+            metallic: 0.36,
+            roughness: 0.32,
+            ..Default::default()
+        });
+        self.glow.set_surface_material(SurfaceMaterial {
+            emission: 6.,
+            ..Default::default()
+        });
+        for m in [&mut self.frame, &mut self.decor, &mut self.glow] {
+            if m.face_count() > 0 {
+                self.opaque.push(std::mem::take(m).prepare());
+            }
+        }
+    }
+}
+
+pub struct City {
+    orchard: crate::gardens::Trees,
+    deck: PreparedMesh,
+    floor: FloorIndex,
+    solids: Vec<Solid>,
+    opaque: Vec<PreparedMesh>,
+    panes: Vec<PreparedMesh>,
+    lamps: Vec<Vec3>,
+    rings: Vec<Ring>,
+    aisles: Vec<(Vec3, Vec3)>,
+    paths: Vec<Vec<Vec3>>,
+}
+
+impl City {
+    fn checks(&self, world: &World) -> Vec<(String, bool)> {
+        let clear = |p: Vec3| {
+            self.floor
+                .height_at(p.x, p.z, p.y - 0.035, p.y + 0.035)
+                .is_some()
+                && !world.solid_blocks(p, 0.30)
+        };
+        let pass = |a: Vec3, b: Vec3| {
+            let count = (a.distance(b) * 5.).ceil().max(1.) as usize;
+            (0..=count).all(|i| clear(a.lerp(b, i as f32 / count as f32)))
+        };
+        let rings: Vec<_> = self.rings.iter().map(|r| r.check(&clear)).collect();
+        let bridges: Vec<_> = self
+            .paths
+            .iter()
+            .map(|path| path.windows(2).all(|p| pass(p[0], p[1])))
+            .collect();
+        let aisles = self.aisles.iter().all(|&(a, b)| pass(a, b));
+        let mut results = vec![("clear aisles through the pavilions".to_owned(), aisles)];
+        for (i, ok) in rings.into_iter().enumerate() {
+            results.push((format!("terrace {i} and entrances"), ok));
+        }
+        for (i, ok) in bridges.into_iter().enumerate() {
+            results.push((format!("bridge {i}"), ok));
+        }
+        results
+    }
+
+    pub fn install(mut self, world: &mut World) -> EngineResult<FloorIndex> {
+        world.add_solids(std::mem::take(&mut self.solids))?;
+        if world.is_verifying() {
+            for (name, ok) in self.checks(world) {
+                world.check(name, ok);
+            }
+            world.report("walk-through bays", self.aisles.len());
+            world.report("glass batches", self.panes.len());
+            world.report(
+                "bridge metres",
+                self.paths
+                    .iter()
+                    .flat_map(|p| p.windows(2))
+                    .map(|p| p[0].distance(p[1]))
+                    .sum::<f32>(),
+            );
+            world.report(
+                "architecture triangles",
+                self.opaque
+                    .iter()
+                    .chain(&self.panes)
+                    .map(|p| p.triangle_count())
+                    .sum::<usize>(),
+            );
+        }
+        self.orchard.install(world)?;
+        for section in self.opaque {
+            world.spawn_prepared(section);
+        }
+        for p in self.lamps {
+            world.add_lamp(Lamp::point(p, rgb(255, 164, 72), 5.2, 10.))?;
+        }
         let floor = world.spawn_prepared(self.deck);
         world.add_body(floor, Body::fixed())?;
-        world.spawn_prepared(self.edges);
-        world.spawn_prepared(self.lanterns);
         let glass = world.add_material(
             CustomMaterial::new("Crown glass", include_str!("crystal.wgsl")).see_through(),
         )?;
@@ -37,93 +126,62 @@ impl Bridge {
             world.set_custom_material(id, glass)?;
             world.set_casts_shadow(id, false)?;
         }
-        for p in self.feet {
-            world.add_lamp(Lamp::point(p + Vec3::Y * 5., rgb(255, 170, 72), 5., 12.))?;
+        Ok(self.floor)
+    }
+}
+
+pub fn build(sites: &[Site]) -> EngineResult<City> {
+    let mut rings: Vec<_> = sites.iter().map(|site| Ring::new(site.terrace)).collect();
+    rings.push(Ring::new(TerraceSite {
+        center: HEART,
+        opening_radius: 10.,
+    }));
+    let mut w = Works {
+        orchard: vec![],
+        frame: Mesh::new(),
+        decor: Mesh::new(),
+        glow: Mesh::new(),
+        ivy: IvyGrowth::new(
+            Ivy {
+                hang: 6.,
+                density: 7.,
+                strands_per_m: 1.55,
+                sprig: 0.51,
+                ..Default::default()
+            },
+            13,
+        ),
+        lamps: vec![],
+        panes: vec![],
+        solids: vec![],
+        opaque: vec![],
+        aisles: vec![],
+    };
+    let mut paths = Vec::new();
+    let mut deck = Mesh::new();
+    for (i, &(a, b)) in STREETS.iter().enumerate() {
+        let ca = rings[a].center;
+        let cb = rings[b].center;
+        let dir = (cb - ca).with_y(0.).normalize();
+        let (start, end) = if i == 0 {
+            (sites[a].landing() - dir * 4., sites[b].landing() + dir * 4.)
+        } else {
+            (ca + dir * 32., cb - dir * 32.)
+        };
+        let route = street::span(&mut w, &mut deck, start, end, i == 0)?;
+        rings[a].connect(route[0]);
+        rings[b].connect(route[40]);
+        paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
+        w.finish_section();
+    }
+    for (i, ring) in rings.iter_mut().enumerate() {
+        ring.build(&mut deck, &mut w, i)?;
+        if i == COURT {
+            crate::spire::grow(&mut w, HEART)?;
         }
-        world.spawn_prepared(self.vines);
-        Ok(())
+        w.finish_section();
     }
-}
-
-pub(super) fn rib(out: &mut Mesh, path: &[(Vec3, f32)], color: Color) -> EngineResult<()> {
-    let shape: [_; 8] = std::array::from_fn(|i| Vec2::from_angle(TAU * i as f32 / 8.));
-    let samples: Vec<_> = path
-        .iter()
-        .map(|&(center, r)| Section {
-            center,
-            scale: Vec2::splat(r),
-        })
-        .collect();
-    out.append_translated(&sweep(&shape, &samples, Vec3::Y, color)?, Vec3::ZERO)
-}
-
-pub(super) fn lancet(
-    out: &mut Mesh,
-    a: Vec3,
-    b: Vec3,
-    height: f32,
-    width: f32,
-) -> EngineResult<()> {
-    let tip = (a + b) * 0.5 + Vec3::Y * height;
-    for p in [a, b] {
-        let control = p + Vec3::Y * (height * 0.68);
-        let path: [_; 9] = std::array::from_fn(|i| {
-            let t = i as f32 / 8.;
-            (
-                p.lerp(control, t).lerp(control.lerp(tip, t), t),
-                width * (1.1 - t * 0.71),
-            )
-        });
-        rib(out, &path, rgb(223, 225, 222))?;
-    }
-    Ok(())
-}
-
-fn trim(out: &mut Mesh, edge: &[Vec3]) -> EngineResult<()> {
-    let gold = rgb(214, 186, 128);
-    for (height, r, col) in [
-        (-0.49, 0.12, gold),
-        (-0.11, 0.19, rgb(172, 199, 210)),
-        (1.13, 0.085, gold),
-    ] {
-        let path: Vec<_> = edge.iter().map(|p| (*p + Vec3::Y * height, r)).collect();
-        rib(out, &path, col)?;
-    }
-    for pair in edge.windows(3).step_by(2) {
-        lancet(out, pair[0], pair[2], 1.13, 0.083)?;
-    }
-    for i in [4, 12, 20, 28, 36] {
-        let p = edge[i];
-        rib(
-            out,
-            &[(p, 0.22), (p - Vec3::Y, 0.47), (p - Vec3::Y * 4., 0.022)],
-            rgb(158, 194, 228),
-        )?;
-    }
-    Ok(())
-}
-
-fn brace(out: &mut Mesh, foot: Vec3, span: Vec3) -> EngineResult<()> {
-    let path: [_; 13] = std::array::from_fn(|i| {
-        let t = i as f32 / 12.;
-        let lift = (1. - t).powi(3) * 2.45 + 0.53;
-        (foot.lerp(span, t * t) - Vec3::Y * lift, 0.24 - 0.15 * t)
-    });
-    rib(out, &path, rgb(184, 206, 214))
-}
-
-pub fn build(feet: [Vec3; 2]) -> EngineResult<Bridge> {
-    let start = feet[0] - Vec3::X * 4.;
-    let end = feet[1] + Vec3::X * 4.;
-    let path: [_; 41] = std::array::from_fn(|i| {
-        let t = i as f32 / 40.;
-        let u = ((t - 0.1) / 0.8).clamp(0., 1.);
-        let arch = (PI * u).sin().powi(2);
-        let width = 4.4 + 7.8 * ((1. - 2. * t).powi(6));
-        (start.lerp(end, t) + Vec3::new(0., 2.8, -3.3) * arch, width)
-    });
-    let route = Walkway::new(&path)?;
-    let mut deck = route.mesh(0.61, rgb(194, 205, 217))?;
+    w.opaque.push(w.ivy.build()?.near.prepare());
     deck.set_surface_material(SurfaceMaterial {
         metallic: 0.35,
         roughness: 0.16,
@@ -131,101 +189,59 @@ pub fn build(feet: [Vec3; 2]) -> EngineResult<Bridge> {
     });
     let deck = deck.prepare();
     let floor =
-        FloorIndex::new(&deck).ok_or_else(|| EngineError::InvalidMesh("bridge deck".into()))?;
-    let mut out = Mesh::new();
-    let mut ivy = IvyGrowth::new(
-        Ivy {
-            hang: 6.,
-            ..Default::default()
-        },
-        13,
-    );
-    let edges: Vec<_> = route.edges().collect();
-    let mut panes = Vec::new();
-    for side in 0..2 {
-        let edge: Vec<_> = edges.iter().map(|v| v[side]).collect();
-        trim(&mut out, &edge)?;
-        // One draw per side of the span, separate from the opaque frame.
-        panes.push(rail_glass(&edge)?);
-        for triple in edge[4..=36].windows(9).step_by(8) {
-            for i in [0, 8] {
-                brace(&mut out, triple[i], triple[4])?;
-            }
-        }
-        let normal = (edge[0] - start).normalize();
-        for i in [0, 10, 26, 36] {
-            ivy.hang(&edge[i..=i + 4], normal);
-        }
-    }
-    let mut glow = Mesh::new();
-    for (back, entry) in [(0, 4), (40, 36)] {
-        let [a, b] = edges[back];
-        let rail: [_; 9] = std::array::from_fn(|i| a.lerp(b, i as f32 / 8.));
-        rib(
-            &mut out,
-            &[(a + Vec3::Y * 1.13, 0.085), (b + Vec3::Y * 1.13, 0.085)],
-            rgb(214, 186, 128),
-        )?;
-        for pair in rail.windows(2) {
-            lancet(&mut out, pair[0], pair[1], 1.13, 0.07)?;
-        }
-        crate::gate::vault(&mut out, &mut glow, &mut panes, edges[back], edges[entry])?;
-    }
-    glow.set_surface_material(SurfaceMaterial {
-        emission: 6.,
-        ..Default::default()
-    });
-    inlay(&mut out, &edges)?;
-    out.set_surface_material(SurfaceMaterial {
-        metallic: 0.36,
-        roughness: 0.32,
-        ..Default::default()
-    });
-    Ok(Bridge {
+        FloorIndex::new(&deck).ok_or_else(|| EngineError::InvalidMesh("city deck".into()))?;
+    Ok(City {
+        orchard: crate::gardens::Trees::prepare(w.orchard)?,
+        rings,
+        paths,
         deck,
         floor,
-        edges: out.prepare(),
-        panes,
-        lanterns: glow.prepare(),
-        vines: ivy.build()?.near.prepare(),
-        feet,
+        solids: w.solids,
+        opaque: w.opaque,
+        panes: w.panes,
+        lamps: w.lamps,
+        aisles: w.aisles,
     })
 }
 
-fn inlay(out: &mut Mesh, edges: &[[Vec3; 2]]) -> EngineResult<()> {
-    for s in [-1., 1.] {
-        for (off, radius, col) in [
-            (0.076, 0.052, rgb(81, 117, 127)),
-            (0.105, 0.021, rgb(215, 159, 67)),
-        ] {
-            let path: Vec<_> = edges
-                .iter()
-                .map(|[a, b]| {
-                    let p = a.lerp(*b, 0.5 + s * (0.5 - off));
-                    (p + Vec3::Y * 0.006, radius)
-                })
-                .collect();
-            rib(out, &path, col)?;
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn rail_glass(edge: &[Vec3]) -> EngineResult<PreparedMesh> {
-    let mut pane = Mesh::new();
-    for pair in edge.windows(2) {
-        let n = (pair[1] - pair[0]).cross(Vec3::Y).normalize();
-        let mut ids = Vec::new();
-        for (i, t) in [(0, 0.), (1, 0.), (1, 1.), (0, 1.)] {
-            let id = pane.add_point(pair[i] + Vec3::Y * (0.04 + t * 1.03))?;
-            pane.set_point_color(id, rgba(62, 132, 194, 31))?;
-            pane.set_point_normal(id, n)?;
-            pane.set_point_uv(id, [2. + t, i as f32])?;
-            ids.push(id);
+    #[test]
+    #[ignore = "full"]
+    fn every_bridge_terrace_and_pavilion_is_walkable() -> EngineResult<()> {
+        let sites = crate::city::sites()?;
+        let mut scene = build(&sites)?;
+        let mut world = World::new();
+        world.add_solids(std::mem::take(&mut scene.solids))?;
+        let failed: Vec<_> = scene
+            .checks(&world)
+            .into_iter()
+            .filter(|(_, ok)| !*ok)
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        for view in ["walk", "market"] {
+            let eye = crate::camera(view).position;
+            let y = scene
+                .floor
+                .height_at(eye.x, eye.z, eye.y - 2., eye.y - 1.)
+                .expect("start on deck");
+            assert!(!world.solid_blocks(eye.with_y(y), 0.3));
         }
-        pane.add_face(&ids)?;
-        ids.reverse();
-        pane.add_face(&ids)?;
+        // Try walking across each side rail at the middle of every span.
+        for path in &scene.paths {
+            let i = path.len() / 2;
+            let p = path[i];
+            let across = Vec3::Y.cross(path[i + 1] - path[i - 1]).normalize();
+            for sign in [-1., 1.] {
+                let mut feet = p;
+                for _ in 0..15 {
+                    feet = world.slide(feet, feet + across * sign * 0.25, 0.3);
+                }
+                assert!(feet.distance(p) < 2.2);
+            }
+        }
+        Ok(())
     }
-    Ok(pane.prepare())
 }

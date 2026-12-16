@@ -33,6 +33,9 @@ class Launch:
 
 # Extra ways to start an example, shown as buttons next to its "Run".
 VARIANTS: list[Launch] = [
+    Launch("great_tree: walk across the bridge", "great_tree", {"GREAT_TREE_VIEW": "walk"}),
+    Launch("great_tree: stroll through the market", "great_tree", {"GREAT_TREE_VIEW": "market"}),
+    Launch("great_tree: fly above the court", "great_tree", {"GREAT_TREE_VIEW": "high"}),
     Launch("starter: low quality, 60 FPS target", "starter",
            {"ENGINE_QUALITY": "low", "ENGINE_TARGET_FPS": "60"}),
     Launch("starter: morning", "starter", {"ENGINE_SKY_HOUR": "8.5"}),

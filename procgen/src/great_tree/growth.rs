@@ -11,7 +11,7 @@ fn radial(a: f32) -> Vec3 {
 }
 
 /// Work in fractions of mature height so the whole silhouette scales together.
-pub(super) fn plan(tree: GreatTree) -> TreePlan {
+pub(super) fn plan(tree: GreatTree, terrace: bool) -> TreePlan {
     let a = tree.heading_deg.rem_euclid(360.).to_radians();
     let out = radial(a);
     let mut plan = TreePlan {
@@ -33,17 +33,25 @@ pub(super) fn plan(tree: GreatTree) -> TreePlan {
     for i in 0..15 {
         let angle = phase + i as f32 * GOLDEN_ANGLE + rng.range(-0.19, 0.19);
         let mut branch = SplitMix64(mix64(tree.seed ^ (i + 1)));
-        bough(&mut plan, i as usize, angle, &mut branch);
+        bough(&mut plan, i as usize, angle, &mut branch, terrace);
     }
     // Short, lower fans on the flanks, away from the open approach.
     for sign in [-1., 1.] {
         let d = radial(a + sign * rng.range(1.42, 2.16));
-        let base = (0, if sign < 0. { 6 } else { 8 });
-        let end = d * rng.range(0.17, 0.29) + UP * rng.range(0.30, 0.39);
+        let (base, lift) = if terrace {
+            ((0, if sign < 0. { 13 } else { 14 }), 0.215)
+        } else {
+            ((0, if sign < 0. { 6 } else { 8 }), 0.)
+        };
+        let end = d * rng.range(0.17, 0.29) + UP * (rng.range(0.30, 0.39) + lift);
         let limb = plan.grow(
             base,
             LimbKind::Bough,
-            [d * 0.085 + UP * 0.34, end - d * 0.095 - UP * 0.047, end],
+            [
+                d * 0.085 + UP * (0.34 + lift),
+                end - d * 0.095 - UP * 0.047,
+                end,
+            ],
             0.028,
             UP.cross(d) * 0.019,
         );
@@ -187,8 +195,12 @@ fn roots(plan: &mut TreePlan, phase: f32, rng: &mut SplitMix64) {
     }
 }
 
-fn bough(plan: &mut TreePlan, i: usize, angle: f32, rng: &mut SplitMix64) {
-    let base = 11 + (i * 12 / 15);
+fn bough(plan: &mut TreePlan, i: usize, angle: f32, rng: &mut SplitMix64, terrace: bool) {
+    let base = if terrace {
+        14 + (i * 9 / 15)
+    } else {
+        11 + (i * 12 / 15)
+    };
     let start = plan.limbs[0].joints[base];
     let d = radial(angle);
     let t = i as f32 / 14.;
