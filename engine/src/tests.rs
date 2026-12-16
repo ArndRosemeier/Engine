@@ -6048,3 +6048,62 @@ fn reset_clears_the_scene_keeps_settings_and_never_reuses_ids() {
     assert_ne!(next, crate_box);
     assert_eq!(world.entity_count(), 1);
 }
+
+/// The change meter counts what a frame changed and nothing else: a moved
+/// entity is one part, a new list of places is counted with its bytes, and
+/// the entities nobody touched cost nothing, however many there are.
+#[test]
+#[ignore = "full"]
+fn change_meter_counts_only_what_changed() {
+    use crate::place::MeshInstance;
+    use crate::scene_changes::SceneChanges;
+    use crate::world::World;
+
+    let mut world = World::new();
+    let singles: Vec<_> = (0..300).map(|_| world.spawn(unit_quad())).collect();
+    let many = world.spawn_instanced(unit_quad());
+    world
+        .set_instances(many, &[Place::new(1.0, 0.0, 0.0)])
+        .expect("first places");
+    let drain = |world: &mut World| {
+        let mut touched = world.take_touched();
+        touched.sort_unstable();
+        touched.dedup();
+        let (spawned, despawned) = world.take_members();
+        let remeshed = world.take_remeshed().len();
+        SceneChanges::count(world, &touched, &spawned, &despawned, remeshed)
+    };
+    let first = drain(&mut world);
+    assert_eq!(first.spawned, 301);
+
+    // A quiet frame changes nothing.
+    assert_eq!(drain(&mut world), SceneChanges::default());
+
+    // 30 of the 300 move (one of them twice), and the list gets five places.
+    for (i, id) in singles.iter().take(30).enumerate() {
+        world
+            .set_place(*id, Place::new(i as f32, 0.0, 0.0))
+            .expect("move");
+    }
+    world
+        .set_place(singles[0], Place::new(0.0, 1.0, 0.0))
+        .expect("move again");
+    let places: Vec<Place> = (0..5).map(|i| Place::new(i as f32, 0.0, 2.0)).collect();
+    world.set_instances(many, &places).expect("five places");
+    let frame = drain(&mut world);
+    let list_bytes = 5 * std::mem::size_of::<MeshInstance>() as u64;
+    assert_eq!(
+        (frame.touched, frame.spawned, frame.lists, frame.list_bytes),
+        (31, 0, 1, list_bytes)
+    );
+    assert_eq!(frame.parts(), 32);
+    assert_eq!(frame.bytes(), 31 * SceneChanges::PART_BYTES + list_bytes);
+
+    // Moved and removed in the same frame: counted as touched, never read.
+    world
+        .set_place(singles[1], Place::new(9.0, 0.0, 0.0))
+        .expect("move");
+    world.despawn(singles[1]);
+    let frame = drain(&mut world);
+    assert_eq!((frame.despawned, frame.lists), (1, 0));
+}

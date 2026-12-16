@@ -151,7 +151,12 @@ fn route(t: f32) -> (f32, f32, f32) {
 }
 
 fn main() -> EngineResult<()> {
-    let model = Arc::new(AnimatedModel::load(CHARACTER)?);
+    // The model lives in another example's folder: allow loads from `examples/`.
+    let model = Arc::new(AnimatedModel::load_with(
+        CHARACTER,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+        &EngineLimits::default(),
+    )?);
     let view = setting("ENGINE_CHARACTERS_VIEW");
     let side = view.as_deref() == Some("side");
     let close = view.as_deref() == Some("close");

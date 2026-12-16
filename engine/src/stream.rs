@@ -571,6 +571,8 @@ const GROUND_MAP_LEAD_S: f32 = 1.5;
 const GROUND_FAR_CELL: f32 = 4.0;
 const GROUND_FAR_HALF: f32 = 160.0;
 const GROUND_FAR_MOVE: f32 = 64.0;
+/// How long a verify run waits for one stream job before it goes on without it.
+const STEADY_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum JobKey {
@@ -1438,6 +1440,20 @@ impl WorldStream {
         while let Ok(out) = rx.try_recv() {
             outs.push(out);
         }
+        // A verify run waits for everything in flight, so the frame a tile
+        // arrives in never depends on thread timing.
+        let steady = crate::verify::steady_frames();
+        if steady {
+            while outs.len() < self.inflight.len() {
+                match rx.recv_timeout(STEADY_WAIT) {
+                    Ok(out) => outs.push(out),
+                    Err(_) => {
+                        eprintln!("world stream: a job did not answer within {STEADY_WAIT:?}");
+                        break;
+                    }
+                }
+            }
+        }
         let received = !outs.is_empty();
         for out in outs {
             match out {
@@ -1483,6 +1499,11 @@ impl WorldStream {
                     self.paint_pending[level] = Some(map);
                 }
             }
+        }
+        if steady {
+            // The workers answer in any order: put what came in a fixed one.
+            self.ready_blocks.sort_by_key(|(b, _)| (b.x, b.y));
+            self.ready_tiles.sort_by_key(|(c, _)| (c.x, c.y));
         }
         received
     }
@@ -2012,7 +2033,10 @@ impl WorldStream {
             let resident = self.install_tile(world, tile);
             self.tiles.insert(coord, resident);
             self.stats.installed += 1;
-            if !first && started.elapsed().as_secs_f32() * 1000.0 > budget {
+            // A verify run installs all that is ready: its frames must not
+            // depend on how fast this machine is.
+            let spent = started.elapsed().as_secs_f32() * 1000.0 > budget;
+            if !first && spent && !crate::verify::steady_frames() {
                 break;
             }
             first = false;

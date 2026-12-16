@@ -71,7 +71,12 @@ fn profile(near: bool, full_far: bool) -> CrowdProfile {
 }
 
 fn main() -> EngineResult<()> {
-    let model = Arc::new(AnimatedModel::load(CHARACTER)?);
+    // The model lives in another example's folder: allow loads from `examples/`.
+    let model = Arc::new(AnimatedModel::load_with(
+        CHARACTER,
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+        &EngineLimits::default(),
+    )?);
     let ground = HeightField::new(rules());
     let count: usize = std::env::var("ENGINE_CROWD_COUNT")
         .ok()

@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.354 (2026-12-16)
+
+- Verify runs repeat exactly: they wait for the land their stream asked for, install and mesh all that is ready instead of stopping at a time budget, skip a resize event that brings the window's own size, and show the step's frame rate (frame.fps is 60)
+- A change meter in the hitch log and the CPU trace (ENGINE_CPU_TRACE=1): how many parts and bytes a frame changed for the renderer
+- tools/reference_set.py shoots 14 examples and fails when a picture differs from the saved ones, for changes that must not alter the picture
+
 ## 0.353 (2026-12-16)
 
 - Break up straight ripples on water and carry foam down steep cascades.

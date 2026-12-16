@@ -563,9 +563,15 @@ fn main() -> EngineResult<()> {
                     ));
                     ui.label(format!("far ground: {} tiles", s.far_shown));
                     ui.label(format!("tiles: {} with {} things", s.tiles, s.tile_things));
+                    // A verify run's pictures must not show this machine's speed.
+                    let install_ms = if world.is_verifying() {
+                        0.0
+                    } else {
+                        s.install_ms
+                    };
                     ui.label(format!(
                         "jobs {}  waiting {}  stream {:.2} ms",
-                        s.jobs, s.waiting, s.install_ms
+                        s.jobs, s.waiting, install_ms
                     ));
                     ui.label("left click digs, B builds, F very fast");
                 });

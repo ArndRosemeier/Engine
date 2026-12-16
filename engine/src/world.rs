@@ -1886,7 +1886,9 @@ pub struct HitchSpan {
 pub struct Frame {
     pub dt: f32,
     pub time: f32,
-    /// Smoothed frames per second (updated about twice a second).
+    /// Smoothed frames per second (updated about twice a second). In a
+    /// verify run it is the fixed step's rate (60), so a frame rate drawn on
+    /// the screen is the same in every run.
     pub fps: f32,
     pub width: u32,
     pub height: u32,
