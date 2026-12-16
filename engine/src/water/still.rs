@@ -269,8 +269,10 @@ impl StillWater {
                 for di in -b..=b {
                     let (a, c) = (i + di, j + dj);
                     if a >= 0 && c >= 0 && a < nx && c < nz {
+                        // The bank is ground at or over the level: a hollow
+                        // under it that the body does not reach stays dry.
                         let q = (c * nx + a) as usize;
-                        if self.depth[q].is_some() {
+                        if self.depth[q].is_some_and(|d| d <= 0.0) {
                             kept[q] = true;
                         }
                     }
@@ -316,6 +318,34 @@ mod tests {
         // The sheet goes on under the bank (depth 0 there) but not far.
         assert!(v.iter().any(|c| c[3] == 0.0));
         assert!(v.iter().all(|c| (c[0] - 0.0).abs() < 4.5));
+    }
+
+    /// A second hollow just past a narrow ridge, within the bank's reach,
+    /// stays dry: the bank runs only under ground, so it never carries the
+    /// sheet into water the body does not reach, and a wider bank does not
+    /// spread the water there either.
+    #[test]
+    fn the_bank_never_floods_a_hollow_beside_the_ridge() {
+        let floor = |x: f32, z: f32| {
+            let a = (x * x + z * z).sqrt();
+            let b = ((x - 3.0).powi(2) + z * z).sqrt();
+            Some(-3.0 + 2.0 * a.min(b))
+        };
+        let both =
+            StillWater::fill(-1.0, Vec2::splat(-4.0), Vec2::new(7.0, 4.0), 0.5, floor).unwrap();
+        assert_eq!(both.surface_at(3.0, 0.0), Some(-1.0));
+        let one = both.joined_to(Vec2::ZERO).with_bank(4);
+        assert_eq!(one.surface_at(0.0, 0.0), Some(-1.0));
+        assert_eq!(
+            one.surface_at(3.0, 0.0),
+            None,
+            "the hollow past the ridge floods"
+        );
+        let (v, _) = one.sheet();
+        assert!(
+            v.iter().all(|c| c[0] < 2.01 || c[3] <= 0.0),
+            "the sheet holds water in the other hollow"
+        );
     }
 
     #[test]
