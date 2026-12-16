@@ -510,6 +510,21 @@ body wakes when the answer at its place changes. `None` goes back to
 field's vertical part unless they are made with `CharacterUp::field()`; water stays level and lifts against the field's
 downward part (3D fluid boxes follow the whole field, see below). `PhysicsWorld::set_gravity_field` is the same without a window.
 
+**Still water in caves, cisterns and basins:** the simulation would pour
+a pool in a cave down its tunnels. For water that just lies at one level,
+give the world a `StillWater`: `StillWater::fill(level, min_xz, max_xz,
+cell, |x, z| floor)` samples the floor under an area (`None` where there is
+none: inside rock, beyond a wall) and lies wherever the floor is under the
+level; `.joined_to(xz)` keeps only the body of water joined to that point
+(a hollow nearby behind dry rock stays dry), `.with_bank(cells)` carries
+the sheet further under the ground when the floor samples are coarser than
+the drawn ground. `world.add_still_water(water)` returns a `StillWaterId`
+(`remove_still_water(id)` takes it away). It is drawn by the same water
+pass and look as the lakes (refraction, reflections, absorption, shore
+foam), with the shoreline where the water plane cuts the ground, and
+characters that swim wade and float in it (`world.water_level_at` sees it,
+but not from a storey below its bed). See `examples/glow_cave` (its pool).
+
 **Water that flows in 3D (a fluid box):** the water sheet above is a
 level height field. For water that pours, splashes, fills a basin or, in a
 gravity field, climbs a wall and hangs under a ceiling, add a `Fluid`: a box
@@ -578,8 +593,9 @@ with `world.look_follow_entity_up(player, up, forward, distance, height)`,
 sizes it to a body) lets a character float in water deeper than it can
 stand in. The water's surface comes from, in this order: the game's own
 `world.set_water_level(WaterLevel::new(|p: Vec3| -> Option<f32> ...))` (a
-sea, lakes, rivers; `WaterLevel::flat(y)` for one level), the water
-simulation, or the streamed world's `water_level`; `world.water_level_at(x,
+sea, lakes, rivers; `WaterLevel::flat(y)` for one level), still water the game placed
+(`world.add_still_water`), the water simulation, or the streamed world's
+`water_level`; `world.water_level_at(x,
 y, z)` reads it. Afloat, the character hangs with its chest at the surface
 (`float_depth` below the head), `walk` moves it across and the y of the
 walk velocity dives (negative) or rises (positive) at up to `rise_mps`;
