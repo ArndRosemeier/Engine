@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.374 (2026-12-16)
+
+- The drawing code reads no entity of the world any more: the renderer keeps a small record per entity (texture, material, space) that sync writes; sync brings the lists of what each pass draws up to date itself; what is hidden (unseen things, rooms the camera cannot see into) reaches the passes as a per-frame list. Step A of stage 3 of the core refactor: no change to the picture or to games
+
 ## 0.373 (2026-12-16)
 
 - Small life no longer makes the renderer sort and upload every instanced batch again in every frame (2 ms of each frame of a fight in Solvane; the gain is not yet measured on a real GPU): a batch that empties and fills again, a thing that moves in place and a change of rooms now cost new cull jobs only, and the list of shadow-casting batches changes only for the batches that changed. A rebuild meter names every table the renderer makes anew: in ENGINE_CPU_TRACE (rebuilds: <table>), the hitch log and every verify report (rebuilds), so the next one shows by name

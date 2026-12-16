@@ -708,12 +708,16 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   getter of the world's name.
 - The drawing code (everything `render_with` reaches) never gets the
   `World`. It gets a `Scene` (`engine/src/scene.rs`, passed down as `sc`):
-  the frame's `View` and a fixed list of lookups (entity records, rooms and
-  doorways, lamps, decals, crowds, land and water). Only the sync step
-  (`sync_world`) takes the world. A pass that needs something else of the
-  world gets a new lookup in `scene.rs`; think first whether it should be a
-  list built once a frame, because every lookup there has to become data
-  the scene owns before drawing can run on its own thread.
+  the frame's `View`, its lists (lamps, decals, crowds, doorways, animated
+  bodies, what is hidden) and a few lookups that are left (poses, land and
+  water). Only the sync step (`sync_world`) takes the world. There is no
+  lookup of an entity: what a pass needs of one (texture, material, space)
+  is in the renderer's own record, which sync writes with the entity's mesh
+  (`render::DrawRecord`, `Renderer::record`), and sync brings the lists of
+  what each pass draws up to date (`bring_sources_current`). A pass that
+  needs something else of the world gets it as a field of that record or
+  as a list built once a frame, not as a new lookup: every lookup has to
+  become data the scene owns before drawing can run on its own thread.
 - A table the renderer keeps between frames (draw sources, rows on the
   GPU, the instanced batches' layout) is told what changed and decides
   itself the least it must redo, by comparing with what it was built from
