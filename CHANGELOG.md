@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.353 (2026-12-16)
+
+- Break up straight ripples on water and carry foam down steep cascades.
+
 ## 0.352 (2026-12-16)
 
 - Less work on the main thread: a sword, shield or lantern a character carries no longer counts as ground, so the feet stop searching the ground every frame (about 0.8 ms in a busy scene); the shared instance buffer no longer rebuilds its draw jobs every frame when something moves in place (about 1.8 ms). ENGINE_CPU_TRACE also lists the game's own parts (World::hitch_span) and the draws.* steps inside world.collect_draws.
