@@ -2266,6 +2266,27 @@ driver compile. Nothing to call: it is automatic.
 | `proc` | `Noise`, carving helpers |
 | `props` | AssetGenerator `.fmpk` prop packs |
 
+### Curved walkways and 3D profiles
+
+Run `cargo run -p high_walk` for two crossing paths, or set
+`HIGH_WALK_VIEW=deck` to see the railing from above. Fly with WASD and
+the right mouse button.
+
+- Build an `engine::architecture::Walkway` on a worker from ordered
+  points on the deck centreline and full widths in metres. Sample more
+  closely where the path bends. Cross sections stay level across the path
+  as it climbs. Tight inside turns that would fold the slab are errors.
+- Use `edges()` to place attachments. For a rib, pipe or handrail, use
+  `sweep` with a convex counterclockwise profile and a `Section` per sample.
+  The initial up direction sets the roll. Each bend turns the previous
+  frame with the tangent. Check tight bends for self-intersection. The UV
+  coordinates follow distance around the first profile and along the path.
+- Prepare the deck once. `FloorIndex::new` indexes that exact mesh for
+  height queries before spawning, in the mesh's local coordinates. Restrict
+  the query to the height interval reachable from the current floor. Keep
+  ornaments out of this index. It does not check headroom or path connectivity.
+  Use `Body::fixed()` on the spawned deck for physics and layered navigation.
+
 ### Structural masonry
 
 Use `Architecture` for a piece that characters walk on or through. Its
@@ -2416,6 +2437,7 @@ cargo run --release -p <name>
 | `glow_cave` | Living lights and strange minerals in a dark cave: glow-jellies, wisps over a pool, glowing veins, geodes, crystals and a glow-worm ceiling |
 | `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
 | `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
+| `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

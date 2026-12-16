@@ -380,6 +380,29 @@ shader looks see the next section.
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
+### A path above another path
+
+```rust,no_run
+# use engine::prelude::*;
+# fn make() -> EngineResult<()> {
+use engine::architecture::{FloorIndex, Walkway};
+let span = Walkway::new(&[
+    (Vec3::new(0., 4., 0.), 3.),
+    (Vec3::new(2., 5., 8.), 4.),
+    (Vec3::new(2., 5., 16.), 3.),
+])?;
+let deck = span.mesh(0.3, rgb(225, 220, 205))?.prepare();
+if let Some(floors) = FloorIndex::new(&deck) {
+    assert_eq!(floors.height_at(2., 8., 4.8, 5.2), Some(5.));
+    assert_eq!(floors.height_at(2., 8., -0.2, 0.2), None);
+}
+# Ok(()) }
+```
+
+Build and index on the worker. On the owner thread use
+`world.spawn_prepared(deck)` and attach a fixed body. See
+`examples/high_walk` for rails and branching ribs attached to the edges.
+
 ### Walkable stone architecture
 
 ```rust,no_run
@@ -588,6 +611,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |
 | Round stone towers, lighthouses, columns and spires: whole, sheared clean along a slanted plane, or snapped off (Architecture::tower, Tower, Shear) | `examples/masonry_towers` |
 | Bodies of water that are not lakes: a water spirit, a jet, a wave, an ooze made of blobs that melt together, refracting and foaming (FxLiquid, LiquidBlob) | `examples/liquid_shapes` |
+| Curved walkways, railings and branching supports | `examples/high_walk` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
