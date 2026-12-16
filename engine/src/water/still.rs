@@ -47,6 +47,9 @@ pub struct StillWater {
     /// Corners the sheet covers: the water and its bank.
     kept: Vec<bool>,
     bank_cells: i32,
+    /// The surface at each corner when the game shapes it
+    /// ([`StillWater::shaped`]); `None` for one flat level.
+    surface: Option<Vec<f32>>,
 }
 
 impl StillWater {
@@ -71,6 +74,86 @@ impl StillWater {
                 "still water needs a finite level and a cell size > 0".into(),
             ));
         }
+        let (nx, nz) = Self::grid(min_xz, max_xz, cell)?;
+        let mut depth = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                let x = min_xz.x + i as f32 * cell;
+                let z = min_xz.y + j as f32 * cell;
+                depth.push(floor(x, z).filter(|f| f.is_finite()).map(|f| level - f));
+            }
+        }
+        Ok(Self::from_corners(
+            level,
+            min_xz,
+            cell,
+            (nx, nz),
+            depth,
+            None,
+        ))
+    }
+
+    /// Water whose surface the game shapes itself, corner by corner: a
+    /// channel it simulates (a sluice's race, a weir's pour), a run of
+    /// stepped basins. `sample(x, z)` gives the surface and the floor there,
+    /// `None` where there is no water to draw (rock, beyond a wall). It is
+    /// drawn and swum in like still water; to move it, add a new one and
+    /// remove the old ([`crate::world::World::add_still_water`]).
+    ///
+    /// ```
+    /// use engine::water::StillWater;
+    /// use glam::Vec2;
+    ///
+    /// // A race 2 m wide falling 0.5 m over 10 m, 30 cm deep.
+    /// let race = StillWater::shaped(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0), 0.5, |x, _| {
+    ///     let bed = -0.05 * x;
+    ///     Some((bed + 0.3, bed))
+    /// })
+    /// .unwrap();
+    /// assert!((race.surface_at(2.0, 0.0).unwrap() - 0.2).abs() < 1e-4);
+    /// assert!((race.surface_at(8.0, 0.0).unwrap() + 0.1).abs() < 1e-4);
+    /// ```
+    pub fn shaped(
+        min_xz: Vec2,
+        max_xz: Vec2,
+        cell: f32,
+        sample: impl Fn(f32, f32) -> Option<(f32, f32)>,
+    ) -> EngineResult<Self> {
+        if !(cell > 0.0 && cell.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "shaped water needs a cell size > 0".into(),
+            ));
+        }
+        let (nx, nz) = Self::grid(min_xz, max_xz, cell)?;
+        let mut depth = Vec::with_capacity(nx * nz);
+        let mut surface = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                let x = min_xz.x + i as f32 * cell;
+                let z = min_xz.y + j as f32 * cell;
+                let here = sample(x, z).filter(|(s, f)| s.is_finite() && f.is_finite());
+                depth.push(here.map(|(s, f)| s - f));
+                surface.push(here.map_or(f32::NAN, |(s, _)| s));
+            }
+        }
+        let level = surface
+            .iter()
+            .copied()
+            .filter(|s| s.is_finite())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let level = if level.is_finite() { level } else { 0.0 };
+        Ok(Self::from_corners(
+            level,
+            min_xz,
+            cell,
+            (nx, nz),
+            depth,
+            Some(surface),
+        ))
+    }
+
+    /// Corners along x and z between `min_xz` and `max_xz`.
+    fn grid(min_xz: Vec2, max_xz: Vec2, cell: f32) -> EngineResult<(usize, usize)> {
         let size = max_xz - min_xz;
         if !(size.x > 0.0 && size.y > 0.0 && size.is_finite()) {
             return Err(EngineError::InvalidValue(
@@ -84,14 +167,17 @@ impl StillWater {
                 "still water of {nx} x {nz} corners is too fine: use a larger cell"
             )));
         }
-        let mut depth = Vec::with_capacity(nx * nz);
-        for j in 0..nz {
-            for i in 0..nx {
-                let x = min_xz.x + i as f32 * cell;
-                let z = min_xz.y + j as f32 * cell;
-                depth.push(floor(x, z).filter(|f| f.is_finite()).map(|f| level - f));
-            }
-        }
+        Ok((nx, nz))
+    }
+
+    fn from_corners(
+        level: f32,
+        min_xz: Vec2,
+        cell: f32,
+        (nx, nz): (usize, usize),
+        depth: Vec<Option<f32>>,
+        surface: Option<Vec<f32>>,
+    ) -> Self {
         let mut water = Self {
             level,
             min_xz,
@@ -101,6 +187,7 @@ impl StillWater {
             depth,
             kept: Vec::new(),
             bank_cells: Self::BANK_CELLS,
+            surface,
         };
         let wet: Vec<bool> = water
             .depth
@@ -108,7 +195,7 @@ impl StillWater {
             .map(|d| d.is_some_and(|d| d > 0.0))
             .collect();
         water.keep(&wet);
-        Ok(water)
+        water
     }
 
     /// Keep only the water joined to `xz` (through wet corners side by
@@ -157,7 +244,8 @@ impl StillWater {
         self
     }
 
-    /// The surface's height.
+    /// The surface's height (for a [`StillWater::shaped`] surface, its
+    /// highest corner).
     pub fn level(&self) -> f32 {
         self.level
     }
@@ -174,12 +262,26 @@ impl StillWater {
     /// The water's surface over (x, z), `None` where it is dry or beyond
     /// the sheet.
     pub fn surface_at(&self, x: f32, z: f32) -> Option<f32> {
-        (self.depth_at(x, z)? > 0.0).then_some(self.level)
+        if self.depth_at(x, z)? <= 0.0 {
+            return None;
+        }
+        let Some(surface) = &self.surface else {
+            return Some(self.level);
+        };
+        let mut sum = 0.0;
+        let mut weight = 0.0;
+        for (k, w) in self.corners_at(x, z)? {
+            if surface[k].is_finite() {
+                sum += surface[k] * w;
+                weight += w;
+            }
+        }
+        (weight > 0.0).then(|| sum / weight)
     }
 
-    /// Depth of the water over (x, z) by the floor samples (negative on the
-    /// bank), `None` beyond the sheet.
-    pub fn depth_at(&self, x: f32, z: f32) -> Option<f32> {
+    /// The four corners round (x, z) with their weights, `None` beyond the
+    /// grid.
+    fn corners_at(&self, x: f32, z: f32) -> Option<[(usize, f32); 4]> {
         let u = (x - self.min_xz.x) / self.cell;
         let v = (z - self.min_xz.y) / self.cell;
         if !(u >= 0.0 && v >= 0.0) {
@@ -190,14 +292,20 @@ impl StillWater {
             return None;
         }
         let (fu, fv) = (u - i as f32, v - j as f32);
+        let k = |di: usize, dj: usize| (j + dj) * self.nx + i + di;
+        Some([
+            (k(0, 0), (1.0 - fu) * (1.0 - fv)),
+            (k(1, 0), fu * (1.0 - fv)),
+            (k(0, 1), (1.0 - fu) * fv),
+            (k(1, 1), fu * fv),
+        ])
+    }
+
+    /// Depth of the water over (x, z) by the floor samples (negative on the
+    /// bank), `None` beyond the sheet.
+    pub fn depth_at(&self, x: f32, z: f32) -> Option<f32> {
         let mut sum = 0.0;
-        for (di, dj, w) in [
-            (0, 0, (1.0 - fu) * (1.0 - fv)),
-            (1, 0, fu * (1.0 - fv)),
-            (0, 1, (1.0 - fu) * fv),
-            (1, 1, fu * fv),
-        ] {
-            let k = (j + dj) * self.nx + i + di;
+        for (k, w) in self.corners_at(x, z)? {
             if !self.kept[k] {
                 return None;
             }
@@ -219,7 +327,7 @@ impl StillWater {
             index[k] = vertices.len() as u32;
             vertices.push([
                 self.min_xz.x + i as f32 * self.cell,
-                self.level,
+                self.top(k),
                 self.min_xz.y + j as f32 * self.cell,
                 self.depth[k].unwrap_or(0.0).max(0.0),
             ]);
@@ -240,6 +348,39 @@ impl StillWater {
             }
         }
         (vertices, indices)
+    }
+
+    /// The surface at corner `k`; a bank corner of a shaped surface takes
+    /// its nearest wet neighbour's, so the sheet runs on level under the
+    /// ground.
+    fn top(&self, k: usize) -> f32 {
+        let Some(surface) = &self.surface else {
+            return self.level;
+        };
+        if surface[k].is_finite() && self.depth[k].is_some_and(|d| d > 0.0) {
+            return surface[k];
+        }
+        let (i, j) = ((k % self.nx) as i32, (k / self.nx) as i32);
+        let b = self.bank_cells.max(1);
+        let mut best = (i32::MAX, surface[k]);
+        for dj in -b..=b {
+            for di in -b..=b {
+                let (a, c) = (i + di, j + dj);
+                if a < 0 || c < 0 || a >= self.nx as i32 || c >= self.nz as i32 {
+                    continue;
+                }
+                let q = (c * self.nx as i32 + a) as usize;
+                let d = di * di + dj * dj;
+                if d < best.0 && surface[q].is_finite() && self.depth[q].is_some_and(|d| d > 0.0) {
+                    best = (d, surface[q]);
+                }
+            }
+        }
+        if best.1.is_finite() {
+            best.1
+        } else {
+            self.level
+        }
     }
 
     /// The wet corner nearest `xz`.
@@ -345,6 +486,35 @@ mod tests {
         assert!(
             v.iter().all(|c| c[0] < 2.01 || c[3] <= 0.0),
             "the sheet holds water in the other hollow"
+        );
+    }
+
+    /// A shaped race slopes with its bed: the sheet's corners follow the
+    /// surface, a swimmer reads the surface where it is, and the bank under
+    /// the walls runs on at the nearest water's height.
+    #[test]
+    fn a_shaped_surface_follows_its_samples() {
+        let race = StillWater::shaped(Vec2::new(0.0, -2.0), Vec2::new(10.0, 2.0), 0.5, |x, z| {
+            let bed = -0.05 * x;
+            Some((bed + 0.3, if z.abs() < 1.0 { bed } else { bed + 1.0 }))
+        })
+        .unwrap();
+        assert!((race.level() - 0.3).abs() < 1e-5);
+        assert!((race.surface_at(4.0, 0.0).unwrap() - 0.1).abs() < 1e-4);
+        assert_eq!(race.surface_at(4.0, 1.8), None, "the wall is dry");
+        let (v, i) = race.sheet();
+        assert!(!i.is_empty());
+        for c in &v {
+            let expect = -0.05 * c[0] + 0.3;
+            assert!(
+                (c[1] - expect).abs() < 0.03,
+                "corner at {c:?} off the surface"
+            );
+        }
+        assert!(
+            StillWater::shaped(Vec2::ZERO, Vec2::splat(2.0), 0.5, |_, _| None)
+                .unwrap()
+                .is_empty()
         );
     }
 

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.364 (2026-12-16)
+
+- Still water can have a surface the game shapes itself (StillWater::shaped): a sluice race or a weir's pour drawn and swum in like the lakes
+
 ## 0.363 (2026-12-16)
 
 - Legs no longer vanish above leg armour, a tunic or a robe: dressing cuts inner cloth only where outer layers hide it in every checked pose

@@ -777,7 +777,7 @@ impl WaterGpu {
         // Still water round the eye (a pool in a cave the camera dips into).
         let still_eye = frame.still.iter().find_map(|(_, w)| {
             let depth = w.depth_at(frame.eye.x, frame.eye.z).filter(|d| *d > 0.0)?;
-            let y = w.level();
+            let y = w.surface_at(frame.eye.x, frame.eye.z)?;
             (frame.eye.y > y - depth - 0.5 && frame.eye.y < y + 3.0).then_some(y)
         });
         let (eye_surface, eye_under) = match (sample, open_sea.or(still_eye)) {
