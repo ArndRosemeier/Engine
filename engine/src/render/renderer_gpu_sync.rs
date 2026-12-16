@@ -792,16 +792,46 @@ impl Renderer {
             .rebuilds
             .note(crate::rebuilds::Table::ShadowSources);
         self.shadow_batch_sources.clear();
-        for (&prototype, batch) in &self.gpu_instance_batches {
-            let entity = sc
-                .entity(prototype)
-                .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
-            if entity.casts_shadow()
-                && material_casts_shadow(entity.material())
-                && batch.gpu.instance_count > 0
-                && batch.gpu.opaque_index_count > 0
-            {
+        for &prototype in self.gpu_instance_batches.keys() {
+            if self.batch_casts_shadow(sc, prototype) {
                 self.shadow_batch_sources.push(prototype);
+            }
+        }
+    }
+
+    /// Whether the batch of `prototype` casts a shadow now (false without a
+    /// batch): the one rule for the list of casting batches.
+    fn batch_casts_shadow(&self, sc: Tables<'_>, prototype: EntityId) -> bool {
+        let Some(batch) = self.gpu_instance_batches.get(&prototype) else {
+            return false;
+        };
+        let entity = sc
+            .entity(prototype)
+            .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
+        entity.casts_shadow()
+            && material_casts_shadow(entity.material())
+            && batch.gpu.instance_count > 0
+            && batch.gpu.opaque_index_count > 0
+    }
+
+    /// Bring the list of casting batches up to date for the batches of
+    /// `prototypes`, the only ones that changed: a batch that emptied
+    /// leaves it, one that filled joins it. (Going through every batch for
+    /// that cost a pass over all of them in each frame in which an
+    /// instanced thing moved, which with small life about is every frame.)
+    pub(super) fn update_shadow_batch_sources(&mut self, sc: Tables<'_>, prototypes: &[EntityId]) {
+        for &prototype in prototypes {
+            let casts = self.batch_casts_shadow(sc, prototype);
+            let at = self
+                .shadow_batch_sources
+                .iter()
+                .position(|&id| id == prototype);
+            match (casts, at) {
+                (true, None) => self.shadow_batch_sources.push(prototype),
+                (false, Some(at)) => {
+                    self.shadow_batch_sources.swap_remove(at);
+                }
+                _ => {}
             }
         }
     }

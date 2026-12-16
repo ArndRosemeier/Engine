@@ -1229,6 +1229,9 @@ impl Renderer {
             self.sync_entity_mesh(world, id, world.entity(id).expect("live level"));
         }
         let batches_changed = !changed.is_empty() || !retired.is_empty();
+        // The batches whose instances this touches, for the casters' list.
+        let mut touched_batches: Vec<EntityId> = changed.keys().copied().collect();
+        touched_batches.extend(retired.iter().copied());
         if !changed.is_empty() {
             let builds = changed
                 .into_iter()
@@ -1262,7 +1265,7 @@ impl Renderer {
         if batches_changed {
             self.drop_shadow_bundles();
             if self.shadow_source_epoch == self.full_syncs {
-                self.rebuild_shadow_batch_sources(Tables::new(world, vw));
+                self.update_shadow_batch_sources(Tables::new(world, vw), &touched_batches);
             }
         }
         self.prepacked.clear();
@@ -1437,12 +1440,18 @@ impl Renderer {
         prototypes.sort_unstable();
         prototypes.dedup();
         if !prototypes.is_empty() {
-            if !self.sync_touched_batches(world, &prototypes) {
+            let only_these = self.sync_touched_batches(world, &prototypes);
+            if !only_these {
                 self.sync_gpu_instance_batches(world);
             }
             if self.shadow_source_epoch == self.full_syncs {
                 // A batch may have emptied or filled.
-                self.rebuild_shadow_batch_sources(Tables::new(world, vw));
+                let tables = Tables::new(world, vw);
+                if only_these {
+                    self.update_shadow_batch_sources(tables, &prototypes);
+                } else {
+                    self.rebuild_shadow_batch_sources(tables);
+                }
             }
         }
     }
