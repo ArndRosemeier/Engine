@@ -330,8 +330,14 @@ fn look_of(b: &TownBuilding, r: &mut Rng) -> Look {
         shutters,
         jetty,
         bay,
-        door: if door_painted { paint } else { timber },
-        door_painted,
+        door: if st.crest.is_some() {
+            [149, 74, 26]
+        } else if door_painted {
+            paint
+        } else {
+            timber
+        },
+        door_painted: door_painted && st.crest.is_none(),
         shutter_paint: st.paint,
         flowers: !st.heavy,
     }

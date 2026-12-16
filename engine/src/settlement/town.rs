@@ -3086,13 +3086,15 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
                 b.kind,
                 BuildingKind::Inn | BuildingKind::Workshop | BuildingKind::Bakery
             )
-            || (b.kind != BuildingKind::Smithy && b.seed & 3 == 0);
+            || (b.kind != BuildingKind::Smithy && (b.seed & 3 == 0 || (tall && b.ridge_along_u)));
         let (crest, stone) = if sun {
             (Crest::Sunstone, [219, 114, 77])
         } else {
-            (Crest::Basalt, [94, 83, 87])
+            (Crest::Basalt, [99, 99, 116])
         };
         st.crest = Some(crest);
+        st.paint = Some([197, 117, 41]);
+        st.timber = Some([105, 61, 38]);
         st.stone = Some(stone);
         st.wash = st.stone;
     }
