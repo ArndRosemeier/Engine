@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.359 (2026-12-16)
+
+- A climber that lets go of a wall or jumps off it falls all the way to the ground: no new hold on the way down (CharacterState::off_wall)
+
 ## 0.358 (2026-12-16)
 
 - Still water: pools in caves, cisterns and basins that nothing drains (StillWater, World::add_still_water), drawn by the same water pass as the lakes and swum in; the glow cave's pool is one

@@ -618,9 +618,12 @@ wall is up, away from it down, along it sideways, keeping a hand's breadth
 off the stone. At the top it pulls itself up onto the ledge over `mantle_s`
 (a box or a wall lower than its head it pulls itself straight onto), at
 the bottom its feet find the ground and it stands, `world.jump` pushes off
-the wall and `world.let_go(id)` drops it. `world.character(id)` gives
-`climbing`, `mantling` and `wall_normal` (face `-wall_normal`) for the
-game's clips and facing. Characters that stand against a gravity field do
+the wall and `world.let_go(id)` drops it. One that let go or pushed off
+falls all the way: it takes no new hold, however it walks into the wall,
+until it stands on ground it could walk on or floats (`off_wall` is true
+until then). `world.character(id)` gives `climbing`, `mantling`,
+`off_wall` and `wall_normal` (face `-wall_normal`) for the game's clips
+and facing. Characters that stand against a gravity field do
 not climb.
 
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls

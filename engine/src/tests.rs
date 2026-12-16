@@ -4391,6 +4391,56 @@ mod characters_and_joints {
         );
     }
 
+    /// A climber that lets go of a wall, or jumps off it, falls to the
+    /// ground even while it keeps walking into the wall: the hands take no
+    /// new hold on the way down (Solvane, 2026-12-16: a slip caught itself
+    /// again a little lower). Down on the ground it can climb again.
+    // Over budget: 8 to 11 ms; a climber who can never fall off a wall breaks every game with climbing, and this climbs, lets go and lands for real.
+    #[test]
+    fn a_climber_that_lets_go_falls_all_the_way_down() {
+        for jump_off in [false, true] {
+            let mut world = World::new();
+            wall(
+                &mut world,
+                Vec3::new(4.0, 6.0, 0.0),
+                Vec3::new(2.0, 12.0, 4.0),
+            );
+            let d = world.spawn_pivot(Place::new(0.0, 0.0, 0.0));
+            world
+                .add_character(d, Character::default().climbs())
+                .unwrap();
+            run(&mut world, 10);
+            world.walk(d, (2.0, 0.0, 0.0)).unwrap();
+            run(&mut world, 200);
+            let s = world.character(d).unwrap();
+            assert!(s.climbing && feet(&world, d).y > 2.0, "{s:?}");
+            if jump_off {
+                world.jump(d, 5.0).unwrap();
+            } else {
+                world.let_go(d).unwrap();
+            }
+            // Down to the ground without taking hold again.
+            let mut landed = None;
+            for _ in 0..90 {
+                run(&mut world, 1);
+                let s = world.character(d).unwrap();
+                assert!(
+                    !s.climbing,
+                    "jump_off {jump_off}: took hold again on the way down"
+                );
+                if s.grounded {
+                    landed = Some(s);
+                    break;
+                }
+            }
+            let s = landed.expect("reaches the ground");
+            assert!(!s.off_wall && feet(&world, d).y < 0.2, "{s:?}");
+            // Down: walking into the wall climbs it again.
+            run(&mut world, 60);
+            assert!(world.character(d).unwrap().climbing, "jump_off {jump_off}");
+        }
+    }
+
     #[test]
     fn a_character_shoves_crates_and_trips_triggers() {
         let mut world = World::new();
