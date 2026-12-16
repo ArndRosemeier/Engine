@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.366 (2026-12-16)
+
+- Body effects, the outdoor spaces and crowds reach the drawing code as lists filled once a frame; a crowd's make-up is shared, its agents are copied
+
 ## 0.365 (2026-12-16)
 
 - Drawing takes a Scene, not the world: the frame's view, its lists (lamps, reflection probes, decals, far views, filled once a frame) and lookups into the world's tables; drawing no longer writes to the world

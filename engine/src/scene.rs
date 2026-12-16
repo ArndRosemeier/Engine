@@ -20,6 +20,8 @@
 //! before the lists exist (it finishes the poses they are built from). What
 //! it shares with drawing takes [`Tables`], so it cannot read a list.
 
+use crate::body_fx::BodyFx;
+use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
 use crate::lamps::{Lamp, LampId};
@@ -52,6 +54,12 @@ pub(crate) struct FrameLists {
     decal_images: Vec<Arc<DecalImage>>,
     /// The decals near the camera, oldest first.
     decals: Vec<DecalDraw>,
+    /// Every look on a body that shows.
+    body_fx: Vec<BodyFx>,
+    /// Every crowd, with a copy of its agents.
+    crowds: Vec<CrowdFrame>,
+    /// The spaces besides the default one that draw the sky and the land.
+    environment_spaces: Vec<SpaceId>,
 }
 
 impl FrameLists {
@@ -80,6 +88,11 @@ impl FrameLists {
             .extend(world.decal_images().iter().cloned());
         self.decals.clear();
         world.decal_draws_into(view.scene_camera().eye(), DECAL_REACH_M, &mut self.decals);
+        self.body_fx.clear();
+        self.body_fx.extend(world.body_fx().visible().copied());
+        CrowdFrame::fill(&mut self.crowds, world.crowds());
+        self.environment_spaces.clear();
+        self.environment_spaces.extend(world.environment_spaces());
     }
 }
 
@@ -155,6 +168,21 @@ impl<'w> Scene<'w> {
     pub(crate) fn decals(&self) -> &'w [DecalDraw] {
         &self.lists.decals
     }
+
+    /// Every crowd, with its agents as they stood when the lists were filled.
+    pub(crate) fn crowds(&self) -> &'w [CrowdFrame] {
+        &self.lists.crowds
+    }
+
+    /// Every look on a body that shows.
+    pub(crate) fn body_fx(&self) -> &'w [BodyFx] {
+        &self.lists.body_fx
+    }
+
+    /// Whether `space` draws the outdoor sky and the land.
+    pub(crate) fn space_draws_environment(&self, space: SpaceId) -> bool {
+        space == SpaceId::DEFAULT || self.lists.environment_spaces.contains(&space)
+    }
 }
 
 impl<'w> Tables<'w> {
@@ -226,7 +254,6 @@ lookups! {
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
 
     // Spaces and doorways.
-    fn space_draws_environment(&self, space: SpaceId) -> bool;
     fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane>;
     fn is_portal_surface(&self, id: EntityId) -> bool;
     fn visible_portals(
@@ -242,9 +269,7 @@ lookups! {
         live: SpaceId,
         entry: Option<(Vec3, Vec3)>
     ) -> EngineResult<Vec<VisiblePortal>>;
-    // Lists.
-    fn crowds(&self) -> impl Iterator<Item = (crate::crowd::CrowdId, &'w crate::crowd::Crowd)>;
-    fn body_fx(&self) -> &'w crate::body_fx::BodyFxs;
+    // Materials.
     fn custom_material(
         &self,
         material: crate::custom_material::CustomMaterialId
