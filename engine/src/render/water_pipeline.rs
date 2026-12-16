@@ -26,16 +26,18 @@ pub struct WaterParams {
     /// Render origin in world metres, so waves stay put across a rebase.
     pub world_offset_x: f32,
     pub world_offset_z: f32,
-    pub _pad: [f32; 2],
+    pub tile_m: f32,
+    pub _pad: f32,
 }
 
 impl WaterParams {
     pub fn from_desc(d: &WaterMaterialDesc, origin: RenderOrigin) -> Self {
         let shallow = d.shallow.to_vec3();
         let deep = d.deep.to_vec3();
-        // Waves repeat over their own wavelength, so phasing on that period
-        // keeps the pattern identical before and after a rebase.
-        let phase = origin.texture_phase(d.wave_length_m.max(0.5));
+        // Mutate only via WaterParams::from_desc. All wave vectors count
+        // whole cycles across this tile, including the slow cross-currents.
+        let tile_m = 32.0 * d.wave_length_m.max(0.5);
+        let phase = origin.texture_phase(tile_m);
         Self {
             shallow: shallow.into(),
             depth_scale_m: d.depth_scale_m.max(0.05),
@@ -47,7 +49,8 @@ impl WaterParams {
             glint: d.glint.max(0.0),
             world_offset_x: phase[0],
             world_offset_z: phase[1],
-            _pad: [0.0; 2],
+            tile_m,
+            _pad: 0.0,
         }
     }
 }
@@ -64,6 +67,7 @@ struct WaterParams {
     glint: f32,
     world_offset_x: f32,
     world_offset_z: f32,
+    tile_m: f32,
 };
 
 @group(1) @binding(0) var<uniform> wp: WaterParams;
@@ -96,22 +100,33 @@ fn vs_main(v: VsIn) -> VsOut {
     return out;
 }
 
-/// One travelling wave's contribution to the surface gradient.
-fn wave_gradient(p: vec2<f32>, dir: vec2<f32>, wavelength: f32, amp: f32, speed: f32) -> vec2<f32> {
-    let k = 6.28318530718 / wavelength;
-    let phase = dot(dir, p) * k + u.time * speed * k;
-    return dir * (amp * k * cos(phase));
+// All frequencies are integer pairs in tile space, so both axes wrap
+// continuously. Bending the phase keeps crests from crossing a whole pool
+// in ruler-straight lines. The shortest waves settle first at grazing angles.
+fn ripple(p: vec2<f32>, cycles: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
+    let k = length(cycles);
+    let visible = 1.0 - smoothstep(0.20, 0.55, footprint * k);
+    return cycles * (cos(dot(p, cycles) + t * k) * visible / k);
 }
 
-/// Sum a small spectrum of crossing swells into a shading normal.
-fn water_normal(p: vec2<f32>, fade: f32) -> vec3<f32> {
-    let base = wp.wave_length_m;
-    let amp = wp.wave_steepness * base * 0.045 * fade;
-    var g = vec2<f32>(0.0, 0.0);
-    g += wave_gradient(p, normalize(vec2<f32>( 0.86,  0.51)), base,        amp,        wp.wave_speed_m_s);
-    g += wave_gradient(p, normalize(vec2<f32>(-0.42,  0.91)), base * 0.63, amp * 0.70, wp.wave_speed_m_s * 1.27);
-    g += wave_gradient(p, normalize(vec2<f32>( 0.31, -0.95)), base * 0.37, amp * 0.45, wp.wave_speed_m_s * 1.63);
-    g += wave_gradient(p, normalize(vec2<f32>(-0.97, -0.24)), base * 0.19, amp * 0.24, wp.wave_speed_m_s * 2.20);
+fn water_normal(xz: vec2<f32>, fade: f32, height: f32, fall: f32) -> vec3<f32> {
+    let tile = xz / wp.tile_m;
+    let footprint = max(length(dpdx(tile)), length(dpdy(tile)));
+    let tau = 6.28318530718;
+    let p = tau * fract(tile);
+    let t = tau * u.time * wp.wave_speed_m_s / wp.tile_m;
+    let eddy = sin(vec2<f32>(dot(p, vec2<f32>(7, -5)), dot(p, vec2<f32>(4, 9))) + t * vec2<f32>(5, -6));
+    let curl = sin(vec2<f32>(dot(p, vec2<f32>(-14, 17)), dot(p, vec2<f32>(21, 11))) + eddy.yx + t * vec2<f32>(13, 9));
+    let q = p + eddy * 0.080 + curl * 0.029;
+    var g = ripple(q, vec2<f32>(27, 16), t, footprint);
+    g += ripple(q, vec2<f32>(-21, 46), t * 1.27, footprint) * 0.91;
+    g += ripple(q, vec2<f32>(27, -82), t * 1.63, footprint) * 0.84;
+    g += ripple(q, vec2<f32>(-163, -40), t * 2.20, footprint) * 0.65;
+    // At a spill the horizontal coordinates barely change. Carry flecks
+    // down the sheet in height space instead of freezing a reflection on it.
+    let stream = height * tau / wp.wave_length_m + t * 256.0;
+    let streak = sin(vec2<f32>(dot(q, vec2<f32>(71, -48)), dot(q, vec2<f32>(89, 61))) + stream * vec2<f32>(0.62, 1.03));
+    g = mix(g, streak * 1.8, fall) * (wp.wave_steepness * 0.28 * fade);
     return normalize(vec3<f32>(-g.x, 1.0, -g.y));
 }
 
@@ -125,7 +140,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Ripples that are finer than a pixel only alias, so let them settle with
     // distance instead of sparkling.
     let fade = clamp(1.0 - dist / 420.0, 0.12, 1.0);
-    let n = water_normal(world_xz, fade);
+    let area = cross(dpdx(in.world_p), dpdy(in.world_p));
+    let slope = length(area.xz) / max(length(area), 1e-12);
+    let fall = smoothstep(0.12, 0.78, slope);
+    let n = water_normal(world_xz, fade, in.world_p.y, fall);
 
     let depth_m = clamp(in.color.a, 0.0, 1.0) * wp.depth_scale_m;
     let deepness = smoothstep(0.0, wp.depth_scale_m * 0.55, depth_m);
@@ -157,7 +175,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // so the shoreline is a moving edge rather than a painted band.
     let shore = 1.0 - smoothstep(0.0, max(wp.foam_width_m, 0.001), depth_m);
     let tilt = smoothstep(0.02, 0.16, 1.0 - n.y);
-    let foam = clamp(shore * shore * (0.35 + 0.75 * tilt), 0.0, 1.0);
+    let froth = fall * 0.52 * smoothstep(0.007, 0.021, 1.0 - n.y);
+    let foam = clamp(shore * shore * (0.35 + 0.75 * tilt) + froth, 0.0, 1.0);
     color = mix(color, vec3<f32>(0.90, 0.94, 0.96), foam);
 
     // Even a hand's depth of water carries its own colour; fully clear shallows
@@ -289,5 +308,35 @@ pub fn build_water_material(
         bind_group,
         params_buf,
         desc: desc.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::space::GlobalXZ;
+
+    #[test]
+    #[ignore = "full"]
+    fn analytic_water_wraps_on_the_spectrum_tile_and_validates() {
+        let desc = WaterMaterialDesc {
+            wave_length_m: 0.57,
+            ..Default::default()
+        };
+        let origin = RenderOrigin::new(GlobalXZ::new(-893.0, 2107.0).unwrap());
+        let params = WaterParams::from_desc(&desc, origin);
+        // A rebase must preserve phase for off-axis waves too.
+        for (shift, offset) in [
+            (-893.0_f32, params.world_offset_x),
+            (2107.0, params.world_offset_z),
+        ] {
+            let tiles = (shift - offset) / params.tile_m;
+            assert!((tiles - tiles.round()).abs() < 0.00002);
+        }
+        assert_eq!(params.tile_m, 32.0 * params.wave_length_m);
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{SHADER}",
+            super::super::pipeline::scene_shader_prefix()
+        ));
     }
 }
