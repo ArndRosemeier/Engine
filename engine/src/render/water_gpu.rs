@@ -48,6 +48,24 @@ struct Params {
     region_max: [f32; 4],
     /// Swell trains: height (ramped), period, direction degrees, 0.
     swell: [[f32; 4]; SWELLS],
+    /// Wind-sea direction, strength and vertical reach about the still level.
+    ocean: [f32; 4],
+}
+
+/// The same long waves drive the near grid and the outer rings. Bind their
+/// shorter companions to the strongest train, independent of the moving grid.
+fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
+    let Some(sea) = sea else {
+        return [0.; 4];
+    };
+    let trains = sea.swell.iter().take(SWELLS);
+    let Some(peak) = trains.clone().max_by(|a, b| a.height.abs().total_cmp(&b.height.abs())) else {
+        return [0.; 4];
+    };
+    let (x, z) = peak.direction_deg.to_radians().sin_cos();
+    let height = trains.map(|s| s.height.abs()).sum::<f32>();
+    let strength = (height * sea.ramp(time) * 2.).clamp(0., 1.);
+    [x, z, strength, 0.5 * height + 0.25]
 }
 
 /// Swell trains the far sea draws.
@@ -837,6 +855,7 @@ impl WaterGpu {
                 water.time() as f32,
                 look.reflections.clamp(0.0, 1.0),
             ],
+            ocean: ocean_band(water.sea(), water.sea_time()),
             swell: {
                 let mut out = [[0.0; 4]; SWELLS];
                 if let Some(sea) = water.sea() {
@@ -1091,6 +1110,7 @@ struct WaterParams {
     sea: vec4<f32>,
     region_max: vec4<f32>,
     swell: array<vec4<f32>, 4>,
+    ocean: vec4<f32>,
 };
 
 // Incoming swell above sea level at `p` (matches water::Sea::incoming);
@@ -1108,7 +1128,7 @@ fn swell_at(p: vec2<f32>, fade_len: f32) -> vec3<f32> {
         let a = radians(s.z);
         let k = vec2<f32>(sin(a), cos(a)) * (omega / c);
         let wavelength = 6.2831853 / length(k);
-        let amp = 0.5 * s.x * smoothstep(0.5 * wavelength, 0.25 * wavelength, fade_len);
+        let amp = 0.5 * s.x * (1.0 - smoothstep(0.25 * wavelength, 0.5 * wavelength, fade_len));
         let phase = omega * t - dot(k, p) + f32(i) * 1.3;
         out += vec3<f32>(amp * cos(phase), amp * sin(phase) * k);
     }
@@ -1492,6 +1512,26 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     return out;
 }
 
+// Between the physical swell and the small flow ripples, keep a band
+// of crossed wind waves. Evaluate slopes in metres on both sides of the
+// simulation boundary. The longest crests bend around drifting gusts.
+fn wind_sea(p: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
+    let along = wp.ocean.xy;
+    let across = vec2<f32>(-along.y, along.x);
+    let q = vec2<f32>(dot(p, along), dot(p, across));
+    let gust = sin(q * vec2<f32>(0.051, 0.087) + q.yx * 0.032 - t * vec2<f32>(0.31, 0.13));
+    let d = q + gust.yx * vec2<f32>(3.7, 2.4);
+    // Four directions in the swell frame. Deep-water dispersion, w^2 = g k.
+    let x = vec4<f32>(0.980, 0.819, 0.643, 0.342);
+    let z = vec4<f32>(0.199, -0.574, 0.766, -0.940);
+    let lengths = vec4<f32>(31.7, 20.3, 13.1, 8.4);
+    let k = vec4<f32>(6.2831853) / lengths;
+    let phase = k * (x * d.x + z * d.y) - sqrt(9.81 * k) * t;
+    let visible = 1.0 - smoothstep(vec4<f32>(0.16), vec4<f32>(0.49), vec4<f32>(footprint) / lengths);
+    let slope = cos(phase) * visible * (0.032 + 0.008 * gust.x);
+    return along * dot(x, slope) + across * dot(z, slope);
+}
+
 // Slope of a handful of travelling deep-water waves around the wind.
 // `footprint` is the size of a pixel on the surface: waves much shorter
 // than that only alias, so they fade out.
@@ -1563,7 +1603,11 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
 
 // Screen-space reflection: march the reflected ray against the scene depth.
 // Returns colour and confidence (0 = fall back to the sky).
-fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
+fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    // The last march step used to leave a hard dark shelf parallel to
+    // every coast. Lose confidence before reaching the end of the ray.
+    let screen = screen_sky(r);
+    let sky = mix(fallback, screen.rgb, screen.a);
     var t = 0.4;
     for (var i = 0; i < 28; i++) {
         let q = p + r * t;
@@ -1583,13 +1627,9 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
             let scene_dist = distance(u.eye, s);
             if ray_dist > scene_dist && ray_dist - scene_dist < t * 0.35 + 0.3 {
                 let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-                let conf = smoothstep(0.0, 0.08, edge);
+                let confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(21.0, 27.0, f32(i)));
                 let hit = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
-                let sky = screen_sky(r);
-                if sky.w > 0.0 {
-                    return vec4<f32>(mix(sky.rgb, hit, conf), 1.0);
-                }
-                return vec4<f32>(hit, conf);
+                return mix(sky, hit, confidence);
             }
         } else if t > 30.0 {
             // Reached open sky: nothing nearer is reflected. The sky is at
@@ -1600,7 +1640,7 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
         }
         t *= 1.22;
     }
-    return screen_sky(r);
+    return sky;
 }
 
 fn scene_light() -> SceneLight {
@@ -1660,7 +1700,7 @@ fn vs_far(@location(0) v: vec4<f32>) -> VsOut {
 
 @fragment
 fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
-    return water_colour(in);
+    return water_colour(in, true);
 }
 
 // The far sheets stop where the simulated region draws the water itself.
@@ -1670,10 +1710,10 @@ fn fs_far(in: VsOut) -> @location(0) vec4<f32> {
     if wp.region.w > 0.0 && all(q > wp.region.xy) && all(q < wp.region_max.xy) {
         discard;
     }
-    return water_colour(in);
+    return water_colour(in, false);
 }
 
-fn water_colour(in: VsOut) -> vec4<f32> {
+fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     let p = in.world_p;
     let pix = in.clip.xy;
     let uv = pix * wp.screen.zw;
@@ -1706,7 +1746,21 @@ fn water_colour(in: VsOut) -> vec4<f32> {
         * calm_shallow * clamp(1.0 - dist / 600.0, 0.15, 1.0);
     // Pixel size on the surface, stretched at grazing angles.
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
-    let g = flowing_ripples(p.xz, in.flow, t, max(wp.look.x, 0.3), footprint) * strength;
+    let len = max(wp.look.x, 0.3);
+    var g = flowing_ripples(p.xz, in.flow, t, len, footprint) * strength;
+    var unresolved = 0.0;
+    if sea_surface && wp.ocean.z > 0.0 && wp.scatter.w > 0.0 {
+        // Leave inland water, films and the swash to the simulation.
+        let level = 1.0 - smoothstep(wp.ocean.w, wp.ocean.w + 0.8, abs(p.y - wp.sea.x));
+        let sea = wp.ocean.z * level * smoothstep(0.25, 2.0, min(pix_depth, in.depth));
+        let energy = sea * min(1.0, wp.scatter.w) * (0.58 + 0.42 * u.wind);
+        if energy > 0.0 {
+            g += energy * wind_sea(p.xz, t, footprint);
+            // Once the short waves no longer resolve, leave their roughness
+            // in the reflection and glint instead of reverting to a mirror.
+            unresolved = energy * smoothstep(0.08, 0.52, footprint / len);
+        }
+    }
     var n = normalize(vec3<f32>(-(in.grad.x + g.x), 1.0, -(in.grad.y + g.y)));
     let light = scene_light();
     let l = light.dir;
@@ -1741,10 +1795,10 @@ fn water_colour(in: VsOut) -> vec4<f32> {
         // Reflection: screen-space where possible, sky elsewhere.
         var r = reflect(-v, n);
         r.y = abs(r.y);
-        let rough = wp.absorption.w;
+        let rough = min(1.0, wp.absorption.w + unresolved * 0.19);
         let sky = sky_radiance(r, rough, light) * u.ambient * u.env_strength;
-        let ssr = reflect_ray(p + n * 0.05, r);
-        let refl = mix(sky, ssr.rgb, ssr.a);
+        let reflected = reflect_ray(p + n * 0.05, r, sky);
+        let refl = mix(reflected, sky, 0.60 * unresolved);
         let nv = max(dot(n, v), 0.0);
         // A film over grass and stones is broken up, not a mirror.
         let sheet = smoothstep(0.02, 0.3, min(in.depth, pix_depth));
@@ -1884,3 +1938,32 @@ fn fs_full(@builtin(position) pos: vec4<f32>) -> Out {
     return out;
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::water::{Sea, Swell};
+
+    #[test]
+    #[ignore = "full"]
+    fn ocean_band_follows_swell_and_both_sea_meshes_share_the_surface() {
+        let sea = Sea::calm(3.);
+        assert_eq!(ocean_band(None, 60.), [0.; 4]);
+        assert_eq!(ocean_band(Some(&sea), 60.), [0.; 4]);
+        let sea = sea.with_swell(Swell {
+            height: 0.5,
+            period: 7.,
+            direction_deg: 90.,
+        });
+        assert_eq!(ocean_band(Some(&sea), 0.)[2], 0.);
+        let [x, z, strength, reach] = ocean_band(Some(&sea), sea.ramp_seconds);
+        assert!(x > 0.999 && z.abs() < 1e-5);
+        assert_eq!((strength, reach), (1., 0.5));
+        assert_eq!(SURFACE_WGSL.matches("wind_sea(p.xz,").count(), 1);
+        assert!(SURFACE_WGSL.contains("return water_colour(in, false)"));
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{COMMON_WGSL}{SURFACE_WGSL}",
+            super::super::pipeline::scene_shader_prefix()
+        ));
+    }
+}

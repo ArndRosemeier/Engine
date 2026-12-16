@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.357 (2026-12-16)
+
+- Open water carries wind waves between the swell and ripples. Reflections fade before the end of their reach.
+
 ## 0.356 (2026-12-16)
 
 - World labels and the skinned target frame take a name look: bigger, bold, slanted, or an edge outside a thin dark line with a glow (NameLook), so a second fact like a mob's rank shows without changing the name's colour
