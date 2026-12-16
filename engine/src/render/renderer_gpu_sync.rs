@@ -188,6 +188,9 @@ impl Renderer {
             scene.written = written;
         }
         if rebuild {
+            self.gpu_stats
+                .rebuilds
+                .note(crate::rebuilds::Table::GpuScene);
             self.scene_touched.clear();
             let rows = self.scene_rows(sc, space);
             let all = self.occlusion.reserve_rows(&self.device, rows.len());
@@ -654,6 +657,9 @@ impl Renderer {
             }
         }
         if rebuild {
+            self.gpu_stats
+                .rebuilds
+                .note(crate::rebuilds::Table::ShadowScene);
             self.shadow_touched.clear();
             let rows = self.shadow_rows(sc, space);
             scene.stamp = Some(stamp);
@@ -759,6 +765,9 @@ impl Renderer {
     }
 
     pub(super) fn rebuild_shadow_sources(&mut self, sc: Tables<'_>, vw: &View) {
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::ShadowSources);
         self.shadow_mesh_sources.clear();
         self.shadow_batch_sources.clear();
         let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
@@ -779,17 +788,50 @@ impl Renderer {
     /// The instance batches that cast shadows (their instances change
     /// without a full sync: see `World::batched_instances`).
     pub(super) fn rebuild_shadow_batch_sources(&mut self, sc: Tables<'_>) {
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::ShadowSources);
         self.shadow_batch_sources.clear();
-        for (&prototype, batch) in &self.gpu_instance_batches {
-            let entity = sc
-                .entity(prototype)
-                .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
-            if entity.casts_shadow()
-                && material_casts_shadow(entity.material())
-                && batch.gpu.instance_count > 0
-                && batch.gpu.opaque_index_count > 0
-            {
+        for &prototype in self.gpu_instance_batches.keys() {
+            if self.batch_casts_shadow(sc, prototype) {
                 self.shadow_batch_sources.push(prototype);
+            }
+        }
+    }
+
+    /// Whether the batch of `prototype` casts a shadow now (false without a
+    /// batch): the one rule for the list of casting batches.
+    fn batch_casts_shadow(&self, sc: Tables<'_>, prototype: EntityId) -> bool {
+        let Some(batch) = self.gpu_instance_batches.get(&prototype) else {
+            return false;
+        };
+        let entity = sc
+            .entity(prototype)
+            .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
+        entity.casts_shadow()
+            && material_casts_shadow(entity.material())
+            && batch.gpu.instance_count > 0
+            && batch.gpu.opaque_index_count > 0
+    }
+
+    /// Bring the list of casting batches up to date for the batches of
+    /// `prototypes`, the only ones that changed: a batch that emptied
+    /// leaves it, one that filled joins it. (Going through every batch for
+    /// that cost a pass over all of them in each frame in which an
+    /// instanced thing moved, which with small life about is every frame.)
+    pub(super) fn update_shadow_batch_sources(&mut self, sc: Tables<'_>, prototypes: &[EntityId]) {
+        for &prototype in prototypes {
+            let casts = self.batch_casts_shadow(sc, prototype);
+            let at = self
+                .shadow_batch_sources
+                .iter()
+                .position(|&id| id == prototype);
+            match (casts, at) {
+                (true, None) => self.shadow_batch_sources.push(prototype),
+                (false, Some(at)) => {
+                    self.shadow_batch_sources.swap_remove(at);
+                }
+                _ => {}
             }
         }
     }
@@ -965,16 +1007,21 @@ impl Renderer {
             space,
             room_vis: sc.draw_vis_rev(),
         };
-        if mega.is_clean(stamp) {
+        let need = mega.need(stamp);
+        if need == mega_instance::Need::Nothing {
             self.mega_instances = Some(mega);
             return true;
         }
-        // Fast path: only a tile's LOD ranges changed (same batches, same
-        // solid_depth, same room/material stamp) -> patch only jobs_buf.
-        if mega.can_fast_update_ranges(stamp) {
+        // Fast path: only what is drawn of each batch changed (its ranges,
+        // a batch going empty or coming back, another room or space in
+        // view): new jobs, and the drawn buckets picked again.
+        if need == mega_instance::Need::Jobs {
+            self.gpu_stats
+                .rebuilds
+                .note(crate::rebuilds::Table::BatchJobs);
             let gpu_batches = &self.gpu_instance_batches;
             let in_space = sc.draw_membership(space);
-            if mega.sync_ranges_only(&self.device, &self.queue, |id| {
+            mega.sync_ranges_only(&self.device, &self.queue, stamp, |id| {
                 if in_space(id) {
                     gpu_batches
                         .get(&id)
@@ -982,12 +1029,14 @@ impl Renderer {
                 } else {
                     &[]
                 }
-            }) {
-                self.mega_instances = Some(mega);
-                return true;
-            }
+            });
+            self.mega_instances = Some(mega);
+            return true;
         }
 
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::BatchLayout);
         // Ensure every batch in `batch_source_opaque` owns a matching slice in
         // the unified mega-buffer, and release any that left `batch_source_opaque`.
         let wanted: HashSet<EntityId> = self.batch_source_opaque.iter().copied().collect();
@@ -1276,6 +1325,9 @@ impl Renderer {
 
     /// Rebuild material/pass membership only when static world state changes.
     pub(super) fn rebuild_draw_sources(&mut self, sc: Tables<'_>, vw: &View) {
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::DrawSources);
         self.source_opaque.clear();
         self.source_custom.clear();
         self.source_terrain.clear();

@@ -51,6 +51,9 @@ pub(crate) struct Verify {
     loaded_at: Option<Instant>,
     /// The window's size in pixels, as last drawn.
     window: Option<[u32; 2]>,
+    /// The renderer's tables made anew, frame by frame (see
+    /// [`crate::rebuilds`]).
+    pub rebuilds: crate::rebuilds::RebuildLog,
 }
 
 /// Whether this is a verify run (`ENGINE_VERIFY` set): work that would
@@ -119,6 +122,7 @@ impl Verify {
             started: Instant::now(),
             loaded_at: None,
             window: None,
+            rebuilds: Default::default(),
         }))
     }
 
@@ -250,6 +254,7 @@ impl Verify {
                 .into_iter()
                 .filter(|(k, _)| k.starts_with("gpu_") || k.starts_with("vram_"))
                 .collect(),
+            rebuilds: self.rebuilds.report(),
             world: WorldSummary {
                 entities: world.entity_count(),
                 animated: world.animated_entities().count(),
@@ -330,6 +335,11 @@ struct Report<'a> {
     /// [`crate::census`]), with the driver's own use and budget
     /// (`vram_used_mib`, `vram_budget_mib`; 0 where it doesn't say).
     memory: std::collections::BTreeMap<&'static str, u64>,
+    /// The renderer's tables that were made anew, by name: the frames it
+    /// happened in, in all and among the last 60. A steady scene makes none
+    /// anew: `of_last_60` near 60 means time spent on every frame for
+    /// nothing (see [`crate::rebuilds`]).
+    rebuilds: std::collections::BTreeMap<&'static str, crate::rebuilds::RebuildCount>,
     world: WorldSummary,
 }
 
@@ -481,6 +491,7 @@ mod tests {
             started: Instant::now(),
             loaded_at: None,
             window: None,
+            rebuilds: Default::default(),
         };
         std::fs::create_dir_all(&v.dir).unwrap();
         v.set_window(1920, 1080);

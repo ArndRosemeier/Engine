@@ -134,6 +134,11 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
   and `values`, entity, body and lamp counts, the camera, the real
   `window` size, `loading_seconds` (time until a loading screen went
   away), and panics or engine errors with their message.
+- `rebuilds` in the report names every table the renderer made anew (draw
+  sources, shadow rows, the instanced batches' layout, ...), with the frames
+  it happened in: in all, and `of_last_60`. A steady scene makes none anew.
+  `of_last_60` near 60 means every frame pays for something that did not
+  change: find out what marks the table stale before you go on.
 - The run uses a fixed 1/60 s step, so the same program gives the same
   frames every time. Input is empty: drive the game for a check with a demo
   mode (see `ENGINE_PHYSICS_DEMO` in `examples/physics`) or by time.
@@ -709,6 +714,17 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   world gets a new lookup in `scene.rs`; think first whether it should be a
   list built once a frame, because every lookup there has to become data
   the scene owns before drawing can run on its own thread.
+- A table the renderer keeps between frames (draw sources, rows on the
+  GPU, the instanced batches' layout) is told what changed and decides
+  itself the least it must redo, by comparing with what it was built from
+  (`render::mega_instance`: `batch_change`, `MegaInstances::need`). Give it
+  no `mark_dirty` or `invalidate` that callers reach: one careless caller
+  then makes the whole table anew every frame, and no single frame shows
+  it. Every place that does make a table anew reports to the rebuild meter
+  (`engine/src/rebuilds.rs`: a new table gets a `Table` and a `note`). The
+  meter is in `ENGINE_CPU_TRACE` (`rebuilds: <table>`, the share of frames),
+  the hitch log and every verify report (`rebuilds`); read it after a
+  change to sync or to anything that moves every frame.
 - `World`'s methods live in `engine/src/world_<topic>.rs` (spawn,
   physics, hierarchy, animation, lighting, sky, terrain, ...) and the
   renderer's in `engine/src/render/renderer_<topic>.rs` (setup, sync,
