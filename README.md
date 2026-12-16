@@ -521,6 +521,55 @@ body wakes when the answer at its place changes. `None` goes back to
 field's vertical part unless they are made with `CharacterUp::field()`; water stays level and lifts against the field's
 downward part (3D fluid boxes follow the whole field, see below). `PhysicsWorld::set_gravity_field` is the same without a window.
 
+### Waterfalls
+
+Run `cargo run --release -p waterfall`. Keys 1 through 5 visit a 60 m
+plunge, a three-step cascade, a broad spill, the impact and the crest.
+WASD flies and the right mouse button looks around. For repeatable captures
+set `WATERFALL_VIEW` to `plunge`, `cascade`, `wide`, `impact` or `crest`.
+The verification `tour` visits them in that order. `WATERFALL_HOLD` sets
+the number of frames per view (default 3).
+
+The optional `engine_waterfalls` crate draws a continuous spill. The
+game supplies the lip and receiving water level. Place a pool under
+`fall.impact()?`. Where the stream lands on a shelf, end the fall there
+and start a new one at the next lip. This is a visual layer. It does
+not transfer water between simulation cells or change swimming physics.
+
+```rust,ignore
+use engine_waterfalls::{Waterfall, WaterfallMaterial};
+let fall = Waterfall {
+    lip: Vec3::new(0., 60., 0.), direction: Vec2::Y, // downstream along +Z
+    width: 27., drop_m: 60., speed: 4.6, seed: 14,
+};
+// Worker: prepare the geometry and an existing StillWater basin.
+let prepared = fall.prepare()?;
+let pool = fall.plunge_pool(pool)?;
+// On the World thread
+let pool_id = world.add_still_water(pool)?;
+let material = WaterfallMaterial::register(world)?; // once per World
+let active = material.install(world, prepared)?;
+// When the tile unloads
+active.remove(world);
+world.remove_still_water(pool_id)?;
+```
+
+The worker bakes horizontal position and travel time into the mesh.
+The vertex shader deforms it, the fragment shader carries detail along
+the accelerating flow, and GPU particles and volumes supply the spray.
+The distant mesh drops the fine fans. Each spill uses two emitters and
+two mist volumes until removed. No per-frame mesh update or readback is
+needed. See `examples/waterfall/src/gorge.rs` for the worker handoff.
+
+End the upper pool a metre before the lip. The sheet overlaps it. Use
+`fall.plunge_pool(pool)?` on the lower basin to check the landing height
+and give its surface an outward current. This replaces any previous flow
+map. For a pool with multiple inlets, or to make rapids without a fall,
+use `pool.with_surface_flow(|xz| (velocity, foam))?` directly. The
+callback runs once per corner, in world XZ. The GPU gets four extra
+bytes per still-water vertex for velocity (up to ±8 m/s on each axis)
+and foam (0 to 1). The shader moves the ripples and foam on that field.
+
 **Still water in caves, cisterns and basins:** the simulation would pour
 a pool in a cave down its tunnels. For water that just lies at one level,
 give the world a `StillWater`: `StillWater::fill(level, min_xz, max_xz,
@@ -804,6 +853,15 @@ material, so change only what you need. Return `color` (with alpha),
 `.see_through()` blends it using the colour's alpha, sorted far to near
 like glass. The code is checked when it is added: a mistake is an error
 naming the line in your code and what is wrong. Up to 64 materials.
+
+For a transparent surface that moves, use
+`CustomMaterial::moving_sheet("veil", code)`. Define both `material`
+and `fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>,
+color: vec4<f32>, time: f32) -> vec3<f32>`. Return a local offset in
+metres. Keep deformation inside the mesh bounds for culling. Turn off
+shadow casting with `world.set_casts_shadow(id, false)?`. The depth
+prepass, shadows and physics use the original shape. See
+`waterfalls/src/waterfall.wgsl` for moving detail that follows the mesh.
 
 Within one world, identical WGSL text is checked once and shares one worker
 build per renderer, even for materials registered while that build is in
@@ -2491,6 +2549,7 @@ cargo run --release -p <name>
 | `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
 | `great_tree` | Walk or fly through a city of crystal terraces and bridges |
+| `waterfall` | Three GPU-animated waterfalls with spray and plunge pools |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

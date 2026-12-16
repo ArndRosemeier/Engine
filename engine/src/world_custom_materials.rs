@@ -77,6 +77,8 @@ impl World {
         let id = CustomMaterialId(self.custom_material_count() as u32);
         let log = crate::render::pipeline_cache::log_enabled();
         let program = if let Some(owner) = self.custom_materials.program(&material.code) {
+            // The source is shared, but the draw mode belongs to this registration.
+            material.check_mode()?;
             if log {
                 eprintln!(
                     "[engine] custom reuse {:?} {id:?} via {owner:?}",

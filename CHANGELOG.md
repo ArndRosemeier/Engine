@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.379 (2026-12-16)
+
+- Draw waterfalls with GPU-driven curtains, spray and mist. Give still pools a moving current and foam.
+
 ## 0.378 (2026-12-16)
 
 - Starting a program that makes trees no longer hangs now and then: the plant textures are built on two plain threads, because building them inside a parallel job could make a worker wait for itself

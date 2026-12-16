@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.378.0"
+version = "0.379.0"
 dependencies = [
  "ash",
  "bytemuck",
@@ -820,6 +820,13 @@ name = "engine_procgen"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
+]
+
+[[package]]
+name = "engine_waterfalls"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]
@@ -3850,6 +3857,14 @@ version = "0.1.0"
 dependencies = [
  "engine",
  "glam 0.33.12",
+]
+
+[[package]]
+name = "waterfall"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "engine_waterfalls",
 ]
 
 [[package]]

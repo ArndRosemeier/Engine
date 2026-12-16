@@ -939,6 +939,11 @@ fn custom_material(m: MaterialIn, base: MaterialOut) -> MaterialOut {
 /// The lit mesh shader, with `custom` as the material code (the stub when
 /// `None`). Custom code defines `fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut`.
 pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
+    let vertex = if custom.is_some_and(|s| s.starts_with(crate::custom_material::MOVING_SHEET)) {
+        "fn material_position(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, c: vec4<f32>, t: f32) -> vec3<f32> { return p + vertex_offset(p,n,uv,c,t); }"
+    } else {
+        "fn material_position(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, c: vec4<f32>, t: f32) -> vec3<f32> { return p; }"
+    };
     let hook = match custom {
         None => MATERIAL_STUB_WGSL.to_owned(),
         Some(code) => format!(
@@ -950,7 +955,7 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
         ),
     };
     format!(
-        "{}{MATERIAL_HOOK_WGSL}{hook}{}{SHADER}{}",
+        "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{SHADER}{}",
         scene_shader_prefix(),
         super::ground_paint::GROUND_PAINT_WGSL,
         super::material::material_wgsl(1)
@@ -1159,7 +1164,7 @@ fn vs_main(v: VsIn) -> VsOut {
         return out;
     }
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
-    var local = v.position;
+    var local = material_position(v.position, v.normal, v.uv, v.color, u.time);
     if v.surface3.w > 7.5 && v.surface3.w < 10.5 {
         let flutter = select(0.0, 1.0, v.surface3.w < 8.5);
         local = veg_wind(local, v.normal, v.surface2.x, flutter, v.surface2.y, model, u.time, u.wind);

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "engine",
     "procgen",
+    "waterfalls",
     "examples/hello_mesh",
     "examples/occlusion_city",
     "examples/procedural_caves",
@@ -71,6 +72,7 @@ members = [
     "examples/liquid_shapes",
     "examples/high_walk",
     "examples/great_tree",
+    "examples/waterfall",
 ]
 default-members = ["engine"]
 

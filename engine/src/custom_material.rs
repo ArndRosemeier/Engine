@@ -59,7 +59,21 @@ pub struct CustomMaterial {
     pub params: [[f32; 4]; 4],
 }
 
+// Keep the vertex variant in the shader source key used by the registry,
+// so the same WGSL with and without motion can never share a pipeline.
+pub(crate) const MOVING_SHEET: &str = "// engine: moving sheet\n";
+
 impl CustomMaterial {
+    /// An animated transparent surface. In addition to `material`, supply
+    /// `fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, color: vec4<f32>, time: f32) -> vec3<f32>`.
+    /// Positions and offsets are in local metres. The fragment function can
+    /// recompute its normal from derivatives of the displaced world position.
+    /// This is visual only. Keep the rest bounds conservative for culling
+    /// and disable shadow casting (the depth and shadow meshes stay still).
+    pub fn moving_sheet(name: impl Into<String>, code: &str) -> Self {
+        Self::new(name, format!("{MOVING_SHEET}{code}")).see_through()
+    }
+
     pub fn new(name: impl Into<String>, code: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -86,7 +100,17 @@ impl CustomMaterial {
     /// Checks the code compiles as part of the engine's shader. Errors give
     /// the line in `code` and what is wrong.
     pub fn check(&self) -> EngineResult<()> {
+        self.check_mode()?;
         check_code(&self.name, &self.code)
+    }
+
+    pub(crate) fn check_mode(&self) -> EngineResult<()> {
+        if !self.see_through && self.code.starts_with(MOVING_SHEET) {
+            return Err(EngineError::InvalidValue(
+                "moving sheets require blending".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
