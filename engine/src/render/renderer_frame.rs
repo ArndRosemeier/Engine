@@ -135,7 +135,7 @@ impl Renderer {
             let (scene_view, scene_texture) = (scene_view.clone(), scene_texture.clone());
             let bodies: Vec<_> = sc
                 .body_fx()
-                .visible()
+                .iter()
                 .filter_map(|fx| {
                     let gpu = self.gpu_skinned.get(&fx.entity)?;
                     self.frustum

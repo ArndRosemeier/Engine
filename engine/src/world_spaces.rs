@@ -89,6 +89,11 @@ impl World {
         space == SpaceId::DEFAULT || self.environment_spaces.contains(&space)
     }
 
+    /// The spaces besides the default one that draw the environment.
+    pub(crate) fn environment_spaces(&self) -> impl Iterator<Item = SpaceId> + '_ {
+        self.environment_spaces.iter().copied()
+    }
+
     /// Let a named space draw the outdoor sky and clipmap, or take that back.
     ///
     /// The default space always draws the environment. Asking to disable it is
