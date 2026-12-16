@@ -34,7 +34,7 @@ impl Renderer {
             let (forward, up) = reflect::face_view(job.face);
             let camera = Camera::from_parts(job.center, job.center + forward, up, 90.0, 0.05, far);
             let slot = self.write_scene_uniforms(vw, &camera, None, SceneUniformTarget::Probe);
-            self.collect_draws(sc, vw, live, true, false, false);
+            self.collect_draws(sc, live, true, false, false);
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("probe-face"),
@@ -256,7 +256,7 @@ impl Renderer {
             // doorways), narrowed to the opening's rectangle on the screen.
             // Drawing the whole space unculled cost a big city 4x its frame.
             self.frustum = self.through_frustum(&render_cam, &virt, visible.src);
-            self.collect_draws(sc, vw, visible.dest_space, true, false, false);
+            self.collect_draws(sc, visible.dest_space, true, false, false);
 
             // The way back from this view and this level's later doorways.
             self.scene_slots_reserved += 1 + later;
@@ -283,7 +283,6 @@ impl Renderer {
                 self.write_scene_uniforms(vw, camera, clip_plane, SceneUniformTarget::Portal);
             self.collect_draws(
                 sc,
-                vw,
                 space,
                 true,
                 level == 0 && self.gpu_scene.is_some(),
@@ -461,10 +460,7 @@ impl Renderer {
         vw: &View,
         placement: gi::GiPlacement,
     ) {
-        if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(sc.tables(), vw);
-            self.draw_source_epoch = self.full_syncs;
-        }
+        self.sources_are_current();
         let space = vw.living_in();
         let half = placement.dims.as_vec3() * placement.spacing * 0.5;
         let box_centre = placement.origin + half;

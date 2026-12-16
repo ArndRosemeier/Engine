@@ -11,14 +11,17 @@
 //! The lists are the scene's own data. The tables still read the world
 //! through a reference, so a scene lives only as long as that borrow. Each
 //! lookup there is on its way to being data the scene holds itself: a list
-//! built once a frame or a part shared by reference (entity records,
-//! terrain, water). A lookup added to [`Tables`] is one more thing that has
-//! to make that step, so add one only for what a pass cannot draw without,
-//! and make it a list when a frame's worth is small.
+//! built once a frame or a part shared by reference (poses, terrain,
+//! water). A lookup added to [`Tables`] is one more thing that has to make
+//! that step, so add one only for what a pass cannot draw without, and
+//! make it a list when a frame's worth is small.
 //!
-//! The step that takes the world's changes (`Renderer::sync_world`) runs
-//! before the lists exist (it finishes the poses they are built from). What
-//! it shares with drawing takes [`Tables`], so it cannot read a list.
+//! There is no lookup of an entity. What a pass needs of one (its texture,
+//! material and space) the renderer keeps itself, in a record the sync
+//! step writes beside the entity's mesh on the GPU (`render::DrawRecord`);
+//! the lists of what each pass draws are brought up to date by that step
+//! too (`Renderer::bring_sources_current`). Only the sync step
+//! (`Renderer::sync_world`) takes the world.
 
 use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
@@ -28,7 +31,7 @@ use crate::lamps::{Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
-use crate::world::{AnimatedEntity, DecalDraw, Entity, EntityId, World};
+use crate::world::{AnimatedEntity, DecalDraw, EntityId, World};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 
@@ -127,8 +130,7 @@ impl FrameLists {
     }
 }
 
-/// Lookups into the world's tables: what both the step that takes the
-/// world's changes and the drawing code read.
+/// Lookups into the world's tables that the drawing code still reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'w> {
     view: &'w View,
@@ -159,11 +161,6 @@ impl<'w> Scene<'w> {
             tables: Tables::new(world, view),
             lists,
         }
-    }
-
-    /// The tables alone, for what drawing shares with the sync step.
-    pub(crate) fn tables(&self) -> Tables<'w> {
-        self.tables
     }
 
     /// The same scene for a view that is not the camera's (a reflection
@@ -313,21 +310,9 @@ macro_rules! lookups {
 }
 
 lookups! {
-    // Entity records.
-    fn entity(&self, id: EntityId) -> EngineResult<&'w Entity>;
-    fn entities(&self) -> impl Iterator<Item = (EntityId, &'w Entity)>;
     // For the pose upload alone (the joints and morph weights of each
     // body): the passes take the frame's list, `Scene::animated`.
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
-
-    // Doorways: an opening is never drawn as a mesh. (Which openings a
-    // view looks through is asked of the frame's list, on the scene.)
-    fn is_portal_surface(&self, id: EntityId) -> bool;
-    // Materials.
-    fn custom_material(
-        &self,
-        material: crate::custom_material::CustomMaterialId
-    ) -> Option<&'w crate::custom_material::CustomMaterial>;
 
     // Land and water.
     fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;

@@ -487,6 +487,7 @@ impl Renderer {
             self.cpu_spans.mark("sync.release", &mut t);
         }
 
+        self.bring_sources_current(world, vw);
         self.cpu_spans.mark("sync.meshes", &mut t);
         self.gpu_skinned
             .retain(|id, _| world.contains_animated(*id));
@@ -1211,20 +1212,14 @@ impl Renderer {
                 continue;
             }
             self.sync_entity_mesh(world, id, entity);
-            self.add_draw_source(Tables::new(world, vw), id, entity, false);
+            self.add_draw_source(world, id, entity, false);
             let Some(gpu) = self.gpu_meshes.get(&id) else {
                 continue;
             };
             if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
                 self.scene_added.push(id);
             }
-            if super::renderer_gpu_sync::casts_from_mesh(
-                Tables::new(world, vw),
-                vw,
-                id,
-                entity,
-                gpu,
-            ) {
+            if super::renderer_gpu_sync::casts_from_mesh(world, vw, id, entity, gpu) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
@@ -1260,18 +1255,13 @@ impl Renderer {
             self.build_batches(world, builds);
             self.gpu_batch_sources_stale = true;
             for id in owners {
-                self.add_draw_source(
-                    Tables::new(world, vw),
-                    id,
-                    world.entity(id).expect("live level"),
-                    true,
-                );
+                self.add_draw_source(world, id, world.entity(id).expect("live level"), true);
             }
         }
         if batches_changed {
             self.drop_shadow_bundles();
             if self.shadow_source_epoch == self.full_syncs {
-                self.update_shadow_batch_sources(Tables::new(world, vw), &touched_batches);
+                self.update_shadow_batch_sources(world, &touched_batches);
             }
         }
         self.prepacked.clear();
@@ -1391,7 +1381,7 @@ impl Renderer {
                 self.batch_source_water.clone(),
                 self.source_custom.clone(),
             );
-            self.rebuild_draw_sources(Tables::new(world, vw), vw);
+            self.rebuild_draw_sources(world, vw);
             let built = (
                 &self.source_opaque,
                 &self.source_terrain,
@@ -1412,7 +1402,7 @@ impl Renderer {
         if self.shadow_source_epoch == self.full_syncs {
             let held = self.shadow_mesh_sources.clone();
             let mut held_batches = self.shadow_batch_sources.clone();
-            self.rebuild_shadow_sources(Tables::new(world, vw), vw);
+            self.rebuild_shadow_sources(world, vw);
             held_batches.sort_unstable();
             let mut batches = self.shadow_batch_sources.clone();
             batches.sort_unstable();
@@ -1473,7 +1463,7 @@ impl Renderer {
             }
             if self.shadow_source_epoch == self.full_syncs {
                 // A batch may have emptied or filled.
-                let tables = Tables::new(world, vw);
+                let tables = world;
                 if only_these {
                     self.update_shadow_batch_sources(tables, &prototypes);
                 } else {
