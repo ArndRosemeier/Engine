@@ -4,6 +4,9 @@
 //! [`View`] (camera and settings) and the lookups listed here, and nothing
 //! else of the world. That list is the whole of what drawing depends on.
 //!
+//! Nothing here changes the world: a pass that draws another view than the
+//! camera's makes its own scene for it ([`Scene::every_room`]).
+//!
 //! For now the lookups read the world's own tables through a reference, so
 //! a scene lives only as long as the borrow it was made from. Each is on
 //! its way to being data the scene holds itself: a list built once a frame
@@ -22,12 +25,18 @@ use glam::Vec3;
 pub(crate) struct Scene<'w> {
     view: &'w View,
     world: &'w World,
+    /// Rooms the camera cannot see into are drawn all the same.
+    every_room: bool,
 }
 
 impl<'w> Scene<'w> {
     /// `view` must be the one taken from `world` for this frame.
     pub(crate) fn new(world: &'w World, view: &'w View) -> Self {
-        Self { view, world }
+        Self {
+            view,
+            world,
+            every_room: false,
+        }
     }
 
     pub(crate) fn view(&self) -> &'w View {
@@ -41,11 +50,34 @@ impl<'w> Scene<'w> {
         self.world
     }
 
-    /// Draw every room whatever the camera sees, for a view that is not the
-    /// camera's (a probe, a doorway's far side). The pass that sets it puts
-    /// it back.
-    pub(crate) fn set_room_bypass(&self, on: bool) {
-        self.world.set_room_bypass(on);
+    /// The same scene for a view that is not the camera's (a reflection
+    /// probe): rooms the camera cannot see into are drawn too.
+    pub(crate) fn every_room(self) -> Self {
+        Self {
+            every_room: true,
+            ..self
+        }
+    }
+
+    /// Not drawn in this scene: unseen, or in a room nobody sees into.
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.world.is_unseen(id) || self.room_hidden(id)
+    }
+
+    /// In a room this scene's view cannot see into.
+    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
+        !self.every_room && self.world.room_hidden(id)
+    }
+
+    /// Changes whenever what [`Self::not_drawn`] says may have changed.
+    /// A scene of every room never has the number of the camera's scene.
+    pub(crate) fn draw_vis_rev(&self) -> u64 {
+        self.world.draw_vis_rev() ^ (u64::from(self.every_room) << 63)
+    }
+
+    /// Whether an entity is drawn in `space` in this scene.
+    pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + 'w {
+        self.world.draw_membership(space, self.every_room)
     }
 }
 
@@ -65,14 +97,6 @@ lookups! {
     fn entity(&self, id: EntityId) -> EngineResult<&'w Entity>;
     fn entities(&self) -> impl Iterator<Item = (EntityId, &'w Entity)>;
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
-    /// Not drawn this frame: in a hidden room or unseen.
-    fn not_drawn(&self, id: EntityId) -> bool;
-    /// In a room the camera cannot see into.
-    fn room_hidden(&self, id: EntityId) -> bool;
-    /// Changes whenever what [`Self::not_drawn`] says may have changed.
-    fn draw_vis_rev(&self) -> u64;
-    /// Whether an entity is drawn in `space` this frame.
-    fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + 'w;
 
     // Spaces and doorways.
     fn space_draws_environment(&self, space: SpaceId) -> bool;

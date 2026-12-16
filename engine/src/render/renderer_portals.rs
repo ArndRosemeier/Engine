@@ -25,7 +25,7 @@ impl Renderer {
         let saved_jitter = std::mem::replace(&mut self.taa_jitter, glam::Vec2::ZERO);
         self.view_aspect = Some(1.0);
         // A probe sees every room, not just the ones the camera does.
-        sc.set_room_bypass(true);
+        let sc = sc.every_room();
         let live = vw.living_in();
         let no_cull = MainCullSelection::none();
         let clear = vw.clear_color().to_vec3();
@@ -88,7 +88,6 @@ impl Renderer {
             }
             self.reflect.store_face(&self.device, encoder, job);
         }
-        sc.set_room_bypass(false);
         self.view_aspect = None;
         self.taa_jitter = saved_jitter;
         self.frustum = saved_frustum;
