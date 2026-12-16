@@ -263,8 +263,8 @@ impl Renderer {
         order: u32,
     ) -> Option<gpu_scene::SceneRow> {
         let table = self.bindless.as_ref().map(|b| &b.table);
-        let entity = sc.entity(id).ok()?;
-        if entity.space() != space {
+        let entity = *self.draw_records.get(&id)?;
+        if entity.space != space {
             return None;
         }
         let gpu = self.gpu_meshes.get(&id)?;
@@ -362,9 +362,9 @@ impl Renderer {
         if self.multi_draw {
             ids.sort_by_cached_key(|id| {
                 let gpu = &self.gpu_meshes[id];
-                let albedo = sc
-                    .entity(*id)
-                    .ok()
+                let albedo = self
+                    .draw_records
+                    .get(id)
                     .and_then(|e| e.albedo)
                     .filter(|t| self.gpu_mesh_albedo.contains_key(t));
                 // With texture arrays the multi-draw groups ignore the
@@ -407,11 +407,7 @@ impl Renderer {
         self.occlusion.begin(&self.device, &self.queue, &rows)
     }
 
-    pub(super) fn select_main_culls(
-        &mut self,
-        sc: Scene<'_>,
-        frustum: &Frustum,
-    ) -> MainCullSelection {
+    pub(super) fn select_main_culls(&mut self, frustum: &Frustum) -> MainCullSelection {
         let mut seen = HashSet::new();
         let mut ids = Vec::new();
         let mut compacted = HashSet::new();
@@ -453,14 +449,14 @@ impl Renderer {
             ids,
             compacted,
             occlusion: None,
-            pack: self.main_pack(sc),
+            pack: self.main_pack(),
         }
     }
 
     /// Rows for the opaque batches' args in the order multi-draws group
     /// them (texture, vertex and index pages, compact page), so each group
     /// is one run. Only with multi-draws.
-    fn main_pack(&mut self, sc: Scene<'_>) -> Option<MainPack> {
+    fn main_pack(&mut self) -> Option<MainPack> {
         if !self.multi_draw || self.batch_opaque.is_empty() {
             return None;
         }
@@ -480,9 +476,9 @@ impl Renderer {
             let Some(target) = gpu.cull_target.as_ref() else {
                 continue;
             };
-            let albedo_key = sc
-                .entity(prototype)
-                .ok()
+            let albedo_key = self
+                .draw_records
+                .get(&prototype)
                 .and_then(|e| e.albedo)
                 .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
                 .map_or(0, |tid| tid.0 + 1);
@@ -547,7 +543,7 @@ impl Renderer {
             let Some(bounds) = gpu.bounds else {
                 continue;
             };
-            let albedo = sc.entity(id).ok().and_then(|e| e.albedo);
+            let albedo = self.draw_records.get(&id).and_then(|e| e.albedo);
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
                 match frustum.classify(bounds) {
                     Visibility::Outside => {}
@@ -574,7 +570,7 @@ impl Renderer {
             let Some(bounds) = gpu.bounds else {
                 continue;
             };
-            let albedo = sc.entity(prototype).ok().and_then(|e| e.albedo);
+            let albedo = self.draw_records.get(&prototype).and_then(|e| e.albedo);
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
                 let Some(submit) =
                     shadow_batch_submit(frustum, bounds, &batch.slots, || batch.has_holes())
@@ -725,8 +721,8 @@ impl Renderer {
         id: EntityId,
         order: u32,
     ) -> Option<shadow_scene::ShadowRow> {
-        let entity = sc.entity(id).ok()?;
-        if entity.space() != space {
+        let entity = *self.draw_records.get(&id)?;
+        if entity.space != space {
             return None;
         }
         let gpu = self.gpu_meshes.get(&id)?;
@@ -922,7 +918,7 @@ impl Renderer {
         }
     }
 
-    pub(super) fn prepare_terrain_bundle(&mut self, sc: Scene<'_>) {
+    pub(super) fn prepare_terrain_bundle(&mut self) {
         if self.terrain_bundle_ids == self.draw_terrain {
             return;
         }
@@ -949,9 +945,7 @@ impl Renderer {
             bundle.set_bind_group(0, self.pipelines.scene_bind_group_for_phase(0, phase), &[]);
             bundle.set_pipeline(&self.terrain.opaque);
             for &id in &self.draw_terrain {
-                let entity = sc
-                    .entity(id)
-                    .unwrap_or_else(|_| panic!("terrain bundle entity {id} disappeared"));
+                let entity = self.record(id);
                 let Some(SurfaceMaterialRef::Terrain(material_id)) = entity.material else {
                     panic!("terrain bundle entity {id} lost its terrain material");
                 };
@@ -1068,7 +1062,7 @@ impl Renderer {
         let table = self.bindless.as_ref().map(|b| &b.table);
         let mut inputs = Vec::with_capacity(self.batch_source_opaque.len());
         for &prototype in &self.batch_source_opaque {
-            let Ok(entity) = sc.entity(prototype) else {
+            let Some(&entity) = self.draw_records.get(&prototype) else {
                 continue;
             };
             let Some(batch) = self.gpu_instance_batches.get(&prototype) else {
@@ -1117,6 +1111,7 @@ impl Renderer {
         }
 
         let gpu_batches = &self.gpu_instance_batches;
+        let draw_records = &self.draw_records;
         let gpu_mesh_albedo = &self.gpu_mesh_albedo;
         let white_albedo = &self.pipelines.white_albedo;
         let bindless = self.bindless.as_ref();
@@ -1131,7 +1126,7 @@ impl Renderer {
                     .map_or(&[][..], |b| &b.active_ranges[..])
             },
             |id| {
-                let entity = sc.entity(id).expect("mega batch prototype is live");
+                let entity = draw_records[&id];
                 let gpu = &gpu_batches[&id].gpu;
                 let table_bind = bindless.and_then(|b| {
                     let slot = match entity.albedo {

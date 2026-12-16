@@ -1040,7 +1040,7 @@ impl Renderer {
         }
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
-        self.prepare_terrain_bundle(sc);
+        self.prepare_terrain_bundle();
         let submit = vw.instance_submit();
         let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
             let frustum = self.frustum;
@@ -1050,7 +1050,7 @@ impl Renderer {
                 }
                 self.dispatch_mega_instances(encoder, &frustum, None);
             }
-            let selection = self.select_main_culls(sc, &frustum);
+            let selection = self.select_main_culls(&frustum);
             self.dispatch_instance_cull(
                 encoder,
                 &frustum,

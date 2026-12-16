@@ -136,7 +136,7 @@ impl Renderer {
             if !entity_in_space(sc, id, space) {
                 continue;
             }
-            let entity = sc.entity(id).expect("draw list is live");
+            let entity = self.record(id);
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             let albedo = entity
                 .albedo
@@ -165,7 +165,7 @@ impl Renderer {
             if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = sc.entity(prototype).expect("batch draw prototype is live");
+            let entity = self.record(prototype);
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)
@@ -203,7 +203,7 @@ impl Renderer {
                 if !entity_in_space(sc, id, space) {
                     continue;
                 }
-                let entity = sc.entity(id).expect("draw list is live");
+                let entity = self.record(id);
                 let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
                 let Some(SurfaceMaterialRef::Terrain(mid)) = entity.material else {
                     panic!("terrain entity {id} lost its terrain material");
@@ -227,7 +227,7 @@ impl Renderer {
             if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = sc.entity(prototype).expect("batch draw prototype is live");
+            let entity = self.record(prototype);
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)
@@ -306,7 +306,7 @@ impl Renderer {
                 if !entity_in_space(sc, id, space) {
                     continue;
                 }
-                let entity = sc.entity(id).expect("draw list is live");
+                let entity = self.record(id);
                 let Some(SurfaceMaterialRef::Custom(mid)) = entity.material else {
                     continue;
                 };
@@ -446,7 +446,7 @@ impl Renderer {
                     if !entity_in_space(sc, id, space) {
                         continue;
                     }
-                    let entity = sc.entity(id).expect("draw list is live");
+                    let entity = self.record(id);
                     let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
                     let albedo = entity
                         .albedo
@@ -497,7 +497,7 @@ impl Renderer {
                     if !entity_in_space(sc, prototype, space) {
                         continue;
                     }
-                    let entity = sc.entity(prototype).expect("batch draw prototype is live");
+                    let entity = self.record(prototype);
                     let batch = self
                         .gpu_instance_batches
                         .get(&prototype)
@@ -549,7 +549,7 @@ impl Renderer {
             if !entity_in_space(sc, id, space) {
                 continue;
             }
-            let entity = sc.entity(id).expect("draw list is live");
+            let entity = self.record(id);
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             let Some(SurfaceMaterialRef::Water(mid)) = entity.material else {
                 continue;
@@ -575,7 +575,7 @@ impl Renderer {
             if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = sc.entity(prototype).expect("batch draw prototype is live");
+            let entity = self.record(prototype);
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)

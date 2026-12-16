@@ -432,6 +432,7 @@ impl Renderer {
             }
             if super::renderer_gpu_sync::scene_check() {
                 self.check_sources(world, vw);
+                self.check_draw_records(world);
             }
             self.gpu_stats.instance_batches = u32::try_from(self.gpu_instance_batches.len())
                 .expect("GPU instance batch count exceeds u32");
@@ -450,6 +451,7 @@ impl Renderer {
             self.shadow_added.clear();
             self.shadow_removed.clear();
             self.gpu_meshes.retain(|id, _| world.contains_entity(*id));
+            self.draw_records.retain(|id, _| world.contains_entity(*id));
             self.forget_remeshed(remeshed);
 
             // Prototypes first so like-entities can share their GPU vertex buffers.
@@ -475,6 +477,9 @@ impl Renderer {
             self.synced_render_epoch = world.render_epoch();
             self.synced_instance_epoch = world.instance_epoch();
             self.prepacked.clear();
+            if super::renderer_gpu_sync::scene_check() {
+                self.check_draw_records(world);
+            }
             self.cpu_spans.mark("sync.full", &mut t);
             // Meshes the world no longer needs in RAM go once they are here.
             let gpu = &self.gpu_meshes;
@@ -1148,6 +1153,7 @@ impl Renderer {
         for departure in despawned {
             let id = departure.id;
             self.moved_at.remove(&id);
+            self.draw_records.remove(&id);
             if self.gpu_meshes.remove(&id).is_some() {
                 if self.remove_batch(id) {
                     retired.insert(id);
@@ -1314,6 +1320,27 @@ impl Renderer {
 
     /// `ENGINE_SCENE_CHECK=1`: the draw and shadow source lists, kept up to
     /// date one entity at a time, must be what building them again gives.
+    /// `ENGINE_SCENE_CHECK=1`: every draw record says what the world says,
+    /// and every mesh on the GPU has one.
+    fn check_draw_records(&self, world: &World) {
+        for (&id, record) in &self.draw_records {
+            let entity = world.entity(id).unwrap_or_else(|_| {
+                panic!("ENGINE_SCENE_CHECK: a draw record is left of {id}, which is gone")
+            });
+            assert_eq!(
+                *record,
+                super::DrawRecord::of(entity),
+                "ENGINE_SCENE_CHECK: the draw record of {id} differs from the world"
+            );
+        }
+        for id in self.gpu_meshes.keys() {
+            assert!(
+                self.draw_records.contains_key(id),
+                "ENGINE_SCENE_CHECK: {id} has a mesh on the GPU but no draw record"
+            );
+        }
+    }
+
     fn check_sources(&mut self, world: &World, vw: &View) {
         if vw.instance_submit() == InstanceSubmit::GpuIndirect {
             // Each batch holds its entities' current places.
@@ -1457,6 +1484,7 @@ impl Renderer {
     }
 
     pub(super) fn sync_entity_mesh(&mut self, world: &World, id: EntityId, entity: &Entity) {
+        self.draw_records.insert(id, super::DrawRecord::of(entity));
         if entity.instanced && entity.instances.is_empty() {
             if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
                 if gpu.xform_rev != entity.xform_rev {

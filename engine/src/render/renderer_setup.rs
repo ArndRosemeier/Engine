@@ -606,6 +606,7 @@ impl Renderer {
             gi,
             voxel,
             gpu_meshes: HashMap::new(),
+            draw_records: HashMap::new(),
             prepacked: HashMap::new(),
             arenas: geometry::MeshArenas::default(),
             multi_draw,

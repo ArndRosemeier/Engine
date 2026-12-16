@@ -447,6 +447,42 @@ enum MultiPipe {
     Bindless,
 }
 
+/// What the passes need to know of an entity besides its GPU mesh: the
+/// renderer's own copy, written by sync, so drawing reads no entity record
+/// of the world.
+///
+/// The world asks for a full sync when one of these changes on an entity
+/// that was drawn before (`World::redraw`, `World::set_space`), so the
+/// record is written where the mesh is: at spawn, when the entity is
+/// touched, and for everything on a full sync. `ENGINE_SCENE_CHECK=1`
+/// compares every record with the world after each sync.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DrawRecord {
+    pub albedo: Option<TextureId>,
+    pub material: Option<SurfaceMaterialRef>,
+    pub space: SpaceId,
+}
+
+impl DrawRecord {
+    pub(crate) fn of(entity: &Entity) -> Self {
+        Self {
+            albedo: entity.albedo,
+            material: entity.material,
+            space: entity.space(),
+        }
+    }
+}
+
+impl Renderer {
+    /// The record of an entity in a draw list (every one has been synced).
+    fn record(&self, id: EntityId) -> DrawRecord {
+        *self
+            .draw_records
+            .get(&id)
+            .unwrap_or_else(|| panic!("draw list entity {id} has no draw record"))
+    }
+}
+
 /// Draws that share a texture and buffers, sent as one
 /// `multi_draw_indexed_indirect`.
 #[derive(Clone)]
@@ -1113,6 +1149,9 @@ pub struct Renderer {
     gi: gi::GiVolume,
     voxel: voxel_terrain::VoxelTerrainGpu,
     gpu_meshes: HashMap<EntityId, GpuMesh>,
+    /// What the passes need to know of an entity besides its GPU mesh, for
+    /// every entity `sync_entity_mesh` saw (see [`DrawRecord`]).
+    draw_records: HashMap<EntityId, DrawRecord>,
     /// Meshes coming back onto the card this sync, packed on the frame's
     /// threads ahead of their upload (see `forget_remeshed`).
     prepacked: HashMap<EntityId, gpu_mesh::PackedMesh>,

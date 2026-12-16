@@ -279,9 +279,10 @@ impl Renderer {
                 let Some(gpu) = self.gpu_meshes.get(id) else {
                     continue;
                 };
-                let drawn = sc
-                    .entity(*id)
-                    .is_ok_and(|e| e.space == space && !sc.not_drawn(*id));
+                let drawn = self
+                    .draw_records
+                    .get(id)
+                    .is_some_and(|e| e.space == space && !sc.not_drawn(*id));
                 if !drawn
                     || gpu.sways
                     || gpu.opaque_index_count == 0
