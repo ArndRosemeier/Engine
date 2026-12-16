@@ -90,6 +90,129 @@ pub(crate) fn shadowed_text(
     painter.text(at, align, text, font, color32(color, alpha))
 }
 
+/// Text drawn in a [`NameLook`](crate::labels::NameLook): bold, slanted,
+/// with an edge outside a thin dark line, or a soft glow. `size` is the
+/// final text size (the look's scale already in it). A plain look draws
+/// exactly like [`shadowed_text`]. Returns the rectangle the letters took.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn styled_text(
+    painter: &Painter,
+    at: Pos2,
+    align: Align2,
+    text: &str,
+    size: f32,
+    color: Color,
+    alpha: f32,
+    look: &crate::labels::NameLook,
+) -> Rect {
+    if look.is_plain() {
+        return shadowed_text(painter, at, align, text, size, color, alpha);
+    }
+    let a = alpha.clamp(0.0, 1.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        FontId::proportional(size),
+        Color32::WHITE,
+    );
+    job.sections[0].format.italics = look.italic;
+    let galley = painter.layout_job(job);
+    let bold = if look.bold {
+        (size * 0.055).max(0.75)
+    } else {
+        0.0
+    };
+    let rect = align.anchor_size(at, galley.size() + Vec2::new(bold, 0.0));
+    let stamps = LetterStamps {
+        painter,
+        galley: &galley,
+        pos: rect.min,
+        bold,
+    };
+    match look.edge {
+        Some(e) => {
+            let k = size / 14.0;
+            stamps.edge(
+                k * crate::labels::EDGE_GAP,
+                k * e.width,
+                k * e.glow,
+                color32(e.color, a),
+                a,
+            );
+        }
+        None => {
+            let shadow = Color32::from_black_alpha((170.0 * a) as u8);
+            stamps.at(Vec2::splat((size / 14.0).max(1.0)), shadow);
+        }
+    }
+    stamps.at(Vec2::ZERO, color32(color, a));
+    rect
+}
+
+/// One laid-out line of letters stamped at offsets: the letters, a dark
+/// line round them, an edge and a glow are the same galley drawn in
+/// rings of offsets (a cheap dilation; only a few names have edges).
+pub(crate) struct LetterStamps<'a> {
+    pub painter: &'a Painter,
+    pub galley: &'a std::sync::Arc<egui::Galley>,
+    /// Top left of the letters.
+    pub pos: Pos2,
+    /// Bold: the letters are stamped again this far to the right.
+    pub bold: f32,
+}
+
+impl LetterStamps<'_> {
+    pub fn at(&self, off: Vec2, c: Color32) {
+        let p = self.pos + off;
+        self.painter
+            .galley_with_override_text_color(p, self.galley.clone(), c);
+        if self.bold > 0.0 {
+            self.painter.galley_with_override_text_color(
+                p + Vec2::new(self.bold, 0.0),
+                self.galley.clone(),
+                c,
+            );
+        }
+    }
+
+    /// The letters grown by every radius up to `r` (rings a point apart).
+    fn grown(&self, from: f32, r: f32, c: Color32) {
+        let mut rr = from.max(0.5);
+        loop {
+            let rr_now = rr.min(r);
+            let n = if rr_now < 1.6 { 8 } else { 16 };
+            for i in 0..n {
+                let t = std::f32::consts::TAU * i as f32 / n as f32;
+                self.at(Vec2::new(t.cos(), t.sin()) * rr_now, c);
+            }
+            if rr >= r {
+                break;
+            }
+            rr += 1.0;
+        }
+    }
+
+    /// A soft glow, then the edge band, then the dark line under the
+    /// letters (draw the letters themselves after this).
+    pub fn edge(&self, gap: f32, width: f32, glow: f32, edge: Color32, alpha: f32) {
+        let outer = gap + width;
+        if glow > 0.0 {
+            let soft = edge.gamma_multiply(0.22);
+            for step in 1..=3 {
+                self.grown(
+                    outer + glow * step as f32 / 3.0,
+                    outer + glow * step as f32 / 3.0,
+                    soft,
+                );
+            }
+        }
+        if width > 0.0 {
+            self.grown(gap, outer, edge);
+        }
+        let dark = Color32::from_black_alpha((220.0 * alpha.clamp(0.0, 1.0)) as u8);
+        self.grown(0.5, gap, dark);
+    }
+}
+
 /// A chevron pointing down at `tip`, `width` points wide, with a dark rim
 /// and a soft glow so it reads on a bright sky and in a dark cave: the
 /// mark over a selected target ([`crate::labels::Label::mark`]).
