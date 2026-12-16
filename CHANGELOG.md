@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.357 (2026-12-16)
+
+- Still water: pools in caves, cisterns and basins that nothing drains (StillWater, World::add_still_water), drawn by the same water pass as the lakes and swum in; the glow cave's pool is one
+
 ## 0.356 (2026-12-16)
 
 - World labels and the skinned target frame take a name look: bigger, bold, slanted, or an edge outside a thin dark line with a glow (NameLook), so a second fact like a mob's rank shows without changing the name's colour
