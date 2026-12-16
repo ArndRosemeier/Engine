@@ -781,7 +781,9 @@ impl App {
                 Ok(())
             } else {
                 // The frame's lists, now that the poses are final.
+                let mut lists_t = Instant::now();
                 self.frame_lists.fill(&self.world, &vw);
+                renderer.cpu_spans.mark("render.lists", &mut lists_t);
                 renderer.render_with(
                     Scene::new(&self.world, &vw, &self.frame_lists),
                     |device, queue, encoder, view| {
