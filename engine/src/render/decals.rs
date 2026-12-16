@@ -25,8 +25,6 @@ const MAX_INDICES: usize = 1 << 16;
 const ROW: usize = 4096;
 const ROWS: usize = (4 + CELLS + MAX_INDICES).div_ceil(ROW);
 const MIPS: u32 = 9;
-/// Decals farther than this from the eye are not drawn (the grid's reach).
-pub const DECAL_REACH_M: f32 = 60.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -294,7 +292,7 @@ impl DecalGpu {
             self.upload_image(queue, layer, &images[self.uploaded_custom]);
             self.uploaded_custom += 1;
         }
-        let draws = sc.decal_draws(eye, DECAL_REACH_M);
+        let draws = sc.decals();
         if draws.is_empty() {
             if self.had_decals {
                 queue.write_texture(

@@ -985,11 +985,8 @@ impl Renderer {
             && sc
                 .visible_portals(camera.eye(), look, live)
                 .is_ok_and(|p| !p.is_empty());
-        let probes: Vec<_> = sc
-            .reflection_probe_slots()
-            .map(|(i, p, v)| (i, *p, v))
-            .collect();
-        let has_probes = !probes.is_empty() && self.reflect.will_capture(&probes);
+        let probes = sc.reflection_probes();
+        let has_probes = !probes.is_empty() && self.reflect.will_capture(probes);
 
         let sun = vw.shadows().is_some();
         let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
@@ -1205,15 +1202,20 @@ impl Renderer {
                 continue;
             }
             self.sync_entity_mesh(world, id, entity);
-            self.add_draw_source(Scene::new(world, vw), id, entity, false);
+            self.add_draw_source(Tables::new(world, vw), id, entity, false);
             let Some(gpu) = self.gpu_meshes.get(&id) else {
                 continue;
             };
             if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
                 self.scene_added.push(id);
             }
-            if super::renderer_gpu_sync::casts_from_mesh(Scene::new(world, vw), vw, id, entity, gpu)
-            {
+            if super::renderer_gpu_sync::casts_from_mesh(
+                Tables::new(world, vw),
+                vw,
+                id,
+                entity,
+                gpu,
+            ) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
@@ -1247,7 +1249,7 @@ impl Renderer {
             self.gpu_batch_sources_stale = true;
             for id in owners {
                 self.add_draw_source(
-                    Scene::new(world, vw),
+                    Tables::new(world, vw),
                     id,
                     world.entity(id).expect("live level"),
                     true,
@@ -1257,7 +1259,7 @@ impl Renderer {
         if batches_changed {
             self.drop_shadow_bundles();
             if self.shadow_source_epoch == self.full_syncs {
-                self.rebuild_shadow_batch_sources(Scene::new(world, vw));
+                self.rebuild_shadow_batch_sources(Tables::new(world, vw));
             }
         }
         self.prepacked.clear();
@@ -1356,7 +1358,7 @@ impl Renderer {
                 self.batch_source_water.clone(),
                 self.source_custom.clone(),
             );
-            self.rebuild_draw_sources(Scene::new(world, vw), vw);
+            self.rebuild_draw_sources(Tables::new(world, vw), vw);
             let built = (
                 &self.source_opaque,
                 &self.source_terrain,
@@ -1377,7 +1379,7 @@ impl Renderer {
         if self.shadow_source_epoch == self.full_syncs {
             let held = self.shadow_mesh_sources.clone();
             let mut held_batches = self.shadow_batch_sources.clone();
-            self.rebuild_shadow_sources(Scene::new(world, vw), vw);
+            self.rebuild_shadow_sources(Tables::new(world, vw), vw);
             held_batches.sort_unstable();
             let mut batches = self.shadow_batch_sources.clone();
             batches.sort_unstable();
@@ -1437,7 +1439,7 @@ impl Renderer {
             }
             if self.shadow_source_epoch == self.full_syncs {
                 // A batch may have emptied or filled.
-                self.rebuild_shadow_batch_sources(Scene::new(world, vw));
+                self.rebuild_shadow_batch_sources(Tables::new(world, vw));
             }
         }
     }

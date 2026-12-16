@@ -105,7 +105,7 @@ use crate::portal::{
     oblique_view_projection, portal_destination_clip, portal_render_camera, portal_view_camera,
     SpaceId,
 };
-use crate::scene::Scene;
+use crate::scene::{Scene, Tables};
 use crate::texture::{MaterialId, TextureId, WaterMaterialId};
 use crate::view::View;
 use crate::world::{Entity, EntityId, InstanceSubmit, ShadowSettings, SurfaceMaterialRef, World};

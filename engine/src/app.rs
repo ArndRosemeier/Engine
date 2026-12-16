@@ -3,7 +3,7 @@ use crate::input::Input;
 use crate::limits::EngineLimits;
 use crate::render::GpuFrameStats;
 use crate::render::Renderer;
-use crate::scene::Scene;
+use crate::scene::{FrameLists, Scene};
 use crate::ui_backend::{UiBackend, UiPaintTarget, UiViewport};
 use crate::world::{Frame, HitchSpan, World};
 use std::path::PathBuf;
@@ -54,6 +54,8 @@ struct App {
     renderer: Option<Renderer>,
     ui_backend: Option<UiBackend>,
     world: World,
+    /// What a frame draws from lists, refilled every frame (see `scene`).
+    frame_lists: FrameLists,
     update: UpdateFn,
     input: Input,
     start: Instant,
@@ -161,6 +163,7 @@ impl App {
             window: None,
             renderer: None,
             ui_backend: None,
+            frame_lists: FrameLists::default(),
             world: {
                 let mut world = World::new().with_limits(settings.limits.clone());
                 world.set_verifying(verify.is_some());
@@ -777,8 +780,10 @@ impl App {
             let rendered = if !draw_world {
                 Ok(())
             } else {
+                // The frame's lists, now that the poses are final.
+                self.frame_lists.fill(&self.world, &vw);
                 renderer.render_with(
-                    Scene::new(&self.world, &vw),
+                    Scene::new(&self.world, &vw, &self.frame_lists),
                     |device, queue, encoder, view| {
                         if let Some(full_output) = ui_output.take() {
                             ui_backend.paint(

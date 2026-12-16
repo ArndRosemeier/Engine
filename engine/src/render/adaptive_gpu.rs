@@ -95,7 +95,10 @@ fn adaptive_gpu() {
             let vw = w.view();
             gpu.sync_world(&mut w, &vw);
         }
-        gpu.render_with(Scene::new(&w, &w.view()), |_, _, _, _| {})
+        let vw = w.view();
+        let mut lists = crate::scene::FrameLists::default();
+        lists.fill(&w, &vw);
+        gpu.render_with(Scene::new(&w, &vw, &lists), |_, _, _, _| {})
             .unwrap();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         let c = gpu.gpu_census(0);

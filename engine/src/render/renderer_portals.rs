@@ -12,11 +12,7 @@ impl Renderer {
         sc: Scene<'_>,
         vw: &View,
     ) {
-        let probes: Vec<_> = sc
-            .reflection_probe_slots()
-            .map(|(i, p, v)| (i, *p, v))
-            .collect();
-        let jobs = self.reflect.plan(&probes);
+        let jobs = self.reflect.plan(sc.reflection_probes());
         if jobs.is_empty() {
             return;
         }
@@ -466,7 +462,7 @@ impl Renderer {
         placement: gi::GiPlacement,
     ) {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(sc, vw);
+            self.rebuild_draw_sources(sc.tables(), vw);
             self.draw_source_epoch = self.full_syncs;
         }
         let space = vw.living_in();

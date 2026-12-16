@@ -253,7 +253,7 @@ mod tests {
         // A sword in the veiled hand goes unseen by hand, until despawned.
         world.set_unseen(b, true).unwrap();
         let vw = world.view();
-        assert!(world.is_unseen(b) && crate::scene::Scene::new(&world, &vw).not_drawn(b));
+        assert!(world.is_unseen(b) && crate::scene::Tables::new(&world, &vw).not_drawn(b));
         world.despawn(b);
         assert!(!world.is_unseen(b));
         assert!(world.set_unseen(b, true).is_err(), "no such entity");

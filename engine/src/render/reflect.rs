@@ -728,7 +728,7 @@ impl Reflect {
         &self,
         ssr: Option<crate::reflections::ScreenSpaceReflections>,
         origin: crate::space::RenderOrigin,
-        probes: &[(usize, crate::reflections::ReflectionProbe)],
+        probes: &[(usize, crate::reflections::ReflectionProbe, u64)],
     ) -> ReflectUniforms {
         let mut u = ReflectUniforms::zeroed();
         if let (Some(s), Some((vp, at))) = (ssr, self.captured_vp) {
@@ -742,10 +742,10 @@ impl Reflect {
         // Smallest box first: it wins where boxes overlap.
         let mut live: Vec<_> = probes
             .iter()
-            .filter(|(slot, _)| self.slots.get(*slot).is_some_and(|s| s.shown > 0))
+            .filter(|(slot, _, _)| self.slots.get(*slot).is_some_and(|s| s.shown > 0))
             .collect();
         live.sort_by(|a, b| a.1.volume().total_cmp(&b.1.volume()));
-        for (i, (slot, p)) in live.iter().enumerate() {
+        for (i, (slot, p, _)) in live.iter().enumerate() {
             u.probes[i * 2] = [p.center.x, p.center.y, p.center.z, p.blend_m];
             u.probes[i * 2 + 1] = [
                 p.half_extents.x,

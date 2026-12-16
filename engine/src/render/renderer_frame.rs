@@ -935,7 +935,12 @@ impl Renderer {
         // the far side of open portals (World::far_views).
         let mut voxel_eyes = vec![scene_camera.eye()];
         if sc.voxel_terrain().is_some() {
-            voxel_eyes.extend(sc.far_views_in(SpaceId::DEFAULT));
+            voxel_eyes.extend(
+                sc.far_views()
+                    .iter()
+                    .filter(|(_, space)| *space == SpaceId::DEFAULT)
+                    .map(|(p, _)| *p),
+            );
         }
         self.voxel.update(
             &self.device,
@@ -1003,13 +1008,11 @@ impl Renderer {
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);
         self.capture_probes(encoder, sc, vw);
-        let probes: Vec<_> = sc
-            .reflection_probe_slots()
-            .map(|(i, p, _)| (i, *p))
-            .collect();
-        let reflect_u =
-            self.reflect
-                .uniforms(vw.screen_space_reflections(), vw.render_origin(), &probes);
+        let reflect_u = self.reflect.uniforms(
+            vw.screen_space_reflections(),
+            vw.render_origin(),
+            sc.reflection_probes(),
+        );
         self.queue.write_buffer(
             &self.shadow.reflect.uniform,
             0,

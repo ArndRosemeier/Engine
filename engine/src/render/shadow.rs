@@ -2204,7 +2204,6 @@ impl ShadowGpu {
         let wind = [vw.time(), vw.wind(), 0.0, 0.0];
         self.atlas_wrote = false;
         let mut uniforms = ShadowUniforms::zeroed();
-        let live = vw.living_in();
         // Lamps light the GI probes too (`lamp_bounce`): one behind the
         // camera still bounces onto the floor in view. Leaving it off the
         // list because it is out of view made bounce light change as the
@@ -2214,14 +2213,9 @@ impl ShadowGpu {
             .filter(|gi| gi.lamp_bounce() > 0.0)
             .map(|gi| super::gi::GiPlacement::around(eye, gi.probe_spacing_m()).bounds());
         let lamp_frame = super::lights::build_frame(
-            sc.lamps()
-                .filter(|(_, _, space)| *space == live)
-                .map(|(id, lamp, _)| {
-                    let mut lamp = *lamp;
-                    // A lamp riding on a character is not blocked by it.
-                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| sc.lamp_carrier(id));
-                    (id.0, lamp)
-                }),
+            // The camera's space's lamps; one riding on a character is
+            // already set not to be blocked by it.
+            sc.lamps().iter().map(|(id, lamp)| (id.0, *lamp)),
             eye,
             vw.time(),
             lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),
@@ -2288,9 +2282,9 @@ impl ShadowGpu {
         let live = vw.living_in();
         let view_at = sc
             .far_views()
-            .into_iter()
+            .iter()
             .find(|(_, space)| *space == live)
-            .map(|(p, _)| p);
+            .map(|(p, _)| *p);
         let ends = [
             near[0],
             near[1],

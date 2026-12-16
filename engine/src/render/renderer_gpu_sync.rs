@@ -5,7 +5,7 @@
 use super::*;
 
 pub(super) fn casts_from_mesh(
-    sc: Scene<'_>,
+    sc: Tables<'_>,
     vw: &View,
     id: EntityId,
     entity: &Entity,
@@ -91,7 +91,7 @@ impl Renderer {
         space: SpaceId,
     ) -> Option<usize> {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(sc, vw);
+            self.rebuild_draw_sources(sc.tables(), vw);
             self.draw_source_epoch = self.full_syncs;
         }
         let mut scene = self.gpu_scene.take()?;
@@ -515,7 +515,7 @@ impl Renderer {
         light_frustums: &[Frustum],
     ) -> Vec<ShadowCullSelection> {
         if self.shadow_source_epoch != self.full_syncs {
-            self.rebuild_shadow_sources(sc, vw);
+            self.rebuild_shadow_sources(sc.tables(), vw);
             self.shadow_source_epoch = self.full_syncs;
         }
         let mut selections: Vec<ShadowCullSelection> = light_frustums
@@ -758,7 +758,7 @@ impl Renderer {
         })
     }
 
-    pub(super) fn rebuild_shadow_sources(&mut self, sc: Scene<'_>, vw: &View) {
+    pub(super) fn rebuild_shadow_sources(&mut self, sc: Tables<'_>, vw: &View) {
         self.shadow_mesh_sources.clear();
         self.shadow_batch_sources.clear();
         let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
@@ -778,7 +778,7 @@ impl Renderer {
 
     /// The instance batches that cast shadows (their instances change
     /// without a full sync: see `World::batched_instances`).
-    pub(super) fn rebuild_shadow_batch_sources(&mut self, sc: Scene<'_>) {
+    pub(super) fn rebuild_shadow_batch_sources(&mut self, sc: Tables<'_>) {
         self.shadow_batch_sources.clear();
         for (&prototype, batch) in &self.gpu_instance_batches {
             let entity = sc
@@ -946,7 +946,7 @@ impl Renderer {
     /// instancing owns `batch_source_opaque` for this frame's main view.
     pub(super) fn sync_mega_instances(&mut self, sc: Scene<'_>, vw: &View, space: SpaceId) -> bool {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(sc, vw);
+            self.rebuild_draw_sources(sc.tables(), vw);
             self.draw_source_epoch = self.full_syncs;
         }
         if vw.instance_submit() != InstanceSubmit::GpuIndirect {
@@ -1162,7 +1162,7 @@ impl Renderer {
         skip_mega: bool,
     ) {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(sc, vw);
+            self.rebuild_draw_sources(sc.tables(), vw);
             self.draw_source_epoch = self.full_syncs;
         }
 
@@ -1275,7 +1275,7 @@ impl Renderer {
     }
 
     /// Rebuild material/pass membership only when static world state changes.
-    pub(super) fn rebuild_draw_sources(&mut self, sc: Scene<'_>, vw: &View) {
+    pub(super) fn rebuild_draw_sources(&mut self, sc: Tables<'_>, vw: &View) {
         self.source_opaque.clear();
         self.source_custom.clear();
         self.source_terrain.clear();
@@ -1306,7 +1306,7 @@ impl Renderer {
     /// close-ups. A returning level can precede an already visible sibling.
     pub(super) fn add_draw_source(
         &mut self,
-        sc: Scene<'_>,
+        sc: Tables<'_>,
         id: EntityId,
         entity: &Entity,
         batch: bool,

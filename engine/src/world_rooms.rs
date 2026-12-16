@@ -275,7 +275,7 @@ mod tests {
         assert!(world.room_hidden(sofa), "looking away");
         // A reflection probe's scene draws every room; the camera's does not.
         let vw = world.view();
-        let sc = crate::scene::Scene::new(&world, &vw);
+        let sc = crate::scene::Tables::new(&world, &vw);
         assert!(sc.not_drawn(sofa) && !sc.draw_membership(sc.view().living_in())(sofa));
         let all = sc.every_room();
         assert!(!all.not_drawn(sofa) && all.draw_membership(sc.view().living_in())(sofa));
@@ -372,7 +372,7 @@ mod tests {
         // A scene of every room (a probe's view) never has the number of
         // the camera's scene, and making one changes nothing in the world.
         let vw = world.view();
-        let sc = crate::scene::Scene::new(&world, &vw);
+        let sc = crate::scene::Tables::new(&world, &vw);
         assert_ne!(sc.draw_vis_rev(), sc.every_room().draw_vis_rev());
         assert_eq!(sc.draw_vis_rev(), world.draw_vis_rev());
         let r4 = world.room_vis_rev();
