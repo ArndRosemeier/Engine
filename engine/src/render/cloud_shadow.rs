@@ -11,7 +11,7 @@
 //! the clouds: the shapes are the same function, [`CLOUD_DENSITY_WGSL`].
 
 use crate::render::gpu_kit as kit;
-use crate::world::World;
+use crate::view::View;
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
@@ -99,8 +99,8 @@ pub const CLOUD_MAP_WGSL: &str = cloud_map_wgsl!();
 /// every noise the clouds read (the shapes at 1, the wide weather pattern
 /// at 0.21 and the detail at 4.7 of `size_m * 8`): wrapping at one shape
 /// period made the weather pattern jump every few minutes.
-pub fn cloud_drift(world: &World, clouds: &crate::clouds::VolumetricClouds, time: f32) -> [f32; 2] {
-    let speed = world.physical_sky().map(|s| s.cloud_speed).unwrap_or(1.0);
+pub fn cloud_drift(vw: &View, clouds: &crate::clouds::VolumetricClouds, time: f32) -> [f32; 2] {
+    let speed = vw.physical_sky().map(|s| s.cloud_speed).unwrap_or(1.0);
     let period = clouds.size_m * 8.0 * DRIFT_WRAP_PERIODS;
     [
         (clouds.wind[0] * speed * time).rem_euclid(period),
@@ -136,14 +136,14 @@ fn disabled_by_env() -> bool {
 
 /// The cloud shadow map for a camera at `eye`, or None when nothing casts
 /// one (no volumetric clouds, no cover, the light below the horizon).
-pub fn placement(world: &World, eye: Vec3) -> Option<CloudPlacement> {
-    let clouds = world.volumetric_clouds()?;
-    let sky = world.physical_sky()?;
-    world.sky()?;
+pub fn placement(vw: &View, eye: Vec3) -> Option<CloudPlacement> {
+    let clouds = vw.volumetric_clouds()?;
+    let sky = vw.physical_sky()?;
+    vw.sky()?;
     if clouds.shadows <= 0.0 || sky.weather.cover <= 0.0 || disabled_by_env() {
         return None;
     }
-    let light = world.light().direction.normalize_or_zero();
+    let light = vw.light().direction.normalize_or_zero();
     // A low light throws cloud shadows far and long; they fade out before
     // the map would have to reach past the horizon.
     let fade = smoothstep(0.03, 0.12, light.y);
@@ -328,15 +328,15 @@ impl CloudShadowPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        world: &World,
+        vw: &View,
         eye: Vec3,
         noise: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
         target: &wgpu::TextureView,
     ) {
         let (Some(p), Some(clouds), Some(sky)) = (
-            placement(world, eye),
-            world.volumetric_clouds(),
-            world.physical_sky(),
+            placement(vw, eye),
+            vw.volumetric_clouds(),
+            vw.physical_sky(),
         ) else {
             return;
         };
@@ -363,7 +363,7 @@ impl CloudShadowPass {
                 ],
             }));
         }
-        let drift = cloud_drift(world, &clouds, world.time());
+        let drift = cloud_drift(vw, &clouds, vw.time());
         let u = PassUniforms {
             shell: [p.bottom, p.top, clouds.size_m, clouds.detail],
             drift: [drift[0], drift[1], sky.weather.cover, sky.weather.density],
@@ -429,9 +429,9 @@ mod tests {
 
     #[test]
     fn cloud_shadows_follow_the_clouds_and_the_sun() {
-        let mut world = World::new();
+        let mut world = crate::world::World::new();
         assert!(
-            placement(&world, Vec3::ZERO).is_none(),
+            placement(&world.view(), Vec3::ZERO).is_none(),
             "no clouds, no shadow"
         );
         world.set_physical_sky(Some(crate::sky::PhysicalSky::at_hour(13.0)));
@@ -439,8 +439,8 @@ mod tests {
             .set_volumetric_clouds(Some(crate::clouds::VolumetricClouds::cumulus()))
             .unwrap();
         world.tick_sky();
-        let p =
-            placement(&world, Vec3::new(100.0, 10.0, -50.0)).expect("clouds by day cast shadows");
+        let p = placement(&world.view(), Vec3::new(100.0, 10.0, -50.0))
+            .expect("clouds by day cast shadows");
         assert!(p.strength > 0.9);
         // The map is centred where the sun's ray from the camera meets the bases.
         let rise = p.bottom - 10.0;
@@ -462,7 +462,7 @@ mod tests {
         for hour in [21.0, 23.0, 1.0, 3.0] {
             world.set_physical_sky(Some(crate::sky::PhysicalSky::at_hour(hour)));
             world.tick_sky();
-            if let Some(p) = placement(&world, Vec3::ZERO) {
+            if let Some(p) = placement(&world.view(), Vec3::ZERO) {
                 assert!(p.strength <= NIGHT_SHADOWS + 1e-3, "{hour}: {}", p.strength);
             }
         }
@@ -472,7 +472,7 @@ mod tests {
             ))
             .unwrap();
         assert!(
-            placement(&world, Vec3::ZERO).is_none(),
+            placement(&world.view(), Vec3::ZERO).is_none(),
             "shadows 0 casts none"
         );
     }

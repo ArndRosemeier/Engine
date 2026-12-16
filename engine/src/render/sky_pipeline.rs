@@ -7,6 +7,7 @@
 
 use crate::camera::Camera;
 use crate::render::gpu_kit as kit;
+use crate::view::View;
 use crate::world::{Light, Sky};
 use wgpu::util::DeviceExt;
 
@@ -141,8 +142,8 @@ impl SkyUniforms {
     }
 
     /// Pack the strongest active storm lightning flash relative to `camera`.
-    pub fn with_lightning(mut self, world: &crate::world::World, camera: &Camera) -> Self {
-        let (l, c) = world.active_lightning_uniform(camera.eye());
+    pub fn with_lightning(mut self, vw: &View, camera: &Camera) -> Self {
+        let (l, c) = vw.lightning_uniform(camera.eye());
         self.lightning = l;
         self.lightning_color = c;
         self
@@ -150,19 +151,14 @@ impl SkyUniforms {
 
     /// Volumetric clouds on top of the physical sky's parameters; `eye` is
     /// the main camera's, where the clouds' shadow map lies.
-    pub fn with_volumetric_clouds(
-        mut self,
-        world: &crate::world::World,
-        time: f32,
-        eye: glam::Vec3,
-    ) -> Self {
-        let Some(c) = world.volumetric_clouds() else {
+    pub fn with_volumetric_clouds(mut self, vw: &View, time: f32, eye: glam::Vec3) -> Self {
+        let Some(c) = vw.volumetric_clouds() else {
             return self;
         };
         self.vclouds = [1.0, c.bottom_m, c.bottom_m + c.thickness_m, c.size_m];
-        let drift = super::cloud_shadow::cloud_drift(world, &c, time);
+        let drift = super::cloud_shadow::cloud_drift(vw, &c, time);
         self.vclouds2 = [c.detail, c.steps as f32, drift[0], drift[1]];
-        if let Some(p) = super::cloud_shadow::placement(world, eye) {
+        if let Some(p) = super::cloud_shadow::placement(vw, eye) {
             self.cshadow = [p.origin_xz[0], p.origin_xz[1], p.extent, p.bottom];
             self.cshadow2 = [p.strength, p.light.x, p.light.y, p.light.z];
         }
@@ -170,12 +166,10 @@ impl SkyUniforms {
     }
 
     /// The atmosphere's sky on top of the physical sky's parameters.
-    pub fn with_atmosphere(mut self, world: &crate::world::World) -> Self {
-        let (Some(light), Some(air), Some(sky)) = (
-            world.atmosphere_light(),
-            world.atmosphere(),
-            world.physical_sky(),
-        ) else {
+    pub fn with_atmosphere(mut self, vw: &View) -> Self {
+        let (Some(light), Some(air), Some(sky)) =
+            (vw.atmosphere_light(), vw.atmosphere(), vw.physical_sky())
+        else {
             return self;
         };
         let sun = light.sun * sky.weather.sun.clamp(0.0, 1.0);
@@ -1707,7 +1701,7 @@ mod tests {
         let mut world = crate::world::World::new();
         let cam = crate::camera::Camera::default();
         let zero = <super::SkyUniforms as bytemuck::Zeroable>::zeroed();
-        let idle = zero.with_lightning(&world, &cam);
+        let idle = zero.with_lightning(&world.view(), &cam);
         assert_eq!(idle.lightning[3], 0.0, "idle intensity must be 0");
 
         world
@@ -1718,7 +1712,7 @@ mod tests {
             )
             .unwrap();
         world.tick_lightning(0.022); // near first peak (0.06 * 0.36)
-        let active = zero.with_lightning(&world, &cam);
+        let active = zero.with_lightning(&world.view(), &cam);
         let dir = glam::Vec3::new(
             active.lightning[0],
             active.lightning[1],
