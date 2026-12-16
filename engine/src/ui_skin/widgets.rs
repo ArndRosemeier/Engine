@@ -78,6 +78,9 @@ pub struct Target<'a> {
     pub name: &'a str,
     /// The name's colour (how dangerous it is); `None` for the skin's.
     pub name_color: Option<Color32>,
+    /// How the name's letters are drawn: bigger, bold, slanted or edged
+    /// (a mob's rank). Plain by default.
+    pub name_look: crate::labels::NameLook,
     pub subtitle: &'a str,
     pub image: Option<&'a str>,
     pub health: f32,
@@ -705,7 +708,7 @@ impl SkinUi<'_> {
 
         // Name, health, cast.
         let st = self.skin.text_style("target_name");
-        self.text_with(
+        self.text_look(
             xf,
             pos2(0.0, 36.0),
             Align2::CENTER_BOTTOM,
@@ -713,6 +716,7 @@ impl SkinUi<'_> {
             &st,
             t.name_color.map(rgbaf),
             1.0,
+            &t.name_look,
         );
         self.text(
             xf,

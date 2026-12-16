@@ -4632,6 +4632,30 @@ mod hud_and_labels {
         assert!(Label::new("x").mark_size(0.0).validate().is_err());
     }
 
+    /// A name look (a mob's rank) is checked like the rest of a label, and
+    /// its edge reaches past the letters so crowds keep room for it.
+    #[test]
+    #[ignore = "full"]
+    fn a_name_look_is_validated_and_its_edge_takes_room() {
+        use crate::labels::NameLook;
+        let gold = NameLook::PLAIN
+            .bold(true)
+            .edge(rgb(230, 190, 90), 2.0)
+            .glow(1.5);
+        assert!(Label::new("x").look(gold).validate().is_ok());
+        assert!((gold.reach() - 4.5).abs() < 1e-5);
+        assert!(NameLook::PLAIN.is_plain() && !gold.is_plain());
+        assert!(!NameLook::PLAIN.italic(true).is_plain());
+        assert!(Label::new("x")
+            .look(NameLook::PLAIN.scale(0.0))
+            .validate()
+            .is_err());
+        let bad = NameLook::PLAIN.edge(rgb(1, 1, 1), f32::NAN);
+        assert!(Label::new("x").look(bad).validate().is_err());
+        // A glow without an edge is nothing.
+        assert!(NameLook::PLAIN.glow(3.0).edge.is_none());
+    }
+
     #[test]
     fn labels_ride_on_entities_and_go_with_them() {
         let mut world = World::new();

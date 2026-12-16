@@ -203,7 +203,7 @@ pub use gpu_field::{
 };
 pub use hud::Anchor;
 pub use input::{Input, Key, MouseButton};
-pub use labels::Label;
+pub use labels::{Label, NameEdge, NameLook};
 pub use lamps::{Lamp, LampId, LampShape};
 pub use landscape::Landscape;
 pub use lens::{DepthOfField, MotionBlur};
