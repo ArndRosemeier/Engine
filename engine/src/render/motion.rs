@@ -279,9 +279,10 @@ impl Renderer {
                 let Some(gpu) = self.gpu_meshes.get(id) else {
                     continue;
                 };
-                let drawn = sc
-                    .entity(*id)
-                    .is_ok_and(|e| e.space == space && !sc.not_drawn(*id));
+                let drawn = self
+                    .draw_records
+                    .get(id)
+                    .is_some_and(|e| e.space == space && !sc.not_drawn(*id));
                 if !drawn
                     || gpu.sways
                     || gpu.opaque_index_count == 0
@@ -389,7 +390,8 @@ impl Renderer {
         let solid_pipeline = self.skinned.velocity_solid.as_ref().filter(|_| on);
         let scene_bind = self.pipelines.scene_bind_group(self.main_uniform_slot);
         let mut visible: Vec<(&super::skinned::GpuSkinnedEntity, usize)> = Vec::new();
-        for (id, anim) in sc.animated_entities() {
+        for anim in sc.animated() {
+            let id = &anim.id;
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }

@@ -18,6 +18,7 @@ impl Renderer {
         self.world_generation = world.generation();
         // Meshes and instance batches.
         self.gpu_meshes.clear();
+        self.draw_records.clear();
         self.prepacked.clear();
         self.gpu_instance_batches.clear();
         if let Some(mega) = self.mega_instances.as_mut() {

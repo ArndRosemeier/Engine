@@ -105,7 +105,7 @@ use crate::portal::{
     oblique_view_projection, portal_destination_clip, portal_render_camera, portal_view_camera,
     SpaceId,
 };
-use crate::scene::{Scene, Tables};
+use crate::scene::Scene;
 use crate::texture::{MaterialId, TextureId, WaterMaterialId};
 use crate::view::View;
 use crate::world::{Entity, EntityId, InstanceSubmit, ShadowSettings, SurfaceMaterialRef, World};
@@ -445,6 +445,47 @@ enum MultiPipe {
     Plain,
     /// Texture-array material table (`bindless`).
     Bindless,
+}
+
+/// What the passes need to know of an entity besides its GPU mesh: the
+/// renderer's own copy, written by sync, so drawing reads no entity record
+/// of the world.
+///
+/// The world asks for a full sync when one of these changes on an entity
+/// that was drawn before (`World::redraw`, `World::set_space`), so the
+/// record is written where the mesh is: at spawn, when the entity is
+/// touched, and for everything on a full sync. `ENGINE_SCENE_CHECK=1`
+/// compares every record with the world after each sync.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DrawRecord {
+    pub albedo: Option<TextureId>,
+    pub material: Option<SurfaceMaterialRef>,
+    pub space: SpaceId,
+}
+
+impl DrawRecord {
+    pub(crate) fn of(entity: &Entity) -> Self {
+        Self {
+            albedo: entity.albedo,
+            material: entity.material,
+            space: entity.space(),
+        }
+    }
+}
+
+/// `ENGINE_SCENE_CHECK=1`: the renderer's and the scene's self-checks run.
+pub(crate) fn scene_check() -> bool {
+    renderer_gpu_sync::scene_check()
+}
+
+impl Renderer {
+    /// The record of an entity in a draw list (every one has been synced).
+    fn record(&self, id: EntityId) -> DrawRecord {
+        *self
+            .draw_records
+            .get(&id)
+            .unwrap_or_else(|| panic!("draw list entity {id} has no draw record"))
+    }
 }
 
 /// Draws that share a texture and buffers, sent as one
@@ -1113,6 +1154,9 @@ pub struct Renderer {
     gi: gi::GiVolume,
     voxel: voxel_terrain::VoxelTerrainGpu,
     gpu_meshes: HashMap<EntityId, GpuMesh>,
+    /// What the passes need to know of an entity besides its GPU mesh, for
+    /// every entity `sync_entity_mesh` saw (see [`DrawRecord`]).
+    draw_records: HashMap<EntityId, DrawRecord>,
     /// Meshes coming back onto the card this sync, packed on the frame's
     /// threads ahead of their upload (see `forget_remeshed`).
     prepacked: HashMap<EntityId, gpu_mesh::PackedMesh>,
@@ -1521,8 +1565,31 @@ fn parallel_draw_list(len: usize) -> bool {
     len >= 2048 && crate::parallel::frame_pool().threads() > 1
 }
 
-fn entity_in_space(sc: Scene<'_>, id: EntityId, space: SpaceId) -> bool {
-    sc.draw_membership(space)(id)
+/// Whether an entity of a draw list is drawn in `space` in this scene.
+fn entity_in_space(
+    records: &HashMap<EntityId, DrawRecord>,
+    sc: Scene<'_>,
+    id: EntityId,
+    space: SpaceId,
+) -> bool {
+    draw_membership(records, sc, space)(id)
+}
+
+/// [`entity_in_space`] for many entities, and for the frame's workers.
+fn draw_membership<'a>(
+    records: &'a HashMap<EntityId, DrawRecord>,
+    sc: Scene<'a>,
+    space: SpaceId,
+) -> impl Fn(EntityId) -> bool + Sync + 'a {
+    let sight = sc.sight();
+    move |id| {
+        records
+            .get(&id)
+            .expect("a draw list entity has a draw record")
+            .space
+            == space
+            && !sight.not_drawn(id)
+    }
 }
 
 /// The GPU scene's groups as multi-draws over one of `frame`'s packed

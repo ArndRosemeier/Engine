@@ -11,14 +11,17 @@
 //! The lists are the scene's own data. The tables still read the world
 //! through a reference, so a scene lives only as long as that borrow. Each
 //! lookup there is on its way to being data the scene holds itself: a list
-//! built once a frame or a part shared by reference (entity records,
-//! terrain, water). A lookup added to [`Tables`] is one more thing that has
-//! to make that step, so add one only for what a pass cannot draw without,
-//! and make it a list when a frame's worth is small.
+//! built once a frame or a part shared by reference (poses, terrain,
+//! water). A lookup added to [`Tables`] is one more thing that has to make
+//! that step, so add one only for what a pass cannot draw without, and
+//! make it a list when a frame's worth is small.
 //!
-//! The step that takes the world's changes (`Renderer::sync_world`) runs
-//! before the lists exist (it finishes the poses they are built from). What
-//! it shares with drawing takes [`Tables`], so it cannot read a list.
+//! There is no lookup of an entity. What a pass needs of one (its texture,
+//! material and space) the renderer keeps itself, in a record the sync
+//! step writes beside the entity's mesh on the GPU (`render::DrawRecord`);
+//! the lists of what each pass draws are brought up to date by that step
+//! too (`Renderer::bring_sources_current`). Only the sync step
+//! (`Renderer::sync_world`) takes the world.
 
 use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
@@ -28,8 +31,9 @@ use crate::lamps::{Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
-use crate::world::{AnimatedEntity, DecalDraw, Entity, EntityId, World};
-use glam::Vec3;
+use crate::world::{AnimatedEntity, DecalDraw, EntityId, World};
+use glam::{Mat4, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Decals farther than this from the camera are not drawn (the reach of
@@ -62,6 +66,64 @@ pub(crate) struct FrameLists {
     environment_spaces: Vec<SpaceId>,
     /// Every portal with where its openings stand.
     doorways: Doorways,
+    /// Every animated body, in the order the world keeps them.
+    animated: Vec<AnimatedDraw>,
+    /// What the camera's view leaves out.
+    hidden: Hidden,
+}
+
+/// What is not drawn: the things made unseen, and what stands in rooms the
+/// camera cannot see into. Copied from the world only when one of the two
+/// changed there (`World::draw_vis_rev`), which is seldom.
+#[derive(Default)]
+struct Hidden {
+    /// The world (how often it was reset) and its `draw_vis_rev` the sets
+    /// were copied at.
+    made_for: Option<(u64, u64)>,
+    /// Drawn in no pass of any view.
+    unseen: HashSet<EntityId>,
+    /// In a room the camera cannot see into.
+    in_hidden_rooms: HashSet<EntityId>,
+}
+
+/// Whether a thing is left out of a scene's view: what a frame worker
+/// needs of the scene to choose what it draws.
+#[derive(Clone, Copy)]
+pub(crate) struct Sight<'w> {
+    hidden: &'w Hidden,
+    /// Rooms the camera cannot see into are drawn all the same.
+    every_room: bool,
+}
+
+impl Sight<'_> {
+    /// Not drawn in this scene: unseen, or in a room nobody sees into.
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.hidden.unseen.contains(&id) || self.room_hidden(id)
+    }
+
+    /// In a room this scene's view cannot see into.
+    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
+        !self.every_room && self.hidden.in_hidden_rooms.contains(&id)
+    }
+}
+
+/// An animated body as the passes need it: which one, and where. Its pose
+/// is on the GPU by the time a pass draws.
+#[derive(Clone, Copy)]
+pub(crate) struct AnimatedDraw {
+    pub(crate) id: EntityId,
+    space: SpaceId,
+    transform: Mat4,
+}
+
+impl AnimatedDraw {
+    pub(crate) fn space(&self) -> SpaceId {
+        self.space
+    }
+
+    pub(crate) fn transform(&self) -> Mat4 {
+        self.transform
+    }
 }
 
 impl FrameLists {
@@ -96,11 +158,30 @@ impl FrameLists {
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
         world.doorways_into(&mut self.doorways);
+        let made_for = Some((world.generation(), world.draw_vis_rev()));
+        if self.hidden.made_for != made_for {
+            world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
+            self.hidden.made_for = made_for;
+        } else if crate::render::scene_check() {
+            let (mut unseen, mut in_hidden_rooms) = (HashSet::new(), HashSet::new());
+            world.hidden_into(&mut unseen, &mut in_hidden_rooms);
+            assert!(
+                unseen == self.hidden.unseen && in_hidden_rooms == self.hidden.in_hidden_rooms,
+                "ENGINE_SCENE_CHECK: what is hidden changed in the world without a new \
+                 draw_vis_rev"
+            );
+        }
+        self.animated.clear();
+        self.animated
+            .extend(world.animated_entities().map(|(&id, e)| AnimatedDraw {
+                id,
+                space: e.space(),
+                transform: e.transform(),
+            }));
     }
 }
 
-/// Lookups into the world's tables: what both the step that takes the
-/// world's changes and the drawing code read.
+/// Lookups into the world's tables that the drawing code still reads.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'w> {
     view: &'w View,
@@ -131,11 +212,6 @@ impl<'w> Scene<'w> {
             tables: Tables::new(world, view),
             lists,
         }
-    }
-
-    /// The tables alone, for what drawing shares with the sync step.
-    pub(crate) fn tables(&self) -> Tables<'w> {
-        self.tables
     }
 
     /// The same scene for a view that is not the camera's (a reflection
@@ -177,6 +253,11 @@ impl<'w> Scene<'w> {
         &self.lists.crowds
     }
 
+    /// Every animated body, in the order the world keeps them.
+    pub(crate) fn animated(&self) -> &'w [AnimatedDraw] {
+        &self.lists.animated
+    }
+
     /// Every look on a body that shows.
     pub(crate) fn body_fx(&self) -> &'w [BodyFx] {
         &self.lists.body_fx
@@ -215,6 +296,35 @@ impl<'w> Scene<'w> {
     pub(crate) fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane> {
         self.lists.doorways.plane(id)
     }
+
+    /// What this scene's view leaves out.
+    pub(crate) fn sight(&self) -> Sight<'w> {
+        Sight {
+            hidden: &self.lists.hidden,
+            every_room: self.tables.every_room,
+        }
+    }
+
+    /// Not drawn in this scene: unseen, or in a room nobody sees into.
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.sight().not_drawn(id)
+    }
+
+    /// In a room this scene's view cannot see into.
+    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
+        self.sight().room_hidden(id)
+    }
+
+    /// Changes whenever what [`Self::not_drawn`] says may have changed.
+    /// A scene of every room never has the number of the camera's scene.
+    pub(crate) fn draw_vis_rev(&self) -> u64 {
+        let (_, rev) = self
+            .lists
+            .hidden
+            .made_for
+            .expect("the frame's lists are filled");
+        rev ^ (u64::from(self.tables.every_room) << 63)
+    }
 }
 
 impl<'w> Tables<'w> {
@@ -245,27 +355,6 @@ impl<'w> Tables<'w> {
     pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> &'w World {
         self.world
     }
-
-    /// Not drawn in this scene: unseen, or in a room nobody sees into.
-    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
-        self.world.is_unseen(id) || self.room_hidden(id)
-    }
-
-    /// In a room this scene's view cannot see into.
-    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
-        !self.every_room && self.world.room_hidden(id)
-    }
-
-    /// Changes whenever what [`Self::not_drawn`] says may have changed.
-    /// A scene of every room never has the number of the camera's scene.
-    pub(crate) fn draw_vis_rev(&self) -> u64 {
-        self.world.draw_vis_rev() ^ (u64::from(self.every_room) << 63)
-    }
-
-    /// Whether an entity is drawn in `space` in this scene.
-    pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + 'w {
-        self.world.draw_membership(space, self.every_room)
-    }
 }
 
 /// Lookups that pass straight through to the world's own.
@@ -280,19 +369,9 @@ macro_rules! lookups {
 }
 
 lookups! {
-    // Entity records.
-    fn entity(&self, id: EntityId) -> EngineResult<&'w Entity>;
-    fn entities(&self) -> impl Iterator<Item = (EntityId, &'w Entity)>;
+    // For the pose upload alone (the joints and morph weights of each
+    // body): the passes take the frame's list, `Scene::animated`.
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
-
-    // Doorways: an opening is never drawn as a mesh. (Which openings a
-    // view looks through is asked of the frame's list, on the scene.)
-    fn is_portal_surface(&self, id: EntityId) -> bool;
-    // Materials.
-    fn custom_material(
-        &self,
-        material: crate::custom_material::CustomMaterialId
-    ) -> Option<&'w crate::custom_material::CustomMaterial>;
 
     // Land and water.
     fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;

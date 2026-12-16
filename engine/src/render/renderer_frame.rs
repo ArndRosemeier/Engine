@@ -1025,12 +1025,12 @@ impl Renderer {
         let live = vw.living_in();
         // Finer spans inside world.collect_draws (their own clock).
         let mut td = std::time::Instant::now();
-        let scene_rows = self.sync_gpu_scene(sc, vw, live);
+        let scene_rows = self.sync_gpu_scene(sc, live);
         self.cpu_spans.mark("draws.gpu_scene", &mut td);
         self.mega_active = self.sync_mega_instances(sc, vw, live);
         self.cpu_spans.mark("draws.mega", &mut td);
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
-        self.collect_draws(sc, vw, live, true, scene_rows.is_some(), self.mega_active);
+        self.collect_draws(sc, live, true, scene_rows.is_some(), self.mega_active);
         td = std::time::Instant::now();
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
@@ -1040,7 +1040,7 @@ impl Renderer {
         }
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
-        self.prepare_terrain_bundle(sc);
+        self.prepare_terrain_bundle();
         let submit = vw.instance_submit();
         let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
             let frustum = self.frustum;
@@ -1050,7 +1050,7 @@ impl Renderer {
                 }
                 self.dispatch_mega_instances(encoder, &frustum, None);
             }
-            let selection = self.select_main_culls(sc, &frustum);
+            let selection = self.select_main_culls(&frustum);
             self.dispatch_instance_cull(
                 encoder,
                 &frustum,

@@ -281,7 +281,9 @@ impl Renderer {
             .iter()
             .zip(&slots)
             .map(|(frustum, &slot)| {
-                sc.animated_entities()
+                sc.animated()
+                    .iter()
+                    .map(|anim| (&anim.id, anim))
                     .filter(|(id, anim)| {
                         anim.space() == vw.living_in()
                             && !sc.not_drawn(**id)

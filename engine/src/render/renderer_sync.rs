@@ -432,6 +432,7 @@ impl Renderer {
             }
             if super::renderer_gpu_sync::scene_check() {
                 self.check_sources(world, vw);
+                self.check_draw_records(world);
             }
             self.gpu_stats.instance_batches = u32::try_from(self.gpu_instance_batches.len())
                 .expect("GPU instance batch count exceeds u32");
@@ -450,6 +451,7 @@ impl Renderer {
             self.shadow_added.clear();
             self.shadow_removed.clear();
             self.gpu_meshes.retain(|id, _| world.contains_entity(*id));
+            self.draw_records.retain(|id, _| world.contains_entity(*id));
             self.forget_remeshed(remeshed);
 
             // Prototypes first so like-entities can share their GPU vertex buffers.
@@ -475,6 +477,9 @@ impl Renderer {
             self.synced_render_epoch = world.render_epoch();
             self.synced_instance_epoch = world.instance_epoch();
             self.prepacked.clear();
+            if super::renderer_gpu_sync::scene_check() {
+                self.check_draw_records(world);
+            }
             self.cpu_spans.mark("sync.full", &mut t);
             // Meshes the world no longer needs in RAM go once they are here.
             let gpu = &self.gpu_meshes;
@@ -482,6 +487,7 @@ impl Renderer {
             self.cpu_spans.mark("sync.release", &mut t);
         }
 
+        self.bring_sources_current(world, vw);
         self.cpu_spans.mark("sync.meshes", &mut t);
         self.gpu_skinned
             .retain(|id, _| world.contains_animated(*id));
@@ -1148,6 +1154,7 @@ impl Renderer {
         for departure in despawned {
             let id = departure.id;
             self.moved_at.remove(&id);
+            self.draw_records.remove(&id);
             if self.gpu_meshes.remove(&id).is_some() {
                 if self.remove_batch(id) {
                     retired.insert(id);
@@ -1205,20 +1212,14 @@ impl Renderer {
                 continue;
             }
             self.sync_entity_mesh(world, id, entity);
-            self.add_draw_source(Tables::new(world, vw), id, entity, false);
+            self.add_draw_source(world, id, entity, false);
             let Some(gpu) = self.gpu_meshes.get(&id) else {
                 continue;
             };
             if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
                 self.scene_added.push(id);
             }
-            if super::renderer_gpu_sync::casts_from_mesh(
-                Tables::new(world, vw),
-                vw,
-                id,
-                entity,
-                gpu,
-            ) {
+            if super::renderer_gpu_sync::casts_from_mesh(world, vw, id, entity, gpu) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
@@ -1254,18 +1255,13 @@ impl Renderer {
             self.build_batches(world, builds);
             self.gpu_batch_sources_stale = true;
             for id in owners {
-                self.add_draw_source(
-                    Tables::new(world, vw),
-                    id,
-                    world.entity(id).expect("live level"),
-                    true,
-                );
+                self.add_draw_source(world, id, world.entity(id).expect("live level"), true);
             }
         }
         if batches_changed {
             self.drop_shadow_bundles();
             if self.shadow_source_epoch == self.full_syncs {
-                self.update_shadow_batch_sources(Tables::new(world, vw), &touched_batches);
+                self.update_shadow_batch_sources(world, &touched_batches);
             }
         }
         self.prepacked.clear();
@@ -1314,7 +1310,36 @@ impl Renderer {
 
     /// `ENGINE_SCENE_CHECK=1`: the draw and shadow source lists, kept up to
     /// date one entity at a time, must be what building them again gives.
+    /// `ENGINE_SCENE_CHECK=1`: every draw record says what the world says,
+    /// and every mesh on the GPU has one.
+    fn check_draw_records(&self, world: &World) {
+        for (&id, record) in &self.draw_records {
+            let entity = world.entity(id).unwrap_or_else(|_| {
+                panic!("ENGINE_SCENE_CHECK: a draw record is left of {id}, which is gone")
+            });
+            assert_eq!(
+                *record,
+                super::DrawRecord::of(entity),
+                "ENGINE_SCENE_CHECK: the draw record of {id} differs from the world"
+            );
+        }
+        for id in self.gpu_meshes.keys() {
+            assert!(
+                self.draw_records.contains_key(id),
+                "ENGINE_SCENE_CHECK: {id} has a mesh on the GPU but no draw record"
+            );
+        }
+    }
+
     fn check_sources(&mut self, world: &World, vw: &View) {
+        // The check makes the lists anew to compare them: that is not the
+        // frame's work, so the rebuild meter must not count it.
+        let counted = self.gpu_stats.rebuilds;
+        self.check_sources_uncounted(world, vw);
+        self.gpu_stats.rebuilds = counted;
+    }
+
+    fn check_sources_uncounted(&mut self, world: &World, vw: &View) {
         if vw.instance_submit() == InstanceSubmit::GpuIndirect {
             // Each batch holds its entities' current places.
             let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::new();
@@ -1364,7 +1389,7 @@ impl Renderer {
                 self.batch_source_water.clone(),
                 self.source_custom.clone(),
             );
-            self.rebuild_draw_sources(Tables::new(world, vw), vw);
+            self.rebuild_draw_sources(world, vw);
             let built = (
                 &self.source_opaque,
                 &self.source_terrain,
@@ -1385,7 +1410,7 @@ impl Renderer {
         if self.shadow_source_epoch == self.full_syncs {
             let held = self.shadow_mesh_sources.clone();
             let mut held_batches = self.shadow_batch_sources.clone();
-            self.rebuild_shadow_sources(Tables::new(world, vw), vw);
+            self.rebuild_shadow_sources(world, vw);
             held_batches.sort_unstable();
             let mut batches = self.shadow_batch_sources.clone();
             batches.sort_unstable();
@@ -1446,7 +1471,7 @@ impl Renderer {
             }
             if self.shadow_source_epoch == self.full_syncs {
                 // A batch may have emptied or filled.
-                let tables = Tables::new(world, vw);
+                let tables = world;
                 if only_these {
                     self.update_shadow_batch_sources(tables, &prototypes);
                 } else {
@@ -1457,6 +1482,7 @@ impl Renderer {
     }
 
     pub(super) fn sync_entity_mesh(&mut self, world: &World, id: EntityId, entity: &Entity) {
+        self.draw_records.insert(id, super::DrawRecord::of(entity));
         if entity.instanced && entity.instances.is_empty() {
             if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
                 if gpu.xform_rev != entity.xform_rev {
