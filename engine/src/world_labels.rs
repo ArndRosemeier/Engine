@@ -118,32 +118,47 @@ impl World {
                 ((label.max_distance - dist) / (label.max_distance * 0.25)).clamp(0.0, 1.0)
             };
             let shrink = (12.0 / dist.max(1.0)).clamp(0.7, 1.0);
-            let size = label.size * shrink;
+            let size = label.size * shrink * label.look.scale;
             let mark = label.mark.map(|c| (c, label.mark_size * shrink));
-            items.push((p, dist, label.text.clone(), size, label.color, fade, mark));
+            items.push(LabelItem {
+                at: p,
+                dist,
+                text: label.text.clone(),
+                size,
+                color: label.color,
+                fade,
+                mark,
+                look: label.look,
+            });
         }
-        items.sort_by(|a, b| a.1.total_cmp(&b.1));
+        items.sort_by(|a, b| a.dist.total_cmp(&b.dist));
         let boxes: Vec<(Vec2, Vec2)> = items
             .iter()
-            .map(|(p, _, text, size, _, _, mark)| (*p, label_box(text, *size, mark.map(|m| m.1))))
+            .map(|i| {
+                let reach = i.look.reach() * i.size / 14.0;
+                let b = label_box(&i.text, i.size, i.mark.map(|m| m.1));
+                (i.at, b + Vec2::splat(2.0 * reach))
+            })
             .collect();
         let placed = place_labels(&boxes);
         // A marked name's chevron bobs gently over it.
         let bob = (self.time() * std::f32::consts::TAU * 0.8).sin();
-        for ((_, _, text, size, color, fade, mark), p) in items.iter().zip(placed) {
-            let r = crate::hud::shadowed_text(
+        for (i, p) in items.iter().zip(placed) {
+            let reach = i.look.reach() * i.size / 14.0;
+            let r = crate::hud::styled_text(
                 &painter,
-                to_screen(p),
+                to_screen(p) - egui::vec2(0.0, reach),
                 egui::Align2::CENTER_BOTTOM,
-                text,
-                *size,
-                *color,
-                *fade,
+                &i.text,
+                i.size,
+                i.color,
+                i.fade,
+                &i.look,
             );
-            if let Some((c, w)) = mark {
-                let top = to_screen(p).y - (*size * 1.2).max(r.height());
+            if let Some((c, w)) = i.mark {
+                let top = to_screen(p).y - reach - (i.size * 1.2).max(r.height()) - reach;
                 let tip = egui::pos2(to_screen(p).x, top - 3.0 - (1.0 + bob) * w * 0.12);
-                crate::hud::chevron(&painter, tip, *w, *c, *fade);
+                crate::hud::chevron(&painter, tip, w, c, i.fade);
             }
         }
         let shown = items.len();
@@ -165,9 +180,20 @@ impl World {
     }
 }
 
-/// A label in view: screen point, distance, text, size, colour, fade, and
-/// its chevron's colour and width.
-type LabelItem = (Vec2, f32, String, f32, Color, f32, Option<(Color, f32)>);
+/// A label in view.
+struct LabelItem {
+    /// Screen point (bottom centre).
+    at: Vec2,
+    dist: f32,
+    text: String,
+    /// Text size this frame (distance shrink and look scale in it).
+    size: f32,
+    color: Color,
+    fade: f32,
+    /// Its chevron's colour and width.
+    mark: Option<(Color, f32)>,
+    look: crate::labels::NameLook,
+}
 
 /// About how big a label is on screen (px): wide and tall, with the room
 /// its chevron (`mark` points wide) takes over the text.
