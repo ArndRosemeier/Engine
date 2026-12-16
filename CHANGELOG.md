@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.358 (2026-12-16)
+## 0.359 (2026-12-16)
 
 - Open water carries wind waves between the swell and ripples. Reflections fade before the end of their reach.
+
+## 0.358 (2026-12-16)
+
+- Still water: pools in caves, cisterns and basins that nothing drains (StillWater, World::add_still_water), drawn by the same water pass as the lakes and swum in; the glow cave's pool is one
 
 ## 0.357 (2026-12-16)
 

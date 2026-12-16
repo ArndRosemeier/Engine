@@ -571,12 +571,13 @@ impl World {
         }
         let field = self.height_field.as_ref();
         let height = |x: f32, z: f32| field.map_or(0.0, |f| f.height_at(x, z));
-        let (own, sim, stream) = (
+        let (own, still, sim, stream) = (
             self.water_level.as_ref(),
+            &self.still_waters,
             self.water.as_ref(),
             self.stream.as_deref(),
         );
-        let water_level = |p: Vec3| world_terrain::water_surface(own, sim, stream, p);
+        let water_level = |p: Vec3| world_terrain::water_surface(own, still, sim, stream, p);
         let around = crate::physics::Surroundings {
             voxels: self.voxel_terrain.as_ref(),
             heights: field.map(|f| (f as *const _ as usize, &height as crate::physics::HeightFn)),

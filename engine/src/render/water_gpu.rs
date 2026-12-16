@@ -19,9 +19,10 @@
 
 use super::postprocess::HDR_FORMAT;
 use crate::voxel_terrain::{FarTileKey, FarTiles};
-use crate::water::Water;
+use crate::water::{StillWater, StillWaterId, Water};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const WATER_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DEPTH_COPY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -88,6 +89,8 @@ pub struct WaterFrame<'a> {
     pub wind: f32,
     /// The far tiles shown now: their lakes and rivers are drawn too.
     pub far: Option<&'a FarTiles>,
+    /// Still water the game placed (pools in caves, cisterns).
+    pub still: &'a [(StillWaterId, Arc<StillWater>)],
 }
 
 struct Targets {
@@ -127,12 +130,66 @@ struct FarSheet {
     bounds_max: Vec3,
 }
 
+impl FarSheet {
+    fn upload(device: &wgpu::Device, mesh: usize, vertices: &[[f32; 4]], indices: &[u32]) -> Self {
+        use wgpu::util::DeviceExt;
+        let buffer = |label, contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let mut bounds_min = Vec3::splat(f32::INFINITY);
+        let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+        for v in vertices {
+            let p = Vec3::new(v[0], v[1], v[2]);
+            bounds_min = bounds_min.min(p);
+            bounds_max = bounds_max.max(p);
+        }
+        if bounds_min.x <= bounds_max.x {
+            bounds_min -= Vec3::splat(1.0);
+            bounds_max += Vec3::splat(2.0);
+        } else {
+            bounds_min = Vec3::ZERO;
+            bounds_max = Vec3::ZERO;
+        }
+        FarSheet {
+            mesh,
+            vertices: buffer(
+                "water-far-vertices",
+                bytemuck::cast_slice(vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "water-far-indices",
+                bytemuck::cast_slice(indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: indices.len() as u32,
+            bounds_min,
+            bounds_max,
+        }
+    }
+
+    fn visible(&self, frustum: &super::frustum::Frustum) -> bool {
+        self.count > 0 && frustum.intersects_aabb(self.bounds_min, self.bounds_max)
+    }
+}
+
 pub struct WaterGpu {
     surface_pipeline: wgpu::RenderPipeline,
     sea_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
     /// Lakes and rivers of the far tiles shown now.
     far: HashMap<FarTileKey, FarSheet>,
+    /// Like `far_pipeline`, but drawn inside the simulated region too.
+    still_pipeline: wgpu::RenderPipeline,
+    /// Still water the game placed, by id (`mesh` is its `Arc`'s address).
+    still: HashMap<StillWaterId, FarSheet>,
+    /// The water the buffers and revisions were synced from (its address):
+    /// a different one (a still-only frame, a new simulation) starts afresh.
+    synced_water: usize,
     ground_pipeline: wgpu::RenderPipeline,
     resolve_pipeline: wgpu::RenderPipeline,
     under_pipeline: wgpu::RenderPipeline,
@@ -175,6 +232,8 @@ impl WaterGpu {
         self.surface_bind = None;
         self.ground_bind = None;
         self.sim = None;
+        self.still.clear();
+        self.synced_water = 0;
         self.synced_boundary = u64::MAX;
         self.synced_topology = u64::MAX;
         self.corners.clear();
@@ -297,7 +356,7 @@ impl WaterGpu {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x4],
         }];
-        let surface_like = |label: &str, vs: &str, depth_write: bool| {
+        let surface_like = |label: &str, vs: &str, fs: &str, depth_write: bool| {
             let far = vs == "vs_far";
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("water-surface-pipeline-layout"),
@@ -315,7 +374,7 @@ impl WaterGpu {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &surface_shader,
-                    entry_point: Some(if far { "fs_far" } else { "fs_surface" }),
+                    entry_point: Some(fs),
                     targets: &[color_target(HDR_FORMAT)],
                     compilation_options: Default::default(),
                 }),
@@ -336,11 +395,12 @@ impl WaterGpu {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
-        let surface_pipeline = surface_like("water-surface", "vs_surface", true);
-        let sea_pipeline = surface_like("water-sea", "vs_sea", true);
-        let far_pipeline = surface_like("water-far", "vs_far", true);
+        let surface_pipeline = surface_like("water-surface", "vs_surface", "fs_surface", true);
+        let sea_pipeline = surface_like("water-sea", "vs_sea", "fs_surface", true);
+        let far_pipeline = surface_like("water-far", "vs_far", "fs_far", true);
+        let still_pipeline = surface_like("water-still", "vs_far", "fs_surface", true);
         // Wet ground only darkens what is there; it must not hide water.
-        let ground_pipeline = surface_like("water-wet-ground", "vs_surface", false);
+        let ground_pipeline = surface_like("water-wet-ground", "vs_surface", "fs_surface", false);
         let fullscreen = |label: &str,
                           shader: &wgpu::ShaderModule,
                           layouts: &[&wgpu::BindGroupLayout],
@@ -424,6 +484,9 @@ impl WaterGpu {
             sea_pipeline,
             far_pipeline,
             far: HashMap::new(),
+            still_pipeline,
+            still: HashMap::new(),
+            synced_water: 0,
             ground_pipeline,
             resolve_pipeline,
             under_pipeline,
@@ -602,10 +665,27 @@ impl WaterGpu {
         self.synced_topology = water.topology_rev;
     }
 
+    /// Keep the still water the game placed on the GPU: a sheet is uploaded
+    /// once and kept while its `Arc` is the same.
+    fn sync_still(&mut self, device: &wgpu::Device, still: &[(StillWaterId, Arc<StillWater>)]) {
+        self.still.retain(|id, sheet| {
+            still
+                .iter()
+                .any(|(i, w)| i == id && Arc::as_ptr(w) as usize == sheet.mesh)
+        });
+        for (id, water) in still {
+            if self.still.contains_key(id) {
+                continue;
+            }
+            let (vertices, indices) = water.sheet();
+            let sheet = FarSheet::upload(device, Arc::as_ptr(water) as usize, &vertices, &indices);
+            self.still.insert(*id, sheet);
+        }
+    }
+
     /// Keep the far tiles' water sheets on the GPU in step with the tiles
     /// the terrain shows.
     fn sync_far(&mut self, device: &wgpu::Device, far: Option<&FarTiles>) {
-        use wgpu::util::DeviceExt;
         let Some(far) = far else {
             self.far.clear();
             return;
@@ -622,46 +702,13 @@ impl WaterGpu {
             if self.far.contains_key(key) {
                 continue;
             }
-            let buffer = |label, contents: &[u8], usage| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
-            };
-            let mut bounds_min = Vec3::splat(f32::INFINITY);
-            let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
-            for v in &water.vertices {
-                let p = Vec3::new(v[0], v[1], v[2]);
-                bounds_min = bounds_min.min(p);
-                bounds_max = bounds_max.max(p);
-            }
-            if bounds_min.x <= bounds_max.x {
-                bounds_min -= Vec3::splat(1.0);
-                bounds_max += Vec3::splat(2.0);
-            } else {
-                bounds_min = Vec3::ZERO;
-                bounds_max = Vec3::ZERO;
-            }
-            self.far.insert(
-                *key,
-                FarSheet {
-                    mesh: std::sync::Arc::as_ptr(mesh) as usize,
-                    vertices: buffer(
-                        "water-far-vertices",
-                        bytemuck::cast_slice(&water.vertices),
-                        wgpu::BufferUsages::VERTEX,
-                    ),
-                    indices: buffer(
-                        "water-far-indices",
-                        bytemuck::cast_slice(&water.indices),
-                        wgpu::BufferUsages::INDEX,
-                    ),
-                    count: water.indices.len() as u32,
-                    bounds_min,
-                    bounds_max,
-                },
+            let sheet = FarSheet::upload(
+                device,
+                std::sync::Arc::as_ptr(mesh) as usize,
+                &water.vertices,
+                &water.indices,
             );
+            self.far.insert(*key, sheet);
         }
     }
 
@@ -677,6 +724,19 @@ impl WaterGpu {
     ) {
         debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
         self.sync_far(device, frame.far);
+        self.sync_still(device, frame.still);
+        let water_at = water as *const Water as usize;
+        if water_at != self.synced_water {
+            // Another water than the buffers hold: its revisions say nothing
+            // about them.
+            self.buffers = None;
+            self.surface_bind = None;
+            self.ground_bind = None;
+            self.synced_boundary = u64::MAX;
+            self.synced_topology = u64::MAX;
+            self.corners.clear();
+            self.synced_water = water_at;
+        }
         let ext = frame.scene_texture.size();
         let size = [ext.width.max(1), ext.height.max(1)];
         self.ensure_targets(device, size, main_depth);
@@ -714,13 +774,19 @@ impl WaterGpu {
             let xz = glam::Vec2::new(frame.eye.x, frame.eye.z);
             sea.level + sea.incoming(xz, water.sea_time(), water.sea_depth())
         });
-        let (eye_surface, eye_under) = match (sample, open_sea) {
+        // Still water round the eye (a pool in a cave the camera dips into).
+        let still_eye = frame.still.iter().find_map(|(_, w)| {
+            let depth = w.depth_at(frame.eye.x, frame.eye.z).filter(|d| *d > 0.0)?;
+            let y = w.level();
+            (frame.eye.y > y - depth - 0.5 && frame.eye.y < y + 3.0).then_some(y)
+        });
+        let (eye_surface, eye_under) = match (sample, open_sea.or(still_eye)) {
             (_, Some(y)) => (y, if frame.eye.y < y { 1.0 } else { 0.0 }),
             (Some(s), _) if s.submerged() => (s.surface_y, 1.0),
             (Some(s), _) => (s.surface_y, 0.0),
             (None, None) => (frame.eye.y - 1e4, 0.0),
         };
-        let in_water = sample.is_some() || open_sea.is_some();
+        let in_water = sample.is_some() || open_sea.is_some() || still_eye.is_some();
         let need_under = eye_surface > frame.eye.y - 2.0 && in_water;
 
         // Frustum-cull the simulated region, open sea, and far water sheets
@@ -749,7 +815,13 @@ impl WaterGpu {
                     .frustum
                     .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
         });
-        if !region_in_frustum && !sea_visible && !any_far_visible && !need_under {
+        let any_still_visible = self.still.values().any(|s| s.visible(frame.frustum));
+        if !region_in_frustum
+            && !sea_visible
+            && !any_far_visible
+            && !any_still_visible
+            && !need_under
+        {
             return;
         }
 
@@ -809,7 +881,7 @@ impl WaterGpu {
         };
 
         let region_visible = region_in_frustum && (on_gpu || !self.draw.is_empty());
-        let any_surface = region_visible || sea_visible || any_far_visible;
+        let any_surface = region_visible || sea_visible || any_far_visible || any_still_visible;
         if !any_surface && !need_under {
             return;
         }
@@ -1051,6 +1123,18 @@ impl WaterGpu {
                     pass.draw_indexed(0..sheet.count, 0, 0..1);
                 }
             }
+            // Still water the game placed, inside the region too.
+            if any_still_visible {
+                pass.set_pipeline(&self.still_pipeline);
+                for sheet in self.still.values() {
+                    if !sheet.visible(frame.frustum) {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, sheet.vertices.slice(..));
+                    pass.set_index_buffer(sheet.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..sheet.count, 0, 0..1);
+                }
+            }
         }
 
         // 3. Under water: fog by distance through water.
@@ -1076,6 +1160,19 @@ impl WaterGpu {
             pass.draw(0..3, 0..1);
         }
     }
+}
+
+/// A one-cell, dry water far away: what the pass is given in a frame with
+/// still water and no simulation.
+pub(super) fn still_only_water() -> Water {
+    let region = crate::water::WaterRegion::new(
+        glam::Vec2::splat(-1.0e6),
+        glam::Vec2::splat(-1.0e6 + 1.0),
+        1.0,
+        -1.0,
+        1.0,
+    );
+    Water::new(region, &crate::water::HeightMapTerrain(|_, _| 0.5))
 }
 
 fn compute_region_y_bounds(water: &Water) -> [f32; 2] {

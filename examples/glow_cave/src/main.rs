@@ -6,7 +6,8 @@
 //! Jellies drift through the air and light the wall they pass, three wisps
 //! hang over the pool and one leads the walker to a geode in a niche, veins
 //! with a travelling pulse branch over the walls, and the roof is hung with
-//! glow-worms.
+//! glow-worms. The pool is still water ([`StillWater`]) in a hollow of the
+//! floor, drawn by the same water pass as a lake.
 //!
 //! `GLOW_VIEW=wide` (default), `jellies`, `veins`, `wisps` or `ceiling`.
 use engine::prelude::*;
@@ -78,6 +79,47 @@ fn dome() -> EngineResult<Mesh> {
     Ok(m)
 }
 
+/// The hollow in the floor and the level of the water in it.
+const POOL: Vec2 = Vec2::new(-4.0, 3.0);
+const POOL_LEVEL: f32 = -0.05;
+
+/// The cave floor: flat but for a hollow a metre deep with a lumpy rim.
+fn floor_y(x: f32, z: f32) -> f32 {
+    let d = Vec2::new(x, z) - POOL;
+    let rim = 2.6 + 0.35 * (d.y.atan2(d.x) * 3.0).sin() + 0.15 * (d.x * 1.7).cos();
+    let t = (d.length() / rim).clamp(0.0, 1.0);
+    let bowl = 1.0 - t * t * (3.0 - 2.0 * t);
+    0.02 * (x * 2.3).sin() * (z * 1.9).cos() - 1.05 * bowl
+}
+
+fn floor() -> EngineResult<Mesh> {
+    let mut m = Mesh::new();
+    let cells = 88;
+    let size = R * 2.04 / cells as f32;
+    let mut ids = vec![];
+    for j in 0..=cells {
+        for i in 0..=cells {
+            let (x, z) = (-R * 1.02 + i as f32 * size, -R * 1.02 + j as f32 * size);
+            let y = floor_y(x, z);
+            let id = m.add_point(Vec3::new(x, y, z))?;
+            let mud = (-y).clamp(0.0, 1.0);
+            m.set_point_color(id, rgb(52, 48, 44).lerp(rgb(30, 34, 28), mud))?;
+            ids.push(id);
+        }
+    }
+    let at = |i: usize, j: usize| ids[j * (cells + 1) + i];
+    for j in 0..cells {
+        for i in 0..cells {
+            m.add_quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j))?;
+        }
+    }
+    m.set_surface_material(SurfaceMaterial {
+        roughness: 0.22,
+        ..SurfaceMaterial::DEFAULT
+    });
+    Ok(m)
+}
+
 #[derive(Default)]
 struct Game {
     lights: Option<LivingLights>,
@@ -101,29 +143,20 @@ fn main() -> EngineResult<()> {
             world.set_sun(Vec3::new(0.2, -1.0, 0.1), 0.0);
             // A cave stays dark: the eye may open up only a little.
             world.set_eye_adaptation(Some(EyeAdaptation::default().range(4.0, 0.8)?));
-            // The rock, the floor and a still black pool.
+            // The rock, a floor with a hollow in it and still water in the
+            // hollow, drawn by the water pass like a lake.
             let d = world.spawn(dome()?);
             world.set_casts_shadow(d, true)?;
-            let mut floor = Shape::cylinder(
-                (0.0, -0.1, 0.0),
-                Vec3::Y,
-                R * 1.02,
-                0.2,
-                48,
-                rgb(52, 48, 44),
-            )?;
-            floor.set_surface_material(SurfaceMaterial {
-                roughness: 0.22,
-                ..SurfaceMaterial::DEFAULT
-            });
-            world.spawn(floor);
-            let mut pool =
-                Shape::cylinder((-4.0, 0.03, 3.0), Vec3::Y, 2.6, 0.02, 32, rgb(6, 10, 12))?;
-            pool.set_surface_material(SurfaceMaterial {
-                roughness: 0.03,
-                ..SurfaceMaterial::DEFAULT
-            });
-            world.spawn(pool);
+            world.spawn(floor()?);
+            let pool = StillWater::fill(
+                POOL_LEVEL,
+                Vec2::new(POOL.x - 4.0, POOL.y - 4.0),
+                Vec2::new(POOL.x + 4.0, POOL.y + 4.0),
+                0.25,
+                |x, z| Some(floor_y(x, z)),
+            )?
+            .joined_to(POOL);
+            world.add_still_water(pool)?;
 
             // Veins: braided green and violet over three walls.
             let look = VeinLook::default();
@@ -178,9 +211,9 @@ fn main() -> EngineResult<()> {
                 ..CrystalLook::default()
             };
             let c = world.spawn(crystal_cluster(&look, 11, 3)?);
-            world.set_place(c, Place::new(-6.4, 0.0, 4.6))?;
+            world.set_place(c, Place::new(-7.0, 0.0, 5.2))?;
             world.add_lamp(
-                Lamp::point(Vec3::new(-6.4, 1.2, 4.6), rgb(150, 235, 255), 0.7, 5.0).shadows(false),
+                Lamp::point(Vec3::new(-7.0, 1.2, 5.2), rgb(150, 235, 255), 0.7, 5.0).shadows(false),
             )?;
 
             // Living lights: jellies in two colours, wisps over the pool,

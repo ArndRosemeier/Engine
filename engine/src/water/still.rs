@@ -1,0 +1,327 @@
+//! Still water the game places: a pool in a cave, a cistern, a flooded
+//! aisle, a spring's basin. It is drawn by the same water pass as the lakes
+//! (refraction, reflections, absorption, shore foam, caustics), but it is
+//! not simulated: its surface is flat at one level and nothing drains it, so
+//! a pool in a cave stays full where the simulation would pour it down the
+//! tunnels. Characters that swim ([`crate::physics::Swim`]) wade and float
+//! in it.
+//!
+//! A sheet is a grid of corners over the floor. Water lies where the floor
+//! is under the level; a ring of corners round it (the bank) carries the
+//! sheet on under the ground, so the shoreline is where the water plane cuts
+//! the ground, per pixel, and never the edge of a grid cell.
+//!
+//! ```
+//! use engine::water::StillWater;
+//! use glam::Vec2;
+//!
+//! // A round hollow 3 m deep in a flat floor at y = 0, filled to 1 m below
+//! // the floor.
+//! let floor = |x: f32, z: f32| Some(-3.0 + 0.4 * (x * x + z * z).sqrt());
+//! let pool = StillWater::fill(-1.0, Vec2::splat(-8.0), Vec2::splat(8.0), 0.5, floor)
+//!     .unwrap()
+//!     .joined_to(Vec2::ZERO);
+//! assert_eq!(pool.surface_at(0.0, 0.0), Some(-1.0));
+//! assert_eq!(pool.surface_at(7.0, 0.0), None, "dry floor");
+//! ```
+
+use crate::error::{EngineError, EngineResult};
+use glam::Vec2;
+
+/// Identifies a still water body added with [`crate::world::World::add_still_water`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct StillWaterId(pub(crate) u64);
+
+/// Still water at one level over a floor (see the module).
+#[derive(Clone, Debug)]
+pub struct StillWater {
+    level: f32,
+    min_xz: Vec2,
+    cell: f32,
+    /// Corners along x and z (cells + 1).
+    nx: usize,
+    nz: usize,
+    /// Level minus floor at each corner: positive under water, negative on
+    /// dry ground, `None` where there is no floor (solid rock, outside).
+    depth: Vec<Option<f32>>,
+    /// Corners the sheet covers: the water and its bank.
+    kept: Vec<bool>,
+    bank_cells: i32,
+}
+
+impl StillWater {
+    /// Corners of the bank ring by default: two cells under the ground past
+    /// the last wet corner, so the drawn shore follows the real one.
+    pub const BANK_CELLS: i32 = 2;
+
+    /// Water at `level` over the floor between `min_xz` and `max_xz`,
+    /// sampled every `cell` metres: `floor(x, z)` is the height of the floor
+    /// there, `None` where there is none (inside rock, beyond a wall). Water
+    /// lies wherever the floor is under the level; see
+    /// [`StillWater::joined_to`] to keep one body of it.
+    pub fn fill(
+        level: f32,
+        min_xz: Vec2,
+        max_xz: Vec2,
+        cell: f32,
+        floor: impl Fn(f32, f32) -> Option<f32>,
+    ) -> EngineResult<Self> {
+        if !(cell > 0.0 && cell.is_finite() && level.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "still water needs a finite level and a cell size > 0".into(),
+            ));
+        }
+        let size = max_xz - min_xz;
+        if !(size.x > 0.0 && size.y > 0.0 && size.is_finite()) {
+            return Err(EngineError::InvalidValue(
+                "still water needs max_xz beyond min_xz".into(),
+            ));
+        }
+        let nx = (size.x / cell).ceil() as usize + 1;
+        let nz = (size.y / cell).ceil() as usize + 1;
+        if nx * nz > 4_000_000 {
+            return Err(EngineError::InvalidValue(format!(
+                "still water of {nx} x {nz} corners is too fine: use a larger cell"
+            )));
+        }
+        let mut depth = Vec::with_capacity(nx * nz);
+        for j in 0..nz {
+            for i in 0..nx {
+                let x = min_xz.x + i as f32 * cell;
+                let z = min_xz.y + j as f32 * cell;
+                depth.push(floor(x, z).filter(|f| f.is_finite()).map(|f| level - f));
+            }
+        }
+        let mut water = Self {
+            level,
+            min_xz,
+            cell,
+            nx,
+            nz,
+            depth,
+            kept: Vec::new(),
+            bank_cells: Self::BANK_CELLS,
+        };
+        let wet: Vec<bool> = water
+            .depth
+            .iter()
+            .map(|d| d.is_some_and(|d| d > 0.0))
+            .collect();
+        water.keep(&wet);
+        Ok(water)
+    }
+
+    /// Keep only the water joined to `xz` (through wet corners side by
+    /// side), starting from the wet corner nearest it: a hollow nearby whose
+    /// floor lies under the level but behind dry rock stays dry.
+    pub fn joined_to(mut self, xz: Vec2) -> Self {
+        let mut wet = vec![false; self.depth.len()];
+        let start = self.wet_corner_near(xz);
+        let mut todo: Vec<(usize, usize)> = start.into_iter().collect();
+        while let Some((i, j)) = todo.pop() {
+            let k = j * self.nx + i;
+            if wet[k] || !self.depth[k].is_some_and(|d| d > 0.0) {
+                continue;
+            }
+            wet[k] = true;
+            if i > 0 {
+                todo.push((i - 1, j));
+            }
+            if j > 0 {
+                todo.push((i, j - 1));
+            }
+            if i + 1 < self.nx {
+                todo.push((i + 1, j));
+            }
+            if j + 1 < self.nz {
+                todo.push((i, j + 1));
+            }
+        }
+        self.keep(&wet);
+        self
+    }
+
+    /// How many cells the sheet goes on under the ground past the last wet
+    /// corner (default [`StillWater::BANK_CELLS`]). Wider when the floor
+    /// samples are coarser than the drawn ground (a voxel cave), so the
+    /// sheet's cells never show at the shore.
+    pub fn with_bank(mut self, cells: u32) -> Self {
+        let wet: Vec<bool> = self
+            .kept
+            .iter()
+            .zip(&self.depth)
+            .map(|(k, d)| *k && d.is_some_and(|d| d > 0.0))
+            .collect();
+        self.bank_cells = cells.min(64) as i32;
+        self.keep(&wet);
+        self
+    }
+
+    /// The surface's height.
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+
+    /// True when no corner is under water.
+    pub fn is_empty(&self) -> bool {
+        !self
+            .kept
+            .iter()
+            .zip(&self.depth)
+            .any(|(k, d)| *k && d.is_some_and(|d| d > 0.0))
+    }
+
+    /// The water's surface over (x, z), `None` where it is dry or beyond
+    /// the sheet.
+    pub fn surface_at(&self, x: f32, z: f32) -> Option<f32> {
+        (self.depth_at(x, z)? > 0.0).then_some(self.level)
+    }
+
+    /// Depth of the water over (x, z) by the floor samples (negative on the
+    /// bank), `None` beyond the sheet.
+    pub fn depth_at(&self, x: f32, z: f32) -> Option<f32> {
+        let u = (x - self.min_xz.x) / self.cell;
+        let v = (z - self.min_xz.y) / self.cell;
+        if !(u >= 0.0 && v >= 0.0) {
+            return None;
+        }
+        let (i, j) = (u.floor() as usize, v.floor() as usize);
+        if i + 1 >= self.nx || j + 1 >= self.nz {
+            return None;
+        }
+        let (fu, fv) = (u - i as f32, v - j as f32);
+        let mut sum = 0.0;
+        for (di, dj, w) in [
+            (0, 0, (1.0 - fu) * (1.0 - fv)),
+            (1, 0, fu * (1.0 - fv)),
+            (0, 1, (1.0 - fu) * fv),
+            (1, 1, fu * fv),
+        ] {
+            let k = (j + dj) * self.nx + i + di;
+            if !self.kept[k] {
+                return None;
+            }
+            sum += self.depth[k]? * w;
+        }
+        Some(sum)
+    }
+
+    /// The sheet the water pass draws: corners (x, y, z, depth) and
+    /// triangles.
+    pub(crate) fn sheet(&self) -> (Vec<[f32; 4]>, Vec<u32>) {
+        let mut index = vec![u32::MAX; self.depth.len()];
+        let mut vertices = Vec::new();
+        for (k, kept) in self.kept.iter().enumerate() {
+            if !kept {
+                continue;
+            }
+            let (i, j) = (k % self.nx, k / self.nx);
+            index[k] = vertices.len() as u32;
+            vertices.push([
+                self.min_xz.x + i as f32 * self.cell,
+                self.level,
+                self.min_xz.y + j as f32 * self.cell,
+                self.depth[k].unwrap_or(0.0).max(0.0),
+            ]);
+        }
+        let mut indices = Vec::new();
+        for j in 0..self.nz - 1 {
+            for i in 0..self.nx - 1 {
+                let c = [
+                    index[j * self.nx + i],
+                    index[j * self.nx + i + 1],
+                    index[(j + 1) * self.nx + i + 1],
+                    index[(j + 1) * self.nx + i],
+                ];
+                if c.contains(&u32::MAX) {
+                    continue;
+                }
+                indices.extend([c[0], c[2], c[1], c[0], c[3], c[2]]);
+            }
+        }
+        (vertices, indices)
+    }
+
+    /// The wet corner nearest `xz`.
+    fn wet_corner_near(&self, xz: Vec2) -> Option<(usize, usize)> {
+        let at = (xz - self.min_xz) / self.cell;
+        (0..self.depth.len())
+            .filter(|&k| self.depth[k].is_some_and(|d| d > 0.0))
+            .map(|k| (k % self.nx, k / self.nx))
+            .min_by(|a, b| {
+                let d = |c: &(usize, usize)| Vec2::new(c.0 as f32, c.1 as f32).distance_squared(at);
+                d(a).total_cmp(&d(b))
+            })
+    }
+
+    /// Keep the wet corners and the bank ring round them (corners with a
+    /// floor within `bank_cells` of a wet one).
+    fn keep(&mut self, wet: &[bool]) {
+        let b = self.bank_cells;
+        let (nx, nz) = (self.nx as i32, self.nz as i32);
+        let mut kept = wet.to_vec();
+        for (k, w) in wet.iter().enumerate() {
+            if !w {
+                continue;
+            }
+            let (i, j) = ((k % self.nx) as i32, (k / self.nx) as i32);
+            for dj in -b..=b {
+                for di in -b..=b {
+                    let (a, c) = (i + di, j + dj);
+                    if a >= 0 && c >= 0 && a < nx && c < nz {
+                        let q = (c * nx + a) as usize;
+                        if self.depth[q].is_some() {
+                            kept[q] = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.kept = kept;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bowl() -> StillWater {
+        // Two hollows 3 m deep, 8 m apart, with a rise between them.
+        let floor = |x: f32, z: f32| {
+            let a = (x * x + z * z).sqrt();
+            let b = ((x - 8.0).powi(2) + z * z).sqrt();
+            Some(-3.0 + 0.8 * a.min(b))
+        };
+        StillWater::fill(
+            -1.0,
+            Vec2::new(-6.0, -6.0),
+            Vec2::new(14.0, 6.0),
+            0.5,
+            floor,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn water_lies_only_under_the_level_and_one_body_can_be_kept() {
+        let both = bowl();
+        assert_eq!(both.surface_at(0.0, 0.0), Some(-1.0));
+        assert_eq!(both.surface_at(8.0, 0.0), Some(-1.0));
+        assert_eq!(both.surface_at(4.0, 0.0), None, "the rise is dry");
+        let one = both.joined_to(Vec2::new(-4.5, 0.0)); // from the dry floor beside it
+        assert_eq!(one.surface_at(0.0, 0.0), Some(-1.0));
+        assert_eq!(one.surface_at(8.0, 0.0), None, "the other hollow stays dry");
+        let (v, i) = one.sheet();
+        assert!(!v.is_empty() && i.len() % 3 == 0);
+        // The sheet goes on under the bank (depth 0 there) but not far.
+        assert!(v.iter().any(|c| c[3] == 0.0));
+        assert!(v.iter().all(|c| (c[0] - 0.0).abs() < 4.5));
+    }
+
+    #[test]
+    fn no_floor_means_no_sheet() {
+        let w = StillWater::fill(0.0, Vec2::ZERO, Vec2::splat(4.0), 0.5, |_, _| None).unwrap();
+        assert!(w.is_empty() && w.sheet().1.is_empty());
+        assert!(StillWater::fill(0.0, Vec2::ZERO, Vec2::ZERO, 0.5, |_, _| Some(-1.0)).is_err());
+    }
+}
