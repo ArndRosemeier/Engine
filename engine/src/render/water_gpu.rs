@@ -59,7 +59,9 @@ fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
         return [0.; 4];
     };
     let trains = sea.swell.iter().take(SWELLS);
-    let peak = trains.clone().max_by(|a, b| a.height.abs().total_cmp(&b.height.abs()));
+    let peak = trains
+        .clone()
+        .max_by(|a, b| a.height.abs().total_cmp(&b.height.abs()));
     let Some(peak) = peak else {
         return [0.; 4];
     };
