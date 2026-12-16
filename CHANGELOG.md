@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.368 (2026-12-16)
 
-- Doorways reach the drawing code as a per-frame list: which openings a view looks through is asked of the frame's own list, and an opening's size is worked out once a frame instead of once per view. Nothing changes in the picture.
+- Damp caves: GroundLayers::with_damp_under_land wets the rock under the land in patches, glossy in the torchlight, with puddles in the floors' hollows
 
 ## 0.367 (2026-12-16)
 
