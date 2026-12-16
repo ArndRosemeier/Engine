@@ -86,14 +86,16 @@ fn adaptive_gpu() {
         w.look_at_up(Vec3::new(0., 1., distance), Vec3::Y, Vec3::Y);
         let start = std::time::Instant::now();
         for _ in 0..8 {
-            gpu.sync_world(&mut w);
+            let vw = w.view();
+            gpu.sync_world(&mut w, &vw);
         }
         while gpu.skin_prep.len() > 0 {
             assert!(start.elapsed().as_secs() < 30, "model never settled");
             std::thread::sleep(std::time::Duration::from_millis(2));
-            gpu.sync_world(&mut w);
+            let vw = w.view();
+            gpu.sync_world(&mut w, &vw);
         }
-        gpu.render_with(&w, |_, _, _, _| {}).unwrap();
+        gpu.render_with(&w, &w.view(), |_, _, _, _| {}).unwrap();
         gpu.device.poll(wgpu::PollType::Wait).unwrap();
         let c = gpu.gpu_census(0);
         let b = gpu.character_bytes();
@@ -120,14 +122,16 @@ fn adaptive_gpu() {
         w.observe_render_cost(0.04, 31.0);
     }
     for _ in 0..6 {
-        gpu.sync_world(&mut w);
+        let vw = w.view();
+        gpu.sync_world(&mut w, &vw);
     }
     assert_eq!(gpu.ground_paint.layer_bytes(), sizes[1].1);
     for _ in 0..1300 {
         w.observe_render_cost(0.01, 6.0);
     }
     for _ in 0..8 {
-        gpu.sync_world(&mut w);
+        let vw = w.view();
+        gpu.sync_world(&mut w, &vw);
     }
     assert_eq!(gpu.ground_paint.layer_bytes(), sizes[0].1);
     gpu.device.poll(wgpu::PollType::Wait).unwrap();

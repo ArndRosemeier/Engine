@@ -105,6 +105,7 @@ use crate::portal::{
     SpaceId,
 };
 use crate::texture::{MaterialId, TextureId, WaterMaterialId};
+use crate::view::View;
 use crate::world::{Entity, EntityId, InstanceSubmit, ShadowSettings, SurfaceMaterialRef, World};
 use audit::audit_note;
 use clipmap::ClipmapRenderer;
@@ -1785,9 +1786,9 @@ pub(crate) struct SkyLight {
 }
 
 impl SkyLight {
-    pub(crate) fn from_world(world: &World) -> Self {
+    pub(crate) fn from_view(vw: &View) -> Self {
         let luma = |c: glam::Vec3| c.dot(glam::Vec3::new(0.2126, 0.7152, 0.0722));
-        let (zenith, horizon, ground) = match world.sky() {
+        let (zenith, horizon, ground) = match vw.sky() {
             Some(sky) => (
                 sky.zenith.to_vec3(),
                 sky.horizon.to_vec3(),
@@ -1796,7 +1797,7 @@ impl SkyLight {
             None => {
                 // Without a sky, lean the dome toward the clear colour when it
                 // reads as sky; a black or dark backdrop leaves neutral light.
-                let clear = world.clear_color().to_vec3();
+                let clear = vw.clear_color().to_vec3();
                 let tint = if luma(clear) > 0.05 {
                     (clear / luma(clear)).lerp(glam::Vec3::ONE, 0.6)
                 } else {
@@ -1822,7 +1823,7 @@ impl SkyLight {
         let down = down.min(glam::Vec3::splat(1.0));
         // A physically based atmosphere gives the sky light itself, blended
         // in by day over the dome's tints.
-        if let Some(([a_up, a_hz, a_down, a_side], day)) = world.atmosphere_sky_light() {
+        if let Some(([a_up, a_hz, a_down, a_side], day)) = vw.atmosphere_sky_light() {
             return Self {
                 up: up.lerp(a_up, day).into(),
                 horizon: horizon.lerp(a_hz, day).into(),

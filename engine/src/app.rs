@@ -721,11 +721,14 @@ impl App {
             }
             self.world
                 .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
+            // The frame's camera and settings, taken once: the renderer
+            // takes the world's changes and draws with these.
+            let vw = self.world.view();
             // Only a separate loading presenter may cover an unfinished scene.
             let complete = if self.loading.is_some() && !loading_shot {
-                renderer.sync_covered(&mut self.world)
+                renderer.sync_covered(&mut self.world, &vw)
             } else {
-                renderer.sync_world(&mut self.world);
+                renderer.sync_world(&mut self.world, &vw);
                 true
             };
             self.world.finish_loading_uploads(complete);
@@ -773,7 +776,7 @@ impl App {
             let rendered = if !draw_world {
                 Ok(())
             } else {
-                renderer.render_with(&self.world, |device, queue, encoder, view| {
+                renderer.render_with(&self.world, &vw, |device, queue, encoder, view| {
                     if let Some(full_output) = ui_output.take() {
                         ui_backend.paint(
                             &window,

@@ -6,7 +6,12 @@ use super::*;
 
 impl Renderer {
     /// Draw this frame's reflection probe faces (see `reflect.rs`).
-    pub(super) fn capture_probes(&mut self, encoder: &mut wgpu::CommandEncoder, world: &World) {
+    pub(super) fn capture_probes(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        world: &World,
+        vw: &View,
+    ) {
         let probes: Vec<_> = world
             .reflection_probe_slots()
             .map(|(i, p, v)| (i, *p, v))
@@ -21,10 +26,10 @@ impl Renderer {
         self.view_aspect = Some(1.0);
         // A probe sees every room, not just the ones the camera does.
         world.set_room_bypass(true);
-        let live = world.living_in();
+        let live = vw.living_in();
         let no_cull = MainCullSelection::none();
-        let clear = world.clear_color().to_vec3();
-        let far = world.camera().far().max(100.0);
+        let clear = vw.clear_color().to_vec3();
+        let far = vw.camera().far().max(100.0);
         let (color, resolve, depth) = {
             let (c, r, d) = self.reflect.face_targets();
             (c.clone(), r.cloned(), d.clone())
@@ -32,7 +37,8 @@ impl Renderer {
         for job in jobs {
             let (forward, up) = reflect::face_view(job.face);
             let camera = Camera::from_parts(job.center, job.center + forward, up, 90.0, 0.05, far);
-            let slot = self.write_scene_uniforms(world, &camera, None, SceneUniformTarget::Probe);
+            let slot =
+                self.write_scene_uniforms(world, vw, &camera, None, SceneUniformTarget::Probe);
             self.collect_draws(world, live, true, false, false);
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -73,8 +79,8 @@ impl Renderer {
                     portal_mask: false,
                     uniform_slot: slot,
                 };
-                self.draw_space_scene(&mut pass, world, live, &no_cull, view, scene);
-                if world.sky().is_some() {
+                self.draw_space_scene(&mut pass, world, vw, live, &no_cull, view, scene);
+                if vw.sky().is_some() {
                     pass.set_pipeline(&self.sky.pipeline);
                     pass.set_bind_group(0, self.sky.bind_group(slot), &[]);
                     pass.draw(0..3, 0..1);
@@ -90,10 +96,14 @@ impl Renderer {
         self.view_eye = saved_eye;
     }
 
+    // Both the world and the view, until the draw lists hold what the
+    // passes still look up in the world.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_portal_level<'a>(
         &mut self,
         pass: &mut wgpu::RenderPass<'a>,
         world: &World,
+        vw: &View,
         camera: &Camera,
         level: PortalLevel,
         main_cull: &MainCullSelection,
@@ -133,6 +143,7 @@ impl Renderer {
                 };
                 let slot = self.write_scene_uniforms(
                     world,
+                    vw,
                     &scene_camera,
                     clip_plane,
                     SceneUniformTarget::Portal,
@@ -171,13 +182,13 @@ impl Renderer {
             portal_mask: level > 0,
             uniform_slot,
         };
-        self.draw_space_scene(pass, world, space, main_cull, view, scene);
+        self.draw_space_scene(pass, world, vw, space, main_cull, view, scene);
         self.portal_grass_live = false;
 
         // Looking through portals needs the stencil to keep the far space
         // inside the doorway. Without one (a GPU without Depth32FloatStencil8,
         // or ENGINE_DEPTH_FORMAT=d32) doorways show nothing beyond them.
-        let looks_through = level < world.portal_recursion() && stencil::has_stencil();
+        let looks_through = level < vw.portal_recursion() && stencil::has_stencil();
         // The main view asks the GPU which doorways show at all, and skips
         // the far side of one that rock or a wall has hidden lately.
         let main_view = level == 0 && use_cull;
@@ -210,6 +221,7 @@ impl Renderer {
             let render_cam = portal_render_camera(camera, src_plane);
             let stencil_uniform_slot = self.write_scene_uniforms(
                 world,
+                vw,
                 &render_cam,
                 clip_plane,
                 SceneUniformTarget::Portal,
@@ -222,7 +234,7 @@ impl Renderer {
             if let Some(index) = query {
                 pass.begin_occlusion_query(index);
             }
-            self.draw_portal_stencil_incr(pass, world, visible.src, level, stencil_uniform_slot);
+            self.draw_portal_stencil_incr(pass, visible.src, level, stencil_uniform_slot);
             if query.is_some() {
                 pass.end_occlusion_query();
             }
@@ -236,7 +248,6 @@ impl Renderer {
                     self.gpu_stats.portal_views_hidden += 1;
                     self.draw_portal_stencil_decr(
                         pass,
-                        world,
                         visible.src,
                         level + 1,
                         stencil_uniform_slot,
@@ -264,6 +275,7 @@ impl Renderer {
             self.render_portal_level(
                 pass,
                 world,
+                vw,
                 &virt,
                 PortalLevel {
                     space: visible.dest_space,
@@ -279,8 +291,13 @@ impl Renderer {
                 None,
             );
             self.scene_slots_reserved -= 1 + later;
-            let restore_uniform_slot =
-                self.write_scene_uniforms(world, camera, clip_plane, SceneUniformTarget::Portal);
+            let restore_uniform_slot = self.write_scene_uniforms(
+                world,
+                vw,
+                camera,
+                clip_plane,
+                SceneUniformTarget::Portal,
+            );
             self.collect_draws(
                 world,
                 space,
@@ -288,13 +305,7 @@ impl Renderer {
                 level == 0 && self.gpu_scene.is_some(),
                 level == 0 && self.mega_active,
             );
-            self.draw_portal_stencil_decr(
-                pass,
-                world,
-                visible.src,
-                level + 1,
-                restore_uniform_slot,
-            );
+            self.draw_portal_stencil_decr(pass, visible.src, level + 1, restore_uniform_slot);
         }
 
         // The views through this level's doorways, timed on their own.
@@ -313,7 +324,7 @@ impl Renderer {
         // Particles of a space seen through an opening (a pocket world's
         // motes and embers): drawn here, inside the opening, with this
         // view's camera. The main space's own particles draw after the scene.
-        if level > 0 && space != world.living_in() && self.particles.is_active() {
+        if level > 0 && space != vw.living_in() && self.particles.is_active() {
             let aspect = self
                 .view_aspect
                 .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
@@ -352,13 +363,13 @@ impl Renderer {
     /// lamp grid is world space, so a lamp in a room behind a doorway must
     /// be on the list to light that room). Openings into other spaces are
     /// left out: their lamps are not in the live space's grid.
-    pub(super) fn lamp_views(&self, world: &World, camera: &Camera) -> Vec<Frustum> {
+    pub(super) fn lamp_views(&self, world: &World, vw: &View, camera: &Camera) -> Vec<Frustum> {
         let mut views = vec![self.frustum];
         let look = camera.target() - camera.eye();
         if look.length_squared() <= 0.0 {
             return views;
         }
-        let live = world.living_in();
+        let live = vw.living_in();
         let portals = world
             .visible_portals_past(camera.eye(), look, live, None)
             .expect("portal visibility invariants must hold while rendering");
@@ -388,7 +399,6 @@ impl Renderer {
     pub(super) fn draw_portal_stencil_incr<'a>(
         &mut self,
         pass: &mut wgpu::RenderPass<'a>,
-        _world: &World,
         id: EntityId,
         level: u8,
         uniform_slot: usize,
@@ -402,7 +412,6 @@ impl Renderer {
     pub(super) fn draw_portal_stencil_decr<'a>(
         &mut self,
         pass: &mut wgpu::RenderPass<'a>,
-        _world: &World,
         id: EntityId,
         level: u8,
         uniform_slot: usize,
@@ -430,17 +439,18 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         world: &World,
+        vw: &View,
         placement: gi::GiPlacement,
         camera: &Camera,
     ) {
-        let light_color: [f32; 3] = world.light().color.into();
+        let light_color: [f32; 3] = vw.light().color.into();
         let frame = gi::GiFrame {
             placement,
             eye: camera.eye(),
-            light_dir: world.light().direction,
+            light_dir: vw.light().direction,
             light_color: glam::Vec3::from(light_color),
-            ambient: world.light().ambient,
-            sky: SkyLight::from_world(world),
+            ambient: vw.light().ambient,
+            sky: SkyLight::from_view(vw),
             lamp_bounce: world
                 .global_illumination()
                 .map_or(0.0, |g| g.lamp_bounce() * gi::lamps_env_scale()),
@@ -451,7 +461,7 @@ impl Renderer {
             .wrapping_add(self.voxel.epoch());
         if self.gi.prepare(&self.queue, &frame, epoch) {
             self.gi.encode_fill(encoder, self.shadow.resource_bind());
-            self.voxelize_scene(encoder, world, placement);
+            self.voxelize_scene(encoder, world, vw, placement);
         }
         let next_phase = self.gi.encode_update(encoder, self.shadow.resource_bind());
         self.shadow.set_gi_phase(next_phase);
@@ -464,13 +474,14 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         world: &World,
+        vw: &View,
         placement: gi::GiPlacement,
     ) {
         if self.draw_source_epoch != self.full_syncs {
             self.rebuild_draw_sources(world);
             self.draw_source_epoch = self.full_syncs;
         }
-        let space = world.living_in();
+        let space = vw.living_in();
         let half = placement.dims.as_vec3() * placement.spacing * 0.5;
         let box_centre = placement.origin + half;
         let near_box = |bounds: Option<Bounds>| {
