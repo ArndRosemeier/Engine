@@ -42,15 +42,12 @@ impl Renderer {
         // image is waited for afterwards: the GPU starts on the scene while
         // the display is still busy. The queue runs submissions in order,
         // so the post-processing always reads the finished scene.
-        let pre_frame = self
-            .pre_frame
+        // The frame's encoder was begun by the sync phase, which recorded
+        // the land's and the water's updates at its head.
+        let mut encoder = self
+            .frame_encoder
             .take()
             .expect("Renderer::sync_land_and_water runs before each frame that is drawn");
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("frame-encoder"),
-            });
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
             self.instance_tris = self.instance_tally.collect().add(self.mega_tally.collect());
@@ -275,12 +272,10 @@ impl Renderer {
         };
         self.mark_gpu(&mut encoder, Mark::WorldDone);
         self.cpu_spans.mark("render.particles_fx", &mut t);
-        // In the order the GPU ran them when the voxel land's update was
-        // the first thing in the frame's own encoder.
         self.queue.submit(
             recorded
                 .into_iter()
-                .chain([pre_frame.finish(), encoder.finish()]),
+                .chain(std::iter::once(encoder.finish())),
         );
         self.cpu_spans.mark("render.submit_scene", &mut t);
 
@@ -897,15 +892,18 @@ impl Renderer {
     /// The last of the world's changes a frame takes: the voxel land is
     /// meshed where it changed or came into view. Call it after
     /// [`Self::sync_world`], in each frame that is drawn and only in those,
-    /// right before [`Self::render_with`]. What it records runs on the GPU
-    /// ahead of the frame's own commands, so the drawing code needs nothing
-    /// of the land in the world.
+    /// right before [`Self::render_with`]. It begins the frame's encoder
+    /// and records its part at the head of it, where the land's update
+    /// always was, so the drawing code needs nothing of the land or the
+    /// water in the world. (An encoder of its own for this part changes
+    /// which threads of a software GPU mesh which piece of the land, and
+    /// with it single pixels: the reference pictures then no longer match.)
     pub(crate) fn sync_land_and_water(&mut self, world: &World, vw: &View) {
         let mut t = std::time::Instant::now();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("pre-frame-encoder"),
+                label: Some("frame-encoder"),
             });
         self.frames_encoded += 1;
         self.mark_gpu(&mut encoder, Mark::Start);
@@ -932,7 +930,7 @@ impl Renderer {
         self.cpu_spans.mark("world.voxel", &mut t);
         self.sync_water(&mut encoder, world, vw);
         self.cpu_spans.mark("sync.water", &mut t);
-        self.pre_frame = Some(encoder);
+        self.frame_encoder = Some(encoder);
     }
 
     /// The water's half of the sync phase: what the frame's water pass
