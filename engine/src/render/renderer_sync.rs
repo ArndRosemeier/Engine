@@ -1018,7 +1018,8 @@ impl Renderer {
             .collect();
 
         let mut dispatches: Vec<(EntityId, usize)> = Vec::new();
-        for (id, anim) in sc.animated_entities() {
+        for anim in sc.animated() {
+            let id = &anim.id;
             let Some(gpu) = self.gpu_skinned.get_mut(id) else {
                 continue;
             };
@@ -1029,7 +1030,7 @@ impl Renderer {
             } else if self.frustum.intersects(gpu.bounds) {
                 true
             } else {
-                let t = anim.transform.w_axis.truncate();
+                let t = anim.transform().w_axis.truncate();
                 let in_sun = sun_frustums.iter().any(|&(c, frustum)| {
                     if !frustum.intersects(gpu.bounds) {
                         return false;
@@ -1042,22 +1043,21 @@ impl Renderer {
                 });
                 in_sun || lamp_frustums.iter().any(|f| f.intersects(gpu.bounds))
             };
-            let Some(joints) = anim.animator.cached_skin_matrices() else {
+            let Some(pose) = sc.pose(anim) else {
                 continue;
             };
-            let morphs = anim.animator.shown_morph_weights();
             if let Some(slot) = gpu.prepare_frame(
                 &self.queue,
                 visible,
-                anim.transform,
+                anim.transform(),
                 // Cloth moves between poses too: a new place is a new pose.
-                anim.animator.pose_rev() ^ gpu.cloth_rev.rotate_left(32),
-                joints,
-                &morphs,
+                pose.rev ^ gpu.cloth_rev.rotate_left(32),
+                pose.joints,
+                pose.morph_weights,
             ) {
                 dispatches.push((*id, slot));
                 self.gpu_stats.skinned_pose_writes += 1;
-                self.gpu_stats.changes.add_pose(joints.len());
+                self.gpu_stats.changes.add_pose(pose.joints.len());
             }
         }
         if dispatches.is_empty() {

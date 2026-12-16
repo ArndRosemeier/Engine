@@ -1,27 +1,24 @@
 //! The scene: what the renderer draws one frame from.
 //!
 //! The drawing code gets a [`Scene`], never the [`World`]. A scene is the
-//! frame's [`View`] (camera and settings), its [`FrameLists`] (lamps,
-//! decals, probes and other things copied out of the world once a frame)
-//! and its [`Tables`]: lookups into the world's own tables. Nothing else of
-//! the world reaches a pass, and nothing here changes the world: a pass
-//! that draws another view than the camera's makes its own scene for it
+//! frame's [`View`] (camera and settings) and its [`FrameLists`]: lamps,
+//! decals, probes, poses and other things copied out of the world, or
+//! shared with it by reference, once a frame. Nothing else of the world
+//! reaches a pass, and nothing here changes the world: a pass that draws
+//! another view than the camera's makes its own scene for it
 //! ([`Scene::every_room`]).
 //!
-//! The lists are the scene's own data. The tables still read the world
-//! through a reference, so a scene lives only as long as that borrow. Each
-//! lookup there is on its way to being data the scene holds itself: a list
-//! built once a frame or a part shared by reference (poses, terrain,
-//! water). A lookup added to [`Tables`] is one more thing that has to make
-//! that step, so add one only for what a pass cannot draw without, and
-//! make it a list when a frame's worth is small.
-//!
-//! There is no lookup of an entity. What a pass needs of one (its texture,
-//! material and space) the renderer keeps itself, in a record the sync
-//! step writes beside the entity's mesh on the GPU (`render::DrawRecord`);
-//! the lists of what each pass draws are brought up to date by that step
-//! too (`Renderer::bring_sources_current`). Only the sync step
-//! (`Renderer::sync_world`) takes the world.
+//! There is no lookup into the world. What a pass needs of an entity (its
+//! texture, material and space) the renderer keeps itself, in a record the
+//! sync step writes beside the entity's mesh on the GPU
+//! (`render::DrawRecord`); the lists of what each pass draws are brought up
+//! to date by that step too (`Renderer::bring_sources_current`). The land
+//! that is sculpted and the water are read by the sync phase as well
+//! (`Renderer::sync_land_and_water`), which leaves the passes what they
+//! draw. Only the sync phase takes the world; [`Tables`] keeps a reference
+//! to it for the renderer's self-checks alone ([`Tables::world_for`]). A
+//! pass that needs something new of the world gets it as a list here or as
+//! a record of the renderer's, never as a lookup.
 
 use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
@@ -31,7 +28,7 @@ use crate::lamps::{Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
-use crate::world::{AnimatedEntity, DecalDraw, EntityId, World};
+use crate::world::{DecalDraw, EntityId, World};
 use glam::{Mat4, Vec3};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -68,8 +65,13 @@ pub(crate) struct FrameLists {
     doorways: Doorways,
     /// Every animated body, in the order the world keeps them.
     animated: Vec<AnimatedDraw>,
+    /// The morph weights of all of them, one after the other.
+    morph_weights: Vec<f32>,
     /// What the camera's view leaves out.
     hidden: Hidden,
+    /// The rules the land's heights come from, when the land is made by
+    /// rule (a procedural terrain or a height field): shadows march them.
+    land_rules: Option<crate::terrain::TerrainRules>,
 }
 
 /// What is not drawn: the things made unseen, and what stands in rooms the
@@ -107,13 +109,20 @@ impl Sight<'_> {
     }
 }
 
-/// An animated body as the passes need it: which one, and where. Its pose
-/// is on the GPU by the time a pass draws.
-#[derive(Clone, Copy)]
+/// An animated body as the drawing code needs it: which one, where, and
+/// its pose for the upload to the GPU.
+#[derive(Clone)]
 pub(crate) struct AnimatedDraw {
     pub(crate) id: EntityId,
     space: SpaceId,
     transform: Mat4,
+    /// The final pose as skinning matrices: a part shared with the world,
+    /// held by reference. `None` while the body has no final pose.
+    joints: Option<Arc<Vec<Mat4>>>,
+    /// Changes whenever the pose does.
+    pose_rev: u64,
+    /// Where its morph weights lie in the frame's list of them.
+    morphs: std::ops::Range<usize>,
 }
 
 impl AnimatedDraw {
@@ -124,6 +133,15 @@ impl AnimatedDraw {
     pub(crate) fn transform(&self) -> Mat4 {
         self.transform
     }
+}
+
+/// The pose of an animated body, as it goes to the GPU.
+pub(crate) struct Pose<'w> {
+    /// Skinning matrices, one per joint.
+    pub(crate) joints: &'w [Mat4],
+    pub(crate) morph_weights: &'w [f32],
+    /// Changes whenever the pose does.
+    pub(crate) rev: u64,
 }
 
 impl FrameLists {
@@ -158,6 +176,11 @@ impl FrameLists {
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
         world.doorways_into(&mut self.doorways);
+        self.land_rules = world
+            .proc_terrain()
+            .map(|p| &p.rules)
+            .or_else(|| world.height_field().map(|h| h.rules()))
+            .cloned();
         let made_for = Some((world.generation(), world.draw_vis_rev()));
         if self.hidden.made_for != made_for {
             world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
@@ -172,12 +195,28 @@ impl FrameLists {
             );
         }
         self.animated.clear();
-        self.animated
-            .extend(world.animated_entities().map(|(&id, e)| AnimatedDraw {
+        self.morph_weights.clear();
+        for (&id, e) in world.animated_entities() {
+            let from = self.morph_weights.len();
+            self.morph_weights
+                .extend_from_slice(&e.animator.shown_morph_weights());
+            self.animated.push(AnimatedDraw {
                 id,
                 space: e.space(),
                 transform: e.transform(),
-            }));
+                joints: e.animator.shared_skin_matrices(),
+                pose_rev: e.animator.pose_rev(),
+                morphs: from..self.morph_weights.len(),
+            });
+        }
+    }
+
+    /// Let go of the parts shared with the world, once the frame is drawn:
+    /// the world then writes the next poses in place, where a part still
+    /// held would make it start a new one for each.
+    pub(crate) fn release(&mut self) {
+        self.animated.clear();
+        self.morph_weights.clear();
     }
 }
 
@@ -258,6 +297,16 @@ impl<'w> Scene<'w> {
         &self.lists.animated
     }
 
+    /// The pose of one of [`Self::animated`], or `None` while it has no
+    /// final pose.
+    pub(crate) fn pose(&self, body: &'w AnimatedDraw) -> Option<Pose<'w>> {
+        Some(Pose {
+            joints: body.joints.as_deref()?,
+            morph_weights: &self.lists.morph_weights[body.morphs.clone()],
+            rev: body.pose_rev,
+        })
+    }
+
     /// Every look on a body that shows.
     pub(crate) fn body_fx(&self) -> &'w [BodyFx] {
         &self.lists.body_fx
@@ -295,6 +344,11 @@ impl<'w> Scene<'w> {
     /// The rectangle of an opening of an open portal.
     pub(crate) fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane> {
         self.lists.doorways.plane(id)
+    }
+
+    /// The rules the land's heights come from, when it is made by rule.
+    pub(crate) fn land_rules(&self) -> Option<&'w crate::terrain::TerrainRules> {
+        self.lists.land_rules.as_ref()
     }
 
     /// What this scene's view leaves out.
@@ -355,30 +409,4 @@ impl<'w> Tables<'w> {
     pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> &'w World {
         self.world
     }
-}
-
-/// Lookups that pass straight through to the world's own.
-macro_rules! lookups {
-    ($($(#[$doc:meta])* fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
-        impl<'w> Tables<'w> {
-            $($(#[$doc])* pub(crate) fn $name(&self $(, $arg: $ty)*) -> $ret {
-                self.world.$name($($arg),*)
-            })*
-        }
-    };
-}
-
-lookups! {
-    // For the pose upload alone (the joints and morph weights of each
-    // body): the passes take the frame's list, `Scene::animated`.
-    fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
-
-    // Land and water.
-    fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;
-    fn proc_terrain(&self) -> Option<&'w crate::proc_terrain::ProcTerrain>;
-    fn height_field(&self) -> Option<&'w crate::proc_terrain::HeightField>;
-    fn water(&self) -> Option<&'w crate::water::Water>;
-    fn still_waters(
-        &self
-    ) -> &'w [(crate::water::StillWaterId, std::sync::Arc<crate::water::StillWater>)];
 }

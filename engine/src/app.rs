@@ -784,6 +784,7 @@ impl App {
                 let mut lists_t = Instant::now();
                 self.frame_lists.fill(&self.world, &vw);
                 renderer.cpu_spans.mark("render.lists", &mut lists_t);
+                renderer.sync_land_and_water(&self.world, &vw);
                 renderer.render_with(
                     Scene::new(&self.world, &vw, &self.frame_lists),
                     |device, queue, encoder, view| {
@@ -806,6 +807,8 @@ impl App {
                     },
                 )
             };
+            // The frame is drawn: the world may write its next poses in place.
+            self.frame_lists.release();
             if let Some(full_output) = ui_output.take() {
                 ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
             }

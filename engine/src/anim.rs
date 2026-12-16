@@ -578,7 +578,10 @@ struct CachedPose {
     final_rev: u64,
     locals: Vec<(Vec3, Quat, Vec3)>,
     globals: Vec<Mat4>,
-    skin_matrices: Vec<Mat4>,
+    /// A part shared with the frame's lists: the renderer reads a pose by
+    /// this reference, so a new pose is written in place only while nobody
+    /// else holds the old one (see `finalize_pose`).
+    skin_matrices: Arc<Vec<Mat4>>,
 }
 
 /// Joint locals that replace the clips' by `weight` (0 = clips only,
@@ -1512,8 +1515,14 @@ impl Animator {
             eyes.apply(skeleton, &mut self.cache.locals, &mut self.cache.globals);
             mutated_fk = true;
         }
-        self.cache.skin_matrices.clear();
-        self.cache.skin_matrices.extend(
+        // Whoever still holds the last pose keeps it whole: then this one
+        // goes into a part of its own.
+        if Arc::get_mut(&mut self.cache.skin_matrices).is_none() {
+            self.cache.skin_matrices = Arc::new(Vec::with_capacity(self.cache.globals.len()));
+        }
+        let skin = Arc::get_mut(&mut self.cache.skin_matrices).expect("held by the cache alone");
+        skin.clear();
+        skin.extend(
             self.cache
                 .globals
                 .iter()
@@ -1542,6 +1551,12 @@ impl Animator {
     /// Cached final skinning matrices (`global * inverse_bind`) in O(1), if current.
     pub(crate) fn cached_skin_matrices(&self) -> Option<&[Mat4]> {
         (self.cache.final_rev == self.pose_rev).then_some(self.cache.skin_matrices.as_slice())
+    }
+
+    /// [`Self::cached_skin_matrices`] as the shared part itself, for the
+    /// frame's lists: a reference, no copy.
+    pub(crate) fn shared_skin_matrices(&self) -> Option<Arc<Vec<Mat4>>> {
+        (self.cache.final_rev == self.pose_rev).then(|| self.cache.skin_matrices.clone())
     }
 
     /// Where each joint is in model space this frame (for holding things in
@@ -3477,5 +3492,27 @@ pub(crate) mod tests {
                 );
             }
         }
+
+        // The pose is a part shared by reference (the frame's lists hold
+        // it while a frame is drawn). Whoever holds one keeps it whole when
+        // the next pose is made ...
+        let held = anim.shared_skin_matrices().expect("a final pose");
+        let before = held.as_ref().clone();
+        anim.tick(0.11);
+        anim.finalize_pose(&mut scratch_cached);
+        let next = anim.shared_skin_matrices().expect("a final pose");
+        assert_eq!(*held, before, "a pose somebody holds was written over");
+        assert!(!Arc::ptr_eq(&held, &next) && *next != before);
+        // ... and once nobody does, the next one is written in place.
+        let part = Arc::as_ptr(&next);
+        drop((held, next));
+        anim.tick(0.11);
+        anim.finalize_pose(&mut scratch_cached);
+        let again = anim.shared_skin_matrices().expect("a final pose");
+        assert_eq!(
+            Arc::as_ptr(&again),
+            part,
+            "a pose nobody holds got a new part"
+        );
     }
 }

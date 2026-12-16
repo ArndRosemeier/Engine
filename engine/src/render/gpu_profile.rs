@@ -11,8 +11,9 @@
 //! and LOD), terrain, skinned, custom (solid custom materials), portals
 //! (the views through doorways), transparent, effects.
 //!
-//! `voxel` is voxel-terrain meshing, `gi` the voxel rebuild and probe update, `ao` the depth prepass plus
-//! the SSAO passes.
+//! `voxel` is what the sync phase encodes ahead of the frame: voxel-terrain meshing and the water
+//! simulation's step (`water` is the water's draw). `gi` is the voxel rebuild and probe update, `ao`
+//! the depth prepass plus the SSAO passes.
 
 use std::sync::atomic::Ordering::Relaxed;
 
