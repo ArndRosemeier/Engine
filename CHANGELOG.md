@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.370 (2026-12-16)
+
+- Doorways reach the drawing code as a per-frame list: which openings a view looks through is asked of the frame's own list, and an opening's size is worked out once a frame instead of once per view. Nothing changes in the picture.
+
 ## 0.369 (2026-12-16)
 
 - Give pitched houses swept ridge fins, scale tiles and basalt or sunstone fronts.
