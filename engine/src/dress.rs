@@ -761,12 +761,12 @@ impl Dresser {
         let times = shown_poses(model, &list, "dress", true)?;
         let reach = self.style.cover_reach;
         let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, bool)> {
-            let posed: Vec<(f32, Posed, TriGrid)> = outers
+            let posed: Vec<(f32, Posed, TriGrid, usize)> = outers
                 .iter()
                 .map(|&(mi, layer)| {
                     let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
                     let g = TriGrid::new(&p, THROUGH_REACH);
-                    (layer, p, g)
+                    (layer, p, g, mi)
                 })
                 .collect();
             let mut found = vec![];
@@ -789,13 +789,16 @@ impl Dresser {
                         .try_normalize()
                         .unwrap_or(here.n[v as usize]);
                     let outer = || posed.iter().filter(|o| o.0 > *layer);
-                    let hidden = outer().any(|(_, o, g)| {
-                        g.hit(o, p - n * 1e-4, n, reach).is_some()
-                            || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
+                    // Swinging cloth hides only what lies close under it:
+                    // further off, one sees under it from the side.
+                    let hidden = outer().any(|(_, o, g, om)| {
+                        g.hit(o, p - n * 1e-4, n, reach).is_some_and(|(gap, f)| {
+                            gap <= SWING_COVER || !moves(&model.meshes[*om], &o.tris[f])
+                        }) || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
                     });
                     if !hidden {
                         found.push((*mi, v, true));
-                    } else if outer().any(|(_, o, g)| {
+                    } else if outer().any(|(_, o, g, _)| {
                         g.hit_where(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
                             .is_some()
                     }) {
@@ -2546,6 +2549,16 @@ fn swinging(m: &SkinMesh, tri: &[u32]) -> bool {
         .all(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
 }
 
+/// Whether any corner of a face moves with the cloth at all.
+fn moves(m: &SkinMesh, tri: &[u32]) -> bool {
+    tri.iter()
+        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > 0.1))
+}
+
+/// How far (metres) over a point cloth that moves may be and still hide it in
+/// a pose (further off, it is seen from the side, under the cloth).
+const SWING_COVER: f32 = 0.04;
+
 /// How far (metres) from its openings swinging cloth covers what is under it
 /// in every pose, so that it may be left out.
 const UNDER_SWINGING: f32 = 0.3;
@@ -2724,6 +2737,10 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
 /// sometimes shows ([`Dresser::dress_garments`]) must be to back it.
 const BACKING: f32 = 0.1;
 
+/// How far (metres) to one side of a face left out the layer backing it
+/// may lie.
+const BACKING_SIDE: f32 = 0.03;
+
 /// A flag per vertex (or face) of each mesh, by mesh index.
 type FaceFlags = HashMap<usize, Vec<bool>>;
 
@@ -2755,15 +2772,22 @@ fn backing(
         }
     }
     for &(cm, cv, layer, p) in conflicts {
+        let n = model.meshes[cm].normals[cv as usize].normalize_or_zero();
+        // Beneath it: inward along its normal, not off to one side (briefs
+        // a hand's width up the thigh do not back the hose there).
+        let beneath = |q: Vec3| {
+            let d = q - p;
+            let depth = -d.dot(n);
+            depth > -0.005 && (d + n * depth).length() <= BACKING_SIDE
+        };
         let (cx, cy, cz) = key(p, BACKING);
         let mut near: Vec<(usize, f32, u32)> = vec![];
         for x in cx - 1..=cx + 1 {
             for y in cy - 1..=cy + 1 {
                 for z in cz - 1..=cz + 1 {
                     for &(mi, l, v) in cells.get(&(x, y, z)).map_or(&[][..], |c| c.as_slice()) {
-                        if l < layer
-                            && model.meshes[mi].positions[v as usize].distance(p) <= BACKING
-                        {
+                        let q = model.meshes[mi].positions[v as usize];
+                        if l < layer && q.distance(p) <= BACKING && beneath(q) {
                             near.push((mi, l, v));
                         }
                     }
