@@ -42,6 +42,7 @@ pub mod anim_eyes;
 pub mod anim_graph;
 pub mod anim_ik;
 pub mod anim_layers;
+pub mod architecture;
 pub mod atmosphere;
 pub mod audio;
 pub mod body_fx;

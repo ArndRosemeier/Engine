@@ -68,6 +68,7 @@ members = [
     "examples/glow_cave",
     "examples/masonry_towers",
     "examples/liquid_shapes",
+    "examples/high_walk",
 ]
 default-members = ["engine"]
 
