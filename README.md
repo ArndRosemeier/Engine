@@ -284,6 +284,13 @@ never stalls:
   `water_sources(min, max)` so it never runs dry), further off they are drawn
   as still sheets on the far ground.
 
+**Open ocean.** A sea with swell draws wind waves between its long swell and
+its fine ripples. The strongest swell sets their direction. The same pattern
+continues across the simulation edge and fades in shallow water. This detail
+changes reflections and sun glitter only. Swimmers still follow the simulated
+surface. Set `WaterLook::ripples` to zero for a smooth swell. Try the `coast`
+example with `ENGINE_COAST_VIEW=bridge` to see both regions at once.
+
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,
 PortalSettings::TELEPORTING)` as usual. An open portal within
@@ -510,6 +517,21 @@ body wakes when the answer at its place changes. `None` goes back to
 field's vertical part unless they are made with `CharacterUp::field()`; water stays level and lifts against the field's
 downward part (3D fluid boxes follow the whole field, see below). `PhysicsWorld::set_gravity_field` is the same without a window.
 
+**Still water in caves, cisterns and basins:** the simulation would pour
+a pool in a cave down its tunnels. For water that just lies at one level,
+give the world a `StillWater`: `StillWater::fill(level, min_xz, max_xz,
+cell, |x, z| floor)` samples the floor under an area (`None` where there is
+none: inside rock, beyond a wall) and lies wherever the floor is under the
+level; `.joined_to(xz)` keeps only the body of water joined to that point
+(a hollow nearby behind dry rock stays dry), `.with_bank(cells)` carries
+the sheet further under the ground when the floor samples are coarser than
+the drawn ground. `world.add_still_water(water)` returns a `StillWaterId`
+(`remove_still_water(id)` takes it away). It is drawn by the same water
+pass and look as the lakes (refraction, reflections, absorption, shore
+foam), with the shoreline where the water plane cuts the ground, and
+characters that swim wade and float in it (`world.water_level_at` sees it,
+but not from a storey below its bed). See `examples/glow_cave` (its pool).
+
 **Water that flows in 3D (a fluid box):** the water sheet above is a
 level height field. For water that pours, splashes, fills a basin or, in a
 gravity field, climbs a wall and hangs under a ceiling, add a `Fluid`: a box
@@ -578,8 +600,9 @@ with `world.look_follow_entity_up(player, up, forward, distance, height)`,
 sizes it to a body) lets a character float in water deeper than it can
 stand in. The water's surface comes from, in this order: the game's own
 `world.set_water_level(WaterLevel::new(|p: Vec3| -> Option<f32> ...))` (a
-sea, lakes, rivers; `WaterLevel::flat(y)` for one level), the water
-simulation, or the streamed world's `water_level`; `world.water_level_at(x,
+sea, lakes, rivers; `WaterLevel::flat(y)` for one level), still water the game placed
+(`world.add_still_water`), the water simulation, or the streamed world's
+`water_level`; `world.water_level_at(x,
 y, z)` reads it. Afloat, the character hangs with its chest at the surface
 (`float_depth` below the head), `walk` moves it across and the y of the
 walk velocity dives (negative) or rises (positive) at up to `rise_mps`;
@@ -602,9 +625,12 @@ wall is up, away from it down, along it sideways, keeping a hand's breadth
 off the stone. At the top it pulls itself up onto the ledge over `mantle_s`
 (a box or a wall lower than its head it pulls itself straight onto), at
 the bottom its feet find the ground and it stands, `world.jump` pushes off
-the wall and `world.let_go(id)` drops it. `world.character(id)` gives
-`climbing`, `mantling` and `wall_normal` (face `-wall_normal`) for the
-game's clips and facing. Characters that stand against a gravity field do
+the wall and `world.let_go(id)` drops it. One that let go or pushed off
+falls all the way: it takes no new hold, however it walks into the wall,
+until it stands on ground it could walk on or floats (`off_wall` is true
+until then). `world.character(id)` gives `climbing`, `mantling`,
+`off_wall` and `wall_normal` (face `-wall_normal`) for the game's clips
+and facing. Characters that stand against a gravity field do
 not climb.
 
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
@@ -1788,6 +1814,12 @@ a selected target: a marked name shows at any distance and keeps room for
 its chevron in a crowd (`.mark_size(points)`; `Label` is a component, so
 `world.get_mut::<Label>(id)` marks and unmarks it). `engine::hud::chevron`
 draws the same chevron anywhere on an egui painter (for a target without a name).
+`.look(NameLook)` says a second fact without changing the colour (a mob's
+rank beside its level colour): `NameLook::PLAIN.scale(1.2).bold(true)
+.edge(rgb(230, 190, 90), 2.0).glow(2.0)` draws bigger, heavier letters with a
+thin dark line and a gold edge round them; `.italic(true)` slants them. Edge
+and glow are points at a 14 point name and grow with the text; the skinned
+target frame takes the same look (`Target::name_look`).
 `world.float_text(point, "+10",
 rgb(255, 215, 60))` rises and fades over a second: damage numbers, pickups.
 `world.screen_point(point, width, height)` gives where any world point shows

@@ -27,7 +27,113 @@ pub struct Label {
     pub mark: Option<Color>,
     /// The chevron's width in points at close range.
     pub mark_size: f32,
+    /// How the letters are drawn: size, weight, slant and an edge
+    /// round them (a mob's rank). Plain by default.
+    pub look: NameLook,
 }
+
+/// How a name's letters are drawn: bigger or smaller, bold, slanted, and
+/// an edge of another colour round them, so one thing can say a second
+/// fact without changing the name's colour (the colour says a mob's level,
+/// the look its rank). Used by world [`Label`]s and the skinned target
+/// frame ([`crate::ui_skin::Target::name_look`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameLook {
+    /// Times the text size (1 = as set).
+    pub scale: f32,
+    /// Heavier letters.
+    pub bold: bool,
+    /// Slanted letters.
+    pub italic: bool,
+    /// An edge round the letters, outside a thin dark line.
+    pub edge: Option<NameEdge>,
+}
+
+/// The edge round a name's letters ([`NameLook::edge`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameEdge {
+    pub color: Color,
+    /// Its width in points at a 14 point name (it grows with the text).
+    pub width: f32,
+    /// A soft glow outside it, in points at a 14 point name (0: none).
+    pub glow: f32,
+}
+
+impl Default for NameLook {
+    fn default() -> Self {
+        Self::PLAIN
+    }
+}
+
+impl NameLook {
+    /// As the text is set: no change.
+    pub const PLAIN: Self = Self {
+        scale: 1.0,
+        bold: false,
+        italic: false,
+        edge: None,
+    };
+
+    pub fn scale(mut self, times: f32) -> Self {
+        self.scale = times;
+        self
+    }
+
+    pub fn bold(mut self, on: bool) -> Self {
+        self.bold = on;
+        self
+    }
+
+    pub fn italic(mut self, on: bool) -> Self {
+        self.italic = on;
+        self
+    }
+
+    /// An edge in `color`, `width` points wide at a 14 point name.
+    pub fn edge(mut self, color: Color, width: f32) -> Self {
+        self.edge = Some(NameEdge {
+            color,
+            width,
+            glow: 0.0,
+        });
+        self
+    }
+
+    /// A soft glow outside the edge (needs an edge).
+    pub fn glow(mut self, points: f32) -> Self {
+        if let Some(e) = &mut self.edge {
+            e.glow = points;
+        }
+        self
+    }
+
+    /// Draws like plain text (the old soft-shadow path).
+    pub fn is_plain(&self) -> bool {
+        self.scale == 1.0 && !self.bold && !self.italic && self.edge.is_none()
+    }
+
+    pub fn validate(&self) -> EngineResult<()> {
+        let edge_ok = self.edge.is_none_or(|e| {
+            e.width.is_finite() && e.width >= 0.0 && e.glow.is_finite() && e.glow >= 0.0
+        });
+        if self.scale.is_finite() && self.scale > 0.0 && edge_ok {
+            Ok(())
+        } else {
+            Err(EngineError::InvalidValue(format!(
+                "name look: scale must be > 0 and edge width and glow finite and >= 0 ({self:?})"
+            )))
+        }
+    }
+
+    /// How far the edge and its glow reach past the letters, in points at
+    /// a 14 point name.
+    pub(crate) fn reach(&self) -> f32 {
+        self.edge.map_or(0.0, |e| EDGE_GAP + e.width + e.glow)
+    }
+}
+
+/// The dark line between letters and their edge, in points at 14 points.
+pub(crate) const EDGE_GAP: f32 = 1.0;
 
 impl Label {
     pub fn new(text: impl Into<String>) -> Self {
@@ -40,6 +146,7 @@ impl Label {
             hidden_by_walls: false,
             mark: None,
             mark_size: 15.0,
+            look: NameLook::PLAIN,
         }
     }
 
@@ -80,6 +187,12 @@ impl Label {
         self
     }
 
+    /// Draw the letters bigger, bold, slanted or edged ([`NameLook`]).
+    pub fn look(mut self, look: NameLook) -> Self {
+        self.look = look;
+        self
+    }
+
     pub fn validate(&self) -> EngineResult<()> {
         let ok = self.size.is_finite()
             && self.size > 0.0
@@ -89,7 +202,7 @@ impl Label {
             && self.mark_size.is_finite()
             && self.mark_size > 0.0;
         if ok {
-            Ok(())
+            self.look.validate()
         } else {
             Err(EngineError::InvalidValue(format!(
                 "label {:?}: size, max_distance and mark_size must be > 0 and every number \

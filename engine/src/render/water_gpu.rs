@@ -19,9 +19,10 @@
 
 use super::postprocess::HDR_FORMAT;
 use crate::voxel_terrain::{FarTileKey, FarTiles};
-use crate::water::Water;
+use crate::water::{StillWater, StillWaterId, Water};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const WATER_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DEPTH_COPY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -48,6 +49,27 @@ struct Params {
     region_max: [f32; 4],
     /// Swell trains: height (ramped), period, direction degrees, 0.
     swell: [[f32; 4]; SWELLS],
+    /// Wind-sea direction, strength and vertical reach about the still level.
+    ocean: [f32; 4],
+}
+
+/// The same long waves drive the near grid and the outer rings. Bind their
+/// shorter companions to the strongest train, independent of the moving grid.
+fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
+    let Some(sea) = sea else {
+        return [0.; 4];
+    };
+    let trains = sea.swell.iter().take(SWELLS);
+    let peak = trains
+        .clone()
+        .max_by(|a, b| a.height.abs().total_cmp(&b.height.abs()));
+    let Some(peak) = peak else {
+        return [0.; 4];
+    };
+    let (x, z) = peak.direction_deg.to_radians().sin_cos();
+    let height = trains.map(|s| s.height.abs()).sum::<f32>();
+    let strength = (height * sea.ramp(time) * 2.).clamp(0., 1.);
+    [x, z, strength, 0.5 * height + 0.25]
 }
 
 /// Swell trains the far sea draws.
@@ -67,6 +89,8 @@ pub struct WaterFrame<'a> {
     pub wind: f32,
     /// The far tiles shown now: their lakes and rivers are drawn too.
     pub far: Option<&'a FarTiles>,
+    /// Still water the game placed (pools in caves, cisterns).
+    pub still: &'a [(StillWaterId, Arc<StillWater>)],
 }
 
 struct Targets {
@@ -106,12 +130,66 @@ struct FarSheet {
     bounds_max: Vec3,
 }
 
+impl FarSheet {
+    fn upload(device: &wgpu::Device, mesh: usize, vertices: &[[f32; 4]], indices: &[u32]) -> Self {
+        use wgpu::util::DeviceExt;
+        let buffer = |label, contents: &[u8], usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let mut bounds_min = Vec3::splat(f32::INFINITY);
+        let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+        for v in vertices {
+            let p = Vec3::new(v[0], v[1], v[2]);
+            bounds_min = bounds_min.min(p);
+            bounds_max = bounds_max.max(p);
+        }
+        if bounds_min.x <= bounds_max.x {
+            bounds_min -= Vec3::splat(1.0);
+            bounds_max += Vec3::splat(2.0);
+        } else {
+            bounds_min = Vec3::ZERO;
+            bounds_max = Vec3::ZERO;
+        }
+        FarSheet {
+            mesh,
+            vertices: buffer(
+                "water-far-vertices",
+                bytemuck::cast_slice(vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "water-far-indices",
+                bytemuck::cast_slice(indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: indices.len() as u32,
+            bounds_min,
+            bounds_max,
+        }
+    }
+
+    fn visible(&self, frustum: &super::frustum::Frustum) -> bool {
+        self.count > 0 && frustum.intersects_aabb(self.bounds_min, self.bounds_max)
+    }
+}
+
 pub struct WaterGpu {
     surface_pipeline: wgpu::RenderPipeline,
     sea_pipeline: wgpu::RenderPipeline,
     far_pipeline: wgpu::RenderPipeline,
     /// Lakes and rivers of the far tiles shown now.
     far: HashMap<FarTileKey, FarSheet>,
+    /// Like `far_pipeline`, but drawn inside the simulated region too.
+    still_pipeline: wgpu::RenderPipeline,
+    /// Still water the game placed, by id (`mesh` is its `Arc`'s address).
+    still: HashMap<StillWaterId, FarSheet>,
+    /// The water the buffers and revisions were synced from (its address):
+    /// a different one (a still-only frame, a new simulation) starts afresh.
+    synced_water: usize,
     ground_pipeline: wgpu::RenderPipeline,
     resolve_pipeline: wgpu::RenderPipeline,
     under_pipeline: wgpu::RenderPipeline,
@@ -154,6 +232,8 @@ impl WaterGpu {
         self.surface_bind = None;
         self.ground_bind = None;
         self.sim = None;
+        self.still.clear();
+        self.synced_water = 0;
         self.synced_boundary = u64::MAX;
         self.synced_topology = u64::MAX;
         self.corners.clear();
@@ -276,7 +356,7 @@ impl WaterGpu {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x4],
         }];
-        let surface_like = |label: &str, vs: &str, depth_write: bool| {
+        let surface_like = |label: &str, vs: &str, fs: &str, depth_write: bool| {
             let far = vs == "vs_far";
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("water-surface-pipeline-layout"),
@@ -294,7 +374,7 @@ impl WaterGpu {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &surface_shader,
-                    entry_point: Some(if far { "fs_far" } else { "fs_surface" }),
+                    entry_point: Some(fs),
                     targets: &[color_target(HDR_FORMAT)],
                     compilation_options: Default::default(),
                 }),
@@ -315,11 +395,12 @@ impl WaterGpu {
                 cache: crate::render::pipeline_cache::get(device).as_ref(),
             })
         };
-        let surface_pipeline = surface_like("water-surface", "vs_surface", true);
-        let sea_pipeline = surface_like("water-sea", "vs_sea", true);
-        let far_pipeline = surface_like("water-far", "vs_far", true);
+        let surface_pipeline = surface_like("water-surface", "vs_surface", "fs_surface", true);
+        let sea_pipeline = surface_like("water-sea", "vs_sea", "fs_surface", true);
+        let far_pipeline = surface_like("water-far", "vs_far", "fs_far", true);
+        let still_pipeline = surface_like("water-still", "vs_far", "fs_surface", true);
         // Wet ground only darkens what is there; it must not hide water.
-        let ground_pipeline = surface_like("water-wet-ground", "vs_surface", false);
+        let ground_pipeline = surface_like("water-wet-ground", "vs_surface", "fs_surface", false);
         let fullscreen = |label: &str,
                           shader: &wgpu::ShaderModule,
                           layouts: &[&wgpu::BindGroupLayout],
@@ -403,6 +484,9 @@ impl WaterGpu {
             sea_pipeline,
             far_pipeline,
             far: HashMap::new(),
+            still_pipeline,
+            still: HashMap::new(),
+            synced_water: 0,
             ground_pipeline,
             resolve_pipeline,
             under_pipeline,
@@ -581,10 +665,27 @@ impl WaterGpu {
         self.synced_topology = water.topology_rev;
     }
 
+    /// Keep the still water the game placed on the GPU: a sheet is uploaded
+    /// once and kept while its `Arc` is the same.
+    fn sync_still(&mut self, device: &wgpu::Device, still: &[(StillWaterId, Arc<StillWater>)]) {
+        self.still.retain(|id, sheet| {
+            still
+                .iter()
+                .any(|(i, w)| i == id && Arc::as_ptr(w) as usize == sheet.mesh)
+        });
+        for (id, water) in still {
+            if self.still.contains_key(id) {
+                continue;
+            }
+            let (vertices, indices) = water.sheet();
+            let sheet = FarSheet::upload(device, Arc::as_ptr(water) as usize, &vertices, &indices);
+            self.still.insert(*id, sheet);
+        }
+    }
+
     /// Keep the far tiles' water sheets on the GPU in step with the tiles
     /// the terrain shows.
     fn sync_far(&mut self, device: &wgpu::Device, far: Option<&FarTiles>) {
-        use wgpu::util::DeviceExt;
         let Some(far) = far else {
             self.far.clear();
             return;
@@ -601,46 +702,13 @@ impl WaterGpu {
             if self.far.contains_key(key) {
                 continue;
             }
-            let buffer = |label, contents: &[u8], usage| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
-            };
-            let mut bounds_min = Vec3::splat(f32::INFINITY);
-            let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
-            for v in &water.vertices {
-                let p = Vec3::new(v[0], v[1], v[2]);
-                bounds_min = bounds_min.min(p);
-                bounds_max = bounds_max.max(p);
-            }
-            if bounds_min.x <= bounds_max.x {
-                bounds_min -= Vec3::splat(1.0);
-                bounds_max += Vec3::splat(2.0);
-            } else {
-                bounds_min = Vec3::ZERO;
-                bounds_max = Vec3::ZERO;
-            }
-            self.far.insert(
-                *key,
-                FarSheet {
-                    mesh: std::sync::Arc::as_ptr(mesh) as usize,
-                    vertices: buffer(
-                        "water-far-vertices",
-                        bytemuck::cast_slice(&water.vertices),
-                        wgpu::BufferUsages::VERTEX,
-                    ),
-                    indices: buffer(
-                        "water-far-indices",
-                        bytemuck::cast_slice(&water.indices),
-                        wgpu::BufferUsages::INDEX,
-                    ),
-                    count: water.indices.len() as u32,
-                    bounds_min,
-                    bounds_max,
-                },
+            let sheet = FarSheet::upload(
+                device,
+                std::sync::Arc::as_ptr(mesh) as usize,
+                &water.vertices,
+                &water.indices,
             );
+            self.far.insert(*key, sheet);
         }
     }
 
@@ -656,6 +724,19 @@ impl WaterGpu {
     ) {
         debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
         self.sync_far(device, frame.far);
+        self.sync_still(device, frame.still);
+        let water_at = water as *const Water as usize;
+        if water_at != self.synced_water {
+            // Another water than the buffers hold: its revisions say nothing
+            // about them.
+            self.buffers = None;
+            self.surface_bind = None;
+            self.ground_bind = None;
+            self.synced_boundary = u64::MAX;
+            self.synced_topology = u64::MAX;
+            self.corners.clear();
+            self.synced_water = water_at;
+        }
         let ext = frame.scene_texture.size();
         let size = [ext.width.max(1), ext.height.max(1)];
         self.ensure_targets(device, size, main_depth);
@@ -693,13 +774,19 @@ impl WaterGpu {
             let xz = glam::Vec2::new(frame.eye.x, frame.eye.z);
             sea.level + sea.incoming(xz, water.sea_time(), water.sea_depth())
         });
-        let (eye_surface, eye_under) = match (sample, open_sea) {
+        // Still water round the eye (a pool in a cave the camera dips into).
+        let still_eye = frame.still.iter().find_map(|(_, w)| {
+            let depth = w.depth_at(frame.eye.x, frame.eye.z).filter(|d| *d > 0.0)?;
+            let y = w.level();
+            (frame.eye.y > y - depth - 0.5 && frame.eye.y < y + 3.0).then_some(y)
+        });
+        let (eye_surface, eye_under) = match (sample, open_sea.or(still_eye)) {
             (_, Some(y)) => (y, if frame.eye.y < y { 1.0 } else { 0.0 }),
             (Some(s), _) if s.submerged() => (s.surface_y, 1.0),
             (Some(s), _) => (s.surface_y, 0.0),
             (None, None) => (frame.eye.y - 1e4, 0.0),
         };
-        let in_water = sample.is_some() || open_sea.is_some();
+        let in_water = sample.is_some() || open_sea.is_some() || still_eye.is_some();
         let need_under = eye_surface > frame.eye.y - 2.0 && in_water;
 
         // Frustum-cull the simulated region, open sea, and far water sheets
@@ -728,7 +815,13 @@ impl WaterGpu {
                     .frustum
                     .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
         });
-        if !region_in_frustum && !sea_visible && !any_far_visible && !need_under {
+        let any_still_visible = self.still.values().any(|s| s.visible(frame.frustum));
+        if !region_in_frustum
+            && !sea_visible
+            && !any_far_visible
+            && !any_still_visible
+            && !need_under
+        {
             return;
         }
 
@@ -788,7 +881,7 @@ impl WaterGpu {
         };
 
         let region_visible = region_in_frustum && (on_gpu || !self.draw.is_empty());
-        let any_surface = region_visible || sea_visible || any_far_visible;
+        let any_surface = region_visible || sea_visible || any_far_visible || any_still_visible;
         if !any_surface && !need_under {
             return;
         }
@@ -837,6 +930,7 @@ impl WaterGpu {
                 water.time() as f32,
                 look.reflections.clamp(0.0, 1.0),
             ],
+            ocean: ocean_band(water.sea(), water.sea_time()),
             swell: {
                 let mut out = [[0.0; 4]; SWELLS];
                 if let Some(sea) = water.sea() {
@@ -1029,6 +1123,18 @@ impl WaterGpu {
                     pass.draw_indexed(0..sheet.count, 0, 0..1);
                 }
             }
+            // Still water the game placed, inside the region too.
+            if any_still_visible {
+                pass.set_pipeline(&self.still_pipeline);
+                for sheet in self.still.values() {
+                    if !sheet.visible(frame.frustum) {
+                        continue;
+                    }
+                    pass.set_vertex_buffer(0, sheet.vertices.slice(..));
+                    pass.set_index_buffer(sheet.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..sheet.count, 0, 0..1);
+                }
+            }
         }
 
         // 3. Under water: fog by distance through water.
@@ -1054,6 +1160,19 @@ impl WaterGpu {
             pass.draw(0..3, 0..1);
         }
     }
+}
+
+/// A one-cell, dry water far away: what the pass is given in a frame with
+/// still water and no simulation.
+pub(super) fn still_only_water() -> Water {
+    let region = crate::water::WaterRegion::new(
+        glam::Vec2::splat(-1.0e6),
+        glam::Vec2::splat(-1.0e6 + 1.0),
+        1.0,
+        -1.0,
+        1.0,
+    );
+    Water::new(region, &crate::water::HeightMapTerrain(|_, _| 0.5))
 }
 
 fn compute_region_y_bounds(water: &Water) -> [f32; 2] {
@@ -1091,6 +1210,7 @@ struct WaterParams {
     sea: vec4<f32>,
     region_max: vec4<f32>,
     swell: array<vec4<f32>, 4>,
+    ocean: vec4<f32>,
 };
 
 // Incoming swell above sea level at `p` (matches water::Sea::incoming);
@@ -1108,7 +1228,7 @@ fn swell_at(p: vec2<f32>, fade_len: f32) -> vec3<f32> {
         let a = radians(s.z);
         let k = vec2<f32>(sin(a), cos(a)) * (omega / c);
         let wavelength = 6.2831853 / length(k);
-        let amp = 0.5 * s.x * smoothstep(0.5 * wavelength, 0.25 * wavelength, fade_len);
+        let amp = 0.5 * s.x * (1.0 - smoothstep(0.25 * wavelength, 0.5 * wavelength, fade_len));
         let phase = omega * t - dot(k, p) + f32(i) * 1.3;
         out += vec3<f32>(amp * cos(phase), amp * sin(phase) * k);
     }
@@ -1492,6 +1612,26 @@ fn vs_sea(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> V
     return out;
 }
 
+// Between the physical swell and the small flow ripples, keep a band
+// of crossed wind waves. Evaluate slopes in metres on both sides of the
+// simulation boundary. The longest crests bend around drifting gusts.
+fn wind_sea(p: vec2<f32>, t: f32, footprint: f32) -> vec2<f32> {
+    let along = wp.ocean.xy;
+    let across = vec2<f32>(-along.y, along.x);
+    let q = vec2<f32>(dot(p, along), dot(p, across));
+    let gust = sin(q * vec2<f32>(0.051, 0.087) + q.yx * 0.032 - t * vec2<f32>(0.31, 0.13));
+    let d = q + gust.yx * vec2<f32>(3.7, 2.4);
+    // Four directions in the swell frame. Deep-water dispersion, w^2 = g k.
+    let x = vec4<f32>(0.980, 0.819, 0.643, 0.342);
+    let z = vec4<f32>(0.199, -0.574, 0.766, -0.940);
+    let lengths = vec4<f32>(31.7, 20.3, 13.1, 8.4);
+    let k = vec4<f32>(6.2831853) / lengths;
+    let phase = k * (x * d.x + z * d.y) - sqrt(9.81 * k) * t;
+    let visible = 1.0 - smoothstep(vec4<f32>(0.16), vec4<f32>(0.49), vec4<f32>(footprint) / lengths);
+    let slope = cos(phase) * visible * (0.032 + 0.008 * gust.x);
+    return along * dot(x, slope) + across * dot(z, slope);
+}
+
 // Slope of a handful of travelling deep-water waves around the wind.
 // `footprint` is the size of a pixel on the surface: waves much shorter
 // than that only alias, so they fade out.
@@ -1554,7 +1694,11 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
     var q = uv;
     for (var i = 0; i < 6; i++) {
         if scene_depth(q * wp.screen.xy) <= 0.0 {
-            return vec4<f32>(textureSampleLevel(refract_tex, lin, q, 0.0).rgb, 1.0);
+            // A summit touching the top edge can hide the last pixel of sky
+            // in a single column. Ease out before that column becomes a dark
+            // cord down the whole reflection. The last search step fades too.
+            let weight = smoothstep(0.002, 0.13, q.y) * (1.0 - smoothstep(3.0, 5.0, f32(i)));
+            return vec4<f32>(textureSampleLevel(refract_tex, lin, q, 0.0).rgb, weight);
         }
         q.y = max(q.y - 0.08, 0.002);
     }
@@ -1562,8 +1706,12 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
 }
 
 // Screen-space reflection: march the reflected ray against the scene depth.
-// Returns colour and confidence (0 = fall back to the sky).
-fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
+// Resolve uncertain hits against the same sky as a miss.
+fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    // The last march step used to leave a hard dark shelf parallel to
+    // every coast. Lose confidence before reaching the end of the ray.
+    let screen = screen_sky(r);
+    let sky = mix(fallback, screen.rgb, screen.a);
     var t = 0.4;
     for (var i = 0; i < 28; i++) {
         let q = p + r * t;
@@ -1583,13 +1731,9 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
             let scene_dist = distance(u.eye, s);
             if ray_dist > scene_dist && ray_dist - scene_dist < t * 0.35 + 0.3 {
                 let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-                let conf = smoothstep(0.0, 0.08, edge);
+                let confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(21.0, 27.0, f32(i)));
                 let hit = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
-                let sky = screen_sky(r);
-                if sky.w > 0.0 {
-                    return vec4<f32>(mix(sky.rgb, hit, conf), 1.0);
-                }
-                return vec4<f32>(hit, conf);
+                return mix(sky, hit, confidence);
             }
         } else if t > 30.0 {
             // Reached open sky: nothing nearer is reflected. The sky is at
@@ -1600,7 +1744,7 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
         }
         t *= 1.22;
     }
-    return screen_sky(r);
+    return sky;
 }
 
 fn scene_light() -> SceneLight {
@@ -1639,7 +1783,7 @@ fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
     let sky = screen_sky(r);
     let fresnel = 0.02 + 0.98 * pow(max(1.0 - max(v.y, 0.0), 0.0), 5.0);
     if sky.w > 0.0 {
-        color = mix(color, sky.rgb, fresnel * smoothstep(0.7, 1.0, wet) * 0.15);
+        color = mix(color, sky.rgb, fresnel * sky.w * smoothstep(0.7, 1.0, wet) * 0.15);
     }
     return vec4<f32>(color, 1.0);
 }
@@ -1660,7 +1804,7 @@ fn vs_far(@location(0) v: vec4<f32>) -> VsOut {
 
 @fragment
 fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
-    return water_colour(in);
+    return water_colour(in, true);
 }
 
 // The far sheets stop where the simulated region draws the water itself.
@@ -1670,10 +1814,10 @@ fn fs_far(in: VsOut) -> @location(0) vec4<f32> {
     if wp.region.w > 0.0 && all(q > wp.region.xy) && all(q < wp.region_max.xy) {
         discard;
     }
-    return water_colour(in);
+    return water_colour(in, false);
 }
 
-fn water_colour(in: VsOut) -> vec4<f32> {
+fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
     let p = in.world_p;
     let pix = in.clip.xy;
     let uv = pix * wp.screen.zw;
@@ -1706,7 +1850,21 @@ fn water_colour(in: VsOut) -> vec4<f32> {
         * calm_shallow * clamp(1.0 - dist / 600.0, 0.15, 1.0);
     // Pixel size on the surface, stretched at grazing angles.
     let footprint = dist * 1.2 * wp.screen.w / max(abs(v.y), 0.08);
-    let g = flowing_ripples(p.xz, in.flow, t, max(wp.look.x, 0.3), footprint) * strength;
+    let len = max(wp.look.x, 0.3);
+    var g = flowing_ripples(p.xz, in.flow, t, len, footprint) * strength;
+    var unresolved = 0.0;
+    if sea_surface && wp.ocean.z > 0.0 && wp.scatter.w > 0.0 {
+        // Leave inland water, films and the swash to the simulation.
+        let level = 1.0 - smoothstep(wp.ocean.w, wp.ocean.w + 0.8, abs(p.y - wp.sea.x));
+        let sea = wp.ocean.z * level * smoothstep(0.25, 2.0, min(pix_depth, in.depth));
+        let energy = sea * min(1.0, wp.scatter.w) * (0.58 + 0.42 * u.wind);
+        if energy > 0.0 {
+            g += energy * wind_sea(p.xz, t, footprint);
+            // Once the short waves no longer resolve, leave their roughness
+            // in the reflection and glint instead of reverting to a mirror.
+            unresolved = energy * smoothstep(0.08, 0.52, footprint / len);
+        }
+    }
     var n = normalize(vec3<f32>(-(in.grad.x + g.x), 1.0, -(in.grad.y + g.y)));
     let light = scene_light();
     let l = light.dir;
@@ -1741,10 +1899,10 @@ fn water_colour(in: VsOut) -> vec4<f32> {
         // Reflection: screen-space where possible, sky elsewhere.
         var r = reflect(-v, n);
         r.y = abs(r.y);
-        let rough = wp.absorption.w;
+        let rough = min(1.0, wp.absorption.w + unresolved * 0.19);
         let sky = sky_radiance(r, rough, light) * u.ambient * u.env_strength;
-        let ssr = reflect_ray(p + n * 0.05, r);
-        let refl = mix(sky, ssr.rgb, ssr.a);
+        let reflected = reflect_ray(p + n * 0.05, r, sky);
+        let refl = mix(reflected, sky, 0.60 * unresolved);
         let nv = max(dot(n, v), 0.0);
         // A film over grass and stones is broken up, not a mirror.
         let sheet = smoothstep(0.02, 0.3, min(in.depth, pix_depth));
@@ -1884,3 +2042,32 @@ fn fs_full(@builtin(position) pos: vec4<f32>) -> Out {
     return out;
 }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::water::{Sea, Swell};
+
+    #[test]
+    #[ignore = "full"]
+    fn ocean_band_follows_swell_and_both_sea_meshes_share_the_surface() {
+        let sea = Sea::calm(3.);
+        assert_eq!(ocean_band(None, 60.), [0.; 4]);
+        assert_eq!(ocean_band(Some(&sea), 60.), [0.; 4]);
+        let sea = sea.with_swell(Swell {
+            height: 0.5,
+            period: 7.,
+            direction_deg: 90.,
+        });
+        assert_eq!(ocean_band(Some(&sea), 0.)[2], 0.);
+        let [x, z, strength, reach] = ocean_band(Some(&sea), sea.ramp_seconds);
+        assert!(x > 0.999 && z.abs() < 1e-5);
+        assert_eq!((strength, reach), (1., 0.5));
+        assert_eq!(SURFACE_WGSL.matches("wind_sea(p.xz,").count(), 1);
+        assert!(SURFACE_WGSL.contains("return water_colour(in, false)"));
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{COMMON_WGSL}{SURFACE_WGSL}",
+            super::super::pipeline::scene_shader_prefix()
+        ));
+    }
+}

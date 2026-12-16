@@ -673,10 +673,35 @@ impl<'a> SkinUi<'a> {
         color: Option<Rgbaf>,
         alpha: f32,
     ) -> Rect {
+        let plain = crate::labels::NameLook::PLAIN;
+        self.text_look(xf, at, align, text, st, color, alpha, &plain)
+    }
+
+    /// [`Self::text_with`] in a [`NameLook`](crate::labels::NameLook):
+    /// bigger, bold, slanted or edged (the target frame's name).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn text_look(
+        &self,
+        xf: Xf,
+        at: Pos2,
+        align: Align2,
+        text: &str,
+        st: &TextStyle,
+        color: Option<Rgbaf>,
+        alpha: f32,
+        look: &crate::labels::NameLook,
+    ) -> Rect {
         let sx = self.to_screen(xf);
-        let galley =
+        let galley = if look.is_plain() {
             self.painter
-                .layout_no_wrap(text.to_owned(), self.font(st, xf), Color32::WHITE);
+                .layout_no_wrap(text.to_owned(), self.font(st, xf), Color32::WHITE)
+        } else {
+            let mut font = self.font(st, xf);
+            font.size *= look.scale;
+            let mut job = LayoutJob::simple_singleline(text.to_owned(), font, Color32::WHITE);
+            job.sections[0].format.italics = look.italic;
+            self.painter.layout_job(job)
+        };
         let size = galley.size() / sx.s.max(1e-4);
         let top_left = at
             - vec2(
@@ -687,10 +712,11 @@ impl<'a> SkinUi<'a> {
         if alpha <= 0.002 {
             return rect;
         }
-        self.galley_at(sx, top_left, galley, st, color, alpha);
+        self.galley_at(sx, top_left, galley, st, color, alpha, look);
         rect
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn galley_at(
         &self,
         sx: Xf,
@@ -699,6 +725,7 @@ impl<'a> SkinUi<'a> {
         st: &TextStyle,
         color: Option<Rgbaf>,
         alpha: f32,
+        look: &crate::labels::NameLook,
     ) {
         let pos = sx.apply(top_left);
         let angle = sx.angle();
@@ -709,22 +736,71 @@ impl<'a> SkinUi<'a> {
             t.angle = angle;
             Shape::Text(t)
         };
+        // Bold: every stamp again a little to the right (along the text).
+        let bold = if look.bold {
+            (st.size * look.scale * 0.055 * sx.s).max(0.75)
+        } else {
+            0.0
+        };
+        let stamp = |off: Vec2, c: Color32| {
+            self.painter.add(shape(pos + off, c));
+            if bold > 0.0 {
+                self.painter.add(shape(pos + off + rot(vec2(bold, 0.0)), c));
+            }
+        };
+        let ring = |r: f32, c: Color32| {
+            let n = if r < 1.6 { 8 } else { 16 };
+            for k in 0..n {
+                let a = TAU * k as f32 / n as f32;
+                stamp(vec2(a.cos() * r, a.sin() * r), c);
+            }
+        };
         if let Some(sh) = st.shadow {
             let o = rot(vec2(0.0, st.size * 0.1 * sx.s));
-            self.painter
-                .add(shape(pos + o, paint::to_color32(sh, alpha)));
+            stamp(o, paint::to_color32(sh, alpha));
+        }
+        // The edge goes outside the style's own outline (the dark line).
+        let gap = if st.outline.is_some() {
+            st.outline_width * sx.s
+        } else {
+            0.0
+        };
+        if let Some(e) = look.edge {
+            let k = st.size * look.scale * sx.s / 14.0;
+            let gap = gap.max(k * crate::labels::EDGE_GAP);
+            let outer = gap + k * e.width;
+            let edge = crate::hud::color32(e.color, alpha);
+            let glow = k * e.glow;
+            for step in 1..=3 {
+                if glow > 0.0 {
+                    ring(outer + glow * step as f32 / 3.0, edge.gamma_multiply(0.22));
+                }
+            }
+            let mut r = gap.max(0.5);
+            while r < outer + 0.5 {
+                ring(r.min(outer), edge);
+                r += 1.0;
+            }
         }
         if let Some(ol) = st.outline {
             let r = st.outline_width * sx.s;
             let c = paint::to_color32(ol, alpha);
-            for k in 0..12 {
-                let a = TAU * k as f32 / 12.0;
-                self.painter
-                    .add(shape(pos + vec2(a.cos() * r, a.sin() * r), c));
+            if look.is_plain() {
+                for k in 0..12 {
+                    let a = TAU * k as f32 / 12.0;
+                    self.painter
+                        .add(shape(pos + vec2(a.cos() * r, a.sin() * r), c));
+                }
+            } else {
+                let mut rr = 0.5f32;
+                while rr < r + 0.5 {
+                    ring(rr.min(r), c);
+                    rr += 1.0;
+                }
             }
         }
         let fill = color.unwrap_or(st.color);
-        self.painter.add(shape(pos, paint::to_color32(fill, alpha)));
+        stamp(Vec2::ZERO, paint::to_color32(fill, alpha));
     }
 
     /// Wrapped text in a box; each word can have its own alpha (ink that

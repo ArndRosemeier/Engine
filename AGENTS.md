@@ -542,6 +542,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Leave a session for the menu, or switch characters, without starting the program again: the scene goes, settings stay, old ids name nothing (`World::reset`) | README "Back to the menu without restarting" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |
+| Still water in a cave, cistern or basin: a pool at one level that nothing drains, drawn like the lakes and swum in (`StillWater::fill`, `World::add_still_water`) | README "Still water in caves, cisterns and basins", `examples/glow_cave` |
 | Water that pours, fills basins and follows a gravity field (3D) | `examples/fluids` |
 | Stone and other surfaces that hold up from close by | `examples/materials_up_close` |
 | Auto exposure: eyes that adjust to dark tunnels and bright sun | `examples/eye_adaptation` |
@@ -693,6 +694,14 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   run repeats exactly: a new time budget or a result taken from another
   thread needs a `crate::verify::steady_frames()` branch that does all of the
   work at once (README "Verify runs").
+- The renderer reads a frame's camera and settings from the `View`
+  (`engine/src/view.rs`, passed down as `vw`), which `app.rs` copies out of
+  the world once a frame, before the renderer takes the world's changes.
+  Never `world.<setting>()` in `engine/src/render/`: one frame then uses one
+  set of settings from its first step to its last pass. A new setting the
+  renderer needs is a field of `View`, filled in `World::view`, with a
+  getter of the world's name. What depends on an entity or a space (a mesh,
+  a room, a portal's plane) is still looked up in the world there.
 - `World`'s methods live in `engine/src/world_<topic>.rs` (spawn,
   physics, hierarchy, animation, lighting, sky, terrain, ...) and the
   renderer's in `engine/src/render/renderer_<topic>.rs` (setup, sync,

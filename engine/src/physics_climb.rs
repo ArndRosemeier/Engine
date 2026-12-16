@@ -14,7 +14,9 @@ use rapier3d::prelude::QueryFilterFlags;
 /// Gravity is off. At the top, or at a face lower than its head, it pulls
 /// itself up onto the ledge over `mantle_s`; at the bottom its feet find
 /// the ground and it lets go; [`crate::world::World::jump`] pushes off,
-/// and [`crate::world::World::let_go`] drops it.
+/// and [`crate::world::World::let_go`] drops it. After a push off or a
+/// let go it takes no new hold until it is down on walkable ground or
+/// afloat ([`CharacterState::off_wall`]), whatever it walks into.
 ///
 /// Only faces wider than `min_width` count, so posts, trunks and thin
 /// railings are not walls; moving bodies (crates, doors, other
@@ -172,6 +174,11 @@ impl Physics {
         if c.hold.is_some() || c.spec.up != CharacterUp::Y {
             return;
         }
+        if c.loose {
+            // Fell off a wall: no new hold before the ground (or water).
+            self.characters.get_mut(&id).expect("character").pressing_s = 0.0;
+            return;
+        }
         let steep = climb.min_steep_deg.to_radians().cos() + 1e-4;
         let walk = c.walk.with_y(0.0);
         let into = walk.normalize_or_zero();
@@ -256,8 +263,10 @@ impl Physics {
                     c.hold = None;
                     c.jump = None;
                     c.fall = normal * 2.5 + Vec3::Y * speed * 0.5;
+                    c.loose = true;
                     c.state.climbing = false;
                     c.state.wall_normal = Vec3::ZERO;
+                    c.state.off_wall = true;
                     return false;
                 }
                 let into = -normal;
@@ -393,8 +402,10 @@ impl Physics {
         let c = self.characters.get_mut(&id).ok_or_else(not_a_character)?;
         if matches!(c.hold, Some(Hold::Wall { .. })) {
             c.hold = None;
+            c.loose = true;
             c.state.climbing = false;
             c.state.wall_normal = Vec3::ZERO;
+            c.state.off_wall = true;
         }
         c.pressing_s = 0.0;
         Ok(())
