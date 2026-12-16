@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.363 (2026-12-16)
+
+- Legs no longer vanish above leg armour, a tunic or a robe: dressing cuts inner cloth only where outer layers hide it in every checked pose
+
 ## 0.362 (2026-12-16)
 
 - Still water: the shore ring under the ground never carries a pool's water into a hollow just past a thin ridge

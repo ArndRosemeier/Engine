@@ -1412,7 +1412,12 @@ on the skin takes the skin's own weights (the two move as one), loose cloth
 (a skirt between the legs, a wide sleeve) blends smoothly between those parts,
 skin and inner garments an outer one covers are not drawn (except near its
 hem, cuffs and collar), and with `.checked_in(clips, steps)` whatever still
-comes through in the body's own clips is left out too. `dress::clipping`
+comes through in the body's own clips is left out too, but only where
+the outer layers hide it in every checked pose: hose that comes through a
+greave's rim in a stride stays drawn where the leg bends out above it
+(the skin under it is already cut, so leaving it out would show a hole
+through the leg), unless another garment layer lies just beneath it.
+`dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).
 ```rust,ignore

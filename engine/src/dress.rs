@@ -602,23 +602,81 @@ impl Dresser {
         // drawn, but still holds the cloth together (a tunic's skirt hangs
         // from its body under a jerkin).
         let rig = crate::cloth::ClothRig::of(&model, &layers);
-        for (mi, m) in model.meshes.iter_mut().enumerate() {
-            let (c, t) = (covered.get(&mi), through.get(&mi));
-            if c.is_none_or(|c| c.is_empty()) && t.is_none_or(|t| t.is_empty()) {
-                continue;
-            }
-            let kept: Vec<u32> = m
+        // What would be left out of each inner garment, and of that what is
+        // out in the open in some pose (where a leg strides out of a skirt or
+        // bends out of a greave's top): that stays, or one sees through the leg.
+        let mut cut: HashMap<usize, Vec<bool>> = HashMap::new();
+        for (&mi, c) in &covered {
+            let t = through.get(&mi);
+            let faces = model.meshes[mi]
                 .indices
                 .chunks_exact(3)
-                .filter(|tri| {
-                    let all_covered = c.is_some_and(|c| tri.iter().all(|v| c.contains(v)));
-                    let any_through = t.is_some_and(|t| tri.iter().any(|v| t.contains(v)));
-                    !all_covered && !any_through
+                .map(|tri| {
+                    tri.iter().all(|v| c.contains(v))
+                        || t.is_some_and(|t| tri.iter().any(|v| t.contains(v)))
                 })
-                .flatten()
-                .copied()
                 .collect();
-            m.indices = kept;
+            cut.insert(mi, faces);
+        }
+        for (&mi, t) in &through {
+            cut.entry(mi).or_insert_with(|| {
+                model.meshes[mi]
+                    .indices
+                    .chunks_exact(3)
+                    .map(|tri| tri.iter().any(|v| t.contains(v)))
+                    .collect()
+            });
+        }
+        model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
+        let (open, crossed) = self.open_in_poses(&model, &layers, &cut)?;
+        // A face that comes through an outer layer in one pose and is out in
+        // the open in another: left in, it pokes through; left out, one sees
+        // through the leg. It goes, and the layer under it stays there.
+        let mut conflicts: Vec<(usize, u32, f32, Vec3)> = vec![];
+        for (&mi, faces) in &cut {
+            let (open, crossed, t) = (&open[&mi], &crossed[&mi], through.get(&mi));
+            let Some(layer) = layers.iter().find(|l| l.mesh == mi).map(|l| l.layer) else {
+                continue;
+            };
+            let m = &model.meshes[mi];
+            for (tri, &c) in m.indices.chunks_exact(3).zip(faces) {
+                let conflict = c
+                    && tri.iter().any(|&v| open[v as usize])
+                    && (tri.iter().any(|&v| crossed[v as usize])
+                        || t.is_some_and(|t| tri.iter().any(|v| t.contains(v))));
+                if conflict {
+                    conflicts.extend(
+                        tri.iter()
+                            .filter(|&&v| open[v as usize])
+                            .map(|&v| (mi, v, layer, m.positions[v as usize])),
+                    );
+                }
+            }
+        }
+        let (backing, backed) = backing(&model, &layers, &conflicts);
+        for (mi, faces) in cut {
+            let (open, crossed, t) = (&open[&mi], &crossed[&mi], through.get(&mi));
+            let keep = backing.get(&mi);
+            let m = &mut model.meshes[mi];
+            m.indices = m
+                .indices
+                .chunks_exact(3)
+                .zip(faces)
+                .filter(|(tri, cut)| {
+                    let any = |f: &dyn Fn(u32) -> bool| tri.iter().any(|&v| f(v));
+                    let is_open = any(&|v| open[v as usize]);
+                    let came_through = any(&|v| crossed[v as usize])
+                        || t.is_some_and(|t| any(&|v| t.contains(&v)));
+                    let backs = keep.is_some_and(|k| any(&|v| k[v as usize]));
+                    // Left out only where every corner has cloth under it.
+                    let bare = tri
+                        .iter()
+                        .any(|&v| open[v as usize] && !backed.contains(&(mi, v)));
+                    // Backing that would come through itself is not kept.
+                    !cut || (backs && !came_through) || (is_open && (!came_through || bare))
+                })
+                .flat_map(|(tri, _)| tri.iter().copied())
+                .collect();
         }
         for (mi, removed) in removed {
             let m = &mut model.meshes[mi];
@@ -630,8 +688,136 @@ impl Dresser {
                 .flat_map(|(tri, _)| tri.iter().copied())
                 .collect();
         }
-        model.cloth = (!rig.is_empty()).then(|| std::sync::Arc::new(rig));
         Ok((model, layers))
+    }
+
+    /// Per mesh in `cut` (faces to leave out of an inner garment), which of
+    /// those faces' vertices are out in the open in a checked pose: neither
+    /// under a mesh of a layer further out (a face within the cover reach
+    /// straight out) nor just through one (its face behind, within
+    /// [`THROUGH_REACH`]). Left out there, they would leave a hole.
+    fn open_in_poses(
+        &self,
+        model: &AnimatedModel,
+        layers: &[Layered],
+        cut: &HashMap<usize, Vec<bool>>,
+    ) -> EngineResult<(FaceFlags, FaceFlags)> {
+        let mut open: HashMap<usize, Vec<bool>> = cut
+            .keys()
+            .map(|&mi| (mi, vec![false; model.meshes[mi].positions.len()]))
+            .collect();
+        // (mesh, its layer, the vertices to look at).
+        let mut look: Vec<(usize, f32, Vec<u32>)> = vec![];
+        for (&mi, faces) in cut {
+            let Some(l) = layers.iter().find(|l| l.mesh == mi) else {
+                continue;
+            };
+            let mut want = vec![false; model.meshes[mi].positions.len()];
+            for (tri, &c) in model.meshes[mi].indices.chunks_exact(3).zip(faces) {
+                if c {
+                    for &v in tri {
+                        want[v as usize] = true;
+                    }
+                }
+            }
+            let list: Vec<u32> = (0..want.len() as u32)
+                .filter(|&v| want[v as usize])
+                .collect();
+            if !list.is_empty() {
+                look.push((mi, l.layer, list));
+            }
+        }
+        let Some(lowest) = look.iter().map(|l| l.1).min_by(|a, b| a.total_cmp(b)) else {
+            let crossed = open.clone();
+            return Ok((open, crossed));
+        };
+        let outers: Vec<(usize, f32)> = layers
+            .iter()
+            .filter(|l| l.layer > lowest)
+            .map(|l| (l.mesh, l.layer))
+            .collect();
+        let mut checks: Vec<(&str, Vec<f32>)> = vec![];
+        for (clip, steps) in &self.style.check_clips {
+            if let Some(c) = model.find_clip(clip) {
+                let n = (*steps).max(1);
+                checks.push((
+                    clip,
+                    (0..n).map(|k| c.duration * k as f32 / n as f32).collect(),
+                ));
+            }
+        }
+        let list: Vec<(&str, &[f32])> = checks.iter().map(|(c, t)| (*c, t.as_slice())).collect();
+        // As drawn: loose cloth where the cloth simulation puts it.
+        let times = shown_poses(model, &list, "dress", true)?;
+        let reach = self.style.cover_reach;
+        let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, bool)> {
+            let posed: Vec<(f32, Posed, TriGrid)> = outers
+                .iter()
+                .map(|&(mi, layer)| {
+                    let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
+                    let g = TriGrid::new(&p, THROUGH_REACH);
+                    (layer, p, g)
+                })
+                .collect();
+            let mut found = vec![];
+            for (mi, layer, list) in &look {
+                let m = &model.meshes[*mi];
+                // Straight out of the posed surface: a vertex normal may be
+                // off where a seam folds (a crotch).
+                let here = Posed::skinned(m, mats, cloth.get(mi));
+                let mut out = vec![Vec3::ZERO; here.p.len()];
+                for t in &here.tris {
+                    let [a, b, c] = t.map(|v| here.p[v as usize]);
+                    let f = (b - a).cross(c - a);
+                    for &v in t {
+                        out[v as usize] += f;
+                    }
+                }
+                for &v in list {
+                    let p = here.p[v as usize];
+                    let n = out[v as usize]
+                        .try_normalize()
+                        .unwrap_or(here.n[v as usize]);
+                    let outer = || posed.iter().filter(|o| o.0 > *layer);
+                    let hidden = outer().any(|(_, o, g)| {
+                        g.hit(o, p - n * 1e-4, n, reach).is_some()
+                            || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
+                    });
+                    if !hidden {
+                        found.push((*mi, v, true));
+                    } else if outer().any(|(_, o, g)| {
+                        g.hit_where(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
+                            .is_some()
+                    }) {
+                        found.push((*mi, v, false));
+                    }
+                }
+            }
+            found
+        };
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, 8)
+            .min((times.len() / 4).max(1));
+        let chunk = times.len().div_ceil(threads).max(1);
+        let found: Vec<(usize, u32, bool)> = std::thread::scope(|s| {
+            let handles: Vec<_> = times
+                .chunks(chunk)
+                .map(|part| s.spawn(|| part.iter().flat_map(measure).collect::<Vec<_>>()))
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("an exposure thread panicked"))
+                .collect()
+        });
+        let mut crossed = open.clone();
+        for (mi, v, is_open) in found {
+            let map = if is_open { &mut open } else { &mut crossed };
+            if let Some(o) = map.get_mut(&mi) {
+                o[v as usize] = true;
+            }
+        }
+        Ok((open, crossed))
     }
 
     /// Works out one pair on a model of just these meshes.
@@ -2517,6 +2703,71 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
     hidden
 }
 
+/// How close (metres, at rest) the layer under a face left out where it
+/// sometimes shows ([`Dresser::dress_garments`]) must be to back it.
+const BACKING: f32 = 0.1;
+
+/// A flag per vertex (or face) of each mesh, by mesh index.
+type FaceFlags = HashMap<usize, Vec<bool>>;
+
+/// Per mesh, the vertices that back `conflicts` ((mesh, vertex, layer, rest
+/// point) of faces left out where they sometimes show): those of the nearest
+/// garment layer under each point, within [`BACKING`]; they stay drawn. And
+/// which conflict points have such a layer (skin never backs: it is under
+/// everything and comes through what it is left in under).
+fn backing(
+    model: &AnimatedModel,
+    layers: &[Layered],
+    conflicts: &[(usize, u32, f32, Vec3)],
+) -> (FaceFlags, std::collections::HashSet<(usize, u32)>) {
+    let mut keep: HashMap<usize, Vec<bool>> = HashMap::new();
+    let mut backed = std::collections::HashSet::new();
+    if conflicts.is_empty() {
+        return (keep, backed);
+    }
+    // (mesh, layer, vertex) of the garment points in each grid cell.
+    type Cell = Vec<(usize, f32, u32)>;
+    let mut cells: HashMap<(i32, i32, i32), Cell> = HashMap::new();
+    for l in layers.iter().filter(|l| l.layer > 0.0) {
+        let m = &model.meshes[l.mesh];
+        for (v, p) in m.positions.iter().enumerate() {
+            cells
+                .entry(key(*p, BACKING))
+                .or_default()
+                .push((l.mesh, l.layer, v as u32));
+        }
+    }
+    for &(cm, cv, layer, p) in conflicts {
+        let (cx, cy, cz) = key(p, BACKING);
+        let mut near: Vec<(usize, f32, u32)> = vec![];
+        for x in cx - 1..=cx + 1 {
+            for y in cy - 1..=cy + 1 {
+                for z in cz - 1..=cz + 1 {
+                    for &(mi, l, v) in cells.get(&(x, y, z)).map_or(&[][..], |c| c.as_slice()) {
+                        if l < layer
+                            && model.meshes[mi].positions[v as usize].distance(p) <= BACKING
+                        {
+                            near.push((mi, l, v));
+                        }
+                    }
+                }
+            }
+        }
+        let Some(top) = near.iter().map(|n| n.1).max_by(|a, b| a.total_cmp(b)) else {
+            continue;
+        };
+        backed.insert((cm, cv));
+        for (mi, l, v) in near {
+            if l == top {
+                keep.entry(mi)
+                    .or_insert_with(|| vec![false; model.meshes[mi].positions.len()])
+                    [v as usize] = true;
+            }
+        }
+    }
+    (keep, backed)
+}
+
 /// Leaves out the triangles all of whose vertices are `hidden` (per layer).
 fn hide(meshes: &mut [SkinMesh], layers: &[Layered], hidden: &[Vec<bool>]) {
     for (l, hid) in layers.iter().zip(hidden) {
@@ -2894,6 +3145,31 @@ mod tests {
         let mut places = vec![];
         cloth.write_positions(&mut places);
         assert!(places.iter().flatten().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn hose_beside_a_greave_stays_where_the_leg_bends_out_of_it() {
+        // Hose over the whole limb, a stiff greave from just below the bend up.
+        // Bent, the hose comes through the greave at its rim; it may be left
+        // out under the greave, never past its rim, where nothing covers it.
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let hose = arm(vec![tube(0.056, 0.2, 1.8, sleeve_w, "hose")]);
+        let greave = arm(vec![tube(0.060, 0.95, 1.6, |_| [0.0, 1.0], "greave")]);
+        let style = DressStyle::skin(&["skin"]).checked_in(&["bend"], 12);
+        let mut dresser = Dresser::new(body, style).unwrap();
+        let (dressed, _) = dresser
+            .dress_garments(&[
+                Garment::new("hose", &hose, 1.0),
+                Garment::new("greave", &greave, 2.0).rigid(),
+            ])
+            .unwrap();
+        let m = &dressed.meshes[1];
+        let whole = &hose.meshes[0];
+        let below = |tri: &[u32]| tri.iter().any(|&v| whole.positions[v as usize].y < 0.94);
+        let want = whole.indices.chunks_exact(3).filter(|t| below(t)).count();
+        let kept = m.indices.chunks_exact(3).filter(|t| below(t)).count();
+        assert_eq!(kept, want, "hose left out past the greave's rim");
     }
 
     #[test]
