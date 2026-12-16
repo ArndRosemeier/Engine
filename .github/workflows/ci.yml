@@ -122,6 +122,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py --full
 
+      - name: Waterfall geometry, shader and cleanup (on demand)
+        if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
+        run: cargo test -p engine_waterfalls -- --include-ignored
+
       - name: Keep the vendored wgpu build
         if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
         shell: bash
@@ -249,6 +253,11 @@ jobs:
 
       - name: "great_tree (A crossing between two living trees)"
         run: python3 tools/verify.py great_tree --frames 8 --width 640 --height 360
+
+      - name: "waterfall (Three GPU-animated waterfalls with spray and plunge pools)"
+        env:
+          WATERFALL_VIEW: tour
+        run: python3 tools/verify.py waterfall --frames 15 --shots 3,6,9,12 --width 640 --height 360
 
       - name: Keep the reports and screenshots
         if: always()

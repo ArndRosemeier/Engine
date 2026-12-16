@@ -1,0 +1,164 @@
+//! Continuous waterfalls. Prepare geometry on a worker, register the material
+//! once per World, then install/unload as a unit. The GPU advances the sheet,
+//! foam, droplets and mist. The caller owns the river levels and physics.
+mod geometry;
+mod spray;
+
+use engine::prelude::*;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Waterfall {
+    /// Centre of the spill edge, in world metres.
+    pub lip: Vec3,
+    /// Horizontal direction (x,z) towards the lower basin.
+    pub direction: Vec2,
+    pub width: f32,
+    pub drop_m: f32,
+    /// Horizontal speed over the lip in m/s.
+    pub speed: f32,
+    pub seed: u32,
+}
+
+const GRAVITY: f32 = 9.81;
+
+impl Waterfall {
+    fn checked(mut self) -> EngineResult<Self> {
+        self.direction = self.direction.try_normalize().ok_or_else(|| {
+            EngineError::InvalidValue("waterfall needs a finite flow direction".into())
+        })?;
+        if !self.lip.is_finite()
+            || !(1.0..=180.).contains(&self.width)
+            || !(1.0..=300.).contains(&self.drop_m)
+            || !(0.3..=20.).contains(&self.speed)
+        {
+            return Err(EngineError::InvalidValue(
+                "waterfall needs a finite lip, width 1..180 m, drop 1..300 m and speed 0.3..20 m/s"
+                    .into(),
+            ));
+        }
+        Ok(self)
+    }
+
+    fn duration(self) -> f32 {
+        (2. * self.drop_m / GRAVITY).sqrt()
+    }
+    fn forward(self) -> Vec3 {
+        Vec3::new(self.direction.x, 0., self.direction.y)
+    }
+
+    /// Mean contact point. Foam, spray and the curtain all use this trajectory.
+    pub fn impact(self) -> EngineResult<Vec3> {
+        let s = self.checked()?;
+        Ok(s.lip + s.forward() * (s.duration() * s.speed) - Vec3::Y * s.drop_m)
+    }
+
+    /// Bake a spreading current and aerated wake into the receiving pool
+    /// on the same worker that builds the curtain.
+    pub fn plunge_pool(self, pool: StillWater) -> EngineResult<StillWater> {
+        let s = self.checked()?;
+        let at = s.impact()?;
+        if !pool
+            .surface_at(at.x, at.z)
+            .is_some_and(|y| (y - at.y).abs() <= 0.05)
+        {
+            return Err(EngineError::InvalidValue(
+                "waterfall must land on the pool surface (within 5 cm)".into(),
+            ));
+        }
+        let center = Vec2::new(at.x, at.z);
+        let radius = (s.drop_m.sqrt() * 2.8).clamp(3., 40.);
+        let side = s.direction.perp();
+        pool.with_surface_flow(|p| {
+            let d = p - center;
+            let nearest = side * d.dot(side).clamp(-s.width * 0.46, s.width * 0.46);
+            let delta = d - nearest;
+            let f = (1. - delta.length() / radius).clamp(0., 1.);
+            let flow = (delta + s.direction * 1.5).normalize_or_zero() * (f * 2.9);
+            (flow, (f * 1.24).min(1.))
+        })
+    }
+
+    pub fn prepare(self) -> EngineResult<PreparedFall> {
+        let s = self.checked()?;
+        let place = Place::at(s.lip.x, s.lip.y, s.lip.z)?
+            .yaw_deg(s.direction.x.atan2(s.direction.y).to_degrees())?;
+        let extent = s.width.max(s.drop_m).max(s.duration() * s.speed);
+        let levels = vec![
+            (geometry::build(s, false)?.prepare(), extent * 2.5 + 70.),
+            (geometry::build(s, true)?.prepare(), extent * 12. + 900.),
+        ];
+        let (emitters, mist) = spray::impact(s, s.impact()?);
+        Ok(PreparedFall {
+            levels,
+            place,
+            emitters,
+            mist,
+        })
+    }
+}
+
+pub struct PreparedFall {
+    levels: Vec<(PreparedMesh, f32)>,
+    place: Place,
+    emitters: [ParticleEmitter; 2],
+    mist: [FxVolume; 2],
+}
+
+/// Keep one of these per world. Different widths and seeds share a pipeline.
+pub struct WaterfallMaterial(CustomMaterialId);
+
+fn shader() -> CustomMaterial {
+    CustomMaterial::moving_sheet("Waterfall", include_str!("waterfall.wgsl"))
+}
+
+impl WaterfallMaterial {
+    pub fn register(world: &mut World) -> EngineResult<Self> {
+        Ok(Self(world.add_material(shader())?))
+    }
+    pub fn install(&self, world: &mut World, fall: PreparedFall) -> EngineResult<ActiveFall> {
+        let id = world.spawn_lod_prepared(fall.levels)?;
+        let mut active = ActiveFall {
+            id,
+            emitters: vec![],
+            mist: vec![],
+        };
+        let result = (|| -> EngineResult<()> {
+            for level in world.lod_levels(id)? {
+                world.set_casts_shadow(level, false)?;
+                world.set_custom_material(level, self.0)?;
+            }
+            world.set_lod_places(id, &[fall.place])?;
+            active.emitters = world.particles_mut().start_group(fall.emitters)?;
+            for v in fall.mist {
+                active.mist.push(world.fx_volumes_mut().spawn(v)?);
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            active.remove(world);
+            return Err(e);
+        }
+        Ok(active)
+    }
+}
+
+/// Remove this handle's resources when unloading a tile.
+#[must_use]
+pub struct ActiveFall {
+    id: LodId,
+    emitters: Vec<EmitterId>,
+    mist: Vec<FxVolumeId>,
+}
+
+impl ActiveFall {
+    pub fn remove(self, world: &mut World) {
+        world.particles_mut().stop_all(&self.emitters);
+        for id in self.mist {
+            world.fx_volumes_mut().remove(id);
+        }
+        world.despawn_lod(self.id);
+    }
+}
+
+#[cfg(test)]
+mod tests;

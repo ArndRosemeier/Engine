@@ -636,6 +636,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Bodies of water that are not lakes: a water spirit, a jet, a wave, an ooze made of blobs that melt together, refracting and foaming (FxLiquid, LiquidBlob) | `examples/liquid_shapes` |
 | Curved walkways, railings and branching supports | `examples/high_walk` |
 | Monumental trees with permanent terrace anchors | `examples/great_tree` |
+| Large waterfalls with moving curtains, foam and mist | `examples/waterfall` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

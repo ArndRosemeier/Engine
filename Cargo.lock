@@ -823,6 +823,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine_waterfalls"
+version = "0.1.0"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "epaint"
 version = "0.32.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3850,6 +3857,14 @@ version = "0.1.0"
 dependencies = [
  "engine",
  "glam 0.33.12",
+]
+
+[[package]]
+name = "waterfall"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "engine_waterfalls",
 ]
 
 [[package]]

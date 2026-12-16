@@ -175,7 +175,15 @@ struct FarSheet {
 }
 
 impl FarSheet {
-    fn upload(device: &wgpu::Device, mesh: usize, vertices: &[[f32; 4]], indices: &[u32]) -> Self {
+    fn upload<const N: usize>(
+        device: &wgpu::Device,
+        mesh: usize,
+        vertices: &[[f32; N]],
+        indices: &[u32],
+    ) -> Self
+    where
+        [f32; N]: bytemuck::Pod,
+    {
         use wgpu::util::DeviceExt;
         let buffer = |label, contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -403,8 +411,12 @@ impl WaterGpu {
             step_mode: wgpu::VertexStepMode::Vertex,
             attributes: &wgpu::vertex_attr_array![0 => Float32x4],
         }];
+        let still_vertex = [wgpu::VertexBufferLayout {
+            array_stride: 20,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Snorm8x4],
+        }];
         let surface_like = |label: &str, vs: &str, fs: &str, depth_write: bool| {
-            let far = vs == "vs_far";
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("water-surface-pipeline-layout"),
                 bind_group_layouts: &[scene_layout, &surface_layout],
@@ -416,7 +428,11 @@ impl WaterGpu {
                 vertex: wgpu::VertexState {
                     module: &surface_shader,
                     entry_point: Some(vs),
-                    buffers: if far { &far_vertex } else { &[] },
+                    buffers: match vs {
+                        "vs_far" => &far_vertex,
+                        "vs_still" => &still_vertex,
+                        _ => &[],
+                    },
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -445,7 +461,7 @@ impl WaterGpu {
         let surface_pipeline = surface_like("water-surface", "vs_surface", "fs_surface", true);
         let sea_pipeline = surface_like("water-sea", "vs_sea", "fs_surface", true);
         let far_pipeline = surface_like("water-far", "vs_far", "fs_far", true);
-        let still_pipeline = surface_like("water-still", "vs_far", "fs_surface", true);
+        let still_pipeline = surface_like("water-still", "vs_still", "fs_surface", true);
         // Wet ground only darkens what is there; it must not hide water.
         let ground_pipeline = surface_like("water-wet-ground", "vs_surface", "fs_surface", false);
         let fullscreen = |label: &str,
@@ -1917,16 +1933,25 @@ fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
 
 // A lake or river beyond the simulated region: a still sheet from the far
 // tiles (position and depth per vertex).
-@vertex
-fn vs_far(@location(0) v: vec4<f32>) -> VsOut {
+fn sheet_vertex(v: vec4<f32>, current: vec3<f32>) -> VsOut {
     var out: VsOut;
     out.world_p = v.xyz;
     out.clip = u.view_proj * vec4<f32>(v.xyz, 1.0);
     out.grad = vec2<f32>(0.0);
-    out.flow = vec2<f32>(0.0);
+    out.flow = current.xy * 8.;
     out.depth = max(v.w, 0.05);
-    out.foam = 0.0;
+    out.foam = current.z;
     return out;
+}
+
+@vertex
+fn vs_far(@location(0) v: vec4<f32>) -> VsOut {
+    return sheet_vertex(v, vec3<f32>(0.));
+}
+
+@vertex
+fn vs_still(@location(0) v: vec4<f32>, @location(1) current: vec4<f32>) -> VsOut {
+    return sheet_vertex(v, current.xyz);
 }
 
 @fragment

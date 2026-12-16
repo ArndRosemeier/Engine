@@ -50,6 +50,8 @@ pub struct StillWater {
     /// The surface at each corner when the game shapes it
     /// ([`StillWater::shaped`]); `None` for one flat level.
     surface: Option<Vec<f32>>,
+    /// Optional visual current (signed X,Z in units of 8 m/s, foam, spare).
+    current: Option<Vec<[i8; 4]>>,
 }
 
 impl StillWater {
@@ -188,6 +190,7 @@ impl StillWater {
             kept: Vec::new(),
             bank_cells: Self::BANK_CELLS,
             surface,
+            current: None,
         };
         let wet: Vec<bool> = water
             .depth
@@ -196,6 +199,27 @@ impl StillWater {
             .collect();
         water.keep(&wet);
         water
+    }
+
+    /// Bake a visual current into the sheet, e.g. for rapids or a plunge
+    /// pool. Sample once per corner, in world XZ. Supply horizontal velocity
+    /// in m/s (each component clamps at ±8) and foam coverage in 0..=1.
+    /// The water shader advects ripples and foam. Swimming is unchanged.
+    pub fn with_surface_flow(mut self, sample: impl Fn(Vec2) -> (Vec2, f32)) -> EngineResult<Self> {
+        let mut current = Vec::with_capacity(self.depth.len());
+        let pack = |v: f32| (v.clamp(-1., 1.) * 127.).round() as i8;
+        for k in 0..self.depth.len() {
+            let cell = Vec2::new((k % self.nx) as f32, (k / self.nx) as f32);
+            let (v, foam) = sample(self.min_xz + cell * self.cell);
+            if !v.is_finite() || !(0.0..=1.0).contains(&foam) {
+                return Err(EngineError::InvalidValue(
+                    "surface flow needs a finite velocity and foam in 0..=1".into(),
+                ));
+            }
+            current.push([pack(v.x / 8.), pack(v.y / 8.), pack(foam), 0]);
+        }
+        self.current = Some(current);
+        Ok(self)
     }
 
     /// Keep only the water joined to `xz` (through wet corners side by
@@ -314,9 +338,9 @@ impl StillWater {
         Some(sum)
     }
 
-    /// The sheet the water pass draws: corners (x, y, z, depth) and
+    /// The sheet the water pass draws: corners (x, y, z, depth, packed Snorm8x4) and
     /// triangles.
-    pub(crate) fn sheet(&self) -> (Vec<[f32; 4]>, Vec<u32>) {
+    pub(crate) fn sheet(&self) -> (Vec<[f32; 5]>, Vec<u32>) {
         let mut index = vec![u32::MAX; self.depth.len()];
         let mut vertices = Vec::new();
         for (k, kept) in self.kept.iter().enumerate() {
@@ -330,6 +354,7 @@ impl StillWater {
                 self.top(k),
                 self.min_xz.y + j as f32 * self.cell,
                 self.depth[k].unwrap_or(0.0).max(0.0),
+                bytemuck::cast(self.current.as_ref().map_or([0; 4], |flow| flow[k])),
             ]);
         }
         let mut indices = Vec::new();
@@ -459,6 +484,23 @@ mod tests {
         // The sheet goes on under the bank (depth 0 there) but not far.
         assert!(v.iter().any(|c| c[3] == 0.0));
         assert!(v.iter().all(|c| (c[0] - 0.0).abs() < 4.5));
+    }
+
+    #[test]
+    fn current_is_visual_and_survives_bank_selection() {
+        let pool = bowl();
+        assert!(pool.sheet().0.iter().all(|v| v[4] == 0.));
+        assert!(pool.clone().with_surface_flow(|_| (Vec2::NAN, 0.)).is_err());
+        let pool = pool
+            .with_surface_flow(|p| (Vec2::new(-8., p.x), 0.5))
+            .unwrap()
+            .joined_to(Vec2::ZERO);
+        assert_eq!(pool.surface_at(0., 0.), Some(-1.));
+        let (vertices, _) = pool.sheet();
+        for v in vertices {
+            let packed: [i8; 4] = bytemuck::cast(v[4]);
+            assert_eq!(packed, [-127, (v[0] * 127. / 8.).round() as i8, 64, 0]);
+        }
     }
 
     /// A second hollow just past a narrow ridge, within the bank's reach,
