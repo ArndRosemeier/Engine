@@ -21,6 +21,7 @@
 //! it shares with drawing takes [`Tables`], so it cannot read a list.
 
 use crate::body_fx::BodyFx;
+use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
 use crate::lamps::{Lamp, LampId};
@@ -55,6 +56,8 @@ pub(crate) struct FrameLists {
     decals: Vec<DecalDraw>,
     /// Every look on a body that shows.
     body_fx: Vec<BodyFx>,
+    /// Every crowd, with a copy of its agents.
+    crowds: Vec<CrowdFrame>,
     /// The spaces besides the default one that draw the sky and the land.
     environment_spaces: Vec<SpaceId>,
 }
@@ -87,6 +90,7 @@ impl FrameLists {
         world.decal_draws_into(view.scene_camera().eye(), DECAL_REACH_M, &mut self.decals);
         self.body_fx.clear();
         self.body_fx.extend(world.body_fx().visible().copied());
+        CrowdFrame::fill(&mut self.crowds, world.crowds());
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
     }
@@ -163,6 +167,11 @@ impl<'w> Scene<'w> {
     /// The decals near the camera, oldest first.
     pub(crate) fn decals(&self) -> &'w [DecalDraw] {
         &self.lists.decals
+    }
+
+    /// Every crowd, with its agents as they stood when the lists were filled.
+    pub(crate) fn crowds(&self) -> &'w [CrowdFrame] {
+        &self.lists.crowds
     }
 
     /// Every look on a body that shows.
@@ -260,8 +269,7 @@ lookups! {
         live: SpaceId,
         entry: Option<(Vec3, Vec3)>
     ) -> EngineResult<Vec<VisiblePortal>>;
-    // Lists.
-    fn crowds(&self) -> impl Iterator<Item = (crate::crowd::CrowdId, &'w crate::crowd::Crowd)>;
+    // Materials.
     fn custom_material(
         &self,
         material: crate::custom_material::CustomMaterialId
