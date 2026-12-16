@@ -260,8 +260,8 @@ impl Renderer {
             return;
         }
         let mut t = std::time::Instant::now();
-        let mut selections = self.select_shadow_culls(world, &frustums);
-        let changed_statics = self.sync_shadow_scene(world);
+        let mut selections = self.select_shadow_culls(world, vw, &frustums);
+        let changed_statics = self.sync_shadow_scene(world, vw);
         if !changed_statics.is_empty() {
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
                 let frustum = Frustum::from_view_projection(self.shadow_vp[c]);

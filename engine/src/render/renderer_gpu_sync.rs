@@ -4,9 +4,15 @@
 
 use super::*;
 
-pub(super) fn casts_from_mesh(world: &World, id: EntityId, entity: &Entity, gpu: &GpuMesh) -> bool {
+pub(super) fn casts_from_mesh(
+    world: &World,
+    vw: &View,
+    id: EntityId,
+    entity: &Entity,
+    gpu: &GpuMesh,
+) -> bool {
     !world.is_portal_surface(id)
-        && !(world.instance_submit() == InstanceSubmit::GpuIndirect && entity.instanced())
+        && !(vw.instance_submit() == InstanceSubmit::GpuIndirect && entity.instanced())
         && entity.casts_shadow()
         && material_casts_shadow(entity.material())
         && gpu.instance_count > 0
@@ -78,9 +84,14 @@ fn collect_visible(
 impl Renderer {
     /// Bring the GPU scene's rows up to date with the live space; its row
     /// count, or `None` without a GPU scene.
-    pub(super) fn sync_gpu_scene(&mut self, world: &World, space: SpaceId) -> Option<usize> {
+    pub(super) fn sync_gpu_scene(
+        &mut self,
+        world: &World,
+        vw: &View,
+        space: SpaceId,
+    ) -> Option<usize> {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world);
+            self.rebuild_draw_sources(world, vw);
             self.draw_source_epoch = self.full_syncs;
         }
         let mut scene = self.gpu_scene.take()?;
@@ -500,10 +511,11 @@ impl Renderer {
     pub(super) fn select_shadow_culls(
         &mut self,
         world: &World,
+        vw: &View,
         light_frustums: &[Frustum],
     ) -> Vec<ShadowCullSelection> {
         if self.shadow_source_epoch != self.full_syncs {
-            self.rebuild_shadow_sources(world);
+            self.rebuild_shadow_sources(world, vw);
             self.shadow_source_epoch = self.full_syncs;
         }
         let mut selections: Vec<ShadowCullSelection> = light_frustums
@@ -522,7 +534,7 @@ impl Renderer {
         };
         for (source, &id) in mesh_sources.iter().enumerate() {
             let group = (source / SHADOW_GROUP) as u32;
-            if !entity_in_space(world, id, world.living_in()) {
+            if !entity_in_space(world, id, vw.living_in()) {
                 continue;
             }
             let gpu = self
@@ -548,7 +560,7 @@ impl Renderer {
             }
         }
         for &prototype in &self.shadow_batch_sources {
-            if !entity_in_space(world, prototype, world.living_in()) {
+            if !entity_in_space(world, prototype, vw.living_in()) {
                 continue;
             }
             let batch = self
@@ -590,11 +602,11 @@ impl Renderer {
 
     /// Bring the GPU shadow scene up to date; the bounds of static casters
     /// that came, went or changed.
-    pub(super) fn sync_shadow_scene(&mut self, world: &World) -> Vec<Bounds> {
+    pub(super) fn sync_shadow_scene(&mut self, world: &World, vw: &View) -> Vec<Bounds> {
         let Some(mut scene) = self.shadow_scene.take() else {
             return Vec::new();
         };
-        let space = world.living_in();
+        let space = vw.living_in();
         let stamp = shadow_scene::ShadowStamp {
             render: self.full_syncs,
             resource: self.materials_synced,
@@ -746,15 +758,15 @@ impl Renderer {
         })
     }
 
-    pub(super) fn rebuild_shadow_sources(&mut self, world: &World) {
+    pub(super) fn rebuild_shadow_sources(&mut self, world: &World, vw: &View) {
         self.shadow_mesh_sources.clear();
         self.shadow_batch_sources.clear();
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
+        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
             if self
                 .gpu_meshes
                 .get(&id)
-                .is_some_and(|gpu| casts_from_mesh(world, id, entity, gpu))
+                .is_some_and(|gpu| casts_from_mesh(world, vw, id, entity, gpu))
             {
                 self.shadow_mesh_sources.push(id);
             }
@@ -848,11 +860,11 @@ impl Renderer {
     /// Size this frame's cull tables and give every batch its place in the
     /// shared compact pages and draw args. Runs before any bundle that
     /// draws a culled batch is recorded.
-    pub(super) fn begin_instance_cull_frame(&mut self, world: &World) {
-        if world.instance_submit() != InstanceSubmit::GpuIndirect {
+    pub(super) fn begin_instance_cull_frame(&mut self, vw: &View) {
+        if vw.instance_submit() != InstanceSubmit::GpuIndirect {
             return;
         }
-        let sun = if world.shadows().is_some() {
+        let sun = if vw.shadows().is_some() {
             shadow::CASCADE_COUNT
         } else {
             0
@@ -932,12 +944,12 @@ impl Renderer {
     /// Bring the unified GPU instance mega-buffer descriptors and multi-draw
     /// buckets up to date for `space`. Returns `true` when mega-buffer GPU
     /// instancing owns `batch_source_opaque` for this frame's main view.
-    pub(super) fn sync_mega_instances(&mut self, world: &World, space: SpaceId) -> bool {
+    pub(super) fn sync_mega_instances(&mut self, world: &World, vw: &View, space: SpaceId) -> bool {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world);
+            self.rebuild_draw_sources(world, vw);
             self.draw_source_epoch = self.full_syncs;
         }
-        if world.instance_submit() != InstanceSubmit::GpuIndirect {
+        if vw.instance_submit() != InstanceSubmit::GpuIndirect {
             return false;
         }
         let Some(mut mega) = self.mega_instances.take() else {
@@ -1143,13 +1155,14 @@ impl Renderer {
     pub(super) fn collect_draws(
         &mut self,
         world: &World,
+        vw: &View,
         space: SpaceId,
         frustum_cull: bool,
         skip_gpu_scene: bool,
         skip_mega: bool,
     ) {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world);
+            self.rebuild_draw_sources(world, vw);
             self.draw_source_epoch = self.full_syncs;
         }
 
@@ -1262,7 +1275,7 @@ impl Renderer {
     }
 
     /// Rebuild material/pass membership only when static world state changes.
-    pub(super) fn rebuild_draw_sources(&mut self, world: &World) {
+    pub(super) fn rebuild_draw_sources(&mut self, world: &World, vw: &View) {
         self.source_opaque.clear();
         self.source_custom.clear();
         self.source_terrain.clear();
@@ -1273,7 +1286,7 @@ impl Renderer {
         self.batch_source_transparent.clear();
         self.batch_source_water.clear();
 
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
+        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         for (id, entity) in world.entities() {
             if !world.is_portal_surface(id) && !(gpu_batches && entity.instanced()) {
                 self.add_draw_source(world, id, entity, false);
@@ -1360,6 +1373,7 @@ impl Renderer {
     pub(super) fn sync_textures_and_materials(
         &mut self,
         world: &World,
+        vw: &View,
         slice: &mut super::renderer_sync::UploadSlice,
     ) -> bool {
         // Textures that terrain materials sample as they are.
@@ -1535,7 +1549,7 @@ impl Renderer {
                 &self.terrain.sampler,
                 [grass, grass_dry, grass_moor, mud, tundra, scree, sand, rock],
                 &mat.desc,
-                world.render_origin(),
+                vw.render_origin(),
             );
             self.gpu_materials.insert(*id, gpu);
         }
@@ -1550,7 +1564,7 @@ impl Renderer {
                 &self.device,
                 &self.water.mat_bind_layout,
                 &mat.desc,
-                world.render_origin(),
+                vw.render_origin(),
             );
             self.gpu_water_materials.insert(*id, gpu);
         }
@@ -1559,8 +1573,8 @@ impl Renderer {
 
         // Rebase moved render space under the terrain; re-phase the tiling so
         // the ground texture and the waves stay locked to world coordinates.
-        if world.render_origin() != self.terrain_origin {
-            self.terrain_origin = world.render_origin();
+        if vw.render_origin() != self.terrain_origin {
+            self.terrain_origin = vw.render_origin();
             for mat in self.gpu_materials.values() {
                 mat.write_origin(&self.queue, self.terrain_origin);
             }

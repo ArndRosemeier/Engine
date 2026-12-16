@@ -5,6 +5,7 @@
 //! material's group 2).
 
 use crate::render::gpu_kit as kit;
+use crate::view::View;
 use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
@@ -640,6 +641,7 @@ impl GroundPaintGpu {
         paint: &[Option<Arc<PaintMap>>; 3],
         sward: Option<Sward<'_>>,
         world: &crate::World,
+        vw: &View,
     ) {
         let mut rebind = false;
         if let Some(s) = &sward {
@@ -665,7 +667,7 @@ impl GroundPaintGpu {
                     super::texcomp::wanted(device.features()),
                 ) * sets.len() as u64
                     * 3;
-                let drop = world
+                let drop = vw
                     .texture_mip_drop()
                     .max(world.memory_budget.forecast(full).texture_drop());
                 resolution::skip(set.size, drop)
@@ -681,7 +683,7 @@ impl GroundPaintGpu {
             self.layers_for = layers_rev;
             rebind = true;
         } else if let Some(layers) = layers {
-            rebind |= self.resize_layers(device, queue, layers, world);
+            rebind |= self.resize_layers(device, queue, layers, world, vw);
         }
         for (level, map) in paint.iter().enumerate() {
             let key = map.as_ref().map_or(0, |m| Arc::as_ptr(m) as usize);
