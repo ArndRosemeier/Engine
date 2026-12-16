@@ -2266,6 +2266,29 @@ driver compile. Nothing to call: it is automatic.
 | `proc` | `Noise`, carving helpers |
 | `props` | AssetGenerator `.fmpk` prop packs |
 
+### Monumental trees
+
+Run `cargo run -p great_tree` to fly between two trees carrying a footbridge.
+Use WASD and the right mouse button. Set `GREAT_TREE_VIEW` to `grove`, `walk`
+or `roots` for a different starting view. The verification tour (`tour`)
+visits all four views in twelve frames.
+
+1. Choose a stable seed, mature height (20 through 1000 metres) and the
+   heading towards the next tree (degrees from +Z towards +X). Call
+   `engine::vegetation::great_tree::GreatTree::plan` once. The standalone
+   `engine_procgen` crate provides the same layout without window or GPU
+   dependencies. Limb indices refer to this plan only.
+2. Build the route from `plan.landing()`. The deck centre, outward direction
+   and usable radius are local to the tree. The support grows towards the
+   deck from below. Clearance scales with height, so check character and
+   building dimensions when using smaller trees. Branch radii and leaf
+   envelopes describe growth, not exact collision surfaces.
+3. On a worker call `great_tree::mesh(&plan, detail)?.prepare()` for the
+   desired `TreeLod`. Hero, Mid and Far keep the same support and share
+   the vegetation atlas. Foliage moves in the wind while the wood stays
+   fixed. The game chooses when to swap detail levels. Spawn the result
+   with `world.place_prepared` and give walkable decks their own bodies.
+
 ### Curved walkways and 3D profiles
 
 Run `cargo run -p high_walk` for two crossing paths, or set
@@ -2438,6 +2461,7 @@ cargo run --release -p <name>
 | `masonry_towers` | Round masonry: a lighthouse, a spire sheared along a plane and a snapped column |
 | `liquid_shapes` | A body of water made of blobs: a water spirit rising out of its pool, and a jet (FxLiquid) |
 | `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
+| `great_tree` | A crossing between two living trees |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

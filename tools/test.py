@@ -23,6 +23,7 @@ demand too; CI runs them, and --full, only when started by hand.
 from __future__ import annotations
 
 import argparse
+from itertools import chain
 import json
 import os
 import re
@@ -40,9 +41,13 @@ TOTAL_BUDGET_S = 120.0
 LINE = re.compile(r"^test (\S+) \.\.\. (\w+)(?: <([0-9.]+)s>)?")
 
 
+CRATES = ("engine", "procgen")
+PACKAGES = ["-p", "engine", "-p", "engine_procgen"]
+
+
 def test_binaries() -> list[str]:
     build = subprocess.run(
-        ["cargo", "test", "-p", "engine", "--lib", "--no-run", "--message-format=json"],
+        ["cargo", "test", *PACKAGES, "--lib", "--no-run", "--message-format=json"],
         cwd=ROOT,
         stdout=subprocess.PIPE,
         text=True,
@@ -58,6 +63,8 @@ def test_binaries() -> list[str]:
             continue
         if msg.get("executable") and msg.get("profile", {}).get("test"):
             bins.append(msg["executable"])
+    if len(bins) != len(CRATES):
+        sys.exit(f"test: expected {len(CRATES)} library test executables, found {len(bins)}")
     return bins
 
 
@@ -65,7 +72,8 @@ def reason_over_budget(name: str) -> str | None:
     """The `// Over budget: ...` comment above the test's #[test], if any."""
     fn = name.rsplit("::", 1)[-1]
     pattern = re.compile(rf"^\s*fn {re.escape(fn)}\s*\(")
-    for path in (ROOT / "engine" / "src").rglob("*.rs"):
+    sources = ((ROOT / crate / "src").rglob("*.rs") for crate in CRATES)
+    for path in chain.from_iterable(sources):
         lines = path.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
             if not pattern.match(line):
@@ -102,6 +110,7 @@ def main() -> int:
     env["RUSTC_BOOTSTRAP"] = "1"
     results = []  # (name, outcome, ms, exe)
     binaries = test_binaries()
+    runner_failed = False
     started = time.monotonic()
     for exe in binaries:
         cmd = [exe, "-Z", "unstable-options", "--report-time"]
@@ -118,6 +127,9 @@ def main() -> int:
             if m:
                 results.append((m.group(1), m.group(2), float(m.group(3) or 0) * 1000.0, exe))
         if run.returncode != 0:
+            # One crate can crash before producing a parseable FAILED line.
+            runner_failed = True
+            print(f"test: {exe} exited with {run.returncode}", file=sys.stderr)
             print(run.stdout)
 
     if not args.full:
@@ -127,7 +139,7 @@ def main() -> int:
         ]
     wall = time.monotonic() - started
     if args.full and not args.filter:
-        doc = subprocess.run(["cargo", "test", "-p", "engine", "--doc"], cwd=ROOT)
+        doc = subprocess.run(["cargo", "test", *PACKAGES, "--doc"], cwd=ROOT)
         if doc.returncode != 0:
             results.append(("doc examples", "FAILED", 0.0, ""))
     failed = [r for r in results if r[1] == "FAILED"]
@@ -167,7 +179,7 @@ def main() -> int:
             )
     for name, _, _, _ in failed:
         print(f"test: FAILED {name}", file=sys.stderr)
-    return 1 if failed or bad or over_total or not ran else 0
+    return 1 if runner_failed or failed or bad or over_total or not ran else 0
 
 
 if __name__ == "__main__":
