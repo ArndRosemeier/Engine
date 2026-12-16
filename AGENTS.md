@@ -542,6 +542,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Leave a session for the menu, or switch characters, without starting the program again: the scene goes, settings stay, old ids name nothing (`World::reset`) | README "Back to the menu without restarting" |
 | Models from files (glTF, GLB) | README "Load a model", `examples/model_viewer` |
 | Breakable buildings | README "Breakable buildings", `examples/buildings` |
+| Still water in a cave, cistern or basin: a pool at one level that nothing drains, drawn like the lakes and swum in (`StillWater::fill`, `World::add_still_water`) | README "Still water in caves, cisterns and basins", `examples/glow_cave` |
 | Water that pours, fills basins and follows a gravity field (3D) | `examples/fluids` |
 | Stone and other surfaces that hold up from close by | `examples/materials_up_close` |
 | Auto exposure: eyes that adjust to dark tunnels and bright sun | `examples/eye_adaptation` |

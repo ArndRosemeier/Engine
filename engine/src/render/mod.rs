@@ -1093,6 +1093,8 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     depth_texture: wgpu::Texture,
     water_gpu: water_gpu::WaterGpu,
+    /// An empty water for frames with still water and no simulation.
+    still_only_water: Option<Box<crate::water::Water>>,
     /// Scene uniform slot of the main view this frame.
     main_uniform_slot: usize,
     /// Ambient occlusion from the depth prepass.

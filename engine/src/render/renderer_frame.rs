@@ -93,7 +93,19 @@ impl Renderer {
         self.gpu_check_if_asked(world);
         self.mark_gpu(&mut encoder, Mark::SceneDone);
         self.cpu_spans.mark("render.world", &mut t);
-        if let Some(water) = world.water() {
+        // Still water with no simulation is drawn through an empty one.
+        if world.water().is_none()
+            && !world.still_waters().is_empty()
+            && self.still_only_water.is_none()
+        {
+            self.still_only_water = Some(Box::new(water_gpu::still_only_water()));
+        }
+        let water = world.water().or(if world.still_waters().is_empty() {
+            None
+        } else {
+            self.still_only_water.as_deref()
+        });
+        if let Some(water) = water {
             let camera = Self::main_scene_camera(world);
             let aspect = width as f32 / height as f32;
             let unjittered_vp = camera.view_projection(aspect);
@@ -116,6 +128,7 @@ impl Renderer {
                     time: world.time(),
                     wind: world.wind(),
                     far: world.voxel_terrain().map(|t| t.far_tiles()),
+                    still: world.still_waters(),
                 },
             );
         }

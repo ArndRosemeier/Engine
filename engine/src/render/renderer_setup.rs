@@ -597,6 +597,7 @@ impl Renderer {
             depth_view,
             depth_texture,
             water_gpu,
+            still_only_water: None,
             main_uniform_slot: 0,
             ssao,
             reflect,

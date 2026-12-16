@@ -1291,6 +1291,13 @@ pub struct World {
     stream: Option<Box<crate::stream::WorldStream>>,
     /// The game's own water surface (`set_water_level`).
     water_level: Option<WaterLevel>,
+    /// Still water the game placed (`add_still_water`), drawn by the water
+    /// pass; the renderer keeps each sheet while its `Arc` is the same.
+    still_waters: Vec<(
+        crate::water::StillWaterId,
+        std::sync::Arc<crate::water::StillWater>,
+    )>,
+    next_still_water: u64,
     /// Seconds since swimmers last pushed the water aside (their wakes).
     wake_s: f32,
     /// Volume revision when the voxel terrain was set: chunks changed after
@@ -1566,6 +1573,8 @@ impl Default for World {
             fluids: Default::default(),
             stream: None,
             water_level: None,
+            still_waters: Vec::new(),
+            next_still_water: 0,
             wake_s: 0.0,
             physics: crate::physics::Physics::new(),
             solids: crate::solids::Solids::default(),
