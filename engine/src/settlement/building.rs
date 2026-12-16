@@ -4,7 +4,10 @@
 //! interior planner can furnish it from within, and both read this, so they
 //! agree.
 
+mod crest;
+
 use super::rng::Rng;
+use super::town::Crest;
 use super::town::{BuildingForm, BuildingKind, RoofCover, RoofKind, TownBuilding, WallKind};
 
 /// Surface materials. A game maps each to a texture.
@@ -534,7 +537,9 @@ pub fn house_shape(b: &TownBuilding) -> HouseShape {
             });
         }
         // Dwarves build in dark cut basalt, top to bottom.
-        let mat = if b.style.heavy && matches!(mat, BuildingMat::Rubble | BuildingMat::Ashlar) {
+        let mat = if let Some(crest) = b.style.crest {
+            crest.masonry()
+        } else if b.style.heavy && matches!(mat, BuildingMat::Rubble | BuildingMat::Ashlar) {
             // (Orcs lay theirs in huge blocks, banded.)
             if b.style.band.is_some() {
                 BuildingMat::Blockwork
@@ -2095,6 +2100,7 @@ pub fn roof_thick(b: &TownBuilding) -> f64 {
 
 /// How the roof is drawn: ridge along u or v, hip or gable, attached or not.
 struct RoofForm {
+    chimney: Option<ChimneyStack>,
     along_u: bool,
     hip: bool,
     attached: bool,
@@ -2132,6 +2138,7 @@ fn roof(
     let thick = roof_thick(b);
     let eave = eave_of(b);
     let tint: Rgb = match b.cover {
+        _ if b.style.crest.is_some() => crest::GLAZE,
         RoofCover::Thatch => [255, 246, 228],
         RoofCover::Tile => [255, 236, 226],
         RoofCover::Copper => COPPER_GREEN,
@@ -2214,7 +2221,9 @@ fn roof(
         // The gables: wall triangles at both ends, framed on timber houses.
         for e in [-1.0, 1.0] {
             let p = e * pp;
-            let gm = if b.wall == WallKind::Stone {
+            let gm = if let Some(crest) = b.style.crest {
+                crest.masonry()
+            } else if b.wall == WallKind::Stone {
                 BuildingMat::Rubble
             } else {
                 BuildingMat::Plaster
@@ -2242,7 +2251,7 @@ fn roof(
                 gm,
                 gc,
             );
-            if detail && b.wall == WallKind::Timber {
+            if detail && b.wall == WallKind::Timber && b.style.crest.is_none() {
                 let off = e * 0.04;
                 let post = |o: &mut Out, q0: f64, q1: f64, h0: f64, h1: f64| {
                     let pts = [
@@ -2404,6 +2413,19 @@ fn roof(
                 tint,
             );
         }
+    }
+    if b.style.crest.is_some() {
+        crest::Ridge {
+            along_u,
+            ca,
+            cb,
+            half: pp + verge,
+            run: qq + eave,
+            high: y + rise,
+            pitch: b.pitch,
+        }
+        .draw(o, b, form.chimney, detail);
+        return;
     }
     if o.dress && detail {
         // The roof's edges as lines (local): eaves, verges or hips, ridge.
@@ -2889,6 +2911,9 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
     if o.dress && detail && b.style.street_life {
         street_life(o, b, s);
     }
+    if let Some(crest) = b.style.crest {
+        crest.front(o, b, s, detail);
+    }
     people_dressing(o, b, s, l, detail);
     if let Some(band) = b.style.band {
         if b.wall == WallKind::Stone {
@@ -2982,12 +3007,13 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
         );
     }
     let form = RoofForm {
+        chimney: chimney_stack(b, s),
         along_u: b.ridge_along_u,
         hip: b.roof == RoofKind::Hip,
         attached: b.attached,
     };
     roof(o, b, &form, -hu, hu, s.front, s.back, s.top, l, detail);
-    if let Some(k) = chimney_stack(b, s) {
+    if let Some(k) = form.chimney {
         o.cube(
             k.a - k.half,
             k.a + k.half,
@@ -4013,6 +4039,7 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
         o,
         b,
         &RoofForm {
+            chimney: None,
             along_u: false,
             hip: true,
             attached: false,

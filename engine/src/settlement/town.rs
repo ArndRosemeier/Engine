@@ -614,6 +614,9 @@ pub struct Culture {
     pub pointed: bool,
     /// How many buildings carry spire finials on their roofs (0..1).
     pub spires: f64,
+    /// Give pitched houses scale tiles, swept ridge fins and two masonry traditions.
+    /// Apply only via the town planner's style_of.
+    pub crested: bool,
     /// What its town walls are built of.
     pub rampart: Rampart,
     /// Courses of a second stone laid through its stone walls, banding them
@@ -666,6 +669,8 @@ pub struct Style {
     pub heavy: bool,
     /// Pointed hood mouldings over its doors and windows.
     pub pointed: bool,
+    /// The roof and facade chosen together by the planner. Set only via style_of.
+    pub crest: Option<Crest>,
     /// Spire finials on its roof.
     pub spires: bool,
     /// Whose quarter it stands in: 0 the town's own people, `i` the site's
@@ -675,6 +680,15 @@ pub struct Style {
     pub band: Option<Rgb>,
     /// A ragged hide awning of this colour on poles over its door.
     pub awning: Option<Rgb>,
+}
+
+/// A crested building's stonework and ornament.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crest {
+    /// Dark masonry with deep window reveals.
+    Basalt,
+    /// Red stone and pierced golden screens.
+    Sunstone,
 }
 
 impl Default for Culture {
@@ -709,6 +723,7 @@ impl Culture {
             heavy: false,
             pointed: false,
             spires: 0.0,
+            crested: false,
             rampart: Rampart::Stone,
             bands: Vec::new(),
             awnings: 0.0,
@@ -3058,6 +3073,28 @@ fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
         st.hoist = true;
         st.arcade = false;
         st.balcony = false;
+    }
+    // Decide after the ordinary rolls, with no draws from the town stream.
+    // Keep hip-roofed sanctuary drums and special flat roofs in their own style.
+    if culture.crested && !own_way && !matches!(b.cover, RoofCover::Flat | RoofCover::Turf) {
+        b.roof = RoofKind::Gable;
+        b.cover = RoofCover::Tile;
+        st.spires = false;
+        st.shutters = Some(0.0);
+        let sun = st.arcade
+            || matches!(
+                b.kind,
+                BuildingKind::Inn | BuildingKind::Workshop | BuildingKind::Bakery
+            )
+            || (b.kind != BuildingKind::Smithy && b.seed & 3 == 0);
+        let (crest, stone) = if sun {
+            (Crest::Sunstone, [219, 114, 77])
+        } else {
+            (Crest::Basalt, [94, 83, 87])
+        };
+        st.crest = Some(crest);
+        st.stone = Some(stone);
+        st.wash = st.stone;
     }
     st
 }
