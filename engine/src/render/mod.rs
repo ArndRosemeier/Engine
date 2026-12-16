@@ -213,6 +213,8 @@ pub struct GpuFrameStats {
     /// Depth-prepass `multi_draw_indexed_indirect` calls emitted for
     /// mega-buffered instanced batches.
     pub mega_prepass_draws: u32,
+    /// What changed in the drawn scene this frame (the change meter).
+    pub changes: crate::scene_changes::SceneChanges,
 }
 
 impl GpuFrameStats {

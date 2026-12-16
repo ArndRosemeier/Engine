@@ -9,6 +9,8 @@ pub(crate) struct CpuTrace {
     spans: HashMap<&'static str, (f64, f32)>,
     /// The game's own parts (`World::hitch_span`), listed as "game: <name>".
     game: HashMap<String, (f64, f32)>,
+    /// Numbers that are not times (the change meter): sum and most per frame.
+    counts: Vec<(&'static str, f64, f64)>,
     frames: u32,
     frame_ms: f64,
     frame_max: f32,
@@ -34,6 +36,18 @@ impl CpuTrace {
         };
         e.0 += f64::from(ms);
         e.1 = e.1.max(ms);
+    }
+
+    /// A number of this frame that is not a time, listed after the times
+    /// as average and most per frame.
+    pub(crate) fn add_count(&mut self, name: &'static str, value: f64) {
+        match self.counts.iter_mut().find(|(n, _, _)| *n == name) {
+            Some(e) => {
+                e.1 += value;
+                e.2 = e.2.max(value);
+            }
+            None => self.counts.push((name, value, value)),
+        }
     }
 
     /// End of a frame that took `frame_ms` of wall time.
@@ -69,9 +83,19 @@ impl CpuTrace {
         for (name, avg, max) in rows {
             text.push_str(&format!("  {name:<22} {avg:>6.2} / {max:>6.1}\n"));
         }
+        text.push_str(&counts_text(&self.counts, n));
         eprint!("{text}");
         *self = Self::default();
     }
+}
+
+/// The trace's lines for numbers that are not times: average and most per
+/// frame over `frames` frames, in the order they were first given.
+fn counts_text(counts: &[(&'static str, f64, f64)], frames: f64) -> String {
+    counts
+        .iter()
+        .map(|(name, sum, max)| format!("  {name:<22} {:>8.1} / {max:>8.1}\n", sum / frames))
+        .collect()
 }
 
 /// Spans a part of the engine collects for the trace, taken by the app.
@@ -299,6 +323,14 @@ fn cycles_per_ms() -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// Numbers that are not times are listed as average and most per frame.
+    #[test]
+    #[ignore = "full"]
+    fn counts_are_listed_as_average_and_most() {
+        let text = super::counts_text(&[("changes: parts", 30.0, 20.0)], 3.0);
+        assert_eq!(text, "  changes: parts             10.0 /     20.0\n");
+    }
+
     /// Only a watched thread notes its loads, slow ones only, and a load
     /// inside a load is part of the outer one.
     #[test]

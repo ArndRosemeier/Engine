@@ -395,12 +395,22 @@ impl Renderer {
         touched.dedup();
         let (spawned, despawned) = world.take_members();
         let mut remeshed = world.take_remeshed();
+        if self.cpu_spans.on {
+            self.gpu_stats.changes = crate::scene_changes::SceneChanges::count(
+                world,
+                &touched,
+                &spawned,
+                &despawned,
+                remeshed.len(),
+            );
+        }
         let mut full = self.synced_render_epoch != world.render_epoch();
         if !full && !self.sync_members(world, &spawned, &despawned, &mut remeshed) {
             full = true;
             // What the world last changed in full is not it this time.
             self.note_full_sync(None);
         }
+        self.gpu_stats.changes.full = full;
         if !full {
             // Only moves, new instance lists and plain meshes that came or
             // went: bring just those entities up to date (walking every
@@ -1034,6 +1044,7 @@ impl Renderer {
             ) {
                 dispatches.push((*id, slot));
                 self.gpu_stats.skinned_pose_writes += 1;
+                self.gpu_stats.changes.add_pose(joints.len());
             }
         }
         if dispatches.is_empty() {

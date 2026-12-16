@@ -684,6 +684,15 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
 - Rendering changes: compare screenshots before and after
   (`--save-reference` on `main`, `--reference` on your branch) and look at
   them.
+- Changes that must not alter the picture at all (moving code, changing
+  who owns what): `python tools/reference_set.py --save <folder>` on `main`,
+  then `--against <folder>` on your branch. It shoots 14 examples that
+  between them draw every part of the renderer and fails when a pixel
+  differs. Save and compare on the same machine. It is a slow suite (about
+  half an hour without a GPU): ask Arnd first. It only works while a verify
+  run repeats exactly: a new time budget or a result taken from another
+  thread needs a `crate::verify::steady_frames()` branch that does all of the
+  work at once (README "Verify runs").
 - `World`'s methods live in `engine/src/world_<topic>.rs` (spawn,
   physics, hierarchy, animation, lighting, sky, terrain, ...) and the
   renderer's in `engine/src/render/renderer_<topic>.rs` (setup, sync,

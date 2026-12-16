@@ -1372,7 +1372,10 @@ impl VoxelTerrainGpu {
                     cells,
                 }
             }));
-            if started.elapsed().as_secs_f32() * 1000.0 > MESH_BUDGET_MS {
+            // A verify run meshes all of the frame's jobs: how many fit
+            // the budget depends on the machine and on what else it does.
+            let spent = started.elapsed().as_secs_f32() * 1000.0 > MESH_BUDGET_MS;
+            if spent && !crate::verify::steady_frames() {
                 break;
             }
         }

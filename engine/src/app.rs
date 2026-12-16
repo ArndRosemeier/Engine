@@ -521,6 +521,12 @@ impl App {
         let update = &mut self.update;
         let world = &mut self.world;
         let fps = self.fps;
+        // A verify run tells the game its step's rate, not how fast this
+        // machine drew: a frame rate on the screen must not change its pictures.
+        let shown_fps = match self.clock.fixed {
+            Some(step) if self.verify.is_some() => 1.0 / step,
+            _ => fps,
+        };
         // Screenshot runs hide the button unless ENGINE_WHATS_NEW asks for it.
         let whats_new_env = crate::env::text("ENGINE_WHATS_NEW");
         let screenshot_run = self.screenshot_path.is_some() && whats_new_env.is_none();
@@ -542,7 +548,7 @@ impl App {
                 let frame = Frame {
                     dt,
                     time,
-                    fps,
+                    fps: shown_fps,
                     width: size.width,
                     height: size.height,
                     aspect: size.width as f32 / size.height.max(1) as f32,
@@ -848,6 +854,11 @@ impl App {
                 }
             }
             let gpu = renderer.take_gpu_stats();
+            if let Some(trace) = self.cpu_trace.as_mut() {
+                for (name, value) in gpu.changes.rows() {
+                    trace.add_count(name, value);
+                }
+            }
             // The resource census, about twice a second (see crate::census).
             if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {
                 let census = renderer.gpu_census(u64::from(self.frame_index));
@@ -1189,7 +1200,11 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Resized(size) => {
-                if let Some(r) = self.renderer.as_mut() {
+                // A window system may report the size the window already has
+                // (X does, a frame or two after the window opens). Rebuilding
+                // every screen target for that would restart what the picture
+                // gathers over frames, at a moment that changes from run to run.
+                if let Some(r) = self.renderer.as_mut().filter(|r| r.size() != size) {
                     let t = Instant::now();
                     r.resize(size);
                     self.resize_ms += elapsed_ms(t);
@@ -1386,6 +1401,12 @@ fn emit_hitch(
         "gpu_draw",
         phases.render_ms,
         gpu.draw_line()
+    ));
+    // What the frame changed in the drawn scene (see `scene_changes`).
+    text.push_str(&format!(
+        "  {:<12}          {}\n",
+        "changes",
+        gpu.changes.line()
     ));
     hitch_file::append(path, text);
 }

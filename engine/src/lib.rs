@@ -117,6 +117,7 @@ pub mod rng;
 pub mod rocks;
 pub mod rooms;
 pub mod scatter;
+pub mod scene_changes;
 pub mod settings;
 pub mod settlement;
 pub mod sim;
