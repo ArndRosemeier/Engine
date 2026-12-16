@@ -148,6 +148,8 @@ use winit::dpi::PhysicalSize;
 pub struct GpuFrameStats {
     pub mesh_new: u32,
     pub mesh_rebuild: u32,
+    /// Textures and mesh materials that went up this frame.
+    pub materials_new: u32,
     pub instance_rewrites: u32,
     pub instance_batches: u32,
     pub batch_rewrites: u32,
@@ -158,6 +160,10 @@ pub struct GpuFrameStats {
     /// background thread.
     pub skinned_waiting: u32,
     pub skinned_pose_writes: u32,
+    /// Maps of animated bodies that went up this frame, and their video
+    /// memory in kB.
+    pub skinned_maps: u32,
+    pub skinned_map_kb: u32,
     pub shadow_atlas: bool,
     /// Terrain horizon-map rebuilds this frame (0 or 1).
     pub terrain_horizon_rebuilds: u32,
@@ -225,7 +231,7 @@ pub struct GpuFrameStats {
 impl GpuFrameStats {
     pub fn sync_line(&self) -> String {
         format!(
-            "mesh_new={} rebuild={} inst={} batches={} batch_rewrites={} batch_partial={} skinned_new={} skinned_model={} skinned_waiting={} pose={} entities={} animated={}",
+            "mesh_new={} rebuild={} inst={} batches={} batch_rewrites={} batch_partial={} skinned_new={} skinned_model={} skinned_waiting={} pose={} entities={} animated={} materials_new={} skinned_maps={} skinned_map_kb={}",
             self.mesh_new,
             self.mesh_rebuild,
             self.instance_rewrites,
@@ -237,7 +243,10 @@ impl GpuFrameStats {
             self.skinned_waiting,
             self.skinned_pose_writes,
             self.entities,
-            self.animated
+            self.animated,
+            self.materials_new,
+            self.skinned_maps,
+            self.skinned_map_kb
         )
     }
 

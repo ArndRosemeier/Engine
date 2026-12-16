@@ -191,6 +191,7 @@ impl Renderer {
             }
         }
 
+        let custom = std::time::Instant::now();
         self.gpu_custom.sync(
             world,
             &self.device,
@@ -198,6 +199,10 @@ impl Renderer {
             [&self.pipelines.bind_layout, &self.pipelines.albedo_layout],
             self.wait_for_workers,
         );
+        let custom_ms = custom.elapsed().as_secs_f32() * 1000.0;
+        if custom_ms >= 0.2 {
+            self.cpu_spans.note("materials.custom", custom_ms);
+        }
         self.cpu_spans.mark("sync.materials", &mut t);
         // The sward: the ground beyond the grass blades wears their colour.
         let sward = world
@@ -916,6 +921,9 @@ impl Renderer {
                 apply_cloth_rev(prev_blend, 0.0, false, &mut gpu.cloth_rev);
             }
         }
+        self.gpu_stats.skinned_maps = std::mem::take(&mut self.skinned_maps.uploads);
+        self.gpu_stats.skinned_map_kb =
+            u32::try_from(self.skinned_maps.uploaded_bytes / 1024).unwrap_or(u32::MAX);
         charged += std::mem::take(&mut self.skinned_maps.uploaded_bytes);
         world.memory_budget.charge(charged);
         self.cpu_spans.mark("sync.skinned", &mut t);

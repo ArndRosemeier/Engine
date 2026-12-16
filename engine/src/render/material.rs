@@ -790,6 +790,8 @@ pub struct MapCache {
     pub hash_ms: f32,
     pub upload_ms: f32,
     pub uploaded_bytes: u64,
+    /// Maps that went up since it was last taken.
+    pub uploads: u32,
 }
 
 impl MapCache {
@@ -820,6 +822,7 @@ impl MapCache {
         self.upload_ms += t.elapsed().as_secs_f32() * 1000.0;
         let m = Arc::new(SharedMap { view, bytes });
         self.uploaded_bytes += bytes;
+        self.uploads += 1;
         self.inserts += 1;
         if self.inserts.is_multiple_of(64) {
             self.maps.retain(|_, w| w.strong_count() > 0);
