@@ -158,6 +158,8 @@ impl World {
             None => {
                 if self.hierarchy.unlink(child).is_some() {
                     self.write_matrix(child, world)?;
+                    // Let go of a character: it may be ground again.
+                    self.ground_status_may_change(child);
                 }
                 Ok(())
             }
@@ -321,7 +323,35 @@ impl World {
                 bone,
             },
         );
-        self.update_subtree(child)
+        self.update_subtree(child)?;
+        self.ground_status_may_change(child);
+        Ok(())
+    }
+
+    /// Whether `id` hangs (through any number of parents) on an animated
+    /// entity: a sword in a hand, a lantern on a belt. Such things move
+    /// with every frame of the animation, and feet never stand on them.
+    pub(crate) fn rides_on_animated(&self, id: EntityId) -> bool {
+        let mut at = id;
+        // A chain longer than this is no character's gear.
+        for _ in 0..16 {
+            match self.hierarchy.links.get(&at) {
+                Some(link) if self.animated.contains_key(&link.parent) => return true,
+                Some(link) => at = link.parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// `id` and everything below it were linked or let go: whether each
+    /// counts as ground may have changed.
+    fn ground_status_may_change(&mut self, id: EntityId) {
+        let mut stack = vec![id];
+        while let Some(e) = stack.pop() {
+            self.ground.mark_dirty(e);
+            stack.extend_from_slice(self.hierarchy.children_of(e));
+        }
     }
 
     pub(super) fn matrix_of(&self, id: EntityId) -> Option<Mat4> {

@@ -7,6 +7,8 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct CpuTrace {
     spans: HashMap<&'static str, (f64, f32)>,
+    /// The game's own parts (`World::hitch_span`), listed as "game: <name>".
+    game: HashMap<String, (f64, f32)>,
     frames: u32,
     frame_ms: f64,
     frame_max: f32,
@@ -24,6 +26,16 @@ impl CpuTrace {
         e.1 = e.1.max(ms);
     }
 
+    /// A part of the game's update, named by the game (`World::hitch_span`).
+    pub(crate) fn add_game(&mut self, name: &str, ms: f32) {
+        let e = match self.game.get_mut(name) {
+            Some(e) => e,
+            None => self.game.entry(name.to_owned()).or_insert((0.0, 0.0)),
+        };
+        e.0 += f64::from(ms);
+        e.1 = e.1.max(ms);
+    }
+
     /// End of a frame that took `frame_ms` of wall time.
     pub(crate) fn end_frame(&mut self, frame_ms: f32) {
         self.frames += 1;
@@ -37,7 +49,14 @@ impl CpuTrace {
         let mut rows: Vec<_> = self
             .spans
             .iter()
-            .map(|(name, (sum, max))| (*name, sum / n, *max))
+            .map(|(name, (sum, max))| (std::borrow::Cow::Borrowed(*name), sum / n, *max))
+            .chain(self.game.iter().map(|(name, (sum, max))| {
+                (
+                    std::borrow::Cow::Owned(format!("game: {name}")),
+                    sum / n,
+                    *max,
+                )
+            }))
             .filter(|(_, avg, max)| *avg >= 0.05 || *max >= 1.0)
             .collect();
         rows.sort_by(|a, b| b.1.total_cmp(&a.1));

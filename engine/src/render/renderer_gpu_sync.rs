@@ -1153,6 +1153,7 @@ impl Renderer {
             self.draw_source_epoch = self.full_syncs;
         }
 
+        let mut t = std::time::Instant::now();
         let in_space = world.draw_membership(space);
         let frustum = self.frustum;
         let visible = |gpu: &GpuMesh| {
@@ -1178,6 +1179,7 @@ impl Renderer {
                 d2.to_bits()
             });
         }
+        self.cpu_spans.mark("draws.opaque", &mut t);
         collect_visible(&self.source_terrain, &mut self.draw_terrain, mesh_visible);
         collect_visible(
             &self.source_transparent,
@@ -1220,7 +1222,9 @@ impl Renderer {
                 self.draw_custom.push(draw);
             }
         }
+        self.cpu_spans.mark("draws.others", &mut t);
         self.sort_transparent(world, space, frustum_cull);
+        self.cpu_spans.mark("draws.transparent", &mut t);
     }
 
     /// See-through draws far to near, so each blends over what is behind it.

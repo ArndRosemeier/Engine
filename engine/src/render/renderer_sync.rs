@@ -1750,6 +1750,7 @@ impl Renderer {
         }
         let prev_solid = batch.gpu.instances_solid_depth;
         let prev_had_ranges = !batch.active_ranges.is_empty();
+        let prev_ranges = std::mem::take(&mut batch.active_ranges);
         batch.slots = kept;
         batch.rebuild_active_ranges();
         batch.gpu.instances_solid_depth = batch.slots.iter().all(|slot| slot.solid_depth);
@@ -1764,9 +1765,13 @@ impl Renderer {
                     || batch.active_ranges.is_empty() != !prev_had_ranges
                 {
                     mega.mark_layout_dirty();
-                } else {
+                } else if batch.active_ranges != prev_ranges {
                     mega.mark_ranges_dirty();
                 }
+                // Same ranges: the instances moved in place (patched
+                // above), and the mega buffer's jobs still hold. Rebuilding
+                // them for every batch cost ~1.8 ms a frame where a few
+                // things move every frame.
             }
         }
         true

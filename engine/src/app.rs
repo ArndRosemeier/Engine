@@ -846,7 +846,6 @@ impl App {
                 for &(name, ms) in engine_spans.iter().filter(|(n, _)| !n.starts_with("tick.")) {
                     trace.add(name, ms);
                 }
-                trace.end_frame(raw_dt * 1000.0);
             }
             let gpu = renderer.take_gpu_stats();
             // The resource census, about twice a second (see crate::census).
@@ -867,6 +866,12 @@ impl App {
                     doorway_particle_views: gpu.portal_particle_views,
                 });
             let mut notes = self.world.take_hitch_spans();
+            if let Some(trace) = self.cpu_trace.as_mut() {
+                for note in &notes {
+                    trace.add_game(&note.name, note.ms);
+                }
+                trace.end_frame(raw_dt * 1000.0);
+            }
             let loads = crate::cpu_trace::take_main_thread_loads();
             notes.extend(loads.into_iter().map(|(name, ms)| HitchSpan {
                 name,
@@ -1284,6 +1289,9 @@ impl HitchPhases {
     }
 }
 
+/// Game parts shorter than this stay out of a hitch entry.
+const HITCH_NOTE_MIN_MS: f32 = 0.5;
+
 fn emit_hitch(
     path: &std::path::Path,
     frame_index: u32,
@@ -1351,7 +1359,12 @@ fn emit_hitch(
     }
     let mut notes = notes.to_vec();
     notes.sort_by(|a, b| b.ms.total_cmp(&a.ms));
-    for note in &notes {
+    // A game may name every part of its update (the CPU trace lists them
+    // all); a hitch entry keeps the ones worth reading.
+    for note in notes
+        .iter()
+        .filter(|n| n.ms >= HITCH_NOTE_MIN_MS || !n.detail.is_empty())
+    {
         if note.detail.is_empty() {
             text.push_str(&format!("  {:<12} {:>5.1}ms\n", note.name, note.ms));
         } else {
