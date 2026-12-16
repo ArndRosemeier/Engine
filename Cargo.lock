@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.362.0"
+version = "0.363.0"
 dependencies = [
  "ash",
  "bytemuck",
