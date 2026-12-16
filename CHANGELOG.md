@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.365 (2026-12-16)
+
+- Water in caves and under roofs no longer mirrors or glows with the open sky: its sky light and reflections are dimmed by how much sky reaches it, as lit surfaces are.
+
 ## 0.364 (2026-12-16)
 
 - Still water can have a surface the game shapes itself (StillWater::shaped): a sluice race or a weir's pour drawn and swum in like the lakes

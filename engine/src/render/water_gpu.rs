@@ -1246,11 +1246,29 @@ fn sigma_t() -> vec3<f32> {
     return max(wp.absorption.rgb + wp.scatter.rgb, vec3<f32>(1e-4));
 }
 
-// Light reaching water near the surface: sun through the surface plus sky.
-fn water_light(vis: f32) -> vec3<f32> {
+// Light reaching water near the surface: sun through the surface plus the
+// share of the sky that reaches it (`seen`, from `sky_seen`).
+fn water_light(vis: f32, seen: f32) -> vec3<f32> {
     let l = normalize(u.light_dir);
     let sun = u.light_color * max(l.y, 0.0) * (1.0 - u.ambient) * vis;
-    return sun + u.sky_up * u.ambient;
+    return sun + u.sky_up * u.ambient * seen;
+}
+
+// How much of the open sky reaches water at `p`, 0..1: the light probes'
+// share where they cover it (walls, roofs, a cave), as lit surfaces dim
+// their sky light and reflections, and none deep under the land. A pool in
+// a cave then neither glows with daylight nor mirrors a sky it cannot see.
+fn sky_seen(p: vec3<f32>) -> f32 {
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    var seen = 1.0 - under_land(p, up);
+    let gi = gi_irradiance(p, up);
+    if gi.a > 0.0 {
+        let open_sky = sky_irradiance(up, scene_light()) * u.ambient;
+        let e = mix(open_sky, gi.rgb, gi.a);
+        let lum = vec3<f32>(0.2126, 0.7152, 0.0722);
+        seen = min(seen, clamp(dot(e, lum) / max(dot(open_sky, lum), 1e-4), 0.0, 1.0));
+    }
+    return seen;
 }
 
 // Colour scattered toward the eye by `dist` metres of water lit by `light`
@@ -1706,12 +1724,14 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
 }
 
 // Screen-space reflection: march the reflected ray against the scene depth.
-// Resolve uncertain hits against the same sky as a miss.
-fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+// Resolve uncertain hits against the same sky as a miss. `seen` is how much
+// of the sky reaches `p` (`sky_seen`): under a roof or in a cave the sky
+// drawn on screen (a shaft, a cave mouth) is not what the water mirrors.
+fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> vec3<f32> {
     // The last march step used to leave a hard dark shelf parallel to
     // every coast. Lose confidence before reaching the end of the ray.
     let screen = screen_sky(r);
-    let sky = mix(fallback, screen.rgb, screen.a);
+    let sky = mix(fallback, screen.rgb, screen.a * seen);
     var t = 0.4;
     for (var i = 0; i < 28; i++) {
         let q = p + r * t;
@@ -1894,14 +1914,15 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Light reaching the bed was dimmed on the way down as well.
         let sun_path = bed_below / max(l.y, 0.25);
         let trans = exp(-st * (path + sun_path));
-        let body = refr * trans + inscatter(path, 0.0, water_light(vis));
+        let seen = sky_seen(p);
+        let body = refr * trans + inscatter(path, 0.0, water_light(vis, seen));
 
         // Reflection: screen-space where possible, sky elsewhere.
         var r = reflect(-v, n);
         r.y = abs(r.y);
         let rough = min(1.0, wp.absorption.w + unresolved * 0.19);
-        let sky = sky_radiance(r, rough, light) * u.ambient * u.env_strength;
-        let reflected = reflect_ray(p + n * 0.05, r, sky);
+        let sky = sky_radiance(r, rough, light) * u.ambient * u.env_strength * seen;
+        let reflected = reflect_ray(p + n * 0.05, r, sky, seen);
         let refl = mix(reflected, sky, 0.60 * unresolved);
         let nv = max(dot(n, v), 0.0);
         // A film over grass and stones is broken up, not a mirror.
@@ -1944,7 +1965,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         let lace = broad * 0.55 + (1.0 - abs(fine * 2.0 - 1.0)) * 0.45;
         let edge = 0.86 - amount * 0.42;
         let foam = smoothstep(edge, edge + 0.1, lace) * min(amount * 1.5, 0.95);
-        let foam_light = (u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient) * 0.95;
+        let foam_light = (u.light_color * max(nl, 0.0) * (1.0 - u.ambient) * vis + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0), light) * u.ambient * seen) * 0.95;
         // Foam rides even the thinnest swash.
         color = mix(color, foam_light, clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.01, pix_depth));
 
@@ -1953,7 +1974,7 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Seen from below: Snell's window to the air, mirror outside it.
         let nb = -n;
         let ri = refract(-v, nb, 1.33);
-        let deep = inscatter(1e3, max(wp.eye_water.x - u.eye.y, 0.0), water_light(1.0));
+        let deep = inscatter(1e3, max(wp.eye_water.x - u.eye.y, 0.0), water_light(1.0, sky_seen(u.eye)));
         if dot(ri, ri) < 1e-6 {
             color = deep;
         } else {
@@ -2014,7 +2035,7 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
     color *= 1.0 + caustics(p.xz, bed_below) * 0.8;
     let st = sigma_t();
     let trans = exp(-st * (d + max(bed_below, 0.0) * 0.5));
-    color = color * trans + inscatter(d, below_eye, water_light(1.0));
+    color = color * trans + inscatter(d, below_eye, water_light(1.0, sky_seen(u.eye)));
     return vec4<f32>(color, 1.0);
 }
 "#;
