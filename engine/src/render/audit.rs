@@ -7,7 +7,19 @@
 
 use super::*;
 
+/// The key to [`Scene::world_for`]. Only this file can make one, so only
+/// the diagnostics here ever see the world behind a scene.
+pub(crate) struct Diagnostics(());
+
 impl Renderer {
+    /// The checks that run after the world's passes are encoded, each only
+    /// when asked for: the audit log and [`World::request_gpu_check`].
+    pub(super) fn diagnose(&mut self, sc: Scene<'_>) {
+        let world = sc.world_for(Diagnostics(()));
+        self.write_audit(world);
+        self.gpu_check_if_asked(world);
+    }
+
     pub(crate) fn audit(&self, world: &World) -> Vec<String> {
         let mut out = Vec::new();
         let opaque: HashSet<EntityId> = self.source_opaque.iter().copied().collect();
@@ -140,7 +152,7 @@ impl Renderer {
 impl Renderer {
     /// With `ENGINE_AUDIT_LOG=<file>`, audits about once a second and appends
     /// what it finds (at most 40 lines a time) to the file.
-    pub(crate) fn write_audit(&mut self, world: &World) {
+    fn write_audit(&mut self, world: &World) {
         static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
         let Some(path) = PATH.get_or_init(|| crate::env::path("ENGINE_AUDIT_LOG")) else {
             return;
@@ -288,7 +300,7 @@ fn diff(gpu: &[u8], cpu: &[u8]) -> Option<(usize, usize)> {
 
 impl Renderer {
     /// Carries out [`World::request_gpu_check`].
-    pub(crate) fn gpu_check_if_asked(&mut self, world: &World) {
+    fn gpu_check_if_asked(&mut self, world: &World) {
         if world.gpu_check == self.gpu_check_seen {
             return;
         }

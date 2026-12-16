@@ -5,13 +5,13 @@
 use super::*;
 
 pub(super) fn casts_from_mesh(
-    world: &World,
+    sc: Scene<'_>,
     vw: &View,
     id: EntityId,
     entity: &Entity,
     gpu: &GpuMesh,
 ) -> bool {
-    !world.is_portal_surface(id)
+    !sc.is_portal_surface(id)
         && !(vw.instance_submit() == InstanceSubmit::GpuIndirect && entity.instanced())
         && entity.casts_shadow()
         && material_casts_shadow(entity.material())
@@ -86,12 +86,12 @@ impl Renderer {
     /// count, or `None` without a GPU scene.
     pub(super) fn sync_gpu_scene(
         &mut self,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
         space: SpaceId,
     ) -> Option<usize> {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world, vw);
+            self.rebuild_draw_sources(sc, vw);
             self.draw_source_epoch = self.full_syncs;
         }
         let mut scene = self.gpu_scene.take()?;
@@ -100,7 +100,7 @@ impl Renderer {
             resource: self.materials_synced,
             table: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: world.draw_vis_rev(),
+            room_vis: sc.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
         let removed = std::mem::take(&mut self.scene_removed);
@@ -111,7 +111,7 @@ impl Renderer {
             let rows: Vec<gpu_scene::SceneRow> = added
                 .iter()
                 .filter(|id| !scene.slots.contains_key(id))
-                .filter_map(|&id| self.scene_row(world, space, id, 0))
+                .filter_map(|&id| self.scene_row(sc, space, id, 0))
                 .collect();
             if scene.worn() || !self.occlusion.fits(scene.ids.len() + rows.len()) {
                 rebuild = true;
@@ -161,7 +161,7 @@ impl Renderer {
             touched.sort_unstable();
             touched.dedup();
             for &id in &touched {
-                let row = self.scene_row(world, space, id, 0);
+                let row = self.scene_row(sc, space, id, 0);
                 let patched = match &row {
                     Some(row) => scene.patch(row),
                     // It has a row but no longer makes one: build again.
@@ -189,7 +189,7 @@ impl Renderer {
         }
         if rebuild {
             self.scene_touched.clear();
-            let rows = self.scene_rows(world, space);
+            let rows = self.scene_rows(sc, space);
             let all = self.occlusion.reserve_rows(&self.device, rows.len());
             let writes = scene.apply(rows, all);
             if scene.regrouped {
@@ -214,7 +214,7 @@ impl Renderer {
             );
         }
         if scene_check() {
-            if let Err(e) = scene.check(&self.scene_rows(world, space)) {
+            if let Err(e) = scene.check(&self.scene_rows(sc, space)) {
                 panic!("ENGINE_SCENE_CHECK: the GPU scene differs from a rebuild: {e}");
             }
             let want_direct: Vec<EntityId> = self
@@ -235,13 +235,13 @@ impl Renderer {
 
     /// Every opaque single mesh of `space` as a GPU scene row (a mesh a
     /// room hides draws no instances).
-    pub(super) fn scene_rows(&self, world: &World, space: SpaceId) -> Vec<gpu_scene::SceneRow> {
+    pub(super) fn scene_rows(&self, sc: Scene<'_>, space: SpaceId) -> Vec<gpu_scene::SceneRow> {
         self.source_opaque
             .iter()
             .enumerate()
             .filter_map(|(order, &id)| {
                 self.scene_row(
-                    world,
+                    sc,
                     space,
                     id,
                     u32::try_from(order).expect("scene row exceeds u32"),
@@ -254,13 +254,13 @@ impl Renderer {
     /// meshes), or `None` if it has none.
     fn scene_row(
         &self,
-        world: &World,
+        sc: Scene<'_>,
         space: SpaceId,
         id: EntityId,
         order: u32,
     ) -> Option<gpu_scene::SceneRow> {
         let table = self.bindless.as_ref().map(|b| &b.table);
-        let entity = world.entity(id).ok()?;
+        let entity = sc.entity(id).ok()?;
         if entity.space() != space {
             return None;
         }
@@ -284,7 +284,7 @@ impl Renderer {
                 .albedo
                 .is_some_and(|tid| self.non_opaque_albedo.contains(&tid)),
         );
-        let instance_count = if world.not_drawn(id) {
+        let instance_count = if sc.not_drawn(id) {
             0
         } else {
             u32::try_from(gpu.instance_count).expect("instance count exceeds u32")
@@ -317,13 +317,13 @@ impl Renderer {
     /// The GPU scene's groups as depth-prepass multi-draws over `region`.
     pub(super) fn scene_prepass(
         &self,
-        world: &World,
+        sc: Scene<'_>,
         main_cull: &MainCullSelection,
         region: occlusion::ArgsRegion,
     ) -> Option<MultiDraw> {
         let scene = self.gpu_scene.as_ref()?;
         let frame = main_cull.occlusion.as_ref()?;
-        let solid_prepass = world.debug_shading & 8192 == 0;
+        let solid_prepass = sc.view().debug_shading() & 8192 == 0;
         Some(MultiDraw {
             pipeline: Some(self.pipelines.depth_prepass.clone()),
             bindless_pipeline: self
@@ -343,13 +343,13 @@ impl Renderer {
     /// The meshes the occlusion test runs for, ordered by what a
     /// multi-draw shares (texture, geometry page, instance page) so each
     /// such group's packed draws sit side by side.
-    pub(super) fn occlusion_candidates(&self, world: &World, space: SpaceId) -> Vec<EntityId> {
+    pub(super) fn occlusion_candidates(&self, sc: Scene<'_>, space: SpaceId) -> Vec<EntityId> {
         let mut ids: Vec<EntityId> = self
             .draw_opaque
             .iter()
             .copied()
             .filter(|&id| {
-                entity_in_space(world, id, space)
+                entity_in_space(sc, id, space)
                     && self
                         .gpu_meshes
                         .get(&id)
@@ -359,7 +359,7 @@ impl Renderer {
         if self.multi_draw {
             ids.sort_by_cached_key(|id| {
                 let gpu = &self.gpu_meshes[id];
-                let albedo = world
+                let albedo = sc
                     .entity(*id)
                     .ok()
                     .and_then(|e| e.albedo)
@@ -406,7 +406,7 @@ impl Renderer {
 
     pub(super) fn select_main_culls(
         &mut self,
-        world: &World,
+        sc: Scene<'_>,
         frustum: &Frustum,
     ) -> MainCullSelection {
         let mut seen = HashSet::new();
@@ -450,14 +450,14 @@ impl Renderer {
             ids,
             compacted,
             occlusion: None,
-            pack: self.main_pack(world),
+            pack: self.main_pack(sc),
         }
     }
 
     /// Rows for the opaque batches' args in the order multi-draws group
     /// them (texture, vertex and index pages, compact page), so each group
     /// is one run. Only with multi-draws.
-    fn main_pack(&mut self, world: &World) -> Option<MainPack> {
+    fn main_pack(&mut self, sc: Scene<'_>) -> Option<MainPack> {
         if !self.multi_draw || self.batch_opaque.is_empty() {
             return None;
         }
@@ -477,7 +477,7 @@ impl Renderer {
             let Some(target) = gpu.cull_target.as_ref() else {
                 continue;
             };
-            let albedo_key = world
+            let albedo_key = sc
                 .entity(prototype)
                 .ok()
                 .and_then(|e| e.albedo)
@@ -510,12 +510,12 @@ impl Renderer {
 
     pub(super) fn select_shadow_culls(
         &mut self,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
         light_frustums: &[Frustum],
     ) -> Vec<ShadowCullSelection> {
         if self.shadow_source_epoch != self.full_syncs {
-            self.rebuild_shadow_sources(world, vw);
+            self.rebuild_shadow_sources(sc, vw);
             self.shadow_source_epoch = self.full_syncs;
         }
         let mut selections: Vec<ShadowCullSelection> = light_frustums
@@ -534,7 +534,7 @@ impl Renderer {
         };
         for (source, &id) in mesh_sources.iter().enumerate() {
             let group = (source / SHADOW_GROUP) as u32;
-            if !entity_in_space(world, id, vw.living_in()) {
+            if !entity_in_space(sc, id, vw.living_in()) {
                 continue;
             }
             let gpu = self
@@ -544,7 +544,7 @@ impl Renderer {
             let Some(bounds) = gpu.bounds else {
                 continue;
             };
-            let albedo = world.entity(id).ok().and_then(|e| e.albedo);
+            let albedo = sc.entity(id).ok().and_then(|e| e.albedo);
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
                 match frustum.classify(bounds) {
                     Visibility::Outside => {}
@@ -560,7 +560,7 @@ impl Renderer {
             }
         }
         for &prototype in &self.shadow_batch_sources {
-            if !entity_in_space(world, prototype, vw.living_in()) {
+            if !entity_in_space(sc, prototype, vw.living_in()) {
                 continue;
             }
             let batch = self
@@ -571,7 +571,7 @@ impl Renderer {
             let Some(bounds) = gpu.bounds else {
                 continue;
             };
-            let albedo = world.entity(prototype).ok().and_then(|e| e.albedo);
+            let albedo = sc.entity(prototype).ok().and_then(|e| e.albedo);
             for (selection, frustum) in selections.iter_mut().zip(light_frustums) {
                 let Some(submit) =
                     shadow_batch_submit(frustum, bounds, &batch.slots, || batch.has_holes())
@@ -602,7 +602,7 @@ impl Renderer {
 
     /// Bring the GPU shadow scene up to date; the bounds of static casters
     /// that came, went or changed.
-    pub(super) fn sync_shadow_scene(&mut self, world: &World, vw: &View) -> Vec<Bounds> {
+    pub(super) fn sync_shadow_scene(&mut self, sc: Scene<'_>, vw: &View) -> Vec<Bounds> {
         let Some(mut scene) = self.shadow_scene.take() else {
             return Vec::new();
         };
@@ -611,7 +611,7 @@ impl Renderer {
             render: self.full_syncs,
             resource: self.materials_synced,
             space,
-            room_vis: world.draw_vis_rev(),
+            room_vis: sc.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
         let mut changed = Vec::new();
@@ -622,7 +622,7 @@ impl Renderer {
             let rows: Vec<shadow_scene::ShadowRow> = added
                 .iter()
                 .filter(|&&id| !scene.has(id))
-                .filter_map(|&id| self.shadow_row(world, space, id, 0))
+                .filter_map(|&id| self.shadow_row(sc, space, id, 0))
                 .collect();
             if scene.worn() || !scene.fits(rows.len()) {
                 rebuild = true;
@@ -642,7 +642,7 @@ impl Renderer {
             touched.sort_unstable();
             touched.dedup();
             for &id in &touched {
-                let patched = match self.shadow_row(world, space, id, 0) {
+                let patched = match self.shadow_row(sc, space, id, 0) {
                     Some(row) => scene.patch(&self.queue, &row, &mut changed),
                     None if scene.has(id) => Err(()),
                     None => Ok(()),
@@ -655,7 +655,7 @@ impl Renderer {
         }
         if rebuild {
             self.shadow_touched.clear();
-            let rows = self.shadow_rows(world, space);
+            let rows = self.shadow_rows(sc, space);
             scene.stamp = Some(stamp);
             changed = scene.apply(&self.device, &self.queue, rows);
         } else {
@@ -686,7 +686,7 @@ impl Renderer {
             }));
         }
         if scene_check() {
-            if let Err(e) = scene.check(&self.shadow_rows(world, space)) {
+            if let Err(e) = scene.check(&self.shadow_rows(sc, space)) {
                 panic!("ENGINE_SCENE_CHECK: the GPU shadow scene differs from a rebuild: {e}");
             }
         }
@@ -697,7 +697,7 @@ impl Renderer {
     /// Every shadow-casting mesh of `space` as a GPU shadow row.
     pub(super) fn shadow_rows(
         &self,
-        world: &World,
+        sc: Scene<'_>,
         space: SpaceId,
     ) -> Vec<shadow_scene::ShadowRow> {
         self.shadow_mesh_sources
@@ -705,7 +705,7 @@ impl Renderer {
             .enumerate()
             .filter_map(|(order, &id)| {
                 let order = u32::try_from(order).expect("shadow source exceeds u32");
-                self.shadow_row(world, space, id, order)
+                self.shadow_row(sc, space, id, order)
             })
             .collect()
     }
@@ -714,12 +714,12 @@ impl Renderer {
     /// sources), or `None` if it has none.
     fn shadow_row(
         &self,
-        world: &World,
+        sc: Scene<'_>,
         space: SpaceId,
         id: EntityId,
         order: u32,
     ) -> Option<shadow_scene::ShadowRow> {
-        let entity = world.entity(id).ok()?;
+        let entity = sc.entity(id).ok()?;
         if entity.space() != space {
             return None;
         }
@@ -753,35 +753,35 @@ impl Renderer {
                 base_vertex: gpu.base_vertex,
                 first_instance: gpu.first_instance,
             },
-            visible: !world.not_drawn(id),
+            visible: !sc.not_drawn(id),
             static_kind,
         })
     }
 
-    pub(super) fn rebuild_shadow_sources(&mut self, world: &World, vw: &View) {
+    pub(super) fn rebuild_shadow_sources(&mut self, sc: Scene<'_>, vw: &View) {
         self.shadow_mesh_sources.clear();
         self.shadow_batch_sources.clear();
         let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
-        for (id, entity) in world.entities() {
+        for (id, entity) in sc.entities() {
             if self
                 .gpu_meshes
                 .get(&id)
-                .is_some_and(|gpu| casts_from_mesh(world, vw, id, entity, gpu))
+                .is_some_and(|gpu| casts_from_mesh(sc, vw, id, entity, gpu))
             {
                 self.shadow_mesh_sources.push(id);
             }
         }
         if gpu_batches {
-            self.rebuild_shadow_batch_sources(world);
+            self.rebuild_shadow_batch_sources(sc);
         }
     }
 
     /// The instance batches that cast shadows (their instances change
     /// without a full sync: see `World::batched_instances`).
-    pub(super) fn rebuild_shadow_batch_sources(&mut self, world: &World) {
+    pub(super) fn rebuild_shadow_batch_sources(&mut self, sc: Scene<'_>) {
         self.shadow_batch_sources.clear();
         for (&prototype, batch) in &self.gpu_instance_batches {
-            let entity = world
+            let entity = sc
                 .entity(prototype)
                 .unwrap_or_else(|_| panic!("instance batch prototype {prototype} disappeared"));
             if entity.casts_shadow()
@@ -880,7 +880,7 @@ impl Renderer {
         }
     }
 
-    pub(super) fn prepare_terrain_bundle(&mut self, world: &World) {
+    pub(super) fn prepare_terrain_bundle(&mut self, sc: Scene<'_>) {
         if self.terrain_bundle_ids == self.draw_terrain {
             return;
         }
@@ -907,7 +907,7 @@ impl Renderer {
             bundle.set_bind_group(0, self.pipelines.scene_bind_group_for_phase(0, phase), &[]);
             bundle.set_pipeline(&self.terrain.opaque);
             for &id in &self.draw_terrain {
-                let entity = world
+                let entity = sc
                     .entity(id)
                     .unwrap_or_else(|_| panic!("terrain bundle entity {id} disappeared"));
                 let Some(SurfaceMaterialRef::Terrain(material_id)) = entity.material else {
@@ -944,9 +944,9 @@ impl Renderer {
     /// Bring the unified GPU instance mega-buffer descriptors and multi-draw
     /// buckets up to date for `space`. Returns `true` when mega-buffer GPU
     /// instancing owns `batch_source_opaque` for this frame's main view.
-    pub(super) fn sync_mega_instances(&mut self, world: &World, vw: &View, space: SpaceId) -> bool {
+    pub(super) fn sync_mega_instances(&mut self, sc: Scene<'_>, vw: &View, space: SpaceId) -> bool {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world, vw);
+            self.rebuild_draw_sources(sc, vw);
             self.draw_source_epoch = self.full_syncs;
         }
         if vw.instance_submit() != InstanceSubmit::GpuIndirect {
@@ -963,7 +963,7 @@ impl Renderer {
             materials_synced: self.materials_synced,
             table_version: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: world.draw_vis_rev(),
+            room_vis: sc.draw_vis_rev(),
         };
         if mega.is_clean(stamp) {
             self.mega_instances = Some(mega);
@@ -973,7 +973,7 @@ impl Renderer {
         // solid_depth, same room/material stamp) -> patch only jobs_buf.
         if mega.can_fast_update_ranges(stamp) {
             let gpu_batches = &self.gpu_instance_batches;
-            let in_space = world.draw_membership(space);
+            let in_space = sc.draw_membership(space);
             if mega.sync_ranges_only(&self.device, &self.queue, |id| {
                 if in_space(id) {
                     gpu_batches
@@ -1019,7 +1019,7 @@ impl Renderer {
         let table = self.bindless.as_ref().map(|b| &b.table);
         let mut inputs = Vec::with_capacity(self.batch_source_opaque.len());
         for &prototype in &self.batch_source_opaque {
-            let Ok(entity) = world.entity(prototype) else {
+            let Ok(entity) = sc.entity(prototype) else {
                 continue;
             };
             let Some(batch) = self.gpu_instance_batches.get(&prototype) else {
@@ -1056,7 +1056,7 @@ impl Renderer {
                 bind_key,
                 geom_page: gpu.geometry.page,
                 material_slot,
-                visible: entity_in_space(world, prototype, space),
+                visible: entity_in_space(sc, prototype, space),
                 centre: local.centre.into(),
                 radius: local.radius,
                 index_count: u32::try_from(gpu.opaque_index_count)
@@ -1082,7 +1082,7 @@ impl Renderer {
                     .map_or(&[][..], |b| &b.active_ranges[..])
             },
             |id| {
-                let entity = world.entity(id).expect("mega batch prototype is live");
+                let entity = sc.entity(id).expect("mega batch prototype is live");
                 let gpu = &gpu_batches[&id].gpu;
                 let table_bind = bindless.and_then(|b| {
                     let slot = match entity.albedo {
@@ -1154,7 +1154,7 @@ impl Renderer {
 
     pub(super) fn collect_draws(
         &mut self,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
         space: SpaceId,
         frustum_cull: bool,
@@ -1162,12 +1162,12 @@ impl Renderer {
         skip_mega: bool,
     ) {
         if self.draw_source_epoch != self.full_syncs {
-            self.rebuild_draw_sources(world, vw);
+            self.rebuild_draw_sources(sc, vw);
             self.draw_source_epoch = self.full_syncs;
         }
 
         let mut t = std::time::Instant::now();
-        let in_space = world.draw_membership(space);
+        let in_space = sc.draw_membership(space);
         let frustum = self.frustum;
         let visible = |gpu: &GpuMesh| {
             gpu.instance_count > 0
@@ -1236,12 +1236,12 @@ impl Renderer {
             }
         }
         self.cpu_spans.mark("draws.others", &mut t);
-        self.sort_transparent(world, space, frustum_cull);
+        self.sort_transparent(sc, space, frustum_cull);
         self.cpu_spans.mark("draws.transparent", &mut t);
     }
 
     /// See-through draws far to near, so each blends over what is behind it.
-    fn sort_transparent(&mut self, world: &World, space: SpaceId, frustum_cull: bool) {
+    fn sort_transparent(&mut self, sc: Scene<'_>, space: SpaceId, frustum_cull: bool) {
         use super::{back_to_front, TransparentDraw};
         let centre = |gpu: &GpuMesh| gpu.bounds.map_or(glam::Vec3::ZERO, |b| b.centre);
         let mut keyed: Vec<(glam::Vec3, TransparentDraw)> = self
@@ -1255,8 +1255,8 @@ impl Renderer {
                 )
             }))
             .collect();
-        for (&id, anim) in world.animated_entities() {
-            if anim.space() != space || world.not_drawn(id) || self.veiled.contains(&id) {
+        for (&id, anim) in sc.animated_entities() {
+            if anim.space() != space || sc.not_drawn(id) || self.veiled.contains(&id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(&id) else {
@@ -1275,7 +1275,7 @@ impl Renderer {
     }
 
     /// Rebuild material/pass membership only when static world state changes.
-    pub(super) fn rebuild_draw_sources(&mut self, world: &World, vw: &View) {
+    pub(super) fn rebuild_draw_sources(&mut self, sc: Scene<'_>, vw: &View) {
         self.source_opaque.clear();
         self.source_custom.clear();
         self.source_terrain.clear();
@@ -1287,16 +1287,16 @@ impl Renderer {
         self.batch_source_water.clear();
 
         let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
-        for (id, entity) in world.entities() {
-            if !world.is_portal_surface(id) && !(gpu_batches && entity.instanced()) {
-                self.add_draw_source(world, id, entity, false);
+        for (id, entity) in sc.entities() {
+            if !sc.is_portal_surface(id) && !(gpu_batches && entity.instanced()) {
+                self.add_draw_source(sc, id, entity, false);
             }
         }
         if gpu_batches {
             // Prototypes precede their copies in spawn order.
-            for (id, entity) in world.entities() {
+            for (id, entity) in sc.entities() {
                 if entity.instanced() && entity.instance_of.is_none() {
-                    self.add_draw_source(world, id, entity, true);
+                    self.add_draw_source(sc, id, entity, true);
                 }
             }
         }
@@ -1306,7 +1306,7 @@ impl Renderer {
     /// close-ups. A returning level can precede an already visible sibling.
     pub(super) fn add_draw_source(
         &mut self,
-        world: &World,
+        sc: Scene<'_>,
         id: EntityId,
         entity: &Entity,
         batch: bool,
@@ -1361,7 +1361,7 @@ impl Renderer {
                 }
             }
             Some(SurfaceMaterialRef::Custom(mid)) => {
-                if world.custom_material(mid).is_some_and(|m| m.see_through) {
+                if sc.custom_material(mid).is_some_and(|m| m.see_through) {
                     add(transparent);
                 } else {
                     self.source_custom.push(draw);

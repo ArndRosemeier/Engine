@@ -7,10 +7,11 @@ use crate::anim::MAX_JOINTS;
 use crate::contact::ContactSnapshot;
 use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
+use crate::scene::Scene;
 use crate::space::{RenderOrigin, RenderPosition};
 use crate::terrain::TerrainRules;
 use crate::view::View;
-use crate::world::{ShadowSettings, SurfaceMaterialRef, World};
+use crate::world::{ShadowSettings, SurfaceMaterialRef};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
@@ -2194,7 +2195,7 @@ impl ShadowGpu {
     pub fn prepare(
         &mut self,
         queue: &wgpu::Queue,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
         eye: Vec3,
         views: &[super::frustum::Frustum],
@@ -2213,13 +2214,12 @@ impl ShadowGpu {
             .filter(|gi| gi.lamp_bounce() > 0.0)
             .map(|gi| super::gi::GiPlacement::around(eye, gi.probe_spacing_m()).bounds());
         let lamp_frame = super::lights::build_frame(
-            world
-                .lamps()
+            sc.lamps()
                 .filter(|(_, _, space)| *space == live)
                 .map(|(id, lamp, _)| {
                     let mut lamp = *lamp;
                     // A lamp riding on a character is not blocked by it.
-                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
+                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| sc.lamp_carrier(id));
                     (id.0, lamp)
                 }),
             eye,
@@ -2232,7 +2232,7 @@ impl ShadowGpu {
             |p, r| super::lights::lamp_counts(p, r, views, gi_box),
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
-        uniforms.decal_origin = self.decals.upload(queue, world, eye);
+        uniforms.decal_origin = self.decals.upload(queue, sc, eye);
         uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
@@ -2286,7 +2286,7 @@ impl ShadowGpu {
         uniforms.cascade_end = [near[0], near[1], near[2], far];
         // The far view's cascade, round the first far view in this space.
         let live = vw.living_in();
-        let view_at = world
+        let view_at = sc
             .far_views()
             .into_iter()
             .find(|(_, space)| *space == live)
@@ -2359,10 +2359,10 @@ impl ShadowGpu {
         uniforms.light_vp4 = mats[4].to_cols_array_2d();
 
         if settings.raymarch_height {
-            if let Some(rules) = world
+            if let Some(rules) = sc
                 .proc_terrain()
                 .map(|p| &p.rules)
-                .or_else(|| world.height_field().map(|h| h.rules()))
+                .or_else(|| sc.height_field().map(|h| h.rules()))
             {
                 uniforms.flags |= FLAG_FORMULA | FLAG_HORIZON;
                 apply_terrain_rules(&mut uniforms, rules);
@@ -2722,7 +2722,7 @@ mod tests {
 
     #[test]
     fn rotating_camera_360_degrees_keeps_cascade_focus_fixed() {
-        let mut world = World::new();
+        let mut world = crate::world::World::new();
         let eye = Vec3::new(25.0, 1.7, -14.0);
         // First-person 360° yaw + pitch sweep: focus stays pinned at `eye`.
         world.look_first_person(eye, 0.0, 0.0);

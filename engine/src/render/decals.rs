@@ -13,7 +13,8 @@
 use crate::decals::{
     builtin_image, DecalImage, DecalKind, DECAL_TEXELS, MAX_DECALS, MAX_DECAL_KINDS,
 };
-use crate::world::World;
+use crate::scene::Scene;
+
 use glam::{IVec3, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -286,14 +287,14 @@ impl DecalGpu {
 
     /// Upload this frame's decals and their grid. Returns `(origin.xyz, count)`
     /// for [`super::shadow::ShadowUniforms::decal_origin`].
-    pub fn upload(&mut self, queue: &wgpu::Queue, world: &World, eye: Vec3) -> [f32; 4] {
-        let images = world.decal_images();
+    pub fn upload(&mut self, queue: &wgpu::Queue, sc: Scene<'_>, eye: Vec3) -> [f32; 4] {
+        let images = sc.decal_images();
         while self.uploaded_custom < images.len() {
             let layer = DecalKind::Custom(self.uploaded_custom as u16).layer();
             self.upload_image(queue, layer, &images[self.uploaded_custom]);
             self.uploaded_custom += 1;
         }
-        let draws = world.decal_draws(eye, DECAL_REACH_M);
+        let draws = sc.decal_draws(eye, DECAL_REACH_M);
         if draws.is_empty() {
             if self.had_decals {
                 queue.write_texture(
