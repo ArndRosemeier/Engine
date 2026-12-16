@@ -295,6 +295,10 @@ pub struct CharacterState {
     /// While climbing or pulling up: the level direction out of the wall
     /// (face `-wall_normal`). Zero otherwise.
     pub wall_normal: Vec3,
+    /// Let go of a wall ([`crate::world::World::let_go`]) or jumped off it,
+    /// and not yet down on walkable ground or afloat: it takes no new hold
+    /// on the way down, however it walks, so a fall from a wall is a fall.
+    pub off_wall: bool,
 }
 
 impl CharacterState {
@@ -351,6 +355,9 @@ pub(super) struct CharacterTracked {
     hold: Option<Hold>,
     /// Seconds it has walked into a wall (a grab once long enough).
     pressing_s: f32,
+    /// Let go of a wall or pushed off it, and not down on walkable ground
+    /// or afloat since: the hands take no new hold (a fall is a fall).
+    loose: bool,
 }
 
 /// Water surface height near a point (the character's feet), if any.
@@ -411,6 +418,7 @@ impl Physics {
                 floor: None,
                 hold: None,
                 pressing_s: 0.0,
+                loose: false,
             },
         );
         Ok(())
@@ -548,9 +556,11 @@ impl Physics {
         c.cur = feet;
         c.fall = Vec3::ZERO;
         c.hold = None;
+        c.loose = false;
         c.state.climbing = false;
         c.state.mantling = false;
         c.state.wall_normal = Vec3::ZERO;
+        c.state.off_wall = false;
         c.state.feet = feet;
         let center = c.spec.center(feet, c.up);
         if let Some(b) = self.world.bodies.get_mut(c.handle) {
@@ -733,6 +743,27 @@ impl Physics {
             if grounded && fall.dot(up) <= 0.0 {
                 fall = Vec3::ZERO;
             }
+            // Off a wall: down only on ground it could stand on, or afloat
+            // (a steep face it slides down is no landing).
+            let loose = self.characters[&id].loose
+                && !swimming
+                && !(grounded && {
+                    let filter = QueryFilter::default()
+                        .exclude_sensors()
+                        .exclude_collider(own)
+                        .predicate(&not_floor);
+                    self.world
+                        .cast_shape(
+                            &pose(center + moved.translation, rot),
+                            -up,
+                            &shape,
+                            ShapeCastOptions::with_max_time_of_impact(SKIN + GROUND_PROBE),
+                            filter,
+                        )
+                        .is_some_and(|(_, hit)| {
+                            hit.normal1.dot(up) >= spec.max_slope_deg.to_radians().cos()
+                        })
+                });
             let feet = self.characters[&id].cur + moved.translation;
             let water_depth = level.map_or(0.0, |l| (l - feet.y).max(0.0));
             let head_under = spec
@@ -742,6 +773,7 @@ impl Physics {
             let c = self.characters.get_mut(&id).expect("character");
             c.jump = None;
             c.fall = fall;
+            c.loose = loose;
             c.up = up;
             c.prev = c.cur;
             c.cur = feet;
@@ -755,6 +787,7 @@ impl Physics {
                 water_depth,
                 swimming,
                 head_under,
+                off_wall: loose,
                 ..CharacterState::default()
             };
             if let Some(b) = self.world.bodies.get_mut(c.handle) {

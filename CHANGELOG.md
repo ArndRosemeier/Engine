@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.356 (2026-12-16)
+
+- A climber that lets go of a wall or jumps off it falls all the way to the ground: no new hold on the way down (CharacterState::off_wall)
+
 ## 0.355 (2026-12-16)
 
 - tools/reference_set.py allows the lamps example the same rounding noise at its camp fire as the particle example (1 step of 255 on up to 100 pixels): all 14 examples now pass when shot twice from one build
