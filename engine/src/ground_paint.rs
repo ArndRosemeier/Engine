@@ -62,6 +62,8 @@ pub struct GroundLayers {
     stones: [Option<Stones>; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
+    /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
+    under_land_damp: f32,
 }
 
 /// The rock of caves and dug-out passages under the land
@@ -524,6 +526,7 @@ impl GroundLayers {
             strata_luma: [0.0; MAX_GROUND_LAYERS],
             stones: [None; MAX_GROUND_LAYERS],
             under_land: None,
+            under_land_damp: 0.0,
             scatter: Vec::new(),
         })
     }
@@ -631,6 +634,27 @@ impl GroundLayers {
     /// The rock under the land, if set ([`Self::with_under_land`]).
     pub fn under_land(&self) -> Option<UnderLand> {
         self.under_land
+    }
+
+    /// Damp caves: the rock under the land ([`Self::with_under_land`]) is wet in
+    /// patches, `amount` 0..1. Wet rock turns darker and glossy, so torches and lamps
+    /// shine on it, and on the floors water stands in the hollows as small puddles
+    /// (more of them as `amount` rises). Rain outdoors never reaches a cave; this is
+    /// the cave's own seep. 0 (the default) leaves the rock dry.
+    pub fn with_damp_under_land(mut self, amount: f32) -> EngineResult<Self> {
+        if !(0.0..=1.0).contains(&amount) {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: damp under the land {amount} must be 0..1"
+            )));
+        }
+        self.under_land_damp = amount;
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// How damp the rock under the land is ([`Self::with_damp_under_land`]).
+    pub fn under_land_damp(&self) -> f32 {
+        self.under_land_damp
     }
 
     /// Add one GPU-driven biome scatter rule ([`ScatterRule`], up to
@@ -1011,11 +1035,21 @@ mod tests {
             })
             .is_err());
         assert!(base
+            .clone()
             .with_under_land(UnderLand {
                 walls: 0,
                 floors: 9
             })
             .is_err());
+        let damp = caves.clone().with_damp_under_land(0.6).unwrap();
+        assert_eq!(
+            (caves.under_land_damp(), damp.under_land_damp()),
+            (0.0, 0.6)
+        );
+        assert_ne!(damp.rev(), caves.rev());
+        for bad in [-0.1, 1.5, f32::NAN] {
+            assert!(caves.clone().with_damp_under_land(bad).is_err());
+        }
     }
 
     #[test]

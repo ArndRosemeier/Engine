@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.366 (2026-12-16)
+
+- Damp caves: GroundLayers::with_damp_under_land wets the rock under the land in patches, glossy in the torchlight, with puddles in the floors' hollows
+
 ## 0.365 (2026-12-16)
 
 - Drawing takes a Scene, not the world: the frame's view, its lists (lamps, reflection probes, decals, far views, filled once a frame) and lookups into the world's tables; drawing no longer writes to the world
