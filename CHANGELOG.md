@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.351 (2026-12-16)
+
+- Less work on the main thread: a sword, shield or lantern a character carries no longer counts as ground, so the feet stop searching the ground every frame (about 0.8 ms in a busy scene); the shared instance buffer no longer rebuilds its draw jobs every frame when something moves in place (about 1.8 ms). ENGINE_CPU_TRACE also lists the game's own parts (World::hitch_span) and the draws.* steps inside world.collect_draws.
+
 ## 0.350 (2026-12-15)
 
 - A console window can no longer freeze the game: what the game prints goes to the console through a background thread, so a click into the console window (which on Windows stops every write until the selection ends) holds only that thread. ENGINE_CONSOLE_RELAY=0 turns it off.
