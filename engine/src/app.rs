@@ -1044,6 +1044,7 @@ impl App {
         }
         if let Some(v) = self.verify.as_mut() {
             v.rebuilds.add(&gpu.rebuilds);
+            v.drawn_beside += u32::from(beside);
         }
         // The resource census, about twice a second (see crate::census).
         if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {

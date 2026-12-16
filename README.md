@@ -1965,6 +1965,31 @@ always wins the cores. Work a frame needs every frame beside the calls on
 with `engine::parallel::beside_frame(job, main)`: it starts at once, where a
 thread started each frame can wait many milliseconds for a core.
 
+**Drawing beside the game** (off by default; new, try it before you ship
+it): `Settings::default().render_thread(true)` gives the drawing a thread of
+its own. The game thread computes frame N+1 (your closure, animation, the
+world's ticks) while the drawing thread draws frame N, so a frame takes
+about the longer of the two instead of their sum. The two meet once a
+frame: the game thread waits until the frame before is drawn, takes the
+renderer back, brings the world's changes over to the GPU (the sync, as
+before) and hands the next frame over as plain values: the camera and
+settings (`View`), the frame's lists and the UI's triangles. Nothing of the
+`World` is read while the frame is drawn, so nothing in a game changes: no
+locks, no new rules for the closure. What you pay: the frame workers are
+shared out between the two threads, and what the renderer reports back
+(timings, exposure, what was in view) reaches the world one frame later.
+
+Some frames are still drawn in step, on the game thread: every frame under
+a loading screen, frames that take a screenshot or a capture, and frames of
+a self-check. Verify runs, screenshot runs and runs on a fixed step always
+draw in step, so they repeat exactly; `ENGINE_RENDER_THREAD=1` puts them on
+the drawing thread all the same (to test it), `=0` keeps any run off it. A
+verify report says how many frames went that way (`drawn_beside`), the CPU
+trace has the row `wait for the draw` (the game thread's wait at the meeting
+point), and a hitch entry of such a frame says `drawn beside the game` and
+counts the wait, not the drawing, as the frame's work. A panic on the
+drawing thread stops the game with its message, like one on the game thread.
+
 **Occlusion culling** (automatic by default): meshes and instances hidden
 behind others, such as the blocks behind a street wall, are not drawn. In
 `OcclusionMode::Auto` Engine tries it whenever 32 or more meshes are in view,
@@ -2495,6 +2520,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |
+| `ENGINE_RENDER_THREAD=0\|1` | Draw every frame in step on the game thread whatever the game asked (`0`), or on the drawing thread beside the game (`1`), also in verify, screenshot and fixed-step runs, which otherwise never use it ("Quality and performance", drawing beside the game). A verify report counts the frames drawn that way in `drawn_beside` |
 | `ENGINE_FIXED_DT=0.016` | Every frame steps exactly this long, so two runs show the same frame (for picture comparisons) |
 | `ENGINE_VERIFY=<folder>` | Verify run: fixed 1/60 s steps, run `ENGINE_VERIFY_FRAMES` frames (default 120), write `screenshot.png` and `report.json` into the folder, exit 1 if a `world.check` failed. `ENGINE_VERIFY_SHOTS=30,60` adds frames (frames under a loading screen don't count; `ENGINE_VERIFY_LOADING_S`, default 600, fails a run whose loading screen stays up longer), `ENGINE_VERIFY_REFERENCE=<png>` compares the last frame (`ENGINE_VERIFY_TOLERANCE`, default 0.002 of the pixels). Easiest through `tools/verify.py` |
 | `ENGINE_AUTOFLY=1` | `FlyCamera` flies ahead in a slow curve by itself (for smoothness and speed checks) |
