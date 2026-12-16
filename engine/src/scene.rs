@@ -15,10 +15,13 @@
 //! to date by that step too (`Renderer::bring_sources_current`). The land
 //! that is sculpted and the water are read by the sync phase as well
 //! (`Renderer::sync_land_and_water`), which leaves the passes what they
-//! draw. Only the sync phase takes the world; [`Tables`] keeps a reference
-//! to it for the renderer's self-checks alone ([`Tables::world_for`]). A
-//! pass that needs something new of the world gets it as a list here or as
-//! a record of the renderer's, never as a lookup.
+//! draw. Only the sync phase takes the world. A scene made with
+//! [`Scene::new`] keeps a reference to it for the renderer's self-checks
+//! alone ([`Tables::world_for`]); one made with [`Scene::detached`] has
+//! none, and that is the scene a frame is drawn from on the drawing thread
+//! (`crate::draw_thread`). A pass that needs something new of the world
+//! gets it as a list here or as a record of the renderer's, never as a
+//! lookup.
 
 use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
@@ -220,11 +223,14 @@ impl FrameLists {
     }
 }
 
-/// Lookups into the world's tables that the drawing code still reads.
+/// The frame's view, and what a view that is not the camera's changes.
 #[derive(Clone, Copy)]
 pub(crate) struct Tables<'w> {
     view: &'w View,
-    world: &'w World,
+    /// The world the frame was taken from, for the renderer's self-checks
+    /// in a frame drawn in step. None in a frame drawn beside the game:
+    /// the world is a frame ahead by then.
+    world: Option<&'w World>,
     /// Rooms the camera cannot see into are drawn all the same.
     every_room: bool,
 }
@@ -248,7 +254,16 @@ impl<'w> Scene<'w> {
     /// `lists` filled from both.
     pub(crate) fn new(world: &'w World, view: &'w View, lists: &'w FrameLists) -> Self {
         Self {
-            tables: Tables::new(world, view),
+            tables: Tables::new(Some(world), view),
+            lists,
+        }
+    }
+
+    /// A frame's scene without its world: all that drawing needs, as the
+    /// drawing thread gets it while the game computes the next frame.
+    pub(crate) fn detached(view: &'w View, lists: &'w FrameLists) -> Self {
+        Self {
+            tables: Tables::new(None, view),
             lists,
         }
     }
@@ -383,7 +398,7 @@ impl<'w> Scene<'w> {
 
 impl<'w> Tables<'w> {
     /// `view` must be the one taken from `world` for this frame.
-    pub(crate) fn new(world: &'w World, view: &'w View) -> Self {
+    pub(crate) fn new(world: Option<&'w World>, view: &'w View) -> Self {
         Self {
             view,
             world,
@@ -405,8 +420,9 @@ impl<'w> Tables<'w> {
 
     /// The world itself, for the renderer's self-checks only: they compare
     /// the renderer's records with the world those came from. The key can
-    /// only be made in `render/audit.rs`, so no pass can call this.
-    pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> &'w World {
+    /// only be made in `render/audit.rs`, so no pass can call this. None in
+    /// a frame drawn beside the game (see [`Scene::detached`]).
+    pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> Option<&'w World> {
         self.world
     }
 }

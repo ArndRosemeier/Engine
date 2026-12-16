@@ -155,6 +155,7 @@ pub struct AgentsGuide;
 
 pub(crate) mod app;
 pub(crate) mod crash_report;
+pub(crate) mod draw_thread;
 pub(crate) mod marching_cubes;
 pub(crate) mod render;
 pub(crate) mod scene;

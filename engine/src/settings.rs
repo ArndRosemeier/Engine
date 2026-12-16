@@ -35,6 +35,12 @@ pub struct Settings {
     /// Wait for the display's refresh (default on). Off shows the real frame
     /// rate; the examples turn it off.
     pub vsync: bool,
+    /// Draw each frame on a thread of its own while the game computes the
+    /// next one (default off): a frame then takes the longer of the two
+    /// instead of their sum. The picture shows the world one frame later.
+    /// Verify runs, screenshot runs and runs on a fixed step draw in step
+    /// all the same. `ENGINE_RENDER_THREAD=0` or `1` overrides it.
+    pub render_thread: bool,
     /// Quality preset: shadows, AO, GI, LOD distance, grass (default High).
     #[serde(serialize_with = "quality_name")]
     pub quality: Quality,
@@ -87,6 +93,7 @@ impl Default for Settings {
             height: 1080,
             fullscreen: false,
             vsync: true,
+            render_thread: false,
             quality: Quality::High,
             taa: true,
             msaa: None,
@@ -117,6 +124,11 @@ impl Settings {
     }
     pub fn vsync(mut self, on: bool) -> Self {
         self.vsync = on;
+        self
+    }
+    /// Draw beside the game (see [`Settings::render_thread`]).
+    pub fn render_thread(mut self, on: bool) -> Self {
+        self.render_thread = on;
         self
     }
     pub fn quality(mut self, quality: Quality) -> Self {

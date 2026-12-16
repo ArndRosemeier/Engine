@@ -27,59 +27,126 @@ pub struct UiPaintTarget<'a> {
 pub struct UiBackend {
     ctx: Context,
     state: EguiWinitState,
-    renderer: EguiRenderer,
     textures: Rc<RefCell<HashMap<String, TextureHandle>>>,
     escape_pressed: bool,
+    /// Turns the frame's shapes into triangles while the world is synced
+    /// and drawn (see [`Tessellator`]).
+    tessellator: Option<Tessellator>,
+}
+
+/// One frame of UI on its way to the screen: what [`UiBackend::hand_over`]
+/// makes of egui's output and [`UiPainter`] draws. Plain values, so the
+/// frame can be painted on another thread than the one that ran the UI.
+pub struct UiDraw {
+    triangles: Triangles,
+    textures: egui::TexturesDelta,
+    pixels_per_point: f32,
+}
+
+/// A frame's triangles, made already or still being made.
+enum Triangles {
+    Made(Vec<egui::ClippedPrimitive>),
+    Coming(std::sync::mpsc::Receiver<Vec<egui::ClippedPrimitive>>),
+}
+
+impl Triangles {
+    fn take(self) -> Vec<egui::ClippedPrimitive> {
+        match self {
+            Self::Made(triangles) => triangles,
+            Self::Coming(from) => from.recv().expect("the UI tessellation thread stopped"),
+        }
+    }
+}
+
+/// The UI's side on the GPU: egui's textures and the pass that draws its
+/// triangles. It belongs to whoever draws the frame (see
+/// `crate::draw_thread`), apart from the [`UiBackend`], which stays with
+/// the window and the game's update.
+pub struct UiPainter {
+    renderer: EguiRenderer,
     /// Textures egui let go of in the last painted frame. They are freed at
     /// the next paint: freeing destroys the GPU texture at once, and the
     /// frame that still drew it was not submitted yet ("Texture ... has been
     /// destroyed" in `Queue::submit`).
     free_next: Vec<egui::TextureId>,
-    /// Turns the frame's shapes into triangles while the world is synced
-    /// and drawn (see [`Tessellator`]).
-    tessellator: Option<Tessellator>,
-    /// A frame's shapes are with the tessellator: its triangles come next.
-    tessellating: bool,
 }
+
+/// One frame's shapes, and where its triangles go.
+type TessellateJob = (
+    Vec<egui::epaint::ClippedShape>,
+    f32,
+    std::sync::mpsc::Sender<Vec<egui::ClippedPrimitive>>,
+);
 
 /// egui's tessellation (shapes to triangles, a few milliseconds for a full
 /// game HUD) on a thread of its own at the frame's priority. The frame
 /// hands the shapes over as soon as the game's update has made them, and
-/// takes the triangles when it paints the UI, after syncing and drawing the
-/// world: the work overlaps instead of adding to the main thread's frame.
-/// Nothing on the main thread uses egui's context between the two (the
-/// tessellation holds it).
+/// the triangles are taken when the UI is painted, after syncing and
+/// drawing the world: the work overlaps instead of adding to the frame.
+/// A next frame's UI waits until the last frame's triangles are made
+/// ([`Tessellator::wait`]): egui's fonts may change with a new frame, and
+/// the shapes were laid out with the old ones.
 struct Tessellator {
-    shapes: std::sync::mpsc::Sender<(Vec<egui::epaint::ClippedShape>, f32)>,
-    triangles: std::sync::mpsc::Receiver<Vec<egui::ClippedPrimitive>>,
+    shapes: std::sync::mpsc::Sender<TessellateJob>,
+    /// True from a frame's hand-over until its triangles are made.
+    busy: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
 }
 
 impl Tessellator {
     fn start(ctx: Context) -> std::io::Result<Self> {
-        let (shapes, todo) = std::sync::mpsc::channel::<(Vec<egui::epaint::ClippedShape>, f32)>();
-        let (done, triangles) = std::sync::mpsc::channel();
+        let (shapes, todo) = std::sync::mpsc::channel::<TessellateJob>();
+        let busy = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let idle = busy.clone();
         std::thread::Builder::new()
             .name("ui tessellate".into())
             .spawn(move || {
                 // Frame work: the frame waits for it, so it runs at the
                 // frame's priority, not as background work.
                 crate::parallel::frame_thread_priority();
-                for (shapes, pixels_per_point) in todo {
-                    if done.send(ctx.tessellate(shapes, pixels_per_point)).is_err() {
-                        break;
-                    }
+                for (shapes, pixels_per_point, done) in todo {
+                    let triangles = ctx.tessellate(shapes, pixels_per_point);
+                    *idle.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+                    idle.1.notify_all();
+                    // A frame that ended early no longer waits for these.
+                    let _ = done.send(triangles);
                 }
             })?;
-        Ok(Self { shapes, triangles })
+        Ok(Self { shapes, busy })
+    }
+
+    /// Hand a frame's shapes over; its triangles arrive at the result.
+    fn begin(
+        &self,
+        shapes: Vec<egui::epaint::ClippedShape>,
+        pixels_per_point: f32,
+    ) -> std::sync::mpsc::Receiver<Vec<egui::ClippedPrimitive>> {
+        let (done, coming) = std::sync::mpsc::channel();
+        *self.busy.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.shapes
+            .send((shapes, pixels_per_point, done))
+            .expect("the UI tessellation thread stopped");
+        coming
+    }
+
+    /// Wait until the shapes handed over last are triangles. No wait at
+    /// all in a frame drawn in step, whose triangles were painted already;
+    /// a frame drawn beside the game may still be at it.
+    fn wait(&self) {
+        let mut busy = self.busy.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *busy {
+            busy = self.busy.1.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
 impl UiBackend {
+    /// The UI's two halves: the one that takes input and runs the game's
+    /// UI code, and the one that paints.
     pub fn new(
         window: &Window,
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-    ) -> Self {
+    ) -> (Self, UiPainter) {
         let ctx = Context::default();
         // One pass a frame: the game's UI code runs once per frame (it has
         // effects), so a second, discarded pass would draw nothing.
@@ -98,53 +165,43 @@ impl UiBackend {
                 eprintln!("[engine] the UI is tessellated on the main thread: {e}");
             })
             .ok();
-        Self {
+        let backend = Self {
             ctx,
             state,
-            renderer,
             textures: Rc::new(RefCell::new(HashMap::new())),
             escape_pressed: false,
-            free_next: Vec::new(),
             tessellator,
-            tessellating: false,
-        }
-    }
-
-    /// Start turning this frame's shapes into triangles on the tessellator's
-    /// thread. Call it right after [`Self::run_ui`]; [`Self::paint`] or
-    /// [`Self::discard`] takes the result. Until then nothing may use the
-    /// egui context.
-    pub fn begin_tessellation(&mut self, full_output: &mut FullOutput) {
-        if self.tessellating {
-            // A frame that ended early never took its triangles.
-            let mut stale = FullOutput::default();
-            let _ = self.triangles(&mut stale);
-        }
-        let Some(tess) = &self.tessellator else {
-            return;
         };
-        let shapes = std::mem::take(&mut full_output.shapes);
-        tess.shapes
-            .send((shapes, full_output.pixels_per_point))
-            .expect("the UI tessellation thread stopped");
-        self.tessellating = true;
+        let painter = UiPainter {
+            renderer,
+            free_next: Vec::new(),
+        };
+        (backend, painter)
     }
 
-    /// This frame's triangles: from the tessellator when it has the shapes,
-    /// otherwise made here.
-    fn triangles(&mut self, full_output: &mut FullOutput) -> Vec<egui::ClippedPrimitive> {
-        if std::mem::take(&mut self.tessellating) {
-            let tess = self
-                .tessellator
-                .as_ref()
-                .expect("tessellating needs the thread");
-            return tess
-                .triangles
-                .recv()
-                .expect("the UI tessellation thread stopped");
+    /// Take a frame's output off egui: its shapes start turning into
+    /// triangles on the tessellator's thread, and what it asks of the
+    /// window (cursor, clipboard) is done. Call it right after
+    /// [`Self::run_ui`]; [`UiPainter::paint`] or [`UiPainter::discard`]
+    /// takes the result.
+    pub fn hand_over(&mut self, window: &Window, full_output: FullOutput) -> UiDraw {
+        let FullOutput {
+            platform_output,
+            textures_delta,
+            shapes,
+            pixels_per_point,
+            ..
+        } = full_output;
+        self.state.handle_platform_output(window, platform_output);
+        let triangles = match &self.tessellator {
+            Some(tess) => Triangles::Coming(tess.begin(shapes, pixels_per_point)),
+            None => Triangles::Made(self.ctx.tessellate(shapes, pixels_per_point)),
+        };
+        UiDraw {
+            triangles,
+            textures: textures_delta,
+            pixels_per_point,
         }
-        let shapes = std::mem::take(&mut full_output.shapes);
-        self.ctx.tessellate(shapes, full_output.pixels_per_point)
     }
 
     pub fn on_window_event(&mut self, window: &Window, event: &WindowEvent) -> bool {
@@ -196,6 +253,9 @@ impl UiBackend {
         window: &Window,
         build: impl FnOnce(&UiFrame) -> R,
     ) -> (R, FullOutput) {
+        if let Some(tess) = &self.tessellator {
+            tess.wait();
+        }
         let raw_input = self.state.take_egui_input(window);
         let textures = Rc::clone(&self.textures);
         let ctx = self.ctx.clone();
@@ -212,62 +272,51 @@ impl UiBackend {
         crate::ui_skin::finish_input(&self.ctx);
         (out.expect("egui run always invokes closure"), full_output)
     }
+}
 
+impl UiPainter {
     /// A frame whose UI is not drawn (a loading screen shows the window):
     /// egui's texture changes still land, so later frames find them.
-    pub fn discard(
-        &mut self,
-        window: &Window,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        mut full_output: FullOutput,
-    ) {
-        // The tessellator's triangles are not drawn, but taken, so the next
-        // frame gets its own.
-        if self.tessellating {
-            let _ = self.triangles(&mut full_output);
-        }
-        self.state
-            .handle_platform_output(window, full_output.platform_output);
+    pub fn discard(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, ui: UiDraw) {
         for id in self.free_next.drain(..) {
             self.renderer.free_texture(&id);
         }
-        for (id, image_delta) in &full_output.textures_delta.set {
+        for (id, image_delta) in &ui.textures.set {
             self.renderer
                 .update_texture(device, queue, *id, image_delta);
         }
-        self.free_next
-            .extend(full_output.textures_delta.free.iter().copied());
+        self.free_next.extend(ui.textures.free.iter().copied());
     }
 
     /// Draw the tessellated UI over `view`.
     ///
     /// Everything a paint needs in one place: target, GPU handles, viewport,
-    /// and egui's frame output.
+    /// and the frame's UI.
     pub fn paint(
         &mut self,
-        window: &Window,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: UiPaintTarget<'_>,
-        mut full_output: FullOutput,
+        ui: UiDraw,
     ) {
         let UiPaintTarget {
             view,
             viewport,
             encoder,
         } = target;
-        let pixels_per_point = full_output.pixels_per_point;
-        let tris = self.triangles(&mut full_output);
-        self.state
-            .handle_platform_output(window, full_output.platform_output);
+        let UiDraw {
+            triangles,
+            textures,
+            pixels_per_point,
+        } = ui;
+        let tris = triangles.take();
 
         // The frame that last drew these has been submitted by now.
         for id in self.free_next.drain(..) {
             self.renderer.free_texture(&id);
         }
 
-        for (id, image_delta) in &full_output.textures_delta.set {
+        for (id, image_delta) in &textures.set {
             self.renderer
                 .update_texture(device, queue, *id, image_delta);
         }
@@ -301,8 +350,7 @@ impl UiBackend {
         }
 
         // Freed at the next paint, after this frame is submitted.
-        self.free_next
-            .extend(full_output.textures_delta.free.iter().copied());
+        self.free_next.extend(textures.free.iter().copied());
     }
 }
 
