@@ -523,7 +523,8 @@ pub struct AtmosphereLight {
 pub struct AtmosphereState {
     tables: Arc<Tables>,
     key: Option<(Vec3, f32)>,
-    light: Option<AtmosphereLight>,
+    /// Shared, so a frame's view holds it without copying the sky table.
+    light: Option<Arc<AtmosphereLight>>,
     version: u64,
     /// The sky being worked out in the background, for the key it holds.
     pending: Option<Arc<SkyJob>>,
@@ -613,7 +614,12 @@ impl AtmosphereState {
     }
 
     pub fn light(&self) -> Option<&AtmosphereLight> {
-        self.light.as_ref()
+        self.light.as_deref()
+    }
+
+    /// [`Self::light`], held by reference.
+    pub(crate) fn light_shared(&self) -> Option<Arc<AtmosphereLight>> {
+        self.light.clone()
     }
 
     pub(crate) fn has_pending(&self) -> bool {
@@ -666,13 +672,13 @@ impl AtmosphereState {
                 self.pending = Some(job);
             }
         }
-        self.light.as_ref().expect("computed above")
+        self.light.as_deref().expect("computed above")
     }
 
     fn install(&mut self, mut light: AtmosphereLight, key: (Vec3, f32)) {
         self.version += 1;
         light.version = self.version;
-        self.light = Some(light);
+        self.light = Some(Arc::new(light));
         self.key = Some(key);
     }
 }

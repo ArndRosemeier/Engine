@@ -7,7 +7,7 @@
 //! flying (Space/E up, Ctrl/Q down) and a body that walks, swims and dives.
 //! Left click digs, F builds rock, 1/2/3 sets a calm, moderate or rough sea.
 //!
-//! `ENGINE_COAST_VIEW=beach|sea|cave|surf` picks a starting view,
+//! `ENGINE_COAST_VIEW=beach|sea|cave|surf|bridge` picks a starting view,
 //! `ENGINE_COAST_SEA=calm|moderate|rough` the swell and `ENGINE_WATER_BODY=1`
 //! starts as the swimming body.
 use engine::advanced::Volume;
@@ -97,6 +97,8 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
     let above =
         |x: f32, z: f32, h: f32| Vec3::new(x, ground_height(noise, x, z).max(SEA_LEVEL) + h, z);
     match name {
+        // Sight across the simulation boundary at a low angle from a high deck.
+        "bridge" => (Vec3::new(-104.0, SEA_LEVEL + 32.0, 204.0), 116.0, -8.0),
         "beach" => (
             above(shoreline(noise, 150.0) + 4.0, 150.0, 1.8),
             -95.0,
@@ -154,6 +156,11 @@ fn main() -> EngineResult<()> {
                 started.elapsed().as_secs_f32()
             );
             world.set_voxel_terrain(Some(terrain));
+            let edge = water.sample(Vec3::new(1.5, SEA_LEVEL, SIZE * 0.5));
+            world.check(
+                "the open sea meets deep water at the west edge",
+                edge.is_some_and(|s| s.water_depth > 2.0 && !s.capped),
+            );
             world.set_water(Some(water));
             world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
             world.set_view_distance(4000.0)?;

@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.357 (2026-12-16)
+## 0.358 (2026-12-16)
 
 - Open water carries wind waves between the swell and ripples. Reflections fade before the end of their reach.
+
+## 0.357 (2026-12-16)
+
+- The renderer reads a frame's camera and settings from one View, copied out of the world once a frame, instead of asking the world at about 120 places while it draws: one frame now uses one set of settings from its first pass to its last. First step of moving drawing to its own thread. The picture is unchanged (14 reference examples, pixel for pixel).
 
 ## 0.356 (2026-12-16)
 

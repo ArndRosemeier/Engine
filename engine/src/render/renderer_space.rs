@@ -5,10 +5,14 @@
 use super::*;
 
 impl Renderer {
+    // Both the world and the view, until the draw lists hold what the
+    // passes still look up in the world.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_space_scene(
         &mut self,
         pass: &mut wgpu::RenderPass<'_>,
         world: &World,
+        vw: &View,
         space: SpaceId,
         main_cull: &MainCullSelection,
         view: PortalLevelView,
@@ -34,8 +38,8 @@ impl Renderer {
         self.mark_scene(pass, stamp, SceneMark::Begin);
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
-        if nowrite && draw_environment && world.sky().is_some() {
-            self.draw_sky_and_air(pass, world, portal_mask, uniform_slot);
+        if nowrite && draw_environment && vw.sky().is_some() {
+            self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
 
         self.mark_scene(pass, stamp, SceneMark::Sky);
@@ -357,8 +361,8 @@ impl Renderer {
         // Without a depth prepass (including every portal view), draw the sky
         // and air scatter after opaque geometry so early-Z skips every covered
         // pixel.
-        if !nowrite && draw_environment && world.sky().is_some() {
-            self.draw_sky_and_air(pass, world, portal_mask, uniform_slot);
+        if !nowrite && draw_environment && vw.sky().is_some() {
+            self.draw_sky_and_air(pass, vw, portal_mask, uniform_slot);
         }
         self.mark_scene(pass, stamp, SceneMark::SkyLate);
     }
@@ -366,7 +370,7 @@ impl Renderer {
     fn draw_sky_and_air(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        world: &World,
+        vw: &View,
         portal_mask: bool,
         uniform_slot: usize,
     ) {
@@ -380,7 +384,7 @@ impl Renderer {
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
         // Lamplight in the air in front of the sky (a torch's glow
         // against the night); surfaces add their own as they draw.
-        if world.lamps_light_the_air() || world.shaft_scatter() > 0.0 {
+        if vw.lamps_light_the_air() || vw.shaft_scatter() > 0.0 {
             pass.set_pipeline(if portal_mask {
                 &self.pipelines.air_sky_portal
             } else {

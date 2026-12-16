@@ -9,6 +9,7 @@ use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
 use crate::space::{RenderOrigin, RenderPosition};
 use crate::terrain::TerrainRules;
+use crate::view::View;
 use crate::world::{ShadowSettings, SurfaceMaterialRef, World};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -2194,14 +2195,15 @@ impl ShadowGpu {
         &mut self,
         queue: &wgpu::Queue,
         world: &World,
+        vw: &View,
         eye: Vec3,
         views: &[super::frustum::Frustum],
         scene_size: [u32; 2],
     ) -> ([Mat4; CASCADE_COUNT], [bool; CASCADE_COUNT]) {
-        let wind = [world.time(), world.wind(), 0.0, 0.0];
+        let wind = [vw.time(), vw.wind(), 0.0, 0.0];
         self.atlas_wrote = false;
         let mut uniforms = ShadowUniforms::zeroed();
-        let live = world.living_in();
+        let live = vw.living_in();
         // Lamps light the GI probes too (`lamp_bounce`): one behind the
         // camera still bounces onto the floor in view. Leaving it off the
         // list because it is out of view made bounce light change as the
@@ -2221,10 +2223,10 @@ impl ShadowGpu {
                     (id.0, lamp)
                 }),
             eye,
-            world.time(),
-            lamp_shadow_budget_env().unwrap_or(world.lamp_shadow_budget()),
+            vw.time(),
+            lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),
             // Wet surfaces ask the rain view whether they are under a roof.
-            (world.wetness() > 0.0).then(|| super::lights::rain_view(world.camera().target())),
+            (vw.wetness() > 0.0).then(|| super::lights::rain_view(vw.camera().target())),
             // A lamp counts when the camera sees it directly or through a
             // doorway, or when it reaches the GI box.
             |p, r| super::lights::lamp_counts(p, r, views, gi_box),
@@ -2235,12 +2237,11 @@ impl ShadowGpu {
         uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
         uniforms.air_lamps = count.min(super::lights::AIR_LAMPS) as u32;
-        let light = world.light().direction.normalize_or_zero();
+        let light = vw.light().direction.normalize_or_zero();
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;
-        (uniforms.cloud, uniforms.cloud2) = super::cloud_shadow::shadow_uniforms(
-            super::cloud_shadow::placement(world, eye).as_ref(),
-        );
+        (uniforms.cloud, uniforms.cloud2) =
+            super::cloud_shadow::shadow_uniforms(super::cloud_shadow::placement(vw, eye).as_ref());
         uniforms.cloud2[2] = 1.0 / scene_size[0].max(1) as f32;
         uniforms.cloud2[3] = 1.0 / scene_size[1].max(1) as f32;
         if let Some(gi) = self.gi {
@@ -2250,7 +2251,7 @@ impl ShadowGpu {
             uniforms.gi_dims = gi.dims.into();
         }
 
-        let Some(settings) = world.shadows() else {
+        let Some(settings) = vw.shadows() else {
             queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
             let ident = cascade_bytes(Mat4::IDENTITY, wind);
             for buf in &self.cascade_bufs {
@@ -2265,7 +2266,7 @@ impl ShadowGpu {
 
         // Rebasing the render origin shifts every mesh in render space: drop all
         // anchored cascades and cached static maps immediately.
-        let origin = world.render_origin();
+        let origin = vw.render_origin();
         if origin != self.cascade_origin {
             self.cascade_origin = origin;
             self.cascade_drawn = [None; CASCADE_COUNT];
@@ -2275,7 +2276,7 @@ impl ShadowGpu {
         }
 
         uniforms.flags |= FLAG_CSM;
-        let focus = cascade_focus(world.camera());
+        let focus = cascade_focus(vw.camera());
         let near = settings.cascade_end_m;
         let far = if far_env_enabled() {
             settings.far_reach()
@@ -2284,7 +2285,7 @@ impl ShadowGpu {
         };
         uniforms.cascade_end = [near[0], near[1], near[2], far];
         // The far view's cascade, round the first far view in this space.
-        let live = world.living_in();
+        let live = vw.living_in();
         let view_at = world
             .far_views()
             .into_iter()
@@ -2304,7 +2305,7 @@ impl ShadowGpu {
         // Each cascade is drawn anew when due; otherwise it keeps its map
         // and is shaded with the matrix that map was drawn with. The far
         // one holds big, mostly still casters: every fourth frame.
-        let [a, b, c] = world.shadow_cascade_refresh();
+        let [a, b, c] = vw.shadow_cascade_refresh();
         let every = [a, b, c, FAR_REFRESH, VIEW_REFRESH].map(|n| refresh_override().unwrap_or(n));
         let frame = self.cascade_frame;
         self.cascade_frame += 1;
@@ -2377,12 +2378,12 @@ impl ShadowGpu {
                     formula_epoch(&uniforms),
                     max_ground,
                 );
-            } else if !world.shadow_contact().is_empty() {
+            } else if !vw.shadow_contact().is_empty() {
                 uniforms.flags |= FLAG_ATLAS | FLAG_HORIZON;
                 let extent = settings.atlas_extent_m.max(1.0);
                 let focus_xz = [focus.x, focus.z];
-                let origin = world.render_origin();
-                let epoch = world.shadow_contact_epoch();
+                let origin = vw.render_origin();
+                let epoch = vw.shadow_contact_epoch();
                 let moved = (focus_xz[0] - self.last_focus_xz[0])
                     .hypot(focus_xz[1] - self.last_focus_xz[1]);
                 let refresh = epoch != self.last_contact_epoch
@@ -2399,7 +2400,7 @@ impl ShadowGpu {
                         origin_xz,
                         extent,
                         origin,
-                        world.shadow_contact(),
+                        vw.shadow_contact(),
                     );
                     upload_atlas(
                         queue,
@@ -2438,8 +2439,8 @@ impl ShadowGpu {
         if uniforms.flags & (FLAG_ATLAS | FLAG_FORMULA) == 0 {
             // (A map resampled for another atlas size is on its way out: the
             // stream makes the next one for this size.)
-            if let Some(top) = world.land_top().filter(|t| t.atlas_size == self.atlas_size) {
-                let key = world.land_top_epoch();
+            if let Some(top) = vw.land_top().filter(|t| t.atlas_size == self.atlas_size) {
+                let key = vw.land_top_epoch();
                 if self.land_top_key != Some(key) {
                     self.land_top_key = Some(key);
                     self.atlas_generation += 1;

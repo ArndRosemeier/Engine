@@ -59,7 +59,8 @@ fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
         return [0.; 4];
     };
     let trains = sea.swell.iter().take(SWELLS);
-    let Some(peak) = trains.clone().max_by(|a, b| a.height.abs().total_cmp(&b.height.abs())) else {
+    let peak = trains.clone().max_by(|a, b| a.height.abs().total_cmp(&b.height.abs()));
+    let Some(peak) = peak else {
         return [0.; 4];
     };
     let (x, z) = peak.direction_deg.to_radians().sin_cos();
@@ -1602,7 +1603,7 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
 }
 
 // Screen-space reflection: march the reflected ray against the scene depth.
-// Returns colour and confidence (0 = fall back to the sky).
+// Resolve uncertain hits against the same sky as a miss.
 fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     // The last march step used to leave a hard dark shelf parallel to
     // every coast. Lose confidence before reaching the end of the ray.
