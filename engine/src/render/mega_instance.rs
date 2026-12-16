@@ -46,6 +46,10 @@ pub(crate) fn disabled_by_env() -> bool {
 
 /// What, when unchanged (and no batch was patched), means the GPU descriptor
 /// and job tables need zero CPU work or GPU uploads this frame.
+///
+/// The first three say which batches there are and how they draw: a change
+/// asks for a new layout. `space` and `room_vis` only say which of them are
+/// in view: a change asks for new jobs ([`MegaInstances::need`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct MegaStamp {
     pub full_syncs: u64,
@@ -53,6 +57,27 @@ pub(crate) struct MegaStamp {
     pub table_version: u64,
     pub space: SpaceId,
     pub room_vis: u64,
+}
+
+impl MegaStamp {
+    /// The part a layout is made from.
+    fn layout(&self) -> (u64, u64, u64) {
+        (self.full_syncs, self.materials_synced, self.table_version)
+    }
+}
+
+/// What the tables need before this frame's draws: the least that brings
+/// them up to date. Only [`MegaInstances::need`] decides it, from what
+/// changed; nobody outside can ask for more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Need {
+    Nothing,
+    /// New jobs and the drawn buckets picked again
+    /// ([`MegaInstances::sync_ranges_only`]): every batch is read once.
+    Jobs,
+    /// Order, descriptors, buckets and jobs
+    /// ([`MegaInstances::sync_layout`]): every batch is sorted and uploaded.
+    Layout,
 }
 
 /// One batch's contiguous slice in the unified source/output mega-buffers.
@@ -379,6 +404,11 @@ pub(crate) struct MegaLayoutPlan {
     pub prepass_solid_buckets: Vec<MegaBucketSpan>,
     /// Multi-draw buckets for the world pass (and prepass with solid prepass off).
     pub world_buckets: Vec<MegaBucketSpan>,
+    /// Every bucket of the two passes, drawn or not, in draw order. The
+    /// lists above are picked from these ([`Self::pick_drawn`]), so a batch
+    /// that goes empty or comes back costs no new layout.
+    pub all_prepass_solid_buckets: Vec<MegaBucketSpan>,
+    pub all_world_buckets: Vec<MegaBucketSpan>,
 }
 
 /// Sort opaque instanced batches into contiguous multi-draw buckets, build the
@@ -440,7 +470,7 @@ pub(crate) fn plan_mega_layout<'a>(
     }));
 
     let build_buckets = |solid_prepass: bool| -> Vec<MegaBucketSpan> {
-        let mut out: Vec<(MegaBucketSpan, bool)> = Vec::new();
+        let mut out: Vec<MegaBucketSpan> = Vec::new();
         for (slot, &idx) in indices.iter().enumerate() {
             let b = &inputs[idx];
             let (pipe, bind_key) = if solid_prepass && b.solid_depth {
@@ -450,69 +480,100 @@ pub(crate) fn plan_mega_layout<'a>(
             } else {
                 (MegaPipe::Plain, b.bind_key)
             };
-            let active = plan.descs[slot].visible != 0;
             match out.last_mut() {
-                Some((last, any_active))
+                Some(last)
                     if last.pipe == pipe
                         && last.bind_key == bind_key
                         && last.geom_page == b.geom_page =>
                 {
                     last.count += 1;
-                    *any_active |= active;
                 }
-                _ => out.push((
-                    MegaBucketSpan {
-                        pipe,
-                        bind_key,
-                        geom_page: b.geom_page,
-                        start: slot as u32,
-                        count: 1,
-                        first_batch: slot,
-                    },
-                    active,
-                )),
+                _ => out.push(MegaBucketSpan {
+                    pipe,
+                    bind_key,
+                    geom_page: b.geom_page,
+                    start: slot as u32,
+                    count: 1,
+                    first_batch: slot,
+                }),
             }
         }
-        out.into_iter()
-            .filter_map(|(span, any_active)| any_active.then_some(span))
-            .collect()
+        out
     };
 
-    plan.prepass_solid_buckets = build_buckets(true);
-    plan.world_buckets = build_buckets(false);
+    plan.all_prepass_solid_buckets = build_buckets(true);
+    plan.all_world_buckets = build_buckets(false);
+    plan.pick_drawn();
     plan
 }
 
 impl MegaLayoutPlan {
     /// Resolve entity and range lookups independently. Job offsets are a
     /// prefix sum, so publish them in the same sorted order on every path.
+    ///
+    /// Returns the slots between the first and the last batch that went
+    /// empty or came back, with the drawn buckets already picked again
+    /// (the caller uploads those descriptors); `None` when none did.
     fn update_ranges<'a>(
         &mut self,
         ranges: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
-    ) -> bool {
-        if super::parallel_draw_list(self.order.len()) {
+    ) -> Option<std::ops::Range<usize>> {
+        let flipped = if super::parallel_draw_list(self.order.len()) {
             let rows = crate::parallel::frame_map(&self.order, |&id| ranges(id));
             self.fill_jobs(rows)
         } else {
             let order = std::mem::take(&mut self.order);
-            let changed = self.fill_jobs(order.iter().copied().map(ranges));
+            let flipped = self.fill_jobs(order.iter().copied().map(ranges));
             self.order = order;
-            changed
+            flipped
+        };
+        if flipped.is_some() {
+            self.pick_drawn();
         }
+        flipped
+    }
+
+    /// Whether a bucket has a batch to draw. A bucket without one is left
+    /// out of its pass: it would be a multi-draw of nothing.
+    fn bucket_drawn(&self, span: &MegaBucketSpan) -> bool {
+        let slots = span.start as usize..(span.start + span.count) as usize;
+        self.descs[slots].iter().any(|desc| desc.visible != 0)
+    }
+
+    /// Pick the buckets of each pass that have something to draw.
+    fn pick_drawn(&mut self) {
+        let pick = |all: &[MegaBucketSpan]| -> Vec<MegaBucketSpan> {
+            all.iter()
+                .filter(|span| self.bucket_drawn(span))
+                .copied()
+                .collect()
+        };
+        let (prepass, world) = (
+            pick(&self.all_prepass_solid_buckets),
+            pick(&self.all_world_buckets),
+        );
+        self.prepass_solid_buckets = prepass;
+        self.world_buckets = world;
     }
 
     /// The initial layout and later LOD updates use the same job builder.
     /// Empty ranges include batches outside the live space or visible rooms.
-    /// A change in activity requires rebuilding the affected draw buckets.
-    fn fill_jobs<'a>(&mut self, rows: impl IntoIterator<Item = &'a [ActiveInstanceRange]>) -> bool {
+    /// Returns the slots from the first to the last batch whose activity
+    /// changed: which buckets are drawn has to be picked again for them.
+    fn fill_jobs<'a>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'a [ActiveInstanceRange]>,
+    ) -> Option<std::ops::Range<usize>> {
         self.jobs.clear();
         self.active_batches = 0;
         self.total_groups = 0;
         self.total_instances = 0;
-        let mut changed = false;
+        let mut changed: Option<std::ops::Range<usize>> = None;
         for (slot, (desc, ranges)) in self.descs.iter_mut().zip(rows).enumerate() {
             let active = u32::from(!ranges.is_empty());
-            changed |= desc.visible != active;
+            if desc.visible != active {
+                changed = Some(changed.map_or(slot, |c| c.start)..slot + 1);
+            }
             desc.visible = active;
             self.active_batches += active;
             let batch_idx = u32::try_from(slot).expect("mega batch count exceeds u32");
@@ -532,6 +593,42 @@ impl MegaLayoutPlan {
             }
         }
         changed
+    }
+}
+
+/// What an update of one batch in place asks of the mega buffer's tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BatchChange {
+    /// The instances moved inside the same ranges: jobs and buckets hold.
+    Nothing,
+    /// Other ranges are drawn, or the batch went empty or came back: the
+    /// jobs are built again and the drawn buckets picked again; the layout
+    /// (order, descriptors, buckets) holds.
+    Ranges,
+    /// The batch changed its depth pass (solid or see-through): it sorts
+    /// elsewhere, so the whole layout is built again.
+    Layout,
+}
+
+/// The one place that decides how much of the tables a batch's update in
+/// place costs. `solid` is whether every instance writes depth, before and
+/// after; the slices are the ranges drawn before and after.
+///
+/// Small life changes its batches every frame: wings move in place, and a
+/// kind with nobody in sight goes empty and comes back. Asking a new layout
+/// for that sorted and uploaded every batch again each frame, 2 ms a frame
+/// in a fight in Solvane, so only a change of depth pass asks for one.
+pub(super) fn batch_change(
+    solid: (bool, bool),
+    before: &[ActiveInstanceRange],
+    after: &[ActiveInstanceRange],
+) -> BatchChange {
+    if solid.0 != solid.1 {
+        BatchChange::Layout
+    } else if before != after {
+        BatchChange::Ranges
+    } else {
+        BatchChange::Nothing
     }
 }
 
@@ -735,6 +832,10 @@ pub(crate) struct MegaInstances {
     prepass_solid_groups: Vec<MultiGroup>,
     /// Cached `MultiGroup`s for world pass (and prepass with solid prepass off).
     world_groups: Vec<MultiGroup>,
+    /// The groups of every bucket, drawn or not, beside the plan's
+    /// `all_*_buckets`: the two lists above are picked from these.
+    all_prepass_solid_groups: Vec<MultiGroup>,
+    all_world_groups: Vec<MultiGroup>,
 }
 
 impl MegaInstances {
@@ -899,6 +1000,8 @@ impl MegaInstances {
             plan: MegaLayoutPlan::default(),
             prepass_solid_groups: Vec::new(),
             world_groups: Vec::new(),
+            all_prepass_solid_groups: Vec::new(),
+            all_world_groups: Vec::new(),
         }
     }
 
@@ -1030,6 +1133,11 @@ impl MegaInstances {
 
     /// Incrementally patch ONLY a single tile/slot's changed instances inside
     /// an already-placed batch (zero hitches during streaming or LOD updates).
+    ///
+    /// This writes instances only and leaves the tables alone: the jobs name
+    /// ranges, not instances, so things that move in place need no new jobs.
+    /// The caller says what else changed with [`Self::note`] once the batch's
+    /// ranges are final.
     pub fn patch_instances(
         &mut self,
         queue: &wgpu::Queue,
@@ -1056,15 +1164,19 @@ impl MegaInstances {
             (u64::from(slice.base) + start as u64) * INSTANCE_SIZE,
             bytemuck::cast_slice(instances),
         );
-        self.ranges_dirty = true;
     }
 
-    pub fn mark_layout_dirty(&mut self) {
+    fn mark_layout_dirty(&mut self) {
         self.layout_dirty = true;
     }
 
-    pub fn mark_ranges_dirty(&mut self) {
-        self.ranges_dirty = true;
+    /// Take in what an in-place update of one batch changed.
+    pub(super) fn note(&mut self, change: BatchChange) {
+        match change {
+            BatchChange::Nothing => {}
+            BatchChange::Ranges => self.ranges_dirty = true,
+            BatchChange::Layout => self.layout_dirty = true,
+        }
     }
 
     /// Release just the streamed prototype, without scanning every other slice.
@@ -1086,6 +1198,8 @@ impl MegaInstances {
         self.mark_layout_dirty();
         self.prepass_solid_groups.clear();
         self.world_groups.clear();
+        self.all_prepass_solid_groups.clear();
+        self.all_world_groups.clear();
     }
 
     /// Clear all batches (e.g. on `World::request_gpu_reupload`).
@@ -1109,35 +1223,61 @@ impl MegaInstances {
         self.pool.len()
     }
 
-    /// Whether the descriptor/job tables are completely up to date for `stamp`.
-    pub fn is_clean(&self, stamp: MegaStamp) -> bool {
-        !self.layout_dirty && !self.ranges_dirty && self.stamp == Some(stamp)
+    /// The least that brings the tables up to date for `stamp`.
+    pub fn need(&self, stamp: MegaStamp) -> Need {
+        if self.layout_dirty || self.stamp.map(|s| s.layout()) != Some(stamp.layout()) {
+            Need::Layout
+        } else if self.ranges_dirty || self.stamp != Some(stamp) {
+            Need::Jobs
+        } else {
+            Need::Nothing
+        }
     }
 
-    /// True when only active ranges changed (same batches, same `solid_depth`,
-    /// same `stamp`): allows patching only the tiny `jobs_buf` + `batches_buf`
-    /// visibility flags without re-sorting buckets!
-    pub fn can_fast_update_ranges(&self, stamp: MegaStamp) -> bool {
-        !self.layout_dirty && self.ranges_dirty && self.stamp == Some(stamp)
-    }
-
-    /// Fast path: rebuild and upload only `jobs_buf` (and batch visibility
-    /// flags when a batch went empty/non-empty). If a batch transitioned
-    /// between empty and non-empty so bucket activity changed, returns `false`
-    /// so the caller performs a full layout sync.
+    /// Fast path: rebuild and upload only `jobs_buf`. Where a batch went
+    /// empty or came back, also upload the flags of those batches and pick
+    /// the drawn buckets again from the ones the layout made. The order, the
+    /// descriptors and the buckets themselves hold, so no new layout.
+    /// `ranges_of` gives nothing for a batch out of view (`stamp`'s space
+    /// and rooms).
     pub fn sync_ranges_only<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        stamp: MegaStamp,
         ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
-    ) -> bool {
-        if self.plan.update_ranges(ranges_of) {
-            self.layout_dirty = true;
-            return false;
+    ) {
+        debug_assert_eq!(self.need(stamp), Need::Jobs);
+        if let Some(flipped) = self.plan.update_ranges(ranges_of) {
+            queue.write_buffer(
+                &self.batches_buf,
+                (flipped.start * std::mem::size_of::<MegaBatchDesc>()) as u64,
+                bytemuck::cast_slice(&self.plan.descs[flipped]),
+            );
+            self.pick_groups();
         }
         self.upload_jobs(device, queue);
+        self.stamp = Some(stamp);
         self.ranges_dirty = false;
-        true
+    }
+
+    /// The groups of the drawn buckets, picked from those of every bucket.
+    fn pick_groups(&mut self) {
+        let plan = &self.plan;
+        let pick = |spans: &[MegaBucketSpan], groups: &[MultiGroup]| -> Vec<MultiGroup> {
+            debug_assert_eq!(spans.len(), groups.len());
+            spans
+                .iter()
+                .zip(groups)
+                .filter(|(span, _)| plan.bucket_drawn(span))
+                .map(|(_, group)| group.clone())
+                .collect()
+        };
+        self.prepass_solid_groups = pick(
+            &plan.all_prepass_solid_buckets,
+            &self.all_prepass_solid_groups,
+        );
+        self.world_groups = pick(&plan.all_world_buckets, &self.all_world_groups);
     }
 
     /// Full layout & descriptor sync (only runs when batches/materials/rooms/
@@ -1181,8 +1321,9 @@ impl MegaInstances {
                 })
                 .collect()
         };
-        self.prepass_solid_groups = resolve(&self.plan.prepass_solid_buckets);
-        self.world_groups = resolve(&self.plan.world_buckets);
+        self.all_prepass_solid_groups = resolve(&self.plan.all_prepass_solid_buckets);
+        self.all_world_groups = resolve(&self.plan.all_world_buckets);
+        self.pick_groups();
         self.stamp = Some(stamp);
         self.layout_dirty = false;
         self.ranges_dirty = false;
@@ -1912,6 +2053,80 @@ mod tests {
     }
 
     #[test]
+    fn instances_that_move_in_place_leave_the_jobs_alone() {
+        let r = |start, count| ActiveInstanceRange { start, count };
+        let drawn = [r(0, 64), r(128, 12)];
+        // A butterfly flew on: same ranges, same depth pass.
+        assert_eq!(
+            batch_change((true, true), &drawn, &drawn),
+            BatchChange::Nothing
+        );
+        // A flock grew or a tile left: other ranges, the same buckets.
+        assert_eq!(
+            batch_change((true, true), &drawn, &drawn[..1]),
+            BatchChange::Ranges
+        );
+        assert_eq!(
+            batch_change((true, true), &drawn, &[r(0, 65), r(128, 12)]),
+            BatchChange::Ranges
+        );
+        // Nobody of a kind in sight, then one again: still no new layout.
+        assert_eq!(batch_change((true, true), &drawn, &[]), BatchChange::Ranges);
+        assert_eq!(batch_change((true, true), &[], &drawn), BatchChange::Ranges);
+        // See-through now: the batch sorts elsewhere.
+        assert_eq!(
+            batch_change((true, false), &drawn, &drawn),
+            BatchChange::Layout
+        );
+        assert_eq!(batch_change((false, false), &[], &[]), BatchChange::Nothing);
+    }
+
+    /// What a new layout would make of the same batches with these ranges.
+    fn assert_same_as_new_layout(plan: &MegaLayoutPlan, expected: &MegaLayoutPlan) {
+        assert_eq!(plan.order, expected.order);
+        assert_eq!(plan.descs, expected.descs);
+        assert_eq!(plan.jobs, expected.jobs);
+        assert_eq!(plan.total_instances, expected.total_instances);
+        assert_eq!(plan.total_groups, expected.total_groups);
+        assert_eq!(plan.active_batches, expected.active_batches);
+        assert_eq!(plan.prepass_solid_buckets, expected.prepass_solid_buckets);
+        assert_eq!(plan.world_buckets, expected.world_buckets);
+    }
+
+    #[test]
+    fn a_batch_that_goes_empty_and_comes_back_needs_no_new_layout() {
+        // Four buckets in the world pass (two pages, solid and see-through),
+        // three batches in each.
+        let inputs: Vec<_> = (0..12u32)
+            .map(|n| sample_input(u64::from(n), n % 2 == 0, true, 0, n % 4 / 2, n * 256, true))
+            .collect();
+        let some = [ActiveInstanceRange { start: 0, count: 9 }];
+        // Who has something to draw, step by step: all, one batch gone, a
+        // whole bucket gone (batches 1, 5, 9), all of it back, nothing left.
+        let steps: [&(dyn Fn(u64) -> bool + Sync); 5] = [
+            &|_| true,
+            &|id| id != 4,
+            &|id| id % 4 != 1,
+            &|_| true,
+            &|_| false,
+        ];
+        let ranges = |on: bool| if on { &some[..] } else { &[] };
+        let mut plan = plan_mega_layout(&inputs, |id| ranges(steps[0](id.raw())));
+        assert_eq!(plan.world_buckets.len(), 4);
+        let mut flips = Vec::new();
+        for step in &steps[1..] {
+            flips.push(plan.update_ranges(|id| ranges(step(id.raw()))));
+            let expected = plan_mega_layout(&inputs, |id| ranges(step(id.raw())));
+            assert_same_as_new_layout(&plan, &expected);
+        }
+        assert_eq!(plan.world_buckets, []);
+        // The slots whose flags go to the GPU: every change lies inside.
+        assert!(flips.iter().all(|f| f.is_some()), "{flips:?}");
+        assert_eq!(flips[3], Some(0..12));
+        assert_eq!(flips[0].as_ref().map(|f| f.len()), Some(1));
+    }
+
+    #[test]
     #[ignore = "full"]
     fn dense_range_update_matches_full_layout_in_bucket_order() {
         let inputs: Vec<_> = (0..7374u32)
@@ -1940,12 +2155,9 @@ mod tests {
         ];
         let mut plan = plan_mega_layout(&inputs, |_| &ranges[..1]);
         let expected = plan_mega_layout(&inputs, |_| &ranges);
-        assert!(!plan.update_ranges(|id| if id.raw() % 3 != 1 { &ranges } else { &[] }));
-        assert_eq!(plan.descs, expected.descs);
-        assert_eq!(plan.jobs, expected.jobs);
-        assert_eq!(plan.total_instances, expected.total_instances);
-        assert_eq!(plan.total_groups, expected.total_groups);
-        assert_eq!(plan.active_batches, expected.active_batches);
+        let flipped = plan.update_ranges(|id| if id.raw() % 3 != 1 { &ranges } else { &[] });
+        assert_eq!(flipped, None);
+        assert_same_as_new_layout(&plan, &expected);
     }
 
     #[test]
@@ -1980,9 +2192,11 @@ mod tests {
                 count: 10,
             },
         ];
-        assert!(!plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &r2_a }));
+        let flipped = plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &r2_a });
+        assert_eq!(flipped, None);
         assert_eq!(plan.total_instances, 120);
-        assert!(plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &[] }));
+        let flipped = plan.update_ranges(|id| if id.raw() == 1 { &r1_b } else { &[] });
+        assert_eq!(flipped, Some(1..2));
         assert_eq!(plan.active_batches, 1);
         assert_eq!(plan.total_instances, 80);
         assert_eq!(plan.total_groups, 2 + 1);

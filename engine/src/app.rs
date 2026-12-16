@@ -872,6 +872,12 @@ impl App {
                 for (name, value) in gpu.changes.rows() {
                     trace.add_count(name, value);
                 }
+                for (name, value) in gpu.rebuilds.rows() {
+                    trace.add_count(name, value);
+                }
+            }
+            if let Some(v) = self.verify.as_mut() {
+                v.rebuilds.add(&gpu.rebuilds);
             }
             // The resource census, about twice a second (see crate::census).
             if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {
@@ -1421,6 +1427,12 @@ fn emit_hitch(
         "  {:<12}          {}\n",
         "changes",
         gpu.changes.line()
+    ));
+    // The tables made anew in this frame (see `rebuilds`).
+    text.push_str(&format!(
+        "  {:<12}          {}\n",
+        "rebuilds",
+        gpu.rebuilds.line()
     ));
     hitch_file::append(path, text);
 }

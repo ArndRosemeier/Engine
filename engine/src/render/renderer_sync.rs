@@ -441,6 +441,9 @@ impl Renderer {
                 self.note_full_sync(world.render_bump_site);
             }
             self.full_syncs += 1;
+            self.gpu_stats
+                .rebuilds
+                .note(crate::rebuilds::Table::FullSync);
             self.scene_gen += 1;
             self.scene_added.clear();
             self.scene_removed.clear();
@@ -1644,6 +1647,9 @@ impl Renderer {
     /// drawn again too: for changes that are not followed entity by entity
     /// (batches built again, everything uploaded anew).
     pub(super) fn invalidate_shadow_bundles(&mut self) {
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::StaticShadows);
         self.drop_shadow_bundles();
         self.static_shadow_epoch += 1;
     }
@@ -1776,7 +1782,6 @@ impl Renderer {
             self.gpu_stats.batch_partial_writes += 1;
         }
         let prev_solid = batch.gpu.instances_solid_depth;
-        let prev_had_ranges = !batch.active_ranges.is_empty();
         let prev_ranges = std::mem::take(&mut batch.active_ranges);
         batch.slots = kept;
         batch.rebuild_active_ranges();
@@ -1788,17 +1793,13 @@ impl Renderer {
             .reduce(|combined, bounds| combined.union(bounds));
         if let Some(mega) = self.mega_instances.as_mut() {
             if mega.has_batch(prototype) {
-                if batch.gpu.instances_solid_depth != prev_solid
-                    || batch.active_ranges.is_empty() != !prev_had_ranges
-                {
-                    mega.mark_layout_dirty();
-                } else if batch.active_ranges != prev_ranges {
-                    mega.mark_ranges_dirty();
-                }
                 // Same ranges: the instances moved in place (patched
-                // above), and the mega buffer's jobs still hold. Rebuilding
-                // them for every batch cost ~1.8 ms a frame where a few
-                // things move every frame.
+                // above), and the mega buffer's jobs still hold.
+                mega.note(super::mega_instance::batch_change(
+                    (prev_solid, batch.gpu.instances_solid_depth),
+                    &prev_ranges,
+                    &batch.active_ranges,
+                ));
             }
         }
         true
@@ -1821,6 +1822,9 @@ impl Renderer {
             return;
         }
 
+        self.gpu_stats
+            .rebuilds
+            .note(crate::rebuilds::Table::BatchSlots);
         let mut builds: HashMap<EntityId, BatchBuild> = HashMap::new();
         for source in &self.gpu_batch_source_scratch {
             builds

@@ -218,6 +218,8 @@ pub struct GpuFrameStats {
     pub mega_prepass_draws: u32,
     /// What changed in the drawn scene this frame (the change meter).
     pub changes: crate::scene_changes::SceneChanges,
+    /// Which tables were made anew this frame (the rebuild meter).
+    pub rebuilds: crate::rebuilds::Rebuilds,
 }
 
 impl GpuFrameStats {
