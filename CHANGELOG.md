@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.372 (2026-12-16)
+
+- Skirts that swing out of the thigh's way: a garment marked cloth lying on swinging cloth (a jerkin's skirt on a tunic's) swings with it, and swinging cloth is never cut into a see-through band
+
 ## 0.371 (2026-12-16)
 
 - The CPU trace and the hitch log time the frame's lists on their own (render.lists): what filling lamps, decals, crowds and doorways for the drawing code costs each frame

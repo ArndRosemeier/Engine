@@ -182,7 +182,9 @@ impl<'a> Garment<'a> {
     }
 
     /// Explicitly enable (`true`) or disable (`false`) cloth simulation for
-    /// this garment.
+    /// this garment. Enabled, the points hanging off the body swing, and so
+    /// do those lying on swinging cloth of the layers under it (a jerkin's
+    /// skirt on a tunic's skirt), as loose as that cloth.
     pub fn cloth(mut self, enabled: bool) -> Self {
         self.simulate_cloth = Some(enabled);
         self
@@ -423,6 +425,7 @@ impl Dresser {
                         &sp,
                         GIVE_WAY_STEP * layer,
                         &model.meshes[i].positions,
+                        item.simulate_cloth == Some(true),
                     );
                     mesh_spots[k] = sp;
                     let is_loose = match item.simulate_cloth {
@@ -641,6 +644,7 @@ impl Dresser {
             let m = &model.meshes[mi];
             for (tri, &c) in m.indices.chunks_exact(3).zip(faces) {
                 let conflict = c
+                    && !swinging(m, tri)
                     && tri.iter().any(|&v| open[v as usize])
                     && (tri.iter().any(|&v| crossed[v as usize])
                         || t.is_some_and(|t| tri.iter().any(|v| t.contains(v))));
@@ -658,11 +662,13 @@ impl Dresser {
             let (open, crossed, t) = (&open[&mi], &crossed[&mi], through.get(&mi));
             let keep = backing.get(&mi);
             let m = &mut model.meshes[mi];
+            let swung: Vec<bool> = m.indices.chunks_exact(3).map(|t| swinging(m, t)).collect();
             m.indices = m
                 .indices
                 .chunks_exact(3)
                 .zip(faces)
-                .filter(|(tri, cut)| {
+                .zip(swung)
+                .filter(|((tri, cut), swung)| {
                     let any = |f: &dyn Fn(u32) -> bool| tri.iter().any(|&v| f(v));
                     let is_open = any(&|v| open[v as usize]);
                     let came_through = any(&|v| crossed[v as usize])
@@ -673,9 +679,13 @@ impl Dresser {
                         .iter()
                         .any(|&v| open[v as usize] && !backed.contains(&(mi, v)));
                     // Backing that would come through itself is not kept.
-                    !cut || (backs && !came_through) || (is_open && (!came_through || bare))
+                    // Swinging cloth out in the open in some pose stays: left
+                    // out, one sees a band of what is under it.
+                    !*cut
+                        || (backs && !came_through)
+                        || (is_open && (!came_through || bare || *swung))
                 })
-                .flat_map(|(tri, _)| tri.iter().copied())
+                .flat_map(|((tri, _), _)| tri.iter().copied())
                 .collect();
         }
         for (mi, removed) in removed {
@@ -751,12 +761,12 @@ impl Dresser {
         let times = shown_poses(model, &list, "dress", true)?;
         let reach = self.style.cover_reach;
         let measure = |(mats, cloth): &(Vec<Mat4>, ClothAt)| -> Vec<(usize, u32, bool)> {
-            let posed: Vec<(f32, Posed, TriGrid)> = outers
+            let posed: Vec<(f32, Posed, TriGrid, usize)> = outers
                 .iter()
                 .map(|&(mi, layer)| {
                     let p = Posed::skinned(&model.meshes[mi], mats, cloth.get(&mi));
                     let g = TriGrid::new(&p, THROUGH_REACH);
-                    (layer, p, g)
+                    (layer, p, g, mi)
                 })
                 .collect();
             let mut found = vec![];
@@ -779,13 +789,16 @@ impl Dresser {
                         .try_normalize()
                         .unwrap_or(here.n[v as usize]);
                     let outer = || posed.iter().filter(|o| o.0 > *layer);
-                    let hidden = outer().any(|(_, o, g)| {
-                        g.hit(o, p - n * 1e-4, n, reach).is_some()
-                            || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
+                    // Swinging cloth hides only what lies close under it:
+                    // further off, one sees under it from the side.
+                    let hidden = outer().any(|(_, o, g, om)| {
+                        g.hit(o, p - n * 1e-4, n, reach).is_some_and(|(gap, f)| {
+                            gap <= SWING_COVER || !moves(&model.meshes[*om], &o.tris[f])
+                        }) || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
                     });
                     if !hidden {
                         found.push((*mi, v, true));
-                    } else if outer().any(|(_, o, g)| {
+                    } else if outer().any(|(_, o, g, _)| {
                         g.hit_where(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
                             .is_some()
                     }) {
@@ -2529,6 +2542,23 @@ fn rigid_joint(m: &SkinMesh) -> Option<u16> {
     one
 }
 
+/// Whether a face (its corners) is swinging cloth ([`SkinMesh::push`] above
+/// [`HELD`] at every corner).
+fn swinging(m: &SkinMesh, tri: &[u32]) -> bool {
+    tri.iter()
+        .all(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > HELD))
+}
+
+/// Whether any corner of a face moves with the cloth at all.
+fn moves(m: &SkinMesh, tri: &[u32]) -> bool {
+    tri.iter()
+        .any(|&v| m.push.get(v as usize).is_some_and(|p| p[0] > 0.1))
+}
+
+/// How far (metres) over a point cloth that moves may be and still hide it in
+/// a pose (further off, it is seen from the side, under the cloth).
+const SWING_COVER: f32 = 0.04;
+
 /// How far (metres) from its openings swinging cloth covers what is under it
 /// in every pose, so that it may be left out.
 const UNDER_SWINGING: f32 = 0.3;
@@ -2707,6 +2737,10 @@ fn cover_sets(meshes: &[SkinMesh], layers: &[Layered], style: &DressStyle) -> Ve
 /// sometimes shows ([`Dresser::dress_garments`]) must be to back it.
 const BACKING: f32 = 0.1;
 
+/// How far (metres) to one side of a face left out the layer backing it
+/// may lie.
+const BACKING_SIDE: f32 = 0.03;
+
 /// A flag per vertex (or face) of each mesh, by mesh index.
 type FaceFlags = HashMap<usize, Vec<bool>>;
 
@@ -2738,15 +2772,22 @@ fn backing(
         }
     }
     for &(cm, cv, layer, p) in conflicts {
+        let n = model.meshes[cm].normals[cv as usize].normalize_or_zero();
+        // Beneath it: inward along its normal, not off to one side (briefs
+        // a hand's width up the thigh do not back the hose there).
+        let beneath = |q: Vec3| {
+            let d = q - p;
+            let depth = -d.dot(n);
+            depth > -0.005 && (d + n * depth).length() <= BACKING_SIDE
+        };
         let (cx, cy, cz) = key(p, BACKING);
         let mut near: Vec<(usize, f32, u32)> = vec![];
         for x in cx - 1..=cx + 1 {
             for y in cy - 1..=cy + 1 {
                 for z in cz - 1..=cz + 1 {
                     for &(mi, l, v) in cells.get(&(x, y, z)).map_or(&[][..], |c| c.as_slice()) {
-                        if l < layer
-                            && model.meshes[mi].positions[v as usize].distance(p) <= BACKING
-                        {
+                        let q = model.meshes[mi].positions[v as usize];
+                        if l < layer && q.distance(p) <= BACKING && beneath(q) {
                             near.push((mi, l, v));
                         }
                     }
@@ -3145,6 +3186,41 @@ mod tests {
         let mut places = vec![];
         cloth.write_positions(&mut places);
         assert!(places.iter().flatten().all(|x| x.is_finite()));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn cloth_lying_on_a_swinging_skirt_swings_with_it() {
+        // Two skirts, one on the other, held at the waist. The outer one lies
+        // on the inner one (no room of its own): marked cloth, it swings
+        // where the skirt under it swings, rather than standing stiff on the limb.
+        let body = Arc::new(arm(vec![tube(0.05, 0.0, 2.0, skin_w, "skin")]));
+        let skirt = |r: f32, name: &str| {
+            let mut m = tube(r, 0.9, 1.9, sleeve_w, name);
+            for (p, n) in m.positions.iter_mut().zip(&mut m.normals) {
+                if p.y > 1.8 {
+                    let w = Vec3::new(p.x, 0.0, p.z).normalize() * (r - 0.034);
+                    *p = Vec3::new(w.x, p.y, w.z);
+                    *n = w.normalize();
+                }
+            }
+            arm(vec![m])
+        };
+        let (inner, outer) = (skirt(0.09, "tunic"), skirt(0.096, "jerkin"));
+        let mut dresser = Dresser::new(body, DressStyle::skin(&["skin"])).unwrap();
+        let free = |m: &SkinMesh| m.push.iter().filter(|p| p[0] > HELD).count();
+        let (dressed, _) = dresser
+            .dress_garments(&[
+                Garment::new("tunic", &inner, 1.0).cloth(true),
+                Garment::new("jerkin", &outer, 2.0).cloth(true),
+            ])
+            .unwrap();
+        let (under, over) = (free(&dressed.meshes[1]), free(&dressed.meshes[2]));
+        assert!(under > 0, "the inner skirt swings");
+        assert!(
+            over * 2 >= under,
+            "the outer skirt swings with it: {over} free points over {under}"
+        );
     }
 
     #[test]
