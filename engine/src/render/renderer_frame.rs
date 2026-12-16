@@ -922,7 +922,7 @@ impl Renderer {
         let main_uniform_slot =
             self.write_scene_uniforms(world, vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;
-        let gi_placement = world
+        let gi_placement = vw
             .global_illumination()
             .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()));
         self.shadow.set_gi(gi_placement);

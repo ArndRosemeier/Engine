@@ -452,7 +452,7 @@ impl Renderer {
             light_color: glam::Vec3::from(light_color),
             ambient: vw.light().ambient,
             sky: SkyLight::from_view(vw),
-            lamp_bounce: world
+            lamp_bounce: vw
                 .global_illumination()
                 .map_or(0.0, |g| g.lamp_bounce() * gi::lamps_env_scale()),
         };

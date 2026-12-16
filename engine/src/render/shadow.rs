@@ -2208,7 +2208,7 @@ impl ShadowGpu {
         // camera still bounces onto the floor in view. Leaving it off the
         // list because it is out of view made bounce light change as the
         // camera turned (Arnd: floors and ceilings flickering in a gallery).
-        let gi_box = world
+        let gi_box = vw
             .global_illumination()
             .filter(|gi| gi.lamp_bounce() > 0.0)
             .map(|gi| super::gi::GiPlacement::around(eye, gi.probe_spacing_m()).bounds());
