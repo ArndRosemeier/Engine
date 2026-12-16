@@ -1254,6 +1254,21 @@ fn water_light(vis: f32, seen: f32) -> vec3<f32> {
     return sun + u.sky_up * u.ambient * seen;
 }
 
+fn scene_light() -> SceneLight {
+    var light: SceneLight;
+    light.dir = normalize(u.light_dir);
+    light.color = u.light_color;
+    light.ambient = u.ambient;
+    light.sky_up = u.sky_up;
+    light.sky_horizon = u.sky_horizon;
+    light.sky_down = u.sky_down;
+    light.sky_side = u.sky_side.rgb;
+    light.env_strength = u.env_strength;
+    light.ao = 1.0;
+    light.gi = vec4<f32>(0.0);
+    return light;
+}
+
 // How much of the open sky reaches water at `p`, 0..1: the light probes'
 // share where they cover it (walls, roofs, a cave), as lit surfaces dim
 // their sky light and reflections, and none deep under the land. A pool in
@@ -1767,21 +1782,6 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> ve
     return sky;
 }
 
-fn scene_light() -> SceneLight {
-    var light: SceneLight;
-    light.dir = normalize(u.light_dir);
-    light.color = u.light_color;
-    light.ambient = u.ambient;
-    light.sky_up = u.sky_up;
-    light.sky_horizon = u.sky_horizon;
-    light.sky_down = u.sky_down;
-    light.sky_side = u.sky_side.rgb;
-    light.env_strength = u.env_strength;
-    light.ao = 1.0;
-    light.gi = vec4<f32>(0.0);
-    return light;
-}
-
 // Ground that water has just left: darker and a little glossy, drying out.
 fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
     let d = scene_depth(in.clip.xy);
@@ -2086,9 +2086,11 @@ mod tests {
         assert_eq!((strength, reach), (1., 0.5));
         assert_eq!(SURFACE_WGSL.matches("wind_sea(p.xz,").count(), 1);
         assert!(SURFACE_WGSL.contains("return water_colour(in, false)"));
-        crate::render::assert_valid_wgsl(&format!(
-            "{}{COMMON_WGSL}{SURFACE_WGSL}",
-            super::super::pipeline::scene_shader_prefix()
-        ));
+        // Every program built from COMMON_WGSL: a helper there may only
+        // call what COMMON_WGSL or the prefix defines.
+        let prefix = super::super::pipeline::scene_shader_prefix();
+        for body in [SURFACE_WGSL, UNDER_WGSL] {
+            crate::render::assert_valid_wgsl(&format!("{prefix}{COMMON_WGSL}{body}"));
+        }
     }
 }
