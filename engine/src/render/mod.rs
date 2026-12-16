@@ -1153,7 +1153,7 @@ pub struct Renderer {
     /// Voxel scene and light probes for global illumination.
     gi: gi::GiVolume,
     voxel: voxel_terrain::VoxelTerrainGpu,
-    /// What `sync_land` recorded for the frame about to be drawn: it runs
+    /// What `sync_land_and_water` recorded for the frame about to be drawn: it runs
     /// on the GPU before the frame's own commands.
     pre_frame: Option<wgpu::CommandEncoder>,
     gpu_meshes: HashMap<EntityId, GpuMesh>,

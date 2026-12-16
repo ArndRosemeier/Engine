@@ -45,7 +45,7 @@ impl Renderer {
         let pre_frame = self
             .pre_frame
             .take()
-            .expect("Renderer::sync_land runs before each frame that is drawn");
+            .expect("Renderer::sync_land_and_water runs before each frame that is drawn");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -90,40 +90,21 @@ impl Renderer {
         self.diagnose(sc);
         self.mark_gpu(&mut encoder, Mark::SceneDone);
         self.cpu_spans.mark("render.world", &mut t);
-        // Still water with no simulation is drawn through an empty one.
-        if sc.water().is_none() && !sc.still_waters().is_empty() && self.still_only_water.is_none()
         {
-            self.still_only_water = Some(Box::new(water_gpu::still_only_water()));
-        }
-        let water = sc.water().or(if sc.still_waters().is_empty() {
-            None
-        } else {
-            self.still_only_water.as_deref()
-        });
-        if let Some(water) = water {
-            let camera = vw.scene_camera();
             let aspect = width as f32 / height as f32;
-            let unjittered_vp = camera.view_projection(aspect);
-            let water_frustum = Frustum::from_view_projection(unjittered_vp);
-            let view_proj = taa::jittered(unjittered_vp, self.taa_jitter);
+            let view_proj =
+                taa::jittered(vw.scene_camera().view_projection(aspect), self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
             self.water_gpu.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
                 &self.depth_texture,
-                water,
                 water_gpu::WaterFrame {
                     scene_view,
                     scene_texture,
                     scene_bind: self.pipelines.scene_bind_group(self.main_uniform_slot),
                     view_proj,
-                    frustum: &water_frustum,
-                    eye: camera.eye(),
-                    time: vw.time(),
-                    wind: vw.wind(),
-                    far: sc.voxel_terrain().map(|t| t.far_tiles()),
-                    still: sc.still_waters(),
                 },
             );
         }
@@ -919,7 +900,7 @@ impl Renderer {
     /// right before [`Self::render_with`]. What it records runs on the GPU
     /// ahead of the frame's own commands, so the drawing code needs nothing
     /// of the land in the world.
-    pub(crate) fn sync_land(&mut self, world: &World, vw: &View) {
+    pub(crate) fn sync_land_and_water(&mut self, world: &World, vw: &View) {
         let mut t = std::time::Instant::now();
         let mut encoder = self
             .device
@@ -949,7 +930,45 @@ impl Renderer {
         );
         self.mark_gpu(&mut encoder, Mark::VoxelDone);
         self.cpu_spans.mark("world.voxel", &mut t);
+        self.sync_water(&mut encoder, world, vw);
+        self.cpu_spans.mark("sync.water", &mut t);
         self.pre_frame = Some(encoder);
+    }
+
+    /// The water's half of the sync phase: what the frame's water pass
+    /// needs of the world, read here so the pass itself reads none of it.
+    fn sync_water(&mut self, encoder: &mut wgpu::CommandEncoder, world: &World, vw: &View) {
+        let still = world.still_waters();
+        // Still water with no simulation is drawn through an empty one.
+        if world.water().is_none() && !still.is_empty() && self.still_only_water.is_none() {
+            self.still_only_water = Some(Box::new(water_gpu::still_only_water()));
+        }
+        let water = world.water().or(if still.is_empty() {
+            None
+        } else {
+            self.still_only_water.as_deref()
+        });
+        let Some(water) = water else {
+            self.water_gpu.sync_none();
+            return;
+        };
+        let camera = vw.scene_camera();
+        let (width, height) = (self.config.width.max(1), self.config.height.max(1));
+        let aspect = width as f32 / height as f32;
+        self.water_gpu.sync(
+            &self.device,
+            &self.queue,
+            encoder,
+            water,
+            water_gpu::WaterSync {
+                frustum: Frustum::from_view_projection(camera.view_projection(aspect)),
+                eye: camera.eye(),
+                time: vw.time(),
+                wind: vw.wind(),
+                far: world.voxel_terrain().map(|t| t.far_tiles()),
+                still,
+            },
+        );
     }
 
     pub(super) fn encode_world(

@@ -77,13 +77,11 @@ const SWELLS: usize = 4;
 /// The far sea: rings around the region, segments per ring side.
 const SEA_RINGS: u32 = 100;
 
-/// What a frame of water drawing needs from the renderer.
-pub struct WaterFrame<'a> {
-    pub scene_view: &'a wgpu::TextureView,
-    pub scene_texture: &'a wgpu::Texture,
-    pub scene_bind: &'a wgpu::BindGroup,
-    pub view_proj: Mat4,
-    pub frustum: &'a super::frustum::Frustum,
+/// What the sync phase gives the water: the frame's view of it, and the
+/// other waters of the world that the pass draws too.
+pub struct WaterSync<'a> {
+    /// The frame's view without jitter: what is in sight.
+    pub frustum: super::frustum::Frustum,
     pub eye: Vec3,
     pub time: f32,
     pub wind: f32,
@@ -91,6 +89,52 @@ pub struct WaterFrame<'a> {
     pub far: Option<&'a FarTiles>,
     /// Still water the game placed (pools in caves, cisterns).
     pub still: &'a [(StillWaterId, Arc<StillWater>)],
+}
+
+/// What a frame of water drawing needs from the renderer.
+pub struct WaterFrame<'a> {
+    pub scene_view: &'a wgpu::TextureView,
+    pub scene_texture: &'a wgpu::Texture,
+    pub scene_bind: &'a wgpu::BindGroup,
+    pub view_proj: Mat4,
+}
+
+/// What the sync phase read of the water for one frame: all that the
+/// passes need to know of it, so drawing never reads the water itself.
+struct Plan {
+    /// The pass's parameters, but for the two that the draw fills in: the
+    /// jittered view and the size of the scene's picture.
+    params: Params,
+    frustum: super::frustum::Frustum,
+    on_gpu: bool,
+    perimeter: usize,
+    water_draws: u32,
+    region_visible: bool,
+    sea_visible: bool,
+    any_far_visible: bool,
+    any_still_visible: bool,
+    need_under: bool,
+    /// False: no water is in sight, the frame draws none.
+    draws: bool,
+}
+
+impl Plan {
+    /// A frame with water in the world and none of it in sight.
+    fn nothing(frustum: super::frustum::Frustum) -> Self {
+        Self {
+            params: bytemuck::Zeroable::zeroed(),
+            frustum,
+            on_gpu: false,
+            perimeter: 0,
+            water_draws: 0,
+            region_visible: false,
+            sea_visible: false,
+            any_far_visible: false,
+            any_still_visible: false,
+            need_under: false,
+            draws: false,
+        }
+    }
 }
 
 struct Targets {
@@ -190,6 +234,8 @@ pub struct WaterGpu {
     /// The water the buffers and revisions were synced from (its address):
     /// a different one (a still-only frame, a new simulation) starts afresh.
     synced_water: usize,
+    /// This frame's water as the sync phase read it; the draw takes it.
+    plan: Option<Plan>,
     ground_pipeline: wgpu::RenderPipeline,
     resolve_pipeline: wgpu::RenderPipeline,
     under_pipeline: wgpu::RenderPipeline,
@@ -234,6 +280,7 @@ impl WaterGpu {
         self.sim = None;
         self.still.clear();
         self.synced_water = 0;
+        self.plan = None;
         self.synced_boundary = u64::MAX;
         self.synced_topology = u64::MAX;
         self.corners.clear();
@@ -487,6 +534,7 @@ impl WaterGpu {
             still_pipeline,
             still: HashMap::new(),
             synced_water: 0,
+            plan: None,
             ground_pipeline,
             resolve_pipeline,
             under_pipeline,
@@ -712,17 +760,19 @@ impl WaterGpu {
         }
     }
 
-    /// Draw the water onto the resolved scene.
-    pub fn encode(
+    /// The sync phase's half of the water: reads the water of the world,
+    /// brings buffers and the simulation on the GPU up to date (its step is
+    /// encoded into `encoder`, which runs ahead of the frame's passes) and
+    /// keeps what [`encode`](Self::encode) needs to draw it.
+    pub fn sync(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        main_depth: &wgpu::Texture,
         water: &Water,
-        frame: WaterFrame<'_>,
+        frame: WaterSync<'_>,
     ) {
-        debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
+        self.plan = None;
         self.sync_far(device, frame.far);
         self.sync_still(device, frame.still);
         let water_at = water as *const Water as usize;
@@ -737,9 +787,6 @@ impl WaterGpu {
             self.corners.clear();
             self.synced_water = water_at;
         }
-        let ext = frame.scene_texture.size();
-        let size = [ext.width.max(1), ext.height.max(1)];
-        self.ensure_targets(device, size, main_depth);
         if water.on_gpu() {
             if self.sim.is_none() {
                 self.sim = Some(
@@ -815,13 +862,14 @@ impl WaterGpu {
                     .frustum
                     .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
         });
-        let any_still_visible = self.still.values().any(|s| s.visible(frame.frustum));
+        let any_still_visible = self.still.values().any(|s| s.visible(&frame.frustum));
         if !region_in_frustum
             && !sea_visible
             && !any_far_visible
             && !any_still_visible
             && !need_under
         {
+            self.plan = Some(Plan::nothing(frame.frustum));
             return;
         }
 
@@ -883,12 +931,14 @@ impl WaterGpu {
         let region_visible = region_in_frustum && (on_gpu || !self.draw.is_empty());
         let any_surface = region_visible || sea_visible || any_far_visible || any_still_visible;
         if !any_surface && !need_under {
+            self.plan = Some(Plan::nothing(frame.frustum));
             return;
         }
 
         let look = water.look();
         let params = Params {
-            inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
+            // The draw's own: it knows the frame's jitter and picture size.
+            inv_view_proj: [[0.0; 4]; 4],
             region: [
                 region.min_xz.x,
                 region.min_xz.y,
@@ -913,12 +963,7 @@ impl WaterGpu {
                 look.foam,
                 look.caustics,
             ],
-            screen: [
-                size[0] as f32,
-                size[1] as f32,
-                1.0 / size[0] as f32,
-                1.0 / size[1] as f32,
-            ],
+            screen: [0.0; 4],
             eye_water: [eye_surface, eye_under, frame.time, frame.wind],
             sea: match water.sea() {
                 Some(sea) => [sea.level, water.sea_time(), water.sea_depth(), 1.0],
@@ -941,6 +986,68 @@ impl WaterGpu {
                 }
                 out
             },
+        };
+        self.plan = Some(Plan {
+            params,
+            frustum: frame.frustum,
+            on_gpu,
+            perimeter,
+            water_draws,
+            region_visible,
+            sea_visible,
+            any_far_visible,
+            any_still_visible,
+            need_under,
+            draws: true,
+        });
+    }
+
+    /// No water this frame: [`encode`](Self::encode) draws none.
+    pub fn sync_none(&mut self) {
+        self.plan = None;
+    }
+
+    /// Draw the water onto the resolved scene, as [`sync`](Self::sync) left
+    /// it for this frame.
+    pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        main_depth: &wgpu::Texture,
+        frame: WaterFrame<'_>,
+    ) {
+        let Some(plan) = self.plan.take() else {
+            return;
+        };
+        debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
+        let ext = frame.scene_texture.size();
+        let size = [ext.width.max(1), ext.height.max(1)];
+        self.ensure_targets(device, size, main_depth);
+        if !plan.draws {
+            return;
+        }
+        let Plan {
+            on_gpu,
+            perimeter,
+            water_draws,
+            region_visible,
+            sea_visible,
+            any_far_visible,
+            any_still_visible,
+            need_under,
+            ..
+        } = plan;
+        let any_surface = region_visible || sea_visible || any_far_visible || any_still_visible;
+        let params = Params {
+            inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
+            screen: [
+                size[0] as f32,
+                size[1] as f32,
+                1.0 / size[0] as f32,
+                1.0 / size[1] as f32,
+            ],
+            ..plan.params
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
 
@@ -1112,7 +1219,7 @@ impl WaterGpu {
                 pass.set_pipeline(&self.far_pipeline);
                 for sheet in self.far.values() {
                     if sheet.count == 0
-                        || !frame
+                        || !plan
                             .frustum
                             .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
                     {
@@ -1127,7 +1234,7 @@ impl WaterGpu {
             if any_still_visible {
                 pass.set_pipeline(&self.still_pipeline);
                 for sheet in self.still.values() {
-                    if !sheet.visible(frame.frustum) {
+                    if !sheet.visible(&plan.frustum) {
                         continue;
                     }
                     pass.set_vertex_buffer(0, sheet.vertices.slice(..));

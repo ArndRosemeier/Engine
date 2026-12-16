@@ -1,27 +1,24 @@
 //! The scene: what the renderer draws one frame from.
 //!
 //! The drawing code gets a [`Scene`], never the [`World`]. A scene is the
-//! frame's [`View`] (camera and settings), its [`FrameLists`] (lamps,
-//! decals, probes and other things copied out of the world once a frame)
-//! and its [`Tables`]: lookups into the world's own tables. Nothing else of
-//! the world reaches a pass, and nothing here changes the world: a pass
-//! that draws another view than the camera's makes its own scene for it
+//! frame's [`View`] (camera and settings) and its [`FrameLists`]: lamps,
+//! decals, probes, poses and other things copied out of the world, or
+//! shared with it by reference, once a frame. Nothing else of the world
+//! reaches a pass, and nothing here changes the world: a pass that draws
+//! another view than the camera's makes its own scene for it
 //! ([`Scene::every_room`]).
 //!
-//! The lists are the scene's own data. The tables still read the world
-//! through a reference, so a scene lives only as long as that borrow. Each
-//! lookup there is on its way to being data the scene holds itself: a list
-//! built once a frame or a part shared by reference (poses, terrain,
-//! water). A lookup added to [`Tables`] is one more thing that has to make
-//! that step, so add one only for what a pass cannot draw without, and
-//! make it a list when a frame's worth is small.
-//!
-//! There is no lookup of an entity. What a pass needs of one (its texture,
-//! material and space) the renderer keeps itself, in a record the sync
-//! step writes beside the entity's mesh on the GPU (`render::DrawRecord`);
-//! the lists of what each pass draws are brought up to date by that step
-//! too (`Renderer::bring_sources_current`). Only the sync step
-//! (`Renderer::sync_world`) takes the world.
+//! There is no lookup into the world. What a pass needs of an entity (its
+//! texture, material and space) the renderer keeps itself, in a record the
+//! sync step writes beside the entity's mesh on the GPU
+//! (`render::DrawRecord`); the lists of what each pass draws are brought up
+//! to date by that step too (`Renderer::bring_sources_current`). The land
+//! that is sculpted and the water are read by the sync phase as well
+//! (`Renderer::sync_land_and_water`), which leaves the passes what they
+//! draw. Only the sync phase takes the world; [`Tables`] keeps a reference
+//! to it for the renderer's self-checks alone ([`Tables::world_for`]). A
+//! pass that needs something new of the world gets it as a list here or as
+//! a record of the renderer's, never as a lookup.
 
 use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
@@ -75,9 +72,6 @@ pub(crate) struct FrameLists {
     /// The rules the land's heights come from, when the land is made by
     /// rule (a procedural terrain or a height field): shadows march them.
     land_rules: Option<crate::terrain::TerrainRules>,
-    /// The still water placed now. Each is a part shared with the world:
-    /// the list holds references, not copies.
-    still_waters: Vec<(crate::water::StillWaterId, Arc<crate::water::StillWater>)>,
 }
 
 /// What is not drawn: the things made unseen, and what stands in rooms the
@@ -187,9 +181,6 @@ impl FrameLists {
             .map(|p| &p.rules)
             .or_else(|| world.height_field().map(|h| h.rules()))
             .cloned();
-        self.still_waters.clear();
-        self.still_waters
-            .extend(world.still_waters().iter().cloned());
         let made_for = Some((world.generation(), world.draw_vis_rev()));
         if self.hidden.made_for != made_for {
             world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
@@ -360,13 +351,6 @@ impl<'w> Scene<'w> {
         self.lists.land_rules.as_ref()
     }
 
-    /// The still water placed now.
-    pub(crate) fn still_waters(
-        &self,
-    ) -> &'w [(crate::water::StillWaterId, Arc<crate::water::StillWater>)] {
-        &self.lists.still_waters
-    }
-
     /// What this scene's view leaves out.
     pub(crate) fn sight(&self) -> Sight<'w> {
         Sight {
@@ -425,21 +409,4 @@ impl<'w> Tables<'w> {
     pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> &'w World {
         self.world
     }
-}
-
-/// Lookups that pass straight through to the world's own.
-macro_rules! lookups {
-    ($($(#[$doc:meta])* fn $name:ident(&self $(, $arg:ident: $ty:ty)*) -> $ret:ty;)*) => {
-        impl<'w> Tables<'w> {
-            $($(#[$doc])* pub(crate) fn $name(&self $(, $arg: $ty)*) -> $ret {
-                self.world.$name($($arg),*)
-            })*
-        }
-    };
-}
-
-lookups! {
-    // Land and water.
-    fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;
-    fn water(&self) -> Option<&'w crate::water::Water>;
 }
