@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.378 (2026-12-16)
+
+- Starting a program that makes trees no longer hangs now and then: the plant textures are built on two plain threads, because building them inside a parallel job could make a worker wait for itself
+
 ## 0.377 (2026-12-16)
 
 - Walk through a crystal city on fourteen great trees. Plan a terrace around a leaning trunk and cross the gorge on 27 bridges.
