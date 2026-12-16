@@ -531,6 +531,11 @@ pass and look as the lakes (refraction, reflections, absorption, shore
 foam), with the shoreline where the water plane cuts the ground, and
 characters that swim wade and float in it (`world.water_level_at` sees it,
 but not from a storey below its bed). See `examples/glow_cave` (its pool).
+Water whose surface the game works out itself (a sluice race it simulates,
+a weir's pour, stepped basins) is `StillWater::shaped(min_xz, max_xz, cell,
+|x, z| Some((surface, floor)))`: drawn and swum in the same way, its sheet
+following the surface corner by corner. To move it, add the new one and
+remove the old.
 
 **Water that flows in 3D (a fluid box):** the water sheet above is a
 level height field. For water that pours, splashes, fills a basin or, in a
