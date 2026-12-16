@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.355 (2026-12-16)
+
+- tools/reference_set.py allows the lamps example the same rounding noise at its camp fire as the particle example (1 step of 255 on up to 100 pixels): all 14 examples now pass when shot twice from one build
+
 ## 0.354 (2026-12-16)
 
 - Verify runs repeat exactly: they wait for the land their stream asked for, install and mesh all that is ready instead of stopping at a time budget, skip a resize event that brings the window's own size, and show the step's frame rate (frame.fps is 60)
