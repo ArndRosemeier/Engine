@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.381 (2026-12-16)
+
+- Frames are drawn on a thread of their own while the game computes the next one, so a frame takes about the longer of the two instead of their sum (a fight in Solvane: 107 to 128 fps where it had 77 to 79). On by default; Settings::render_thread(false) or ENGINE_RENDER_THREAD=0 draws in step as before
+
 ## 0.380 (2026-12-16)
 
 - The drawing code takes nothing of the world any more: the land's rules, the poses of animated bodies, the voxel land and the water are all brought over before a frame is drawn. No picture changes; it is the last step before frames can be drawn on a thread of their own
