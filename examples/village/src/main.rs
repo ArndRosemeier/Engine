@@ -14,7 +14,8 @@
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
 //! default). `VILLAGE_CULTURE=halfling` builds it as halflings do: homes dug
-//! into turf mounds, turf and thatch roofs; `coastal` as Valenport does:
+//! into turf mounds, turf and thatch roofs. Use `crested` for scaled roofs and swept fins,
+//! or `coastal` as Valenport does:
 //! lime-washed houses over limestone, low tile roofs, arcades and balconies;
 //! `valenport` is the coastal town with quarters of dwarves (dark basalt,
 //! grilles), elves (pale stone, copper roofs, spires) and halflings (views
@@ -615,7 +616,7 @@ fn main() -> EngineResult<()> {
             } else if culture == "bivouac" {
                 bivouac(world, &mut scene, seed, size.round() as usize, &view)?;
             } else {
-                let coast = culture == "coastal" || culture == "valenport";
+                let coast = matches!(culture.as_str(), "crested" | "coastal" | "valenport");
                 COAST.store(coast, std::sync::atomic::Ordering::Relaxed);
                 let mut site = TownSite::new(seed, 0.0, 0.0, size, &height);
                 if coast {
@@ -645,8 +646,9 @@ fn main() -> EngineResult<()> {
                     });
                 } else if culture == "halfling" {
                     site.culture = Culture::halfling();
-                } else if culture == "coastal" {
+                } else if matches!(culture.as_str(), "coastal" | "crested") {
                     site.culture = Culture::coastal();
+                    site.culture.crested = culture == "crested";
                 } else if culture == "valenport" {
                     // The coastal town with quarters of other peoples: dwarves
                     // east along the shore, elves up the hill inland, halflings west.
