@@ -2353,11 +2353,7 @@ impl ShadowGpu {
         uniforms.light_vp4 = mats[4].to_cols_array_2d();
 
         if settings.raymarch_height {
-            if let Some(rules) = sc
-                .proc_terrain()
-                .map(|p| &p.rules)
-                .or_else(|| sc.height_field().map(|h| h.rules()))
-            {
+            if let Some(rules) = sc.land_rules() {
                 uniforms.flags |= FLAG_FORMULA | FLAG_HORIZON;
                 apply_terrain_rules(&mut uniforms, rules);
                 let max_ground =

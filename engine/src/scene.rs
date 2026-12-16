@@ -70,6 +70,12 @@ pub(crate) struct FrameLists {
     animated: Vec<AnimatedDraw>,
     /// What the camera's view leaves out.
     hidden: Hidden,
+    /// The rules the land's heights come from, when the land is made by
+    /// rule (a procedural terrain or a height field): shadows march them.
+    land_rules: Option<crate::terrain::TerrainRules>,
+    /// The still water placed now. Each is a part shared with the world:
+    /// the list holds references, not copies.
+    still_waters: Vec<(crate::water::StillWaterId, Arc<crate::water::StillWater>)>,
 }
 
 /// What is not drawn: the things made unseen, and what stands in rooms the
@@ -158,6 +164,14 @@ impl FrameLists {
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
         world.doorways_into(&mut self.doorways);
+        self.land_rules = world
+            .proc_terrain()
+            .map(|p| &p.rules)
+            .or_else(|| world.height_field().map(|h| h.rules()))
+            .cloned();
+        self.still_waters.clear();
+        self.still_waters
+            .extend(world.still_waters().iter().cloned());
         let made_for = Some((world.generation(), world.draw_vis_rev()));
         if self.hidden.made_for != made_for {
             world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
@@ -297,6 +311,18 @@ impl<'w> Scene<'w> {
         self.lists.doorways.plane(id)
     }
 
+    /// The rules the land's heights come from, when it is made by rule.
+    pub(crate) fn land_rules(&self) -> Option<&'w crate::terrain::TerrainRules> {
+        self.lists.land_rules.as_ref()
+    }
+
+    /// The still water placed now.
+    pub(crate) fn still_waters(
+        &self,
+    ) -> &'w [(crate::water::StillWaterId, Arc<crate::water::StillWater>)] {
+        &self.lists.still_waters
+    }
+
     /// What this scene's view leaves out.
     pub(crate) fn sight(&self) -> Sight<'w> {
         Sight {
@@ -375,10 +401,5 @@ lookups! {
 
     // Land and water.
     fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;
-    fn proc_terrain(&self) -> Option<&'w crate::proc_terrain::ProcTerrain>;
-    fn height_field(&self) -> Option<&'w crate::proc_terrain::HeightField>;
     fn water(&self) -> Option<&'w crate::water::Water>;
-    fn still_waters(
-        &self
-    ) -> &'w [(crate::water::StillWaterId, std::sync::Arc<crate::water::StillWater>)];
 }
