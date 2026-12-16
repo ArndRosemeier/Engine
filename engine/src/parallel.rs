@@ -282,16 +282,53 @@ fn frame_worker(shared: &FrameShared) {
     }
 }
 
-/// The frame's own pool: up to seven threads beside the main one.
-pub(crate) fn frame_pool() -> &'static FramePool {
-    static POOL: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        FramePool::new(cores.clamp(1, 8) - 1)
-    })
+thread_local! {
+    /// Set on the drawing thread (see `crate::draw_thread`).
+    static DRAW_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Frames are drawn beside the game: two threads use the frame's threads.
+static POOL_SHARED_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mark the calling thread as the drawing thread: [`frame_pool`] gives it
+/// the drawing side's threads.
+pub(crate) fn on_draw_thread() {
+    DRAW_THREAD.with(|d| d.set(true));
 }
 
-/// A pointer several threads write through, each to its own items.
+/// Share the frame's threads out between the game's thread and the
+/// drawing thread, each with a pool of its own, so neither finds the pool
+/// taken by the other and works alone. Call it before the first frame of
+/// a run that draws beside the game.
+pub(crate) fn share_out_frame_pool() {
+    POOL_SHARED_OUT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The threads either side gets when the pool is shared out: the two
+/// callers are threads themselves, the rest is halved (the game's side
+/// gets the odd one).
+fn shared_out_workers(cores: usize) -> (usize, usize) {
+    let rest = cores.clamp(1, 8).saturating_sub(2);
+    (rest.div_ceil(2), rest / 2)
+}
+
+/// The frame's own pool: up to seven threads beside the main one. In a run
+/// that draws beside the game ([`share_out_frame_pool`]) the game's thread
+/// and the drawing thread each get their half.
+pub(crate) fn frame_pool() -> &'static FramePool {
+    static POOL: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
+    static GAME: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
+    static DRAW: std::sync::OnceLock<FramePool> = std::sync::OnceLock::new();
+    let cores = || std::thread::available_parallelism().map_or(4, |n| n.get());
+    if !POOL_SHARED_OUT.load(std::sync::atomic::Ordering::Relaxed) {
+        return POOL.get_or_init(|| FramePool::new(cores().clamp(1, 8) - 1));
+    }
+    if DRAW_THREAD.with(|d| d.get()) {
+        DRAW.get_or_init(|| FramePool::new(shared_out_workers(cores()).1))
+    } else {
+        GAME.get_or_init(|| FramePool::new(shared_out_workers(cores()).0))
+    }
+}
+
 struct Shared<T>(*mut T);
 // SAFETY: every user hands each index to exactly one thread.
 unsafe impl<T: Send> Sync for Shared<T> {}
