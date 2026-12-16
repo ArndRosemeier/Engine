@@ -416,6 +416,10 @@ map rules as before. Both layers, alone with nothing over them to hide a repeat,
 by hex tiling: each hex cell takes the texture at its own random place (and on floors its own
 turn; the beds of walls and roofs keep their direction), and the cells blend at their edges where the relief is higher, so
 no grid of tiles shows. It costs three samples of each map instead of one, only there.
+Rain never reaches a cave, so a damp one says so itself: `.with_damp_under_land(0.5)?`
+(0..1) wets the rock under the land in broad patches, darker and glossy so torches and lamps
+shine on it, and on the floors water stands in the hollows as small puddles (more as the
+amount rises). 0, the default, leaves the rock dry.
 A layer can carry loose stones near the camera, real little stones lying on it, not
 painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amount 0..1:
 0.15 a scatter, 0.5 a stony floor, 1 a scree; the largest stones' size in metres, most are

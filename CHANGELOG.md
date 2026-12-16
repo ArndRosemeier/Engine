@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.368 (2026-12-16)
+## 0.369 (2026-12-16)
 
 - Give pitched houses swept ridge fins, scale tiles and basalt or sunstone fronts.
+
+## 0.368 (2026-12-16)
+
+- Damp caves: GroundLayers::with_damp_under_land wets the rock under the land in patches, glossy in the torchlight, with puddles in the floors' hollows
 
 ## 0.367 (2026-12-16)
 
