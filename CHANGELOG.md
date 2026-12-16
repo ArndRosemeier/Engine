@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.356 (2026-12-16)
+
+- World labels and the skinned target frame take a name look: bigger, bold, slanted, or an edge outside a thin dark line with a glow (NameLook), so a second fact like a mob's rank shows without changing the name's colour
+
 ## 0.355 (2026-12-16)
 
 - tools/reference_set.py allows the lamps example the same rounding noise at its camp fire as the particle example (1 step of 255 on up to 100 pixels): all 14 examples now pass when shot twice from one build

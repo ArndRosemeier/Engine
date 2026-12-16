@@ -1075,6 +1075,15 @@ fn main() -> EngineResult<()> {
             &Target {
                 name: mob.name,
                 name_color: Some(con(mob.level)),
+                // The colour is the level; the second gnoll is a veteran.
+                name_look: if t == 1 {
+                    NameLook::PLAIN
+                        .scale(1.1)
+                        .bold(true)
+                        .edge(rgb(201, 210, 220), 1.4)
+                } else {
+                    NameLook::PLAIN
+                },
                 subtitle: &subtitle,
                 image: Some("img/po_gnoll.webp"),
                 health: game.mob_hp[t],
