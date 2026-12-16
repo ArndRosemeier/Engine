@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.381.0"
+version = "0.382.0"
 dependencies = [
  "ash",
  "bytemuck",
@@ -1262,6 +1262,7 @@ name = "great_tree"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "engine_waterfalls",
 ]
 
 [[package]]

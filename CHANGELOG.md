@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.382 (2026-12-16)
+
+- Follow a river through the crystal city, from the high pools to a split waterfall beneath the bridges.
+
 ## 0.381 (2026-12-16)
 
 - Frames are drawn on a thread of their own while the game computes the next one, so a frame takes about the longer of the two instead of their sum (a fight in Solvane: 107 to 128 fps where it had 77 to 79). On by default; Settings::render_thread(false) or ENGINE_RENDER_THREAD=0 draws in step as before

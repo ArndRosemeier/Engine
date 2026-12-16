@@ -42,7 +42,25 @@ impl Works {
     }
 }
 
+/// Eye positions derived from the same cross-section as the rails.
+#[derive(Clone, Copy)]
+pub struct Crossing {
+    pub middle: Vec3,
+    pub overlook: Vec3,
+}
+
+impl Crossing {
+    fn new([a, b]: [Vec3; 2]) -> Self {
+        let middle = a.lerp(b, 0.5) + Vec3::Y * 1.72;
+        let edge = if a.z > b.z { a } else { b };
+        let rail = edge + Vec3::Y * 1.72;
+        let overlook = rail + (middle - rail).normalize() * 0.43;
+        Self { middle, overlook }
+    }
+}
+
 pub struct City {
+    pub crossing: Crossing,
     orchard: crate::gardens::Trees,
     deck: PreparedMesh,
     floor: FloorIndex,
@@ -158,6 +176,7 @@ pub fn build(sites: &[Site]) -> EngineResult<City> {
         aisles: vec![],
     };
     let mut paths = Vec::new();
+    let mut crossing = None;
     let mut deck = Mesh::new();
     for (i, &(a, b)) in STREETS.iter().enumerate() {
         let ca = rings[a].center;
@@ -169,6 +188,9 @@ pub fn build(sites: &[Site]) -> EngineResult<City> {
             (ca + dir * 32., cb - dir * 32.)
         };
         let route = street::span(&mut w, &mut deck, start, end, i == 0)?;
+        if i == 0 {
+            crossing = Some(Crossing::new(route[route.len() / 2]));
+        }
         rings[a].connect(route[0]);
         rings[b].connect(route[40]);
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
@@ -191,6 +213,7 @@ pub fn build(sites: &[Site]) -> EngineResult<City> {
     let floor =
         FloorIndex::new(&deck).ok_or_else(|| EngineError::InvalidMesh("city deck".into()))?;
     Ok(City {
+        crossing: crossing.ok_or_else(|| EngineError::InvalidMesh("no entrance span".into()))?,
         orchard: crate::gardens::Trees::prepare(w.orchard)?,
         rings,
         paths,
@@ -221,12 +244,12 @@ mod tests {
             .filter(|(_, ok)| !*ok)
             .collect();
         assert!(failed.is_empty(), "{failed:?}");
-        for view in ["walk", "market"] {
-            let eye = crate::camera(view).position;
+        for view in ["walk", "market", "overlook"] {
+            let eye = crate::camera(view, scene.crossing).position;
             let y = scene
                 .floor
                 .height_at(eye.x, eye.z, eye.y - 2., eye.y - 1.)
-                .expect("start on deck");
+                .unwrap_or_else(|| panic!("{view} should start on deck at {eye:?}"));
             assert!(!world.solid_blocks(eye.with_y(y), 0.3));
         }
         // Try walking across each side rail at the middle of every span.

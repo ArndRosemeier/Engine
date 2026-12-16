@@ -564,8 +564,10 @@ needed. See `examples/waterfall/src/gorge.rs` for the worker handoff.
 End the upper pool a metre before the lip. The sheet overlaps it. Use
 `fall.plunge_pool(pool)?` on the lower basin to check the landing height
 and give its surface an outward current. This replaces any previous flow
-map. For a pool with multiple inlets, or to make rapids without a fall,
-use `pool.with_surface_flow(|xz| (velocity, foam))?` directly. The
+map. For several inlets, collect one `fall.plunge_flow(&pool)?` per
+curtain and mix their wakes with the river current in a single call to
+`pool.with_surface_flow(|xz| (velocity, foam))?`. See
+`examples/great_tree/src/river.rs` for two falls sharing a pool. The
 callback runs once per corner, in world XZ. The GPU gets four extra
 bytes per still-water vertex for velocity (up to ±8 m/s on each axis)
 and foam (0 to 1). The shader moves the ripples and foam on that field.
@@ -2354,7 +2356,10 @@ driver compile. Nothing to call: it is automatic.
 Run `cargo run -p great_tree` to explore a crystal city above a gorge.
 Fourteen living trees carry the markets, orchards and observatories.
 Twenty-seven bridges join them to each other and to the suspended court.
-The example uses static figures to show scale.
+The example uses static figures to show scale. Below, the river drops
+72 metres over four ledges. The banks, pools and six curtains follow
+the same channel. Set `GREAT_TREE_HOUR` in decimal hours (default 15.6)
+to see the light move across the canopy.
 
 Move with WASD, hold the right mouse button to look, and hold Shift for
 speed. In flight, E rises and Q descends. F puts you on foot on the original
@@ -2370,10 +2375,16 @@ floor triangles and slides against rails, columns, furniture and people.
 | 5 | Market, walking | `market` |
 | 6 | Above the court | `high` |
 | 7 | From upriver | `arcade` |
+| 8 | Split waterfall | `falls` |
+| 9 | Upper cascade | `cascade` |
+| 0 | River overlook, walking | `overlook` |
 
-The original `roots` view is also available. Set `GREAT_TREE_VIEW=tour`
-for verification. Capture frames 3, 6, 9, 12, 15, 18 and 21. The verifier
-checks the floor and clearance around each trunk, at each entrance,
+The `roots` and `gorge` views are also available. Set `GREAT_TREE_VIEW=tour`
+to visit the ten numbered views in order, or `river` to see the gorge,
+falls, cascade, overlook, balcony and valley. Each view lasts
+`GREAT_TREE_HOLD` frames (default 3). Capture frames 3, 6, 9 and so on.
+
+The verifier checks the floor and clearance around each trunk, at each entrance,
 along every span and through the furnished bays. To check the routes
 without a window run `cargo test -p great_tree -- --include-ignored`.
 

@@ -11,6 +11,10 @@ pub struct Grove {
 }
 
 impl Grove {
+    pub fn crossing(&self) -> crossing::Crossing {
+        self.walk.crossing
+    }
+
     pub fn install(self, world: &mut World) -> EngineResult<FloorIndex> {
         world.report(
             "tree triangles",

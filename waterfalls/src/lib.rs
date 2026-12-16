@@ -55,6 +55,13 @@ impl Waterfall {
     /// Bake a spreading current and aerated wake into the receiving pool
     /// on the same worker that builds the curtain.
     pub fn plunge_pool(self, pool: StillWater) -> EngineResult<StillWater> {
+        let flow = self.plunge_flow(&pool)?;
+        pool.with_surface_flow(flow)
+    }
+
+    /// Check the landing and return its wake in world XZ. Combine several
+    /// wakes or add a downstream current before baking with `with_surface_flow`.
+    pub fn plunge_flow(self, pool: &StillWater) -> EngineResult<impl Fn(Vec2) -> (Vec2, f32)> {
         let s = self.checked()?;
         let at = s.impact()?;
         if !pool
@@ -68,7 +75,7 @@ impl Waterfall {
         let center = Vec2::new(at.x, at.z);
         let radius = (s.drop_m.sqrt() * 2.8).clamp(3., 40.);
         let side = s.direction.perp();
-        pool.with_surface_flow(|p| {
+        Ok(move |p: Vec2| {
             let d = p - center;
             let nearest = side * d.dot(side).clamp(-s.width * 0.46, s.width * 0.46);
             let delta = d - nearest;

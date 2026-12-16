@@ -122,9 +122,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} tools/test.py --full
 
-      - name: Waterfall geometry, shader and cleanup (on demand)
+      - name: Waterfalls, river landings and city crossings (on demand)
         if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
-        run: cargo test -p engine_waterfalls -- --include-ignored
+        run: cargo test -p engine_waterfalls -p great_tree -- --include-ignored
 
       - name: Keep the vendored wgpu build
         if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'
@@ -251,8 +251,11 @@ jobs:
       - name: "high_walk (Curved bridge and lower road)"
         run: python3 tools/verify.py high_walk --frames 4 --width 640 --height 360
 
-      - name: "great_tree (A crossing between two living trees)"
-        run: python3 tools/verify.py great_tree --frames 8 --width 640 --height 360
+      - name: "great_tree (Crystal city and river cascades)"
+        env:
+          GREAT_TREE_VIEW: river
+          ENGINE_RENDER_THREAD: "1"
+        run: python3 tools/verify.py great_tree --frames 18 --shots 3,6,9,12,15 --width 640 --height 360
 
       - name: "waterfall (Three GPU-animated waterfalls with spray and plunge pools)"
         env:

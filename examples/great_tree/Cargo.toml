@@ -10,3 +10,4 @@ workspace = true
 
 [dependencies]
 engine = { workspace = true }
+engine_waterfalls = { path = "../../waterfalls" }
