@@ -1332,6 +1332,14 @@ impl Renderer {
     }
 
     fn check_sources(&mut self, world: &World, vw: &View) {
+        // The check makes the lists anew to compare them: that is not the
+        // frame's work, so the rebuild meter must not count it.
+        let counted = self.gpu_stats.rebuilds;
+        self.check_sources_uncounted(world, vw);
+        self.gpu_stats.rebuilds = counted;
+    }
+
+    fn check_sources_uncounted(&mut self, world: &World, vw: &View) {
         if vw.instance_submit() == InstanceSubmit::GpuIndirect {
             // Each batch holds its entities' current places.
             let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::new();
