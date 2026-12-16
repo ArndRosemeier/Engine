@@ -5,21 +5,16 @@
 use super::*;
 
 impl Renderer {
-    /// 3D-only frame (no overlay pass).
-    #[allow(dead_code)]
-    pub fn render(&mut self, world: &World) -> Result<(), wgpu::SurfaceError> {
-        self.render_with(world, |_, _, _, _| {})
-    }
-
     /// Render the 3D world, then invoke `after` for overlay passes (egui).
     pub fn render_with(
         &mut self,
         world: &World,
+        vw: &View,
         after: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Result<(), wgpu::SurfaceError> {
-        self.follow_render_scale(world);
+        self.follow_render_scale(vw);
         self.gpu_stats.render_scale_pct = (self.render_scale * 100.0).round() as u32;
-        self.occlusion_active = match world.occlusion_mode() {
+        self.occlusion_active = match vw.occlusion_mode() {
             crate::world::OcclusionMode::Off => false,
             crate::world::OcclusionMode::On => true,
             crate::world::OcclusionMode::Auto => {
@@ -65,7 +60,7 @@ impl Renderer {
             self.instance_tris = Default::default();
         }
         self.portal_sight.collect(&self.device);
-        let taa_on = world.taa() && taa_env_enabled();
+        let taa_on = vw.taa() && taa_env_enabled();
         let (width, height) = (self.config.width.max(1), self.config.height.max(1));
         // Jitter moves by a fraction of a scene pixel (smaller than a window
         // pixel when the scene is drawn at a lower scale).
@@ -88,6 +83,7 @@ impl Renderer {
             &scene_view,
             scene_resolve.as_ref(),
             world,
+            vw,
         );
         self.write_audit(world);
         self.gpu_check_if_asked(world);
@@ -106,7 +102,7 @@ impl Renderer {
             self.still_only_water.as_deref()
         });
         if let Some(water) = water {
-            let camera = Self::main_scene_camera(world);
+            let camera = vw.scene_camera();
             let aspect = width as f32 / height as f32;
             let unjittered_vp = camera.view_projection(aspect);
             let water_frustum = Frustum::from_view_projection(unjittered_vp);
@@ -125,8 +121,8 @@ impl Renderer {
                     view_proj,
                     frustum: &water_frustum,
                     eye: camera.eye(),
-                    time: world.time(),
-                    wind: world.wind(),
+                    time: vw.time(),
+                    wind: vw.wind(),
                     far: world.voxel_terrain().map(|t| t.far_tiles()),
                     still: world.still_waters(),
                 },
@@ -135,7 +131,7 @@ impl Renderer {
         self.mark_gpu(&mut encoder, Mark::WaterDone);
         self.cpu_spans.mark("render.water", &mut t);
         {
-            let camera = Self::main_scene_camera(world);
+            let camera = vw.scene_camera();
             let aspect = width as f32 / height as f32;
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
@@ -195,12 +191,12 @@ impl Renderer {
                 self.pipelines.scene_bind_group(self.main_uniform_slot),
                 view_proj,
                 camera.eye(),
-                world.living_in(),
+                vw.living_in(),
             );
         }
         self.mark_gpu(&mut encoder, Mark::FxDone);
-        if world.screen_space_reflections().is_some() {
-            let camera = Self::main_scene_camera(world);
+        if vw.screen_space_reflections().is_some() {
+            let camera = vw.scene_camera();
             let aspect = width as f32 / height as f32;
             let projection = taa::jittered(camera.projection_matrix(aspect), self.taa_jitter);
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
@@ -214,7 +210,7 @@ impl Renderer {
                 &self.depth_texture,
                 projection,
                 view_proj,
-                world.render_origin(),
+                vw.render_origin(),
             );
         } else {
             self.reflect.clear_captured();
@@ -227,10 +223,10 @@ impl Renderer {
                 self.taa.reset();
             }
             let aspect = width as f32 / height as f32;
-            let vp = Self::main_scene_camera(world).view_projection(aspect);
+            let vp = vw.scene_camera().view_projection(aspect);
             if taa_on {
                 let prev_vp = self.taa.prev_view_projection(vp);
-                self.encode_motion(&mut encoder, world, vp, prev_vp);
+                self.encode_motion(&mut encoder, world, vw, vp, prev_vp);
             }
             self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
@@ -252,14 +248,14 @@ impl Renderer {
         // Depth of field and motion blur on the finished frame. When lens is
         // off, RCAS sharpening (if upscaling) is fused into postprocess
         // composite with zero extra pass and zero copy.
-        let (dof, blur) = (world.depth_of_field(), world.motion_blur());
+        let (dof, blur) = (vw.depth_of_field(), vw.motion_blur());
         let mut post_sharpen = if taa_slot.is_some() {
             self.taa.sharpen_amount()
         } else {
             0.0
         };
         let lens_slot = if dof.is_some() || blur.is_some() {
-            let camera = Self::main_scene_camera(world);
+            let camera = vw.scene_camera();
             let vp = camera.view_projection(width as f32 / height as f32);
             let (source_key, external_view) = if let Some(slot) = taa_slot {
                 if post_sharpen > 0.0 {
@@ -370,14 +366,10 @@ impl Renderer {
             post_source,
             &view,
             post_sharpen,
-            world.bloom(),
-            world.screen_grade(),
-            tone_map_env().unwrap_or(world.tone_map()),
-            (
-                world.eye_adaptation(),
-                world.time(),
-                world.eye_adaptation_epoch(),
-            ),
+            vw.bloom(),
+            vw.screen_grade(),
+            tone_map_env().unwrap_or(vw.tone_map()),
+            (vw.eye_adaptation(), vw.time(), vw.eye_adaptation_epoch()),
         );
         self.mark_gpu(&mut encoder, Mark::PostDone);
         self.cpu_spans.mark("render.post", &mut t);
@@ -766,6 +758,7 @@ impl Renderer {
     pub(super) fn write_scene_uniforms(
         &mut self,
         world: &World,
+        vw: &View,
         camera: &Camera,
         clip_plane: Option<(glam::Vec3, glam::Vec3)>,
         target: SceneUniformTarget,
@@ -776,7 +769,7 @@ impl Renderer {
         };
         let gi_strength = match target {
             SceneUniformTarget::Main | SceneUniformTarget::Probe
-                if world.global_illumination().is_some() =>
+                if vw.global_illumination().is_some() =>
             {
                 1.0
             }
@@ -808,15 +801,15 @@ impl Renderer {
             );
             self.occlusion_view_proj = vp;
         }
-        let light_dir = world.light().direction.normalize_or_zero();
+        let light_dir = vw.light().direction.normalize_or_zero();
         let eye = camera.eye();
-        let haze = world.screen_haze();
-        let torch = world.torch();
+        let haze = vw.screen_haze();
+        let torch = vw.torch();
         let forward = (camera.target() - camera.eye()).normalize_or_zero();
         let right = forward.cross(camera.up()).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
-        let sky_light = SkyLight::from_world(world);
-        let atmo_haze = world.atmosphere_haze().unwrap_or([
+        let sky_light = SkyLight::from_view(vw);
+        let atmo_haze = vw.atmosphere_haze().unwrap_or([
             [0.0; 4],
             [0.0; 4],
             [0.0; 4],
@@ -825,11 +818,11 @@ impl Renderer {
         let uniforms = Uniforms {
             view_proj: vp.to_cols_array_2d(),
             light_dir: [light_dir.x, light_dir.y, light_dir.z],
-            ambient: world.light().ambient,
-            light_color: world.light().color.into(),
-            wind: world.wind(),
+            ambient: vw.light().ambient,
+            light_color: vw.light().color.into(),
+            wind: vw.wind(),
             eye: [eye.x, eye.y, eye.z],
-            time: world.time(),
+            time: vw.time(),
             haze_color: haze
                 .map(|h| h.color.to_vec3().into())
                 .unwrap_or([1.0, 1.0, 1.0]),
@@ -853,15 +846,10 @@ impl Renderer {
             sky_horizon: sky_light.horizon,
             dither_frame: (self.taa_frame % 64) as f32,
             sky_down: sky_light.down,
-            season: world.season(),
-            weather: [
-                world.wetness(),
-                world.puddles(),
-                world.rain_now(),
-                world.air_scatter(),
-            ],
+            season: vw.season(),
+            weather: [vw.wetness(), vw.puddles(), vw.rain_now(), vw.air_scatter()],
             weathering: {
-                let w = world.weathering();
+                let w = vw.weathering();
                 // z: how much the air scatters the sun or moon (shafts).
                 // w: texture detail bias while TAA upscales the main view:
                 // the scene's pixels are larger than the window's, so
@@ -869,63 +857,57 @@ impl Renderer {
                 // as the window's own pixels would, and TAA resolves it.
                 let lod_bias = if target == SceneUniformTarget::Main
                     && self.taa.upscaling()
-                    && world.taa()
+                    && vw.taa()
                     && taa_env_enabled()
                 {
                     self.render_scale.max(0.1).log2()
                 } else {
                     0.0
                 };
-                [
-                    w.edge_wear(),
-                    w.cavity_dirt(),
-                    world.shaft_scatter(),
-                    lod_bias,
-                ]
+                [w.edge_wear(), w.cavity_dirt(), vw.shaft_scatter(), lod_bias]
             },
             sky_side: [sky_light.side[0], sky_light.side[1], sky_light.side[2], 0.0],
             atmo_sun: atmo_haze[0],
             atmo_scatter: atmo_haze[1],
             atmo_ambient: atmo_haze[2],
             atmo_shape: atmo_haze[3],
-            glow: world.glow_table(),
+            glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land
         // before that encoder runs, so they cannot share a uniform buffer.
         let (uniform_buf, _) = self.pipelines.scene_uniforms.get(slot);
         self.queue
             .write_buffer(uniform_buf, 0, bytemuck::bytes_of(&uniforms));
-        if let Some(sky) = world.sky() {
-            let mut sky_u =
-                SkyUniforms::from_scene(&sky, camera, world.light(), aspect, world.time());
-            if let Some(physical) = world.physical_sky() {
-                sky_u = sky_u.with_physical(&physical, world.moons(), camera, world.time());
-                if let Some(light) = world.atmosphere_light() {
+        if let Some(sky) = vw.sky() {
+            let mut sky_u = SkyUniforms::from_scene(&sky, camera, vw.light(), aspect, vw.time());
+            if let Some(physical) = vw.physical_sky() {
+                sky_u = sky_u.with_physical(&physical, vw.moons(), camera, vw.time());
+                if let Some(light) = vw.atmosphere_light() {
                     self.sky.upload_sky_view(&self.queue, light);
-                    sky_u = sky_u.with_atmosphere(world);
+                    sky_u = sky_u.with_atmosphere(vw);
                 }
-                if world.volumetric_clouds().is_some() {
+                if vw.volumetric_clouds().is_some() {
                     self.sky
                         .ensure_cloud_noise(&self.device, &self.queue, &self.shadow.cloud_view);
-                    let main_eye = Self::main_scene_camera(world).eye();
-                    sky_u = sky_u.with_volumetric_clouds(world, world.time(), main_eye);
+                    let main_eye = vw.scene_camera().eye();
+                    sky_u = sky_u.with_volumetric_clouds(vw, vw.time(), main_eye);
                 }
             }
-            sky_u = sky_u.with_lightning(world, camera);
+            sky_u = sky_u.with_lightning(vw, camera);
             self.queue
                 .write_buffer(&self.sky.uniform_bufs[slot], 0, bytemuck::bytes_of(&sky_u));
         }
         slot
     }
 
-    pub(super) fn write_shadows(&mut self, world: &World) {
-        let camera = Self::main_scene_camera(world);
+    pub(super) fn write_shadows(&mut self, world: &World, vw: &View) {
+        let camera = vw.scene_camera();
         let eye = camera.eye();
         let (sw, sh) = self.scene_size();
-        let views = self.lamp_views(world, &camera);
+        let views = self.lamp_views(world, vw, camera);
         (self.shadow_vp, self.shadow_draw) =
             self.shadow
-                .prepare(&self.queue, world, eye, &views, [sw, sh]);
+                .prepare(&self.queue, world, vw, eye, &views, [sw, sh]);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 
@@ -935,25 +917,6 @@ impl Renderer {
         self.acquire_interval
     }
 
-    pub(super) fn main_scene_camera(world: &World) -> Camera {
-        let camera = world.camera();
-        let look = camera.target() - camera.eye();
-        if look.length_squared() <= 0.0 {
-            return camera.clone();
-        }
-        let live = world.living_in();
-        let portals = world
-            .visible_portals(camera.eye(), look, live)
-            .expect("portal visibility invariants must hold while rendering");
-        let Some(visible) = portals.first() else {
-            return camera.clone();
-        };
-        let plane = world
-            .portal_plane(visible.src)
-            .expect("visible portal source must retain its validated plane");
-        portal_render_camera(camera, plane)
-    }
-
     pub(super) fn encode_world(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -961,15 +924,16 @@ impl Renderer {
         color: &wgpu::TextureView,
         resolve: Option<&wgpu::TextureView>,
         world: &World,
+        vw: &View,
     ) {
         let mut t = std::time::Instant::now();
         self.next_scene_uniform_slot = 0;
         self.portal_grass_used = false;
-        let scene_camera = Self::main_scene_camera(world);
-        let ao = world.ambient_occlusion();
+        let scene_camera = vw.scene_camera();
+        let ao = vw.ambient_occlusion();
         self.ao_active = ao.is_some();
         let main_uniform_slot =
-            self.write_scene_uniforms(world, &scene_camera, None, SceneUniformTarget::Main);
+            self.write_scene_uniforms(world, vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;
         let gi_placement = world
             .global_illumination()
@@ -990,7 +954,7 @@ impl Renderer {
         );
         self.mark_gpu(encoder, Mark::VoxelDone);
         self.cpu_spans.mark("world.voxel", &mut t);
-        self.write_shadows(world);
+        self.write_shadows(world, vw);
         // After the shadows are placed: the crowd picks its casters by this
         // frame's cascades.
         {
@@ -1031,31 +995,29 @@ impl Renderer {
             &self.device,
             &self.queue,
             encoder,
-            world,
+            vw,
             scene_camera.eye(),
             self.sky.cloud_noise(),
             &self.shadow.cloud_view,
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
-        self.encode_skinning(encoder, world);
-        self.encode_shadow_pass(encoder, recorded, world);
+        self.encode_skinning(encoder, world, vw);
+        self.encode_shadow_pass(encoder, recorded, world, vw);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
         if let Some(placement) = gi_placement {
-            self.encode_gi(encoder, world, placement, &scene_camera);
+            self.encode_gi(encoder, world, vw, placement, scene_camera);
         }
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);
-        self.capture_probes(encoder, world);
+        self.capture_probes(encoder, world, vw);
         let probes: Vec<_> = world
             .reflection_probe_slots()
             .map(|(i, p, _)| (i, *p))
             .collect();
-        let reflect_u = self.reflect.uniforms(
-            world.screen_space_reflections(),
-            world.render_origin(),
-            &probes,
-        );
+        let reflect_u =
+            self.reflect
+                .uniforms(vw.screen_space_reflections(), vw.render_origin(), &probes);
         self.queue.write_buffer(
             &self.shadow.reflect.uniform,
             0,
@@ -1065,7 +1027,7 @@ impl Renderer {
             .encode_compute(encoder, self.pipelines.scene_bind_group(main_uniform_slot));
 
         self.cpu_spans.mark("world.probes_fx", &mut t);
-        let live = world.living_in();
+        let live = vw.living_in();
         // Finer spans inside world.collect_draws (their own clock).
         let mut td = std::time::Instant::now();
         let scene_rows = self.sync_gpu_scene(world, live);
@@ -1084,7 +1046,7 @@ impl Renderer {
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
         self.prepare_terrain_bundle(world);
-        let submit = world.instance_submit();
+        let submit = vw.instance_submit();
         let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
             let frustum = self.frustum;
             if self.mega_active {
@@ -1274,14 +1236,14 @@ impl Renderer {
                     fov_y_radians: scene_camera.fov_y_degrees().to_radians(),
                     radius_m: ao.radius_m(),
                     intensity: ao.intensity(),
-                    edge_radius_m: if world.weathering().edge_wear() > 0.0 {
-                        world.weathering().edge_width_m()
+                    edge_radius_m: if vw.weathering().edge_wear() > 0.0 {
+                        vw.weathering().edge_width_m()
                     } else {
                         0.0
                     },
                     sun_view: scene_camera
                         .view_matrix()
-                        .transform_vector3(world.light().direction)
+                        .transform_vector3(vw.light().direction)
                         .normalize_or_zero(),
                     contact_m: if ssao::contact_env_enabled() {
                         ao.contact_shadows_m()
@@ -1317,7 +1279,7 @@ impl Renderer {
             wgpu::LoadOp::Clear(DEPTH_CLEAR)
         };
 
-        let clear = world.clear_color().to_vec3();
+        let clear = vw.clear_color().to_vec3();
         // Ask which doorways show (their far sides are skipped once hidden).
         let portal_queries = self.portal_sight.begin_frame();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1353,7 +1315,8 @@ impl Renderer {
         self.render_portal_level(
             &mut pass,
             world,
-            &scene_camera,
+            vw,
+            scene_camera,
             PortalLevel {
                 space: live,
                 depth: 0,

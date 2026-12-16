@@ -694,6 +694,14 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   run repeats exactly: a new time budget or a result taken from another
   thread needs a `crate::verify::steady_frames()` branch that does all of the
   work at once (README "Verify runs").
+- The renderer reads a frame's camera and settings from the `View`
+  (`engine/src/view.rs`, passed down as `vw`), which `app.rs` copies out of
+  the world once a frame, before the renderer takes the world's changes.
+  Never `world.<setting>()` in `engine/src/render/`: one frame then uses one
+  set of settings from its first step to its last pass. A new setting the
+  renderer needs is a field of `View`, filled in `World::view`, with a
+  getter of the world's name. What depends on an entity or a space (a mesh,
+  a room, a portal's plane) is still looked up in the world there.
 - `World`'s methods live in `engine/src/world_<topic>.rs` (spawn,
   physics, hierarchy, animation, lighting, sky, terrain, ...) and the
   renderer's in `engine/src/render/renderer_<topic>.rs` (setup, sync,

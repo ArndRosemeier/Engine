@@ -344,6 +344,14 @@ impl World {
         self.atmosphere.as_ref()?.light()
     }
 
+    /// [`Self::atmosphere_light`], held by reference.
+    pub(crate) fn atmosphere_light_shared(
+        &self,
+    ) -> Option<std::sync::Arc<crate::atmosphere::AtmosphereLight>> {
+        self.physical_sky?;
+        self.atmosphere.as_ref()?.light_shared()
+    }
+
     /// The haze's numbers for the scene shaders: the sun's light at the eye
     /// (w 1 = on), Rayleigh and Mie scattering times the distance scale,
     /// the higher orders' light (w Mie g), and the scale heights.
@@ -871,9 +879,8 @@ impl World {
         self.sky_ticked = None;
     }
 
-    /// Uniform data `(lightning, lightning_color)` for the sky shader, picking
-    /// the strongest active flash as seen from `eye`.
-    pub(crate) fn active_lightning_uniform(&self, eye: Vec3) -> ([f32; 4], [f32; 4]) {
+    /// The strongest active storm flash, if any.
+    pub(crate) fn strongest_flash(&self) -> Option<crate::view::Flash> {
         let mut best: Option<(&ActiveLightning, f32)> = None;
         for a in &self.lightnings {
             let eff = a.flash.intensity * a.envelope();
@@ -881,15 +888,12 @@ impl World {
                 best = Some((a, eff));
             }
         }
-        let Some((a, eff)) = best else {
-            return ([0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.58]);
-        };
-        let dir = (a.flash.position - eye).normalize_or(Vec3::Y);
-        let col = a.flash.color.to_vec3();
-        (
-            [dir.x, dir.y, dir.z, eff],
-            [col.x, col.y, col.z, a.flash.spread_rad],
-        )
+        best.map(|(a, eff)| crate::view::Flash {
+            position: a.flash.position,
+            strength: eff,
+            color: a.flash.color.to_vec3(),
+            spread_rad: a.flash.spread_rad,
+        })
     }
 
     /// Apply the physical sky's lighting to the world's light, sky, haze

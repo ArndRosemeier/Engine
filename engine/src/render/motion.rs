@@ -25,6 +25,7 @@ use crate::render::gpu_kit as kit;
 use glam::Mat4;
 
 use super::Renderer;
+use crate::view::View;
 use crate::world::{EntityId, World};
 
 /// Two half floats: screen motion in texture units (x right, y down).
@@ -252,6 +253,7 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         world: &World,
+        vw: &View,
         vp: Mat4,
         prev_vp: Mat4,
     ) {
@@ -265,7 +267,7 @@ impl Renderer {
         let pipeline = self.skinned.velocity.as_ref().filter(|_| on);
         let jittered = super::taa::jittered(vp, self.taa_jitter);
         let frustum = super::frustum::Frustum::from_view_projection(jittered);
-        let space = world.living_in();
+        let space = vw.living_in();
         // Moving single meshes: their rows, written before the pass.
         let mut rigid_draws: Vec<(EntityId, u32)> = Vec::new();
         if on && self.motion.rigid.is_some() {

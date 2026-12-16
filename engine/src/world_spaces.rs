@@ -355,6 +355,28 @@ impl World {
             .collect()
     }
 
+    /// The camera the scene is drawn from: the game's own, kept a small
+    /// step back from the opening when it looks through a portal from very
+    /// close, so the doorway's stencil stays past the near plane.
+    pub(crate) fn main_scene_camera(&self) -> Camera {
+        let camera = self.camera();
+        let look = camera.target() - camera.eye();
+        if look.length_squared() <= 0.0 {
+            return camera.clone();
+        }
+        let live = self.living_in();
+        let portals = self
+            .visible_portals(camera.eye(), look, live)
+            .expect("portal visibility invariants must hold while rendering");
+        let Some(visible) = portals.first() else {
+            return camera.clone();
+        };
+        let plane = self
+            .portal_plane(visible.src)
+            .expect("visible portal source must retain its validated plane");
+        crate::portal::portal_render_camera(camera, plane)
+    }
+
     /// All openings in `live` the camera is facing, nearest first.
     pub(crate) fn visible_portals(
         &self,

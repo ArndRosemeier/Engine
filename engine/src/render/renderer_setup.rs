@@ -797,9 +797,9 @@ impl Renderer {
     }
 
     /// Follow the world's render scale; a new one rebuilds the scene targets.
-    pub(super) fn follow_render_scale(&mut self, world: &World) {
+    pub(super) fn follow_render_scale(&mut self, vw: &View) {
         let scale = render_scale_env()
-            .unwrap_or(world.render_scale())
+            .unwrap_or(vw.render_scale())
             .clamp(taa::MIN_RENDER_SCALE, 1.0);
         if (scale - self.render_scale).abs() > 1e-4 {
             self.render_scale = scale;
