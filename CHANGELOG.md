@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.371 (2026-12-16)
+
+- The CPU trace and the hitch log time the frame's lists on their own (render.lists): what filling lamps, decals, crowds and doorways for the drawing code costs each frame
+
 ## 0.370 (2026-12-16)
 
 - Doorways reach the drawing code as a per-frame list: which openings a view looks through is asked of the frame's own list, and an opening's size is worked out once a frame instead of once per view. Nothing changes in the picture.
