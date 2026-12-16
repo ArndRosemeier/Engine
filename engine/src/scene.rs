@@ -25,7 +25,7 @@ use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
 use crate::lamps::{Lamp, LampId};
-use crate::portal::{PortalPlane, SpaceId, VisiblePortal};
+use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
 use crate::world::{AnimatedEntity, DecalDraw, Entity, EntityId, World};
@@ -60,6 +60,8 @@ pub(crate) struct FrameLists {
     crowds: Vec<CrowdFrame>,
     /// The spaces besides the default one that draw the sky and the land.
     environment_spaces: Vec<SpaceId>,
+    /// Every portal with where its openings stand.
+    doorways: Doorways,
 }
 
 impl FrameLists {
@@ -93,6 +95,7 @@ impl FrameLists {
         CrowdFrame::fill(&mut self.crowds, world.crowds());
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
+        world.doorways_into(&mut self.doorways);
     }
 }
 
@@ -183,6 +186,35 @@ impl<'w> Scene<'w> {
     pub(crate) fn space_draws_environment(&self, space: SpaceId) -> bool {
         space == SpaceId::DEFAULT || self.lists.environment_spaces.contains(&space)
     }
+
+    /// All openings in `live` that a view from `eye` along `look` faces,
+    /// nearest first.
+    pub(crate) fn visible_portals(
+        &self,
+        eye: Vec3,
+        look: Vec3,
+        live: SpaceId,
+    ) -> EngineResult<Vec<VisiblePortal>> {
+        self.lists.doorways.visible_past(eye, look, live, None)
+    }
+
+    /// [`Self::visible_portals`] for a view that came out of an opening
+    /// (`entry`: its centre and outward normal): openings at or behind
+    /// that one's plane are left out.
+    pub(crate) fn visible_portals_past(
+        &self,
+        eye: Vec3,
+        look: Vec3,
+        live: SpaceId,
+        entry: Option<(Vec3, Vec3)>,
+    ) -> EngineResult<Vec<VisiblePortal>> {
+        self.lists.doorways.visible_past(eye, look, live, entry)
+    }
+
+    /// The rectangle of an opening of an open portal.
+    pub(crate) fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane> {
+        self.lists.doorways.plane(id)
+    }
 }
 
 impl<'w> Tables<'w> {
@@ -253,22 +285,9 @@ lookups! {
     fn entities(&self) -> impl Iterator<Item = (EntityId, &'w Entity)>;
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
 
-    // Spaces and doorways.
-    fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane>;
+    // Doorways: an opening is never drawn as a mesh. (Which openings a
+    // view looks through is asked of the frame's list, on the scene.)
     fn is_portal_surface(&self, id: EntityId) -> bool;
-    fn visible_portals(
-        &self,
-        eye: Vec3,
-        look: Vec3,
-        live: SpaceId
-    ) -> EngineResult<Vec<VisiblePortal>>;
-    fn visible_portals_past(
-        &self,
-        eye: Vec3,
-        look: Vec3,
-        live: SpaceId,
-        entry: Option<(Vec3, Vec3)>
-    ) -> EngineResult<Vec<VisiblePortal>>;
     // Materials.
     fn custom_material(
         &self,

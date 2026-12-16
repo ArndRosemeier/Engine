@@ -6,6 +6,7 @@
 //! continues forward because the link includes a 180° yaw.
 
 use crate::camera::Camera;
+use crate::error::{EngineError, EngineResult};
 use crate::mesh::BuiltMesh;
 use crate::world::EntityId;
 use glam::{Mat4, Vec3, Vec4};
@@ -143,6 +144,150 @@ impl Portal {
         let a_to_b = (self.enabled && a_space == live).then_some((self.sides[0], self.sides[1]));
         let b_to_a = (self.enabled && b_space == live).then_some((self.sides[1], self.sides[0]));
         [a_to_b, b_to_a].into_iter().flatten()
+    }
+}
+
+/// One opening of a doorway as a [`Doorways`] list keeps it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DoorSide {
+    pub(crate) id: EntityId,
+    pub(crate) space: SpaceId,
+    pub(crate) transform: Mat4,
+    /// Half the opening's width and height, in its own XY plane.
+    pub(crate) half_size: (f32, f32),
+    /// Drawn as many copies: such an entity cannot be an opening.
+    pub(crate) instanced: bool,
+}
+
+impl DoorSide {
+    /// The opening's rectangle in the world.
+    pub(crate) fn plane(&self) -> EngineResult<PortalPlane> {
+        if self.instanced {
+            return Err(EngineError::InvalidValue(format!(
+                "entity {} is instanced; openings must be a single mesh",
+                self.id
+            )));
+        }
+        let (half_width, half_height) = self.half_size;
+        Ok(PortalPlane::from_transform(
+            self.transform,
+            half_width,
+            half_height,
+        ))
+    }
+}
+
+/// Every portal with where its two openings stand: what there is to know
+/// about doorways to tell which of them a view looks through. Taken from
+/// the world once, then asked for as many views as a frame draws.
+#[derive(Default)]
+pub(crate) struct Doorways {
+    /// A shut portal has no sides here, and neither has an open one that
+    /// lost an opening (asking for a view then is an error).
+    doors: Vec<(Portal, Option<[DoorSide; 2]>)>,
+}
+
+impl Doorways {
+    pub(crate) fn clear(&mut self) {
+        self.doors.clear();
+    }
+
+    /// Add a portal. `sides` are its openings a and b: left out when the
+    /// portal is shut or one of them is gone.
+    pub(crate) fn push(&mut self, portal: Portal, sides: Option<[DoorSide; 2]>) {
+        self.doors.push((portal, sides));
+    }
+
+    /// The rectangle of an opening of an open portal.
+    pub(crate) fn plane(&self, id: EntityId) -> EngineResult<PortalPlane> {
+        self.doors
+            .iter()
+            .filter_map(|(_, sides)| sides.as_ref())
+            .flatten()
+            .find(|side| side.id == id)
+            .ok_or(EngineError::UnknownEntity)?
+            .plane()
+    }
+
+    /// All openings in `live` that a view from `eye` along `look` faces,
+    /// nearest first. For a view that came out of an opening (`entry`: its
+    /// centre and outward normal) nothing at or behind that opening's plane
+    /// shows, so an opening there is left out. That is the other face of a
+    /// doorway that works from both sides (two portals back to back):
+    /// without this the view through the front would look straight back
+    /// through the far end's back face.
+    pub(crate) fn visible_past(
+        &self,
+        eye: Vec3,
+        look: Vec3,
+        live: SpaceId,
+        entry: Option<(Vec3, Vec3)>,
+    ) -> EngineResult<Vec<VisiblePortal>> {
+        let look = {
+            if look.length_squared() <= 0.0 {
+                panic!("visible_portals look direction is zero");
+            }
+            look.normalize()
+        };
+        let mut found = Vec::new();
+        for (portal, sides) in &self.doors {
+            if !portal.is_enabled() {
+                continue;
+            }
+            let Some([a, b]) = sides else {
+                return Err(EngineError::InvalidValue(format!(
+                    "enabled portal links missing entity {} or {}",
+                    portal.a(),
+                    portal.b()
+                )));
+            };
+            for (src, dst) in [(a, b), (b, a)] {
+                if src.space != live {
+                    continue;
+                }
+                let src_plane = src.plane().map_err(|error| {
+                    EngineError::InvalidValue(format!(
+                        "visible portal source {} has no valid plane: {error}",
+                        src.id
+                    ))
+                })?;
+                if src_plane.signed_distance(eye) <= -PORTAL_VISIBILITY_PLANE_EPS {
+                    continue;
+                }
+                if look.dot(-src_plane.normal) <= 0.0 {
+                    continue;
+                }
+                if entry.is_some_and(|(at, out)| {
+                    (src_plane.center - at).dot(out) <= PORTAL_VISIBILITY_PLANE_EPS
+                }) {
+                    continue;
+                }
+                let dist = eye.distance_squared(src_plane.center);
+                let dst_plane = dst.plane().map_err(|error| {
+                    EngineError::InvalidValue(format!(
+                        "visible portal destination {} has no valid plane: {error}",
+                        dst.id
+                    ))
+                })?;
+                found.push((
+                    dist,
+                    VisiblePortal {
+                        src: src.id,
+                        dst: dst.id,
+                        src_transform: src.transform,
+                        dst_transform: dst.transform,
+                        dst_center: dst_plane.center,
+                        dst_normal: dst_plane.normal,
+                        dest_space: dst.space,
+                    },
+                ));
+            }
+        }
+        found.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .expect("finite portal planes produce finite distances")
+        });
+        Ok(found.into_iter().map(|(_, p)| p).collect())
     }
 }
 
