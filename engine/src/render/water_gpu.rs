@@ -1597,7 +1597,11 @@ fn screen_sky(r: vec3<f32>) -> vec4<f32> {
     var q = uv;
     for (var i = 0; i < 6; i++) {
         if scene_depth(q * wp.screen.xy) <= 0.0 {
-            return vec4<f32>(textureSampleLevel(refract_tex, lin, q, 0.0).rgb, 1.0);
+            // A summit touching the top edge can hide the last pixel of sky
+            // in a single column. Ease out before that column becomes a dark
+            // cord down the whole reflection. The last search step fades too.
+            let weight = smoothstep(0.002, 0.13, q.y) * (1.0 - smoothstep(3.0, 5.0, f32(i)));
+            return vec4<f32>(textureSampleLevel(refract_tex, lin, q, 0.0).rgb, weight);
         }
         q.y = max(q.y - 0.08, 0.002);
     }
@@ -1682,7 +1686,7 @@ fn wet_ground(in: VsOut, uv: vec2<f32>) -> vec4<f32> {
     let sky = screen_sky(r);
     let fresnel = 0.02 + 0.98 * pow(max(1.0 - max(v.y, 0.0), 0.0), 5.0);
     if sky.w > 0.0 {
-        color = mix(color, sky.rgb, fresnel * smoothstep(0.7, 1.0, wet) * 0.15);
+        color = mix(color, sky.rgb, fresnel * sky.w * smoothstep(0.7, 1.0, wet) * 0.15);
     }
     return vec4<f32>(color, 1.0);
 }
