@@ -11,13 +11,33 @@ use super::*;
 /// the diagnostics here ever see the world behind a scene.
 pub(crate) struct Diagnostics(());
 
+/// Where `ENGINE_AUDIT_LOG` asks for the audit's findings, if it does.
+fn audit_log() -> Option<&'static std::path::Path> {
+    static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| crate::env::path("ENGINE_AUDIT_LOG"))
+        .as_deref()
+}
+
 impl Renderer {
     /// The checks that run after the world's passes are encoded, each only
     /// when asked for: the audit log and [`World::request_gpu_check`].
     pub(super) fn diagnose(&mut self, sc: Scene<'_>) {
-        let world = sc.world_for(Diagnostics(()));
+        // A frame drawn beside the game has no world to compare with: the
+        // frame's thread draws a frame with a check due in step
+        // ([`Self::check_due`]).
+        let Some(world) = sc.world_for(Diagnostics(())) else {
+            return;
+        };
         self.write_audit(world);
         self.gpu_check_if_asked(world);
+    }
+
+    /// True when the frame about to be drawn runs one of the checks that
+    /// compare the renderer with the world: it has to be drawn in step,
+    /// while the world is still the one it was taken from.
+    pub(crate) fn check_due(&self, world: &World) -> bool {
+        world.gpu_check != self.gpu_check_seen
+            || (audit_log().is_some() && (self.audit_frame + 1) % 60 == 1)
     }
 
     pub(crate) fn audit(&self, world: &World) -> Vec<String> {
@@ -153,8 +173,7 @@ impl Renderer {
     /// With `ENGINE_AUDIT_LOG=<file>`, audits about once a second and appends
     /// what it finds (at most 40 lines a time) to the file.
     fn write_audit(&mut self, world: &World) {
-        static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-        let Some(path) = PATH.get_or_init(|| crate::env::path("ENGINE_AUDIT_LOG")) else {
+        let Some(path) = audit_log() else {
             return;
         };
         self.audit_frame += 1;

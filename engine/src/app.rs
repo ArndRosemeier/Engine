@@ -1,10 +1,11 @@
+use crate::draw_thread::{DrawSeat, Drawer, Drawn};
 use crate::error::{EngineError, EngineResult};
 use crate::input::Input;
 use crate::limits::EngineLimits;
 use crate::render::GpuFrameStats;
 use crate::render::Renderer;
-use crate::scene::{FrameLists, Scene};
-use crate::ui_backend::{UiBackend, UiPaintTarget, UiViewport};
+use crate::scene::FrameLists;
+use crate::ui_backend::UiBackend;
 use crate::world::{Frame, HitchSpan, World};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,7 +52,19 @@ struct App {
     /// The game's startup settings (see `crate::settings`).
     settings: crate::settings::Settings,
     window: Option<Arc<Window>>,
-    renderer: Option<Renderer>,
+    /// The renderer and the UI's painter, here or drawing a frame on the
+    /// drawing thread (see `crate::draw_thread`).
+    seat: Option<DrawSeat>,
+    /// Frames are drawn beside the game where nothing needs them in step
+    /// (`Settings::render_thread`, `ENGINE_RENDER_THREAD`).
+    draw_beside: bool,
+    /// The frame the drawing thread has: it ends at the next meeting point.
+    sent: Option<FrameRecord>,
+    /// The window's picture size and the time between the last two frames
+    /// reaching the display, as the renderer last said: it may be away
+    /// when a frame starts.
+    surface_size: winit::dpi::PhysicalSize<u32>,
+    acquire_interval: Option<f32>,
     ui_backend: Option<UiBackend>,
     world: World,
     /// What a frame draws from lists, refilled every frame (see `scene`).
@@ -158,10 +171,25 @@ impl App {
         }
         // Validate the size now, so a bad ENGINE_WIDTH is an error, not a panic.
         Self::window_inner_size(&settings)?;
+        // Runs that must repeat (a fixed step, verify, a screenshot) draw
+        // every frame in step, whatever the game's settings say. The
+        // switch can still force the thread on in such a run, to test the
+        // thread itself: its pictures then no longer repeat exactly.
+        let draw_beside = match crate::env::optional_flag("ENGINE_RENDER_THREAD")? {
+            Some(on) => on,
+            None => settings.render_thread && clock.fixed.is_none() && screenshot_path.is_none(),
+        };
+        if draw_beside {
+            crate::parallel::share_out_frame_pool();
+        }
         Ok(Self {
             title,
             window: None,
-            renderer: None,
+            seat: None,
+            draw_beside,
+            sent: None,
+            surface_size: winit::dpi::PhysicalSize::new(0, 0),
+            acquire_interval: None,
             ui_backend: None,
             frame_lists: FrameLists::default(),
             world: {
@@ -314,10 +342,10 @@ impl App {
         let Some(dir) = self.world.crash_reports() else {
             return;
         };
-        let size = self.renderer.as_ref().map(|r| r.size());
+        let size = self.seat.as_ref().map(|_| self.surface_size);
         let ctx = crate::crash_report::Context {
             program: &self.title,
-            gpu: self.renderer.as_ref().map(|r| r.gpu_info()),
+            gpu: self.world.gpu_info().cloned(),
             camera_eye: self.world.camera().eye(),
             window: size.map_or((0, 0), |s| (s.width, s.height)),
             frame: self.frame_index,
@@ -372,9 +400,7 @@ impl App {
         // Time frames by when the display took them: the CPU's own clock
         // bunches up when presentation makes it wait.
         let raw_dt = self
-            .renderer
-            .as_ref()
-            .and_then(Renderer::acquire_interval)
+            .acquire_interval
             .filter(|d| d.is_finite() && *d > 0.0)
             .unwrap_or(cpu_dt);
         // Movement uses a steady step; the raw one only counts FPS.
@@ -391,7 +417,13 @@ impl App {
         if let Some(stats) = self.frame_stats.as_mut() {
             if stats.add(raw_dt) {
                 // Video memory, to see a GPU running short.
-                if let Some(r) = self.renderer.as_ref() {
+                // (Waits for a frame being drawn: a debug print's cost.)
+                if let Some(r) = self
+                    .seat
+                    .as_mut()
+                    .and_then(DrawSeat::claim)
+                    .map(|d| &d.renderer)
+                {
                     let (meshes, textures, n_meshes, n_textures) = r.mesh_and_texture_bytes();
                     let (people, people_maps, n_people_maps) = r.character_bytes();
                     let [geometry, instances, cull, mega] = r.mesh_parts();
@@ -457,11 +489,8 @@ impl App {
             }
         }
 
-        let size = self
-            .renderer
-            .as_ref()
-            .expect("renderer must exist before redraw")
-            .size();
+        assert!(self.seat.is_some(), "renderer must exist before redraw");
+        let size = self.surface_size;
         let first = !self.first_update_done;
         self.first_update_done = true;
 
@@ -546,7 +575,7 @@ impl App {
                 .is_some_and(|v| v.shots.contains(&(self.shown_frames + 1)));
         let mut loading_shot = false;
         let update_t = Instant::now();
-        let (modal_was_open, mut full_output) = {
+        let (modal_was_open, full_output) = {
             let (ui_result, full_output) = ui_backend.run_ui(&window, |ui| {
                 ui.set_bind_listen(world.bind_listen());
                 let frame = Frame {
@@ -595,7 +624,7 @@ impl App {
                         world,
                         &mut self.loading,
                         &mut self.loading_fade,
-                        self.renderer.as_ref(),
+                        self.seat.as_mut(),
                         time,
                         ppp,
                     )
@@ -638,7 +667,7 @@ impl App {
             (ui_result, full_output)
         };
         // The UI's triangles are made while the world syncs and draws.
-        ui_backend.begin_tessellation(&mut full_output);
+        let ui_draw = ui_backend.hand_over(&window, full_output);
         let update_ms = elapsed_ms(update_t);
         let update_end = Instant::now();
         self.input.end_frame();
@@ -711,367 +740,562 @@ impl App {
         }
         let anim_ms = elapsed_ms(anim_t);
 
-        {
-            let renderer = self
-                .renderer
-                .as_mut()
-                .expect("renderer must exist before redraw");
-            renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
-            let sync_t = Instant::now();
-            let sync_cpu = cpu_now!(self);
-            let size = renderer.size();
-            if let Some(v) = self.verify.as_mut() {
-                v.set_window(size.width, size.height);
-            }
-            self.world
-                .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
-            // The frame's camera and settings, taken once: the renderer
-            // takes the world's changes and draws with these.
-            let vw = self.world.view();
-            // Only a separate loading presenter may cover an unfinished scene.
-            let complete = if self.loading.is_some() && !loading_shot {
-                renderer.sync_covered(&mut self.world, &vw)
-            } else {
-                renderer.sync_world(&mut self.world, &vw);
-                true
+        // The meeting point. A frame the drawing thread has is drawn by
+        // now, or this thread waits for it here; then that frame ends.
+        let mut wait_ms = 0.0;
+        if let Some(sent) = self.sent.take() {
+            let wait_t = Instant::now();
+            let drawn = self.seat.as_mut().and_then(|seat| {
+                seat.claim()?;
+                seat.take_report()
+            });
+            wait_ms = elapsed_ms(wait_t);
+            let Some(drawn) = drawn else {
+                self.stop_without_drawer(event_loop);
+                return;
             };
-            self.world.finish_loading_uploads(complete);
-            let sync_ms = elapsed_ms(sync_t);
-            let ui_backend = self.ui_backend.as_mut().expect("ui backend");
-            // Frames under a loading screen don't count (verify runs,
-            // screenshot runs): a run is so many frames of the game itself,
-            // however long it took to load.
-            let shown = self.loading.is_none() || loading_shot;
-            let fixed_shot_due = shown
-                && !self.screenshot_wait
-                && self.screenshot_path.is_some()
-                && self.shown_frames + 1 >= self.screenshot_frame;
-            if let Some(v) = self.verify.as_ref() {
-                if shown && v.shots.contains(&(self.shown_frames + 1)) {
-                    self.world
-                        .queue_screenshot(v.shot_path(self.shown_frames + 1));
-                }
-            }
-            if fixed_shot_due || self.world.has_screenshot_queued() {
-                renderer.request_capture();
-            }
-            let render_t = Instant::now();
-            let render_cpu = cpu_now!(self);
-            // While a loading screen shows the window, the world is drawn
-            // but not shown, and the UI is not drawn at all.
-            // Unseen, it is drawn only now and then: enough to build its
-            // pipelines and land its data, without taking the GPU from the
-            // loading screen (and the CPU from loading) every frame.
-            renderer.set_presenting(self.loading.is_none() || loading_shot);
-            let draw_world = complete
-                && match (self.loading.is_some(), self.loading_drawn_at) {
-                    (true, _) if loading_shot => true,
-                    (false, _) => {
-                        self.loading_drawn_at = None;
-                        true
-                    }
-                    (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
-                    (true, _) => {
-                        self.loading_drawn_at = Some(Instant::now());
-                        true
-                    }
-                };
-            let mut ui_output = Some(full_output);
-            let rendered = if !draw_world {
-                Ok(())
-            } else {
-                // The frame's lists, now that the poses are final.
-                let mut lists_t = Instant::now();
-                self.frame_lists.fill(&self.world, &vw);
-                renderer.cpu_spans.mark("render.lists", &mut lists_t);
-                renderer.sync_land_and_water(&self.world, &vw);
-                renderer.render_with(
-                    Scene::new(&self.world, &vw, &self.frame_lists),
-                    |device, queue, encoder, view| {
-                        if let Some(full_output) = ui_output.take() {
-                            ui_backend.paint(
-                                &window,
-                                device,
-                                queue,
-                                UiPaintTarget {
-                                    view,
-                                    viewport: UiViewport {
-                                        width: size.width,
-                                        height: size.height,
-                                    },
-                                    encoder,
-                                },
-                                full_output,
-                            );
-                        }
-                    },
-                )
-            };
-            // The frame is drawn: the world may write its next poses in place.
-            self.frame_lists.release();
-            if let Some(full_output) = ui_output.take() {
-                ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
-            }
-            if let Some(why) = renderer.device_lost() {
-                self.stop_with(event_loop, EngineError::Gpu(why));
+            if !self.end_frame(sent, drawn, event_loop) {
                 return;
             }
-            match rendered {
-                Ok(()) => {}
-                Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
-                    renderer.resize(renderer.size());
-                }
-                Err(wgpu::SurfaceError::OutOfMemory) => {
-                    self.stop_with(
-                        event_loop,
-                        EngineError::Gpu(
-                            "out of GPU memory. Lower the quality (Settings::quality, \
-                             world.set_quality), the view distance or the render scale, \
-                             or spawn fewer unique meshes and textures"
-                                .into(),
-                        ),
-                    );
-                    return;
-                }
-                // Timeout is transient presentation backpressure. Skip this frame, preserve
-                // world state, and request the next redraw; repeated timeouts remain visible
-                // through frame/hitch telemetry rather than corrupting renderer state.
-                Err(wgpu::SurfaceError::Timeout) => {
-                    eprintln!("surface frame timed out; retrying on next redraw");
-                }
-                Err(other) => {
-                    // Anything else: rebuild the surface and try the next frame.
-                    eprintln!("[engine] surface error ({other}); reconfiguring");
-                    renderer.resize(renderer.size());
-                }
+        }
+
+        let has_thread = self.seat.as_ref().is_some_and(DrawSeat::has_thread);
+        let Some(drawer) = self.seat.as_mut().and_then(DrawSeat::claim) else {
+            self.stop_without_drawer(event_loop);
+            return;
+        };
+        let renderer = &mut drawer.renderer;
+        renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
+        let sync_t = Instant::now();
+        let sync_cpu = cpu_now!(self);
+        let size = renderer.size();
+        if let Some(v) = self.verify.as_mut() {
+            v.set_window(size.width, size.height);
+        }
+        self.world
+            .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
+        // The frame's camera and settings, taken once: the renderer
+        // takes the world's changes and draws with these.
+        let vw = self.world.view();
+        // Only a separate loading presenter may cover an unfinished scene.
+        let complete = if self.loading.is_some() && !loading_shot {
+            renderer.sync_covered(&mut self.world, &vw)
+        } else {
+            renderer.sync_world(&mut self.world, &vw);
+            true
+        };
+        self.world.finish_loading_uploads(complete);
+        let sync_ms = elapsed_ms(sync_t);
+        // Frames under a loading screen don't count (verify runs,
+        // screenshot runs): a run is so many frames of the game itself,
+        // however long it took to load.
+        let shown = self.loading.is_none() || loading_shot;
+        let fixed_shot_due = shown
+            && !self.screenshot_wait
+            && self.screenshot_path.is_some()
+            && self.shown_frames + 1 >= self.screenshot_frame;
+        if let Some(v) = self.verify.as_ref() {
+            if shown && v.shots.contains(&(self.shown_frames + 1)) {
+                self.world
+                    .queue_screenshot(v.shot_path(self.shown_frames + 1));
             }
-            let render_ms = elapsed_ms(render_t);
-            let render_end = Instant::now();
-            let done_cpu = cpu_now!(self);
-            if draw_world && self.loading.is_none() {
-                self.world.observe_render_cost(raw_dt, render_ms);
-            }
-            // How long the main thread itself ran in each phase. Update's
-            // share ends where the ticks start, and so on down the frame.
-            let on_cpu = (|| {
-                let at = [update_cpu?, anim_cpu?, sync_cpu?, render_cpu?, done_cpu?];
-                Some([0, 1, 2, 3].map(|i| (at[i + 1] - at[i]) as f32))
-            })();
-            let process_cpu = process_cpu
-                .zip(crate::cpu_trace::process_cpu_ms().filter(|_| done_cpu.is_some()))
-                .map(|(a, b)| (b - a) as f32);
-            let pool = crate::parallel::take_pool_trace();
-            let mut engine_spans = std::mem::take(&mut self.tick_spans);
-            engine_spans.extend(self.world.step_spans.take());
-            engine_spans.extend(renderer.cpu_spans.take());
-            if let Some(trace) = self.cpu_trace.as_mut() {
-                trace.add("game update", update_ms);
-                for &(name, ms) in engine_spans.iter().filter(|(n, _)| !n.starts_with("tick.")) {
-                    trace.add(name, ms);
+        }
+        let capture = fixed_shot_due || self.world.has_screenshot_queued();
+        if capture {
+            renderer.request_capture();
+        }
+        let render_t = Instant::now();
+        let render_cpu = cpu_now!(self);
+        // While a loading screen shows the window, the world is drawn
+        // but not shown, and the UI is not drawn at all.
+        // Unseen, it is drawn only now and then: enough to build its
+        // pipelines and land its data, without taking the GPU from the
+        // loading screen (and the CPU from loading) every frame.
+        renderer.set_presenting(self.loading.is_none() || loading_shot);
+        let draw_world = complete
+            && match (self.loading.is_some(), self.loading_drawn_at) {
+                (true, _) if loading_shot => true,
+                (false, _) => {
+                    self.loading_drawn_at = None;
+                    true
                 }
-            }
-            let gpu = renderer.take_gpu_stats();
-            if let Some(trace) = self.cpu_trace.as_mut() {
-                for (name, value) in gpu.changes.rows() {
-                    trace.add_count(name, value);
+                (true, Some(at)) if at.elapsed() < LOADING_WORLD_EVERY => false,
+                (true, _) => {
+                    self.loading_drawn_at = Some(Instant::now());
+                    true
                 }
-                for (name, value) in gpu.rebuilds.rows() {
-                    trace.add_count(name, value);
-                }
-            }
-            if let Some(v) = self.verify.as_mut() {
-                v.rebuilds.add(&gpu.rebuilds);
-            }
-            // The resource census, about twice a second (see crate::census).
-            if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {
-                let census = renderer.gpu_census(u64::from(self.frame_index));
-                self.world.set_gpu_census(census);
-            }
-            self.world.set_eye_adaptation_stops(renderer.eye_stops());
-            self.world
-                .set_materials_compiled(renderer.compiled_materials());
-            self.world
-                .set_occlusion_stats(crate::world::OcclusionStats {
-                    tested: gpu.occlusion_tested,
-                    hidden: gpu.occlusion_hidden,
-                    doorways: gpu.portal_views,
-                    doorways_hidden: gpu.portal_views_hidden,
-                    doorways_over_budget: gpu.portal_views_over_budget,
-                    doorway_particle_views: gpu.portal_particle_views,
-                });
-            let mut notes = self.world.take_hitch_spans();
-            if let Some(trace) = self.cpu_trace.as_mut() {
-                for note in &notes {
-                    trace.add_game(&note.name, note.ms);
-                }
-                trace.end_frame(raw_dt * 1000.0);
-            }
-            let loads = crate::cpu_trace::take_main_thread_loads();
-            notes.extend(loads.into_iter().map(|(name, ms)| HitchSpan {
-                name,
-                ms,
-                detail: String::new(),
-            }));
-            self.frame_ring.push(crate::crash_report::FrameTimes {
-                frame: self.frame_index,
-                dt: raw_dt * 1000.0,
-                update: update_ms,
-                anim: anim_ms,
-                sync: sync_ms,
-                render: render_ms,
-                between: between_ms,
-            });
-            let mut phases = HitchPhases {
-                warning: None,
-                update_ms,
-                anim_ms,
-                sync_ms,
-                render_ms,
-                between_ms,
-                pace_ms,
-                resize_ms,
-                untimed: [
-                    untimed_head_ms,
-                    untimed_mid_ms,
-                    std::mem::take(&mut self.tail_ms),
-                ],
-                on_cpu,
-                process_cpu,
-                machine_busy: self.machine_busy,
-                pool,
-                steps: engine_spans,
             };
-            if self.frame_index < 5 && crate::render::pipeline_cache::log_enabled() {
-                // The first frames are where a lazily built shader would stall.
-                eprintln!(
-                    "[engine] frame {}: {:.1} ms of work (sync {:.1}, render {:.1})",
+        if draw_world {
+            // The frame's lists, now that the poses are final.
+            let mut lists_t = Instant::now();
+            self.frame_lists.fill(&self.world, &vw);
+            renderer.cpu_spans.mark("render.lists", &mut lists_t);
+            renderer.sync_land_and_water(&self.world, &vw);
+        }
+        // Beside the game, unless something needs this frame's picture at
+        // once (a screenshot), the window is a loading screen's, or one of
+        // the renderer's self-checks wants the world the frame came from.
+        let beside = has_thread
+            && draw_world
+            && self.loading.is_none()
+            && !capture
+            && !crate::render::scene_check()
+            && !renderer.check_due(&self.world);
+        let mut record = FrameRecord {
+            started: now,
+            raw_dt,
+            fps,
+            update_ms,
+            anim_ms,
+            sync_ms,
+            wait_ms,
+            between_ms,
+            pace_ms,
+            resize_ms,
+            untimed_head_ms,
+            untimed_mid_ms,
+            cpu: [update_cpu, anim_cpu, sync_cpu, render_cpu],
+            process_cpu_since: process_cpu,
+            shown,
+            draw_world,
+            render_t,
+            held: None,
+        };
+        if beside {
+            // What this frame left on this thread and in the world, before
+            // the next one adds its own.
+            let mut spans = std::mem::take(&mut self.tick_spans);
+            spans.extend(self.world.step_spans.take());
+            record.held = Some(Held {
+                spans,
+                notes: self.world.take_hitch_spans(),
+                loads: crate::cpu_trace::take_main_thread_loads(),
+                process_cpu: process_cpu
+                    .zip(crate::cpu_trace::process_cpu_ms())
+                    .map(|(a, b)| (b - a) as f32),
+            });
+            let timed = self.world.hitch_log().is_some();
+            // Filling the lists and the land's and the water's part of the
+            // sync phase: this thread's work too, where the draw is not.
+            record.sync_ms += elapsed_ms(render_t);
+            let frame = crate::draw_thread::Frame {
+                view: vw,
+                lists: std::mem::take(&mut self.frame_lists),
+                ui: Some(ui_draw),
+            };
+            self.seat
+                .as_mut()
+                .expect("the seat the drawer came from")
+                .send((frame, timed));
+            self.sent = Some(record);
+            self.world.verify_next_frame();
+            self.frame_done_at = Some(Instant::now());
+            return;
+        }
+        // In step: this thread draws the frame and ends it.
+        let rendered = if draw_world {
+            drawer.draw(Some(&self.world), &vw, &self.frame_lists, Some(ui_draw))
+        } else {
+            let renderer = &drawer.renderer;
+            drawer
+                .ui
+                .discard(renderer.device(), renderer.queue(), ui_draw);
+            Ok(())
+        };
+        let drawn = Drawn {
+            rendered,
+            ms: 0.0,
+            on_cpu_ms: None,
+            lists: None,
+        };
+        self.end_frame(record, drawn, event_loop);
+    }
+
+    /// The drawing thread is gone, and the renderer with it (a panic
+    /// there): stop with what it said.
+    fn stop_without_drawer(&mut self, event_loop: &ActiveEventLoop) {
+        let why = crate::thread_panic::first()
+            .unwrap_or_else(|| "the drawing thread stopped without a word".into());
+        self.stop_with(event_loop, EngineError::ThreadPanic(why));
+    }
+
+    /// The end of a frame, once it is drawn: what drawing reports back
+    /// (errors, timings, readbacks for the world), the hitch log, the
+    /// frame's screenshots, and whether the run goes on (false: it stops).
+    /// A frame drawn in step ends right after its draw. A frame drawn
+    /// beside the game ends at the next meeting point, after the next
+    /// frame's update.
+    fn end_frame(&mut self, f: FrameRecord, drawn: Drawn, event_loop: &ActiveEventLoop) -> bool {
+        let beside = f.held.is_some();
+        if let Some(lists) = drawn.lists {
+            self.frame_lists = lists;
+        }
+        // The frame is drawn: the world may write its next poses in place.
+        self.frame_lists.release();
+        let Some(renderer) = self
+            .seat
+            .as_mut()
+            .and_then(DrawSeat::claim)
+            .map(|d| &mut d.renderer)
+        else {
+            self.stop_without_drawer(event_loop);
+            return false;
+        };
+        if let Some(why) = renderer.device_lost() {
+            self.stop_with(event_loop, EngineError::Gpu(why));
+            return false;
+        }
+        match drawn.rendered {
+            Ok(()) => {}
+            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+                renderer.resize(renderer.size());
+            }
+            Err(wgpu::SurfaceError::OutOfMemory) => {
+                self.stop_with(
+                    event_loop,
+                    EngineError::Gpu(
+                        "out of GPU memory. Lower the quality (Settings::quality, \
+                         world.set_quality), the view distance or the render scale, \
+                         or spawn fewer unique meshes and textures"
+                            .into(),
+                    ),
+                );
+                return false;
+            }
+            // Timeout is transient presentation backpressure. Skip this frame, preserve
+            // world state, and request the next redraw; repeated timeouts remain visible
+            // through frame/hitch telemetry rather than corrupting renderer state.
+            Err(wgpu::SurfaceError::Timeout) => {
+                eprintln!("surface frame timed out; retrying on next redraw");
+            }
+            Err(other) => {
+                // Anything else: rebuild the surface and try the next frame.
+                eprintln!("[engine] surface error ({other}); reconfiguring");
+                renderer.resize(renderer.size());
+            }
+        }
+        self.acquire_interval = renderer.acquire_interval();
+        let render_ms = if beside {
+            drawn.ms
+        } else {
+            elapsed_ms(f.render_t)
+        };
+        let render_end = Instant::now();
+        let done_cpu = cpu_now!(self);
+        if f.draw_world && self.loading.is_none() {
+            self.world.observe_render_cost(f.raw_dt, render_ms);
+        }
+        // How long the main thread itself ran in each phase. Update's
+        // share ends where the ticks start, and so on down the frame. The
+        // last is the draw: this thread's when it drew in step, otherwise
+        // the drawing thread's own.
+        let on_cpu = (|| {
+            let [update, anim, sync, render] = f.cpu;
+            let at = [update?, anim?, sync?, render?];
+            let draw = match beside {
+                true => drawn.on_cpu_ms?,
+                false => (done_cpu? - at[3]) as f32,
+            };
+            Some([
+                (at[1] - at[0]) as f32,
+                (at[2] - at[1]) as f32,
+                (at[3] - at[2]) as f32,
+                draw,
+            ])
+        })();
+        let (held_spans, held_notes, process_cpu) = match f.held {
+            Some(held) => (
+                Some(held.spans),
+                Some((held.notes, held.loads)),
+                held.process_cpu,
+            ),
+            None => (
+                None,
+                None,
+                f.process_cpu_since
+                    .zip(crate::cpu_trace::process_cpu_ms().filter(|_| done_cpu.is_some()))
+                    .map(|(a, b)| (b - a) as f32),
+            ),
+        };
+        let pool = crate::parallel::take_pool_trace();
+        let mut engine_spans = held_spans.unwrap_or_else(|| {
+            let mut spans = std::mem::take(&mut self.tick_spans);
+            spans.extend(self.world.step_spans.take());
+            spans
+        });
+        engine_spans.extend(renderer.cpu_spans.take());
+        if let Some(trace) = self.cpu_trace.as_mut() {
+            trace.add("game update", f.update_ms);
+            if beside {
+                trace.add("wait for the draw", f.wait_ms);
+            }
+            for &(name, ms) in engine_spans.iter().filter(|(n, _)| !n.starts_with("tick.")) {
+                trace.add(name, ms);
+            }
+        }
+        let gpu = renderer.take_gpu_stats();
+        if let Some(trace) = self.cpu_trace.as_mut() {
+            for (name, value) in gpu.changes.rows() {
+                trace.add_count(name, value);
+            }
+            for (name, value) in gpu.rebuilds.rows() {
+                trace.add_count(name, value);
+            }
+        }
+        if let Some(v) = self.verify.as_mut() {
+            v.rebuilds.add(&gpu.rebuilds);
+            v.drawn_beside += u32::from(beside);
+        }
+        // The resource census, about twice a second (see crate::census).
+        if self.frame_index.is_multiple_of(CENSUS_EVERY_FRAMES) {
+            let census = renderer.gpu_census(u64::from(self.frame_index));
+            self.world.set_gpu_census(census);
+        }
+        self.world.set_eye_adaptation_stops(renderer.eye_stops());
+        self.world
+            .set_materials_compiled(renderer.compiled_materials());
+        self.world
+            .set_occlusion_stats(crate::world::OcclusionStats {
+                tested: gpu.occlusion_tested,
+                hidden: gpu.occlusion_hidden,
+                doorways: gpu.portal_views,
+                doorways_hidden: gpu.portal_views_hidden,
+                doorways_over_budget: gpu.portal_views_over_budget,
+                doorway_particle_views: gpu.portal_particle_views,
+            });
+        let (mut notes, loads) = held_notes.unwrap_or_else(|| {
+            (
+                self.world.take_hitch_spans(),
+                crate::cpu_trace::take_main_thread_loads(),
+            )
+        });
+        if let Some(trace) = self.cpu_trace.as_mut() {
+            for note in &notes {
+                trace.add_game(&note.name, note.ms);
+            }
+            trace.end_frame(f.raw_dt * 1000.0);
+        }
+        notes.extend(loads.into_iter().map(|(name, ms)| HitchSpan {
+            name,
+            ms,
+            detail: String::new(),
+        }));
+        self.frame_ring.push(crate::crash_report::FrameTimes {
+            frame: self.frame_index,
+            dt: f.raw_dt * 1000.0,
+            update: f.update_ms,
+            anim: f.anim_ms,
+            sync: f.sync_ms,
+            render: render_ms,
+            between: f.between_ms,
+        });
+        let mut phases = HitchPhases {
+            warning: None,
+            update_ms: f.update_ms,
+            anim_ms: f.anim_ms,
+            sync_ms: f.sync_ms,
+            render_ms,
+            wait_ms: beside.then_some(f.wait_ms),
+            between_ms: f.between_ms,
+            pace_ms: f.pace_ms,
+            resize_ms: f.resize_ms,
+            untimed: [
+                f.untimed_head_ms,
+                f.untimed_mid_ms,
+                std::mem::take(&mut self.tail_ms),
+            ],
+            on_cpu,
+            process_cpu,
+            machine_busy: self.machine_busy,
+            pool,
+            steps: engine_spans,
+        };
+        if self.frame_index < 5 && crate::render::pipeline_cache::log_enabled() {
+            // The first frames are where a lazily built shader would stall.
+            eprintln!(
+                "[engine] frame {}: {:.1} ms of work (sync {:.1}, render {:.1})",
+                self.frame_index,
+                phases.work_ms(),
+                phases.sync_ms,
+                phases.render_ms
+            );
+        }
+        // Under a loading screen the main thread is there to load (the
+        // screen has its own thread): its long frames are not hitches,
+        // but one of a second or more is logged, to see what loading
+        // holds up (a capital drawn in one frame took 17 s on a laptop).
+        let log = self.world.hitch_log();
+        let limit = (log.is_some() && self.loading.is_none())
+            .then_some(self.hitch_ms.unwrap_or(self.world.hitch_ms));
+        phases.warning = self.slow_frames.observe(limit, &phases, &gpu);
+        if limit.is_some_and(|ms| phases.is_slow(ms)) || phases.is_slow(LOADING_LOGGED_MS) {
+            if let Some(path) = log {
+                emit_hitch(
+                    path,
                     self.frame_index,
-                    phases.work_ms(),
-                    phases.sync_ms,
-                    phases.render_ms
+                    f.fps,
+                    f.raw_dt * 1000.0,
+                    phases,
+                    &notes,
+                    &gpu,
                 );
             }
-            // Under a loading screen the main thread is there to load (the
-            // screen has its own thread): its long frames are not hitches,
-            // but one of a second or more is logged, to see what loading
-            // holds up (a capital drawn in one frame took 17 s on a laptop).
-            let log = self.world.hitch_log();
-            let limit = (log.is_some() && self.loading.is_none())
-                .then_some(self.hitch_ms.unwrap_or(self.world.hitch_ms));
-            phases.warning = self.slow_frames.observe(limit, &phases, &gpu);
-            if limit.is_some_and(|ms| phases.is_slow(ms)) || phases.is_slow(LOADING_LOGGED_MS) {
-                if let Some(path) = log {
-                    emit_hitch(
-                        path,
-                        self.frame_index,
-                        fps,
-                        raw_dt * 1000.0,
-                        phases,
-                        &notes,
-                        &gpu,
-                    );
-                }
-            }
-            self.frame_index += 1;
-            if shown {
-                self.shown_frames += 1;
-            }
-            self.tail_ms = elapsed_ms(render_end);
-            // Nothing waits for the display while a loading screen shows
-            // the window: a frame with little to load must not spin. On a
-            // fixed step (verify runs) each frame takes its step in real
-            // time too, so the game's clock keeps pace with work that other
-            // threads do (loading) and its timeouts mean what they say.
-            if self.loading.is_some() {
-                let least = match self.clock.fixed {
-                    Some(step) => Some(std::time::Duration::from_secs_f32(step)),
-                    None if !self.no_pacing => Some(LOADING_MIN_FRAME),
-                    None => None,
-                };
-                if let Some(rest) = least.and_then(|l| l.checked_sub(now.elapsed())) {
-                    std::thread::sleep(rest);
-                }
-            }
-            // A verify run whose loading screen never goes away fails,
-            // instead of waiting for ever (or passing on an empty world).
-            let up_since = match self.loading.is_some() {
-                true => *self.loading_up_since.get_or_insert_with(Instant::now),
-                false => {
-                    if self.loading_up_since.take().is_some() {
-                        if let Some(v) = self.verify.as_mut() {
-                            v.loading_ended();
-                        }
-                    }
-                    Instant::now()
-                }
-            };
-            if let Some(v) = self.verify.as_ref() {
-                let limit = self.verify_loading_s;
-                if up_since.elapsed().as_secs_f32() > limit {
-                    let error = format!(
-                        "the loading screen was still up after {limit:.0} s \
-                         (ENGINE_VERIFY_LOADING_S): the game never finished loading"
-                    );
-                    eprintln!("verify: {error}");
-                    self.verify_result =
-                        Some(v.finish(&self.world, self.shown_frames, Some(&error), None));
-                    event_loop.exit();
-                    return;
-                }
-            }
-            self.frame_done_at = Some(Instant::now());
-            self.world.verify_next_frame();
-            let queued = self.world.take_screenshot_queue();
-            for path in queued {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).unwrap_or_else(|error| {
-                        panic!(
-                            "failed to create screenshot directory {} for {}: {error}",
-                            parent.display(),
-                            path.display()
-                        )
-                    });
-                }
-                if let Err(error) = renderer.capture_png(&path) {
-                    self.exit_error = Some(error);
-                    event_loop.exit();
-                    return;
-                }
-                eprintln!("wrote screenshot {}", path.display());
-            }
-            if let (Some(v), Some(error)) = (self.verify.as_ref(), self.fatal_error.as_deref()) {
-                // The game failed: no need to run the remaining frames.
-                self.verify_result =
-                    Some(v.finish(&self.world, self.shown_frames, Some(error), None));
-                event_loop.exit();
-                return;
-            }
+        }
+        self.frame_index += 1;
+        if f.shown {
+            self.shown_frames += 1;
+        }
+        self.tail_ms = elapsed_ms(render_end);
+        if beside {
+            // Its screenshots, the loading screen's pace and a verify
+            // run's end are a frame in step's: a frame drawn beside the
+            // game has none of them.
             if self.world.take_exit_requested() {
-                if let Some(v) = self.verify.as_ref() {
-                    self.verify_result = Some(v.finish(&self.world, self.shown_frames, None, None));
-                }
                 event_loop.exit();
-                return;
+                return false;
             }
-            if !self.screenshot_wait {
-                if let Some(path) = self.screenshot_path.clone() {
-                    if shown && self.shown_frames >= self.screenshot_frame {
-                        if let Err(error) = renderer.capture_png(&path) {
-                            self.exit_error = Some(error);
-                            event_loop.exit();
-                            return;
-                        }
-                        eprintln!("wrote screenshot {}", path.display());
-                        if let Some(v) = self.verify.as_ref() {
-                            self.verify_result =
-                                Some(v.finish(&self.world, self.shown_frames, None, Some(&path)));
-                        }
-                        event_loop.exit();
+            return true;
+        }
+        // Nothing waits for the display while a loading screen shows
+        // the window: a frame with little to load must not spin. On a
+        // fixed step (verify runs) each frame takes its step in real
+        // time too, so the game's clock keeps pace with work that other
+        // threads do (loading) and its timeouts mean what they say.
+        if self.loading.is_some() {
+            let least = match self.clock.fixed {
+                Some(step) => Some(std::time::Duration::from_secs_f32(step)),
+                None if !self.no_pacing => Some(LOADING_MIN_FRAME),
+                None => None,
+            };
+            if let Some(rest) = least.and_then(|l| l.checked_sub(f.started.elapsed())) {
+                std::thread::sleep(rest);
+            }
+        }
+        // A verify run whose loading screen never goes away fails,
+        // instead of waiting for ever (or passing on an empty world).
+        let up_since = match self.loading.is_some() {
+            true => *self.loading_up_since.get_or_insert_with(Instant::now),
+            false => {
+                if self.loading_up_since.take().is_some() {
+                    if let Some(v) = self.verify.as_mut() {
+                        v.loading_ended();
                     }
+                }
+                Instant::now()
+            }
+        };
+        if let Some(v) = self.verify.as_ref() {
+            let limit = self.verify_loading_s;
+            if up_since.elapsed().as_secs_f32() > limit {
+                let error = format!(
+                    "the loading screen was still up after {limit:.0} s \
+                     (ENGINE_VERIFY_LOADING_S): the game never finished loading"
+                );
+                eprintln!("verify: {error}");
+                self.verify_result =
+                    Some(v.finish(&self.world, self.shown_frames, Some(&error), None));
+                event_loop.exit();
+                return false;
+            }
+        }
+        self.frame_done_at = Some(Instant::now());
+        self.world.verify_next_frame();
+        let queued = self.world.take_screenshot_queue();
+        for path in queued {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap_or_else(|error| {
+                    panic!(
+                        "failed to create screenshot directory {} for {}: {error}",
+                        parent.display(),
+                        path.display()
+                    )
+                });
+            }
+            if let Err(error) = renderer.capture_png(&path) {
+                self.exit_error = Some(error);
+                event_loop.exit();
+                return false;
+            }
+            eprintln!("wrote screenshot {}", path.display());
+        }
+        if let (Some(v), Some(error)) = (self.verify.as_ref(), self.fatal_error.as_deref()) {
+            // The game failed: no need to run the remaining frames.
+            self.verify_result = Some(v.finish(&self.world, self.shown_frames, Some(error), None));
+            event_loop.exit();
+            return false;
+        }
+        if self.world.take_exit_requested() {
+            if let Some(v) = self.verify.as_ref() {
+                self.verify_result = Some(v.finish(&self.world, self.shown_frames, None, None));
+            }
+            event_loop.exit();
+            return false;
+        }
+        if !self.screenshot_wait {
+            if let Some(path) = self.screenshot_path.clone() {
+                if f.shown && self.shown_frames >= self.screenshot_frame {
+                    if let Err(error) = renderer.capture_png(&path) {
+                        self.exit_error = Some(error);
+                        event_loop.exit();
+                        return false;
+                    }
+                    eprintln!("wrote screenshot {}", path.display());
+                    if let Some(v) = self.verify.as_ref() {
+                        self.verify_result =
+                            Some(v.finish(&self.world, self.shown_frames, None, Some(&path)));
+                    }
+                    event_loop.exit();
+                    return false;
                 }
             }
         }
+        true
     }
+}
+
+/// One frame's numbers from its update to its sync, kept until the frame
+/// is drawn and ends ([`App::end_frame`]): at once when it is drawn in
+/// step, at the next meeting point when the drawing thread has it.
+struct FrameRecord {
+    /// When the frame started.
+    started: Instant,
+    raw_dt: f32,
+    fps: f32,
+    update_ms: f32,
+    anim_ms: f32,
+    sync_ms: f32,
+    /// How long this thread waited at the meeting point for the frame
+    /// before this one to be drawn.
+    wait_ms: f32,
+    between_ms: f32,
+    pace_ms: f32,
+    resize_ms: f32,
+    untimed_head_ms: f32,
+    untimed_mid_ms: f32,
+    /// This thread's CPU clock at the start of update, of the ticks, of
+    /// sync and of the draw.
+    cpu: [Option<f64>; 4],
+    /// The process's CPU clock at the start of update.
+    process_cpu_since: Option<f64>,
+    /// The frame counts for a run of so many frames (no loading screen).
+    shown: bool,
+    draw_world: bool,
+    render_t: Instant,
+    /// Of a frame drawn beside the game: what it left behind on this
+    /// thread, taken when it was sent.
+    held: Option<Held>,
+}
+
+/// What a frame left on the game's thread and in the world by the time it
+/// was handed to the drawing thread.
+struct Held {
+    /// The ticks' and the world's own steps, with their times.
+    spans: Vec<(&'static str, f32)>,
+    /// The game's notes, and the files this thread read.
+    notes: Vec<HitchSpan>,
+    loads: Vec<(String, f32)>,
+    /// CPU time of all the game's threads from update to the hand-over.
+    process_cpu: Option<f32>,
 }
 
 impl ApplicationHandler for App {
@@ -1128,7 +1352,8 @@ impl ApplicationHandler for App {
             eprintln!("[engine] {warning}");
         }
         self.world.set_gpu_info(gpu);
-        let ui_backend = UiBackend::new(&window, renderer.device(), renderer.surface_format());
+        let (ui_backend, ui_painter) =
+            UiBackend::new(&window, renderer.device(), renderer.surface_format());
         window.set_visible(true);
         window.request_redraw();
         self.window = Some(window);
@@ -1136,7 +1361,12 @@ impl ApplicationHandler for App {
         // Fixed-step runs (verify, screenshots) must give the same frames
         // every time: wait for work the renderer does on other threads.
         renderer.set_wait_for_workers(self.clock.fixed.is_some() || self.screenshot_path.is_some());
-        self.renderer = Some(renderer);
+        self.surface_size = renderer.size();
+        let drawer = Drawer {
+            renderer,
+            ui: ui_painter,
+        };
+        self.seat = Some(DrawSeat::for_drawer(drawer, self.draw_beside));
         self.ui_backend = Some(ui_backend);
         self.start = Instant::now();
         self.last = self.start;
@@ -1227,9 +1457,16 @@ impl ApplicationHandler for App {
                 // (X does, a frame or two after the window opens). Rebuilding
                 // every screen target for that would restart what the picture
                 // gathers over frames, at a moment that changes from run to run.
-                if let Some(r) = self.renderer.as_mut().filter(|r| r.size() != size) {
+                // (A frame being drawn is finished first: the meeting point.)
+                let renderer = self
+                    .seat
+                    .as_mut()
+                    .and_then(DrawSeat::claim)
+                    .map(|d| &mut d.renderer);
+                if let Some(r) = renderer.filter(|r| r.size() != size) {
                     let t = Instant::now();
                     r.resize(size);
+                    self.surface_size = r.size();
                     self.resize_ms += elapsed_ms(t);
                 }
             }
@@ -1251,7 +1488,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() && self.renderer.is_some() && !event_loop.exiting() {
+        if self.window.is_some() && self.seat.is_some() && !event_loop.exiting() {
             self.run_frame(event_loop);
         }
     }
@@ -1287,7 +1524,13 @@ struct HitchPhases {
     update_ms: f32,
     anim_ms: f32,
     sync_ms: f32,
+    /// The draw. Of a frame drawn beside the game it ran on the drawing
+    /// thread while this one went on, and is no part of the frame's work
+    /// here: what this thread waited for the frame before is, `wait_ms`.
     render_ms: f32,
+    /// Set for a frame drawn beside the game: how long this thread stood
+    /// at the meeting point until the frame before was drawn.
+    wait_ms: Option<f32>,
     /// Time between the end of the last frame and the start of this one
     /// (window events, swapchain resizes, the OS), the frame pacer's wait
     /// within it not counted, and that wait and the resizes on their own.
@@ -1323,7 +1566,7 @@ impl HitchPhases {
     }
 
     fn work_ms(&self) -> f32 {
-        self.update_ms + self.anim_ms + self.sync_ms + self.render_ms
+        self.update_ms + self.anim_ms + self.sync_ms + self.wait_ms.unwrap_or(self.render_ms)
     }
 }
 
@@ -1344,6 +1587,11 @@ fn emit_hitch(
         "HITCH work={work_ms:.1}ms wall={wall_ms:.1}ms frame={frame_index} fps={fps:.0}  phases update={:.1} anim={:.1} sync={:.1} render={:.1}\n",
         phases.update_ms, phases.anim_ms, phases.sync_ms, phases.render_ms
     );
+    if let Some(wait) = phases.wait_ms {
+        text.push_str(&format!(
+            "  drawn beside the game: render ran on the drawing thread; before sync the game's thread waited {wait:.1}ms for the frame before to be drawn\n"
+        ));
+    }
     if let Some(message) = &phases.warning {
         text.push_str(message);
         text.push('\n');
@@ -1365,7 +1613,11 @@ fn emit_hitch(
         // Far below the phase's time: the main thread waited there (for
         // other threads, a lock, the GPU driver, or a core to run on).
         text.push_str(&format!(
-            "  main thread on CPU: from update {update:.1}ms, from the ticks {anim:.1}ms, from sync {sync:.1}ms, from render {render:.1}ms\n"
+            "  main thread on CPU: from update {update:.1}ms, from the ticks {anim:.1}ms, from sync {sync:.1}ms, {} {render:.1}ms\n",
+            match phases.wait_ms {
+                Some(_) => "the drawing thread in render",
+                None => "from render",
+            }
         ));
     }
     if let Some(all) = phases.process_cpu {
@@ -1532,7 +1784,7 @@ fn apply_loading_request(
     world: &mut World,
     loading: &mut Option<crate::loading_screen::LoadingThread>,
     fade: &mut Option<(crate::loading_screen::LoadingScreen, f32, f32)>,
-    renderer: Option<&Renderer>,
+    seat: Option<&mut DrawSeat>,
     time: f32,
     pixels_per_point: f32,
 ) -> EngineResult<()> {
@@ -1544,9 +1796,14 @@ fn apply_loading_request(
             // A new screen replaces the old one (its thread stops first:
             // one thread at a time presents).
             *loading = None;
-            let renderer = renderer.ok_or_else(|| {
-                EngineError::Gpu("show_loading before the window has a renderer".into())
-            })?;
+            // The frame being drawn is shown first (the meeting point):
+            // one thread at a time presents to the window.
+            let renderer: &Renderer = seat
+                .and_then(DrawSeat::claim)
+                .map(|d| &d.renderer)
+                .ok_or_else(|| {
+                    EngineError::Gpu("show_loading before the window has a renderer".into())
+                })?;
             let gpu = LoadingGpu {
                 device: renderer.device().clone(),
                 queue: renderer.queue().clone(),

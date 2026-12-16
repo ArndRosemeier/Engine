@@ -757,16 +757,35 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   getter of the world's name.
 - The drawing code (everything `render_with` reaches) never gets the
   `World`. It gets a `Scene` (`engine/src/scene.rs`, passed down as `sc`):
-  the frame's `View`, its lists (lamps, decals, crowds, doorways, animated
-  bodies, what is hidden) and a few lookups that are left (poses, land and
-  water). Only the sync step (`sync_world`) takes the world. There is no
-  lookup of an entity: what a pass needs of one (texture, material, space)
-  is in the renderer's own record, which sync writes with the entity's mesh
-  (`render::DrawRecord`, `Renderer::record`), and sync brings the lists of
-  what each pass draws up to date (`bring_sources_current`). A pass that
-  needs something else of the world gets it as a field of that record or
-  as a list built once a frame, not as a new lookup: every lookup has to
-  become data the scene owns before drawing can run on its own thread.
+  the frame's `View` and its lists (lamps, decals, crowds, doorways,
+  animated bodies with their poses, the land's rules, what is hidden). No
+  lookup into the world is left (the renderer's self-checks alone get it,
+  in a frame drawn in step). Only the sync step takes the world
+  (`sync_world`, and `sync_land_and_water` for the voxel land and the
+  water, which begins the frame's own command encoder). What a pass needs
+  of an entity (texture, material, space) is in the renderer's own record,
+  which sync writes with the entity's mesh (`render::DrawRecord`,
+  `Renderer::record`), and sync brings the lists of what each pass draws up
+  to date (`bring_sources_current`). A pass that needs something else of
+  the world gets it as a field of that record or as a list built once a
+  frame (`FrameLists::fill`), never as a lookup.
+- Drawing can run on a thread of its own (`engine/src/draw_thread.rs`,
+  `Settings::render_thread`, on by default). The renderer and the UI
+  painter travel to that thread with each frame and come back at the
+  meeting point (`DrawSeat::claim`), so whoever holds them has them alone:
+  no lock, and no code that reaches the renderer "from the other side".
+  What goes with a frame is a value that is `Send` (`draw_thread::Frame`:
+  view, lists, UI triangles; the compiler checks it); what comes back is
+  `Drawn`. Work that needs the renderer and the world together (sync,
+  resize, loading, self-checks, screenshots) happens on the game thread
+  after a claim, and `App::end_frame` books a frame when it is back, one
+  meeting later for a frame drawn beside. A frame that must not be late (a
+  capture, a self-check, a loading screen) is drawn in step: add to that
+  list in `run_frame` rather than waiting inside a frame. Use
+  `parallel::frame_pool()` for frame work on either thread (each has its
+  share of the workers), and test a change to the frame with
+  `ENGINE_RENDER_THREAD=1 python tools/verify.py <example>` too: the
+  report's `drawn_beside` says the thread drew the frames.
 - A table the renderer keeps between frames (draw sources, rows on the
   GPU, the instanced batches' layout) is told what changed and decides
   itself the least it must redo, by comparing with what it was built from

@@ -54,6 +54,9 @@ pub(crate) struct Verify {
     /// The renderer's tables made anew, frame by frame (see
     /// [`crate::rebuilds`]).
     pub rebuilds: crate::rebuilds::RebuildLog,
+    /// How many frames the drawing thread drew beside the game
+    /// (`Settings::render_thread`); the others were drawn in step.
+    pub drawn_beside: u32,
 }
 
 /// Whether this is a verify run (`ENGINE_VERIFY` set): work that would
@@ -123,6 +126,7 @@ impl Verify {
             loaded_at: None,
             window: None,
             rebuilds: Default::default(),
+            drawn_beside: 0,
         }))
     }
 
@@ -255,6 +259,7 @@ impl Verify {
                 .filter(|(k, _)| k.starts_with("gpu_") || k.starts_with("vram_"))
                 .collect(),
             rebuilds: self.rebuilds.report(),
+            drawn_beside: self.drawn_beside,
             world: WorldSummary {
                 entities: world.entity_count(),
                 animated: world.animated_entities().count(),
@@ -340,6 +345,10 @@ struct Report<'a> {
     /// anew: `of_last_60` near 60 means time spent on every frame for
     /// nothing (see [`crate::rebuilds`]).
     rebuilds: std::collections::BTreeMap<&'static str, crate::rebuilds::RebuildCount>,
+    /// Frames the drawing thread drew beside the game. 0 without the
+    /// render thread (`Settings::render_thread`), which a verify run only
+    /// uses when `ENGINE_RENDER_THREAD=1` asks for it.
+    drawn_beside: u32,
     world: WorldSummary,
 }
 
@@ -492,6 +501,7 @@ mod tests {
             loaded_at: None,
             window: None,
             rebuilds: Default::default(),
+            drawn_beside: 0,
         };
         std::fs::create_dir_all(&v.dir).unwrap();
         v.set_window(1920, 1080);
