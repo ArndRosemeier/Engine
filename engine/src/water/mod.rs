@@ -24,6 +24,9 @@
 //! - Flooded tunnels are pressurised, so water rises in the far shaft of a
 //!   U-bend and springs up where a cave opens below a lake's level.
 //!
+//! - Still water the game places (a pool in a cave, a cistern):
+//!   [`StillWater`], drawn by the same pass and never drained.
+//!
 //! [`Water::sample`] answers what gameplay needs: is this point under water,
 //! how deep, where is the surface, which way is the current, can I surface
 //! here or is the cave full.
@@ -49,6 +52,7 @@ mod marks;
 mod render_data;
 mod sea;
 mod sim;
+mod still;
 mod swimmer;
 mod terrain;
 
@@ -61,5 +65,6 @@ pub(crate) use sea::at_sea;
 pub use sea::{Sea, SeaEdges, Swell};
 pub(crate) use sim::mark_columns;
 pub use sim::{SourceId, Water, WaterRegion, WaterSample, WaterSettings, WaterSource, WaterStats};
+pub use still::{StillWater, StillWaterId};
 pub use swimmer::{SwimEvents, SwimInput, SwimState, Swimmer, SwimmerSettings};
 pub use terrain::{scan_column, HeightMapTerrain, Span, WaterTerrain};

@@ -43,17 +43,59 @@ impl World {
     }
 
     /// The water surface over (x, z) near height `y`, as swimming characters
-    /// see it: the game's level, else the water simulation's surface, else
-    /// the streamed world's water level. `None` where it is dry, and in a
-    /// cave more than a metre or so under the streamed ground: water over
-    /// the land does not reach down into it.
+    /// see it: the game's level, else still water placed there, else the
+    /// water simulation's surface, else the streamed world's water level.
+    /// `None` where it is dry, and in a cave more than a metre or so under
+    /// the streamed ground: water over the land does not reach down into it.
     pub fn water_level_at(&self, x: f32, y: f32, z: f32) -> Option<f32> {
         water_surface(
             self.water_level.as_ref(),
+            &self.still_waters,
             self.water.as_ref(),
             self.stream.as_deref(),
             glam::Vec3::new(x, y, z),
         )
+    }
+
+    /// Place still water (a pool in a cave, a cistern; see
+    /// [`crate::water::StillWater`]). The water pass draws it like the
+    /// lakes, and characters that swim wade and float in it. It stays until
+    /// [`World::remove_still_water`] or [`World::reset`].
+    pub fn add_still_water(
+        &mut self,
+        water: crate::water::StillWater,
+    ) -> EngineResult<crate::water::StillWaterId> {
+        if water.is_empty() {
+            return Err(EngineError::InvalidValue(
+                "still water has no corner under its level".into(),
+            ));
+        }
+        let id = crate::water::StillWaterId(self.next_still_water);
+        self.next_still_water += 1;
+        self.still_waters.push((id, std::sync::Arc::new(water)));
+        Ok(id)
+    }
+
+    /// Take still water away again. Unknown ids are an error.
+    pub fn remove_still_water(&mut self, id: crate::water::StillWaterId) -> EngineResult<()> {
+        let before = self.still_waters.len();
+        self.still_waters.retain(|(i, _)| *i != id);
+        if self.still_waters.len() == before {
+            return Err(EngineError::InvalidValue(format!(
+                "unknown still water {id:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The still water placed now.
+    pub fn still_waters(
+        &self,
+    ) -> &[(
+        crate::water::StillWaterId,
+        std::sync::Arc<crate::water::StillWater>,
+    )] {
+        &self.still_waters
     }
 
     pub fn stream(&self) -> Option<&crate::stream::WorldStream> {
@@ -374,12 +416,19 @@ impl std::fmt::Debug for WaterLevel {
 /// See [`crate::world::World::water_level_at`].
 pub(crate) fn water_surface(
     own: Option<&WaterLevel>,
+    still: &[(
+        crate::water::StillWaterId,
+        std::sync::Arc<crate::water::StillWater>,
+    )],
     sim: Option<&crate::water::Water>,
     stream: Option<&crate::stream::WorldStream>,
     p: glam::Vec3,
 ) -> Option<f32> {
     if let Some(f) = own {
         return f.at(p.x, p.z);
+    }
+    if let Some(level) = still_surface(still, p) {
+        return Some(level);
     }
     if let Some(s) = sim
         .and_then(|w| w.surface_at(p + glam::Vec3::Y * 2.0))
@@ -388,6 +437,22 @@ pub(crate) fn water_surface(
         return Some(s);
     }
     stream.and_then(|s| stream_water(s.generator().as_ref(), p))
+}
+
+/// Still water over `p`, unless `p` is well under its bed (a room on a
+/// storey below the pool) or far above it.
+fn still_surface(
+    still: &[(
+        crate::water::StillWaterId,
+        std::sync::Arc<crate::water::StillWater>,
+    )],
+    p: glam::Vec3,
+) -> Option<f32> {
+    still.iter().find_map(|(_, w)| {
+        let depth = w.depth_at(p.x, p.z).filter(|d| *d > 0.0)?;
+        let level = w.level();
+        (p.y > level - depth - BURIED_M && p.y < level + 3.0).then_some(level)
+    })
 }
 
 /// How far under the streamed ground a point may be and still be in that
@@ -419,5 +484,49 @@ mod water_tests {
         assert_eq!(at(0.0), Some(1.2), "wading in the pond");
         assert_eq!(at(-1.0), Some(1.2), "a swimmer down on its bed");
         assert_eq!(at(-21.5), None, "a vault under the pond");
+    }
+
+    // A cave pool the game places is water a swimmer finds, but not on a
+    // storey below it, and it goes again when taken away or on reset.
+    #[test]
+    fn still_water_floats_swimmers_in_its_pool_only() {
+        use crate::water::StillWater;
+        let mut world = crate::world::World::new();
+        let floor = |x: f32, z: f32| Some(-3.0 + 0.4 * (x * x + z * z).sqrt());
+        let pool = StillWater::fill(
+            -1.0,
+            glam::Vec2::splat(-8.0),
+            glam::Vec2::splat(8.0),
+            0.5,
+            floor,
+        )
+        .unwrap();
+        let id = world.add_still_water(pool).unwrap();
+        assert_eq!(
+            world.water_level_at(0.0, -2.5, 0.0),
+            Some(-1.0),
+            "on the pool's bed"
+        );
+        assert_eq!(
+            world.water_level_at(0.0, -9.0, 0.0),
+            None,
+            "a room below the pool"
+        );
+        assert_eq!(
+            world.water_level_at(7.0, 0.0, 0.0),
+            None,
+            "the dry floor round it"
+        );
+        world.remove_still_water(id).unwrap();
+        assert_eq!(world.water_level_at(0.0, -2.5, 0.0), None);
+        assert!(world.remove_still_water(id).is_err());
+        let dry = StillWater::fill(-1.0, glam::Vec2::ZERO, glam::Vec2::ONE, 0.5, |_, _| {
+            Some(0.0)
+        })
+        .unwrap();
+        assert!(
+            world.add_still_water(dry).is_err(),
+            "nothing under the level"
+        );
     }
 }
