@@ -294,13 +294,16 @@ pub(crate) fn wrap_mesh(
 /// the layers under it, 1 hanging free; see [`SkinSurface::reach`]) and
 /// `beyond` (how far it keeps out). Heights are over the layers under it
 /// (`floors`), along the smoothed skin normal, so a padded coat over a shirt
-/// lies on the shirt.
+/// lies on the shirt. With `ride`, a point lying on swinging cloth is as
+/// loose as that cloth: a jerkin's skirt over a tunic's skirt swings with it
+/// rather than standing stiff on the thigh.
 pub(crate) fn give_way(
     skin: &SkinSurface,
     worn: &Worn,
     spots: &[Option<Spot>],
     beyond: f32,
     points: &[Vec3],
+    ride: bool,
 ) -> Vec<[f32; 2]> {
     points
         .iter()
@@ -311,11 +314,17 @@ pub(crate) fn give_way(
                     let (s, n) = skin.at(tri, b);
                     let d = (p - s).dot(n) - skin.floor(&worn.floors, tri, b);
                     let (held, loose) = skin.reach(tri, b);
-                    ((d - held) / (loose - held)).clamp(0.0, 1.0)
+                    let own = ((d - held) / (loose - held)).clamp(0.0, 1.0);
+                    let t = own * own * (3.0 - 2.0 * own);
+                    if ride {
+                        t.max(skin.floor(&worn.swing, tri, b))
+                    } else {
+                        t
+                    }
                 }
                 None => 1.0,
             };
-            [t * t * (3.0 - 2.0 * t), beyond]
+            [t, beyond]
         })
         .collect()
 }
@@ -343,6 +352,9 @@ fn par_map<R: Send>(n: usize, f: impl Fn(usize) -> R + Sync + Send) -> Vec<R> {
 /// shoulder) are carried by the same part of the body and keep their order.
 pub(crate) struct Worn {
     floors: Vec<f32>,
+    /// How freely the layers under each skin point swing (0 held, 1 free):
+    /// a garment worn over swinging cloth may swing with it.
+    swing: Vec<f32>,
     pins: HashMap<(i32, i32, i32), Vec<(Vec3, Spot)>>,
 }
 
@@ -350,6 +362,7 @@ impl Worn {
     pub(crate) fn new(skin: &SkinSurface) -> Self {
         Worn {
             floors: vec![0.0; skin.points()],
+            swing: vec![0.0; skin.points()],
             pins: HashMap::new(),
         }
     }
@@ -451,35 +464,56 @@ pub(crate) fn floor_beyond(
 pub(crate) fn raise_floors(skin: &SkinSurface, worn: &mut Worn, garment: &[&SkinMesh]) {
     // The points (pinned), and the faces between them too, so a coarse
     // garment over fine skin leaves no low gaps in the floor.
-    let mut samples: Vec<(Vec3, bool)> = vec![];
+    // Each with how freely it swings (its loose cloth's push).
+    let mut samples: Vec<(Vec3, bool, f32)> = vec![];
     for mesh in garment {
-        samples.extend(mesh.positions.iter().map(|&p| (p, true)));
+        let swing = |v: usize| mesh.push.get(v).map_or(0.0, |x| x[0]);
+        samples.extend(
+            mesh.positions
+                .iter()
+                .enumerate()
+                .map(|(v, &p)| (p, true, swing(v))),
+        );
         for t in mesh.indices.chunks_exact(3) {
             let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+            let [sa, sb, sc] = [0, 1, 2].map(|k| swing(t[k] as usize));
             let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
             let n = (longest / FLOOR_SAMPLE).ceil() as usize;
             for i in 1..n {
                 for j in 1..(n - i) {
                     let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
-                    samples.push((a + (b - a) * u + (c - a) * v, false));
+                    let w = 1.0 - u - v;
+                    samples.push((
+                        a + (b - a) * u + (c - a) * v,
+                        false,
+                        sa * w + sb * u + sc * v,
+                    ));
                 }
             }
         }
     }
     let under: &Worn = worn;
     // (point, pinned, spot, height) of each sample that lies on the layers.
-    type Raise = (Vec3, bool, Spot, f32);
+    type Raise = (Vec3, bool, Spot, f32, f32);
     let raised: Vec<Option<Raise>> = par_map(samples.len(), |k| {
-        let (p, pin) = samples[k];
+        let (p, pin, swing) = samples[k];
         let (tri, b) = under.spot(skin, p, LOOSE_SEARCH)?;
         let (s, n) = skin.at(tri, b);
         let h = (p - s).dot(n);
-        (h - skin.floor(&under.floors, tri, b) <= FLOOR_REACH).then_some((p, pin, (tri, b), h))
+        (h - skin.floor(&under.floors, tri, b) <= FLOOR_REACH).then_some((
+            p,
+            pin,
+            (tri, b),
+            h,
+            swing,
+        ))
     });
-    for (p, pin, (tri, b), h) in raised.into_iter().flatten() {
+    for (p, pin, (tri, b), h, swing) in raised.into_iter().flatten() {
         for &v in &skin.tris[tri as usize] {
             let f = &mut worn.floors[v as usize];
             *f = f.max(h);
+            let s = &mut worn.swing[v as usize];
+            *s = s.max(swing);
         }
         if pin {
             worn.pins

@@ -1426,6 +1426,12 @@ the outer layers hide it in every checked pose: hose that comes through a
 greave's rim in a stride stays drawn where the leg bends out above it
 (the skin under it is already cut, so leaving it out would show a hole
 through the leg), unless another garment layer lies just beneath it.
+A skirt that would stand stiff on the thigh (a jerkin's or a hauberk's)
+goes to `Dresser::dress_garments` as `Garment::new(..).cloth(true)`: the
+part of it that hangs off the legs swings, and so does the part lying on
+another swinging skirt (a jerkin's skirt on a tunic's), while the rest
+stays bound to the skin. Swinging cloth is never left out where it shows
+in some pose. About 0.1 ms of cloth per character and frame, nearby only.
 `dress::clipping`
 poses the dressed model on the CPU and counts what comes through: put it in
 a test over every body and outfit (Solvane's wardrobe gate does).
