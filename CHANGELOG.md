@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.360 (2026-12-16)
+
+- Open water carries wind waves between the swell and ripples. Reflections fade before the end of their reach.
+
 ## 0.359 (2026-12-16)
 
 - A climber that lets go of a wall or jumps off it falls all the way to the ground: no new hold on the way down (CharacterState::off_wall)

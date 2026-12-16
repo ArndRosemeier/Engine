@@ -284,6 +284,13 @@ never stalls:
   `water_sources(min, max)` so it never runs dry), further off they are drawn
   as still sheets on the far ground.
 
+**Open ocean.** A sea with swell draws wind waves between its long swell and
+its fine ripples. The strongest swell sets their direction. The same pattern
+continues across the simulation edge and fades in shallow water. This detail
+changes reflections and sun glitter only. Swimmers still follow the simulated
+surface. Set `WaterLook::ripples` to zero for a smooth swell. Try the `coast`
+example with `ENGINE_COAST_VIEW=bridge` to see both regions at once.
+
 **Portals in a streamed world** (a doorway to land kilometres away, a spell
 that opens one): link two openings with `world.create_portal(a, b,
 PortalSettings::TELEPORTING)` as usual. An open portal within
