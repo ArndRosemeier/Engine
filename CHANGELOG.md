@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.373 (2026-12-16)
+
+- Small life no longer makes the renderer sort and upload every instanced batch again in every frame (2 ms of each frame of a fight in Solvane; the gain is not yet measured on a real GPU): a batch that empties and fills again, a thing that moves in place and a change of rooms now cost new cull jobs only, and the list of shadow-casting batches changes only for the batches that changed. A rebuild meter names every table the renderer makes anew: in ENGINE_CPU_TRACE (rebuilds: <table>), the hitch log and every verify report (rebuilds), so the next one shows by name
+
 ## 0.372 (2026-12-16)
 
 - Skirts that swing out of the thigh's way: a garment marked cloth lying on swinging cloth (a jerkin's skirt on a tunic's) swings with it, and swinging cloth is never cut into a see-through band
