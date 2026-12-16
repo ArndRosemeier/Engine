@@ -25,8 +25,9 @@ use crate::render::gpu_kit as kit;
 use glam::Mat4;
 
 use super::Renderer;
+use crate::scene::Scene;
 use crate::view::View;
-use crate::world::{EntityId, World};
+use crate::world::EntityId;
 
 /// Two half floats: screen motion in texture units (x right, y down).
 pub const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
@@ -252,7 +253,7 @@ impl Renderer {
     pub(super) fn encode_motion(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
         vp: Mat4,
         prev_vp: Mat4,
@@ -278,9 +279,9 @@ impl Renderer {
                 let Some(gpu) = self.gpu_meshes.get(id) else {
                     continue;
                 };
-                let drawn = world
+                let drawn = sc
                     .entity(*id)
-                    .is_ok_and(|e| e.space == space && !world.not_drawn(*id));
+                    .is_ok_and(|e| e.space == space && !sc.not_drawn(*id));
                 if !drawn
                     || gpu.sways
                     || gpu.opaque_index_count == 0
@@ -388,8 +389,8 @@ impl Renderer {
         let solid_pipeline = self.skinned.velocity_solid.as_ref().filter(|_| on);
         let scene_bind = self.pipelines.scene_bind_group(self.main_uniform_slot);
         let mut visible: Vec<(&super::skinned::GpuSkinnedEntity, usize)> = Vec::new();
-        for (id, anim) in world.animated_entities() {
-            if anim.space() != space || world.not_drawn(*id) || self.veiled.contains(id) {
+        for (id, anim) in sc.animated_entities() {
+            if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(id) else {

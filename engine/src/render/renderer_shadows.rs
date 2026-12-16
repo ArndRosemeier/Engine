@@ -219,7 +219,7 @@ impl Renderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         recorded: &mut Vec<wgpu::CommandBuffer>,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
     ) {
         let sun = vw.shadows().is_some();
@@ -260,8 +260,8 @@ impl Renderer {
             return;
         }
         let mut t = std::time::Instant::now();
-        let mut selections = self.select_shadow_culls(world, vw, &frustums);
-        let changed_statics = self.sync_shadow_scene(world, vw);
+        let mut selections = self.select_shadow_culls(sc, vw, &frustums);
+        let changed_statics = self.sync_shadow_scene(sc, vw);
         if !changed_statics.is_empty() {
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
                 let frustum = Frustum::from_view_projection(self.shadow_vp[c]);
@@ -281,11 +281,10 @@ impl Renderer {
             .iter()
             .zip(&slots)
             .map(|(frustum, &slot)| {
-                world
-                    .animated_entities()
+                sc.animated_entities()
                     .filter(|(id, anim)| {
                         anim.space() == vw.living_in()
-                            && !world.not_drawn(**id)
+                            && !sc.not_drawn(**id)
                             && !self.veiled.contains(*id)
                     })
                     // A lamp's carrier does not block its own lamp.

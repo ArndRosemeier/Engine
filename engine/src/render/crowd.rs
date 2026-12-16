@@ -5,9 +5,9 @@
 use super::frustum::Frustum;
 use super::skinned::{GpuSkinnedMesh, SkinnedVertex};
 use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
-use crate::crowd::{Crowd, CrowdInstance, CROWD_BAKE_FPS};
+use crate::crowd::{CrowdInstance, CrowdKind, CROWD_BAKE_FPS};
 use crate::render::gpu_kit as kit;
-use crate::world::World;
+use crate::scene::Scene;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use std::collections::HashMap;
@@ -342,7 +342,7 @@ pub(crate) fn bake(model: &AnimatedModel, clips: &[usize]) -> Bake {
 }
 
 impl Bake {
-    fn raw(&self, c: &Crowd, i: &CrowdInstance) -> CrowdInstanceRaw {
+    fn raw(&self, c: &CrowdKind, i: &CrowdInstance) -> CrowdInstanceRaw {
         let pos = |clip: usize, time: f32| {
             let (start, frames) = self.clips[clip];
             let d = c.duration(clip);
@@ -637,7 +637,7 @@ impl CrowdGpu {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        world: &World,
+        sc: Scene<'_>,
         views: &CrowdViews,
         mut upload: impl FnMut(&SkinMesh, &SkinMesh, &[SkinnedVertex]) -> GpuSkinnedMesh,
     ) {
@@ -646,11 +646,12 @@ impl CrowdGpu {
             cascades,
             eye,
         } = *views;
-        let live: Vec<u32> = world.crowds().map(|(id, _)| id.0).collect();
+        let live: Vec<u32> = sc.crowds().iter().map(|c| c.id.0).collect();
         self.draws.retain(|id, _| live.contains(id));
-        let keys: Vec<CrowdKey> = world
+        let keys: Vec<CrowdKey> = sc
             .crowds()
-            .map(|(_, crowd)| {
+            .iter()
+            .map(|crowd| {
                 let drawn = crowd.far.as_ref().unwrap_or(&crowd.model);
                 (
                     Arc::as_ptr(&crowd.model) as usize,
@@ -660,7 +661,8 @@ impl CrowdGpu {
             })
             .collect();
         self.preps.retain(|k| keys.contains(k));
-        for (id, crowd) in world.crowds() {
+        for crowd in sc.crowds() {
+            let id = crowd.id;
             let drawn: &Arc<AnimatedModel> = crowd.far.as_ref().unwrap_or(&crowd.model);
             let models = (
                 Arc::as_ptr(&crowd.model) as usize,

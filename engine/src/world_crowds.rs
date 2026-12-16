@@ -3,8 +3,8 @@
 use super::{EntityId, World};
 use crate::anim::{AnimatedModel, AnimationProfile, Locomotion};
 use crate::crowd::{
-    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdProfile, IDLE, NEAR_PER_TICK,
-    POSES, WALK,
+    far_model, spread, Crowd, CrowdAgent, CrowdAgentId, CrowdId, CrowdKind, CrowdProfile, IDLE,
+    NEAR_PER_TICK, POSES, WALK,
 };
 use crate::error::{EngineError, EngineResult};
 use crate::place::Place;
@@ -38,14 +38,13 @@ impl World {
             }
             (None, None) => (None, Vec::new()),
         };
-        let crowd = Crowd {
+        let crowd = Crowd::new(CrowdKind {
             model,
             profile,
             clips,
             far,
             far_source,
-            agents: Vec::new(),
-        };
+        });
         if let Some(i) = self.crowds.iter().position(|c| c.is_none()) {
             self.crowds[i] = Some(crowd);
             return Ok(CrowdId(i as u32));
@@ -243,13 +242,13 @@ impl World {
     }
 
     fn tick_crowd(&mut self, crowd: &mut Crowd, eye: glam::Vec3, dt: f32, room: &mut usize) {
-        let Crowd {
+        let Crowd { kind, agents } = crowd;
+        let CrowdKind {
             profile: p,
             model,
             clips,
-            agents,
             ..
-        } = crowd;
+        } = &**kind;
         // The nearest within reach, a little stickier for those already near.
         let mut want: Vec<(f32, usize)> = agents
             .iter()

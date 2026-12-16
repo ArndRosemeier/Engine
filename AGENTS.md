@@ -700,8 +700,15 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   Never `world.<setting>()` in `engine/src/render/`: one frame then uses one
   set of settings from its first step to its last pass. A new setting the
   renderer needs is a field of `View`, filled in `World::view`, with a
-  getter of the world's name. What depends on an entity or a space (a mesh,
-  a room, a portal's plane) is still looked up in the world there.
+  getter of the world's name.
+- The drawing code (everything `render_with` reaches) never gets the
+  `World`. It gets a `Scene` (`engine/src/scene.rs`, passed down as `sc`):
+  the frame's `View` and a fixed list of lookups (entity records, rooms and
+  doorways, lamps, decals, crowds, land and water). Only the sync step
+  (`sync_world`) takes the world. A pass that needs something else of the
+  world gets a new lookup in `scene.rs`; think first whether it should be a
+  list built once a frame, because every lookup there has to become data
+  the scene owns before drawing can run on its own thread.
 - `World`'s methods live in `engine/src/world_<topic>.rs` (spawn,
   physics, hierarchy, animation, lighting, sky, terrain, ...) and the
   renderer's in `engine/src/render/renderer_<topic>.rs` (setup, sync,

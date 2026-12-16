@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.365 (2026-12-16)
+## 0.367 (2026-12-16)
 
 - Water in caves and under roofs no longer mirrors or glows with the open sky: its sky light and reflections are dimmed by how much sky reaches it, as lit surfaces are.
+
+## 0.366 (2026-12-16)
+
+- Body effects, the outdoor spaces and crowds reach the drawing code as lists filled once a frame; a crowd's make-up is shared, its agents are copied
+
+## 0.365 (2026-12-16)
+
+- Drawing takes a Scene, not the world: the frame's view, its lists (lamps, reflection probes, decals, far views, filled once a frame) and lookups into the world's tables; drawing no longer writes to the world
 
 ## 0.364 (2026-12-16)
 

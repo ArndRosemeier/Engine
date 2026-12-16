@@ -233,8 +233,10 @@ impl CrowdAgent {
     }
 }
 
+/// What a crowd is made of. It is fixed when the crowd is made, so the
+/// world and a frame's lists share one copy.
 #[derive(Debug)]
-pub(crate) struct Crowd {
+pub(crate) struct CrowdKind {
     pub model: Arc<AnimatedModel>,
     pub profile: CrowdProfile,
     /// Model clip index for idle, walk and each pose (see [`POSES`]).
@@ -244,12 +246,74 @@ pub(crate) struct Crowd {
     /// For each mesh of a simplified `far` model, the mesh of `model` whose
     /// maps it is drawn with (empty: a given far model carries its own).
     pub far_source: Vec<usize>,
+}
+
+impl CrowdKind {
+    pub fn duration(&self, clip: usize) -> f32 {
+        self.model.clips[self.clips[clip]].duration.max(1e-3)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Crowd {
+    pub kind: Arc<CrowdKind>,
     pub agents: Vec<Option<CrowdAgent>>,
 }
 
+impl std::ops::Deref for Crowd {
+    type Target = CrowdKind;
+    fn deref(&self) -> &CrowdKind {
+        &self.kind
+    }
+}
+
+/// One crowd as a frame draws it: its kind, shared, and a copy of its
+/// agents as they stood when the frame's lists were filled.
+#[derive(Debug)]
+pub(crate) struct CrowdFrame {
+    pub id: CrowdId,
+    pub kind: Arc<CrowdKind>,
+    pub agents: Vec<Option<CrowdAgent>>,
+}
+
+impl std::ops::Deref for CrowdFrame {
+    type Target = CrowdKind;
+    fn deref(&self) -> &CrowdKind {
+        &self.kind
+    }
+}
+
+impl CrowdFrame {
+    /// Refill `frames` from `crowds`, keeping what is already allocated.
+    pub fn fill<'a>(frames: &mut Vec<Self>, crowds: impl Iterator<Item = (CrowdId, &'a Crowd)>) {
+        let mut n = 0;
+        for (id, crowd) in crowds {
+            match frames.get_mut(n) {
+                Some(f) => {
+                    f.id = id;
+                    if !Arc::ptr_eq(&f.kind, &crowd.kind) {
+                        f.kind = Arc::clone(&crowd.kind);
+                    }
+                    f.agents.clone_from(&crowd.agents);
+                }
+                None => frames.push(Self {
+                    id,
+                    kind: Arc::clone(&crowd.kind),
+                    agents: crowd.agents.clone(),
+                }),
+            }
+            n += 1;
+        }
+        frames.truncate(n);
+    }
+}
+
 impl Crowd {
-    pub fn duration(&self, clip: usize) -> f32 {
-        self.model.clips[self.clips[clip]].duration.max(1e-3)
+    pub fn new(kind: CrowdKind) -> Self {
+        Self {
+            kind: Arc::new(kind),
+            agents: Vec::new(),
+        }
     }
 
     /// Advance a far agent's clips by `dt`.
@@ -302,7 +366,7 @@ pub(crate) struct CrowdInstance {
 }
 
 impl CrowdInstance {
-    pub fn of(c: &Crowd, a: &CrowdAgent) -> Self {
+    pub fn of(c: &CrowdKind, a: &CrowdAgent) -> Self {
         let fade = a.fade.map(|f| {
             let t = (f.elapsed / c.profile.blend_s.max(1e-6)).clamp(0.0, 1.0);
             // The animator's smoothstep: the old clip's weight.
@@ -514,14 +578,13 @@ mod tests {
         let model = Arc::new(character());
         let profile = CrowdProfile::new("idle", "walk");
         let clips = profile.validate(&model).unwrap();
-        let crowd = Crowd {
+        let crowd = Crowd::new(CrowdKind {
             model,
             profile,
             clips,
             far: None,
             far_source: Vec::new(),
-            agents: Vec::new(),
-        };
+        });
         let mut a = CrowdAgent {
             place: Place::default(),
             speed: 0.0,

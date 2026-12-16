@@ -16,7 +16,7 @@ impl Renderer {
     pub(super) fn prepare_opaque_bundles(
         &mut self,
         target: OpaqueTarget,
-        world: &World,
+        sc: Scene<'_>,
         space: SpaceId,
         main_cull: &MainCullSelection,
         uniform_slot: usize,
@@ -53,7 +53,7 @@ impl Renderer {
             });
         let mut draws: Vec<OpaqueDraw<'_>> = Vec::new();
         for &id in &self.draw_opaque {
-            if !entity_in_space(world, id, space) {
+            if !entity_in_space(sc, id, space) {
                 continue;
             }
             let occlusion = main_cull.occlusion_slot(id);
@@ -77,7 +77,7 @@ impl Renderer {
                 }
                 _ => OpaqueSubmit::Mesh(mesh_submit(&main_cull.compacted, id)),
             };
-            let entity = world.entity(id).expect("draw list is live");
+            let entity = sc.entity(id).expect("draw list is live");
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             draws.push(OpaqueDraw {
                 albedo: albedo_of(entity),
@@ -92,12 +92,10 @@ impl Renderer {
             });
         }
         for &prototype in &self.batch_opaque {
-            if !entity_in_space(world, prototype, space) {
+            if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = world
-                .entity(prototype)
-                .expect("batch draw prototype is live");
+            let entity = sc.entity(prototype).expect("batch draw prototype is live");
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)
@@ -135,7 +133,7 @@ impl Renderer {
             }
             return;
         }
-        let nowrite = self.prepass_done && world.debug_shading & (16384 | 65536) == 0;
+        let nowrite = self.prepass_done && sc.view().debug_shading() & (16384 | 65536) == 0;
         let scene_bind = self.pipelines.scene_bind_group(uniform_slot);
         let pipeline = match target {
             OpaqueTarget::Prepass(_) => &self.pipelines.depth_prepass,
@@ -143,7 +141,7 @@ impl Renderer {
             OpaqueTarget::World => &self.pipelines.opaque,
         };
         let world_pass = target == OpaqueTarget::World;
-        let solid_prepass = !world_pass && world.debug_shading & 8192 == 0;
+        let solid_prepass = !world_pass && sc.view().debug_shading() & 8192 == 0;
         let samples = stencil::scene_samples();
         if use_multi {
             let plan = self.plan_multi_draw(
@@ -531,7 +529,7 @@ impl Renderer {
     pub(super) fn encode_depth_prepass(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
-        world: &World,
+        sc: Scene<'_>,
         space: SpaceId,
         main_cull: &MainCullSelection,
         slot: usize,
@@ -539,7 +537,7 @@ impl Renderer {
     ) {
         let depth = &self.depth_view.clone();
         let unseen = phase == PrepassPhase::Unseen;
-        let solid_prepass = world.debug_shading & 8192 == 0;
+        let solid_prepass = sc.view().debug_shading() & 8192 == 0;
         let depth_load = if unseen {
             wgpu::LoadOp::Load
         } else {
@@ -573,8 +571,7 @@ impl Renderer {
         if unseen {
             // Phase 2: candidates not drawn in phase 1, each through its
             // occlusion draw (zero instances when hidden).
-            if let Some(multi) = self.scene_prepass(world, main_cull, occlusion::ArgsRegion::Phase2)
-            {
+            if let Some(multi) = self.scene_prepass(sc, main_cull, occlusion::ArgsRegion::Phase2) {
                 multi.encode(&mut pass, scene_bind);
                 return;
             }
@@ -590,7 +587,7 @@ impl Renderer {
                 let Some(&cslot) = frame.slots.get(&id) else {
                     continue;
                 };
-                let entity = world.entity(id).expect("draw list is live");
+                let entity = sc.entity(id).expect("draw list is live");
                 let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
                 let solid = solid_prepass
                     && gpu.is_solid_depth(
@@ -624,7 +621,7 @@ impl Renderer {
                 .expect("the occluder prepass runs only with occlusion culling");
             // Ground hides things too (hills, voxel cliffs): its depth goes
             // into the pyramid with the meshes seen lately.
-            if world.space_draws_environment(space) {
+            if sc.space_draws_environment(space) {
                 if let Some(clip) = self.clipmap.as_ref() {
                     clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                     pass.set_bind_group(0, scene_bind, &[]);
@@ -634,8 +631,7 @@ impl Renderer {
                 pass.set_pipeline(&self.pipelines.voxel_depth_prepass);
                 self.voxel.draw(&mut pass, &self.main_voxel_draws);
             }
-            if let Some(multi) = self.scene_prepass(world, main_cull, occlusion::ArgsRegion::Phase1)
-            {
+            if let Some(multi) = self.scene_prepass(sc, main_cull, occlusion::ArgsRegion::Phase1) {
                 multi.encode(&mut pass, scene_bind);
                 return;
             }
@@ -644,7 +640,7 @@ impl Renderer {
                 if !frame.first.contains(&id) {
                     continue;
                 }
-                let entity = world.entity(id).expect("draw list is live");
+                let entity = sc.entity(id).expect("draw list is live");
                 let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
                 let solid = solid_prepass
                     && gpu.is_solid_depth(
@@ -678,7 +674,7 @@ impl Renderer {
             }
             return;
         }
-        if world.space_draws_environment(space) {
+        if sc.space_draws_environment(space) {
             if let Some(clip) = self.clipmap.as_ref() {
                 clip.draw_land_depth(&mut pass, self.shadow.resource_bind());
                 pass.set_bind_group(0, scene_bind, &[]);
@@ -708,7 +704,7 @@ impl Renderer {
         }
         let mut bound_solid: Option<bool> = None;
         for &id in self.draw_opaque.iter().filter(|_| bundles.is_none()) {
-            if !entity_in_space(world, id, space) {
+            if !entity_in_space(sc, id, space) {
                 continue;
             }
             if phase == PrepassPhase::Seen
@@ -721,7 +717,7 @@ impl Renderer {
                 // Waits for phase 2 and the occlusion test.
                 continue;
             }
-            let entity = world.entity(id).expect("draw list is live");
+            let entity = sc.entity(id).expect("draw list is live");
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             let solid = solid_prepass
                 && gpu.is_solid_depth(
@@ -754,12 +750,10 @@ impl Renderer {
             );
         }
         for &prototype in self.batch_opaque.iter().filter(|_| bundles.is_none()) {
-            if !entity_in_space(world, prototype, space) {
+            if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = world
-                .entity(prototype)
-                .expect("batch draw prototype is live");
+            let entity = sc.entity(prototype).expect("batch draw prototype is live");
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)
@@ -798,7 +792,7 @@ impl Renderer {
         pass.set_pipeline(&self.terrain.depth_prepass);
         // The same set the terrain bundle draws.
         for &id in &self.draw_terrain {
-            let entity = world.entity(id).expect("draw list is live");
+            let entity = sc.entity(id).expect("draw list is live");
             let gpu = self.gpu_meshes.get(&id).expect("draw list is synced");
             let Some(SurfaceMaterialRef::Terrain(mid)) = entity.material else {
                 panic!("terrain entity {id} lost its terrain material");
@@ -818,12 +812,10 @@ impl Renderer {
             );
         }
         for &prototype in &self.batch_terrain {
-            if !entity_in_space(world, prototype, space) {
+            if !entity_in_space(sc, prototype, space) {
                 continue;
             }
-            let entity = world
-                .entity(prototype)
-                .expect("batch draw prototype is live");
+            let entity = sc.entity(prototype).expect("batch draw prototype is live");
             let batch = self
                 .gpu_instance_batches
                 .get(&prototype)
@@ -849,8 +841,8 @@ impl Renderer {
         // Cutouts write depth exactly once in the shaded pass. Keep the
         // fragment-less prepass for solid surfaces, including the face.
         pass.set_pipeline(&self.skinned.depth_prepass_solid);
-        for (id, anim) in world.animated_entities() {
-            if anim.space() != space || world.not_drawn(*id) || self.veiled.contains(id) {
+        for (id, anim) in sc.animated_entities() {
+            if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
             let Some(gpu) = self.gpu_skinned.get(id) else {

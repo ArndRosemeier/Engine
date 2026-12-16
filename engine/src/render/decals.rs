@@ -13,7 +13,8 @@
 use crate::decals::{
     builtin_image, DecalImage, DecalKind, DECAL_TEXELS, MAX_DECALS, MAX_DECAL_KINDS,
 };
-use crate::world::World;
+use crate::scene::Scene;
+
 use glam::{IVec3, Vec3};
 use wgpu::util::DeviceExt;
 
@@ -24,8 +25,6 @@ const MAX_INDICES: usize = 1 << 16;
 const ROW: usize = 4096;
 const ROWS: usize = (4 + CELLS + MAX_INDICES).div_ceil(ROW);
 const MIPS: u32 = 9;
-/// Decals farther than this from the eye are not drawn (the grid's reach).
-pub const DECAL_REACH_M: f32 = 60.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -286,14 +285,14 @@ impl DecalGpu {
 
     /// Upload this frame's decals and their grid. Returns `(origin.xyz, count)`
     /// for [`super::shadow::ShadowUniforms::decal_origin`].
-    pub fn upload(&mut self, queue: &wgpu::Queue, world: &World, eye: Vec3) -> [f32; 4] {
-        let images = world.decal_images();
+    pub fn upload(&mut self, queue: &wgpu::Queue, sc: Scene<'_>, eye: Vec3) -> [f32; 4] {
+        let images = sc.decal_images();
         while self.uploaded_custom < images.len() {
             let layer = DecalKind::Custom(self.uploaded_custom as u16).layer();
             self.upload_image(queue, layer, &images[self.uploaded_custom]);
             self.uploaded_custom += 1;
         }
-        let draws = world.decal_draws(eye, DECAL_REACH_M);
+        let draws = sc.decals();
         if draws.is_empty() {
             if self.had_decals {
                 queue.write_texture(
