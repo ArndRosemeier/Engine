@@ -120,6 +120,8 @@ pub(crate) struct View {
     lamp_shadow_refresh: u32,
     land_top: Option<Arc<LandTop>>,
     land_top_epoch: u64,
+    /// [`World::set_debug_shading`] flags.
+    debug_shading: u32,
 }
 
 impl World {
@@ -190,6 +192,7 @@ impl World {
             lamp_shadow_refresh: self.lamp_shadow_refresh(),
             land_top: self.land_top().cloned(),
             land_top_epoch: self.land_top_epoch(),
+            debug_shading: self.debug_shading,
         }
     }
 }
@@ -264,6 +267,7 @@ copies! {
     lamp_shadow_budget: usize,
     lamp_shadow_refresh: u32,
     land_top_epoch: u64,
+    debug_shading: u32,
 }
 
 impl View {

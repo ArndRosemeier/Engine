@@ -1,6 +1,7 @@
 #[cfg(all(test, target_os = "linux"))]
 mod adaptive_gpu;
 mod audit;
+pub(crate) use audit::Diagnostics;
 pub(crate) mod clipmap;
 mod cloud_shadow;
 mod crowd;
@@ -104,6 +105,7 @@ use crate::portal::{
     oblique_view_projection, portal_destination_clip, portal_render_camera, portal_view_camera,
     SpaceId,
 };
+use crate::scene::{Scene, Tables};
 use crate::texture::{MaterialId, TextureId, WaterMaterialId};
 use crate::view::View;
 use crate::world::{Entity, EntityId, InstanceSubmit, ShadowSettings, SurfaceMaterialRef, World};
@@ -1517,8 +1519,8 @@ fn parallel_draw_list(len: usize) -> bool {
     len >= 2048 && crate::parallel::frame_pool().threads() > 1
 }
 
-fn entity_in_space(world: &World, id: EntityId, space: SpaceId) -> bool {
-    world.draw_membership(space)(id)
+fn entity_in_space(sc: Scene<'_>, id: EntityId, space: SpaceId) -> bool {
+    sc.draw_membership(space)(id)
 }
 
 /// The GPU scene's groups as multi-draws over one of `frame`'s packed

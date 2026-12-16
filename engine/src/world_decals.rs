@@ -253,10 +253,17 @@ impl World {
     }
 
     /// This frame's decals, oldest first, within `reach` of `eye`.
+    #[cfg(test)]
     pub(crate) fn decal_draws(&self, eye: Vec3, reach: f32) -> Vec<DecalDraw> {
+        let mut out = Vec::new();
+        self.decal_draws_into(eye, reach, &mut out);
+        out
+    }
+
+    /// Add this frame's decals within `reach` of `eye` to `out`, oldest first.
+    pub(crate) fn decal_draws_into(&self, eye: Vec3, reach: f32, out: &mut Vec<DecalDraw>) {
         let now = self.time();
         let mut poses = HashMap::new();
-        let mut out = Vec::new();
         for e in &self.decals.entries {
             let Some(opacity) = e.decal.opacity_at(now - e.born) else {
                 continue;
@@ -280,7 +287,6 @@ impl World {
                 width: e.decal.size[0].max(e.decal.size[1]),
             });
         }
-        out
     }
 }
 

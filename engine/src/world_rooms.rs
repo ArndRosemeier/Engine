@@ -123,27 +123,14 @@ impl World {
         }
     }
 
-    /// Draw every room regardless of what the camera sees (for views other
-    /// than the camera's).
-    pub(crate) fn set_room_bypass(&self, on: bool) {
-        if self
-            .rooms
-            .bypass
-            .swap(on, std::sync::atomic::Ordering::Relaxed)
-            != on
-        {
-            self.rooms.bump_vis_rev();
-        }
-    }
-
-    /// Monotonic revision of the visible room set and culling/bypass state,
-    /// so GPU scene tables only rebuild when room visibility actually changes.
+    /// Monotonic revision of the visible room set and culling state, so GPU
+    /// scene tables only rebuild when room visibility actually changes.
     pub(crate) fn room_vis_rev(&self) -> u64 {
         self.rooms.vis_rev()
     }
 
     pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
-        self.hidden_rooms()(id)
+        self.hidden_rooms(false)(id)
     }
 
     /// Draw `id` in no pass, or again (`false`): no colour, depth, shadow
@@ -171,22 +158,18 @@ impl World {
         self.unseen.contains(&id)
     }
 
-    /// Not drawn this frame: in a hidden room or unseen. (Skinning still
-    /// runs for an unseen body, so its body looks keep its pose.)
-    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
-        self.unseen.contains(&id) || self.room_hidden(id)
-    }
-
-    /// Changes whenever what [`Self::not_drawn`] says may have changed.
+    /// Changes whenever what is drawn may have changed: the rooms the camera
+    /// sees or what is unseen. (Skinning still runs for an unseen body, so
+    /// its body looks keep its pose.)
     pub(crate) fn draw_vis_rev(&self) -> u64 {
         self.room_vis_rev()
             .wrapping_add(self.unseen_rev.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
-    fn hidden_rooms(&self) -> impl Fn(EntityId) -> bool + Sync + '_ {
-        let active = self.rooms.enabled
-            && self.rooms.computed
-            && !self.rooms.bypass.load(std::sync::atomic::Ordering::Relaxed);
+    /// `every_room`: for a view that is not the camera's (a reflection
+    /// probe), which sees every room.
+    fn hidden_rooms(&self, every_room: bool) -> impl Fn(EntityId) -> bool + Sync + '_ {
+        let active = self.rooms.enabled && self.rooms.computed && !every_room;
         let rooms = &self.entity_rooms;
         let visible = &self.rooms.visible;
         move |id| {
@@ -198,9 +181,13 @@ impl World {
     }
 
     /// Borrow just the immutable tables needed by the frame workers.
-    pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + '_ {
+    pub(crate) fn draw_membership(
+        &self,
+        space: SpaceId,
+        every_room: bool,
+    ) -> impl Fn(EntityId) -> bool + Sync + '_ {
         let entities = &self.entities;
-        let hidden = self.hidden_rooms();
+        let hidden = self.hidden_rooms(every_room);
         let unseen = &self.unseen;
         move |id| {
             entities.get(&id).expect("draw source is live").space() == space
@@ -286,6 +273,12 @@ mod tests {
         assert!(!world.room_hidden(sofa));
         world.set_room_culling(true);
         assert!(world.room_hidden(sofa), "looking away");
+        // A reflection probe's scene draws every room; the camera's does not.
+        let vw = world.view();
+        let sc = crate::scene::Tables::new(&world, &vw);
+        assert!(sc.not_drawn(sofa) && !sc.draw_membership(sc.view().living_in())(sofa));
+        let all = sc.every_room();
+        assert!(!all.not_drawn(sofa) && all.draw_membership(sc.view().living_in())(sofa));
 
         // The building goes: its rooms go, the sofa is drawn again.
         world.despawn(tower);
@@ -376,17 +369,14 @@ mod tests {
         world.update_room_visibility(16.0 / 9.0);
         assert_eq!(world.room_vis_rev(), r2);
 
-        // Bypass flips bump; repeating the same state does not.
-        world.set_room_bypass(false);
-        assert_eq!(world.room_vis_rev(), r2);
-        world.set_room_bypass(true);
-        let r3 = world.room_vis_rev();
-        assert!(r3 > r2);
-        world.set_room_bypass(true);
-        assert_eq!(world.room_vis_rev(), r3);
-        world.set_room_bypass(false);
+        // A scene of every room (a probe's view) never has the number of
+        // the camera's scene, and making one changes nothing in the world.
+        let vw = world.view();
+        let sc = crate::scene::Tables::new(&world, &vw);
+        assert_ne!(sc.draw_vis_rev(), sc.every_room().draw_vis_rev());
+        assert_eq!(sc.draw_vis_rev(), world.draw_vis_rev());
         let r4 = world.room_vis_rev();
-        assert!(r4 > r3);
+        assert_eq!(r4, r2);
 
         // Culling toggle bumps only on state change.
         world.set_room_culling(true);

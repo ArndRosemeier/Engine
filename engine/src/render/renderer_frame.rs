@@ -8,10 +8,10 @@ impl Renderer {
     /// Render the 3D world, then invoke `after` for overlay passes (egui).
     pub fn render_with(
         &mut self,
-        world: &World,
-        vw: &View,
+        sc: Scene<'_>,
         after: impl FnOnce(&wgpu::Device, &wgpu::Queue, &mut wgpu::CommandEncoder, &wgpu::TextureView),
     ) -> Result<(), wgpu::SurfaceError> {
+        let vw = sc.view();
         self.follow_render_scale(vw);
         self.gpu_stats.render_scale_pct = (self.render_scale * 100.0).round() as u32;
         self.occlusion_active = match vw.occlusion_mode() {
@@ -82,21 +82,18 @@ impl Renderer {
             &mut recorded,
             &scene_view,
             scene_resolve.as_ref(),
-            world,
+            sc,
             vw,
         );
-        self.write_audit(world);
-        self.gpu_check_if_asked(world);
+        self.diagnose(sc);
         self.mark_gpu(&mut encoder, Mark::SceneDone);
         self.cpu_spans.mark("render.world", &mut t);
         // Still water with no simulation is drawn through an empty one.
-        if world.water().is_none()
-            && !world.still_waters().is_empty()
-            && self.still_only_water.is_none()
+        if sc.water().is_none() && !sc.still_waters().is_empty() && self.still_only_water.is_none()
         {
             self.still_only_water = Some(Box::new(water_gpu::still_only_water()));
         }
-        let water = world.water().or(if world.still_waters().is_empty() {
+        let water = sc.water().or(if sc.still_waters().is_empty() {
             None
         } else {
             self.still_only_water.as_deref()
@@ -123,8 +120,8 @@ impl Renderer {
                     eye: camera.eye(),
                     time: vw.time(),
                     wind: vw.wind(),
-                    far: world.voxel_terrain().map(|t| t.far_tiles()),
-                    still: world.still_waters(),
+                    far: sc.voxel_terrain().map(|t| t.far_tiles()),
+                    still: sc.still_waters(),
                 },
             );
         }
@@ -136,7 +133,7 @@ impl Renderer {
             let view_proj = taa::jittered(camera.view_projection(aspect), self.taa_jitter);
             let (scene_view, scene_texture) = self.postprocess.scene_target();
             let (scene_view, scene_texture) = (scene_view.clone(), scene_texture.clone());
-            let bodies: Vec<_> = world
+            let bodies: Vec<_> = sc
                 .body_fx()
                 .visible()
                 .filter_map(|fx| {
@@ -226,7 +223,7 @@ impl Renderer {
             let vp = vw.scene_camera().view_projection(aspect);
             if taa_on {
                 let prev_vp = self.taa.prev_view_projection(vp);
-                self.encode_motion(&mut encoder, world, vw, vp, prev_vp);
+                self.encode_motion(&mut encoder, sc, vw, vp, prev_vp);
             }
             self.mark_gpu(&mut encoder, Mark::MotionDone);
             let (view, _) = self.postprocess.scene_target();
@@ -601,11 +598,7 @@ impl Renderer {
         self.capture_next_frame = true;
     }
 
-    pub fn capture_png(
-        &mut self,
-        _world: &World,
-        path: impl AsRef<std::path::Path>,
-    ) -> crate::EngineResult<()> {
+    pub fn capture_png(&mut self, path: impl AsRef<std::path::Path>) -> crate::EngineResult<()> {
         let width = self.config.width.max(1);
         let height = self.config.height.max(1);
         let format = self.config.format;
@@ -757,7 +750,6 @@ impl Renderer {
 
     pub(super) fn write_scene_uniforms(
         &mut self,
-        world: &World,
         vw: &View,
         camera: &Camera,
         clip_plane: Option<(glam::Vec3, glam::Vec3)>,
@@ -834,9 +826,9 @@ impl Renderer {
             torch_color: torch
                 .map(|t| {
                     let c = t.color.to_vec3();
-                    [c.x, c.y, c.z, world.debug_shading as f32]
+                    [c.x, c.y, c.z, vw.debug_shading() as f32]
                 })
-                .unwrap_or([0.0, 0.0, 0.0, world.debug_shading as f32]),
+                .unwrap_or([0.0, 0.0, 0.0, vw.debug_shading() as f32]),
             camera_right: right.into(),
             ao_strength,
             camera_up: up.into(),
@@ -900,14 +892,14 @@ impl Renderer {
         slot
     }
 
-    pub(super) fn write_shadows(&mut self, world: &World, vw: &View) {
+    pub(super) fn write_shadows(&mut self, sc: Scene<'_>, vw: &View) {
         let camera = vw.scene_camera();
         let eye = camera.eye();
         let (sw, sh) = self.scene_size();
-        let views = self.lamp_views(world, vw, camera);
+        let views = self.lamp_views(sc, vw, camera);
         (self.shadow_vp, self.shadow_draw) =
             self.shadow
-                .prepare(&self.queue, world, vw, eye, &views, [sw, sh]);
+                .prepare(&self.queue, sc, vw, eye, &views, [sw, sh]);
         self.gpu_stats.shadow_atlas = self.shadow.atlas_wrote();
     }
 
@@ -923,7 +915,7 @@ impl Renderer {
         recorded: &mut Vec<wgpu::CommandBuffer>,
         color: &wgpu::TextureView,
         resolve: Option<&wgpu::TextureView>,
-        world: &World,
+        sc: Scene<'_>,
         vw: &View,
     ) {
         let mut t = std::time::Instant::now();
@@ -933,7 +925,7 @@ impl Renderer {
         let ao = vw.ambient_occlusion();
         self.ao_active = ao.is_some();
         let main_uniform_slot =
-            self.write_scene_uniforms(world, vw, scene_camera, None, SceneUniformTarget::Main);
+            self.write_scene_uniforms(vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;
         let gi_placement = vw
             .global_illumination()
@@ -942,19 +934,24 @@ impl Renderer {
         // The voxel ground is meshed finely around the camera and around
         // the far side of open portals (World::far_views).
         let mut voxel_eyes = vec![scene_camera.eye()];
-        if world.voxel_terrain().is_some() {
-            voxel_eyes.extend(world.far_views_in(SpaceId::DEFAULT));
+        if sc.voxel_terrain().is_some() {
+            voxel_eyes.extend(
+                sc.far_views()
+                    .iter()
+                    .filter(|(_, space)| *space == SpaceId::DEFAULT)
+                    .map(|(p, _)| *p),
+            );
         }
         self.voxel.update(
             &self.device,
             &self.queue,
             encoder,
-            world.voxel_terrain(),
+            sc.voxel_terrain(),
             &voxel_eyes,
         );
         self.mark_gpu(encoder, Mark::VoxelDone);
         self.cpu_spans.mark("world.voxel", &mut t);
-        self.write_shadows(world, vw);
+        self.write_shadows(sc, vw);
         // After the shadows are placed: the crowd picks its casters by this
         // frame's cascades.
         {
@@ -963,7 +960,7 @@ impl Renderer {
             self.crowd.prepare(
                 device,
                 queue,
-                world,
+                sc,
                 &crowd::CrowdViews {
                     frustum: self.frustum,
                     // Crowds cast into the three near cascades only.
@@ -1001,23 +998,21 @@ impl Renderer {
             &self.shadow.cloud_view,
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
-        self.encode_skinning(encoder, world, vw);
-        self.encode_shadow_pass(encoder, recorded, world, vw);
+        self.encode_skinning(encoder, sc, vw);
+        self.encode_shadow_pass(encoder, recorded, sc, vw);
         self.mark_gpu(encoder, Mark::ShadowDone);
         self.cpu_spans.mark("world.shadows", &mut t);
         if let Some(placement) = gi_placement {
-            self.encode_gi(encoder, world, vw, placement, scene_camera);
+            self.encode_gi(encoder, sc, vw, placement, scene_camera);
         }
         self.mark_gpu(encoder, Mark::GiDone);
         self.cpu_spans.mark("world.gi", &mut t);
-        self.capture_probes(encoder, world, vw);
-        let probes: Vec<_> = world
-            .reflection_probe_slots()
-            .map(|(i, p, _)| (i, *p))
-            .collect();
-        let reflect_u =
-            self.reflect
-                .uniforms(vw.screen_space_reflections(), vw.render_origin(), &probes);
+        self.capture_probes(encoder, sc, vw);
+        let reflect_u = self.reflect.uniforms(
+            vw.screen_space_reflections(),
+            vw.render_origin(),
+            sc.reflection_probes(),
+        );
         self.queue.write_buffer(
             &self.shadow.reflect.uniform,
             0,
@@ -1030,19 +1025,12 @@ impl Renderer {
         let live = vw.living_in();
         // Finer spans inside world.collect_draws (their own clock).
         let mut td = std::time::Instant::now();
-        let scene_rows = self.sync_gpu_scene(world, vw, live);
+        let scene_rows = self.sync_gpu_scene(sc, vw, live);
         self.cpu_spans.mark("draws.gpu_scene", &mut td);
-        self.mega_active = self.sync_mega_instances(world, vw, live);
+        self.mega_active = self.sync_mega_instances(sc, vw, live);
         self.cpu_spans.mark("draws.mega", &mut td);
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
-        self.collect_draws(
-            world,
-            vw,
-            live,
-            true,
-            scene_rows.is_some(),
-            self.mega_active,
-        );
+        self.collect_draws(sc, vw, live, true, scene_rows.is_some(), self.mega_active);
         td = std::time::Instant::now();
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
@@ -1052,7 +1040,7 @@ impl Renderer {
         }
         self.cpu_spans.mark("draws.voxel", &mut td);
         self.cpu_spans.mark("world.collect_draws", &mut t);
-        self.prepare_terrain_bundle(world);
+        self.prepare_terrain_bundle(sc);
         let submit = vw.instance_submit();
         let mut main_cull = if submit == InstanceSubmit::GpuIndirect {
             let frustum = self.frustum;
@@ -1062,7 +1050,7 @@ impl Renderer {
                 }
                 self.dispatch_mega_instances(encoder, &frustum, None);
             }
-            let selection = self.select_main_culls(world, &frustum);
+            let selection = self.select_main_culls(sc, &frustum);
             self.dispatch_instance_cull(
                 encoder,
                 &frustum,
@@ -1093,7 +1081,7 @@ impl Renderer {
             }
             Vec::new()
         } else if self.occlusion_active {
-            let ids = self.occlusion_candidates(world, live);
+            let ids = self.occlusion_candidates(sc, live);
             main_cull.occlusion = Some(self.begin_occlusion(&ids));
             ids
         } else {
@@ -1119,14 +1107,14 @@ impl Renderer {
             if phase != PrepassPhase::SeenOccluders {
                 self.prepare_opaque_bundles(
                     OpaqueTarget::Prepass(phase),
-                    world,
+                    sc,
                     live,
                     &main_cull,
                     main_uniform_slot,
                 );
                 self.cpu_spans.mark("world.record_opaque", &mut t);
             }
-            self.encode_depth_prepass(encoder, world, live, &main_cull, main_uniform_slot, phase);
+            self.encode_depth_prepass(encoder, sc, live, &main_cull, main_uniform_slot, phase);
             self.cpu_spans.mark("prepass.first", &mut tp);
         }
         if occluding {
@@ -1150,7 +1138,7 @@ impl Renderer {
             self.cpu_spans.mark("prepass.hiz_cull", &mut tp);
             self.encode_depth_prepass(
                 encoder,
-                world,
+                sc,
                 live,
                 &main_cull,
                 main_uniform_slot,
@@ -1264,22 +1252,16 @@ impl Renderer {
         }
         self.mark_gpu(encoder, Mark::AoDone);
         self.cpu_spans.mark("world.prepass_ao", &mut t);
-        self.prepare_opaque_bundles(
-            OpaqueTarget::World,
-            world,
-            live,
-            &main_cull,
-            main_uniform_slot,
-        );
+        self.prepare_opaque_bundles(OpaqueTarget::World, sc, live, &main_cull, main_uniform_slot);
         self.cpu_spans.mark("world.record_opaque", &mut t);
-        if world.space_draws_environment(live) {
+        if sc.space_draws_environment(live) {
             if let Some(clip) = self.clipmap.as_mut() {
                 clip.encode_grass_cull(&self.device, &self.queue, encoder, &self.frustum);
             }
         }
         // With a prepass the world pass keeps its depth: hidden fragments
         // then fail the depth test before any shading runs.
-        let own_depth = world.debug_shading & 65536 != 0;
+        let own_depth = vw.debug_shading() & 65536 != 0;
         let depth_load = if (self.prepass_done || occluding) && !own_depth {
             wgpu::LoadOp::Load
         } else {
@@ -1321,7 +1303,7 @@ impl Renderer {
 
         self.render_portal_level(
             &mut pass,
-            world,
+            sc,
             vw,
             scene_camera,
             PortalLevel {
@@ -1329,7 +1311,7 @@ impl Renderer {
                 depth: 0,
                 view: PortalLevelView {
                     clip_plane: None,
-                    draw_environment: world.space_draws_environment(live),
+                    draw_environment: sc.space_draws_environment(live),
                     use_cull: true,
                 },
                 entry: None,

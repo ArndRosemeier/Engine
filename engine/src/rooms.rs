@@ -219,11 +219,8 @@ pub(crate) struct Rooms {
     pub visible: Vec<bool>,
     pub enabled: bool,
     pub computed: bool,
-    /// Set by the renderer while it draws views other than the camera's
-    /// (reflection probes), which must see every room.
-    pub bypass: std::sync::atomic::AtomicBool,
-    /// Monotonic revision bumped whenever room visibility, room culling,
-    /// bypass state, or room membership changes.
+    /// Monotonic revision bumped whenever room visibility, room culling
+    /// or room membership changes.
     pub vis_rev: std::sync::atomic::AtomicU64,
 }
 

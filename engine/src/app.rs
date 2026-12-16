@@ -3,6 +3,7 @@ use crate::input::Input;
 use crate::limits::EngineLimits;
 use crate::render::GpuFrameStats;
 use crate::render::Renderer;
+use crate::scene::{FrameLists, Scene};
 use crate::ui_backend::{UiBackend, UiPaintTarget, UiViewport};
 use crate::world::{Frame, HitchSpan, World};
 use std::path::PathBuf;
@@ -53,6 +54,8 @@ struct App {
     renderer: Option<Renderer>,
     ui_backend: Option<UiBackend>,
     world: World,
+    /// What a frame draws from lists, refilled every frame (see `scene`).
+    frame_lists: FrameLists,
     update: UpdateFn,
     input: Input,
     start: Instant,
@@ -160,6 +163,7 @@ impl App {
             window: None,
             renderer: None,
             ui_backend: None,
+            frame_lists: FrameLists::default(),
             world: {
                 let mut world = World::new().with_limits(settings.limits.clone());
                 world.set_verifying(verify.is_some());
@@ -776,24 +780,29 @@ impl App {
             let rendered = if !draw_world {
                 Ok(())
             } else {
-                renderer.render_with(&self.world, &vw, |device, queue, encoder, view| {
-                    if let Some(full_output) = ui_output.take() {
-                        ui_backend.paint(
-                            &window,
-                            device,
-                            queue,
-                            UiPaintTarget {
-                                view,
-                                viewport: UiViewport {
-                                    width: size.width,
-                                    height: size.height,
+                // The frame's lists, now that the poses are final.
+                self.frame_lists.fill(&self.world, &vw);
+                renderer.render_with(
+                    Scene::new(&self.world, &vw, &self.frame_lists),
+                    |device, queue, encoder, view| {
+                        if let Some(full_output) = ui_output.take() {
+                            ui_backend.paint(
+                                &window,
+                                device,
+                                queue,
+                                UiPaintTarget {
+                                    view,
+                                    viewport: UiViewport {
+                                        width: size.width,
+                                        height: size.height,
+                                    },
+                                    encoder,
                                 },
-                                encoder,
-                            },
-                            full_output,
-                        );
-                    }
-                })
+                                full_output,
+                            );
+                        }
+                    },
+                )
             };
             if let Some(full_output) = ui_output.take() {
                 ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
@@ -1012,7 +1021,7 @@ impl App {
                         )
                     });
                 }
-                if let Err(error) = renderer.capture_png(&self.world, &path) {
+                if let Err(error) = renderer.capture_png(&path) {
                     self.exit_error = Some(error);
                     event_loop.exit();
                     return;
@@ -1036,7 +1045,7 @@ impl App {
             if !self.screenshot_wait {
                 if let Some(path) = self.screenshot_path.clone() {
                     if shown && self.shown_frames >= self.screenshot_frame {
-                        if let Err(error) = renderer.capture_png(&self.world, &path) {
+                        if let Err(error) = renderer.capture_png(&path) {
                             self.exit_error = Some(error);
                             event_loop.exit();
                             return;

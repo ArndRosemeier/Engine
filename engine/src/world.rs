@@ -54,6 +54,7 @@ pub use world_physics::ColliderBox;
 pub use world_terrain::WaterLevel;
 #[path = "world_decals.rs"]
 mod world_decals;
+pub(crate) use world_decals::DecalDraw;
 #[path = "world_effects.rs"]
 pub mod world_effects;
 #[path = "world_grading.rs"]
