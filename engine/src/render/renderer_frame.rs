@@ -42,13 +42,15 @@ impl Renderer {
         // image is waited for afterwards: the GPU starts on the scene while
         // the display is still busy. The queue runs submissions in order,
         // so the post-processing always reads the finished scene.
+        let pre_frame = self
+            .pre_frame
+            .take()
+            .expect("Renderer::sync_land runs before each frame that is drawn");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame-encoder"),
             });
-        self.frames_encoded += 1;
-        self.mark_gpu(&mut encoder, Mark::Start);
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
             self.instance_tris = self.instance_tally.collect().add(self.mega_tally.collect());
@@ -292,10 +294,12 @@ impl Renderer {
         };
         self.mark_gpu(&mut encoder, Mark::WorldDone);
         self.cpu_spans.mark("render.particles_fx", &mut t);
+        // In the order the GPU ran them when the voxel land's update was
+        // the first thing in the frame's own encoder.
         self.queue.submit(
             recorded
                 .into_iter()
-                .chain(std::iter::once(encoder.finish())),
+                .chain([pre_frame.finish(), encoder.finish()]),
         );
         self.cpu_spans.mark("render.submit_scene", &mut t);
 
@@ -909,6 +913,45 @@ impl Renderer {
         self.acquire_interval
     }
 
+    /// The last of the world's changes a frame takes: the voxel land is
+    /// meshed where it changed or came into view. Call it after
+    /// [`Self::sync_world`], in each frame that is drawn and only in those,
+    /// right before [`Self::render_with`]. What it records runs on the GPU
+    /// ahead of the frame's own commands, so the drawing code needs nothing
+    /// of the land in the world.
+    pub(crate) fn sync_land(&mut self, world: &World, vw: &View) {
+        let mut t = std::time::Instant::now();
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("pre-frame-encoder"),
+            });
+        self.frames_encoded += 1;
+        self.mark_gpu(&mut encoder, Mark::Start);
+        // The voxel ground is meshed finely around the camera and around
+        // the far side of open portals (World::far_views).
+        let mut voxel_eyes = vec![vw.scene_camera().eye()];
+        if world.voxel_terrain().is_some() {
+            voxel_eyes.extend(
+                world
+                    .far_views()
+                    .into_iter()
+                    .filter(|(_, space)| *space == SpaceId::DEFAULT)
+                    .map(|(p, _)| p),
+            );
+        }
+        self.voxel.update(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            world.voxel_terrain(),
+            &voxel_eyes,
+        );
+        self.mark_gpu(&mut encoder, Mark::VoxelDone);
+        self.cpu_spans.mark("world.voxel", &mut t);
+        self.pre_frame = Some(encoder);
+    }
+
     pub(super) fn encode_world(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -931,26 +974,6 @@ impl Renderer {
             .global_illumination()
             .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()));
         self.shadow.set_gi(gi_placement);
-        // The voxel ground is meshed finely around the camera and around
-        // the far side of open portals (World::far_views).
-        let mut voxel_eyes = vec![scene_camera.eye()];
-        if sc.voxel_terrain().is_some() {
-            voxel_eyes.extend(
-                sc.far_views()
-                    .iter()
-                    .filter(|(_, space)| *space == SpaceId::DEFAULT)
-                    .map(|(p, _)| *p),
-            );
-        }
-        self.voxel.update(
-            &self.device,
-            &self.queue,
-            encoder,
-            sc.voxel_terrain(),
-            &voxel_eyes,
-        );
-        self.mark_gpu(encoder, Mark::VoxelDone);
-        self.cpu_spans.mark("world.voxel", &mut t);
         self.write_shadows(sc, vw);
         // After the shadows are placed: the crowd picks its casters by this
         // frame's cascades.

@@ -556,6 +556,7 @@ impl Renderer {
             #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
             checkpoints,
             frames_encoded: 0,
+            pre_frame: None,
             skin_view: (glam::Vec3::ZERO, 0.0),
             device_lost,
             ground_paint,

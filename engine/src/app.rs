@@ -784,6 +784,7 @@ impl App {
                 let mut lists_t = Instant::now();
                 self.frame_lists.fill(&self.world, &vw);
                 renderer.cpu_spans.mark("render.lists", &mut lists_t);
+                renderer.sync_land(&self.world, &vw);
                 renderer.render_with(
                     Scene::new(&self.world, &vw, &self.frame_lists),
                     |device, queue, encoder, view| {
