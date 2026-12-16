@@ -91,7 +91,7 @@ impl Renderer {
         self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
         self.rebuild_if_asked(world);
-        self.apply_present_mode(world.vsync());
+        self.apply_present_mode(vw.vsync());
         self.frame_no += 1;
         self.rigid_moves.clear();
         if self.frame_no.is_multiple_of(512) {
@@ -124,7 +124,7 @@ impl Renderer {
         );
         self.fx_volumes.sync(
             world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
-            world.time(),
+            vw.time(),
         );
         self.fx_volumes.sync_liquids(world.fx_liquids().visible());
         // ENGINE_LOCAL_FOG=0 hides every local fog (a debug switch).
@@ -143,11 +143,11 @@ impl Renderer {
             u32::try_from(world.entity_count()).expect("entity count exceeds u32");
         self.gpu_stats.animated = u32::try_from(world.animated_entities().count())
             .expect("animated entity count exceeds u32");
-        self.gpu_stats.instance_submit = world.instance_submit();
+        self.gpu_stats.instance_submit = vw.instance_submit();
         if self.synced_resource_epoch != world.resource_epoch()
-            || self.terrain_origin != world.render_origin()
+            || self.terrain_origin != vw.render_origin()
         {
-            if !self.sync_textures_and_materials(world, &mut slice) {
+            if !self.sync_textures_and_materials(world, vw, &mut slice) {
                 self.cpu_spans.mark("sync.materials", &mut t);
                 return false;
             }
@@ -211,7 +211,7 @@ impl Renderer {
                     near,
                     far: world.ground_map_far(),
                     dry: [d.x, d.y, d.z],
-                    outer: (g.distance * world.grass_scale()).clamp(0.0, 400.0),
+                    outer: (g.distance * vw.grass_scale()).clamp(0.0, 400.0),
                 }
             })
             .filter(|s| s.outer >= 2.0);
@@ -223,6 +223,7 @@ impl Renderer {
             world.ground_paint(),
             sward,
             world,
+            vw,
         );
         self.cpu_spans.mark("sync.ground_paint", &mut t);
 
@@ -305,32 +306,32 @@ impl Renderer {
                 clip.ensure_ground_bind(&self.device, &self.ground_paint);
                 clip.sync_scatter(&self.queue, ground_layers);
                 let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
-                let vp = taa::jittered(world.camera().view_projection(aspect), self.taa_jitter);
-                let light_dir = world.light().direction.normalize_or_zero();
-                let torch_color = world.torch().map(|t| t.color.to_vec3()).unwrap_or_default();
-                let torch_radius_m = world.torch().map(|t| t.radius_m.max(0.0)).unwrap_or(0.0);
-                let torch_curve = world.torch().map(|t| t.curve.max(0.05)).unwrap_or(2.0);
+                let vp = taa::jittered(vw.camera().view_projection(aspect), self.taa_jitter);
+                let light_dir = vw.light().direction.normalize_or_zero();
+                let torch_color = vw.torch().map(|t| t.color.to_vec3()).unwrap_or_default();
+                let torch_radius_m = vw.torch().map(|t| t.radius_m.max(0.0)).unwrap_or(0.0);
+                let torch_curve = vw.torch().map(|t| t.curve.max(0.05)).unwrap_or(2.0);
                 clip.prepare(
                     &self.queue,
                     vp,
                     light_dir,
-                    world.light().ambient,
-                    world.light().color,
-                    world.camera().eye(),
+                    vw.light().ambient,
+                    vw.light().color,
+                    vw.camera().eye(),
                     torch_color,
                     torch_radius_m,
                     torch_curve,
                     SkyLight::from_view(vw),
-                    if world.ambient_occlusion().is_some() {
+                    if vw.ambient_occlusion().is_some() {
                         1.0
                     } else {
                         0.0
                     },
                     proc,
                     clipmap::GrassFrame {
-                        scale: world.grass_scale(),
-                        time: world.time(),
-                        wind: world.wind(),
+                        scale: vw.grass_scale(),
+                        time: vw.time(),
+                        wind: vw.wind(),
                         map,
                     },
                 );
@@ -367,9 +368,9 @@ impl Renderer {
                 self.portal_grass_input = Some((
                     g,
                     clipmap::GrassFrame {
-                        scale: world.grass_scale(),
-                        time: world.time(),
-                        wind: world.wind(),
+                        scale: vw.grass_scale(),
+                        time: vw.time(),
+                        wind: vw.wind(),
                         map: Some(clipmap::GrassMap {
                             origin: [map.origin.x, map.origin.y],
                             cell: map.cell,
@@ -406,7 +407,7 @@ impl Renderer {
             );
         }
         let mut full = self.synced_render_epoch != world.render_epoch();
-        if !full && !self.sync_members(world, &spawned, &despawned, &mut remeshed) {
+        if !full && !self.sync_members(world, vw, &spawned, &despawned, &mut remeshed) {
             full = true;
             // What the world last changed in full is not it this time.
             self.note_full_sync(None);
@@ -417,7 +418,7 @@ impl Renderer {
             // went: bring just those entities up to date (walking every
             // entity cost milliseconds a frame in a town where something
             // moves every frame and streams in every few).
-            self.sync_touched(world, &touched);
+            self.sync_touched(world, vw, &touched);
             if self.gpu_scene.is_some() {
                 self.scene_touched.extend_from_slice(&touched);
             }
@@ -430,7 +431,7 @@ impl Renderer {
                 world.release_uploaded(|id| gpu.contains_key(&id));
             }
             if super::renderer_gpu_sync::scene_check() {
-                self.check_sources(world);
+                self.check_sources(world, vw);
             }
             self.gpu_stats.instance_batches = u32::try_from(self.gpu_instance_batches.len())
                 .expect("GPU instance batch count exceeds u32");
@@ -454,7 +455,7 @@ impl Renderer {
                     self.sync_entity_mesh(world, id, entity);
                 }
             }
-            match world.instance_submit() {
+            match vw.instance_submit() {
                 InstanceSubmit::CpuIndexed => {
                     for (id, entity) in world.entities() {
                         if entity.instance_of.is_some() {
@@ -533,7 +534,7 @@ impl Renderer {
             let tier = skinned::SkinTier::choose(
                 pixel,
                 forecast,
-                world.texture_mip_drop(),
+                vw.texture_mip_drop(),
                 old,
                 largest,
                 vertices,
@@ -589,7 +590,7 @@ impl Renderer {
         // characters skip CPU cloth and GPU uploads completely and do not bump
         // `cloth_rev`, preserving Wave 5's frozen-pose skip.
         self.cloths.retain(|id, _| world.contains_animated(*id));
-        let live_space = world.living_in();
+        let live_space = vw.living_in();
         let cloth_cam = vw.scene_camera();
         let eye = cloth_cam.eye();
         let cloth_aspect = self
@@ -976,10 +977,10 @@ impl Renderer {
         if self.gpu_skinned.is_empty() {
             return;
         }
-        let live = world.living_in();
+        let live = vw.living_in();
         let camera = vw.scene_camera();
         let look = camera.target() - camera.eye();
-        let has_portals = world.portal_recursion() > 0
+        let has_portals = vw.portal_recursion() > 0
             && look.length_squared() > 0.0
             && world
                 .visible_portals(camera.eye(), look, live)
@@ -990,9 +991,9 @@ impl Renderer {
             .collect();
         let has_probes = !probes.is_empty() && self.reflect.will_capture(&probes);
 
-        let sun = world.shadows().is_some();
-        let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
-        let focus = shadow::cascade_focus(world.camera());
+        let sun = vw.shadows().is_some();
+        let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
+        let focus = shadow::cascade_focus(vw.camera());
         let view_focus = self.shadow.view_cascade_focus();
         let mut sun_frustums: Vec<(usize, Frustum)> = Vec::new();
         if sun {
@@ -1090,6 +1091,7 @@ impl Renderer {
     fn sync_members(
         &mut self,
         world: &World,
+        vw: &View,
         spawned: &[EntityId],
         despawned: &[crate::world::Departure],
         remeshed: &mut Vec<Replacement>,
@@ -1097,7 +1099,7 @@ impl Renderer {
         if spawned.is_empty() && despawned.is_empty() && remeshed.is_empty() {
             return true;
         }
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
+        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         let mut changed = HashMap::<EntityId, Vec<EntityId>>::new();
         let mut owners = Vec::new();
         for id in spawned.iter().copied().chain(remeshed.iter().map(|r| r.0)) {
@@ -1210,7 +1212,7 @@ impl Renderer {
             if gpu.opaque_index_count > 0 && entity.material.is_none() && self.gpu_scene.is_some() {
                 self.scene_added.push(id);
             }
-            if super::renderer_gpu_sync::casts_from_mesh(world, id, entity, gpu) {
+            if super::renderer_gpu_sync::casts_from_mesh(world, vw, id, entity, gpu) {
                 self.shadow_mesh_sources.push(id);
                 if self.shadow_scene.is_some() {
                     self.shadow_added.push(id);
@@ -1298,8 +1300,8 @@ impl Renderer {
 
     /// `ENGINE_SCENE_CHECK=1`: the draw and shadow source lists, kept up to
     /// date one entity at a time, must be what building them again gives.
-    fn check_sources(&mut self, world: &World) {
-        if world.instance_submit() == InstanceSubmit::GpuIndirect {
+    fn check_sources(&mut self, world: &World, vw: &View) {
+        if vw.instance_submit() == InstanceSubmit::GpuIndirect {
             // Each batch holds its entities' current places.
             let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::new();
             for (id, e) in world.entities() {
@@ -1348,7 +1350,7 @@ impl Renderer {
                 self.batch_source_water.clone(),
                 self.source_custom.clone(),
             );
-            self.rebuild_draw_sources(world);
+            self.rebuild_draw_sources(world, vw);
             let built = (
                 &self.source_opaque,
                 &self.source_terrain,
@@ -1369,7 +1371,7 @@ impl Renderer {
         if self.shadow_source_epoch == self.full_syncs {
             let held = self.shadow_mesh_sources.clone();
             let mut held_batches = self.shadow_batch_sources.clone();
-            self.rebuild_shadow_sources(world);
+            self.rebuild_shadow_sources(world, vw);
             held_batches.sort_unstable();
             let mut batches = self.shadow_batch_sources.clone();
             batches.sort_unstable();
@@ -1407,8 +1409,8 @@ impl Renderer {
         }
     }
 
-    fn sync_touched(&mut self, world: &World, touched: &[EntityId]) {
-        let gpu_batches = world.instance_submit() == InstanceSubmit::GpuIndirect;
+    fn sync_touched(&mut self, world: &World, vw: &View, touched: &[EntityId]) {
+        let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
         let mut prototypes = Vec::new();
         for &id in touched {
             let Ok(entity) = world.entity(id) else {

@@ -99,9 +99,10 @@ impl GroundPaintGpu {
         queue: &wgpu::Queue,
         layers: &GroundLayers,
         world: &crate::World,
+        vw: &View,
     ) -> bool {
         let size = layers.layers()[0].size;
-        let wanted = size >> skip(size, world.texture_mip_drop());
+        let wanted = size >> skip(size, vw.texture_mip_drop());
         let Some(i) = self.textures.iter().position(|t| t.width() != wanted) else {
             self.restoring = None;
             return false;
@@ -128,7 +129,7 @@ impl GroundPaintGpu {
             ) * layers.len() as u64;
             // Do not immediately reclaim space just freed for other assets.
             if world.memory_budget.forecast(extra).texture_drop()
-                > skip(size, world.texture_mip_drop()) as u8
+                > skip(size, vw.texture_mip_drop()) as u8
             {
                 return false;
             }
