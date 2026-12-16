@@ -2556,9 +2556,9 @@ reads the light meter back at once, and tells the game its step's frame rate
 result picked up from another thread, needs its own
 `crate::verify::steady_frames()` branch, and a readout of real time in a
 game's own panel belongs behind `!world.is_verifying()`. What is left is
-named in the tool (`NOISE`): the particle example differs by one step of 255
-on a few dozen pixels, because sprites that add their light are blended in the
-order the GPU's threads finish.
+named in the tool (`NOISE`): the particle example, and the lamps example at
+its camp fire, differ by one step of 255 on a few dozen pixels, because sprites
+that add their light are blended in the order the GPU's threads finish.
 
 The game states what must hold, every frame or whenever it matters:
 

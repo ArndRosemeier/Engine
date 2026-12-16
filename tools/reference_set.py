@@ -53,9 +53,11 @@ SET = [
 ]
 
 # example: (steps of 255, pixels, why two runs of one build differ that much).
+ADDED_LIGHT = ("sprites that add their light are blended in the order the GPU's threads finish, "
+               "and adding in another order rounds differently")
 NOISE = {
-    "particles": (1, 400, "sprites that add their light are blended in the order the GPU's threads "
-                          "finish, and adding in another order rounds differently"),
+    "particles": (1, 400, ADDED_LIGHT),
+    "lamps": (1, 100, ADDED_LIGHT + " (its camp fire)"),
 }
 
 
