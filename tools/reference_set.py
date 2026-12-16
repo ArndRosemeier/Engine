@@ -56,7 +56,8 @@ SET = [
 ADDED_LIGHT = ("sprites that add their light are blended in the order the GPU's threads finish, "
                "and adding in another order rounds differently")
 NOISE = {
-    "particles": (1, 400, ADDED_LIGHT),
+    # Runs of one build of Engine 0.371 against its own pictures: 392 to 461 pixels.
+    "particles": (1, 600, ADDED_LIGHT),
     "lamps": (1, 100, ADDED_LIGHT + " (its camp fire)"),
 }
 
