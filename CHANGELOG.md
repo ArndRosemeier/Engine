@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.368 (2026-12-16)
+
+- Doorways reach the drawing code as a per-frame list: which openings a view looks through is asked of the frame's own list, and an opening's size is worked out once a frame instead of once per view. Nothing changes in the picture.
+
 ## 0.367 (2026-12-16)
 
 - Water in caves and under roofs no longer mirrors or glows with the open sky: its sky light and reflections are dimmed by how much sky reaches it, as lit surfaces are.
