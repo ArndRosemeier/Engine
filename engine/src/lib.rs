@@ -158,6 +158,7 @@ pub(crate) mod render;
 pub(crate) mod thread_panic;
 pub(crate) mod ui_backend;
 pub(crate) mod verify;
+pub(crate) mod view;
 pub(crate) mod volume;
 
 #[cfg(test)]

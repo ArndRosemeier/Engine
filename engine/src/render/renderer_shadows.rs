@@ -220,19 +220,20 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         recorded: &mut Vec<wgpu::CommandBuffer>,
         world: &World,
+        vw: &View,
     ) {
-        let sun = world.shadows().is_some();
+        let sun = vw.shadows().is_some();
         let lamp_views = self.shadow.lamps.frame_views.clone();
         let lamp_ignores = self.shadow.lamps.frame_ignores.clone();
         if !sun && lamp_views.is_empty() {
             return;
         }
         // Characters cast into the near cascades only.
-        let far = world.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
+        let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
         const CASCADES: usize = shadow::CASCADE_COUNT;
-        let focus = shadow::cascade_focus(world.camera());
+        let focus = shadow::cascade_focus(vw.camera());
         let view_focus = self.shadow.view_cascade_focus();
-        let submit = world.instance_submit();
+        let submit = vw.instance_submit();
         // One frustum per view: the sun's cascades (when on), then lamp layers.
         let mut frustums: Vec<Frustum> = Vec::new();
         let mut slots: Vec<usize> = Vec::new();
@@ -246,7 +247,7 @@ impl Renderer {
             self.shadow_draw.iter().filter(|d| **d).count() as u32 * u32::from(sun);
         // Lamp faces take turns (World::set_lamp_shadow_refresh); one whose
         // layer keeps its last map is not drawn.
-        let every = shadow::refresh_override().unwrap_or(world.lamp_shadow_refresh());
+        let every = shadow::refresh_override().unwrap_or(vw.lamp_shadow_refresh());
         let frame_no = self.frame_no;
         for (i, vp) in lamp_views.iter().enumerate() {
             if !self.shadow.lamps.due(i, *vp, frame_no, every) {
@@ -270,7 +271,7 @@ impl Renderer {
             }
         }
         self.cpu_spans.mark("shadows.select", &mut t);
-        let default_space = world.living_in() == SpaceId::DEFAULT;
+        let default_space = vw.living_in() == SpaceId::DEFAULT;
         let voxel_on = default_space && self.voxel.is_drawing();
         // Collect visible skinned casters per view up front so the static
         // cache knows whether a cached cascade has zero dynamic casters
@@ -283,7 +284,7 @@ impl Renderer {
                 world
                     .animated_entities()
                     .filter(|(id, anim)| {
-                        anim.space() == world.living_in()
+                        anim.space() == vw.living_in()
                             && !world.not_drawn(**id)
                             && !self.veiled.contains(*id)
                     })
@@ -315,7 +316,7 @@ impl Renderer {
         // Sun cascades with the static cache: static casters (not changed
         // lately, not swaying) go to their own selection, drawn into the
         // cache layer only when it is out of date.
-        let caching = sun && shadow_cache_env().unwrap_or(world.shadow_cache());
+        let caching = sun && shadow_cache_env().unwrap_or(vw.shadow_cache());
         let mut uses = vec![ShadowCacheUse::Plain; slots.len()];
         let mut has_dynamics = vec![true; slots.len()];
         let mut still_sways = vec![false; slots.len()];
@@ -330,7 +331,7 @@ impl Renderer {
             {
                 self.shadow.static_cache = Some(shadow::StaticShadowCache::new(&self.device, size));
             }
-            let wind_active = world.wind().abs() > 1e-4;
+            let wind_active = vw.wind().abs() > 1e-4;
             for (i, &slot) in slots.iter().enumerate() {
                 if slot >= CASCADES {
                     continue;
@@ -396,7 +397,7 @@ impl Renderer {
                         u64::MAX
                     },
                     still_sway,
-                    casters: caster_hash(&fixed, world.living_in())
+                    casters: caster_hash(&fixed, vw.living_in())
                         ^ self.static_caster_gen[slot].wrapping_mul(0x9E37_79B9_7F4A_7C15),
                 };
                 let cache = self

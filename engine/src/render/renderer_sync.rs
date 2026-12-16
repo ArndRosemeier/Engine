@@ -68,15 +68,16 @@ impl UploadSlice {
 }
 
 impl Renderer {
-    pub fn sync_world(&mut self, world: &mut World) {
-        self.sync_scene(world, UploadSlice::new(None));
+    /// Take the world's changes for the frame `vw` was taken for.
+    pub fn sync_world(&mut self, world: &mut World, vw: &View) {
+        self.sync_scene(world, vw, UploadSlice::new(None));
     }
 
-    pub(crate) fn sync_covered(&mut self, world: &mut World) -> bool {
+    pub(crate) fn sync_covered(&mut self, world: &mut World, vw: &View) -> bool {
         let budget = world.loading.upload_budget;
         let mut slice = UploadSlice::new(budget);
         slice.covered = true;
-        let done = self.sync_scene(world, slice);
+        let done = self.sync_scene(world, vw, slice);
         if !done {
             // No world draw on a partial frame. Submit the staged writes
             // now so staging buffers do not accumulate behind the screen.
@@ -85,7 +86,7 @@ impl Renderer {
         done
     }
 
-    fn sync_scene(&mut self, world: &mut World, mut slice: UploadSlice) -> bool {
+    fn sync_scene(&mut self, world: &mut World, vw: &View, mut slice: UploadSlice) -> bool {
         let mut t = std::time::Instant::now();
         self.forget_world_if_reset(world);
         self.reupload_if_asked(world);
@@ -319,7 +320,7 @@ impl Renderer {
                     torch_color,
                     torch_radius_m,
                     torch_curve,
-                    SkyLight::from_world(world),
+                    SkyLight::from_view(vw),
                     if world.ambient_occlusion().is_some() {
                         1.0
                     } else {
@@ -489,7 +490,7 @@ impl Renderer {
         // A shared rig gets the best detail needed by any instance, including
         // portal views. Measure in model units per screen pixel so zooming in
         // restores detail even without moving the player.
-        let camera = Self::main_scene_camera(world);
+        let camera = vw.scene_camera();
         let pixel_scale = 2. * (camera.fov_y_degrees().to_radians() * 0.5).tan()
             / self.config.height.max(1) as f32;
         let views = world.far_views();
@@ -589,7 +590,7 @@ impl Renderer {
         // `cloth_rev`, preserving Wave 5's frozen-pose skip.
         self.cloths.retain(|id, _| world.contains_animated(*id));
         let live_space = world.living_in();
-        let cloth_cam = Self::main_scene_camera(world);
+        let cloth_cam = vw.scene_camera();
         let eye = cloth_cam.eye();
         let cloth_aspect = self
             .view_aspect
@@ -966,12 +967,17 @@ impl Renderer {
     /// main view, any active sun/lamp shadow view, a portal view, or a
     /// reflection probe capture this frame. Culled and frozen-pose characters
     /// skip joint uploads and compute dispatches completely.
-    pub(super) fn encode_skinning(&mut self, encoder: &mut wgpu::CommandEncoder, world: &World) {
+    pub(super) fn encode_skinning(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        world: &World,
+        vw: &View,
+    ) {
         if self.gpu_skinned.is_empty() {
             return;
         }
         let live = world.living_in();
-        let camera = Self::main_scene_camera(world);
+        let camera = vw.scene_camera();
         let look = camera.target() - camera.eye();
         let has_portals = world.portal_recursion() > 0
             && look.length_squared() > 0.0
