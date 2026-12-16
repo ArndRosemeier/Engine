@@ -806,6 +806,8 @@ impl App {
                     },
                 )
             };
+            // The frame is drawn: the world may write its next poses in place.
+            self.frame_lists.release();
             if let Some(full_output) = ui_output.take() {
                 ui_backend.discard(&window, renderer.device(), renderer.queue(), full_output);
             }

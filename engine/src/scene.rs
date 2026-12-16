@@ -31,7 +31,7 @@ use crate::lamps::{Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
-use crate::world::{AnimatedEntity, DecalDraw, EntityId, World};
+use crate::world::{DecalDraw, EntityId, World};
 use glam::{Mat4, Vec3};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -68,6 +68,8 @@ pub(crate) struct FrameLists {
     doorways: Doorways,
     /// Every animated body, in the order the world keeps them.
     animated: Vec<AnimatedDraw>,
+    /// The morph weights of all of them, one after the other.
+    morph_weights: Vec<f32>,
     /// What the camera's view leaves out.
     hidden: Hidden,
     /// The rules the land's heights come from, when the land is made by
@@ -113,13 +115,20 @@ impl Sight<'_> {
     }
 }
 
-/// An animated body as the passes need it: which one, and where. Its pose
-/// is on the GPU by the time a pass draws.
-#[derive(Clone, Copy)]
+/// An animated body as the drawing code needs it: which one, where, and
+/// its pose for the upload to the GPU.
+#[derive(Clone)]
 pub(crate) struct AnimatedDraw {
     pub(crate) id: EntityId,
     space: SpaceId,
     transform: Mat4,
+    /// The final pose as skinning matrices: a part shared with the world,
+    /// held by reference. `None` while the body has no final pose.
+    joints: Option<Arc<Vec<Mat4>>>,
+    /// Changes whenever the pose does.
+    pose_rev: u64,
+    /// Where its morph weights lie in the frame's list of them.
+    morphs: std::ops::Range<usize>,
 }
 
 impl AnimatedDraw {
@@ -130,6 +139,15 @@ impl AnimatedDraw {
     pub(crate) fn transform(&self) -> Mat4 {
         self.transform
     }
+}
+
+/// The pose of an animated body, as it goes to the GPU.
+pub(crate) struct Pose<'w> {
+    /// Skinning matrices, one per joint.
+    pub(crate) joints: &'w [Mat4],
+    pub(crate) morph_weights: &'w [f32],
+    /// Changes whenever the pose does.
+    pub(crate) rev: u64,
 }
 
 impl FrameLists {
@@ -186,12 +204,28 @@ impl FrameLists {
             );
         }
         self.animated.clear();
-        self.animated
-            .extend(world.animated_entities().map(|(&id, e)| AnimatedDraw {
+        self.morph_weights.clear();
+        for (&id, e) in world.animated_entities() {
+            let from = self.morph_weights.len();
+            self.morph_weights
+                .extend_from_slice(&e.animator.shown_morph_weights());
+            self.animated.push(AnimatedDraw {
                 id,
                 space: e.space(),
                 transform: e.transform(),
-            }));
+                joints: e.animator.shared_skin_matrices(),
+                pose_rev: e.animator.pose_rev(),
+                morphs: from..self.morph_weights.len(),
+            });
+        }
+    }
+
+    /// Let go of the parts shared with the world, once the frame is drawn:
+    /// the world then writes the next poses in place, where a part still
+    /// held would make it start a new one for each.
+    pub(crate) fn release(&mut self) {
+        self.animated.clear();
+        self.morph_weights.clear();
     }
 }
 
@@ -270,6 +304,16 @@ impl<'w> Scene<'w> {
     /// Every animated body, in the order the world keeps them.
     pub(crate) fn animated(&self) -> &'w [AnimatedDraw] {
         &self.lists.animated
+    }
+
+    /// The pose of one of [`Self::animated`], or `None` while it has no
+    /// final pose.
+    pub(crate) fn pose(&self, body: &'w AnimatedDraw) -> Option<Pose<'w>> {
+        Some(Pose {
+            joints: body.joints.as_deref()?,
+            morph_weights: &self.lists.morph_weights[body.morphs.clone()],
+            rev: body.pose_rev,
+        })
     }
 
     /// Every look on a body that shows.
@@ -395,10 +439,6 @@ macro_rules! lookups {
 }
 
 lookups! {
-    // For the pose upload alone (the joints and morph weights of each
-    // body): the passes take the frame's list, `Scene::animated`.
-    fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
-
     // Land and water.
     fn voxel_terrain(&self) -> Option<&'w crate::voxel_terrain::VoxelTerrain>;
     fn water(&self) -> Option<&'w crate::water::Water>;
