@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.380 (2026-12-16)
+
+- The drawing code takes nothing of the world any more: the land's rules, the poses of animated bodies, the voxel land and the water are all brought over before a frame is drawn. No picture changes; it is the last step before frames can be drawn on a thread of their own
+
 ## 0.379 (2026-12-16)
 
 - Draw waterfalls with GPU-driven curtains, spray and mist. Give still pools a moving current and foam.
