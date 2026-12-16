@@ -450,7 +450,7 @@ fn still_surface(
 ) -> Option<f32> {
     still.iter().find_map(|(_, w)| {
         let depth = w.depth_at(p.x, p.z).filter(|d| *d > 0.0)?;
-        let level = w.level();
+        let level = w.surface_at(p.x, p.z)?;
         (p.y > level - depth - BURIED_M && p.y < level + 3.0).then_some(level)
     })
 }
