@@ -47,7 +47,15 @@ pub(crate) struct Part {
 
 impl Part {
     #[allow(clippy::too_many_arguments)]
-    fn vert(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], wind: f32, tint: f32, occ: f32) -> u32 {
+    pub(super) fn vert(
+        &mut self,
+        p: Vec3,
+        n: Vec3,
+        uv: [f32; 2],
+        wind: f32,
+        tint: f32,
+        occ: f32,
+    ) -> u32 {
         self.verts.push(VegVertex {
             p,
             n,
@@ -467,6 +475,26 @@ pub const BARK_STRIPS: u32 = 16;
 /// Bark strips side by side in one row of the bark atlas.
 pub const BARK_COLS: u32 = 8;
 
+pub(super) fn branch_frames(pts: &[Vec3]) -> Vec<(Vec3, Vec3)> {
+    let n = pts.len();
+    // Parallel-transport frames.
+    let tans: Vec<Vec3> = (0..n)
+        .map(|i| (pts[(i + 1).min(n - 1)] - pts[i.saturating_sub(1)]).normalize_or(UP))
+        .collect();
+    let (mut nx, mut ny) = perp_basis(tans[0]);
+    let mut frames = Vec::with_capacity(n);
+    for i in 0..n {
+        if i > 0 {
+            let q = Quat::from_rotation_arc(tans[i - 1], tans[i]);
+            nx = q * nx;
+            ny = tans[i].cross(nx).normalize();
+            nx = ny.cross(tans[i]).normalize();
+        }
+        frames.push((nx, ny));
+    }
+    frames
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tube(
     part: &mut Part,
@@ -482,21 +510,7 @@ fn tube(
     if n < 2 {
         return;
     }
-    // Parallel-transport frames.
-    let tans: Vec<Vec3> = (0..n)
-        .map(|i| (b.pts[(i + 1).min(n - 1)] - b.pts[i.saturating_sub(1)]).normalize_or(UP))
-        .collect();
-    let (mut nx, mut ny) = perp_basis(tans[0]);
-    let mut frames = Vec::with_capacity(n);
-    for i in 0..n {
-        if i > 0 {
-            let q = Quat::from_rotation_arc(tans[i - 1], tans[i]);
-            nx = q * nx;
-            ny = tans[i].cross(nx).normalize();
-            nx = ny.cross(tans[i]).normalize();
-        }
-        frames.push((nx, ny));
-    }
+    let frames = branch_frames(&b.pts);
     let r0 = b.rad[0];
     let wraps = ((TAU * r0) / 0.55).round().max(1.0);
     let wrap_width = (TAU * r0.max(0.02)) / wraps;
@@ -1008,7 +1022,7 @@ const BARK_FAR: [[f32; 3]; 8] = [
 ];
 
 #[allow(clippy::too_many_arguments)]
-fn far_push(
+pub(super) fn far_push(
     part: &mut Part,
     p: Vec3,
     n: Vec3,
@@ -1075,10 +1089,9 @@ fn far_trunk(
     }
 }
 
-/// Unit icosphere (one subdivision): vertices and triangles.
-fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+pub(super) fn icosahedron() -> (Vec<Vec3>, [[u32; 3]; 20]) {
     let t = (1.0 + 5f32.sqrt()) / 2.0;
-    let mut v: Vec<Vec3> = [
+    let v: Vec<Vec3> = [
         (-1.0, t, 0.0),
         (1.0, t, 0.0),
         (-1.0, -t, 0.0),
@@ -1117,6 +1130,12 @@ fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
         [8, 6, 7],
         [9, 8, 1],
     ];
+    (v, faces)
+}
+
+/// Unit icosphere (one subdivision): vertices and triangles.
+fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    let (mut v, faces) = icosahedron();
     let mut mid = std::collections::HashMap::new();
     let mut out = Vec::new();
     let mut m = |a: u32, b: u32, v: &mut Vec<Vec3>| -> u32 {

@@ -247,6 +247,9 @@ jobs:
       - name: "high_walk (Curved bridge and lower road)"
         run: python3 tools/verify.py high_walk --frames 4 --width 640 --height 360
 
+      - name: "great_tree (A crossing between two living trees)"
+        run: python3 tools/verify.py great_tree --frames 8 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

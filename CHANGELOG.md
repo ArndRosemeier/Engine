@@ -7,6 +7,18 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.378 (2026-12-16)
+
+- Starting a program that makes trees no longer hangs now and then: the plant textures are built on two plain threads, because building them inside a parallel job could make a worker wait for itself
+
+## 0.377 (2026-12-16)
+
+- Walk through a crystal city on fourteen great trees. Plan a terrace around a leaning trunk and cross the gorge on 27 bridges.
+
+## 0.376 (2026-12-16)
+
+- Plan monumental trees without a GPU, then grow detailed bark and seasonal crowns at three levels of detail
+
 ## 0.375 (2026-12-16)
 
 - The drawing code reads no entity of the world any more: the renderer keeps a small record per entity (texture, material, space) that sync writes; sync brings the lists of what each pass draws up to date itself; what is hidden (unseen things, rooms the camera cannot see into) reaches the passes as a per-frame list. Step A of stage 3 of the core refactor: no change to the picture or to games

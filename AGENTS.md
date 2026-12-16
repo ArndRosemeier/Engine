@@ -403,6 +403,29 @@ Build and index on the worker. On the owner thread use
 `world.spawn_prepared(deck)` and attach a fixed body. See
 `examples/high_walk` for rails and branching ribs attached to the edges.
 
+### Trees carrying a terrace
+
+Plan once on a worker. Use the same placement for the tree and its local
+landing. Keep the floor collider on the deck. Swap only the visual tree.
+
+```rust,no_run
+use engine::{prelude::*, tree::TreeLod, vegetation::great_tree::{self, GreatTree}};
+# fn build() -> EngineResult<()> {
+let (plan, site) = GreatTree { seed: 73, height: 154., heading_deg: 90. }
+    .plan_for_terrace().map_err(|why| EngineError::InvalidValue(why.into()))?;
+let landing = plan.landing();
+let approach = landing.deck + landing.out * 15.;
+let inner_edge = site.center + landing.out * (site.opening_radius + 0.45);
+let mesh = great_tree::mesh(&plan, TreeLod::Hero)?.prepare();
+# Ok(()) }
+```
+
+Use `plan()` for an isolated landing. A full terrace uses `plan_for_terrace()`
+to raise the low branches. Keep the deck outside the opening around the
+leaning trunk. See `examples/great_tree` for the worker handoff, several
+bridges per terrace and floor and collision checks through furnished bays.
+Use `engine_procgen::great_tree` directly for layout tools without graphics.
+
 ### Walkable stone architecture
 
 ```rust,no_run
@@ -603,7 +626,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Swamp trees: bald cypresses on hugely flared, fluted feet, shrouded in curtains of grey Spanish moss that end above the water (`TreeSpecies::BaldCypress`, with `Decay::fen()`) | `examples/vegetation` (`ENGINE_VEG_NEW=13`) |
 | Butterflies, songbirds that lift off, fireflies, midges, moths round lamps (small ambient life) | `examples/critters` |
 | A loading screen that never stutters, however long a loading step takes | `examples/loading_screen` |
-| Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `engine/src/rng.rs` |
+| Seeded random numbers and hashes that are the same on every machine (`rng::SplitMix64`, `rng::hash2i`, `rng::smoothstep`) | `procgen/src/rng.rs` |
 | A result built on a background thread and picked up later without a hitch (`parallel::Job`, `parallel::spawn_background`) | `engine/src/parallel.rs` |
 | Reading a debug switch the engine's way: one meaning of on/off, typos stop the run (`env::flag`, `env::number`, `env::verify_run`) | README "Environment variables" |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
@@ -612,6 +635,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Round stone towers, lighthouses, columns and spires: whole, sheared clean along a slanted plane, or snapped off (Architecture::tower, Tower, Shear) | `examples/masonry_towers` |
 | Bodies of water that are not lakes: a water spirit, a jet, a wave, an ooze made of blobs that melt together, refracting and foaming (FxLiquid, LiquidBlob) | `examples/liquid_shapes` |
 | Curved walkways, railings and branching supports | `examples/high_walk` |
+| Monumental trees with permanent terrace anchors | `examples/great_tree` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

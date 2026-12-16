@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "engine",
+    "procgen",
     "examples/hello_mesh",
     "examples/occlusion_city",
     "examples/procedural_caves",
@@ -69,6 +70,7 @@ members = [
     "examples/masonry_towers",
     "examples/liquid_shapes",
     "examples/high_walk",
+    "examples/great_tree",
 ]
 default-members = ["engine"]
 

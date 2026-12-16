@@ -14,6 +14,7 @@
 //! draws a whole tree.
 
 mod atlas;
+pub mod great_tree;
 mod grow;
 mod hedge;
 mod ivy;
@@ -860,12 +861,15 @@ mod tests {
             let m = tree_model(s, 1).expect("tree grows");
             let (near, mid, far) = (m.near.face_count(), m.mid.face_count(), m.far.face_count());
             assert!(near > mid && mid > far, "{s:?}: {near} > {mid} > {far}");
-            // A willow's far level is a few curtain cards (it weeps far off too).
-            let max_far = if s == TreeSpecies::Willow { 1100 } else { 700 };
+            // Both weeping leaves and Spanish moss keep textured curtain
+            // cards in the distance. Other species use a plain crown hull.
+            let curtains =
+                species::species_cfg(Kind::Tree(s), 1).card_mode == species::CardMode::Hang;
+            let max_far = if curtains { 1100 } else { 700 };
             assert!(far < max_far, "{s:?} far hull has {far} faces");
             assert!((4.5..25.0).contains(&m.height), "{s:?} height {}", m.height);
             assert!(m.near.albedo().is_some());
-            assert_eq!(m.far.albedo().is_none(), s != TreeSpecies::Willow, "{s:?}");
+            assert_eq!(m.far.albedo().is_some(), curtains, "{s:?}");
             let (lo, hi) = m.near.bounds().expect("bounds");
             assert!(lo.y < 0.0 && hi.y > 4.0, "{s:?} spans the ground up");
         }

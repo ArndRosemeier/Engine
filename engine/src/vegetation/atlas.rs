@@ -48,7 +48,17 @@ pub(crate) fn atlas() -> &'static Atlas {
 }
 
 fn build() -> Atlas {
-    let ((bark_col, bark_nrm), leaves) = rayon::join(bark_textures, leaf_atlas);
+    // Two plain threads, never `rayon::join`: this runs while `atlas()`
+    // holds its once-lock, and trees are made on rayon's workers
+    // (`build_all`). A worker waiting in a join here takes other waiting
+    // work meanwhile, another tree for one, which asks for the atlas on the
+    // same thread and waits for itself: the program hung at start, now and
+    // then. A thread that only waits for its own thread takes nothing.
+    let ((bark_col, bark_nrm), leaves) = std::thread::scope(|s| {
+        let bark = s.spawn(bark_textures);
+        let leaves = leaf_atlas();
+        (bark.join().expect("bark textures"), leaves)
+    });
     let mut color = leaves;
     color.extend_from_slice(&bark_col);
     let mut normal = Vec::with_capacity((ATLAS_W * ATLAS_H * 4) as usize);
