@@ -253,7 +253,8 @@ impl Renderer {
 
         self.mark_scene(pass, stamp, SceneMark::Terrain);
         let mut bound_read_only = None;
-        for (id, anim) in sc.animated_entities() {
+        for anim in sc.animated() {
+            let id = &anim.id;
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }

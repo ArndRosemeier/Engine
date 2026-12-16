@@ -841,7 +841,8 @@ impl Renderer {
         // Cutouts write depth exactly once in the shaded pass. Keep the
         // fragment-less prepass for solid surfaces, including the face.
         pass.set_pipeline(&self.skinned.depth_prepass_solid);
-        for (id, anim) in sc.animated_entities() {
+        for anim in sc.animated() {
+            let id = &anim.id;
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }

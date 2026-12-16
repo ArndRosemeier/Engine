@@ -29,7 +29,7 @@ use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
 use crate::world::{AnimatedEntity, DecalDraw, Entity, EntityId, World};
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use std::sync::Arc;
 
 /// Decals farther than this from the camera are not drawn (the reach of
@@ -62,6 +62,27 @@ pub(crate) struct FrameLists {
     environment_spaces: Vec<SpaceId>,
     /// Every portal with where its openings stand.
     doorways: Doorways,
+    /// Every animated body, in the order the world keeps them.
+    animated: Vec<AnimatedDraw>,
+}
+
+/// An animated body as the passes need it: which one, and where. Its pose
+/// is on the GPU by the time a pass draws.
+#[derive(Clone, Copy)]
+pub(crate) struct AnimatedDraw {
+    pub(crate) id: EntityId,
+    space: SpaceId,
+    transform: Mat4,
+}
+
+impl AnimatedDraw {
+    pub(crate) fn space(&self) -> SpaceId {
+        self.space
+    }
+
+    pub(crate) fn transform(&self) -> Mat4 {
+        self.transform
+    }
 }
 
 impl FrameLists {
@@ -96,6 +117,13 @@ impl FrameLists {
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
         world.doorways_into(&mut self.doorways);
+        self.animated.clear();
+        self.animated
+            .extend(world.animated_entities().map(|(&id, e)| AnimatedDraw {
+                id,
+                space: e.space(),
+                transform: e.transform(),
+            }));
     }
 }
 
@@ -175,6 +203,11 @@ impl<'w> Scene<'w> {
     /// Every crowd, with its agents as they stood when the lists were filled.
     pub(crate) fn crowds(&self) -> &'w [CrowdFrame] {
         &self.lists.crowds
+    }
+
+    /// Every animated body, in the order the world keeps them.
+    pub(crate) fn animated(&self) -> &'w [AnimatedDraw] {
+        &self.lists.animated
     }
 
     /// Every look on a body that shows.
@@ -283,6 +316,8 @@ lookups! {
     // Entity records.
     fn entity(&self, id: EntityId) -> EngineResult<&'w Entity>;
     fn entities(&self) -> impl Iterator<Item = (EntityId, &'w Entity)>;
+    // For the pose upload alone (the joints and morph weights of each
+    // body): the passes take the frame's list, `Scene::animated`.
     fn animated_entities(&self) -> impl Iterator<Item = (&'w EntityId, &'w AnimatedEntity)>;
 
     // Doorways: an opening is never drawn as a mesh. (Which openings a
