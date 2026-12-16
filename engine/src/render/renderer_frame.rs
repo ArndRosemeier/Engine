@@ -974,7 +974,7 @@ impl Renderer {
             );
         }
         self.cpu_spans.mark("world.crowd", &mut t);
-        self.begin_instance_cull_frame(world);
+        self.begin_instance_cull_frame(vw);
         if self.shadow.encode_horizon(encoder) {
             self.gpu_stats.terrain_horizon_rebuilds += 1;
         }
@@ -1017,12 +1017,19 @@ impl Renderer {
         let live = vw.living_in();
         // Finer spans inside world.collect_draws (their own clock).
         let mut td = std::time::Instant::now();
-        let scene_rows = self.sync_gpu_scene(world, live);
+        let scene_rows = self.sync_gpu_scene(world, vw, live);
         self.cpu_spans.mark("draws.gpu_scene", &mut td);
-        self.mega_active = self.sync_mega_instances(world, live);
+        self.mega_active = self.sync_mega_instances(world, vw, live);
         self.cpu_spans.mark("draws.mega", &mut td);
         // (Its own spans: draws.opaque, draws.others, draws.transparent.)
-        self.collect_draws(world, live, true, scene_rows.is_some(), self.mega_active);
+        self.collect_draws(
+            world,
+            vw,
+            live,
+            true,
+            scene_rows.is_some(),
+            self.mega_active,
+        );
         td = std::time::Instant::now();
         if live == SpaceId::DEFAULT && self.voxel.is_drawing() {
             self.voxel
