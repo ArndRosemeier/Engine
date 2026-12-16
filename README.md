@@ -1791,6 +1791,12 @@ a selected target: a marked name shows at any distance and keeps room for
 its chevron in a crowd (`.mark_size(points)`; `Label` is a component, so
 `world.get_mut::<Label>(id)` marks and unmarks it). `engine::hud::chevron`
 draws the same chevron anywhere on an egui painter (for a target without a name).
+`.look(NameLook)` says a second fact without changing the colour (a mob's
+rank beside its level colour): `NameLook::PLAIN.scale(1.2).bold(true)
+.edge(rgb(230, 190, 90), 2.0).glow(2.0)` draws bigger, heavier letters with a
+thin dark line and a gold edge round them; `.italic(true)` slants them. Edge
+and glow are points at a 14 point name and grow with the text; the skinned
+target frame takes the same look (`Target::name_look`).
 `world.float_text(point, "+10",
 rgb(255, 215, 60))` rises and fades over a second: damage numbers, pickups.
 `world.screen_point(point, width, height)` gives where any world point shows
