@@ -344,7 +344,7 @@ impl Renderer {
             .iter()
             .copied()
             .filter(|&id| {
-                entity_in_space(sc, id, space)
+                entity_in_space(&self.draw_records, sc, id, space)
                     && self
                         .gpu_meshes
                         .get(&id)
@@ -522,7 +522,7 @@ impl Renderer {
         };
         for (source, &id) in mesh_sources.iter().enumerate() {
             let group = (source / SHADOW_GROUP) as u32;
-            if !entity_in_space(sc, id, vw.living_in()) {
+            if !entity_in_space(&self.draw_records, sc, id, vw.living_in()) {
                 continue;
             }
             let gpu = self
@@ -548,7 +548,7 @@ impl Renderer {
             }
         }
         for &prototype in &self.shadow_batch_sources {
-            if !entity_in_space(sc, prototype, vw.living_in()) {
+            if !entity_in_space(&self.draw_records, sc, prototype, vw.living_in()) {
                 continue;
             }
             let batch = self
@@ -1025,7 +1025,7 @@ impl Renderer {
                 .rebuilds
                 .note(crate::rebuilds::Table::BatchJobs);
             let gpu_batches = &self.gpu_instance_batches;
-            let in_space = sc.draw_membership(space);
+            let in_space = draw_membership(&self.draw_records, sc, space);
             mega.sync_ranges_only(&self.device, &self.queue, stamp, |id| {
                 if in_space(id) {
                     gpu_batches
@@ -1110,7 +1110,7 @@ impl Renderer {
                 bind_key,
                 geom_page: gpu.geometry.page,
                 material_slot,
-                visible: entity_in_space(sc, prototype, space),
+                visible: entity_in_space(&self.draw_records, sc, prototype, space),
                 centre: local.centre.into(),
                 radius: local.radius,
                 index_count: u32::try_from(gpu.opaque_index_count)
@@ -1218,7 +1218,7 @@ impl Renderer {
         self.sources_are_current();
 
         let mut t = std::time::Instant::now();
-        let in_space = sc.draw_membership(space);
+        let in_space = draw_membership(&self.draw_records, sc, space);
         let frustum = self.frustum;
         let visible = |gpu: &GpuMesh| {
             gpu.instance_count > 0
@@ -1286,6 +1286,7 @@ impl Renderer {
                 self.draw_custom.push(draw);
             }
         }
+        drop(in_space);
         self.cpu_spans.mark("draws.others", &mut t);
         self.sort_transparent(sc, space, frustum_cull);
         self.cpu_spans.mark("draws.transparent", &mut t);

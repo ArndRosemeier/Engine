@@ -53,7 +53,7 @@ impl Renderer {
             });
         let mut draws: Vec<OpaqueDraw<'_>> = Vec::new();
         for &id in &self.draw_opaque {
-            if !entity_in_space(sc, id, space) {
+            if !entity_in_space(&self.draw_records, sc, id, space) {
                 continue;
             }
             let occlusion = main_cull.occlusion_slot(id);
@@ -92,7 +92,7 @@ impl Renderer {
             });
         }
         for &prototype in &self.batch_opaque {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);
@@ -704,7 +704,7 @@ impl Renderer {
         }
         let mut bound_solid: Option<bool> = None;
         for &id in self.draw_opaque.iter().filter(|_| bundles.is_none()) {
-            if !entity_in_space(sc, id, space) {
+            if !entity_in_space(&self.draw_records, sc, id, space) {
                 continue;
             }
             if phase == PrepassPhase::Seen
@@ -750,7 +750,7 @@ impl Renderer {
             );
         }
         for &prototype in self.batch_opaque.iter().filter(|_| bundles.is_none()) {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);
@@ -812,7 +812,7 @@ impl Renderer {
             );
         }
         for &prototype in &self.batch_terrain {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);

@@ -476,7 +476,7 @@ impl Renderer {
             .chain(&self.source_terrain)
             .copied()
             .filter(|&id| {
-                entity_in_space(sc, id, space)
+                entity_in_space(&self.draw_records, sc, id, space)
                     && self.gpu_meshes.get(&id).is_some_and(|g| near_box(g.bounds))
             })
             .collect();
@@ -486,7 +486,7 @@ impl Renderer {
             .chain(&self.batch_source_terrain)
             .copied()
             .filter(|&id| {
-                entity_in_space(sc, id, space)
+                entity_in_space(&self.draw_records, sc, id, space)
                     && self
                         .gpu_instance_batches
                         .get(&id)

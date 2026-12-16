@@ -33,6 +33,7 @@ use crate::reflections::ReflectionProbe;
 use crate::view::View;
 use crate::world::{AnimatedEntity, DecalDraw, EntityId, World};
 use glam::{Mat4, Vec3};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Decals farther than this from the camera are not drawn (the reach of
@@ -67,6 +68,43 @@ pub(crate) struct FrameLists {
     doorways: Doorways,
     /// Every animated body, in the order the world keeps them.
     animated: Vec<AnimatedDraw>,
+    /// What the camera's view leaves out.
+    hidden: Hidden,
+}
+
+/// What is not drawn: the things made unseen, and what stands in rooms the
+/// camera cannot see into. Copied from the world only when one of the two
+/// changed there (`World::draw_vis_rev`), which is seldom.
+#[derive(Default)]
+struct Hidden {
+    /// The world (how often it was reset) and its `draw_vis_rev` the sets
+    /// were copied at.
+    made_for: Option<(u64, u64)>,
+    /// Drawn in no pass of any view.
+    unseen: HashSet<EntityId>,
+    /// In a room the camera cannot see into.
+    in_hidden_rooms: HashSet<EntityId>,
+}
+
+/// Whether a thing is left out of a scene's view: what a frame worker
+/// needs of the scene to choose what it draws.
+#[derive(Clone, Copy)]
+pub(crate) struct Sight<'w> {
+    hidden: &'w Hidden,
+    /// Rooms the camera cannot see into are drawn all the same.
+    every_room: bool,
+}
+
+impl Sight<'_> {
+    /// Not drawn in this scene: unseen, or in a room nobody sees into.
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.hidden.unseen.contains(&id) || self.room_hidden(id)
+    }
+
+    /// In a room this scene's view cannot see into.
+    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
+        !self.every_room && self.hidden.in_hidden_rooms.contains(&id)
+    }
 }
 
 /// An animated body as the passes need it: which one, and where. Its pose
@@ -120,6 +158,19 @@ impl FrameLists {
         self.environment_spaces.clear();
         self.environment_spaces.extend(world.environment_spaces());
         world.doorways_into(&mut self.doorways);
+        let made_for = Some((world.generation(), world.draw_vis_rev()));
+        if self.hidden.made_for != made_for {
+            world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
+            self.hidden.made_for = made_for;
+        } else if crate::render::scene_check() {
+            let (mut unseen, mut in_hidden_rooms) = (HashSet::new(), HashSet::new());
+            world.hidden_into(&mut unseen, &mut in_hidden_rooms);
+            assert!(
+                unseen == self.hidden.unseen && in_hidden_rooms == self.hidden.in_hidden_rooms,
+                "ENGINE_SCENE_CHECK: what is hidden changed in the world without a new \
+                 draw_vis_rev"
+            );
+        }
         self.animated.clear();
         self.animated
             .extend(world.animated_entities().map(|(&id, e)| AnimatedDraw {
@@ -245,6 +296,35 @@ impl<'w> Scene<'w> {
     pub(crate) fn portal_plane(&self, id: EntityId) -> EngineResult<PortalPlane> {
         self.lists.doorways.plane(id)
     }
+
+    /// What this scene's view leaves out.
+    pub(crate) fn sight(&self) -> Sight<'w> {
+        Sight {
+            hidden: &self.lists.hidden,
+            every_room: self.tables.every_room,
+        }
+    }
+
+    /// Not drawn in this scene: unseen, or in a room nobody sees into.
+    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
+        self.sight().not_drawn(id)
+    }
+
+    /// In a room this scene's view cannot see into.
+    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
+        self.sight().room_hidden(id)
+    }
+
+    /// Changes whenever what [`Self::not_drawn`] says may have changed.
+    /// A scene of every room never has the number of the camera's scene.
+    pub(crate) fn draw_vis_rev(&self) -> u64 {
+        let (_, rev) = self
+            .lists
+            .hidden
+            .made_for
+            .expect("the frame's lists are filled");
+        rev ^ (u64::from(self.tables.every_room) << 63)
+    }
 }
 
 impl<'w> Tables<'w> {
@@ -274,27 +354,6 @@ impl<'w> Tables<'w> {
     /// only be made in `render/audit.rs`, so no pass can call this.
     pub(crate) fn world_for(&self, _key: crate::render::Diagnostics) -> &'w World {
         self.world
-    }
-
-    /// Not drawn in this scene: unseen, or in a room nobody sees into.
-    pub(crate) fn not_drawn(&self, id: EntityId) -> bool {
-        self.world.is_unseen(id) || self.room_hidden(id)
-    }
-
-    /// In a room this scene's view cannot see into.
-    pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
-        !self.every_room && self.world.room_hidden(id)
-    }
-
-    /// Changes whenever what [`Self::not_drawn`] says may have changed.
-    /// A scene of every room never has the number of the camera's scene.
-    pub(crate) fn draw_vis_rev(&self) -> u64 {
-        self.world.draw_vis_rev() ^ (u64::from(self.every_room) << 63)
-    }
-
-    /// Whether an entity is drawn in `space` in this scene.
-    pub(crate) fn draw_membership(&self, space: SpaceId) -> impl Fn(EntityId) -> bool + Sync + 'w {
-        self.world.draw_membership(space, self.every_room)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Rooms and openings on the World: see [`crate::rooms`].
 
-use super::{EntityId, SpaceId, World};
+use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
 
@@ -130,7 +130,22 @@ impl World {
     }
 
     pub(crate) fn room_hidden(&self, id: EntityId) -> bool {
-        self.hidden_rooms(false)(id)
+        self.hidden_rooms()(id)
+    }
+
+    /// What the camera's view leaves out, as two sets (emptied first):
+    /// everything unseen, and everything in a room the camera cannot see
+    /// into. They hold until [`Self::draw_vis_rev`] changes.
+    pub(crate) fn hidden_into(
+        &self,
+        unseen: &mut std::collections::HashSet<EntityId>,
+        in_hidden_rooms: &mut std::collections::HashSet<EntityId>,
+    ) {
+        unseen.clear();
+        unseen.extend(self.unseen.iter().copied());
+        in_hidden_rooms.clear();
+        let hidden = self.hidden_rooms();
+        in_hidden_rooms.extend(self.entity_rooms.keys().copied().filter(|&id| hidden(id)));
     }
 
     /// Draw `id` in no pass, or again (`false`): no colour, depth, shadow
@@ -166,10 +181,9 @@ impl World {
             .wrapping_add(self.unseen_rev.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
-    /// `every_room`: for a view that is not the camera's (a reflection
-    /// probe), which sees every room.
-    fn hidden_rooms(&self, every_room: bool) -> impl Fn(EntityId) -> bool + Sync + '_ {
-        let active = self.rooms.enabled && self.rooms.computed && !every_room;
+    /// Whether a thing stands in a room the camera cannot see into.
+    fn hidden_rooms(&self) -> impl Fn(EntityId) -> bool + '_ {
+        let active = self.rooms.enabled && self.rooms.computed;
         let rooms = &self.entity_rooms;
         let visible = &self.rooms.visible;
         move |id| {
@@ -177,22 +191,6 @@ impl World {
                 && rooms
                     .get(&id)
                     .is_some_and(|r| visible.get(r.0 as usize) == Some(&false))
-        }
-    }
-
-    /// Borrow just the immutable tables needed by the frame workers.
-    pub(crate) fn draw_membership(
-        &self,
-        space: SpaceId,
-        every_room: bool,
-    ) -> impl Fn(EntityId) -> bool + Sync + '_ {
-        let entities = &self.entities;
-        let hidden = self.hidden_rooms(every_room);
-        let unseen = &self.unseen;
-        move |id| {
-            entities.get(&id).expect("draw source is live").space() == space
-                && !hidden(id)
-                && !unseen.contains(&id)
         }
     }
 }
@@ -275,10 +273,27 @@ mod tests {
         assert!(world.room_hidden(sofa), "looking away");
         // A reflection probe's scene draws every room; the camera's does not.
         let vw = world.view();
-        let sc = crate::scene::Tables::new(&world, &vw);
-        assert!(sc.not_drawn(sofa) && !sc.draw_membership(sc.view().living_in())(sofa));
+        let mut lists = crate::scene::FrameLists::default();
+        lists.fill(&world, &vw);
+        let sc = crate::scene::Scene::new(&world, &vw, &lists);
+        assert!(sc.not_drawn(sofa) && sc.room_hidden(sofa));
         let all = sc.every_room();
-        assert!(!all.not_drawn(sofa) && all.draw_membership(sc.view().living_in())(sofa));
+        assert!(!all.not_drawn(sofa) && !all.room_hidden(sofa));
+        // Unseen is left out of every view, and the frame's lists follow
+        // the world when they are filled again.
+        world.set_unseen(sofa, true).unwrap();
+        world.set_room_culling(false);
+        let vw = world.view();
+        lists.fill(&world, &vw);
+        let sc = crate::scene::Scene::new(&world, &vw, &lists);
+        assert!(sc.not_drawn(sofa) && !sc.room_hidden(sofa));
+        assert!(sc.every_room().not_drawn(sofa));
+        world.set_unseen(sofa, false).unwrap();
+        world.set_room_culling(true);
+        let vw = world.view();
+        lists.fill(&world, &vw);
+        let sc = crate::scene::Scene::new(&world, &vw, &lists);
+        assert!(sc.not_drawn(sofa) && sc.room_hidden(sofa));
 
         // The building goes: its rooms go, the sofa is drawn again.
         world.despawn(tower);
@@ -372,7 +387,9 @@ mod tests {
         // A scene of every room (a probe's view) never has the number of
         // the camera's scene, and making one changes nothing in the world.
         let vw = world.view();
-        let sc = crate::scene::Tables::new(&world, &vw);
+        let mut lists = crate::scene::FrameLists::default();
+        lists.fill(&world, &vw);
+        let sc = crate::scene::Scene::new(&world, &vw, &lists);
         assert_ne!(sc.draw_vis_rev(), sc.every_room().draw_vis_rev());
         assert_eq!(sc.draw_vis_rev(), world.draw_vis_rev());
         let r4 = world.room_vis_rev();

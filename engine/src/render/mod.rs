@@ -473,6 +473,11 @@ impl DrawRecord {
     }
 }
 
+/// `ENGINE_SCENE_CHECK=1`: the renderer's and the scene's self-checks run.
+pub(crate) fn scene_check() -> bool {
+    renderer_gpu_sync::scene_check()
+}
+
 impl Renderer {
     /// The record of an entity in a draw list (every one has been synced).
     fn record(&self, id: EntityId) -> DrawRecord {
@@ -1560,8 +1565,31 @@ fn parallel_draw_list(len: usize) -> bool {
     len >= 2048 && crate::parallel::frame_pool().threads() > 1
 }
 
-fn entity_in_space(sc: Scene<'_>, id: EntityId, space: SpaceId) -> bool {
-    sc.draw_membership(space)(id)
+/// Whether an entity of a draw list is drawn in `space` in this scene.
+fn entity_in_space(
+    records: &HashMap<EntityId, DrawRecord>,
+    sc: Scene<'_>,
+    id: EntityId,
+    space: SpaceId,
+) -> bool {
+    draw_membership(records, sc, space)(id)
+}
+
+/// [`entity_in_space`] for many entities, and for the frame's workers.
+fn draw_membership<'a>(
+    records: &'a HashMap<EntityId, DrawRecord>,
+    sc: Scene<'a>,
+    space: SpaceId,
+) -> impl Fn(EntityId) -> bool + Sync + 'a {
+    let sight = sc.sight();
+    move |id| {
+        records
+            .get(&id)
+            .expect("a draw list entity has a draw record")
+            .space
+            == space
+            && !sight.not_drawn(id)
+    }
 }
 
 /// The GPU scene's groups as multi-draws over one of `frame`'s packed

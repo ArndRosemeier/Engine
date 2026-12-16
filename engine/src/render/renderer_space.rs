@@ -133,7 +133,7 @@ impl Renderer {
             &self.pipelines.opaque
         });
         for &id in self.draw_opaque.iter().filter(|_| direct) {
-            if !entity_in_space(sc, id, space) {
+            if !entity_in_space(&self.draw_records, sc, id, space) {
                 continue;
             }
             let entity = self.record(id);
@@ -162,7 +162,7 @@ impl Renderer {
         }
         self.mark_scene(pass, stamp, SceneMark::Meshes);
         for &prototype in self.batch_opaque.iter().filter(|_| direct) {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);
@@ -200,7 +200,7 @@ impl Renderer {
         });
         if !use_cull {
             for &id in &self.draw_terrain {
-                if !entity_in_space(sc, id, space) {
+                if !entity_in_space(&self.draw_records, sc, id, space) {
                     continue;
                 }
                 let entity = self.record(id);
@@ -224,7 +224,7 @@ impl Renderer {
             }
         }
         for &prototype in &self.batch_terrain {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);
@@ -303,7 +303,7 @@ impl Renderer {
                 let (TransparentDraw::Mesh(id) | TransparentDraw::Batch(id)) = draw else {
                     unreachable!("custom materials are static meshes")
                 };
-                if !entity_in_space(sc, id, space) {
+                if !entity_in_space(&self.draw_records, sc, id, space) {
                     continue;
                 }
                 let entity = self.record(id);
@@ -443,7 +443,7 @@ impl Renderer {
                     pass.set_pipeline(transparent_pipeline);
                 }
                 TransparentDraw::Mesh(id) => {
-                    if !entity_in_space(sc, id, space) {
+                    if !entity_in_space(&self.draw_records, sc, id, space) {
                         continue;
                     }
                     let entity = self.record(id);
@@ -494,7 +494,7 @@ impl Renderer {
                     );
                 }
                 TransparentDraw::Batch(prototype) => {
-                    if !entity_in_space(sc, prototype, space) {
+                    if !entity_in_space(&self.draw_records, sc, prototype, space) {
                         continue;
                     }
                     let entity = self.record(prototype);
@@ -546,7 +546,7 @@ impl Renderer {
             &self.water.blend
         });
         for &id in &self.draw_water {
-            if !entity_in_space(sc, id, space) {
+            if !entity_in_space(&self.draw_records, sc, id, space) {
                 continue;
             }
             let entity = self.record(id);
@@ -572,7 +572,7 @@ impl Renderer {
             );
         }
         for &prototype in &self.batch_water {
-            if !entity_in_space(sc, prototype, space) {
+            if !entity_in_space(&self.draw_records, sc, prototype, space) {
                 continue;
             }
             let entity = self.record(prototype);
