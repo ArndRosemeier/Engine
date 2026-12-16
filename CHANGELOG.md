@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.368 (2026-12-16)
+
+- Damp caves: GroundLayers::with_damp_under_land wets the rock under the land in patches, glossy in the torchlight, with puddles in the floors' hollows
+
 ## 0.367 (2026-12-16)
 
 - Water in caves and under roofs no longer mirrors or glows with the open sky: its sky light and reflections are dimmed by how much sky reaches it, as lit surfaces are.

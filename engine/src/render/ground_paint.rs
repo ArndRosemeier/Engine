@@ -50,7 +50,7 @@ struct ParamsUniform {
     /// Per layer: the largest loose stones' size (m).
     stone_size: [[f32; 4]; QUADS],
     /// The rock under the land (crate::ground_paint::UnderLand): walls
-    /// layer, floors layer, 1 when set.
+    /// layer, floors layer, 1 when set, and how damp it is (0..1).
     under_land: [f32; 4],
 }
 
@@ -732,7 +732,7 @@ impl GroundPaintGpu {
                     }
                 }
                 if let Some(u) = l.under_land() {
-                    p.under_land = [u.walls as f32, u.floors as f32, 1.0, 0.0];
+                    p.under_land = [u.walls as f32, u.floors as f32, 1.0, l.under_land_damp()];
                 }
                 for (i, c) in l.crops().iter().enumerate() {
                     if let Some(c) = c {

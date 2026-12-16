@@ -2902,6 +2902,26 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             n = normalize(mix(n, s.n, k));
             roughness = mix(roughness, s.orh.y, k);
         }
+        // A damp cave (GroundLayers::with_damp_under_land): its own seep, since
+        // rain never reaches it. Wet in broad patches, darker and glossy so the
+        // lamps shine on it; on the floors water stands in the hollows.
+        if ul > 0.0 && gp.under_land.w > 0.0 {
+            let damp = gp.under_land.w * ul;
+            let patches = value3(p * vec3<f32>(0.22, 0.5, 0.22) + vec3<f32>(seed, 2.7, 8.1)) * 0.7
+                + value3(p * 0.9 + vec3<f32>(4.3, seed, 1.9)) * 0.3;
+            let wet = damp * smoothstep(0.62 - 0.4 * damp, 0.85 - 0.3 * damp, patches);
+            let porous = smoothstep(0.2, 0.6, roughness);
+            base *= mix(1.0, 0.5, wet * porous);
+            roughness = mix(roughness, min(roughness, 0.3), wet);
+            n = normalize(mix(n, n0, wet * 0.35));
+            let level = damp * smoothstep(0.88, 0.98, n0.y) * mix(0.55, 1.0, patches);
+            let water = puddle_water(p.xz + vec2<f32>(seed * 3.1), 0.0, false, level);
+            if water > 0.0 {
+                n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), water));
+                roughness = mix(roughness, 0.03, water);
+                base *= mix(1.0, 0.75, water);
+            }
+        }
     }
 
     // The sward: where grass blades grow, the ground takes their colour as
