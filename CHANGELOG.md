@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.361 (2026-12-16)
+
+- The step that takes the world's changes reads its settings from the frame's View too (50 reads: instance submit, render origin, the live space, torch, time, shadows, light, camera, wind, vsync, grass reach, texture detail), so one frame uses one set of settings from sync to the last pass. The renderer now asks the world only for things, not for settings. The picture is unchanged (14 reference examples, pixel for pixel).
+
 ## 0.360 (2026-12-16)
 
 - Open water carries wind waves between the swell and ripples. Reflections fade before the end of their reach.
