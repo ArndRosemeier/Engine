@@ -814,7 +814,7 @@ clicks, and `RagdollSettings { max_active, get_up_after, .. }`: beyond
 
 **Rooms (indoor culling):** describe interiors as rooms (boxes, optionally
 rotated) joined by openings (doors, windows, holes):
-`let r = world.add_room(Room::new(center, half), owner)?`,
+`let r = world.add_room(Room::new(center, half))?`,
 `world.add_opening(Opening::rect(r, None, bottom_center, normal, w, h), open)?`
 (`None` is the outside), then `world.set_room(entity, Some(r))` or
 `set_room_by_position(entity)`. Each frame only rooms the camera can see
@@ -825,6 +825,16 @@ them. `set_opening_open` changes an opening at runtime. Buildings made with
 windows are open, and a wall or door that breaks becomes a new opening.
 `room_count()` and `set_room_culling(false)` to compare. See
 `examples/interiors`.
+
+Use `world.set_lamp_room(lamp, Some(r))?` to omit a hidden room's lamps
+before shadow selection. Mark outdoor-only scenery with
+`world.set_exterior(id, true)?`. Keep walls, shared floors and equipment
+unassigned. Assign instanced geometry per prototype, with a separate
+batch for each room. A streamed furnished town owns its rooms and doorway
+handles in `SpawnedTown`. Its doors start open so games can add moving leaves.
+For large static landmarks, `mesh.spatial_parts(48., 0.1)` returns a local
+offset, a centred mesh and a small-detail flag for each part. Prepare
+the parts on a worker and transform the offset by the original placement.
 
 **Reflections:** glossy surfaces (chrome, glass, wet streets, polished
 floors) reflect what is around them. Screen-space reflections are on by
@@ -2761,6 +2771,7 @@ The pull request check `python tools/bump_version.py --check` verifies the
 ## Testing
 
 ```bash
+python tools/check.py                       # the check before every merge (below)
 python tools/test.py                        # essential tests, every build
 python tools/test.py --full                 # every test and the doc examples, on demand
 ENGINE_GPU_TESTS=1 python tools/test.py --full   # also the GPU checks
@@ -2772,15 +2783,17 @@ games. Each has a budget of 10 ms, which `tools/test.py` measures (a test
 over it needs `// Over budget: <reason>` above its `#[test]`). The others are
 marked `#[ignore = "full"]` and run only on demand, with no budget, as do the
 doc examples and the verify runs of the examples. All essential tests together
-have a CI budget of 2 minutes of running time (building them does not count):
-`tools/test.py` fails past it, so CI time cannot creep up unnoticed.
+have a budget of 2 minutes of running time (building them does not count):
+`tools/test.py` fails past it, so test time cannot creep up unnoticed.
 
-Warnings are errors in this workspace. The `ci` check runs formatting,
-clippy (`-D warnings`, every example included) on Windows and Linux and the essential
-tests on Linux for every pull request and push, in about 2 minutes; the essential tests
-on Windows, the full tests and the verify runs run when the workflow is started by
-hand ("Run workflow"), with the Rust version pinned in
-`.github/workflows/ci.yml`; raise it on purpose and fix the new lints. Screenshots work headless (for example
+Warnings are errors in this workspace. Tests run where the work is done, not on
+GitHub (since 2026-12-17): before every merge to main, `python tools/check.py`
+runs formatting, clippy (`-D warnings`, every example included) for Linux and for
+Windows (`--target x86_64-pc-windows-gnu`, with the target and MinGW installed),
+the essential tests and the version check. The `ci` workflow runs only when
+started by hand ("Run workflow"): the essential tests on Windows, the full tests
+and the verify runs, with the Rust version pinned in `.github/workflows/ci.yml`
+(1.97.0); a newer local Rust may bring new lints: fix them. Screenshots work headless (for example
 under Xvfb with a software Vulkan driver), which is how renders are checked
 without a GPU.
 
@@ -2788,7 +2801,7 @@ without a GPU.
 
 A verify run plays a program headless-friendly for a fixed number of frames
 on a fixed time step, so two runs give the same result, and writes what
-happened into a folder. It is how an agent (or CI) checks that a change
+happened into a folder. It is how an agent checks that a change
 works:
 
 ```bash
@@ -2862,8 +2875,8 @@ A normal run only counts the checks (`world.failed_checks()` lists failures);
 a verify run fails when any check was ever false and names the first failing
 frame. The `physics` example checks that no piece sinks into the ground; that
 check found a bug where a boulder rolling along a collision-tile seam fell
-through the terrain. The `verify` CI job runs `hello_mesh` and `physics` this
-way on a software GPU.
+through the terrain. The `verify` job of the ci workflow (by hand) runs `hello_mesh`, `physics` and
+the other examples this way on a software GPU.
 
 ## Materials in depth
 

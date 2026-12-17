@@ -255,6 +255,7 @@ impl World {
         self.sim_poses.remove(&id);
         self.entity_names.remove(&id);
         self.forget_ragdoll(id);
+        self.rooms.exterior.remove(&id);
         self.entity_rooms.remove(&id);
         if self.unseen.remove(&id) {
             self.unseen_rev += 1;
@@ -272,7 +273,7 @@ impl World {
         }
         let (children, lamps) = self.hierarchy.forget(id);
         for lamp in lamps {
-            self.lamps.remove(&lamp);
+            self.remove_lamp(lamp);
         }
         for child in children {
             self.despawn(child);

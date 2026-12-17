@@ -12,6 +12,7 @@ pub struct Ring {
     pub center: Vec3,
     mouths: Vec<[Vec3; 2]>,
     inner: f32,
+    stair: bool,
 }
 
 fn angle(d: Vec3) -> f32 {
@@ -27,6 +28,7 @@ impl Ring {
             center: site.center,
             mouths: vec![],
             inner: site.opening_radius + 0.45,
+            stair: false,
         }
     }
 
@@ -36,8 +38,19 @@ impl Ring {
         }
         self.mouths.push(edge);
     }
+    /// Leave room on the inside of the promenade for the winding stair.
+    pub fn reserve_stair(&mut self) -> (Vec3, f32) {
+        let r = self.inner + 2.25;
+        self.stair = true;
+        (self.center, r)
+    }
+
+    fn lane_radius(&self) -> f32 {
+        self.inner + if self.stair { 6.2 } else { 3.6 }
+    }
+
     pub fn lane(&self, angle: f32) -> Vec3 {
-        self.center + radial(angle) * (self.inner + 3.6)
+        self.center + radial(angle) * self.lane_radius()
     }
     pub fn check(&self, clear: &impl Fn(Vec3) -> bool) -> bool {
         [-1.25, 0., 1.25].into_iter().all(|off| {
@@ -78,7 +91,8 @@ impl Ring {
                     let t = k as f32 / steps as f32;
                     let axis = radial(start + sweep * t);
                     let r0 = if t < 0.5 { b } else { next }.distance(self.center);
-                    let r = 34.5 + (r0 - 34.5) * (1. - 2. * t).powi(4);
+                    let outer = if self.stair { 37. } else { 34.5 };
+                    let r = outer + (r0 - outer) * (1. - 2. * t).powi(4);
                     if k == 0 {
                         b
                     } else if k == steps {
@@ -115,7 +129,10 @@ impl Ring {
         inner.push(inner[0]);
         rail(w, &inner)?;
         self.inlay(w)?;
-        life::gardens(w, self)
+        if !self.stair {
+            life::gardens(w, self)?;
+        }
+        Ok(())
     }
 
     fn bays(
@@ -138,7 +155,8 @@ impl Ring {
         for j in 0..n {
             let a = start + sweep * (j as f32 + 0.5) / n as f32;
             let dir = radial(a);
-            let center = self.center + dir * (self.inner + 11.).max(26.);
+            let center =
+                self.center + dir * (self.lane_radius() + 5.85).max(self.inner + 11.).max(26.);
             let style = 17 * id + arc * 3 + j;
             if w.design.style == crate::Style::Arbor {
                 w.aisles.push((self.lane(a), center + dir * 5.8));

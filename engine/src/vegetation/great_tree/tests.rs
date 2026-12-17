@@ -18,7 +18,7 @@ fn detail_changes_cost_but_keeps_the_landing_and_bark_strip() {
         (TreeLod::Far, 16_000),
     ] {
         let mut wood = Part::default();
-        wood::build(&mut wood, &plan, level);
+        wood::build(&mut wood, plan.limbs(), level);
         let mut leaves = Part::default();
         let mut core = Part::default();
         crown::build(&mut leaves, &mut core, &plan, level);

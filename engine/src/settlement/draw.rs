@@ -17,10 +17,12 @@ use crate::error::EngineResult;
 use crate::lod::LodId;
 use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial};
 use crate::place::Place;
+use crate::rooms::{Opening, OpeningId, Room, RoomId};
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
 use crate::vegetation::{Ivy, IvyGrowth, IvyModel};
 use crate::world::World;
 use crate::world::{ColliderBox, EntityId};
+use std::sync::Arc;
 
 /// The texgen layer a building material is drawn with.
 pub fn material_layer(mat: BuildingMat) -> Layer {
@@ -315,6 +317,8 @@ pub struct TownPiece {
     pub weather: f32,
     /// A building's inside: no moss or rain stains, drawn only near.
     pub inside: bool,
+    /// Index into TownPlan::buildings for one independently culled interior.
+    pub house: Option<usize>,
 }
 
 /// The town's buildings and fixtures cut into square cells `cell` metres
@@ -377,13 +381,34 @@ pub fn town_pieces_with(
             let origin = [ox, height(ox, oz), oz];
             let mut near = BuildingMesh::default();
             let mut far = BuildingMesh::default();
-            let mut inner = BuildingMesh::default();
-            for b in plan.buildings.iter().filter(|b| key(b.cx, b.cz) == (i, j)) {
+            let mut inner = Vec::new();
+            for (index, b) in plan
+                .buildings
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| key(b.cx, b.cz) == (i, j))
+            {
                 if interiors && b.form == BuildingForm::Framed && super::interior::enterable(b) {
                     near.append(&super::building::open_building_mesh(b, origin, true, dress));
                     let inside =
                         super::interior::plan_interior(b, super::interior::InteriorUse::Own);
-                    inner.append(&super::interior::interior_mesh(&inside, b, origin, dress));
+                    let centre = [b.cx, height(b.cx, b.cz), b.cz];
+                    let mesh = super::interior::interior_mesh(&inside, b, centre, dress);
+                    for (k, near) in split_by_mat(&mesh)
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, n)| !n.index.is_empty())
+                    {
+                        inner.push(TownPiece {
+                            origin: centre,
+                            mat: BuildingMat::ALL[k],
+                            near,
+                            far: BuildingMesh::default(),
+                            weather: 0.,
+                            inside: true,
+                            house: Some(index),
+                        });
+                    }
                 } else {
                     near.append(&building_mesh_with(b, origin, true, dress));
                 }
@@ -446,21 +471,9 @@ pub fn town_pieces_with(
                     far,
                     weather: 0.0,
                     inside: false,
+                    house: None,
                 })
-                .chain(
-                    split_by_mat(&inner)
-                        .into_iter()
-                        .enumerate()
-                        .filter(|(_, n)| !n.index.is_empty())
-                        .map(|(k, near)| TownPiece {
-                            origin,
-                            mat: BuildingMat::ALL[k],
-                            near,
-                            far: BuildingMesh::default(),
-                            weather: 0.0,
-                            inside: true,
-                        }),
-                )
+                .chain(inner)
                 .collect()
         })
         .collect();
@@ -508,6 +521,7 @@ pub fn town_pieces_with(
                         far,
                         weather: 1.0,
                         inside: false,
+                        house: None,
                     })
                     .collect()
             })
@@ -545,30 +559,63 @@ pub fn town_pieces_with(
                         far,
                         weather: 0.6,
                         inside: false,
+                        house: None,
                     })
                     .collect()
             })
             .collect();
         pieces.extend(per_cell.into_iter().flatten());
     }
-    // The harbour: quay and piers, one piece per material round the quay's middle.
     if let Some(h) = &plan.harbour {
         let [qx, qz] = super::geom2::poly_centroid(&h.quay);
         let origin = [qx, height(qx, qz), qz];
-        let near = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, true));
-        let far = split_by_mat(&super::harbour::harbour_mesh(h, height, origin, false));
-        for (k, (near, far)) in near.into_iter().zip(far).enumerate() {
-            if !near.index.is_empty() || !far.index.is_empty() {
-                pieces.push(TownPiece {
+        let mut tiles = std::collections::BTreeMap::new();
+        for (lod, detail) in [true, false].into_iter().enumerate() {
+            let mesh = super::harbour::harbour_mesh(h, height, origin, detail);
+            for tri in mesh.index.chunks_exact(3) {
+                let centre = tri
+                    .iter()
+                    .map(|&v| Vec3::from_array(mesh.position[v as usize]))
+                    .sum::<Vec3>()
+                    / 3.;
+                let (i, j) = key(qx + centre.x as f64, qz + centre.z as f64);
+                let k = mesh.mat[tri[0] as usize] as usize;
+                let entry = tiles.entry((i, j, k)).or_insert_with(|| {
+                    let x = (i as f64 + 0.5) * cell;
+                    let z = (j as f64 + 0.5) * cell;
+                    (
+                        [x, height(x, z), z],
+                        [BuildingMesh::default(), BuildingMesh::default()],
+                    )
+                });
+                let (at, levels) = entry;
+                let dst = &mut levels[lod];
+                for &v in tri {
+                    let v = v as usize;
+                    dst.index.push(dst.position.len() as u32);
+                    dst.position.push(std::array::from_fn(|axis| {
+                        (mesh.position[v][axis] as f64 + origin[axis] - at[axis]) as f32
+                    }));
+                    dst.normal.push(mesh.normal[v]);
+                    dst.uv.push(mesh.uv[v]);
+                    dst.mat.push(mesh.mat[v]);
+                    dst.tint.push(mesh.tint[v]);
+                }
+            }
+        }
+        pieces.extend(
+            tiles
+                .into_iter()
+                .map(|((_, _, k), (origin, [near, far]))| TownPiece {
                     origin,
                     mat: BuildingMat::ALL[k],
                     near,
                     far,
-                    weather: 0.0,
+                    weather: 0.,
                     inside: false,
-                });
-            }
-        }
+                    house: None,
+                }),
+        );
     }
     pieces
 }
@@ -758,7 +805,10 @@ pub fn spawn_town_with(
     look: TownLook,
 ) -> EngineResult<Vec<LodId>> {
     let mut spawned = SpawnedTown::default();
-    for set in prepared_sets(plan, height, look)? {
+    for mut set in prepared_sets(plan, height, look)? {
+        // This convenience API returns only LOD handles. The streamed
+        // API owns rooms and their portals through SpawnedTown.
+        set.house = None;
         set.spawn(world, &mut spawned)?;
     }
     Ok(spawned.sets)
@@ -782,6 +832,14 @@ fn prepared_sets(
         look.dress && look.hens,
         look.interiors,
     );
+    let rooms: Vec<_> = plan
+        .buildings
+        .iter()
+        .map(|b| {
+            (look.interiors && b.form == BuildingForm::Framed && super::interior::enterable(b))
+                .then(|| Arc::new(HouseRoom::new(b)))
+        })
+        .collect();
     let mut sets: Vec<PreparedSet> = pieces
         .into_par_iter()
         .map(|p| {
@@ -819,7 +877,9 @@ fn prepared_sets(
                 let far = far.prepare();
                 vec![(near, TOWN_NEAR), (far, TOWN_FAR)]
             };
-            Ok(PreparedSet::new(levels, place(p.origin), pane))
+            let mut set = PreparedSet::new(levels, place(p.origin), pane);
+            set.house = p.house.and_then(|i| rooms[i].clone().map(|r| (i, r)));
+            Ok(set)
         })
         .collect::<EngineResult<_>>()?;
     if look.dress {
@@ -840,7 +900,8 @@ fn prepared_sets(
 struct PreparedSet {
     levels: Vec<(PreparedMesh, f32)>,
     place: Place,
-    /// A plain mesh that casts no shadow (the sun comes in through it).
+    house: Option<(usize, Arc<HouseRoom>)>,
+    /// Glass casts no shadow (the sun comes in through it).
     pane: bool,
     vertices: usize,
 }
@@ -859,7 +920,11 @@ pub struct PreparedTown {
 pub struct SpawnedTown {
     /// The LOD sets (pieces, insides, ivy).
     pub sets: Vec<LodId>,
-    /// The window panes seen from inside (plain entities).
+    /// Interior rooms by building index, released with the town.
+    pub rooms: std::collections::BTreeMap<usize, RoomId>,
+    /// Sill centres and door portals, open until a moving door takes over.
+    pub doors: Vec<(Vec3, OpeningId)>,
+    /// Additional plain entities owned by the application.
     pub panes: Vec<EntityId>,
     /// The collider boxes.
     pub solids: Vec<ColliderBox>,
@@ -871,6 +936,10 @@ impl SpawnedTown {
         for id in self.sets.drain(..) {
             world.despawn_lod(id);
         }
+        for (_, room) in std::mem::take(&mut self.rooms) {
+            world.remove_room(room);
+        }
+        self.doors.clear();
         for e in self.panes.drain(..) {
             world.despawn(e);
         }
@@ -955,6 +1024,48 @@ pub fn prepare_town(
     town
 }
 
+/// One room for all connected storeys. The facade and roof stay outside
+/// the culling group. Openings use the same local axes as the house mesh.
+struct HouseRoom {
+    room: Room,
+    openings: Vec<([Vec3; 4], bool)>,
+}
+
+impl HouseRoom {
+    fn new(b: &super::town::TownBuilding) -> Self {
+        let shape = house_shape(b);
+        let point = |a: f64, y: f64, v: f64| {
+            Vec3::new(
+                (b.cx + b.angle.cos() * a + b.vx * v) as f32,
+                (b.floor_y + y) as f32,
+                (b.cz + b.angle.sin() * a + b.vz * v) as f32,
+            )
+        };
+        let mut openings = Vec::new();
+        for level in &shape.storeys {
+            for w in &level.walls {
+                let (da, dv) = (w.a1 - w.a0, w.b1 - w.b0);
+                let len = da.hypot(dv);
+                let p =
+                    |s: f64, t: f64| point(w.a0 + s * da / len, level.y0 + t, w.b0 + s * dv / len);
+                for o in &w.opens {
+                    openings.push((
+                        [p(o.s0, o.t0), p(o.s1, o.t0), p(o.s1, o.t1), p(o.s0, o.t1)],
+                        o.door,
+                    ));
+                }
+            }
+        }
+        let h = shape.top * 0.5;
+        let room = Room::new(
+            point(0., h, 0.),
+            Vec3::new(b.hu as f32, h as f32, b.hv as f32),
+        )
+        .rotated(glam::Quat::from_rotation_y(-b.angle as f32));
+        Self { room, openings }
+    }
+}
+
 impl PreparedSet {
     fn new(levels: Vec<(PreparedMesh, f32)>, place: Place, pane: bool) -> Self {
         let vertices = levels.iter().map(|l| l.0.vertex_count()).sum();
@@ -962,25 +1073,43 @@ impl PreparedSet {
             levels,
             place,
             pane,
+            house: None,
             vertices,
         }
     }
 
     /// Into the world; what it made is added to `into`.
     fn spawn(self, world: &mut World, into: &mut SpawnedTown) -> EngineResult<()> {
-        if self.pane {
-            // (A plain mesh, so it casts no shadow: the sun comes in through it.)
-            for (mesh, _) in self.levels {
-                let e = world.place_prepared(mesh, self.place)?;
-                world.set_casts_shadow(e, false)?;
-                into.panes.push(e);
+        let id = world.spawn_lod_prepared(self.levels)?;
+        into.sets.push(id);
+        world.set_lod_places(id, &[self.place])?;
+        world.set_lod_detail_unload(id, true)?;
+        if self.pane || self.house.is_some() {
+            let room = if let Some((index, house)) = self.house {
+                Some(if let Some(&r) = into.rooms.get(&index) {
+                    r
+                } else {
+                    let r = world.add_room(house.room)?;
+                    into.rooms.insert(index, r);
+                    for &(corners, door) in &house.openings {
+                        let op = world.add_opening(Opening::door(r, None, corners), true)?;
+                        if door {
+                            into.doors.push(((corners[0] + corners[1]) * 0.5, op));
+                        }
+                    }
+                    r
+                })
+            } else {
+                None
+            };
+            for e in world.lod_levels(id)? {
+                if self.pane {
+                    world.set_casts_shadow(e, false)?;
+                }
+                if room.is_some() {
+                    world.set_room(e, room)?;
+                }
             }
-        } else {
-            let id = world.spawn_lod_prepared(self.levels)?;
-            into.sets.push(id);
-            world.set_lod_places(id, &[self.place])?;
-            // Close-ups off the graphics card while the camera is far.
-            world.set_lod_detail_unload(id, true)?;
         }
         Ok(())
     }
@@ -1223,12 +1352,17 @@ mod tests {
             assert!(calls < 100_000, "the hand-over never ends");
         }
         assert!(calls > 20, "handed over in {calls} calls: no slices");
-        // (spawn_town_with does not return its panes: the entity count covers them.)
+        // All panes are owned by the LOD sets.
         assert_eq!(spawned.sets.len(), sets.len());
-        assert!(!spawned.panes.is_empty(), "no panes seen from inside");
+        assert!(
+            spawned.panes.is_empty(),
+            "panes must use distance-limited LODs"
+        );
+        assert!(!spawned.rooms.is_empty() && !spawned.doors.is_empty());
         assert_eq!(spawned.solids.len(), boxes.len());
         assert_eq!(world.entity_count() - start, entities);
         spawned.despawn(&mut world);
+        assert_eq!(world.room_count(), (0, 0, 0));
         assert_eq!(world.entity_count(), start, "the town left entities behind");
     }
 

@@ -89,6 +89,7 @@ struct Params {
     planes: [[f32; 4]; MAX_VIEWS * 6],
     /// Per view its `ViewMode`, or 3: not drawn this frame.
     modes: [[u32; 4]; MAX_VIEWS.div_ceil(4)],
+    min_radius: [[f32; 4]; MAX_VIEWS.div_ceil(4)],
 }
 
 const SKIP: u32 = 3;
@@ -122,6 +123,7 @@ struct Params {
     _pad: u32,
     planes: array<vec4<f32>, PLANES>,
     modes: array<vec4<u32>, MODES>,
+    min_radius: array<vec4<f32>, MODES>,
 };
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -141,7 +143,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     for (var v = 0u; v < p.views; v++) {
         let mode = p.modes[v / 4u][v % 4u];
-        if mode == 3u
+        if r.sphere.w < p.min_radius[v / 4u][v % 4u] || mode == 3u
             || (mode == 1u && r.fixed == 2u)
             || (mode == 2u && r.fixed != 2u)
             || (mode == 4u && r.fixed != 0u)
@@ -765,6 +767,7 @@ impl ShadowScene {
         for (v, view) in views.iter().take(MAX_VIEWS).enumerate() {
             let mode = match view {
                 Some((frustum, mode)) => {
+                    params.min_radius[v / 4][v % 4] = frustum.min_radius;
                     for (k, plane) in frustum.planes().iter().enumerate() {
                         params.planes[v * 6 + k] = plane.to_array();
                     }

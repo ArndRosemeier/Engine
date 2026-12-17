@@ -625,6 +625,8 @@ pub struct LampResources {
     /// The view each layer was last drawn with (see
     /// `World::set_lamp_shadow_refresh`).
     pub drawn: Vec<Option<Mat4>>,
+    /// A clean stationary lamp or rain layer doubles as its own cache.
+    pub clean: Vec<Option<super::shadow::StaticShadowKey>>,
 }
 
 impl LampResources {
@@ -717,14 +719,19 @@ impl LampResources {
             frame_views: Vec::new(),
             frame_ignores: Vec::new(),
             drawn: vec![None; SHADOW_LAYERS],
+            clean: vec![None; SHADOW_LAYERS],
         }
     }
 
     /// Whether layer `layer` is drawn this frame (frame `frame_no`) with
     /// view `vp`, redrawing each layer every `every` frames (staggered by
     /// layer) or at once when it last held another view; marks it drawn.
+    pub fn needs_refresh(&self, layer: usize, vp: Mat4, frame_no: u64, every: u32) -> bool {
+        layer_due(self.drawn[layer], vp, layer, frame_no, every)
+    }
+
     pub fn due(&mut self, layer: usize, vp: Mat4, frame_no: u64, every: u32) -> bool {
-        let due = layer_due(self.drawn[layer], vp, layer, frame_no, every);
+        let due = self.needs_refresh(layer, vp, frame_no, every);
         if due {
             self.drawn[layer] = Some(vp);
         }

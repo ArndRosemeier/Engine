@@ -378,7 +378,8 @@ impl ParticleEmitter {
         }
         Ok(self)
     }
-    pub(crate) fn position(self) -> Vec3 {
+    /// Birth position in world metres.
+    pub fn position(self) -> Vec3 {
         self.position
     }
     pub(crate) fn set_position(&mut self, position: Vec3) {

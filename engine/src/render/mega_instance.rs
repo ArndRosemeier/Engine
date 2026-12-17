@@ -332,6 +332,7 @@ pub(crate) struct MegaBatchInput {
     /// Local bounding sphere centre & radius.
     pub centre: [f32; 3],
     pub radius: f32,
+    pub half: [f32; 3],
     pub index_count: u32,
     pub first_index: u32,
     pub base_vertex: i32,
@@ -362,14 +363,16 @@ pub(crate) struct MegaCullParams {
     pub batch_count: u32,
     pub job_count: u32,
     pub group_base: u32,
-    pub _pad: u32,
+    pub phase: u32,
 }
 
 /// GPU-resident descriptor for one opaque instanced batch, stored in bucket
-/// order so slot `i` matches `draws[i]` directly (48 bytes).
+/// order so slot `i` matches `draws[i]` directly (64 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct MegaBatchDesc {
+    pub half: [f32; 3],
+    _align: f32,
     pub centre: [f32; 3],
     pub radius: f32,
     pub index_count: u32,
@@ -459,6 +462,8 @@ pub(crate) fn plan_mega_layout<'a>(
         plan.descs.push(MegaBatchDesc {
             centre: b.centre,
             radius: b.radius,
+            half: b.half,
+            _align: 0.,
             index_count: b.index_count,
             first_index: b.first_index,
             base_vertex: b.base_vertex,
@@ -699,7 +704,7 @@ struct MegaCullParams {
     batch_count: u32,
     job_count: u32,
     group_base: u32,
-    _pad: u32,
+    phase: u32,
 };
 
 struct DrawArgs {
@@ -718,6 +723,8 @@ struct Instance {
 };
 
 struct BatchDesc {
+    half_extent: vec3<f32>,
+    _align: f32,
     centre: vec3<f32>,
     radius: f32,
     index_count: u32,
@@ -763,6 +770,22 @@ fn reset(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let b = batches[i];
+    // First half always counts the whole frustum (for the tally) or
+    // the final shaded draws. Second half is depth only. Previous visibility
+    // is a hint: on a camera cut, slot reuse or resize a missed seed ALWAYS
+    // gets a current-frame test and recovery draw before AO.
+    let depth = params.batch_count + i;
+    var emit = true;
+    if params.phase == 1u {
+        emit = atomicLoad(&draws[i].instance_count) != 0u;
+    } else if params.phase == 2u {
+        emit = draws[depth].index_count == 0u;
+    }
+    draws[depth].index_count = select(0u, b.index_count, emit);
+    atomicStore(&draws[depth].instance_count, 0u);
+    draws[depth].first_index = b.first_index;
+    draws[depth].base_vertex = b.base_vertex;
+    draws[depth].first_instance = b.out_base;
     draws[i].index_count = b.index_count;
     atomicStore(&draws[i].instance_count, 0u);
     draws[i].first_index = b.first_index;
@@ -818,12 +841,18 @@ fn compact(
         inst.extra.x = b.material_slot;
     }
     let slot = atomicAdd(&draws[job.batch_idx].instance_count, 1u);
+    let depth = params.batch_count + job.batch_idx;
+    if draws[depth].index_count != 0u {
+        atomicAdd(&draws[depth].instance_count, 1u);
+    }
     dst[b.out_base + slot] = inst;
 }
 "#;
 
 const HIZ_TEST: &str = r#"
-    if !may_show(world_c - vec3<f32>(world_r), world_c + vec3<f32>(world_r)) {
+    let h = b.half_extent;
+    let extent = abs(model[0].xyz) * h.x + abs(model[1].xyz) * h.y + abs(model[2].xyz) * h.z;
+    if !may_show(world_c - extent, world_c + extent) {
         return;
     }
 "#;
@@ -1025,7 +1054,7 @@ impl MegaInstances {
             device,
             "mega-instance-args",
             args_capacity,
-            INDIRECT_STRIDE,
+            2 * INDIRECT_STRIDE,
             wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_DST
@@ -1465,7 +1494,7 @@ impl MegaInstances {
                 device,
                 "mega-instance-args",
                 self.args_capacity,
-                INDIRECT_STRIDE,
+                2 * INDIRECT_STRIDE,
                 wgpu::BufferUsages::INDIRECT
                     | wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::COPY_DST
@@ -1578,7 +1607,13 @@ impl MegaInstances {
         encoder: &mut wgpu::CommandEncoder,
         frustum: &Frustum,
         hiz: Option<&wgpu::BindGroup>,
+        occluding: bool,
     ) -> MegaDispatchStats {
+        let phase = if hiz.is_some() {
+            2
+        } else {
+            u32::from(occluding)
+        };
         let batch_count = u32::try_from(self.plan.descs.len()).expect("mega batches exceed u32");
         if batch_count == 0 {
             return MegaDispatchStats::default();
@@ -1626,7 +1661,7 @@ impl MegaInstances {
                 batch_count,
                 job_count,
                 group_base: 0,
-                _pad: 0,
+                phase,
             },
         );
         let mut chunks: Vec<u32> = Vec::with_capacity(compact_chunks);
@@ -1642,7 +1677,7 @@ impl MegaInstances {
                         batch_count,
                         job_count,
                         group_base: base,
-                        _pad: 0,
+                        phase,
                     },
                 );
                 chunks.push(chunk);
@@ -1721,6 +1756,17 @@ impl MegaInstances {
         } else {
             &self.world_groups
         }
+    }
+
+    pub fn depth_groups(&self, solid: bool) -> impl Iterator<Item = MultiGroup> + '_ {
+        let offset = self.plan.descs.len() as u64 * INDIRECT_STRIDE;
+        self.groups(false, solid)
+            .iter()
+            .cloned()
+            .map(move |mut group| {
+                group.offset += offset;
+                group
+            })
     }
 
     pub fn args_buf(&self) -> &wgpu::Buffer {
@@ -1839,6 +1885,7 @@ mod tests {
             visible,
             centre: [0.0, 1.0, 0.0],
             radius: 2.0,
+            half: [1.; 3],
             index_count: 36,
             first_index: 0,
             base_vertex: 0,
@@ -2373,7 +2420,7 @@ mod tests {
     #[test]
     fn gpu_structs_match_wgsl_layout() {
         assert_eq!(std::mem::size_of::<MegaCullParams>(), 112);
-        assert_eq!(std::mem::size_of::<MegaBatchDesc>(), 48);
+        assert_eq!(std::mem::size_of::<MegaBatchDesc>(), 64);
         assert_eq!(std::mem::size_of::<MegaJobRaw>(), 16);
     }
 

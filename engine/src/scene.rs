@@ -152,17 +152,16 @@ impl FrameLists {
     pub(crate) fn fill(&mut self, world: &World, view: &View) {
         let live = view.living_in();
         self.lamps.clear();
-        self.lamps
-            .extend(
-                world
-                    .lamps()
-                    .filter(|(_, _, space)| *space == live)
-                    .map(|(id, lamp, _)| {
-                        let mut lamp = *lamp;
-                        lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
-                        (id, lamp)
-                    }),
-            );
+        self.lamps.extend(
+            world
+                .lamps()
+                .filter(|(id, _, space)| *space == live && world.lamp_visible(*id))
+                .map(|(id, lamp, _)| {
+                    let mut lamp = *lamp;
+                    lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
+                    (id, lamp)
+                }),
+        );
         self.probes.clear();
         self.probes
             .extend(world.reflection_probe_slots().map(|(i, p, v)| (i, *p, v)));

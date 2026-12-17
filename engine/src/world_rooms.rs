@@ -55,10 +55,61 @@ impl World {
             }
             None => self.entity_rooms.remove(&id),
         };
-        if prev != room {
+        if self.rooms.exterior.remove(&id) || prev != room {
             self.rooms.bump_vis_rev();
         }
         Ok(())
+    }
+
+    /// Mark outdoor-only scenery. Keep enclosing walls and shared
+    /// geometry unassigned, since they are visible from either side.
+    pub fn set_exterior(&mut self, id: EntityId, exterior: bool) -> EngineResult<()> {
+        if exterior {
+            if !self.entities.contains_key(&id) && !self.animated.contains_key(&id) {
+                return Err(EngineError::UnknownEntity);
+            }
+            self.entity_rooms.remove(&id);
+            if self.rooms.exterior.insert(id) {
+                self.rooms.bump_vis_rev();
+            }
+        } else if self.rooms.exterior.remove(&id) {
+            self.rooms.bump_vis_rev();
+        }
+        Ok(())
+    }
+
+    /// Whether a room can contribute to the last computed camera view.
+    pub fn room_visible(&self, id: RoomId) -> bool {
+        !self.rooms.enabled
+            || !self.rooms.computed
+            || self.rooms.visible.get(id.0 as usize) != Some(&false)
+    }
+
+    /// Gate a lamp before ranking shadow casters and building light clusters.
+    pub fn set_lamp_room(
+        &mut self,
+        lamp: crate::lamps::LampId,
+        room: Option<RoomId>,
+    ) -> EngineResult<()> {
+        if self.lamp(lamp).is_none() {
+            return Err(EngineError::UnknownEntity);
+        }
+        if let Some(r) = room {
+            if self.room(r).is_none() {
+                return Err(EngineError::InvalidValue("no such room".into()));
+            }
+            self.rooms.lamps.insert(lamp, r);
+        } else {
+            self.rooms.lamps.remove(&lamp);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn lamp_visible(&self, lamp: crate::lamps::LampId) -> bool {
+        self.rooms
+            .lamps
+            .get(&lamp)
+            .is_none_or(|&r| self.room_visible(r))
     }
 
     /// Put an entity in the room its origin is in (or none).
@@ -115,8 +166,12 @@ impl World {
         };
         let vp = self.camera().view_projection(aspect);
         let eye = self.camera().eye();
-        let next = self.rooms.visibility(eye, vp);
-        if !self.rooms.computed || self.rooms.visible != next {
+        let (next, outside_hidden) = self.rooms.traverse(eye, vp);
+        if !self.rooms.computed
+            || self.rooms.visible != next
+            || self.rooms.outside_hidden != outside_hidden
+        {
+            self.rooms.outside_hidden = outside_hidden;
             self.rooms.visible = next;
             self.rooms.computed = true;
             self.rooms.bump_vis_rev();
@@ -144,6 +199,9 @@ impl World {
         unseen.clear();
         unseen.extend(self.unseen.iter().copied());
         in_hidden_rooms.clear();
+        if self.rooms.computed && self.rooms.enabled && self.rooms.outside_hidden {
+            in_hidden_rooms.extend(&self.rooms.exterior);
+        }
         let hidden = self.hidden_rooms();
         in_hidden_rooms.extend(self.entity_rooms.keys().copied().filter(|&id| hidden(id)));
     }
@@ -188,9 +246,10 @@ impl World {
         let visible = &self.rooms.visible;
         move |id| {
             active
-                && rooms
-                    .get(&id)
-                    .is_some_and(|r| visible.get(r.0 as usize) == Some(&false))
+                && ((self.rooms.outside_hidden && self.rooms.exterior.contains(&id))
+                    || rooms
+                        .get(&id)
+                        .is_some_and(|r| visible.get(r.0 as usize) == Some(&false)))
         }
     }
 }
@@ -205,6 +264,33 @@ mod tests {
     use crate::place::Place;
     use glam::Vec3;
     use std::sync::Arc;
+
+    #[test]
+    fn closed_room_hides_exterior_and_releases_lamps_on_reuse() {
+        let mut w = World::new();
+        let room = w.add_room(Room::new(Vec3::ZERO, Vec3::splat(2.))).unwrap();
+        let mesh = w.spawn(Mesh::box_at(Vec3::ZERO, Vec3::ONE, rgb(1, 2, 3)).unwrap());
+        w.set_exterior(mesh, true).unwrap();
+        let lamp = w.add_lamp(crate::lamps::Lamp::fire(Vec3::ZERO)).unwrap();
+        w.set_lamp_room(lamp, Some(room)).unwrap();
+        look(&mut w, Vec3::ZERO, Vec3::Z);
+        w.update_room_visibility(1.);
+        assert!(w.room_hidden(mesh) && w.lamp_visible(lamp));
+        let door = w
+            .add_opening(
+                Opening::rect(room, None, 2. * Vec3::Z - Vec3::Y, Vec3::Z, 1., 2.),
+                true,
+            )
+            .unwrap();
+        w.update_room_visibility(1.);
+        assert!(!w.room_hidden(mesh));
+        w.set_opening_open(door, false).unwrap();
+        look(&mut w, 5. * Vec3::Z, Vec3::ZERO);
+        w.update_room_visibility(1.);
+        assert!(!w.room_hidden(mesh) && !w.lamp_visible(lamp));
+        w.remove_room(room);
+        assert!(w.lamp_visible(lamp));
+    }
 
     fn look(world: &mut World, eye: Vec3, at: Vec3) {
         world.camera = Camera::look_at(eye, at);
