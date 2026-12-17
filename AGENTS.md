@@ -380,6 +380,7 @@ shader looks see the next section.
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
+| Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
@@ -403,6 +404,34 @@ assert_eq!(here.height_with(HeightQuery::CeilingAbove { y: 5., reach: 3. }), Non
 
 See [the generator contract](docs/ARCHITECTURE.md#terrain-columns) for
 overhangs, sample spacing and the difference from live collision.
+
+### Rock above ground
+
+Add mass to the same signed density the near voxels use. Supply the
+highest possible elevation over each intersecting rectangle, including
+the middle of a span where neither pier touches the ground. Keep the
+rectangle test cheap. Far tiles subdivide it on workers. A painted
+world can use `GroundLayers::with_exposed_rock` to texture faces above
+the road. Use the same rock layer for the whole terrain.
+
+```rust
+use engine::glam::{Vec2, Vec3};
+use engine::stream::{WorldGenerator, HeightQuery};
+
+struct Arch;
+impl WorldGenerator for Arch {
+    fn height(&self, _: f32, _: f32) -> f32 { 0. }
+    fn density(&self, p: Vec3, ground: f32) -> f32 {
+        let ridge = (64. - p.x.abs()).min(18. - p.z.abs()).min(90. - p.y);
+        let opening = (30. - p.x.abs()).min(60. - p.y);
+        (ground - p.y).max(ridge.min(-opening))
+    }
+    fn solid_above(&self, min: Vec2, max: Vec2) -> Option<f32> {
+        (min.x < 64. && max.x > -64. && min.y < 18. && max.y > -18.).then_some(90.)
+    }
+}
+assert_eq!(Arch.height_with(0., 0., HeightQuery::CeilingAbove { y: 1., reach: 80. }), Some(60.));
+```
 
 ### A path above another path
 

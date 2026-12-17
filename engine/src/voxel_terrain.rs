@@ -141,9 +141,10 @@ pub struct FarTileKey {
     pub z: i32,
 }
 
-/// A height-field patch drawn beyond the voxels with the voxel shader, so
+/// A ground patch with optional above-ground rock drawn beyond the voxels with the voxel shader, so
 /// distant ground looks like the near ground. Vertices are packed the way
 /// the voxel renderer stores them (position, normal, exposure).
+/// Mutate vertices and bounds only via FarTileMesh::push_vertex.
 #[derive(Debug)]
 pub struct FarTileMesh {
     /// World position the vertices are relative to.
@@ -221,18 +222,15 @@ impl FarTileMesh {
             })
         };
         let origin = Vec3::new(x0, 0.0, z0);
-        let mut vertices = Vec::with_capacity(((n + 1) * (n + 1) + 4 * (n + 1)) * 5);
-        let mut min = Vec3::splat(f32::INFINITY);
-        let mut max = Vec3::splat(f32::NEG_INFINITY);
-        let mut push = |p: Vec3, normal: Vec3, bare: f32, vertices: &mut Vec<u32>| {
-            min = min.min(p + origin);
-            max = max.max(p + origin);
-            let q = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16) as u16 as u32;
-            vertices.push(p.x.to_bits());
-            vertices.push(p.y.to_bits());
-            vertices.push(p.z.to_bits());
-            vertices.push(q(normal.x) | (q(normal.y) << 16));
-            vertices.push(q(normal.z) | (q(bare) << 16));
+        let size = n as f32 * cell;
+        let mut mesh = Self {
+            origin,
+            vertices: Vec::with_capacity(((n + 1) * (n + 1) + 4 * (n + 1)) * 5),
+            indices: Vec::with_capacity(n * n * 6 + 4 * n * 6),
+            min: Vec3::splat(f32::INFINITY),
+            max: Vec3::splat(f32::NEG_INFINITY),
+            footprint: [x0, z0, x0 + size, z0 + size],
+            water: None,
         };
         let normal_at = |x: usize, z: usize| {
             let dx = h(x + 2, z + 1) - h(x, z + 1);
@@ -242,10 +240,9 @@ impl FarTileMesh {
         for z in 0..=n {
             for x in 0..=n {
                 let p = Vec3::new(x as f32 * cell, h(x + 1, z + 1), z as f32 * cell);
-                push(p, normal_at(x, z), bare_at(x + 1, z + 1), &mut vertices);
+                mesh.push_vertex(p, normal_at(x, z), bare_at(x + 1, z + 1));
             }
         }
-        let mut indices = Vec::with_capacity(n * n * 6 + 4 * n * 6);
         let row = (n + 1) as u32;
         for z in 0..n as u32 {
             for x in 0..n as u32 {
@@ -254,7 +251,7 @@ impl FarTileMesh {
                 let c = a + row;
                 let d = c + 1;
                 // Counter-clockwise seen from above (front faces up).
-                indices.extend_from_slice(&[a, c, b, b, c, d]);
+                mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
             }
         }
         // Skirts: each edge gets a copy of its vertices pushed down, joined
@@ -266,10 +263,10 @@ impl FarTileMesh {
             (0..=n).rev().map(|z| (0, z)).collect(),
         ];
         for edge in edges.iter() {
-            let base = (vertices.len() / 5) as u32;
+            let base = mesh.vertex_count() as u32;
             for &(x, z) in edge {
                 let p = Vec3::new(x as f32 * cell, h(x + 1, z + 1) - skirt, z as f32 * cell);
-                push(p, normal_at(x, z), bare_at(x + 1, z + 1), &mut vertices);
+                mesh.push_vertex(p, normal_at(x, z), bare_at(x + 1, z + 1));
             }
             for i in 0..n {
                 let (x, z) = edge[i];
@@ -280,19 +277,24 @@ impl FarTileMesh {
                 let bot1 = bot0 + 1;
                 // Edges run the same way round the tile, so this winding
                 // faces outward on all four.
-                indices.extend_from_slice(&[top0, top1, bot0, top1, bot1, bot0]);
+                mesh.indices
+                    .extend_from_slice(&[top0, top1, bot0, top1, bot1, bot0]);
             }
         }
-        let size = n as f32 * cell;
-        Self {
-            origin,
-            vertices,
-            indices,
-            min,
-            max,
-            footprint: [x0, z0, x0 + size, z0 + size],
-            water: None,
-        }
+        mesh
+    }
+
+    pub(crate) fn push_vertex(&mut self, p: Vec3, normal: Vec3, bare: f32) {
+        self.min = self.min.min(p + self.origin);
+        self.max = self.max.max(p + self.origin);
+        let q = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16) as u16 as u32;
+        self.vertices.extend_from_slice(&[
+            p.x.to_bits(),
+            p.y.to_bits(),
+            p.z.to_bits(),
+            q(normal.x) | (q(normal.y) << 16),
+            q(normal.z) | (q(bare) << 16),
+        ]);
     }
 
     /// Add the water that stands on this ground: `levels` is the surface

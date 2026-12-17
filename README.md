@@ -261,7 +261,11 @@ after `keep_seconds`.
 under a bridge or the ceiling over a path. For repeated probes at one
 location, `TerrainColumn` caches the base and enumerates floors and
 ceilings from the same density used to generate the rock. Use
-`solid_above(min, max)` for rock extending above the voxel margin.
+[`solid_above(min, max)`](AGENTS.md#rock-above-ground) for rock above
+ground. This bound lets distant tiles preserve the underside of an arch
+and the view through it using the same density as nearby voxels.
+`GroundLayers::with_exposed_rock(layer)` gives exposed surfaces a texture
+set so road and field paint stays on the base.
 See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
 and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
 
@@ -277,7 +281,7 @@ never stalls:
 - diggable voxel ground in blocks around the camera (3 x 3 blocks of 128 m by
   default). Digging works as usual; edits are kept when a block unloads, come
   back when you return and go into save files;
-- height tiles from there to `view_distance` (6 km), coarser with distance,
+- height tiles with sparse 3D rock from there to `view_distance` (6 km), coarser with distance,
   drawn with the voxel shader so far ground matches near ground;
 - tiles (128 m) populated out to `content_distance` (1.2 km): in `populate`,
   `tile.place(model, place)` puts down a model (a LOD set you spawned once

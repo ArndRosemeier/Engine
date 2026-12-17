@@ -67,6 +67,8 @@ pub struct GroundLayers {
     means: [[f32; 6]; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
+    /// Mutate only via GroundLayers::with_exposed_rock.
+    exposed_rock: Option<usize>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
     under_land_damp: f32,
 }
@@ -559,6 +561,7 @@ impl GroundLayers {
             tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
             means,
             under_land: None,
+            exposed_rock: None,
             under_land_damp: 0.0,
             scatter: Vec::new(),
         })
@@ -663,6 +666,25 @@ impl GroundLayers {
         self.stones[layer] = Some(stones);
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// Give exposed voxel surfaces (including rock above the base and
+    /// excavations) a texture set and faceted shading. Walls and floors below ground still
+    /// take precedence. Without a layer, exposed rock uses terrain colour.
+    pub fn with_exposed_rock(mut self, layer: usize) -> EngineResult<Self> {
+        if layer >= self.layers.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: exposed rock layer {layer} of {}",
+                self.layers.len()
+            )));
+        }
+        self.exposed_rock = Some(layer);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    pub fn exposed_rock(&self) -> Option<usize> {
+        self.exposed_rock
     }
 
     /// The rock under the land: cave walls and floors wear these layers
@@ -1129,6 +1151,23 @@ mod tests {
 
         let zero_density = ScatterRule::new(ScatterKind::Leaf).density(0.0);
         assert!(!zero_density.is_active());
+    }
+
+    #[test]
+    fn exposed_rock_uses_a_checked_layer_and_keeps_cave_layers() {
+        let base = GroundLayers::new(vec![dummy_set(), dummy_set()])
+            .unwrap()
+            .with_under_land(UnderLand {
+                walls: 0,
+                floors: 1,
+            })
+            .unwrap();
+        assert_eq!(base.exposed_rock(), None);
+        assert!(base.clone().with_exposed_rock(2).is_err());
+        let rock = base.clone().with_exposed_rock(0).unwrap();
+        assert_ne!(rock.rev(), base.rev());
+        assert_eq!(rock.exposed_rock(), Some(0));
+        assert_eq!(rock.under_land(), base.under_land());
     }
 
     #[test]
