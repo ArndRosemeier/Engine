@@ -282,7 +282,9 @@ impl MipGen {
             }
             src = dst;
         }
+        let t = std::time::Instant::now();
         queue.submit(Some(encoder.finish()));
+        super::uploads::cost::add(super::uploads::cost::Part::Submits, t);
     }
 }
 

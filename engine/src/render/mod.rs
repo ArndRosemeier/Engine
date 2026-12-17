@@ -53,6 +53,7 @@ pub(crate) mod taa;
 mod terrain_pipeline;
 mod terrain_shadow;
 pub(crate) mod texcomp;
+mod uploads;
 mod voxel_terrain;
 
 /// The `top` largest groups of live buffers and textures by label, for the
@@ -1216,6 +1217,11 @@ pub struct Renderer {
     skinned_reach: HashMap<usize, Arc<skinned::SkinReach>>,
     /// Models met for the first time, prepared on a background thread.
     skin_prep: crate::parallel::Beside<(usize, skinned::SkinTier), skinned::SkinPrep>,
+    /// Maps of models that wait for their first drawing, brought up a few
+    /// per frame ahead of them (see [`uploads`]).
+    skin_warm: HashMap<(usize, skinned::SkinTier), uploads::MapWarmUp>,
+    /// This frame's budget for first uploads (see [`uploads`]).
+    uploads: uploads::UploadBudget,
     /// Characters' maps, one GPU copy per content (see [`material::MapCache`]).
     skinned_maps: material::MapCache,
     /// Keeps the GPU mip generator registered for this device.

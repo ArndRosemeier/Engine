@@ -290,6 +290,7 @@ pub fn upload_map(
     map: &AlbedoMap,
     kind: MapKind,
 ) -> wgpu::Texture {
+    let began = std::time::Instant::now();
     let gpu_mips = super::mipgen::get(device);
     let level_count = if gpu_mips.is_some() {
         mip_level_count(map.width, map.height)
@@ -335,19 +336,22 @@ pub fn upload_map(
             &[]
         },
     });
+    use super::uploads::cost;
     if let Some(gen) = gpu_mips {
         // Level 0 only; the GPU draws the smaller ones (no CPU work per texel).
         write_level(queue, &texture, 0, map.width, map.height, &map.rgba);
+        cost::add(cost::Part::Write, began);
+        let t = std::time::Instant::now();
         gen.generate(device, queue, &texture, kind);
+        cost::add(cost::Part::Mips, t);
         // Stored as BC7 where the GPU can: a quarter of the memory.
-        if let Some(packed) = gen
+        let t = std::time::Instant::now();
+        let packed = gen
             .bc7
             .as_ref()
-            .and_then(|bc| bc.compress(device, queue, &texture, kind))
-        {
-            return packed;
-        }
-        return texture;
+            .and_then(|bc| bc.compress(device, queue, &texture, kind));
+        cost::add(cost::Part::Pack, t);
+        return packed.unwrap_or(texture);
     }
     for (level, (w, h, data)) in levels.iter().enumerate() {
         write_level(queue, &texture, level as u32, *w, *h, data);
@@ -691,14 +695,8 @@ impl GpuMaterial {
         albedo: Option<&AlbedoMap>,
         maps: &MaterialMaps,
     ) -> (Self, Vec<Arc<SharedMap>>) {
-        let mut get =
-            |map: Option<&AlbedoMap>, kind| map.map(|m| cache.get(device, queue, m, kind));
-        let held: [Option<Arc<SharedMap>>; 4] = [
-            get(albedo, MapKind::Color),
-            get(maps.normal.as_ref(), MapKind::Normal),
-            get(maps.orm.as_ref(), MapKind::Data),
-            get(maps.emissive.as_ref(), MapKind::Color),
-        ];
+        let held: [Option<Arc<SharedMap>>; 4] = map_slots(albedo, maps)
+            .map(|slot| slot.map(|(map, kind)| cache.get(device, queue, map, kind)));
         let views = [0, 1, 2, 3].map(|i| held[i].as_ref().map(|m| &m.view));
         let material = Self::from_views(device, layout, sampler, neutral, views, Some(maps));
         (material, held.into_iter().flatten().collect())
@@ -770,6 +768,21 @@ impl GpuMaterial {
     }
 }
 
+/// The maps a material samples, in the order of its bindings: albedo,
+/// normal, ORM, emissive. The one list of them, for the material and for
+/// whoever brings its maps up ahead of it.
+pub fn map_slots<'a>(
+    albedo: Option<&'a AlbedoMap>,
+    maps: &'a MaterialMaps,
+) -> [Option<(&'a AlbedoMap, MapKind)>; 4] {
+    [
+        albedo.map(|m| (m, MapKind::Color)),
+        maps.normal.as_ref().map(|m| (m, MapKind::Normal)),
+        maps.orm.as_ref().map(|m| (m, MapKind::Data)),
+        maps.emissive.as_ref().map(|m| (m, MapKind::Color)),
+    ]
+}
+
 /// One uploaded map that several materials share (see [`MapCache`]).
 pub struct SharedMap {
     pub view: wgpu::TextureView,
@@ -829,6 +842,14 @@ impl MapCache {
         }
         self.maps.insert(key, Arc::downgrade(&m));
         m
+    }
+
+    /// The GPU copy of `map` if one is in use, without uploading.
+    pub fn held(&mut self, map: &AlbedoMap, kind: MapKind) -> Option<Arc<SharedMap>> {
+        let t = std::time::Instant::now();
+        let key = (map.rgba.content_hash(), map.width, map.height, kind);
+        self.hash_ms += t.elapsed().as_secs_f32() * 1000.0;
+        self.maps.get(&key).and_then(Weak::upgrade)
     }
 
     /// Maps in use and their video memory (bytes).

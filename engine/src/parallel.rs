@@ -705,6 +705,15 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
         true
     }
 
+    /// A made value, left where it is (`None` while it is being made or
+    /// unknown).
+    pub(crate) fn made(&self, key: &K) -> Option<&T> {
+        match self.slots.get(key)? {
+            BesideSlot::Made(value) => Some(value),
+            BesideSlot::Making(_) => None,
+        }
+    }
+
     /// Takes a made value out (`None` while it is being made or unknown).
     pub(crate) fn take(&mut self, key: &K) -> Option<T> {
         if !matches!(self.slots.get(key)?, BesideSlot::Made(_)) {
