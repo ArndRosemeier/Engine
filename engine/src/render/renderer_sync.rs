@@ -1482,7 +1482,14 @@ impl Renderer {
     }
 
     pub(super) fn sync_entity_mesh(&mut self, world: &World, id: EntityId, entity: &Entity) {
-        self.draw_records.insert(id, super::DrawRecord::of(entity));
+        let record = super::DrawRecord::of(entity);
+        let before = self.draw_records.insert(id, record);
+        if before.is_some_and(|before| before.space != record.space) {
+            // A batch drawn in another space than before: other jobs.
+            if let Some(mega) = self.mega_instances.as_mut().filter(|m| m.has_batch(id)) {
+                mega.note(id, super::mega_instance::BatchChange::Ranges);
+            }
+        }
         if entity.instanced && entity.instances.is_empty() {
             if let Some(gpu) = self.gpu_meshes.get_mut(&id) {
                 if gpu.xform_rev != entity.xform_rev {
@@ -1830,11 +1837,14 @@ impl Renderer {
             if mega.has_batch(prototype) {
                 // Same ranges: the instances moved in place (patched
                 // above), and the mega buffer's jobs still hold.
-                mega.note(super::mega_instance::batch_change(
-                    (prev_solid, batch.gpu.instances_solid_depth),
-                    &prev_ranges,
-                    &batch.active_ranges,
-                ));
+                mega.note(
+                    prototype,
+                    super::mega_instance::batch_change(
+                        (prev_solid, batch.gpu.instances_solid_depth),
+                        &prev_ranges,
+                        &batch.active_ranges,
+                    ),
+                );
             }
         }
         true

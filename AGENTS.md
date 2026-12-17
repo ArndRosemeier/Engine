@@ -137,8 +137,10 @@ python <engine>/tools/verify.py <package> --manifest-path Cargo.toml  # a game i
 - `rebuilds` in the report names every table the renderer made anew (draw
   sources, shadow rows, the instanced batches' layout, ...), with the frames
   it happened in: in all, and `of_last_60`. A steady scene makes none anew.
-  `of_last_60` near 60 means every frame pays for something that did not
-  change: find out what marks the table stale before you go on.
+  The run fails when a table was made anew in 54 or more of its last 60
+  frames: every frame then pays for something that did not change. Find
+  out what tells the table that it changed; `ENGINE_VERIFY_REBUILDS` names
+  tables only for a run that means to change them every frame.
 - The run uses a fixed 1/60 s step, so the same program gives the same
   frames every time. Input is empty: drive the game for a check with a demo
   mode (see `ENGINE_PHYSICS_DEMO` in `examples/physics`) or by time.
