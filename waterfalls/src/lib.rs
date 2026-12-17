@@ -2,6 +2,7 @@
 //! once per World, then install/unload as a unit. The GPU advances the sheet,
 //! foam, droplets and mist. The caller owns the river levels and physics.
 mod geometry;
+mod join;
 mod spray;
 
 use engine::prelude::*;
@@ -55,8 +56,7 @@ impl Waterfall {
     /// Bake a spreading current and aerated wake into the receiving pool
     /// on the same worker that builds the curtain.
     pub fn plunge_pool(self, pool: StillWater) -> EngineResult<StillWater> {
-        let flow = self.plunge_flow(&pool)?;
-        pool.with_surface_flow(flow)
+        Self::join_pool(pool, &[self], &[], |_| (Vec2::ZERO, 0.))
     }
 
     /// Check the landing and return its wake in world XZ. Combine several

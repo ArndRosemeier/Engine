@@ -60,7 +60,7 @@ pub fn build() -> EngineResult<Gorge> {
         spill(-DISTANCE - 1., 8., 24., 20., 8., 3.2, 77),
         spill(DISTANCE, 18., 0., 64., 18., 4.8, 25),
     ];
-    for s in sites {
+    for (i, s) in sites.into_iter().enumerate() {
         let bottom = s.lip.y - s.drop_m;
         let deep = bottom == 0.;
         let end = if deep { 104. } else { s.lip.z + 12. };
@@ -77,18 +77,23 @@ pub fn build() -> EngineResult<Gorge> {
             1.,
             |_, _| Some(bottom - 6.),
         )?;
-        pools.push(s.plunge_pool(pool)?);
+        let outgoing = if deep { &[][..] } else { &sites[i + 1..i + 2] };
+        pools.push(Waterfall::join_pool(pool, &[s], outgoing, |_| {
+            (Vec2::ZERO, 0.)
+        })?);
         if s.lip.z == 0. {
-            pools.push(
+            pools.push(Waterfall::join_pool(
                 StillWater::fill(
                     s.lip.y,
                     Vec2::new(x - s.width * 0.5, start),
                     Vec2::new(x + s.width * 0.5, -1.),
                     0.5,
                     |_, _| Some(s.lip.y - 2.),
-                )?
-                .with_surface_flow(|p| (Vec2::Y * 2., (1. + p.y / 8.).max(0.) * 0.5))?,
-            );
+                )?,
+                &[],
+                &[s],
+                |p| (Vec2::Y * 2., (1. + p.y / 8.).max(0.) * 0.5),
+            )?);
         }
         shelf(&mut walls, s)?;
         cliff(&mut walls, s)?;

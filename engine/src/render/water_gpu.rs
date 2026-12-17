@@ -1568,6 +1568,7 @@ struct VsOut {
     @location(3) depth: f32,
     // Foam (water) or wetness (wet ground, where depth < 0).
     @location(4) foam: f32,
+    @location(5) overlay: f32,
 };
 
 @vertex
@@ -2007,7 +2008,9 @@ fn vs_far(@location(0) v: vec4<f32>) -> VsOut {
 
 @vertex
 fn vs_still(@location(0) v: vec4<f32>, @location(1) current: vec4<f32>) -> VsOut {
-    return sheet_vertex(v, current.xyz);
+    var out = sheet_vertex(v, current.xyz);
+    out.overlay = current.w;
+    return out;
 }
 
 @fragment
@@ -2158,6 +2161,10 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         color = mix(color, foam_light, clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.01, pix_depth));
 
         color = haze(color, p);
+        // Unrefracted scene colour carries the animated spill. At a join
+        // the water must yield to it, including reflections and pool foam.
+        // Fade back to the full sheet before distant spill meshes retire.
+        color = mix(color, plain, in.overlay * (1.0 - smoothstep(650., 850., dist)));
     } else {
         // Seen from below: Snell's window to the air, mirror outside it.
         let nb = -n;

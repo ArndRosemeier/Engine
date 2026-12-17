@@ -50,7 +50,7 @@ pub struct StillWater {
     /// The surface at each corner when the game shapes it
     /// ([`StillWater::shaped`]); `None` for one flat level.
     surface: Option<Vec<f32>>,
-    /// Optional visual current (signed X,Z in units of 8 m/s, foam, spare).
+    /// Optional visual current (signed X,Z in units of 8 m/s, foam, overlay weight).
     current: Option<Vec<[i8; 4]>>,
 }
 
@@ -205,18 +205,31 @@ impl StillWater {
     /// pool. Sample once per corner, in world XZ. Supply horizontal velocity
     /// in m/s (each component clamps at ±8) and foam coverage in 0..=1.
     /// The water shader advects ripples and foam. Swimming is unchanged.
-    pub fn with_surface_flow(mut self, sample: impl Fn(Vec2) -> (Vec2, f32)) -> EngineResult<Self> {
+    pub fn with_surface_flow(self, sample: impl Fn(Vec2) -> (Vec2, f32)) -> EngineResult<Self> {
+        self.with_surface_overlay(|p| {
+            let (velocity, foam) = sample(p);
+            (velocity, foam, 0.)
+        })
+    }
+
+    /// Like `with_surface_flow`, but the last value (0..=1) hands the
+    /// surface over to geometry already drawn at the same location, e.g.
+    /// a waterfall crest. Keep the physical depth and swimming intact.
+    pub fn with_surface_overlay(
+        mut self,
+        sample: impl Fn(Vec2) -> (Vec2, f32, f32),
+    ) -> EngineResult<Self> {
         let mut current = Vec::with_capacity(self.depth.len());
         let pack = |v: f32| (v.clamp(-1., 1.) * 127.).round() as i8;
         for k in 0..self.depth.len() {
             let cell = Vec2::new((k % self.nx) as f32, (k / self.nx) as f32);
-            let (v, foam) = sample(self.min_xz + cell * self.cell);
-            if !v.is_finite() || !(0.0..=1.0).contains(&foam) {
+            let (v, foam, overlay) = sample(self.min_xz + cell * self.cell);
+            if !v.is_finite() || !(0.0..=1.0).contains(&foam) || !(0.0..=1.0).contains(&overlay) {
                 return Err(EngineError::InvalidValue(
-                    "surface flow needs a finite velocity and foam in 0..=1".into(),
+                    "surface flow needs a finite velocity, foam and overlay in 0..=1".into(),
                 ));
             }
-            current.push([pack(v.x / 8.), pack(v.y / 8.), pack(foam), 0]);
+            current.push([pack(v.x / 8.), pack(v.y / 8.), pack(foam), pack(overlay)]);
         }
         self.current = Some(current);
         Ok(self)
@@ -500,6 +513,34 @@ mod tests {
         for v in vertices {
             let packed: [i8; 4] = bytemuck::cast(v[4]);
             assert_eq!(packed, [-127, (v[0] * 127. / 8.).round() as i8, 64, 0]);
+        }
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn overlay_blends_graphics_without_cutting_the_swimming_surface() {
+        let water = bowl();
+        let before = water.sheet();
+        for bad in [-0.1, 1.1, f32::NAN] {
+            assert!(water
+                .clone()
+                .with_surface_overlay(|_| (Vec2::ZERO, 0., bad))
+                .is_err());
+        }
+        let joined = water
+            .clone()
+            .with_surface_overlay(|p| (Vec2::ZERO, 0., (p.x + 0.5).clamp(0., 1.)))
+            .unwrap();
+        let after = joined.sheet();
+        assert_eq!(before.1, after.1);
+        for (a, b) in before.0.iter().zip(after.0) {
+            assert_eq!(a[..4], b[..4]);
+            let current: [i8; 4] = bytemuck::cast(b[4]);
+            assert_eq!(
+                current[3],
+                ((a[0] + 0.5).clamp(0., 1.) * 127.).round() as i8
+            );
+            assert_eq!(water.surface_at(a[0], a[2]), joined.surface_at(a[0], a[2]));
         }
     }
 
