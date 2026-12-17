@@ -660,6 +660,9 @@ struct SurfaceLook {
     sun_boost: f32,
     // Eyes: gain on the wet cornea's reflections (sun, lamps, sky); 0 is 1.
     coat: f32,
+    // 1 on an animated character: a lamp that lights its carrier evenly
+    // (Lamp::even_on_carrier) does so on such a surface near the carrier.
+    character: f32,
 };
 var<private> look: SurfaceLook;
 

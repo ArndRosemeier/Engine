@@ -48,8 +48,9 @@ pub(crate) const DECAL_REACH_M: f32 = 60.0;
 #[derive(Default)]
 pub(crate) struct FrameLists {
     /// The lamps of the space the camera is in. One that rides on an
-    /// entity is not shadowed by it.
-    lamps: Vec<(LampId, Lamp)>,
+    /// entity is not shadowed by it. With each, the sphere round its
+    /// carrier's body (centre, radius) when it lights its carrier evenly.
+    lamps: Vec<(LampId, Lamp, Option<(Vec3, f32)>)>,
     /// Live reflection probes as (slot, probe, version).
     probes: Vec<(usize, ReflectionProbe, u64)>,
     /// Where else the land is drawn finely: the far sides of open doorways.
@@ -159,7 +160,11 @@ impl FrameLists {
                 .map(|(id, lamp, _)| {
                     let mut lamp = *lamp;
                     lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
-                    (id, lamp)
+                    let carrier = lamp
+                        .shadow_ignore
+                        .filter(|_| lamp.even_on_carrier)
+                        .and_then(|body| world.body_sphere(body));
+                    (id, lamp, carrier)
                 }),
         );
         self.probes.clear();
@@ -277,7 +282,7 @@ impl<'w> Scene<'w> {
     }
 
     /// The lamps of the space the camera is in.
-    pub(crate) fn lamps(&self) -> &'w [(LampId, Lamp)] {
+    pub(crate) fn lamps(&self) -> &'w [(LampId, Lamp, Option<(Vec3, f32)>)] {
         &self.lists.lamps
     }
 

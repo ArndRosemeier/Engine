@@ -2215,7 +2215,9 @@ impl ShadowGpu {
         let lamp_frame = super::lights::build_frame(
             // The camera's space's lamps; one riding on a character is
             // already set not to be blocked by it.
-            sc.lamps().iter().map(|(id, lamp)| (id.0, *lamp)),
+            sc.lamps()
+                .iter()
+                .map(|(id, lamp, carrier)| (id.0, *lamp, *carrier)),
             eye,
             vw.time(),
             lamp_shadow_budget_env().unwrap_or(vw.lamp_shadow_budget()),
