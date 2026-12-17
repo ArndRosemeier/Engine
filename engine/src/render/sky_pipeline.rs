@@ -1735,7 +1735,10 @@ mod tests {
     fn only_surviving_moon_plates_mask_starlight() {
         let (_, pass) = SHADER.split_once("fn draw_moons(").unwrap();
         let (moons, rest) = pass.split_once("fn plates(").unwrap();
-        assert!(moons.contains("cover = max(cover, m_disc)"));
+        // The plates that survive and, for a burning core, the bare inside
+        // where plates broke away: both solid rock.
+        assert!(moons.contains("let piece_cover = m_disc + inner;"));
+        assert!(moons.contains("cover = max(cover, piece_cover)"));
         assert!(moons.contains("stars * (1.0 - cover)"));
         assert!(!SHADER.contains("behind_moon"));
         assert_eq!(rest.matches("star_field(direction)").count(), 1);
@@ -1788,6 +1791,22 @@ mod tests {
         let shining = uniforms_for(spec.shine(3.0));
         assert!((shining.moons[1][3] - u.moons[1][3] * 3.0).abs() < 1e-4);
         assert_eq!(shining.moon_glow[0][1], u.moon_glow[0][1]);
+        // A burning core and a rubble stream reach the shader, the core's
+        // colour with them; out of range is refused.
+        let burning = uniforms_for(
+            spec.glowing(0.9, crate::color::rgb(150, 190, 255))
+                .shedding(0.7),
+        );
+        let [_, _, glow, shed] = burning.moon_broken[0];
+        assert!((glow - 0.9).abs() < 1e-6 && (shed - 0.7).abs() < 1e-6);
+        assert!(burning.moon_core[0][2] > burning.moon_core[0][0]);
+        assert!(spec.shedding(1.5).validate().is_err());
+        assert!(spec
+            .glowing(-0.1, crate::color::rgb(255, 255, 255))
+            .validate()
+            .is_err());
+        // The light on the land does not change.
+        assert_eq!(burning.moon_glow[0], u.moon_glow[0]);
     }
 
     fn uniforms_for(moon: crate::sky::MoonSpec) -> super::SkyUniforms {
