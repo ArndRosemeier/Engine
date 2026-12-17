@@ -61,10 +61,36 @@ pub struct GroundLayers {
     /// The mean linear luma of each strata layer's albedo.
     strata_luma: [f32; MAX_GROUND_LAYERS],
     stones: [Option<Stones>; MAX_GROUND_LAYERS],
+    tiling: [Tiling; MAX_GROUND_LAYERS],
+    /// Each set's mean normal map texel (rgba, relief in a) and mean
+    /// occlusion and roughness: what the far ground shows in their place.
+    means: [[f32; 6]; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
     under_land_damp: f32,
+}
+
+/// How a painted set is laid on the ground ([`GroundLayers::with_tiling`]).
+///
+/// A set is one picture that repeats every `tile_metres`; laid plainly, the
+/// eye finds the same leaf or stone again and again in a grid. Hex tiling
+/// lays it in small hex cells instead (about a third of a tile across),
+/// each at its own place, turn and size, blended at their edges by the
+/// relief, so no grid is left (after Mikkelsen, "Practical Real-Time
+/// Hex-Tiling", 2022).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tiling {
+    /// Hex cells, each moved, turned and a little resized: for everything
+    /// without a direction (earth, litter, sand, moss, gravel, scree).
+    #[default]
+    Hex,
+    /// Hex cells moved and resized but never turned, so the set keeps its
+    /// direction: ruts, tracks, rows of a field.
+    Upright,
+    /// One plain repeat, for paving whose joints must line up across the
+    /// whole set (setts, flags laid in courses).
+    Plain,
 }
 
 /// The rock of caves and dug-out passages under the land
@@ -517,6 +543,10 @@ impl GroundLayers {
         }
         let layers: Vec<Arc<TextureLayer>> = layers.into_iter().map(Arc::new).collect();
         let mips = crate::render::clipmap::layer_mips(&layers);
+        let mut means = [[0.5, 0.5, 1.0, 1.0, 1.0, 0.8]; MAX_GROUND_LAYERS];
+        for (m, l) in means.iter_mut().zip(&layers) {
+            *m = mean_maps(l);
+        }
         Ok(Self {
             rev: next_layers_rev(),
             mips: Arc::new(std::sync::Mutex::new(Some(mips))),
@@ -526,6 +556,8 @@ impl GroundLayers {
             strata: [None; MAX_GROUND_LAYERS],
             strata_luma: [0.0; MAX_GROUND_LAYERS],
             stones: [None; MAX_GROUND_LAYERS],
+            tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
+            means,
             under_land: None,
             under_land_damp: 0.0,
             scatter: Vec::new(),
@@ -573,6 +605,22 @@ impl GroundLayers {
             )));
         }
         self.joints[layer] = amount;
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// How layer `layer` is laid on the ground ([`Tiling`]); every layer
+    /// starts as [`Tiling::Hex`]. Give tracks and ruts [`Tiling::Upright`]
+    /// and paving in courses [`Tiling::Plain`]. The rock under the land
+    /// ([`GroundLayers::with_under_land`]) keeps its own laying.
+    pub fn with_tiling(mut self, layer: usize, tiling: Tiling) -> EngineResult<Self> {
+        if layer >= self.layers.len() {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: tiling on layer {layer} of {}",
+                self.layers.len()
+            )));
+        }
+        self.tiling[layer] = tiling;
         self.rev = next_layers_rev();
         Ok(self)
     }
@@ -780,6 +828,25 @@ impl GroundLayers {
         &self.joints
     }
 
+    pub fn tiling(&self) -> &[Tiling; MAX_GROUND_LAYERS] {
+        &self.tiling
+    }
+
+    /// Each set's mean normal map texel (rgba) and mean occlusion and
+    /// roughness, 0..1.
+    pub(crate) fn means(&self) -> &[[f32; 6]; MAX_GROUND_LAYERS] {
+        &self.means
+    }
+
+    /// The hex cells' size for the whole ground (m): a third of the median
+    /// tile, as [`Tiling::Hex`] promises. One lattice serves every layer,
+    /// so its cells are worked out once per pixel.
+    pub fn hex_cell_metres(&self) -> f32 {
+        let mut tiles: Vec<f32> = self.layers.iter().map(|l| l.tile_metres).collect();
+        tiles.sort_by(f32::total_cmp);
+        tiles[tiles.len() / 2] * HEX_CELLS_PER_TILE.recip()
+    }
+
     pub fn crops(&self) -> &[Option<Crop>; MAX_GROUND_LAYERS] {
         &self.crops
     }
@@ -795,6 +862,30 @@ impl GroundLayers {
     pub fn is_empty(&self) -> bool {
         self.layers.is_empty()
     }
+}
+
+/// Hex cells across one tile ([`Tiling`]): `2 * sqrt(3)` lattice steps.
+const HEX_CELLS_PER_TILE: f32 = 3.464_101_6;
+
+/// A set's mean normal map texel (rgba, 0..1) and mean occlusion and
+/// roughness (sampled).
+fn mean_maps(t: &TextureLayer) -> [f32; 6] {
+    let px = (t.normal.len() / 4).min(t.orm.len() / 4);
+    if px == 0 {
+        return [0.5, 0.5, 1.0, 1.0, 1.0, 0.8];
+    }
+    let step = (px / 4096).max(1);
+    let mut sum = [0.0f64; 6];
+    let mut n = 0.0f64;
+    for i in (0..px).step_by(step) {
+        for c in 0..4 {
+            sum[c] += t.normal[i * 4 + c] as f64;
+        }
+        sum[4] += t.orm[i * 4] as f64;
+        sum[5] += t.orm[i * 4 + 1] as f64;
+        n += 255.0;
+    }
+    sum.map(|v| (v / n) as f32)
 }
 
 /// The mean linear luma of a texture set's albedo (sampled), which the
