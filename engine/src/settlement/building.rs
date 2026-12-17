@@ -2655,42 +2655,86 @@ pub struct Entrance {
     pub ramp: Option<EntranceRamp>,
     /// Solid from the ground up.
     pub posts: Vec<EntranceBox>,
+    /// Where a walker turns between the street and the door, from the
+    /// street in (u, v); empty where the way is straight up to the door.
+    pub way: Vec<[f64; 2]>,
 }
 
 /// A flight of steps as a slope through their noses, in the building's
-/// frame: across `u0..u1`, rising from `low` (v, top over the floor) to `high`.
+/// frame: `half` wide about the line from `foot` (on the ground, one tread
+/// before the lowest step) to `head` (where it reaches its top). Each end is
+/// u, v and the height over the floor. A flight runs straight out from the
+/// wall (along v) or along it (along u, [`Style::side_steps`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntranceRamp {
-    pub u0: f64,
-    pub u1: f64,
-    pub low: [f64; 2],
-    pub high: [f64; 2],
+    pub foot: [f64; 3],
+    pub head: [f64; 3],
+    pub half: f64,
 }
 
-/// The ramp over [`steps_up`]'s flight: from the ground one tread before the
-/// lowest step up to the top at `front`.
-fn ramp_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Option<EntranceRamp> {
+impl EntranceRamp {
+    /// Its footprint in the building's frame: `[u0, u1, v0, v1]`.
+    pub fn bounds(&self) -> [f64; 4] {
+        let (f, h) = (self.foot, self.head);
+        // Half its width lies across the way it runs.
+        let (du, dv) = if (h[0] - f[0]).abs() > (h[1] - f[1]).abs() {
+            (0.0, self.half)
+        } else {
+            (self.half, 0.0)
+        };
+        [
+            f[0].min(h[0]) - du,
+            f[0].max(h[0]) + du,
+            f[1].min(h[1]) - dv,
+            f[1].max(h[1]) + dv,
+        ]
+    }
+
+    /// Its height over the floor under a point of the building's frame.
+    pub fn top_at(&self, u: f64, v: f64) -> Option<f64> {
+        let [u0, u1, v0, v1] = self.bounds();
+        if u < u0 || u > u1 || v < v0 || v > v1 {
+            return None;
+        }
+        let (f, h) = (self.foot, self.head);
+        let (du, dv) = (h[0] - f[0], h[1] - f[1]);
+        let t = ((u - f[0]) * du + (v - f[1]) * dv) / (du * du + dv * dv).max(1e-12);
+        Some(f[2] + (h[2] - f[2]) * t.clamp(0.0, 1.0))
+    }
+}
+
+/// How many risers a flight has from the ground before the door up to
+/// `top` over the floor, and how high each is; none where the ground is as
+/// good as level with it.
+fn risers_to(b: &TownBuilding, top: f64) -> Option<(usize, f64)> {
     let rise = top + b.floor_y - b.door_ground_y;
     if rise <= STEP_LEAST {
         return None;
     }
     let risers = ((rise / STEP_RISE).ceil() as usize).max(2);
+    Some((risers, rise / risers as f64))
+}
+
+/// The ramp over [`steps_up`]'s flight: from the ground one tread before the
+/// lowest step up to the top at `front`.
+fn ramp_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Option<EntranceRamp> {
+    let (risers, h) = risers_to(b, top)?;
     Some(EntranceRamp {
-        u0: -half,
-        u1: half,
-        low: [front - STEP_TREAD * risers as f64, top - rise],
-        high: [front, top],
+        foot: [
+            0.0,
+            front - STEP_TREAD * risers as f64,
+            top - h * risers as f64,
+        ],
+        head: [0.0, front, top],
+        half,
     })
 }
 
 fn steps_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Vec<EntranceBox> {
-    let rise = top + b.floor_y - b.door_ground_y;
-    if rise <= STEP_LEAST {
+    let Some((risers, h)) = risers_to(b, top) else {
         return Vec::new();
-    }
-    let risers = ((rise / STEP_RISE).ceil() as usize).max(2);
+    };
     let n = risers - 1;
-    let h = rise / risers as f64;
     (0..n)
         .map(|i| EntranceBox {
             u0: -half,
@@ -2701,6 +2745,71 @@ fn steps_up(b: &TownBuilding, front: f64, top: f64, half: f64) -> Vec<EntranceBo
             mat: BuildingMat::Ashlar,
         })
         .collect()
+}
+
+/// A flight along the wall ([`Style::side_steps`]): how far it and its
+/// landing stand out from the wall (m).
+pub const WALL_FLIGHT_OUT: f64 = 1.2;
+/// Half the width of the landing such a flight ends on, before the door (m).
+pub const WALL_LANDING_HALF: f64 = 0.9;
+
+/// How far along the front from the door's middle a flight along the wall
+/// reaches with `risers` risers: its landing and every step (m).
+pub fn wall_flight_run(risers: usize) -> f64 {
+    WALL_LANDING_HALF + STEP_TREAD * risers.saturating_sub(1) as f64
+}
+
+/// How many risers a building's door steps take from the ground before the
+/// door up to its floor (0: the ground is level with it).
+pub fn door_risers(b: &TownBuilding) -> usize {
+    risers_to(b, 0.0).map_or(0, |(n, _)| n)
+}
+
+/// Door steps that keep to the house: a landing before the door and a
+/// flight up to it along the wall from `side` (1 from +u, -1 from -u), in
+/// place of a flight straight out into the street. `way` is where a walker
+/// turns between the street and the door.
+fn wall_flight(b: &TownBuilding, side: f64) -> Option<Entrance> {
+    let (risers, h) = risers_to(b, 0.0)?;
+    let (v0, v1) = (-b.hv - WALL_FLIGHT_OUT, -b.hv - 0.06);
+    let n = risers - 1;
+    let along = |from: f64, to: f64, top: f64| {
+        let (a, c) = (side * from, side * to);
+        EntranceBox {
+            u0: a.min(c),
+            u1: a.max(c),
+            v0,
+            v1,
+            top,
+            mat: BuildingMat::Ashlar,
+        }
+    };
+    let landing = along(-WALL_LANDING_HALF, WALL_LANDING_HALF, 0.0);
+    let steps = (0..n)
+        .map(|i| {
+            let k = (n - i) as f64;
+            along(
+                WALL_LANDING_HALF,
+                WALL_LANDING_HALF + STEP_TREAD * k,
+                -h * k,
+            )
+        })
+        .collect();
+    let (mid, foot) = (
+        (v0 + v1) / 2.0,
+        side * (WALL_LANDING_HALF + STEP_TREAD * risers as f64),
+    );
+    Some(Entrance {
+        floors: vec![landing],
+        steps,
+        ramp: Some(EntranceRamp {
+            foot: [foot, mid, -h * risers as f64],
+            head: [side * WALL_LANDING_HALF, mid, 0.0],
+            half: (v1 - v0) / 2.0,
+        }),
+        posts: Vec::new(),
+        way: vec![[foot + side * 0.1, v0 - 0.6], [foot, mid], [0.0, mid]],
+    })
 }
 
 struct Porch {
@@ -2764,6 +2873,7 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
             steps: steps_up(b, front, 0.25, half),
             ramp: ramp_up(b, front, 0.25, half),
             posts,
+            way: Vec::new(),
         };
     }
     if b.trade == "ruler" {
@@ -2794,7 +2904,11 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
             steps,
             ramp,
             posts,
+            way: Vec::new(),
         };
+    }
+    if b.style.side_steps != 0 && b.door_landing.is_none() {
+        return wall_flight(b, b.style.side_steps.signum() as f64).unwrap_or_default();
     }
     let mut floors = Vec::new();
     if let Some(d) = b.door_landing {
@@ -2812,6 +2926,7 @@ pub fn building_entrance(b: &TownBuilding) -> Entrance {
         steps: steps_up(b, -b.hv - 0.06, 0.0, 0.7),
         ramp: ramp_up(b, -b.hv - 0.06, 0.0, 0.7),
         posts: Vec::new(),
+        way: Vec::new(),
     }
 }
 
@@ -3647,12 +3762,21 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
         }
     }
     // Pots: little groups against the wall, clear of the doors.
-    let busy: Vec<(f64, f64)> = front
+    let mut busy: Vec<(f64, f64)> = front
         .opens
         .iter()
         .filter(|q| q.door || arcade)
         .map(|q| (front.a0 + q.s0 - 0.1, front.a0 + q.s1 + 0.1))
         .collect();
+    // And of a flight of door steps along the wall, with its landing.
+    let e = building_entrance(b);
+    if !e.way.is_empty() {
+        let along = e.floors.iter().chain(&e.steps);
+        let (lo, hi) = along.fold((f64::MAX, f64::MIN), |(lo, hi), f| {
+            (lo.min(f.u0), hi.max(f.u1))
+        });
+        busy.push((lo, hi));
+    }
     let mut a = -b.hu + 0.35;
     let mut k = 0u32;
     while a < b.hu - 0.3 {
