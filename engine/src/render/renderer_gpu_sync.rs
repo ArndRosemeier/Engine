@@ -1017,16 +1017,17 @@ impl Renderer {
             self.mega_instances = Some(mega);
             return true;
         }
-        // Fast path: only what is drawn of each batch changed (its ranges,
-        // a batch going empty or coming back, another room or space in
-        // view): new jobs, and the drawn buckets picked again.
-        if need == mega_instance::Need::Jobs {
-            self.gpu_stats
-                .rebuilds
-                .note(crate::rebuilds::Table::BatchJobs);
+        // Fast paths: only what is drawn of each batch changed, so the
+        // layout holds. Some batches' ranges (small life every frame): only
+        // those are read. Another room or space in view: every batch is
+        // read for new jobs, and the meter counts the table as made anew.
+        if matches!(
+            need,
+            mega_instance::Need::Ranges | mega_instance::Need::Jobs
+        ) {
             let gpu_batches = &self.gpu_instance_batches;
             let in_space = draw_membership(&self.draw_records, sc, space);
-            mega.sync_ranges_only(&self.device, &self.queue, stamp, |id| {
+            let ranges_of = |id| {
                 if in_space(id) {
                     gpu_batches
                         .get(&id)
@@ -1034,7 +1035,22 @@ impl Renderer {
                 } else {
                     &[]
                 }
-            });
+            };
+            if need == mega_instance::Need::Ranges {
+                mega.sync_changed(&self.device, &self.queue, ranges_of);
+                if scene_check() {
+                    assert!(
+                        mega.jobs_match(ranges_of),
+                        "the instanced batches' jobs differ from a read of every batch: a \
+                         batch changed what it draws and the table was not told"
+                    );
+                }
+            } else {
+                self.gpu_stats
+                    .rebuilds
+                    .note(crate::rebuilds::Table::BatchJobs);
+                mega.sync_ranges_only(&self.device, &self.queue, stamp, ranges_of);
+            }
             self.mega_instances = Some(mega);
             return true;
         }

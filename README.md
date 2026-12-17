@@ -2654,7 +2654,8 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_FRAME_PRIORITY` | `normal` leaves the main thread and the frame's threads at normal priority. By default they run one step above (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy |
 | `ENGINE_CPU_TRACE=1` | Print every 2 s where the frame spent time on the main thread. The elapsed spans separate queue submission (`render.submit`), exposure (`render.eye_readback`), visibility readbacks (`render.visibility_readback`), optional GPU profiling (`render.profile`) and presentation. Verification waits for exposure readback to keep frames repeatable. Ordinary play reads it asynchronously. Other spans cover game update, each world tick, renderer sync and drawing (average and worst ms), the steps inside `world.collect_draws` (`draws.gpu_scene`, `draws.mega`, `draws.opaque`, `draws.others`, `draws.transparent`, `draws.voxel`), the rebuild meter (`rebuilds: <table>`: the share of frames in which the renderer made that table anew, which is 0 in a steady scene; also the `rebuilds` line of a hitch and `rebuilds` in a verify report) and every part the game names with `World::hitch_span` (as `game: <name>`; a hitch entry keeps the parts of 0.5 ms or more); also lists, every 120 full renderer syncs, which Engine calls asked for them (`sync.full` frames; moves, LOD switches and plain meshes spawned or despawned are synced one by one); and the change meter after the times (`changes: ...`, average and most per frame): how many parts of the drawn scene a frame changed and their size, counted as moved or changed entities (`touched`), new ones (`spawned`), lists of places the game set (`lists kB`), lists of model sets the engine rewrote as the camera moved (`lod lists`), characters' poses written (`poses`), and how often everything was brought over anew (`full`). A slow frame's hitch entry has the same numbers in its `changes` line |
 | `ENGINE_VOXEL_INLINE=1` / `0` | Sample new voxel ground within the frame (`1`; what verify runs do, so their frames repeat) or on background threads (`0`, the default outside verify runs) |
-| `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and stop at the first difference (slow; for tests) |
+| `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and the instanced batches' jobs with a read of every batch, and stop at the first difference (slow; for tests) |
+| `ENGINE_VERIFY_REBUILDS=<tables>` | Tables a verify run may make anew in nearly every frame without failing, by their names in the report's `rebuilds`, separated by commas |
 | `ENGINE_AUDIO=0` | Run silent: do not open a sound device |
 | `ENGINE_LOG_PIPELINES=1` | Print pipeline setup time, disk cache use, first five frames and custom shader validations, reuse, worker builds and join waits. Worker times can overlap. |
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
@@ -2751,6 +2752,13 @@ run really drew (its `settings` are the game's own, before `ENGINE_*`).
 `wall_seconds` counts from program start; with a loading screen,
 `loading_seconds` is the time until it went away and
 `wall_seconds_after_loading` the time the counted frames took.
+
+`rebuilds` in the report names every table the renderer made anew, with the
+frames it happened in (in all, and of the last 60). A run fails when a table
+was still made anew in 54 or more of its last 60 frames: a steady scene
+makes none anew, so something tells that table every frame that it changed,
+and every frame pays for it. A run that means to do so (it spawns a mesh
+every frame) names the tables: `ENGINE_VERIFY_REBUILDS="mesh rows,shadow rows"`.
 
 Frames under a loading screen (`World::show_loading`) don't count: the run is
 so many frames of the game after it loaded, however long loading took on that

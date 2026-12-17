@@ -72,8 +72,13 @@ impl MegaStamp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Need {
     Nothing,
-    /// New jobs and the drawn buckets picked again
-    /// ([`MegaInstances::sync_ranges_only`]): every batch is read once.
+    /// Some batches draw other ranges than before
+    /// ([`MegaInstances::sync_changed`]): only those are read; every other
+    /// batch keeps the jobs it has.
+    Ranges,
+    /// What is in view changed, another space or other rooms
+    /// ([`MegaInstances::sync_ranges_only`]): every batch is read once for
+    /// new jobs, and the drawn buckets are picked again.
     Jobs,
     /// Order, descriptors, buckets and jobs
     /// ([`MegaInstances::sync_layout`]): every batch is sorted and uploaded.
@@ -390,10 +395,12 @@ pub(crate) struct MegaJobRaw {
 }
 
 /// Pure CPU output of [`plan_mega_layout`].
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct MegaLayoutPlan {
     /// Sorted prototype IDs matching `descs` and `draws[0..N]`.
     pub order: Vec<EntityId>,
+    /// Where each batch stands in `order`.
+    slot_of: HashMap<EntityId, u32>,
     pub descs: Vec<MegaBatchDesc>,
     pub jobs: Vec<MegaJobRaw>,
     pub total_groups: u32,
@@ -443,8 +450,11 @@ pub(crate) fn plan_mega_layout<'a>(
         descs: Vec::with_capacity(indices.len()),
         ..Default::default()
     };
+    plan.slot_of.reserve(indices.len());
     for &idx in &indices {
         let b = &inputs[idx];
+        let slot = u32::try_from(plan.order.len()).expect("mega batch count exceeds u32");
+        plan.slot_of.insert(b.id, slot);
         plan.order.push(b.id);
         plan.descs.push(MegaBatchDesc {
             centre: b.centre,
@@ -527,6 +537,57 @@ impl MegaLayoutPlan {
             self.order = order;
             flipped
         };
+        if flipped.is_some() {
+            self.pick_drawn();
+        }
+        flipped
+    }
+
+    /// [`Self::update_ranges`] for the batches in `changed` alone: only they
+    /// are read (`ranges`), every other batch keeps its jobs. The jobs a
+    /// batch has are its ranges as they were last read, so the table stands
+    /// in for that read: a frame in which sixty of five thousand batches
+    /// change looks up sixty, not five thousand.
+    ///
+    /// The caller answers for `changed` naming every batch whose ranges
+    /// differ since the last read, and for nothing else having changed
+    /// what is in view (`ENGINE_SCENE_CHECK=1` compares with a full read).
+    fn patch_ranges<'a>(
+        &mut self,
+        changed: &[EntityId],
+        ranges: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+    ) -> Option<std::ops::Range<usize>> {
+        let mut slots: Vec<usize> = changed
+            .iter()
+            .filter_map(|id| self.slot_of.get(id).map(|&slot| slot as usize))
+            .collect();
+        slots.sort_unstable();
+        slots.dedup();
+        // The jobs as each batch's ranges, and where each batch's end.
+        let mut kept: Vec<ActiveInstanceRange> = Vec::with_capacity(self.jobs.len());
+        let mut ends: Vec<usize> = Vec::with_capacity(self.descs.len());
+        let mut jobs = self.jobs.iter().peekable();
+        for (slot, desc) in self.descs.iter().enumerate() {
+            while let Some(job) = jobs.next_if(|job| job.batch_idx as usize == slot) {
+                kept.push(ActiveInstanceRange {
+                    start: job.source - desc.out_base,
+                    count: job.count,
+                });
+            }
+            ends.push(kept.len());
+        }
+        let order = std::mem::take(&mut self.order);
+        let mut next = slots.iter().copied().peekable();
+        let rows = (0..order.len()).map(|slot| -> &[ActiveInstanceRange] {
+            if next.next_if_eq(&slot).is_some() {
+                ranges(order[slot])
+            } else {
+                let start = if slot == 0 { 0 } else { ends[slot - 1] };
+                &kept[start..ends[slot]]
+            }
+        });
+        let flipped = self.fill_jobs(rows);
+        self.order = order;
         if flipped.is_some() {
             self.pick_drawn();
         }
@@ -825,7 +886,9 @@ pub(crate) struct MegaInstances {
     full: bool,
     stamp: Option<MegaStamp>,
     layout_dirty: bool,
-    ranges_dirty: bool,
+    /// Batches whose ranges changed since the jobs were last made
+    /// ([`Self::note`]); a batch may be named more than once.
+    changed: Vec<EntityId>,
     /// Cached CPU mirror of the last planned layout.
     plan: MegaLayoutPlan,
     /// Cached `MultiGroup`s for depth prepass (`solid_prepass = true`).
@@ -996,7 +1059,7 @@ impl MegaInstances {
             full: false,
             stamp: None,
             layout_dirty: true,
-            ranges_dirty: false,
+            changed: Vec::new(),
             plan: MegaLayoutPlan::default(),
             prepass_solid_groups: Vec::new(),
             world_groups: Vec::new(),
@@ -1170,11 +1233,12 @@ impl MegaInstances {
         self.layout_dirty = true;
     }
 
-    /// Take in what an in-place update of one batch changed.
-    pub(super) fn note(&mut self, change: BatchChange) {
+    /// Take in what changed of batch `id`: an update in place, or another
+    /// space it is drawn in.
+    pub(super) fn note(&mut self, id: EntityId, change: BatchChange) {
         match change {
             BatchChange::Nothing => {}
-            BatchChange::Ranges => self.ranges_dirty = true,
+            BatchChange::Ranges => self.changed.push(id),
             BatchChange::Layout => self.layout_dirty = true,
         }
     }
@@ -1207,7 +1271,7 @@ impl MegaInstances {
         self.pool.clear();
         self.stamp = None;
         self.forget_page_bindings();
-        self.ranges_dirty = false;
+        self.changed.clear();
         self.plan = MegaLayoutPlan::default();
     }
 
@@ -1227,11 +1291,65 @@ impl MegaInstances {
     pub fn need(&self, stamp: MegaStamp) -> Need {
         if self.layout_dirty || self.stamp.map(|s| s.layout()) != Some(stamp.layout()) {
             Need::Layout
-        } else if self.ranges_dirty || self.stamp != Some(stamp) {
+        } else if self.stamp != Some(stamp) {
             Need::Jobs
+        } else if !self.changed.is_empty() {
+            Need::Ranges
         } else {
             Need::Nothing
         }
+    }
+
+    /// The jobs of the batches [`Self::note`] named, read again; every
+    /// other batch keeps its own. Where a batch went empty or came back,
+    /// its flag goes to the GPU and the drawn buckets are picked again, as
+    /// in [`Self::sync_ranges_only`].
+    pub fn sync_changed<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange],
+    ) {
+        let changed = std::mem::take(&mut self.changed);
+        let flipped = self.plan.patch_ranges(&changed, ranges_of);
+        self.publish_jobs(device, queue, flipped);
+        // Keep the list's room for the next frame.
+        self.changed = changed;
+        self.changed.clear();
+    }
+
+    /// Whether the jobs are what a read of every batch gives: the proof
+    /// that [`Self::sync_changed`] was told of every batch that changed
+    /// (`ENGINE_SCENE_CHECK=1`).
+    pub fn jobs_match<'a>(
+        &self,
+        ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
+    ) -> bool {
+        let mut read = self.plan.clone();
+        read.update_ranges(ranges_of);
+        read.jobs == self.plan.jobs
+            && read.descs == self.plan.descs
+            && read.world_buckets == self.plan.world_buckets
+            && read.prepass_solid_buckets == self.plan.prepass_solid_buckets
+    }
+
+    /// Send the jobs, and the flags of the batches between the first and
+    /// the last that went empty or came back (`flipped`).
+    fn publish_jobs(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        flipped: Option<std::ops::Range<usize>>,
+    ) {
+        if let Some(flipped) = flipped {
+            queue.write_buffer(
+                &self.batches_buf,
+                (flipped.start * std::mem::size_of::<MegaBatchDesc>()) as u64,
+                bytemuck::cast_slice(&self.plan.descs[flipped]),
+            );
+            self.pick_groups();
+        }
+        self.upload_jobs(device, queue);
     }
 
     /// Fast path: rebuild and upload only `jobs_buf`. Where a batch went
@@ -1248,17 +1366,10 @@ impl MegaInstances {
         ranges_of: impl Fn(EntityId) -> &'a [ActiveInstanceRange] + Sync,
     ) {
         debug_assert_eq!(self.need(stamp), Need::Jobs);
-        if let Some(flipped) = self.plan.update_ranges(ranges_of) {
-            queue.write_buffer(
-                &self.batches_buf,
-                (flipped.start * std::mem::size_of::<MegaBatchDesc>()) as u64,
-                bytemuck::cast_slice(&self.plan.descs[flipped]),
-            );
-            self.pick_groups();
-        }
-        self.upload_jobs(device, queue);
+        let flipped = self.plan.update_ranges(ranges_of);
+        self.publish_jobs(device, queue, flipped);
         self.stamp = Some(stamp);
-        self.ranges_dirty = false;
+        self.changed.clear();
     }
 
     /// The groups of the drawn buckets, picked from those of every bucket.
@@ -1326,7 +1437,7 @@ impl MegaInstances {
         self.pick_groups();
         self.stamp = Some(stamp);
         self.layout_dirty = false;
-        self.ranges_dirty = false;
+        self.changed.clear();
     }
 
     fn upload_descs_and_args(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
@@ -2124,6 +2235,58 @@ mod tests {
         assert!(flips.iter().all(|f| f.is_some()), "{flips:?}");
         assert_eq!(flips[3], Some(0..12));
         assert_eq!(flips[0].as_ref().map(|f| f.len()), Some(1));
+    }
+
+    #[test]
+    fn reading_only_the_changed_batches_gives_the_jobs_of_a_full_read() {
+        // Small life in a fight: every frame a few batches draw other
+        // ranges, go empty or come back. Only those may be read, and the
+        // jobs must be the ones a read of every batch gives.
+        let inputs: Vec<_> = (0..40u32)
+            .map(|n| sample_input(u64::from(n), n % 2 == 0, true, 0, n % 4 / 2, n * 256, true))
+            .collect();
+        let range = |start, count| ActiveInstanceRange { start, count };
+        let shapes: [&[ActiveInstanceRange]; 4] = [
+            &[],
+            &[range(0, 9)],
+            &[range(3, 70)],
+            &[range(0, 5), range(64, 130), range(200, 1)],
+        ];
+        let mut rng = crate::rng::SplitMix64::new(7);
+        let mut now: Vec<usize> = (0..40).map(|_| rng.int(0, 3) as usize).collect();
+        let mut plan = plan_mega_layout(&inputs, |id| shapes[now[id.raw() as usize]]);
+        for _ in 0..60 {
+            let changed: Vec<EntityId> = (0..rng.int(0, 5))
+                .map(|_| {
+                    let n = rng.int(0, 39) as usize;
+                    now[n] = rng.int(0, 3) as usize;
+                    inputs[n].id
+                })
+                .collect();
+            let read = std::cell::RefCell::new(Vec::new());
+            plan.patch_ranges(&changed, |id| {
+                read.borrow_mut().push(id);
+                shapes[now[id.raw() as usize]]
+            });
+            let expected = plan_mega_layout(&inputs, |id| shapes[now[id.raw() as usize]]);
+            assert_same_as_new_layout(&plan, &expected);
+            let read = read.into_inner();
+            assert!(read.len() <= changed.len(), "read more than changed");
+            assert!(read.iter().all(|id| changed.contains(id)), "read {read:?}");
+        }
+    }
+
+    #[test]
+    fn a_batch_the_layout_does_not_hold_changes_no_job() {
+        let inputs: Vec<_> = (0..4u32)
+            .map(|n| sample_input(u64::from(n), true, true, 0, 0, n * 256, true))
+            .collect();
+        let some = [ActiveInstanceRange { start: 0, count: 9 }];
+        let mut plan = plan_mega_layout(&inputs, |_| &some);
+        let expected = plan_mega_layout(&inputs, |_| &some);
+        let flipped = plan.patch_ranges(&[EntityId::test(77)], |_| &[]);
+        assert_eq!(flipped, None);
+        assert_same_as_new_layout(&plan, &expected);
     }
 
     #[test]

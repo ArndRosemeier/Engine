@@ -176,6 +176,57 @@ impl RebuildLog {
     }
 }
 
+/// A table made anew in this many of a run's last [`STEADY_FRAMES`] frames
+/// is paid for in every frame: a verify run fails on it. (Streaming and a
+/// start burst make a table anew now and then, never nearly every frame.)
+pub(crate) const EVERY_FRAME: usize = 54;
+
+/// The switch that names tables a verify run may make anew every frame,
+/// by their names in the report, separated by commas.
+pub(crate) const ALLOW: &str = "ENGINE_VERIFY_REBUILDS";
+
+impl RebuildLog {
+    /// What a verify run has to say about the tables: one problem for each
+    /// that was still made anew in nearly every frame at the run's end,
+    /// unless `allowed` names it, and one for a name in `allowed` that is
+    /// no table's (a typo would allow nothing and hide that it does).
+    pub(crate) fn problems(&self, allowed: &str) -> Vec<String> {
+        let allowed: Vec<&str> = allowed
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        let mut problems: Vec<String> = allowed
+            .iter()
+            .filter(|name| Table::ALL.iter().all(|t| t.name() != **name))
+            .map(|name| {
+                let known: Vec<&str> = Table::ALL.iter().map(|t| t.name()).collect();
+                format!(
+                    "{ALLOW} names {name:?}, which is no table (the tables: {})",
+                    known.join(", ")
+                )
+            })
+            .collect();
+        if self.recent.len() < STEADY_FRAMES {
+            return problems;
+        }
+        for t in Table::ALL {
+            let recent = self.recent.iter().filter(|f| f.of(t) > 0).count();
+            if recent >= EVERY_FRAME && !allowed.contains(&t.name()) {
+                problems.push(format!(
+                    "the renderer made its table {:?} anew in {recent} of the last \
+                     {STEADY_FRAMES} frames: a steady scene makes none anew, so something \
+                     tells it every frame that it changed (ENGINE_CPU_TRACE=1 shows the \
+                     cost; {ALLOW}={:?} allows it for a run that means to)",
+                    t.name(),
+                    t.name()
+                ));
+            }
+        }
+        problems
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,5 +257,39 @@ mod tests {
         };
         assert_eq!(report["batch layout"], every_frame);
         assert_eq!(Rebuilds::default().line(), "none");
+        // The run fails on the table made anew every frame, by name, and
+        // not on the start burst; a named allowance lets it pass, and a
+        // name that is no table's is itself a problem.
+        let problems = log.problems("");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("\"batch layout\""), "{problems:?}");
+        assert_eq!(
+            log.problems("draw sources, batch layout"),
+            Vec::<String>::new()
+        );
+        let typo = log.problems("batch layouts");
+        assert_eq!(typo.len(), 2, "{typo:?}");
+        assert!(typo[0].contains("is no table"), "{typo:?}");
+    }
+
+    #[test]
+    fn a_short_run_and_a_table_made_anew_now_and_then_pass() {
+        let mut short = RebuildLog::default();
+        let mut streaming = RebuildLog::default();
+        for frame in 0..200 {
+            let mut r = Rebuilds::default();
+            r.note(Table::BatchJobs);
+            if frame < STEADY_FRAMES - 1 {
+                short.add(&r);
+            }
+            // Something streams in every other frame: not every frame.
+            if frame % 2 == 0 {
+                streaming.add(&r);
+            } else {
+                streaming.add(&Rebuilds::default());
+            }
+        }
+        assert_eq!(short.problems(""), Vec::<String>::new());
+        assert_eq!(streaming.problems(""), Vec::<String>::new());
     }
 }
