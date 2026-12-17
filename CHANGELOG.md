@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.402 (2026-12-17)
+
+- A text field asked for the keyboard in the frame it first appears keeps it (the party chat line opened by Enter).
+
 ## 0.401 (2026-12-17)
 
 - Wheel areas (lists, pages, maps) never take the clicks of the buttons in their window, whatever the drawing order: the cheat menu's Library page had killed every other button. Text fields can take the keyboard on request (focus_field).
