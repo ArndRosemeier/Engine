@@ -784,6 +784,7 @@ fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     look.scatter = vec4<f32>(mat.scatter.rgb * clamp(curvature * 0.01, 0.12, 1.0), mat.scatter.a);
     look.sheen = mat.sheen;
     look.sun_boost = 1.0 / max(1.0 - u.ambient, 0.05);
+    look.character = 1.0;
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;

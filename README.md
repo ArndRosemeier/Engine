@@ -1352,7 +1352,11 @@ A lamp carried close to a body (a belt lantern, a torch in hand) takes
 `.carried_by(hero)`: the bearer's own animated body then casts no shadow from
 it, instead of darkening half the world (walls, trees and other people still
 do). A lamp mounted with `attach_lamp`/`attach_lamp_to_bone` does this by
-itself. `ENGINE_LAMPS_VIEW=walker` follows the lantern-bearer.
+itself. Add `.even_on_carrier()` and a point lamp lights its bearer evenly:
+the body and what it wears glow at one strength all over, with no dark side,
+no shadows and no highlights swinging about as the lantern sways, while the
+world round the bearer is lit as before. `ENGINE_LAMPS_VIEW=walker` follows
+the lantern-bearer.
 Hundreds of lamps are fine (each pixel only looks at the lamps that reach it);
 shadows go to the lamps that matter most this frame, 4 by default
 (`set_lamp_shadow_budget`, up to 8). Each face of a lamp's shadow is drawn

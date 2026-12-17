@@ -18,6 +18,11 @@ use crate::error::{EngineError, EngineResult};
 use crate::world::EntityId;
 use glam::Vec3;
 
+/// A sphere round a lamp's carrier's body (centre, radius in metres): the
+/// part of the world a lamp that lights its carrier evenly
+/// ([`Lamp::even_on_carrier`]) lights that way.
+pub(crate) type BodySphere = (Vec3, f32);
+
 /// Most lamps that can have shadows in one frame.
 pub const MAX_SHADOW_LAMPS: usize = 8;
 
@@ -66,6 +71,8 @@ pub struct Lamp {
     /// ignores its carrier by itself. Only the animated body is left out;
     /// everything else (walls, trees, other people) still blocks the light.
     pub shadow_ignore: Option<EntityId>,
+    /// Light its carrier evenly ([`Lamp::even_on_carrier`]).
+    pub even_on_carrier: bool,
 }
 
 impl Lamp {
@@ -80,6 +87,7 @@ impl Lamp {
             shadows: false,
             flicker: 0.0,
             shadow_ignore: None,
+            even_on_carrier: false,
         }
     }
 
@@ -123,6 +131,19 @@ impl Lamp {
     /// [`Lamp::shadow_ignore`]).
     pub fn carried_by(mut self, body: EntityId) -> Self {
         self.shadow_ignore = Some(body);
+        self
+    }
+
+    /// Light its carrier evenly: a point lamp carried close to a body (a
+    /// lantern on a belt, a torch in a hand) lights that body and what it
+    /// wears all over at one strength, as a soft glow, with no lit and dark
+    /// sides and no shadows. Strictly the light reaches only the side facing
+    /// it, but a hero lit in patches that swing with every step is
+    /// distracting. The world round the bearer is lit as before, shadows
+    /// included. The carrier is [`Lamp::shadow_ignore`] or the character the
+    /// lamp rides on; only animated characters' surfaces take the even light.
+    pub fn even_on_carrier(mut self) -> Self {
+        self.even_on_carrier = true;
         self
     }
 

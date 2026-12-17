@@ -14,7 +14,8 @@
 //! pillar is lamplight bounced off the walls, `ENGINE_GI_LAMPS=0` without),
 //! `ENGINE_LAMPS_WEATHER=fog|rain` brings mist or rain: the lamps light the
 //! air around them, shadows included. The walker's own body does not block
-//! the lantern it carries (`Lamp::carried_by`); `walker` follows it.
+//! the lantern it carries (`Lamp::carried_by`), which lights it evenly
+//! (`Lamp::even_on_carrier`); `walker` follows it.
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -341,8 +342,9 @@ fn main() -> EngineResult<()> {
                 .shadows(true)
                 .flicker(0.15);
             if let Some(id) = walker {
-                // Its own body would shadow half the square.
-                lantern = lantern.carried_by(id);
+                // Its own body would shadow half the square, and the
+                // lantern would light it in swinging patches.
+                lantern = lantern.carried_by(id).even_on_carrier();
             }
             walker_lamp = Some(world.add_lamp(lantern)?);
         }
