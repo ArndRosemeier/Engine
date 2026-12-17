@@ -261,8 +261,8 @@ impl Renderer {
             let Some(gpu) = self.gpu_skinned.get(id) else {
                 continue;
             };
-            // Off screen in the top-level view (portal views look elsewhere).
-            if stamp && !self.frustum.intersects(gpu.bounds) {
+            // Main and probe draws both have their own current frustum.
+            if !portal_mask && !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
             // Views through portals draw every triangle.
@@ -297,7 +297,7 @@ impl Renderer {
             }
         }
         if space == SpaceId::DEFAULT {
-            self.crowd.draw(pass, portal_mask);
+            self.crowd.draw(pass, portal_mask, stamp);
         }
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 

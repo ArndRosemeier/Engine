@@ -932,11 +932,7 @@ impl Renderer {
                 }
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                if let Some((buf, offset)) = self.late_draws.skin(*id, i) {
-                    pass.draw_indexed_indirect(buf, offset);
-                } else {
-                    pass.draw_indexed(mesh.level(level), 0, 0..1);
-                }
+                self.late_draws.draw_skin(pass, *id, i, mesh.level(level));
             }
         }
     }

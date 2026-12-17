@@ -69,9 +69,8 @@ pub struct SceneStamp {
 /// One row as the CPU worked it out.
 pub struct SceneRow {
     pub id: EntityId,
-    /// Its place among the opaque meshes: groups keep the order of their
-    /// first mesh and their meshes this order, as the CPU-built draws do
-    /// (cutout foliage and the meshes behind it come out the same).
+    /// Nearest distance key at layout build. Groups start with the
+    /// nearest member and keep source order on ties.
     pub order: u32,
     pub key: GroupKey,
     pub mesh: CandidateMesh,
@@ -120,12 +119,12 @@ impl GpuScene {
     pub fn apply(&mut self, rows: Vec<SceneRow>, all: bool) -> Vec<RowWrite> {
         // wgpu handles hash by their id, which never changes.
         #[allow(clippy::mutable_key_type)]
-        let mut first: HashMap<&GroupKey, u32> = HashMap::new();
-        for r in &rows {
-            let at = first.entry(&r.key).or_insert(r.order);
-            *at = (*at).min(r.order);
+        let mut first: HashMap<&GroupKey, (u32, usize)> = HashMap::new();
+        for (i, r) in rows.iter().enumerate() {
+            let at = first.entry(&r.key).or_insert((r.order, i));
+            at.0 = at.0.min(r.order);
         }
-        let mut sort: Vec<(bool, bool, u32, u32, usize)> = rows
+        let mut sort: Vec<_> = rows
             .iter()
             .enumerate()
             .map(|(i, r)| {

@@ -1033,7 +1033,7 @@ impl Renderer {
                 .visible_portals(camera.eye(), look, live)
                 .is_ok_and(|p| !p.is_empty());
         let probes = sc.reflection_probes();
-        let has_probes = !probes.is_empty() && self.reflect.will_capture(probes);
+        let probe_faces = self.reflect.capture_frustums(probes, vw.camera().far());
 
         let sun = vw.shadows().is_some();
         let far = vw.shadows().map(|s| s.cascade_end_m[2]).unwrap_or(120.0);
@@ -1070,7 +1070,9 @@ impl Renderer {
             let Some(gpu) = self.gpu_skinned.get_mut(id) else {
                 continue;
             };
-            let visible = if (has_probes && anim.space() == live) || has_portals {
+            let visible = if has_portals
+                || (anim.space() == live && probe_faces.iter().any(|f| f.intersects(gpu.bounds)))
+            {
                 true
             } else if anim.space() != live || sc.room_hidden(*id) {
                 false

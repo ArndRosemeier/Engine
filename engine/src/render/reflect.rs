@@ -388,6 +388,20 @@ pub struct FaceJob {
     pub finish: bool,
 }
 
+impl FaceJob {
+    pub fn camera(self, far: f32) -> super::Camera {
+        let (forward, up) = face_view(self.face);
+        super::Camera::from_parts(
+            self.center,
+            self.center + forward,
+            up,
+            90.,
+            0.05,
+            far.max(100.),
+        )
+    }
+}
+
 /// Camera for cube face `face` at `center`: the forward and up that, once
 /// the image is mirrored, give the cube map's face layout.
 pub fn face_view(face: u32) -> (Vec3, Vec3) {
@@ -714,13 +728,17 @@ impl Reflect {
         self.captured_vp = None;
     }
 
-    /// Whether [`Self::plan`] would schedule any probe face captures this frame.
-    pub fn will_capture(
+    /// Preview the faces for skinning without advancing the capture schedule.
+    pub fn capture_frustums(
         &self,
         probes: &[(usize, crate::reflections::ReflectionProbe, u64)],
-    ) -> bool {
+        far: f32,
+    ) -> Vec<super::Frustum> {
         let mut slots = self.slots;
-        !plan_slots(&mut slots, probes).is_empty()
+        plan_slots(&mut slots, probes)
+            .into_iter()
+            .map(|job| super::Frustum::from_view_projection(job.camera(far).view_projection(1.)))
+            .collect()
     }
 
     /// Uniforms for this frame's lit shaders.
@@ -1175,6 +1193,21 @@ mod tests {
         crate::render::assert_valid_wgsl(super::FILTER_WGSL);
     }
     use super::*;
+
+    #[test]
+    fn probe_updates_only_need_characters_inside_the_scheduled_face() {
+        let job = FaceJob {
+            center: Vec3::new(8., 2., 4.),
+            face: 0,
+            slot: 0,
+            finish: false,
+        };
+        let face =
+            crate::render::Frustum::from_view_projection(job.camera(150.).view_projection(1.));
+        assert!(face.intersects_sphere(job.center + Vec3::X * 5., 1.));
+        assert!(!face.intersects_sphere(job.center - Vec3::X * 5., 1.));
+        assert!(!face.intersects_sphere(job.center + Vec3::X * 170., 1.));
+    }
 
     /// The capture cameras, mirrored, must give the cube map's layout: the
     /// direction of a face texel (as the filter shader computes it) must be

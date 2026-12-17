@@ -1261,6 +1261,12 @@ impl Renderer {
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
             self.test_late_draws(encoder, sc, live);
+            self.crowd.cull(
+                &self.device,
+                &self.queue,
+                encoder,
+                self.occlusion.test_resources(),
+            );
             self.encode_depth_prepass(
                 encoder,
                 sc,

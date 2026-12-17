@@ -83,6 +83,20 @@ impl LateDraws {
         ))
     }
 
+    pub fn draw_skin(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        id: EntityId,
+        part: usize,
+        range: Range<u32>,
+    ) {
+        if let Some((buf, offset)) = self.skin(id, part) {
+            pass.draw_indexed_indirect(buf, offset);
+        } else {
+            pass.draw_indexed(range, 0, 0..1);
+        }
+    }
+
     pub fn water(&self) -> Option<(&wgpu::Buffer, u64)> {
         Some((
             &self.table.as_ref()?.buffer,
@@ -101,7 +115,17 @@ impl LateDraws {
             return;
         }
         let size = (self.rows.len() as u64 + 1) * STRIDE;
-        let pipeline = self.pipeline.get_or_insert_with(|| pipeline(device));
+        let limits = device.limits();
+        if size.next_power_of_two() > u64::from(limits.max_storage_buffer_binding_size)
+            || self.rows.len().div_ceil(64) > limits.max_compute_workgroups_per_dimension as usize
+        {
+            // Fall back to the original direct draws for oversized scenes.
+            self.reset();
+            return;
+        }
+        let pipeline = self
+            .pipeline
+            .get_or_insert_with(|| pipeline(device, SOURCE, &[false]));
         if self
             .table
             .as_ref()
@@ -159,28 +183,38 @@ impl LateDraws {
     }
 }
 
-fn pipeline(device: &wgpu::Device) -> wgpu::ComputePipeline {
+pub(super) fn pipeline(
+    device: &wgpu::Device,
+    shader: &str,
+    read_only: &[bool],
+) -> wgpu::ComputePipeline {
     let stage = wgpu::ShaderStages::COMPUTE;
     let label = Some("late-draw-test");
+    let mut entries = vec![
+        kit::uniform(0, stage),
+        kit::texture_of(
+            1,
+            stage,
+            wgpu::TextureSampleType::Float { filterable: false },
+            wgpu::TextureViewDimension::D2,
+        ),
+    ];
+    entries.extend(
+        read_only
+            .iter()
+            .enumerate()
+            .map(|(i, &read)| kit::storage(i as u32 + 2, stage, read)),
+    );
     let bind = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label,
-        entries: &[
-            kit::uniform(0, stage),
-            kit::texture_of(
-                1,
-                stage,
-                wgpu::TextureSampleType::Float { filterable: false },
-                wgpu::TextureViewDimension::D2,
-            ),
-            kit::storage(2, stage, false),
-        ],
+        entries: &entries,
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label,
         bind_group_layouts: &[&bind],
         push_constant_ranges: &[],
     });
-    let source = format!("{}{SOURCE}", occlusion::BOX_TEST_WGSL);
+    let source = format!("{}{shader}", occlusion::BOX_TEST_WGSL);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label,
         source: wgpu::ShaderSource::Wgsl(source.into()),

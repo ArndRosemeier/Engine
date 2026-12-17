@@ -1038,8 +1038,7 @@ impl WaterGpu {
         self.plan = None;
     }
 
-    /// Draw the water onto the resolved scene, as [`sync`](Self::sync) left
-    /// it for this frame.
+    /// Register the sheets that can use the main view’s depth pyramid.
     pub(super) fn queue_sheets(&self, draws: &mut super::late_draws::LateDraws) {
         let Some(p) = &self.plan else { return };
         if !p.draws {
@@ -1285,11 +1284,7 @@ impl WaterGpu {
             if any_far_visible {
                 pass.set_pipeline(&self.far_pipeline);
                 for sheet in self.far.values() {
-                    if sheet.count == 0
-                        || !plan
-                            .frustum
-                            .intersects_aabb(sheet.bounds_min, sheet.bounds_max)
-                    {
+                    if !sheet.visible(&plan.frustum) {
                         continue;
                     }
                     pass.set_vertex_buffer(0, sheet.vertices.slice(..));
@@ -2264,6 +2259,13 @@ fn fs_full(@builtin(position) pos: vec4<f32>) -> Out {
 mod tests {
     use super::*;
     use crate::water::{Sea, Swell};
+
+    #[test]
+    fn refraction_and_depth_resolve_accept_both_depth_targets() {
+        for kind in ["texture_depth_2d", "texture_depth_multisampled_2d"] {
+            crate::render::assert_valid_wgsl(&RESOLVE_WGSL.replace("DEPTH_TYPE", kind));
+        }
+    }
 
     #[test]
     #[ignore = "full"]
