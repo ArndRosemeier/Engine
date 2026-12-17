@@ -4919,7 +4919,8 @@ pub fn interior_mesh(
                 if k == 0 {
                     temple_hangings(&mut o, plan, st, b.seed);
                 }
-            } else if b.kind != BuildingKind::Smithy {
+            } else if b.kind != BuildingKind::Smithy && wear < 0.5 {
+                // Long empty: the bundles have rotted off their strings.
                 herbs(&mut o, plan, k, st, &lamps, b.seed ^ (k as u32 * 911));
             }
         }

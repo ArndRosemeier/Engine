@@ -433,12 +433,7 @@ pub(super) fn dress(
         .filter(|f| f.storey == k)
         .map(rect_of)
         .chain(well_rects(plan, k))
-        .chain(
-            plan.stairs
-                .iter()
-                .filter(|s| s.storey == k)
-                .map(|s| stair_rect(s)),
-        )
+        .chain(plan.stairs.iter().filter(|s| s.storey == k).map(stair_rect))
         .collect();
     let free = |a: f64, b: f64, m: f64| {
         a > st.a0 + m
