@@ -188,7 +188,8 @@ pub(crate) struct StoneOpts<'a> {
     pub hue: f32,
     /// Fine speckle amplitude.
     pub grain: f32,
-    /// Bedding anisotropy.
+    /// Bedding anisotropy: how many times longer the grain runs across than
+    /// up, with bedding bands. 0 is unbedded stone: even grain, no bands.
     pub bedding: f32,
     pub mortar: Rgb,
     /// Dirt in the joints and round the edges, 0..1.
@@ -215,6 +216,11 @@ pub(crate) fn stone_blocks(t: &mut Tex, o: &StoneOpts) {
     let aa = t.ps * 0.6;
     let fe = n_ero.f(0.02);
     let fef = fe as f32;
+    // Zero bedding is unbedded stone (marble, granite): the grain is the
+    // same across as up and there are no bedding bands. Scaling the
+    // wavelengths by zero would ask the noise for infinitely many cycles.
+    let bedded = o.bedding > 0.0;
+    let grain_across = if bedded { 0.006 * o.bedding } else { 0.006 };
     t.each(|t, u, v, x, y, idx| {
         let hit = o.layout.at(x, y);
         let id = hit.id;
@@ -232,7 +238,7 @@ pub(crate) fn stone_blocks(t: &mut Tex, o: &StoneOpts) {
             let rr = n_rough.ridged_g(u, v, 0.12, 5, 0.55, 0.12) - 0.5;
             hb += rr * o.rough3d * smooth(0.0, 0.03, e);
         }
-        let gr = n_grain.fbm_g(u, v, 0.006 * o.bedding, 3, 0.6, 0.006);
+        let gr = n_grain.fbm_g(u, v, grain_across, 3, 0.6, 0.006);
         hb += gr * 0.0004;
         let mut ero = 0.0;
         if o.erosion > 0.0 {
@@ -248,7 +254,11 @@ pub(crate) fn stone_blocks(t: &mut Tex, o: &StoneOpts) {
         let vv = 1.0 + (ra - 0.5) * 2.0 * o.vary + n_mac.fbm(u, v, 0.35, 4) * o.vary * 0.6;
         let hu = (rb - 0.5) * 2.0 * o.hue;
         let fine = gr * o.grain + (rnd1(s + 9, idx as u32) - 0.5) * o.grain * 0.6;
-        let bedd = n_grain.fbm_g(u + 0.2, v, 0.5 * o.bedding, 3, 0.5, 0.05) * o.grain * 0.8;
+        let bedd = if bedded {
+            n_grain.fbm_g(u + 0.2, v, 0.5 * o.bedding, 3, 0.5, 0.05) * o.grain * 0.8
+        } else {
+            0.0
+        };
         let k = vv * (1.0 + fine + bedd) * (1.0 - ero * 0.2);
         let edge_dirt = 1.0 - (1.0 - smooth(0.0, 0.025, e)) * o.joint_dirt * 0.25;
         let jd = 1.0 - o.joint_dirt * 0.3;
