@@ -707,26 +707,35 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   --all-targets -- -D warnings` for Linux and Windows, `python tools/test.py`,
   the version check). Nothing runs on GitHub on push or pull request; Windows
   tests, full tests and verify runs are the slow suite ("Run workflow").
+- **Merge when the work is ready; don't ask** (Arnd, 2026-12-17). With the
+  check green, merge to main yourself: never ask Arnd whether to merge, and
+  never wait for a review. Going back to an earlier version is cheap, and he
+  tries things out on main. A slow run in an agent's own cloud container that
+  should finish within 30 minutes needs no OK either; ask first only for
+  longer runs and for runs on his PCs.
 - Tests: only essential tests (they catch bugs that break games) run on every
   build, and each has a 10 ms budget that `tools/test.py` measures; one over
   it needs `// Over budget: <reason>` above its `#[test]`. Every other test is
   `#[ignore = "full"]` and runs only on demand: `python tools/test.py --full`
   (also the doc examples) and the verify runs, which the ci workflow runs when
-  started by hand ("Run workflow"). A new test is full unless it
-  guards against a game-breaking bug and fits the budget. Ask Arnd to run (or
-  approve) the full set when you change what the slow tests cover (water,
-  fluids, streaming, ragdolls, crowds, animation).
-- **A fast test finishes in 100 ms or less** (Arnd, 2026-12-11; this rule comes
-  before the 2 minute budget). Engine's essential tests keep their stricter 10 ms.
-  Slow suites (full tests, Windows tests, verify runs) run only when Arnd starts
-  or approves them (a bug hunt): ask him first.
-- **Test budget: 2 minutes.** The essential tests the check runs before
-  every merge finish within 2 minutes (the time the tests run; compiling
-  doesn't count). `tools/test.py` fails when the essential tests together
-  run longer. Never raise the budget to fit a test: make it faster
-  or make it a full test. Slow suites (Windows tests, the full tests, the
-  verify runs) never start on their own: only by hand ("Run workflow"),
-  when Arnd starts or approves them.
+  started by hand ("Run workflow"). A new test is full unless it guards
+  against a game-breaking bug and fits the budget. Run the full set when you
+  change what the slow tests cover (water, fluids, streaming, ragdolls,
+  crowds, animation); ask Arnd first unless it runs in an agent's cloud within
+  30 minutes.
+- **A fast test finishes in 100 ms or less** (Arnd, 2026-12-11; this rule
+  comes before the 2 minute budget). Engine's essential tests keep their
+  stricter 10 ms. Slow suites (full tests, Windows tests, verify runs) run
+  only when Arnd starts or approves them (a bug hunt): ask him first, unless
+  it runs in an agent's cloud within 30 minutes (see "Merge when the work is
+  ready").
+- **Test budget: 2 minutes.** The essential tests the check runs before every
+  merge finish within 2 minutes (the time the tests run; compiling doesn't
+  count). `tools/test.py` fails when the essential tests together run longer.
+  Never raise the budget to fit a test: make it faster or make it a full test.
+  Slow suites (Windows tests, the full tests, the verify runs) never start on
+  their own: only by hand ("Run workflow"), when Arnd starts or approves them,
+  or by an agent in its own cloud (30 minutes or less).
 - Raise the version by exactly 0.001 per merge:
   `python tools/bump_version.py "What this brings, in plain words"`.
 - Start a new runnable example with `python tools/new_example.py <name>

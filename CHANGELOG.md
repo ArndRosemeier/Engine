@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.403 (2026-12-17)
+
+- Agent rules: agents merge their own work to main when it is ready, without asking, and start runs in their own cloud that take under 30 minutes without asking first
+
 ## 0.402 (2026-12-17)
 
 - A text field asked for the keyboard in the frame it first appears keeps it (the party chat line opened by Enter).
