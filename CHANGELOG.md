@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.397 (2026-12-17)
+
+- Road signposts in the style of the people who live nearby, lettered with real names and distances
+
 ## 0.396 (2026-12-17)
 
 - Marble floor texture no longer crashes: unbedded stone gets even grain instead of an infinite noise frequency (issue 476)

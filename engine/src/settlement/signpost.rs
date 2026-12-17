@@ -27,9 +27,7 @@
 
 mod lettering;
 
-use super::building::{
-    normalise, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3,
-};
+use super::building::{normalise, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
 use super::draw::{engine_mesh_grown, material_growth, material_layer, oak_tint, split_by_mat};
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::{Mesh, SurfaceMaterial};
@@ -258,7 +256,11 @@ pub enum SignFoot {
     /// A ring of field stones.
     Cairn { color: Rgb },
     /// Stepped slabs.
-    Steps { count: u32, mat: SignMat, color: Rgb },
+    Steps {
+        count: u32,
+        mat: SignMat,
+        color: Rgb,
+    },
     /// Bones heaped round it.
     Bones { color: Rgb },
     /// Roots spreading into the ground.
@@ -336,7 +338,12 @@ impl SignStyle {
 
     /// Checks the numbers.
     pub fn validate(&self) -> EngineResult<()> {
-        let bad = |what: &str| Err(EngineError::InvalidValue(format!("signpost style '{}': {what}", self.name)));
+        let bad = |what: &str| {
+            Err(EngineError::InvalidValue(format!(
+                "signpost style '{}': {what}",
+                self.name
+            )))
+        };
         let fin = |v: f32| v.is_finite();
         if !(fin(self.scale) && self.scale > 0.1 && self.scale < 5.0) {
             return bad("scale must be 0.1..5");
@@ -345,10 +352,17 @@ impl SignStyle {
         if !(fin(b.height) && b.height > 0.05 && fin(b.thickness) && b.thickness > 0.005) {
             return bad("board height and thickness must be positive");
         }
-        if !(fin(b.min_length) && b.min_length > b.height && fin(b.max_length) && b.max_length >= b.min_length) {
+        if !(fin(b.min_length)
+            && b.min_length > b.height
+            && fin(b.max_length)
+            && b.max_length >= b.min_length)
+        {
             return bad("board lengths need height < min_length <= max_length");
         }
-        if !(fin(self.post.width) && self.post.width > 0.02 && (0.0..0.8).contains(&self.post.taper)) {
+        if !(fin(self.post.width)
+            && self.post.width > 0.02
+            && (0.0..0.8).contains(&self.post.taper))
+        {
             return bad("post width must be positive and taper 0..0.8");
         }
         if !(fin(self.letters.size) && (0.1..0.6).contains(&self.letters.size)) {
@@ -410,10 +424,6 @@ pub struct Signpost {
     pub height: f32,
 }
 
-/// The glow channel of lantern glass and glowing letters' parts: dark by day
-/// when the game drives it (towns' lit windows use it too).
-pub const SIGN_GLOW_CHANNEL: u8 = super::draw::NIGHT_WINDOW_GLOW_CHANNEL;
-
 /// How deep the post stands in the ground, m.
 const SINK: f64 = 0.3;
 
@@ -421,14 +431,22 @@ const SINK: f64 = 0.3;
 pub fn signpost(style: &SignStyle, arms: &[SignArm], seed: u32) -> EngineResult<Signpost> {
     style.validate()?;
     if arms.is_empty() {
-        return Err(EngineError::InvalidValue("a signpost needs at least one arm".into()));
+        return Err(EngineError::InvalidValue(
+            "a signpost needs at least one arm".into(),
+        ));
     }
     if arms.len() > 6 {
-        return Err(EngineError::InvalidValue(format!("a signpost carries at most 6 arms, got {}", arms.len())));
+        return Err(EngineError::InvalidValue(format!(
+            "a signpost carries at most 6 arms, got {}",
+            arms.len()
+        )));
     }
     for a in arms {
         if !a.yaw_deg.is_finite() {
-            return Err(EngineError::InvalidValue(format!("arm '{}': yaw must be finite", a.name)));
+            return Err(EngineError::InvalidValue(format!(
+                "arm '{}': yaw must be finite",
+                a.name
+            )));
         }
     }
     let sc = style.scale as f64;
@@ -443,7 +461,11 @@ pub fn signpost(style: &SignStyle, arms: &[SignArm], seed: u32) -> EngineResult<
     };
     let low = foot_h + 1.5 * sc;
     let arm_y: Vec<f64> = (0..n).map(|i| low + (n - 1 - i) as f64 * gap).collect();
-    let top = low + (n - 1) as f64 * gap + bh * 0.5 + 0.14 * sc + (style.post.extra_height * style.scale) as f64;
+    let top = low
+        + (n - 1) as f64 * gap
+        + bh * 0.5
+        + 0.14 * sc
+        + (style.post.extra_height * style.scale) as f64;
     let w0 = (style.post.width * style.scale) as f64;
     let half_at = |y: f64| -> f64 {
         let t = (y / top).clamp(0.0, 1.0);
@@ -504,7 +526,12 @@ pub fn signpost(style: &SignStyle, arms: &[SignArm], seed: u32) -> EngineResult<
     let tex_w = lettered.maps.0.width;
     for (i, arm) in arms.iter().enumerate() {
         let tilt = (style.board.tilt_deg as f64).to_radians() * wobble(i as u32 + 3, seed);
-        let a0 = half_at(arm_y[i]) + if style.post.shape == PostShape::Trunk { 0.02 * sc } else { 0.004 };
+        let a0 = half_at(arm_y[i])
+            + if style.post.shape == PostShape::Trunk {
+                0.02 * sc
+            } else {
+                0.004
+            };
         let y0 = arm_y[i] - bh * 0.5;
         o.t = frame_for(arm.yaw_deg as f64);
         board_edges(&mut o, style, &outlines[i], a0, y0, tilt, bt);
@@ -520,24 +547,63 @@ pub fn signpost(style: &SignStyle, arms: &[SignArm], seed: u32) -> EngineResult<
             lettered.strips[i],
             tex_w,
         )?;
-        if let Some(Trinket::Bands { color }) = style.trinkets.iter().find(|t| matches!(t, Trinket::Bands { .. })) {
+        if let Some(Trinket::Bands { color }) = style
+            .trinkets
+            .iter()
+            .find(|t| matches!(t, Trinket::Bands { .. }))
+        {
             for k in [0.035, 0.085] {
                 let a = a0 + k * sc;
                 let yc = y0 + bh * 0.5 + (a - a0) * tilt.tan();
-                o.cube(a, a + 0.028 * sc, yc - bh * 0.53, yc + bh * 0.53, -bt * 0.6, bt * 0.6, BuildingMat::Iron, *color, true);
+                o.cube(
+                    a,
+                    a + 0.028 * sc,
+                    yc - bh * 0.53,
+                    yc + bh * 0.53,
+                    -bt * 0.6,
+                    bt * 0.6,
+                    BuildingMat::Iron,
+                    *color,
+                    true,
+                );
             }
         }
         o.t = frame_for(0.0);
     }
-    if let Some(Trinket::Bands { color }) = style.trinkets.iter().find(|t| matches!(t, Trinket::Bands { .. })) {
-        if matches!(style.post.shape, PostShape::Square | PostShape::Round | PostShape::Obelisk) {
+    if let Some(Trinket::Bands { color }) = style
+        .trinkets
+        .iter()
+        .find(|t| matches!(t, Trinket::Bands { .. }))
+    {
+        if matches!(
+            style.post.shape,
+            PostShape::Square | PostShape::Round | PostShape::Obelisk
+        ) {
             for &y in &arm_y {
                 let h = half_at(y) + 0.008;
-                o.cube(-h, h, y - 0.03 * sc, y + 0.03 * sc, -h, h, BuildingMat::Iron, *color, false);
+                o.cube(
+                    -h,
+                    h,
+                    y - 0.03 * sc,
+                    y + 0.03 * sc,
+                    -h,
+                    h,
+                    BuildingMat::Iron,
+                    *color,
+                    false,
+                );
             }
         }
     }
-    cap(&mut o, &mut glow, &mut lights, style, top, half_at(top), seed);
+    cap(
+        &mut o,
+        &mut glow,
+        &mut lights,
+        style,
+        top,
+        half_at(top),
+        seed,
+    );
     foot(&mut o, style, w0, foot_h, seed);
     for t in &style.trinkets {
         trinket(&mut o, style, t, top, &arm_y, &half_at, seed);
@@ -569,7 +635,11 @@ pub fn signpost(style: &SignStyle, arms: &[SignArm], seed: u32) -> EngineResult<
         SignFoot::Block { .. } | SignFoot::Steps { .. } => (w0 * 0.9 + 0.12 * sc) as f32,
         _ => reach,
     };
-    let half = Vec3::new(reach.max(foot_reach), top as f32 * 0.5, reach.max(foot_reach));
+    let half = Vec3::new(
+        reach.max(foot_reach),
+        top as f32 * 0.5,
+        reach.max(foot_reach),
+    );
     Ok(Signpost {
         meshes,
         lights,
@@ -664,7 +734,10 @@ fn outline(shape: BoardShape, len: f64, h: f64, seed: u32) -> Vec<[f32; 2]> {
             let mut p = vec![[0.0, h * 0.04]];
             for k in 1..steps {
                 let s = k as f32 / steps as f32;
-                p.push([s * (l - h * 0.3), h * (0.04 + 0.05 * wobble(k, seed) as f32)]);
+                p.push([
+                    s * (l - h * 0.3),
+                    h * (0.04 + 0.05 * wobble(k, seed) as f32),
+                ]);
             }
             for k in 0..6 {
                 let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / 5.0;
@@ -673,7 +746,10 @@ fn outline(shape: BoardShape, len: f64, h: f64, seed: u32) -> Vec<[f32; 2]> {
             }
             for k in (1..steps).rev() {
                 let s = k as f32 / steps as f32;
-                p.push([s * (l - h * 0.3), h * (0.96 + 0.04 * wobble(k + 20, seed) as f32)]);
+                p.push([
+                    s * (l - h * 0.3),
+                    h * (0.96 + 0.04 * wobble(k + 20, seed) as f32),
+                ]);
             }
             p.push([0.0, h * 0.95]);
             p
@@ -683,9 +759,20 @@ fn outline(shape: BoardShape, len: f64, h: f64, seed: u32) -> Vec<[f32; 2]> {
 }
 
 /// The board's sides: one quad per outline edge, in its material.
-fn board_edges(o: &mut Out, style: &SignStyle, poly: &[[f32; 2]], a0: f64, y0: f64, tilt: f64, t: f64) {
+fn board_edges(
+    o: &mut Out,
+    style: &SignStyle,
+    poly: &[[f32; 2]],
+    a0: f64,
+    y0: f64,
+    tilt: f64,
+    t: f64,
+) {
     let m = style.board.mat.building();
-    let c = style.board.paint.map_or(style.board.color, |p| super::building::shade_rgb(p, 0.85));
+    let c = style
+        .board
+        .paint
+        .map_or(style.board.color, |p| super::building::shade_rgb(p, 0.85));
     let tan = tilt.tan();
     let p = |q: [f32; 2], b: f64| -> V3 {
         let a = q[0] as f64;
@@ -701,7 +788,12 @@ fn board_edges(o: &mut Out, style: &SignStyle, poly: &[[f32; 2]], a0: f64, y0: f
         }
         let nrm = normalise([dy, -dx, 0.0]);
         o.quad(
-            [p(q0, -t * 0.5), p(q1, -t * 0.5), p(q1, t * 0.5), p(q0, t * 0.5)],
+            [
+                p(q0, -t * 0.5),
+                p(q1, -t * 0.5),
+                p(q1, t * 0.5),
+                p(q0, t * 0.5),
+            ],
             nrm,
             [[0.0, 0.0], [len, 0.0], [len, t], [0.0, t]],
             m,
@@ -714,7 +806,9 @@ fn board_edges(o: &mut Out, style: &SignStyle, poly: &[[f32; 2]], a0: f64, y0: f
 fn ears(poly: &[[f32; 2]]) -> Vec<[usize; 3]> {
     let mut idx: Vec<usize> = (0..poly.len()).collect();
     let mut out = Vec::new();
-    let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let cross = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
     let mut guard = 0;
     while idx.len() > 3 && guard < 10_000 {
         guard += 1;
@@ -821,10 +915,30 @@ fn glow_mesh(m: &BuildingMesh) -> EngineResult<Mesh> {
 
 /// A box from (a0, y0, b0) to (a1, y1, b1) whose top is `k` times its foot.
 #[allow(clippy::too_many_arguments)]
-fn tapered(o: &mut Out, half0: f64, half1: f64, y0: f64, y1: f64, jitter: f64, seed: u32, m: BuildingMat, c: Rgb) {
+fn tapered(
+    o: &mut Out,
+    half0: f64,
+    half1: f64,
+    y0: f64,
+    y1: f64,
+    jitter: f64,
+    seed: u32,
+    m: BuildingMat,
+    c: Rgb,
+) {
     let j = |i: u32| 1.0 + jitter * wobble(i, seed);
-    let lo = [[-half0 * j(1), -half0 * j(2)], [half0 * j(3), -half0 * j(4)], [half0 * j(5), half0 * j(6)], [-half0 * j(7), half0 * j(8)]];
-    let hi = [[-half1 * j(9), -half1 * j(10)], [half1 * j(11), -half1 * j(12)], [half1 * j(13), half1 * j(14)], [-half1 * j(15), half1 * j(16)]];
+    let lo = [
+        [-half0 * j(1), -half0 * j(2)],
+        [half0 * j(3), -half0 * j(4)],
+        [half0 * j(5), half0 * j(6)],
+        [-half0 * j(7), half0 * j(8)],
+    ];
+    let hi = [
+        [-half1 * j(9), -half1 * j(10)],
+        [half1 * j(11), -half1 * j(12)],
+        [half1 * j(13), half1 * j(14)],
+        [-half1 * j(15), half1 * j(16)],
+    ];
     for k in 0..4 {
         let k1 = (k + 1) % 4;
         let p = [
@@ -857,26 +971,70 @@ fn post(o: &mut Out, s: &SignStyle, top: f64, w0: f64, seed: u32) {
         PostShape::Obelisk => {
             tapered(o, w0 * 0.5, half1, -SINK, top, 0.0, seed, m, c);
             // The pyramidion.
-            let p = [[-half1, top, -half1], [half1, top, -half1], [half1, top, half1], [-half1, top, half1]];
+            let p = [
+                [-half1, top, -half1],
+                [half1, top, -half1],
+                [half1, top, half1],
+                [-half1, top, half1],
+            ];
             let apex = [0.0, top + half1 * 1.4, 0.0];
             for k in 0..4 {
                 let (a, b) = (p[k], p[(k + 1) % 4]);
                 let mid = [(a[0] + b[0]) * 0.5, 0.0, (a[2] + b[2]) * 0.5];
                 let nrm = normalise([mid[0], half1 * 0.7, mid[2]]);
-                o.tri([a, b, apex], nrm, [[0.0, 0.0], [half1 * 2.0, 0.0], [half1, half1 * 1.4]], m, c);
+                o.tri(
+                    [a, b, apex],
+                    nrm,
+                    [[0.0, 0.0], [half1 * 2.0, 0.0], [half1, half1 * 1.4]],
+                    m,
+                    c,
+                );
             }
         }
         PostShape::Monolith => tapered(o, w0 * 0.5, half1, -SINK, top, 0.12, seed, m, c),
-        PostShape::Round => o.tube([0.0, -SINK, 0.0], [0.0, top, 0.0], w0 * 0.5, 10, 0.0, seed, m, c),
+        PostShape::Round => o.tube(
+            [0.0, -SINK, 0.0],
+            [0.0, top, 0.0],
+            w0 * 0.5,
+            10,
+            0.0,
+            seed,
+            m,
+            c,
+        ),
         PostShape::Pipe => {
-            o.tube([0.0, -SINK, 0.0], [0.0, top, 0.0], w0 * 0.5, 12, 0.0, seed, m, c);
+            o.tube(
+                [0.0, -SINK, 0.0],
+                [0.0, top, 0.0],
+                w0 * 0.5,
+                12,
+                0.0,
+                seed,
+                m,
+                c,
+            );
             let mut y = 0.25 * sc;
             while y < top - 0.1 {
-                o.tube([0.0, y, 0.0], [0.0, y + 0.05 * sc, 0.0], w0 * 0.68, 12, 0.0, seed, m, super::building::shade_rgb(c, 0.9));
+                o.tube(
+                    [0.0, y, 0.0],
+                    [0.0, y + 0.05 * sc, 0.0],
+                    w0 * 0.68,
+                    12,
+                    0.0,
+                    seed,
+                    m,
+                    super::building::shade_rgb(c, 0.9),
+                );
                 for k in 0..6 {
                     let a = k as f64 / 6.0 * std::f64::consts::TAU;
                     let r = w0 * 0.6;
-                    o.ball([a.cos() * r, y + 0.025 * sc, a.sin() * r], [0.012 * sc; 3], 3, BuildingMat::Iron, [70, 66, 60]);
+                    o.ball(
+                        [a.cos() * r, y + 0.025 * sc, a.sin() * r],
+                        [0.012 * sc; 3],
+                        3,
+                        BuildingMat::Iron,
+                        [70, 66, 60],
+                    );
                 }
                 y += 0.85 * sc;
             }
@@ -889,8 +1047,15 @@ fn post(o: &mut Out, s: &SignStyle, top: f64, w0: f64, seed: u32) {
                 let t = k as f64 / steps as f64;
                 let y = -SINK + (top + 0.25 * sc + SINK) * t;
                 let lean = 0.05 * sc * (t * 3.0).sin();
-                let p = [lean + 0.03 * sc * wobble(k, seed), y, 0.03 * sc * wobble(k + 9, seed)];
-                let r = w0 * 0.5 * (1.0 - s.post.taper as f64 * t) * (1.0 + 0.08 * wobble(k + 17, seed));
+                let p = [
+                    lean + 0.03 * sc * wobble(k, seed),
+                    y,
+                    0.03 * sc * wobble(k + 9, seed),
+                ];
+                let r = w0
+                    * 0.5
+                    * (1.0 - s.post.taper as f64 * t)
+                    * (1.0 + 0.08 * wobble(k + 17, seed));
                 o.tube(prev, p, r, 9, 0.06, seed + k, m, c);
                 o.ball(p, [r; 3], 4, m, c);
                 prev = p;
@@ -900,7 +1065,15 @@ fn post(o: &mut Out, s: &SignStyle, top: f64, w0: f64, seed: u32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, top: f64, half: f64, seed: u32) {
+fn cap(
+    o: &mut Out,
+    glow: &mut Out,
+    lights: &mut Vec<SignLight>,
+    s: &SignStyle,
+    top: f64,
+    half: f64,
+    seed: u32,
+) {
     let sc = s.scale as f64;
     let pm = s.post.mat.building();
     match &s.cap {
@@ -912,43 +1085,144 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
             for k in 0..4 {
                 let (a, b) = (p[k], p[(k + 1) % 4]);
                 let mid = [(a[0] + b[0]) * 0.5, 0.0, (a[2] + b[2]) * 0.5];
-                o.tri([a, b, apex], normalise([mid[0], h * 0.9, mid[2]]), [[0.0, 0.0], [h * 2.0, 0.0], [h, h]], pm, s.post.color);
+                o.tri(
+                    [a, b, apex],
+                    normalise([mid[0], h * 0.9, mid[2]]),
+                    [[0.0, 0.0], [h * 2.0, 0.0], [h, h]],
+                    pm,
+                    s.post.color,
+                );
             }
             // An iron finial: a rod and a cross-piece.
             let y = top + h * 1.0;
-            o.tube([0.0, y, 0.0], [0.0, y + 0.2 * sc, 0.0], 0.008 * sc, 6, 0.0, seed, BuildingMat::Iron, [60, 56, 52]);
-            o.tube([-0.05 * sc, y + 0.13 * sc, 0.0], [0.05 * sc, y + 0.13 * sc, 0.0], 0.007 * sc, 6, 0.0, seed, BuildingMat::Iron, [60, 56, 52]);
-            o.ball([0.0, y + 0.21 * sc, 0.0], [0.016 * sc; 3], 4, BuildingMat::Iron, [60, 56, 52]);
+            o.tube(
+                [0.0, y, 0.0],
+                [0.0, y + 0.2 * sc, 0.0],
+                0.008 * sc,
+                6,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                [60, 56, 52],
+            );
+            o.tube(
+                [-0.05 * sc, y + 0.13 * sc, 0.0],
+                [0.05 * sc, y + 0.13 * sc, 0.0],
+                0.007 * sc,
+                6,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                [60, 56, 52],
+            );
+            o.ball(
+                [0.0, y + 0.21 * sc, 0.0],
+                [0.016 * sc; 3],
+                4,
+                BuildingMat::Iron,
+                [60, 56, 52],
+            );
         }
         SignCap::Roof { color } => {
             let (hw, hd, rise) = (half + 0.16 * sc, half + 0.2 * sc, 0.17 * sc);
             let y = top;
-            o.cube(-half - 0.02, half + 0.02, y - 0.04 * sc, y, -half - 0.02, half + 0.02, BuildingMat::Oak, s.post.color, true);
+            o.cube(
+                -half - 0.02,
+                half + 0.02,
+                y - 0.04 * sc,
+                y,
+                -half - 0.02,
+                half + 0.02,
+                BuildingMat::Oak,
+                s.post.color,
+                true,
+            );
             let ridge = y + rise;
             for side in [-1.0, 1.0] {
-                let p = [[0.0, ridge, -hd], [0.0, ridge, hd], [side * hw, y - 0.03 * sc, hd], [side * hw, y - 0.03 * sc, -hd]];
-                o.quad(p, normalise([side * rise, hw, 0.0]), [[0.0, 0.0], [hd * 2.0, 0.0], [hd * 2.0, hw], [0.0, hw]], BuildingMat::Shingle, *color);
+                let p = [
+                    [0.0, ridge, -hd],
+                    [0.0, ridge, hd],
+                    [side * hw, y - 0.03 * sc, hd],
+                    [side * hw, y - 0.03 * sc, -hd],
+                ];
+                o.quad(
+                    p,
+                    normalise([side * rise, hw, 0.0]),
+                    [[0.0, 0.0], [hd * 2.0, 0.0], [hd * 2.0, hw], [0.0, hw]],
+                    BuildingMat::Shingle,
+                    *color,
+                );
                 // Underside, so it reads from below.
-                o.quad(p, normalise([-side * rise, -hw, 0.0]), [[0.0, 0.0], [hd * 2.0, 0.0], [hd * 2.0, hw], [0.0, hw]], BuildingMat::Oak, super::building::shade_rgb(s.post.color, 0.7));
+                o.quad(
+                    p,
+                    normalise([-side * rise, -hw, 0.0]),
+                    [[0.0, 0.0], [hd * 2.0, 0.0], [hd * 2.0, hw], [0.0, hw]],
+                    BuildingMat::Oak,
+                    super::building::shade_rgb(s.post.color, 0.7),
+                );
             }
             for e in [-hd, hd] {
-                let t = [[-hw * 0.9, y - 0.02 * sc, e], [hw * 0.9, y - 0.02 * sc, e], [0.0, ridge - 0.01, e]];
-                o.tri(t, [0.0, 0.0, e.signum()], [[0.0, 0.0], [hw * 1.8, 0.0], [hw * 0.9, rise]], BuildingMat::Oak, s.post.color);
+                let t = [
+                    [-hw * 0.9, y - 0.02 * sc, e],
+                    [hw * 0.9, y - 0.02 * sc, e],
+                    [0.0, ridge - 0.01, e],
+                ];
+                o.tri(
+                    t,
+                    [0.0, 0.0, e.signum()],
+                    [[0.0, 0.0], [hw * 1.8, 0.0], [hw * 0.9, rise]],
+                    BuildingMat::Oak,
+                    s.post.color,
+                );
             }
         }
         SignCap::Ball { color } => {
-            o.cube(-half * 1.1, half * 1.1, top, top + 0.03 * sc, -half * 1.1, half * 1.1, pm, s.post.color, false);
-            o.ball([0.0, top + 0.03 * sc + half * 0.9, 0.0], [half * 0.9; 3], 6, pm, *color);
+            o.cube(
+                -half * 1.1,
+                half * 1.1,
+                top,
+                top + 0.03 * sc,
+                -half * 1.1,
+                half * 1.1,
+                pm,
+                s.post.color,
+                false,
+            );
+            o.ball(
+                [0.0, top + 0.03 * sc + half * 0.9, 0.0],
+                [half * 0.9; 3],
+                6,
+                pm,
+                *color,
+            );
         }
         SignCap::Skull { color } => {
             let r = 0.11 * sc;
             let y = top + r * 0.6;
             let bone = BuildingMat::Ashlar;
-            o.ball([0.0, y + r * 0.2, -r * 0.1], [r, r * 0.85, r * 1.05], 6, bone, *color);
+            o.ball(
+                [0.0, y + r * 0.2, -r * 0.1],
+                [r, r * 0.85, r * 1.05],
+                6,
+                bone,
+                *color,
+            );
             // Muzzle, forward along +z.
-            o.ball([0.0, y - r * 0.25, r * 0.75], [r * 0.45, r * 0.38, r * 0.65], 5, bone, *color);
+            o.ball(
+                [0.0, y - r * 0.25, r * 0.75],
+                [r * 0.45, r * 0.38, r * 0.65],
+                5,
+                bone,
+                *color,
+            );
             for side in [-1.0f64, 1.0] {
-                o.ball([side * r * 0.38, y + r * 0.05, r * 0.82], [r * 0.16, r * 0.15, r * 0.08], 4, BuildingMat::Iron, [25, 20, 18]);
+                o.ball(
+                    [side * r * 0.38, y + r * 0.05, r * 0.82],
+                    [r * 0.16, r * 0.15, r * 0.08],
+                    4,
+                    BuildingMat::Iron,
+                    [25, 20, 18],
+                );
                 // A horn curving out, back and up.
                 let mut prev = [side * r * 0.8, y + r * 0.35, -r * 0.1];
                 for k in 1..=6 {
@@ -959,7 +1233,16 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
                         -r * 0.1 - r * 0.9 * (t * 2.2).sin() * 0.6,
                     ];
                     let rr = r * 0.32 * (1.0 - t * 0.85);
-                    o.tube(prev, p, rr, 7, 0.0, seed, bone, super::building::shade_rgb(*color, 0.92 - 0.25 * t));
+                    o.tube(
+                        prev,
+                        p,
+                        rr,
+                        7,
+                        0.0,
+                        seed,
+                        bone,
+                        super::building::shade_rgb(*color, 0.92 - 0.25 * t),
+                    );
                     prev = p;
                 }
             }
@@ -972,12 +1255,28 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
             for w in rings.windows(2) {
                 let ((r0, h0), (r1, h1)) = (w[0], w[1]);
                 for k in 0..sides {
-                    let (a0, a1) = (k as f64 / sides as f64 * std::f64::consts::TAU, (k + 1) as f64 / sides as f64 * std::f64::consts::TAU);
-                    let p = |r: f64, h: f64, a: f64| [a.cos() * r * sc, y + h * sc, a.sin() * r * sc];
+                    let (a0, a1) = (
+                        k as f64 / sides as f64 * std::f64::consts::TAU,
+                        (k + 1) as f64 / sides as f64 * std::f64::consts::TAU,
+                    );
+                    let p =
+                        |r: f64, h: f64, a: f64| [a.cos() * r * sc, y + h * sc, a.sin() * r * sc];
                     let mid = (a0 + a1) * 0.5;
                     let q = [p(r0, h0, a0), p(r0, h0, a1), p(r1, h1, a1), p(r1, h1, a0)];
-                    o.quad(q, normalise([mid.cos(), (r1 - r0) * 0.3, mid.sin()]), [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]], BuildingMat::Iron, *color);
-                    o.quad(q, normalise([-mid.cos(), 0.6, -mid.sin()]), [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]], BuildingMat::Iron, super::building::shade_rgb(*color, 0.5));
+                    o.quad(
+                        q,
+                        normalise([mid.cos(), (r1 - r0) * 0.3, mid.sin()]),
+                        [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
+                        BuildingMat::Iron,
+                        *color,
+                    );
+                    o.quad(
+                        q,
+                        normalise([-mid.cos(), 0.6, -mid.sin()]),
+                        [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
+                        BuildingMat::Iron,
+                        super::building::shade_rgb(*color, 0.5),
+                    );
                 }
             }
             // Coals heaped in it, glowing.
@@ -985,7 +1284,11 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
                 let a = k as f64 * 2.4;
                 let rr = 0.11 * sc * (k as f64 / 9.0).sqrt();
                 glow.ball(
-                    [a.cos() * rr, y + 0.12 * sc + 0.02 * sc * wobble(k, seed), a.sin() * rr],
+                    [
+                        a.cos() * rr,
+                        y + 0.12 * sc + 0.02 * sc * wobble(k, seed),
+                        a.sin() * rr,
+                    ],
                     [0.05 * sc, 0.035 * sc, 0.05 * sc],
                     3,
                     BuildingMat::Rock,
@@ -1002,25 +1305,93 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
             let iron = [48, 44, 40];
             let y = top - 0.06 * sc;
             let out = half + 0.3 * sc;
-            o.tube([0.0, y, 0.0], [0.0, y, out], 0.012 * sc, 6, 0.0, seed, BuildingMat::Iron, iron);
-            o.tube([0.0, y - 0.18 * sc, 0.0], [0.0, y, out * 0.6], 0.008 * sc, 6, 0.0, seed, BuildingMat::Iron, iron);
+            o.tube(
+                [0.0, y, 0.0],
+                [0.0, y, out],
+                0.012 * sc,
+                6,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                iron,
+            );
+            o.tube(
+                [0.0, y - 0.18 * sc, 0.0],
+                [0.0, y, out * 0.6],
+                0.008 * sc,
+                6,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                iron,
+            );
             let lz = out - 0.03 * sc;
             let (lw, lh) = (0.065 * sc, 0.2 * sc);
             let ly = y - 0.08 * sc - lh;
-            o.tube([0.0, y, lz], [0.0, ly + lh + 0.06 * sc, lz], 0.004 * sc, 4, 0.0, seed, BuildingMat::Iron, iron);
-            o.cube(-lw * 1.15, lw * 1.15, ly - 0.02 * sc, ly, lz - lw * 1.15, lz + lw * 1.15, BuildingMat::Iron, iron, true);
+            o.tube(
+                [0.0, y, lz],
+                [0.0, ly + lh + 0.06 * sc, lz],
+                0.004 * sc,
+                4,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                iron,
+            );
+            o.cube(
+                -lw * 1.15,
+                lw * 1.15,
+                ly - 0.02 * sc,
+                ly,
+                lz - lw * 1.15,
+                lz + lw * 1.15,
+                BuildingMat::Iron,
+                iron,
+                true,
+            );
             for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                o.cube(sx * lw - 0.006 * sc, sx * lw + 0.006 * sc, ly, ly + lh, lz + sz * lw - 0.006 * sc, lz + sz * lw + 0.006 * sc, BuildingMat::Iron, iron, false);
+                o.cube(
+                    sx * lw - 0.006 * sc,
+                    sx * lw + 0.006 * sc,
+                    ly,
+                    ly + lh,
+                    lz + sz * lw - 0.006 * sc,
+                    lz + sz * lw + 0.006 * sc,
+                    BuildingMat::Iron,
+                    iron,
+                    false,
+                );
             }
             let ry = ly + lh;
-            let p = [[-lw * 1.2, ry, lz - lw * 1.2], [lw * 1.2, ry, lz - lw * 1.2], [lw * 1.2, ry, lz + lw * 1.2], [-lw * 1.2, ry, lz + lw * 1.2]];
+            let p = [
+                [-lw * 1.2, ry, lz - lw * 1.2],
+                [lw * 1.2, ry, lz - lw * 1.2],
+                [lw * 1.2, ry, lz + lw * 1.2],
+                [-lw * 1.2, ry, lz + lw * 1.2],
+            ];
             let apex = [0.0, ry + 0.07 * sc, lz];
             for k in 0..4 {
                 let (a, b) = (p[k], p[(k + 1) % 4]);
                 let mid = [(a[0] + b[0]) * 0.5, 0.0, (a[2] + b[2]) * 0.5 - lz];
-                o.tri([a, b, apex], normalise([mid[0], 0.06, mid[2]]), [[0.0, 0.0], [0.1, 0.0], [0.05, 0.07]], BuildingMat::Iron, iron);
+                o.tri(
+                    [a, b, apex],
+                    normalise([mid[0], 0.06, mid[2]]),
+                    [[0.0, 0.0], [0.1, 0.0], [0.05, 0.07]],
+                    BuildingMat::Iron,
+                    iron,
+                );
             }
-            glow.cube(-lw * 0.92, lw * 0.92, ly + 0.01, ly + lh - 0.01, lz - lw * 0.92, lz + lw * 0.92, BuildingMat::Glass, *glass, false);
+            glow.cube(
+                -lw * 0.92,
+                lw * 0.92,
+                ly + 0.01,
+                ly + lh - 0.01,
+                lz - lw * 0.92,
+                lz + lw * 0.92,
+                BuildingMat::Glass,
+                *glass,
+                false,
+            );
             lights.push(SignLight {
                 at: Vec3::new(0.0, (ly + lh * 0.5) as f32, lz as f32),
                 color: *glass,
@@ -1029,7 +1400,16 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
         }
         SignCap::Leaf { color } => {
             let (l, w) = (0.32 * sc, 0.12 * sc);
-            o.tube([0.0, top, 0.0], [0.0, top + 0.06 * sc, 0.0], half * 0.7, 8, 0.0, seed, BuildingMat::Iron, *color);
+            o.tube(
+                [0.0, top, 0.0],
+                [0.0, top + 0.06 * sc, 0.0],
+                half * 0.7,
+                8,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                *color,
+            );
             let y = top + 0.06 * sc;
             let steps = 8;
             for side in [1.0f64, -1.0] {
@@ -1042,15 +1422,36 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
                         [side * wd(t1), y + l * t1, side * 0.01 * sc],
                         [0.0, y + l * t1, 0.0],
                     ];
-                    o.quad(q, [0.0, 0.0, 1.0], [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]], BuildingMat::Iron, *color);
-                    o.quad(q, [0.0, 0.0, -1.0], [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]], BuildingMat::Iron, *color);
+                    o.quad(
+                        q,
+                        [0.0, 0.0, 1.0],
+                        [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]],
+                        BuildingMat::Iron,
+                        *color,
+                    );
+                    o.quad(
+                        q,
+                        [0.0, 0.0, -1.0],
+                        [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]],
+                        BuildingMat::Iron,
+                        *color,
+                    );
                 }
             }
         }
         SignCap::Crystal { color } => {
             let (r, h) = (0.06 * sc, 0.22 * sc);
             let y = top + 0.04 * sc;
-            o.tube([0.0, top, 0.0], [0.0, y, 0.0], half * 0.9, 8, 0.0, seed, pm, s.post.color);
+            o.tube(
+                [0.0, top, 0.0],
+                [0.0, y, 0.0],
+                half * 0.9,
+                8,
+                0.0,
+                seed,
+                pm,
+                s.post.color,
+            );
             let mid = y + h * 0.35;
             let ring: Vec<V3> = (0..6)
                 .map(|k| {
@@ -1061,8 +1462,20 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
             for k in 0..6 {
                 let (a, b) = (ring[k], ring[(k + 1) % 6]);
                 let m = [(a[0] + b[0]) * 0.5, 0.0, (a[2] + b[2]) * 0.5];
-                glow.tri([a, b, [0.0, y + h, 0.0]], normalise([m[0], 0.4 * r, m[2]]), [[0.0; 2]; 3], BuildingMat::Glass, *color);
-                glow.tri([b, a, [0.0, y, 0.0]], normalise([m[0], -0.4 * r, m[2]]), [[0.0; 2]; 3], BuildingMat::Glass, *color);
+                glow.tri(
+                    [a, b, [0.0, y + h, 0.0]],
+                    normalise([m[0], 0.4 * r, m[2]]),
+                    [[0.0; 2]; 3],
+                    BuildingMat::Glass,
+                    *color,
+                );
+                glow.tri(
+                    [b, a, [0.0, y, 0.0]],
+                    normalise([m[0], -0.4 * r, m[2]]),
+                    [[0.0; 2]; 3],
+                    BuildingMat::Glass,
+                    *color,
+                );
             }
             lights.push(SignLight {
                 at: Vec3::new(0.0, (y + h * 0.5) as f32, 0.0),
@@ -1073,18 +1486,66 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
         SignCap::Elbow { color } => {
             let r = s.post.width as f64 * sc * 0.5;
             o.ball([0.0, top, 0.0], [r * 1.05; 3], 6, BuildingMat::Iron, *color);
-            o.tube([0.0, top, 0.0], [0.0, top, 0.22 * sc], r, 10, 0.0, seed, BuildingMat::Iron, *color);
-            o.tube([0.0, top, 0.22 * sc], [0.0, top, 0.25 * sc], r * 1.35, 10, 0.0, seed, BuildingMat::Iron, super::building::shade_rgb(*color, 0.85));
+            o.tube(
+                [0.0, top, 0.0],
+                [0.0, top, 0.22 * sc],
+                r,
+                10,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                *color,
+            );
+            o.tube(
+                [0.0, top, 0.22 * sc],
+                [0.0, top, 0.25 * sc],
+                r * 1.35,
+                10,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                super::building::shade_rgb(*color, 0.85),
+            );
             // A valve wheel on top.
-            o.tube([0.0, top, 0.0], [0.0, top + 0.1 * sc, 0.0], r * 0.3, 6, 0.0, seed, BuildingMat::Iron, [70, 60, 50]);
+            o.tube(
+                [0.0, top, 0.0],
+                [0.0, top + 0.1 * sc, 0.0],
+                r * 0.3,
+                6,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                [70, 60, 50],
+            );
             let wr = 0.08 * sc;
             for k in 0..10 {
-                let (a0, a1) = (k as f64 / 10.0 * std::f64::consts::TAU, (k + 1) as f64 / 10.0 * std::f64::consts::TAU);
-                o.tube([a0.cos() * wr, top + 0.1 * sc, a0.sin() * wr], [a1.cos() * wr, top + 0.1 * sc, a1.sin() * wr], 0.009 * sc, 5, 0.0, seed, BuildingMat::Iron, [150, 40, 30]);
+                let (a0, a1) = (
+                    k as f64 / 10.0 * std::f64::consts::TAU,
+                    (k + 1) as f64 / 10.0 * std::f64::consts::TAU,
+                );
+                o.tube(
+                    [a0.cos() * wr, top + 0.1 * sc, a0.sin() * wr],
+                    [a1.cos() * wr, top + 0.1 * sc, a1.sin() * wr],
+                    0.009 * sc,
+                    5,
+                    0.0,
+                    seed,
+                    BuildingMat::Iron,
+                    [150, 40, 30],
+                );
             }
             for k in 0..3 {
                 let a = k as f64 / 3.0 * std::f64::consts::TAU;
-                o.tube([0.0, top + 0.1 * sc, 0.0], [a.cos() * wr, top + 0.1 * sc, a.sin() * wr], 0.006 * sc, 4, 0.0, seed, BuildingMat::Iron, [150, 40, 30]);
+                o.tube(
+                    [0.0, top + 0.1 * sc, 0.0],
+                    [a.cos() * wr, top + 0.1 * sc, a.sin() * wr],
+                    0.006 * sc,
+                    4,
+                    0.0,
+                    seed,
+                    BuildingMat::Iron,
+                    [150, 40, 30],
+                );
             }
         }
         SignCap::Tusks { color } => {
@@ -1093,8 +1554,21 @@ fn cap(o: &mut Out, glow: &mut Out, lights: &mut Vec<SignLight>, s: &SignStyle, 
                 let mut prev = [side * half * 0.6, top - 0.25 * sc, 0.0];
                 for k in 1..=8 {
                     let t = k as f64 / 8.0;
-                    let p = [side * (half * 0.6 + 0.9 * sc * t), top - 0.25 * sc + 0.75 * sc * t * t, 0.15 * sc * (t * 3.0).sin()];
-                    o.tube(prev, p, 0.09 * sc * (1.0 - t * 0.8), 8, 0.0, seed, bone, super::building::shade_rgb(*color, 1.0 - 0.15 * t));
+                    let p = [
+                        side * (half * 0.6 + 0.55 * sc * t),
+                        top - 0.25 * sc + 0.6 * sc * t * t,
+                        0.15 * sc * (t * 3.0).sin(),
+                    ];
+                    o.tube(
+                        prev,
+                        p,
+                        0.09 * sc * (1.0 - t * 0.8),
+                        8,
+                        0.0,
+                        seed,
+                        bone,
+                        super::building::shade_rgb(*color, 1.0 - 0.15 * t),
+                    );
                     prev = p;
                 }
             }
@@ -1108,14 +1582,34 @@ fn foot(o: &mut Out, s: &SignStyle, w0: f64, foot_h: f64, seed: u32) {
         SignFoot::None => {}
         SignFoot::Block { mat, color } => {
             let h = w0 * 0.85 + 0.12 * sc;
-            tapered(o, h, h * 0.92, -0.2, foot_h, 0.04, seed, mat.building(), *color);
+            tapered(
+                o,
+                h,
+                h * 0.92,
+                -0.2,
+                foot_h,
+                0.04,
+                seed,
+                mat.building(),
+                *color,
+            );
         }
         SignFoot::Steps { count, mat, color } => {
             let n = (*count).clamp(1, 5);
             for k in 0..n {
                 let h = w0 * 0.6 + 0.1 * sc + (n - k) as f64 * 0.14 * sc;
                 let y0 = if k == 0 { -0.2 } else { k as f64 * 0.15 * sc };
-                tapered(o, h, h * 0.97, y0, (k + 1) as f64 * 0.15 * sc, 0.02, seed + k, mat.building(), *color);
+                tapered(
+                    o,
+                    h,
+                    h * 0.97,
+                    y0,
+                    (k + 1) as f64 * 0.15 * sc,
+                    0.02,
+                    seed + k,
+                    mat.building(),
+                    *color,
+                );
             }
         }
         SignFoot::Cairn { color } => {
@@ -1140,13 +1634,38 @@ fn foot(o: &mut Out, s: &SignStyle, w0: f64, foot_h: f64, seed: u32) {
                 let d = a + 1.3 + 0.8 * wobble(k + 17, seed);
                 let c = [a.cos() * r, 0.03 * sc, a.sin() * r];
                 let e0 = [c[0] - d.cos() * l * 0.5, c[1], c[2] - d.sin() * l * 0.5];
-                let e1 = [c[0] + d.cos() * l * 0.5, c[1] + 0.02 * sc, c[2] + d.sin() * l * 0.5];
-                o.tube(e0, e1, 0.018 * sc, 6, 0.0, seed, BuildingMat::Ashlar, *color);
+                let e1 = [
+                    c[0] + d.cos() * l * 0.5,
+                    c[1] + 0.02 * sc,
+                    c[2] + d.sin() * l * 0.5,
+                ];
+                o.tube(
+                    e0,
+                    e1,
+                    0.018 * sc,
+                    6,
+                    0.0,
+                    seed,
+                    BuildingMat::Ashlar,
+                    *color,
+                );
                 for e in [e0, e1] {
-                    o.ball(e, [0.032 * sc, 0.028 * sc, 0.032 * sc], 3, BuildingMat::Ashlar, *color);
+                    o.ball(
+                        e,
+                        [0.032 * sc, 0.028 * sc, 0.032 * sc],
+                        3,
+                        BuildingMat::Ashlar,
+                        *color,
+                    );
                 }
             }
-            o.ball([w0 * 0.5 + 0.2 * sc, 0.07 * sc, 0.1 * sc], [0.09 * sc, 0.075 * sc, 0.11 * sc], 5, BuildingMat::Ashlar, *color);
+            o.ball(
+                [w0 * 0.5 + 0.2 * sc, 0.07 * sc, 0.1 * sc],
+                [0.09 * sc, 0.075 * sc, 0.11 * sc],
+                5,
+                BuildingMat::Ashlar,
+                *color,
+            );
         }
         SignFoot::Roots { color } => {
             for k in 0..6 {
@@ -1155,8 +1674,21 @@ fn foot(o: &mut Out, s: &SignStyle, w0: f64, foot_h: f64, seed: u32) {
                 for j in 1..=4 {
                     let t = j as f64 / 4.0;
                     let r = w0 * 0.35 + 0.45 * sc * t;
-                    let p = [a.cos() * r, 0.35 * sc * (1.0 - t).powf(1.6) - 0.06 * t, a.sin() * r];
-                    o.tube(prev, p, w0 * 0.22 * (1.0 - t * 0.75), 7, 0.08, seed + k * 7 + j, BuildingMat::Oak, *color);
+                    let p = [
+                        a.cos() * r,
+                        0.35 * sc * (1.0 - t).powf(1.6) - 0.06 * t,
+                        a.sin() * r,
+                    ];
+                    o.tube(
+                        prev,
+                        p,
+                        w0 * 0.22 * (1.0 - t * 0.75),
+                        7,
+                        0.08,
+                        seed + k * 7 + j,
+                        BuildingMat::Oak,
+                        *color,
+                    );
                     prev = p;
                 }
             }
@@ -1165,7 +1697,15 @@ fn foot(o: &mut Out, s: &SignStyle, w0: f64, foot_h: f64, seed: u32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], half_at: &dyn Fn(f64) -> f64, seed: u32) {
+fn trinket(
+    o: &mut Out,
+    s: &SignStyle,
+    t: &Trinket,
+    top: f64,
+    arm_y: &[f64],
+    half_at: &dyn Fn(f64) -> f64,
+    seed: u32,
+) {
     let sc = s.scale as f64;
     let w0 = s.post.width as f64 * sc;
     match t {
@@ -1186,26 +1726,69 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
                     let at = |t: f64, side: f64| {
                         let r = h + 0.01 + sway(t);
                         let narrow = 1.0 - 0.5 * t;
-                        [dx * r + px * side * wd * narrow, y0 - len * t, dz * r + pz * side * wd * narrow]
+                        [
+                            dx * r + px * side * wd * narrow,
+                            y0 - len * t,
+                            dz * r + pz * side * wd * narrow,
+                        ]
                     };
                     let q = [at(t0, -1.0), at(t0, 1.0), at(t1, 1.0), at(t1, -1.0)];
                     let c = super::building::shade_rgb(*color, 1.0 - 0.25 * t1);
-                    o.quad(q, [dx, 0.0, dz], [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]], BuildingMat::Hide, c);
-                    o.quad(q, [-dx, 0.0, -dz], [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]], BuildingMat::Hide, c);
+                    o.quad(
+                        q,
+                        [dx, 0.0, dz],
+                        [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]],
+                        BuildingMat::Hide,
+                        c,
+                    );
+                    o.quad(
+                        q,
+                        [-dx, 0.0, -dz],
+                        [[0.0, t0], [0.1, t0], [0.1, t1], [0.0, t1]],
+                        BuildingMat::Hide,
+                        c,
+                    );
                 }
             }
         }
         Trinket::Flowers => {
-            let colours: [Rgb; 5] = [[230, 120, 160], [245, 210, 70], [170, 120, 220], [250, 245, 235], [235, 95, 60]];
+            let colours: [Rgb; 5] = [
+                [230, 120, 160],
+                [245, 210, 70],
+                [170, 120, 220],
+                [250, 245, 235],
+                [235, 95, 60],
+            ];
             for k in 0..22u32 {
                 let a = k as f64 * 2.399 + 0.2 * wobble(k, seed);
                 let r = w0 * 0.5 + 0.12 * sc + 0.32 * sc * ((k as f64 + 0.5) / 22.0).sqrt();
                 let x = a.cos() * r;
                 let z = a.sin() * r;
                 let h = (0.1 + 0.12 * wobble(k + 40, seed).abs()) * sc;
-                o.tube([x, -0.02, z], [x, h, z], 0.005 * sc, 4, 0.0, seed, BuildingMat::Turf, [70, 120, 50]);
-                o.ball([x, h + 0.015 * sc, z], [0.03 * sc, 0.02 * sc, 0.03 * sc], 3, BuildingMat::Plaster, colours[(k % 5) as usize]);
-                o.ball([x + 0.03 * sc, 0.02 * sc, z], [0.06 * sc, 0.035 * sc, 0.05 * sc], 3, BuildingMat::Turf, [75, 125, 55]);
+                o.tube(
+                    [x, -0.02, z],
+                    [x, h, z],
+                    0.005 * sc,
+                    4,
+                    0.0,
+                    seed,
+                    BuildingMat::Turf,
+                    [70, 120, 50],
+                );
+                o.ball(
+                    [x, h + 0.015 * sc, z],
+                    [0.03 * sc, 0.02 * sc, 0.03 * sc],
+                    3,
+                    BuildingMat::Plaster,
+                    colours[(k % 5) as usize],
+                );
+                o.ball(
+                    [x + 0.03 * sc, 0.02 * sc, z],
+                    [0.06 * sc, 0.035 * sc, 0.05 * sc],
+                    3,
+                    BuildingMat::Turf,
+                    [75, 125, 55],
+                );
             }
         }
         Trinket::Gear { color } => {
@@ -1214,8 +1797,20 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
             let z = half_at(y) + 0.02 * sc;
             let teeth = 10;
             for k in 0..teeth {
-                let (a0, a1) = (k as f64 / teeth as f64 * std::f64::consts::TAU, (k + 1) as f64 / teeth as f64 * std::f64::consts::TAU);
-                o.tube([a0.cos() * r, y + a0.sin() * r, z], [a1.cos() * r, y + a1.sin() * r, z], 0.028 * sc, 6, 0.0, seed, BuildingMat::Iron, *color);
+                let (a0, a1) = (
+                    k as f64 / teeth as f64 * std::f64::consts::TAU,
+                    (k + 1) as f64 / teeth as f64 * std::f64::consts::TAU,
+                );
+                o.tube(
+                    [a0.cos() * r, y + a0.sin() * r, z],
+                    [a1.cos() * r, y + a1.sin() * r, z],
+                    0.028 * sc,
+                    6,
+                    0.0,
+                    seed,
+                    BuildingMat::Iron,
+                    *color,
+                );
                 let am = (a0 + a1) * 0.5;
                 o.cube(
                     am.cos() * (r + 0.035 * sc) - 0.017 * sc,
@@ -1231,9 +1826,27 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
             }
             for k in 0..4 {
                 let a = k as f64 / 4.0 * std::f64::consts::TAU + 0.4;
-                o.tube([0.0, y, z], [a.cos() * r, y + a.sin() * r, z], 0.014 * sc, 5, 0.0, seed, BuildingMat::Iron, *color);
+                o.tube(
+                    [0.0, y, z],
+                    [a.cos() * r, y + a.sin() * r, z],
+                    0.014 * sc,
+                    5,
+                    0.0,
+                    seed,
+                    BuildingMat::Iron,
+                    *color,
+                );
             }
-            o.tube([0.0, y, z - 0.03 * sc], [0.0, y, z + 0.03 * sc], 0.03 * sc, 8, 0.0, seed, BuildingMat::Iron, [60, 55, 50]);
+            o.tube(
+                [0.0, y, z - 0.03 * sc],
+                [0.0, y, z + 0.03 * sc],
+                0.03 * sc,
+                8,
+                0.0,
+                seed,
+                BuildingMat::Iron,
+                [60, 55, 50],
+            );
         }
         Trinket::Vines => {
             let turns = 3.0;
@@ -1246,7 +1859,16 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
                 let r = half_at(y) + 0.012 * sc;
                 let p = [a.cos() * r, y, a.sin() * r];
                 if let Some(q) = prev {
-                    o.tube(q, p, 0.01 * sc, 5, 0.0, seed, BuildingMat::Oak, [70, 60, 40]);
+                    o.tube(
+                        q,
+                        p,
+                        0.01 * sc,
+                        5,
+                        0.0,
+                        seed,
+                        BuildingMat::Oak,
+                        [70, 60, 40],
+                    );
                 }
                 if k % 2 == 0 {
                     let (lx, lz) = (a.cos(), a.sin());
@@ -1257,12 +1879,32 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
                     let side = [-lz * lw * 0.5, 0.0, lx * lw * 0.5];
                     let q = [
                         base,
-                        [(base[0] + tip[0]) * 0.5 + side[0], (base[1] + tip[1]) * 0.5, (base[2] + tip[2]) * 0.5 + side[2]],
+                        [
+                            (base[0] + tip[0]) * 0.5 + side[0],
+                            (base[1] + tip[1]) * 0.5,
+                            (base[2] + tip[2]) * 0.5 + side[2],
+                        ],
                         tip,
-                        [(base[0] + tip[0]) * 0.5 - side[0], (base[1] + tip[1]) * 0.5, (base[2] + tip[2]) * 0.5 - side[2]],
+                        [
+                            (base[0] + tip[0]) * 0.5 - side[0],
+                            (base[1] + tip[1]) * 0.5,
+                            (base[2] + tip[2]) * 0.5 - side[2],
+                        ],
                     ];
-                    o.quad(q, [0.0, 1.0, 0.0], [[0.0, 0.0], [0.05, 0.0], [0.05, 0.05], [0.0, 0.05]], BuildingMat::Turf, c);
-                    o.quad(q, [0.0, -1.0, 0.0], [[0.0, 0.0], [0.05, 0.0], [0.05, 0.05], [0.0, 0.05]], BuildingMat::Turf, c);
+                    o.quad(
+                        q,
+                        [0.0, 1.0, 0.0],
+                        [[0.0, 0.0], [0.05, 0.0], [0.05, 0.05], [0.0, 0.05]],
+                        BuildingMat::Turf,
+                        c,
+                    );
+                    o.quad(
+                        q,
+                        [0.0, -1.0, 0.0],
+                        [[0.0, 0.0], [0.05, 0.0], [0.05, 0.05], [0.0, 0.05]],
+                        BuildingMat::Turf,
+                        c,
+                    );
                 }
                 prev = Some(p);
             }
@@ -1274,8 +1916,20 @@ fn trinket(o: &mut Out, s: &SignStyle, t: &Trinket, top: f64, arm_y: &[f64], hal
                 let y = 0.025 * sc + k as f64 * 0.035 * sc;
                 let n = 14;
                 for j in 0..n {
-                    let (a0, a1) = (j as f64 / n as f64 * std::f64::consts::TAU, (j + 1) as f64 / n as f64 * std::f64::consts::TAU);
-                    o.tube([cx + a0.cos() * r, y, a0.sin() * r], [cx + a1.cos() * r, y, a1.sin() * r], 0.018 * sc, 5, 0.0, seed, BuildingMat::Thatch, [170, 140, 95]);
+                    let (a0, a1) = (
+                        j as f64 / n as f64 * std::f64::consts::TAU,
+                        (j + 1) as f64 / n as f64 * std::f64::consts::TAU,
+                    );
+                    o.tube(
+                        [cx + a0.cos() * r, y, a0.sin() * r],
+                        [cx + a1.cos() * r, y, a1.sin() * r],
+                        0.018 * sc,
+                        5,
+                        0.0,
+                        seed,
+                        BuildingMat::Thatch,
+                        [170, 140, 95],
+                    );
                 }
             }
         }
@@ -1297,13 +1951,23 @@ mod tests {
             let style = SignStyle::preset(&name).unwrap();
             let sign = signpost(&style, &arms, 3).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(sign.meshes.len() >= 2, "{name}: structure and faces");
-            assert!(sign.height > 1.5 * style.scale, "{name}: tall enough to read");
+            assert!(
+                sign.height > 1.5 * style.scale,
+                "{name}: tall enough to read"
+            );
             // The lettered faces carry their own strip texture, not a square texgen tile.
-            let faces = sign.meshes.iter().find(|m| m.albedo().is_some_and(|a| a.width != a.height)).unwrap();
+            let faces = sign
+                .meshes
+                .iter()
+                .find(|m| m.albedo().is_some_and(|a| a.width != a.height))
+                .unwrap();
             let (lo, hi) = faces.bounds().unwrap();
             // The first board points down +Z, the second towards +X and -Z.
             assert!(hi.z > 0.5 * style.scale, "{name}: an arm along +Z");
-            assert!(hi.x > 0.4 * style.scale && lo.z < 0.0, "{name}: an arm at 120 degrees");
+            assert!(
+                hi.x > 0.4 * style.scale && lo.z < 0.0,
+                "{name}: an arm at 120 degrees"
+            );
         }
     }
 }

@@ -166,7 +166,9 @@ pub(super) struct Faces {
 }
 
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
-    let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
     h ^= h >> 15;
@@ -188,7 +190,9 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
 }
 
 fn fbm(x: f32, y: f32, seed: u32) -> f32 {
-    noise(x, y, seed) * 0.55 + noise(x * 2.3, y * 2.3, seed ^ 0x51) * 0.3 + noise(x * 5.1, y * 5.1, seed ^ 0x93) * 0.15
+    noise(x, y, seed) * 0.55
+        + noise(x * 2.3, y * 2.3, seed ^ 0x51) * 0.3
+        + noise(x * 5.1, y * 5.1, seed ^ 0x93) * 0.15
 }
 
 /// Distance (m) from `p` to the polygon's edge, positive inside.
@@ -304,7 +308,12 @@ impl LayerSample<'_> {
             self.l.normal[i + 1] as f32 / 127.5 - 1.0,
             self.l.normal[i + 2] as f32 / 127.5 - 1.0,
         ];
-        (al, n, self.l.orm[i] as f32 / 255.0, self.l.orm[i + 1] as f32 / 255.0)
+        (
+            al,
+            n,
+            self.l.orm[i] as f32 / 255.0,
+            self.l.orm[i + 1] as f32 / 255.0,
+        )
     }
 }
 
@@ -316,20 +325,35 @@ pub(super) fn letter(
     faces: &[Face],
 ) -> EngineResult<Faces> {
     if faces.is_empty() {
-        return Err(EngineError::InvalidValue("a signpost needs at least one arm".into()));
+        return Err(EngineError::InvalidValue(
+            "a signpost needs at least one arm".into(),
+        ));
     }
     let tpm = TEXELS_PER_M;
     let sizes: Vec<(usize, usize)> = faces
         .iter()
-        .map(|f| (((f.length * tpm).ceil() as usize).max(8), ((f.height * tpm).ceil() as usize).max(8)))
+        .map(|f| {
+            (
+                ((f.length * tpm).ceil() as usize).max(8),
+                ((f.height * tpm).ceil() as usize).max(8),
+            )
+        })
         .collect();
     let w = (sizes.iter().map(|s| s.0).max().unwrap_or(8) + 2 * PAD).next_multiple_of(4);
-    let total_h = sizes.iter().map(|s| s.1 + 2 * PAD).sum::<usize>().next_multiple_of(4);
+    let total_h = sizes
+        .iter()
+        .map(|s| s.1 + 2 * PAD)
+        .sum::<usize>()
+        .next_multiple_of(4);
     let mut albedo = vec![0u8; w * total_h * 4];
     let mut normal = vec![0u8; w * total_h * 4];
     let mut orm = vec![0u8; w * total_h * 4];
     let glow = style.letters.finish == Finish::Glowing;
-    let mut emissive = if glow { vec![0u8; w * total_h * 4] } else { vec![] };
+    let mut emissive = if glow {
+        vec![0u8; w * total_h * 4]
+    } else {
+        vec![]
+    };
     let mut strips = Vec::with_capacity(faces.len());
     let mut row0 = 0usize;
     let f = font(style.letters.font);
@@ -349,11 +373,24 @@ pub(super) fn letter(
         let name_cap = wd.name_scale.y * 0.7;
         let gap = sh as f32 * 0.09;
         let has_note = !wd.note.is_empty();
-        let block = if has_note { name_cap + gap + wd.note_scale.y * 0.7 } else { name_cap };
+        let block = if has_note {
+            name_cap + gap + wd.note_scale.y * 0.7
+        } else {
+            name_cap
+        };
         let top = PAD as f32 + (sh as f32 - block) * 0.5;
         let name_w = width(f, &wd.name, wd.name_scale);
         let cx = PAD as f32 + sw as f32 * 0.5;
-        draw(f, &wd.name, wd.name_scale, cx - name_w * 0.5, top + name_cap, &mut cov, bw, bh);
+        draw(
+            f,
+            &wd.name,
+            wd.name_scale,
+            cx - name_w * 0.5,
+            top + name_cap,
+            &mut cov,
+            bw,
+            bh,
+        );
         if has_note {
             let note_w = width(f, &wd.note, wd.note_scale);
             draw(
@@ -402,7 +439,17 @@ pub(super) fn letter(
                     let chip = smooth(0.0, 0.07, n1 - (0.78 - 0.4 * wear * (0.35 + edge_wear)));
                     let keep = 1.0 - chip;
                     let lum = (al[0] + al[1] + al[2]) / 3.0;
-                    let pc = [p[0] * (0.78 + 0.5 * lum), p[1] * (0.78 + 0.5 * lum), p[2] * (0.78 + 0.5 * lum)];
+                    // Under the paint the wood has silvered in the weather:
+                    // a chip shows pale grey grain, not a dark hole.
+                    let silver = 0.32 + 0.6 * lum;
+                    for k in 0..3 {
+                        c[k] = mix(c[k], silver * [0.92, 0.88, 0.8][k], 0.65);
+                    }
+                    let pc = [
+                        p[0] * (0.78 + 0.5 * lum),
+                        p[1] * (0.78 + 0.5 * lum),
+                        p[2] * (0.78 + 0.5 * lum),
+                    ];
                     for k in 0..3 {
                         c[k] = mix(c[k], pc[k], keep);
                     }
@@ -428,7 +475,11 @@ pub(super) fn letter(
                         // floor is in shade and holds the letter colour.
                         h -= 0.0035 * cb;
                         for k in 0..3 {
-                            c[k] = mix(c[k], ink[k] * (0.7 + 0.3 * al[k] / (al[k] + 0.05)), cv * 0.9);
+                            c[k] = mix(
+                                c[k],
+                                ink[k] * (0.7 + 0.3 * al[k] / (al[k] + 0.05)),
+                                cv * 0.9,
+                            );
                         }
                         r = mix(r, 0.9, cv);
                         ao[i] = 1.0 - 0.35 * cb;
@@ -531,7 +582,11 @@ pub(super) fn letter(
     let maps = MaterialMaps {
         normal: Some(map(normal)),
         orm: Some(map(orm)),
-        emissive_factor: if glow { [style.letters.glow; 3] } else { [0.0; 3] },
+        emissive_factor: if glow {
+            [style.letters.glow; 3]
+        } else {
+            [0.0; 3]
+        },
         emissive: emissive_map,
         normal_scale: 1.0,
         roughness: 1.0,

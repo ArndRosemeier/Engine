@@ -49,11 +49,22 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("signposts", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
-            let ground = world.spawn(Shape::box_at((0.0, 0.0, 0.0), (300.0, 0.2, 300.0), rgb(86, 110, 58))?);
+            let ground = world.spawn(Shape::box_at(
+                (0.0, 0.0, 0.0),
+                (300.0, 0.2, 300.0),
+                rgb(86, 110, 58),
+            )?);
             world.set_place(ground, Place::new(0.0, -0.1, 0.0))?;
-            world.add_body(ground, Body::fixed().shape(BodyShape::Box(Vec3::new(150.0, 0.1, 150.0))))?;
+            world.add_body(
+                ground,
+                Body::fixed().shape(BodyShape::Box(Vec3::new(150.0, 0.1, 150.0))),
+            )?;
             // A dirt road along +z with a side road at every signpost.
-            let road = world.spawn(Shape::box_at((0.0, 0.0, 0.0), (4.0, 0.02, 160.0), rgb(132, 110, 82))?);
+            let road = world.spawn(Shape::box_at(
+                (0.0, 0.0, 0.0),
+                (4.0, 0.02, 160.0),
+                rgb(132, 110, 82),
+            )?);
             world.set_place(road, Place::new(0.0, 0.005, 40.0))?;
 
             // Two rows of signposts beside the road, one style each; build
@@ -79,7 +90,10 @@ fn main() -> EngineResult<()> {
                 let (x, z) = if only.is_some() {
                     (2.8, 6.0)
                 } else {
-                    (if i % 2 == 0 { 2.8 } else { -2.8 }, 4.0 + (*i / 2) as f32 * 9.0)
+                    (
+                        if i % 2 == 0 { 2.8 } else { -2.8 },
+                        4.0 + (*i / 2) as f32 * 9.0,
+                    )
                 };
                 for mesh in sign.meshes {
                     let id = world.spawn(mesh);
@@ -103,8 +117,9 @@ fn main() -> EngineResult<()> {
                 world.report(&format!("height {}", names[*i]), sign.height);
             }
             if only.is_some() {
-                // A few steps up the road, looking back at the boards.
-                eye_at = (Vec3::new(-0.6, 1.75, 1.2), Vec3::new(2.8, 1.75, 6.0));
+                // A few steps away, square to the board that points across
+                // the road, at eye height.
+                eye_at = (Vec3::new(1.9, 1.75, 2.6), Vec3::new(2.8, 2.05, 6.0));
             }
         }
         let (eye, at) = eye_at;
