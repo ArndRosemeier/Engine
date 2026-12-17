@@ -2656,6 +2656,8 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_VOXEL_INLINE=1` / `0` | Sample new voxel ground within the frame (`1`; what verify runs do, so their frames repeat) or on background threads (`0`, the default outside verify runs) |
 | `ENGINE_UPLOAD_BUDGET=1` | Keep play's budget for first uploads (a few maps per frame, see "First uploads during play") in a verify run too, where everything otherwise goes up at once: a test of the budget. Things appear some frames later; the last frame is the same once all is there |
 | `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and stop at the first difference (slow; for tests) |
+| `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and the instanced batches' jobs with a read of every batch, and stop at the first difference (slow; for tests) |
+| `ENGINE_VERIFY_REBUILDS=<tables>` | Tables a verify run may make anew in nearly every frame without failing, by their names in the report's `rebuilds`, separated by commas |
 | `ENGINE_AUDIO=0` | Run silent: do not open a sound device |
 | `ENGINE_LOG_PIPELINES=1` | Print pipeline setup time, disk cache use, first five frames and custom shader validations, reuse, worker builds and join waits. Worker times can overlap. |
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
@@ -2752,6 +2754,13 @@ run really drew (its `settings` are the game's own, before `ENGINE_*`).
 `wall_seconds` counts from program start; with a loading screen,
 `loading_seconds` is the time until it went away and
 `wall_seconds_after_loading` the time the counted frames took.
+
+`rebuilds` in the report names every table the renderer made anew, with the
+frames it happened in (in all, and of the last 60). A run fails when a table
+was still made anew in 54 or more of its last 60 frames: a steady scene
+makes none anew, so something tells that table every frame that it changed,
+and every frame pays for it. A run that means to do so (it spawns a mesh
+every frame) names the tables: `ENGINE_VERIFY_REBUILDS="mesh rows,shadow rows"`.
 
 Frames under a loading screen (`World::show_loading`) don't count: the run is
 so many frames of the game after it loaded, however long loading took on that
