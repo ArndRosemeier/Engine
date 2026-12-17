@@ -2,8 +2,8 @@
 
 use super::pipeline::scene_shader_prefix;
 use super::stencil::{
-    depth_clear_depth_stencil, portal_depth_write_depth_stencil, stencil_decr_depth_stencil,
-    stencil_incr_depth_stencil,
+    depth_clear_depth_stencil, portal_depth_write_depth_stencil, stand_in_depth_stencil,
+    stencil_decr_depth_stencil, stencil_incr_depth_stencil,
 };
 use crate::mesh::{GpuVertex, InstanceRaw};
 
@@ -13,24 +13,45 @@ pub struct PortalGpu {
     pub stencil_incr: wgpu::RenderPipeline,
     pub stencil_decr: wgpu::RenderPipeline,
     pub depth_clear: wgpu::RenderPipeline,
+    /// The opening's own colour where its far side is not drawn.
+    pub stand_in: wgpu::RenderPipeline,
 }
 
 /// An opening whose points have alpha below 1 marks only part of its pixels,
 /// in a pattern that moves every frame: TAA blends the far side with what is
 /// behind the opening, so a rift is see-through (`Mesh::opening_opacity`).
 /// The stencil marked here is unmarked by the same pattern in the same frame.
+/// The stand-in (the opening's own colour where its far side is not drawn,
+/// see `World::set_portal_view_distance`) covers the same pixels, blended
+/// over the far side by `1 - u.sky_side.w`: `sky_side.w` is the share of
+/// the far side shown (1 but in a doorway's own slots), so the view fades
+/// smoothly into the opening's colour with distance.
 const MESH_FS: &str = r#"
+// Interleaved gradient noise, shifted each frame.
+fn opening_dither(xy: vec2<f32>) -> f32 {
+    let frame = floor(u.time * 60.0);
+    let p = xy + vec2<f32>(5.588238, 5.588238) * (frame % 64.0);
+    return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
 @fragment
 fn fs_main(in: VsOut) {
     if (in.opacity < 0.999) {
-        // Interleaved gradient noise, shifted each frame.
-        let frame = floor(u.time * 60.0);
-        let p = in.clip.xy + vec2<f32>(5.588238, 5.588238) * (frame % 64.0);
-        let n = fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
-        if (n >= in.opacity) {
+        if (opening_dither(in.clip.xy) >= in.opacity) {
             discard;
         }
     }
+}
+
+@fragment
+fn fs_stand_in(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.opacity < 0.999) {
+        if (opening_dither(in.clip.xy) >= in.opacity) {
+            discard;
+        }
+    }
+    let cover = 1.0 - clamp(u.sky_side.w, 0.0, 1.0);
+    return vec4<f32>(air_perspective(in.color, in.world), cover);
 }
 "#;
 
@@ -50,6 +71,8 @@ struct VsIn {
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) opacity: f32,
+    @location(1) color: vec3<f32>,
+    @location(2) world: vec3<f32>,
 };
 
 @vertex
@@ -60,6 +83,8 @@ fn vs_main(v: VsIn) -> VsOut {
     var out: VsOut;
     out.clip = u.view_proj * world;
     out.opacity = clamp(v.color.a, 0.0, 1.0);
+    out.color = max(v.color.rgb, vec3<f32>(0.0));
+    out.world = world.xyz;
     return out;
 }
 "#;
@@ -145,6 +170,17 @@ impl PortalGpu {
                 wgpu::ColorWrites::empty(),
                 "portal-stencil-decr",
             ),
+            stand_in: mesh_pipeline_with(
+                device,
+                &layout,
+                &mesh_vertex,
+                format,
+                stand_in_depth_stencil(),
+                wgpu::ColorWrites::ALL,
+                Some(STAND_IN_BLEND),
+                "portal-stand-in",
+                "fs_stand_in",
+            ),
             depth_clear: clear_pipeline(
                 device,
                 &clear_shader,
@@ -167,16 +203,56 @@ fn mesh_pipeline(
     color_mask: wgpu::ColorWrites,
     label: &str,
 ) -> wgpu::RenderPipeline {
+    mesh_pipeline_with(
+        device,
+        layout,
+        vertex,
+        format,
+        depth_stencil,
+        color_mask,
+        None,
+        label,
+        "fs_main",
+    )
+}
+
+/// The stand-in over the far side: its colour by its alpha (how much of
+/// the view has faded), the target's alpha kept.
+const STAND_IN_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::SrcAlpha,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+#[allow(clippy::too_many_arguments)]
+fn mesh_pipeline_with(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    vertex: &wgpu::VertexState,
+    format: wgpu::TextureFormat,
+    depth_stencil: wgpu::DepthStencilState,
+    color_mask: wgpu::ColorWrites,
+    blend: Option<wgpu::BlendState>,
+    label: &str,
+    fragment: &str,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
         vertex: vertex.clone(),
         fragment: Some(wgpu::FragmentState {
             module: vertex.module,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend,
                 write_mask: color_mask,
             })],
             compilation_options: Default::default(),

@@ -218,6 +218,8 @@ impl World {
             portals: _,
             next_portal_id,
             portal_recursion: _,
+            portal_view_distance: _,
+            portal_view_from: _,
             travel_prev: _,
             travel_gate: _,
             far_views: _,

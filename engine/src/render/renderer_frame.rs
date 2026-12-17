@@ -838,7 +838,15 @@ impl Renderer {
                 };
                 [w.edge_wear(), w.cavity_dirt(), vw.shaft_scatter(), lod_bias]
             },
-            sky_side: [sky_light.side[0], sky_light.side[1], sky_light.side[2], 0.0],
+            sky_side: [
+                sky_light.side[0],
+                sky_light.side[1],
+                sky_light.side[2],
+                match target {
+                    SceneUniformTarget::Doorway(share) => share,
+                    _ => 1.0,
+                },
+            ],
             atmo_sun: atmo_haze[0],
             atmo_scatter: atmo_haze[1],
             atmo_ambient: atmo_haze[2],

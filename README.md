@@ -320,6 +320,24 @@ linked to each other. Each side then looks and walks through its own face
 (in from behind comes out behind the far end), and a view through one face
 never looks back through the other (`PORTAL_WORLD_VIEW=behind`).
 
+**Doorways drawn only up close.** A view through a doorway is a second
+scene drawn behind it. `world.set_portal_view_distance(Some(10.0))?` draws
+an opening's far side only while it is within 10 m (to the opening's
+nearest point); farther away the opening shows its own colour, unlit, in
+the air like the rest, and costs no more than a wall. Over the last
+`PORTAL_VIEW_FADE_M` (2 m) the view fades into it, so it does not pop in.
+Give the opening its colour with `Mesh::opening(w, h)?.opening_colour(centre,
+edge, brightness)?` (points at the origin get `centre`; black by default, a
+dark doorway; 3 to 5 glows); see-through rifts stay see-through. The same
+colour shows where a view is not drawn for other reasons (past the portal
+recursion depth or the frame's slot budget, no stencil). Measure from the
+player rather than the camera with `world.set_portal_view_from(Some(chest))?`
+each frame (a follow camera's zoom then changes nothing). With a distance
+set, open portals lend far views (and so load their far side) only within
+`world.far_view_pull_m()`: the distance plus `FAR_VIEW_LEAD_M` (60 m), so the
+far side is in when the view comes near. `PORTAL_WORLD_VIEW_M=10` shows it
+in `examples/portal_world`.
+
 **Pocket worlds behind a rift** (a spell that shows the plane its magic
 comes from): make the pocket a named space (`world.space("veil_of_flame")?`)
 and spawn into it with `world.place_in(space, mesh, place)`. A named space

@@ -75,6 +75,8 @@ pub(crate) struct View {
     occlusion_mode: OcclusionMode,
     instance_submit: InstanceSubmit,
     portal_recursion: u8,
+    portal_view_distance: Option<f32>,
+    portal_view_from: Option<Vec3>,
 
     sky: Option<Sky>,
     physical_sky: Option<PhysicalSky>,
@@ -147,6 +149,8 @@ impl World {
             occlusion_mode: self.occlusion_mode(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
+            portal_view_distance: self.portal_view_distance(),
+            portal_view_from: self.portal_view_from(),
 
             sky: self.sky(),
             physical_sky: self.physical_sky(),
@@ -224,6 +228,10 @@ copies! {
     occlusion_mode: OcclusionMode,
     instance_submit: InstanceSubmit,
     portal_recursion: u8,
+    /// How near an opening's far side is drawn ([`World::set_portal_view_distance`]).
+    portal_view_distance: Option<f32>,
+    /// Where that is measured from in the live view; `None`: the camera.
+    portal_view_from: Option<Vec3>,
     sky: Option<Sky>,
     physical_sky: Option<PhysicalSky>,
     volumetric_clouds: Option<VolumetricClouds>,

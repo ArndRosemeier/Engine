@@ -3,6 +3,7 @@
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
 use super::*;
+use crate::portal::{PortalPlane, VisiblePortal};
 
 impl Renderer {
     /// Draw this frame's reflection probe faces (see `reflect.rs`).
@@ -185,110 +186,95 @@ impl Renderer {
         // The main view asks the GPU which doorways show at all, and skips
         // the far side of one that rock or a wall has hidden lately.
         let main_view = level == 0 && use_cull;
+        // How much of each doorway's far side is drawn: all of it, less as
+        // it nears the portal view distance, none past it or where this
+        // level cannot look through. The rest shows the opening's colour.
         let doorways: Vec<_> = portals
             .into_iter()
-            .filter(|_| looks_through)
             .filter(|v| self.portal_in_frustum(sc, v.src, camera.eye()))
+            .map(|v| {
+                let share = if looks_through {
+                    self.doorway_share(sc, vw, v.src, camera.eye(), level)
+                } else {
+                    0.0
+                };
+                (v, share)
+            })
             .collect();
-        let count = doorways.len();
-        for (i, visible) in doorways.into_iter().enumerate() {
-            // A view through a doorway takes three scene uniform slots (its
-            // stencil, its far side, the way back) and its own doorways
-            // more; a frame has SCENE_UNIFORM_SLOTS. The doorways still to
-            // come at this level keep three each, so near doorways show
-            // before the ones seen through them. Past the budget a doorway
-            // shows nothing beyond it this frame (counted in
-            // `OcclusionStats::doorways_over_budget`) instead of a panic.
-            let later = 3 * (count - 1 - i);
-            if !doorway_fits(
-                self.next_scene_uniform_slot,
-                self.scene_slots_reserved,
-                later,
-            ) {
-                self.gpu_stats.portal_views_over_budget += 1;
-                continue;
-            }
+        let count = doorways.iter().filter(|(_, share)| *share > 0.0).count();
+        let mut views_done = 0;
+        for (visible, mut share) in doorways {
             let src_plane = sc
                 .portal_plane(visible.src)
                 .expect("visible portal has a plane");
             let render_cam = portal_render_camera(camera, src_plane);
-            let stencil_uniform_slot =
-                self.write_scene_uniforms(vw, &render_cam, clip_plane, SceneUniformTarget::Portal);
-            let query = if main_view {
-                self.portal_sight.ask(visible.src)
-            } else {
-                None
-            };
-            if let Some(index) = query {
-                pass.begin_occlusion_query(index);
-            }
-            self.draw_portal_stencil_incr(pass, visible.src, level, stencil_uniform_slot);
-            if query.is_some() {
-                pass.end_occlusion_query();
-            }
-            if main_view {
-                self.gpu_stats.portal_views += 1;
-                let close =
-                    src_plane.signed_distance(camera.eye()) < crate::portal::PORTAL_CLOSE_VIEW_DIST;
-                if !self.portal_sight.shows(visible.src, close) {
-                    // Hidden: put the stencil back (and the opening's depth,
-                    // as after a drawn view) without drawing the far side.
-                    self.gpu_stats.portal_views_hidden += 1;
-                    self.draw_portal_stencil_decr(
-                        pass,
-                        visible.src,
-                        level + 1,
-                        stencil_uniform_slot,
+            // The doorway's own slot: its stencil, and its stand-in after.
+            let mut doorway_slot = None;
+            if share > 0.0 {
+                // A view through a doorway takes three scene uniform slots
+                // (its stencil, its far side, the way back) and its own
+                // doorways more; a frame has SCENE_UNIFORM_SLOTS. The views
+                // still to come at this level keep three each, so near
+                // doorways show before the ones seen through them. Past the
+                // budget a doorway shows its colour this frame (counted in
+                // `portal_views_over_budget`) instead of a panic.
+                let later = 3 * (count - 1 - views_done);
+                views_done += 1;
+                if doorway_fits(
+                    self.next_scene_uniform_slot,
+                    self.scene_slots_reserved,
+                    later,
+                ) {
+                    let slot = self.write_scene_uniforms(
+                        vw,
+                        &render_cam,
+                        clip_plane,
+                        SceneUniformTarget::Doorway(share),
                     );
-                    continue;
+                    doorway_slot = Some(slot);
+                    let shown = self.draw_doorway_view(
+                        pass,
+                        sc,
+                        vw,
+                        camera,
+                        DoorwayView {
+                            visible,
+                            src_plane,
+                            render_cam: &render_cam,
+                            stencil_slot: slot,
+                            level,
+                            space,
+                            clip_plane,
+                            main_view,
+                            later,
+                        },
+                        main_cull,
+                    );
+                    if !shown {
+                        // Hidden by rock or a wall lately: no stand-in either.
+                        continue;
+                    }
+                } else {
+                    self.gpu_stats.portal_views_over_budget += 1;
+                    share = 0.0;
                 }
             }
-            pass.set_pipeline(&self.portal.depth_clear);
-            pass.set_stencil_reference(u32::from(level + 1));
-            pass.draw(0..3, 0..1);
-
-            let virt = portal_view_camera(&render_cam, &visible, src_plane);
-            let dest_clip = portal_destination_clip(&render_cam, &visible, src_plane);
-            let dest_env = sc.space_draws_environment(visible.dest_space);
-            // Cull destination draws to what can be seen through the opening:
-            // the virtual camera's normal frustum (oblique clipping is applied
-            // when the pass draws; culling with it dropped whole yards at
-            // doorways), narrowed to the opening's rectangle on the screen.
-            // Drawing the whole space unculled cost a big city 4x its frame.
-            self.frustum = self.through_frustum(&render_cam, &virt, visible.src);
-            self.collect_draws(sc, visible.dest_space, true, false, false);
-
-            // The way back from this view and this level's later doorways.
-            self.scene_slots_reserved += 1 + later;
-            self.render_portal_level(
-                pass,
-                sc,
-                vw,
-                &virt,
-                PortalLevel {
-                    space: visible.dest_space,
-                    depth: level + 1,
-                    view: PortalLevelView {
-                        clip_plane: dest_clip,
-                        draw_environment: dest_env,
-                        use_cull: false,
+            if share < 1.0 {
+                let later = 3 * (count - views_done);
+                self.draw_doorway_stand_in(
+                    pass,
+                    vw,
+                    StandIn {
+                        id: visible.src,
+                        render_cam: &render_cam,
+                        clip_plane,
+                        level,
+                        share,
+                        slot: doorway_slot,
+                        later,
                     },
-                    entry: Some((visible.dst_center, visible.dst_normal)),
-                },
-                main_cull,
-                None,
-            );
-            self.scene_slots_reserved -= 1 + later;
-            let restore_uniform_slot =
-                self.write_scene_uniforms(vw, camera, clip_plane, SceneUniformTarget::Portal);
-            self.collect_draws(
-                sc,
-                space,
-                true,
-                level == 0 && self.gpu_scene.is_some(),
-                level == 0 && self.mega_active,
-            );
-            self.draw_portal_stencil_decr(pass, visible.src, level + 1, restore_uniform_slot);
+                );
+            }
         }
 
         // The views through this level's doorways, timed on their own.
@@ -357,13 +343,169 @@ impl Renderer {
             .visible_portals_past(camera.eye(), look, live, None)
             .expect("portal visibility invariants must hold while rendering");
         for p in portals {
-            if p.dest_space != live || !self.portal_in_frustum(sc, p.src, camera.eye()) {
+            if p.dest_space != live
+                || !self.portal_in_frustum(sc, p.src, camera.eye())
+                || self.doorway_share(sc, vw, p.src, camera.eye(), 0) <= 0.0
+            {
                 continue;
             }
             let virt = crate::portal::teleport_camera(camera, p.src_transform, p.dst_transform);
             views.push(self.through_frustum(camera, &virt, p.src));
         }
         views
+    }
+
+    /// Mark one doorway, draw the scene through it and put this level
+    /// back. False when the main view's sight test says rock or a wall has
+    /// hidden the doorway lately: then nothing beyond it is drawn.
+    fn draw_doorway_view<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        sc: Scene<'_>,
+        vw: &View,
+        camera: &Camera,
+        d: DoorwayView<'_>,
+        main_cull: &MainCullSelection,
+    ) -> bool {
+        let DoorwayView {
+            visible,
+            src_plane,
+            render_cam,
+            stencil_slot,
+            level,
+            space,
+            clip_plane,
+            main_view,
+            later,
+        } = d;
+        let query = if main_view {
+            self.portal_sight.ask(visible.src)
+        } else {
+            None
+        };
+        if let Some(index) = query {
+            pass.begin_occlusion_query(index);
+        }
+        self.draw_portal_stencil_incr(pass, visible.src, level, stencil_slot);
+        if query.is_some() {
+            pass.end_occlusion_query();
+        }
+        if main_view {
+            self.gpu_stats.portal_views += 1;
+            let close =
+                src_plane.signed_distance(camera.eye()) < crate::portal::PORTAL_CLOSE_VIEW_DIST;
+            if !self.portal_sight.shows(visible.src, close) {
+                // Hidden: put the stencil back (and the opening's depth,
+                // as after a drawn view) without drawing the far side.
+                self.gpu_stats.portal_views_hidden += 1;
+                self.draw_portal_stencil_decr(pass, visible.src, level + 1, stencil_slot);
+                return false;
+            }
+        }
+        pass.set_pipeline(&self.portal.depth_clear);
+        pass.set_stencil_reference(u32::from(level + 1));
+        pass.draw(0..3, 0..1);
+
+        let virt = portal_view_camera(render_cam, &visible, src_plane);
+        let dest_clip = portal_destination_clip(render_cam, &visible, src_plane);
+        let dest_env = sc.space_draws_environment(visible.dest_space);
+        // Cull destination draws to what can be seen through the opening:
+        // the virtual camera's normal frustum (oblique clipping is applied
+        // when the pass draws; culling with it dropped whole yards at
+        // doorways), narrowed to the opening's rectangle on the screen.
+        // Drawing the whole space unculled cost a big city 4x its frame.
+        self.frustum = self.through_frustum(render_cam, &virt, visible.src);
+        self.collect_draws(sc, visible.dest_space, true, false, false);
+
+        // The way back from this view and this level's later doorways.
+        self.scene_slots_reserved += 1 + later;
+        self.render_portal_level(
+            pass,
+            sc,
+            vw,
+            &virt,
+            PortalLevel {
+                space: visible.dest_space,
+                depth: level + 1,
+                view: PortalLevelView {
+                    clip_plane: dest_clip,
+                    draw_environment: dest_env,
+                    use_cull: false,
+                },
+                entry: Some((visible.dst_center, visible.dst_normal)),
+            },
+            main_cull,
+            None,
+        );
+        self.scene_slots_reserved -= 1 + later;
+        let restore_uniform_slot =
+            self.write_scene_uniforms(vw, camera, clip_plane, SceneUniformTarget::Portal);
+        self.collect_draws(
+            sc,
+            space,
+            true,
+            level == 0 && self.gpu_scene.is_some(),
+            level == 0 && self.mega_active,
+        );
+        self.draw_portal_stencil_decr(pass, visible.src, level + 1, restore_uniform_slot);
+        true
+    }
+
+    /// The opening's own colour over the share of it whose far side is not
+    /// drawn. Uses the doorway's slot when its view was drawn; otherwise a
+    /// slot of its own, if the budget leaves one after the views still to
+    /// come (`later` slots), with this level's frustum and eye put back.
+    fn draw_doorway_stand_in<'a>(
+        &mut self,
+        pass: &mut wgpu::RenderPass<'a>,
+        vw: &View,
+        s: StandIn<'_>,
+    ) {
+        let slot = match s.slot {
+            Some(slot) => slot,
+            None => {
+                let next = self.next_scene_uniform_slot;
+                if next + 1 + s.later + self.scene_slots_reserved > pipeline::SCENE_UNIFORM_SLOTS {
+                    return;
+                }
+                let kept = (self.frustum, self.view_eye, self.scene_view_proj);
+                let slot = self.write_scene_uniforms(
+                    vw,
+                    s.render_cam,
+                    s.clip_plane,
+                    SceneUniformTarget::Doorway(s.share),
+                );
+                (self.frustum, self.view_eye, self.scene_view_proj) = kept;
+                slot
+            }
+        };
+        self.gpu_stats.portal_stand_ins += 1;
+        pass.set_pipeline(&self.portal.stand_in);
+        pass.set_bind_group(0, self.pipelines.scene_bind_group(slot), &[]);
+        pass.set_stencil_reference(u32::from(s.level));
+        self.draw_portal_mesh(pass, s.id);
+    }
+
+    /// How much of the far side of opening `src` is drawn from `eye` at
+    /// this portal level (see `World::set_portal_view_distance`). The live
+    /// view measures from the game's point when it set one.
+    fn doorway_share(
+        &self,
+        sc: Scene<'_>,
+        vw: &View,
+        src: EntityId,
+        eye: glam::Vec3,
+        level: u8,
+    ) -> f32 {
+        let Some(reach) = vw.portal_view_distance() else {
+            return 1.0;
+        };
+        let plane = sc.portal_plane(src).expect("portal surface has a plane");
+        let from = match (level, vw.portal_view_from()) {
+            (0, Some(p)) => p,
+            _ => eye,
+        };
+        crate::portal::portal_view_share(plane.distance_to(from), Some(reach))
     }
 
     pub(super) fn portal_in_frustum(&self, sc: Scene<'_>, id: EntityId, eye: glam::Vec3) -> bool {
@@ -612,6 +754,30 @@ mod through_tests {
 /// Whether one more view through a doorway fits this frame's scene uniform
 /// slots: its own three, `later` kept for this level's doorways still to
 /// come and `reserved` for the views around it.
+/// One doorway whose far side is drawn (see `draw_doorway_view`).
+struct DoorwayView<'c> {
+    visible: VisiblePortal,
+    src_plane: PortalPlane,
+    render_cam: &'c Camera,
+    stencil_slot: usize,
+    level: u8,
+    space: SpaceId,
+    clip_plane: Option<(glam::Vec3, glam::Vec3)>,
+    main_view: bool,
+    later: usize,
+}
+
+/// One doorway's stand-in (see `draw_doorway_stand_in`).
+struct StandIn<'c> {
+    id: EntityId,
+    render_cam: &'c Camera,
+    clip_plane: Option<(glam::Vec3, glam::Vec3)>,
+    level: u8,
+    share: f32,
+    slot: Option<usize>,
+    later: usize,
+}
+
 pub(super) fn doorway_fits(next_slot: usize, reserved: usize, later: usize) -> bool {
     next_slot + 3 + later + reserved <= pipeline::SCENE_UNIFORM_SLOTS
 }
