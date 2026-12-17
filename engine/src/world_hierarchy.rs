@@ -201,7 +201,7 @@ impl World {
 
     /// A sphere round an animated character's body as it stands this frame
     /// (its joints, padded for flesh, clothes and hair): centre and radius.
-    pub(crate) fn body_sphere(&self, id: EntityId) -> Option<(Vec3, f32)> {
+    pub(crate) fn body_sphere(&self, id: EntityId) -> Option<crate::lamps::BodySphere> {
         /// Skin, clothes and hair beyond the joints, m.
         const PAD_M: f32 = 0.35;
         let e = self.animated.get(&id)?;

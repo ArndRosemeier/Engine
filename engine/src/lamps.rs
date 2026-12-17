@@ -18,6 +18,11 @@ use crate::error::{EngineError, EngineResult};
 use crate::world::EntityId;
 use glam::Vec3;
 
+/// A sphere round a lamp's carrier's body (centre, radius in metres): the
+/// part of the world a lamp that lights its carrier evenly
+/// ([`Lamp::even_on_carrier`]) lights that way.
+pub(crate) type BodySphere = (Vec3, f32);
+
 /// Most lamps that can have shadows in one frame.
 pub const MAX_SHADOW_LAMPS: usize = 8;
 

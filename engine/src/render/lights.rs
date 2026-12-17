@@ -10,7 +10,7 @@
 //! Shadowed lamps get layers in one depth-texture array: six (a cube) for a
 //! point lamp, one for a spotlight.
 
-use crate::lamps::{Lamp, LampShape, MAX_SHADOW_LAMPS};
+use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec3};
 
@@ -151,7 +151,7 @@ pub fn lamp_counts(
 /// With each lamp comes the sphere round the carrier it lights evenly
 /// ([`Lamp::even_on_carrier`]), when it has one.
 pub fn build_frame(
-    lamps: impl Iterator<Item = (u32, Lamp, Option<(Vec3, f32)>)>,
+    lamps: impl Iterator<Item = (u32, Lamp, Option<BodySphere>)>,
     eye: Vec3,
     time: f32,
     shadow_budget: usize,
@@ -163,7 +163,8 @@ pub fn build_frame(
     let reach = GRID.x as f32 * 0.5 * CELL1_M * 0.94;
 
     // Candidates that can light something on screen, most important first.
-    let mut chosen: Vec<(f32, u32, Lamp, f32, Option<(Vec3, f32)>)> = lamps
+    type Chosen = (f32, u32, Lamp, f32, Option<BodySphere>);
+    let mut chosen: Vec<Chosen> = lamps
         .filter_map(|(seed, lamp, carrier)| {
             let intensity = lamp.intensity_at(time, seed);
             if intensity <= 0.0 {
@@ -808,7 +809,7 @@ mod tests {
     /// Lamps that light no carrier evenly.
     fn bare(
         lamps: impl IntoIterator<Item = (u32, Lamp)>,
-    ) -> impl Iterator<Item = (u32, Lamp, Option<(Vec3, f32)>)> {
+    ) -> impl Iterator<Item = (u32, Lamp, Option<BodySphere>)> {
         lamps.into_iter().map(|(seed, lamp)| (seed, lamp, None))
     }
 
