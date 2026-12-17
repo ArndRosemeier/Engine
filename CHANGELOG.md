@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.388 (2026-12-17)
+
+- Tests run where the work is done, not on GitHub: tools/check.py is the check before every merge (format, clippy for Linux and Windows, essential tests, version). The ci workflow runs only by hand.
+
 ## 0.387 (2026-12-17)
 
 - Break up repeating rock on exposed cliffs and riverbanks. Living tree towns gain stairways around the trunks, high crossings and bark for roots grown to meet the land.
