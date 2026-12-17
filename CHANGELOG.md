@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.401 (2026-12-17)
+
+- Door steps that keep to the house: with Culture::wall_stairs a tall flight runs along the front wall to a landing at the door, not out into the street
+
 ## 0.400 (2026-12-17)
 
 - Painted ground no longer repeats in a grid: every set is laid in hex cells (GroundLayers::with_tiling: Hex, Upright, Plain), far ground fetches colour only, and the broad light-and-dark drift is stronger
