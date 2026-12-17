@@ -1463,6 +1463,8 @@ impl Renderer {
                 ]
             })
             .collect();
+        // A picture that lost its material here: any thing may show it.
+        let mut remade = false;
         for (id, cpu) in world.textures() {
             let live = world.texture_is_live(*id);
             // Rewritten by the game since it went up compressed: store it
@@ -1473,7 +1475,7 @@ impl Renderer {
                 .is_some_and(|g| g.texture.format() != wgpu::TextureFormat::Rgba8UnormSrgb);
             if live && compressed {
                 self.gpu_textures.remove(id);
-                self.gpu_mesh_albedo.remove(id);
+                remade |= self.gpu_mesh_albedo.remove(id).is_some();
             }
             if self.gpu_textures.contains_key(id) {
                 continue;
@@ -1501,10 +1503,20 @@ impl Renderer {
         self.gpu_textures
             .retain(|id, _| world.textures().contains_key(id));
 
-        for (_, entity) in world.entities() {
-            let Some(tid) = entity.albedo else {
-                continue;
-            };
+        // The pictures that may lack their material. Usually only the
+        // things spawned since the last sync can bring one, so only they
+        // are read. Every thing is read when one may have got another
+        // picture after its first sync (that moves the render epoch) or
+        // when a material was dropped above.
+        let all = remade || self.synced_render_epoch != world.render_epoch();
+        let unmade = |tid: &TextureId| !self.gpu_mesh_albedo.contains_key(tid);
+        let wanted: Vec<TextureId> = if all {
+            let shown = world.entities().filter_map(|(_, e)| e.albedo);
+            shown.filter(unmade).collect()
+        } else {
+            world.fresh_albedos().filter(unmade).collect()
+        };
+        for tid in wanted {
             if self.gpu_mesh_albedo.contains_key(&tid) {
                 continue;
             }
@@ -1567,6 +1579,17 @@ impl Renderer {
                 self.non_opaque_albedo.remove(&tid);
             }
             self.gpu_mesh_albedo.insert(tid, bind);
+        }
+        if !all && scene_check() {
+            let missed = world
+                .entities()
+                .filter_map(|(_, e)| e.albedo)
+                .find(|tid| !self.gpu_mesh_albedo.contains_key(tid));
+            assert!(
+                missed.is_none(),
+                "a thing shows picture {missed:?} that has no material: it got the picture \
+                 without being new and without the render epoch moving"
+            );
         }
         self.gpu_mesh_albedo
             .retain(|id, _| world.textures().contains_key(id));

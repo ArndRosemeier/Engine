@@ -1872,6 +1872,16 @@ impl World {
         }
     }
 
+    /// The pictures of the meshes spawned since the renderer last took
+    /// them ([`Self::take_members`]). Only these can show a picture no
+    /// thing showed before without the render epoch moving: giving an
+    /// older thing another picture moves it ([`Self::replace_albedo`]).
+    pub(crate) fn fresh_albedos(&self) -> impl Iterator<Item = TextureId> + '_ {
+        self.spawned
+            .iter()
+            .filter_map(|id| self.entities.get(id)?.albedo)
+    }
+
     /// The meshes spawned and despawned since the last call, for the
     /// renderer. An id may be in both (spawned, then despawned).
     pub(crate) fn take_members(&mut self) -> (Vec<EntityId>, Vec<Departure>) {

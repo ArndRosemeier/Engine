@@ -732,6 +732,36 @@ fn resource_epoch_changes_when_a_texture_is_created() {
 }
 
 #[test]
+fn a_picture_new_to_the_renderer_comes_with_a_new_thing_or_a_moved_render_epoch() {
+    use crate::world::World;
+
+    // The renderer makes materials for the pictures of new things only,
+    // unless the render epoch moved: these two must cover every way a
+    // thing gets a picture.
+    let mut world = World::new();
+    let white = world
+        .create_texture_rgba(1, 1, vec![255; 4])
+        .expect("one-pixel texture");
+    let red = world
+        .create_texture_rgba(1, 1, vec![255, 0, 0, 255])
+        .expect("one-pixel texture");
+    let id = world.spawn(unit_quad());
+    let epoch = world.render_epoch();
+    world.set_entity_texture(id, white).expect("a picture");
+    assert_eq!(world.render_epoch(), epoch, "a new thing needs no epoch");
+    assert_eq!(world.fresh_albedos().collect::<Vec<_>>(), vec![white]);
+
+    // Once the renderer took the new things, none is fresh.
+    world.take_members();
+    assert_eq!(world.fresh_albedos().count(), 0);
+    world.set_entity_texture(id, red).expect("another picture");
+    assert!(
+        world.render_epoch() > epoch,
+        "an older thing moves the epoch"
+    );
+}
+
+#[test]
 fn moving_or_scattering_an_entity_bumps_xform_rev() {
     use crate::world::World;
 
