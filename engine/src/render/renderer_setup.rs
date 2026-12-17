@@ -627,6 +627,8 @@ impl Renderer {
             gpu_skinned_meshes: HashMap::new(),
             skinned_reach: HashMap::new(),
             skin_prep: crate::parallel::Beside::new(),
+            skin_warm: HashMap::new(),
+            uploads: super::uploads::UploadBudget::for_frame(true),
             skinned_maps: material::MapCache::default(),
             _mipgen: mipgen,
             gpu_textures: HashMap::new(),

@@ -1451,6 +1451,19 @@ impl Renderer {
         vw: &View,
         slice: &mut super::renderer_sync::UploadSlice,
     ) -> bool {
+        let mut cost = MaterialsCost::start();
+        let done = self.textures_and_materials(world, vw, slice, &mut cost);
+        cost.report(&mut self.cpu_spans, &mut self.gpu_stats);
+        done
+    }
+
+    fn textures_and_materials(
+        &mut self,
+        world: &World,
+        vw: &View,
+        slice: &mut super::renderer_sync::UploadSlice,
+        cost: &mut MaterialsCost,
+    ) -> bool {
         // Textures that terrain materials sample as they are.
         let terrain: HashSet<TextureId> = world
             .materials()
@@ -1469,6 +1482,8 @@ impl Renderer {
                 ]
             })
             .collect();
+        // A picture that lost its material here: any thing may show it.
+        let mut remade = false;
         for (id, cpu) in world.textures() {
             let live = world.texture_is_live(*id);
             // Rewritten by the game since it went up compressed: store it
@@ -1479,7 +1494,7 @@ impl Renderer {
                 .is_some_and(|g| g.texture.format() != wgpu::TextureFormat::Rgba8UnormSrgb);
             if live && compressed {
                 self.gpu_textures.remove(id);
-                self.gpu_mesh_albedo.remove(id);
+                remade |= self.gpu_mesh_albedo.remove(id).is_some();
             }
             if self.gpu_textures.contains_key(id) {
                 continue;
@@ -1492,6 +1507,7 @@ impl Renderer {
             if !slice.admit() {
                 return false;
             }
+            let t = std::time::Instant::now();
             let gpu = upload_texture(
                 &self.device,
                 &self.queue,
@@ -1501,14 +1517,25 @@ impl Renderer {
                 !live,
             );
             self.gpu_textures.insert(*id, gpu);
+            cost.textures(t);
         }
         self.gpu_textures
             .retain(|id, _| world.textures().contains_key(id));
 
-        for (_, entity) in world.entities() {
-            let Some(tid) = entity.albedo else {
-                continue;
-            };
+        // The pictures that may lack their material. Usually only the
+        // things spawned since the last sync can bring one, so only they
+        // are read. Every thing is read when one may have got another
+        // picture after its first sync (that moves the render epoch) or
+        // when a material was dropped above.
+        let all = remade || self.synced_render_epoch != world.render_epoch();
+        let unmade = |tid: &TextureId| !self.gpu_mesh_albedo.contains_key(tid);
+        let wanted: Vec<TextureId> = if all {
+            let shown = world.entities().filter_map(|(_, e)| e.albedo);
+            shown.filter(unmade).collect()
+        } else {
+            world.fresh_albedos().filter(unmade).collect()
+        };
+        for tid in wanted {
             if self.gpu_mesh_albedo.contains_key(&tid) {
                 continue;
             }
@@ -1516,6 +1543,7 @@ impl Renderer {
                 return false;
             }
             let p = &self.pipelines;
+            let t = std::time::Instant::now();
             let (gpu_material, repeat) = if let Some(maps) = world.surface_maps(tid) {
                 // Imported material sets: mipmapped, repeating, full PBR.
                 let cpu = &world.textures()[&tid];
@@ -1548,12 +1576,17 @@ impl Renderer {
                 );
                 (material, false)
             };
+            cost.material(t);
+            let t = std::time::Instant::now();
             if let Some(b) = self.bindless.as_mut() {
                 b.table
                     .insert(&self.queue, Some(tid), &gpu_material, repeat);
             }
+            cost.table(t);
             let bind = gpu_material.bind;
+            let t = std::time::Instant::now();
             let alpha = world.textures()[&tid].rgba.texel_alpha();
+            cost.alpha(t);
             if alpha.cutout {
                 self.cutout_albedo.insert(tid, bind.clone());
             } else {
@@ -1566,12 +1599,24 @@ impl Renderer {
             }
             self.gpu_mesh_albedo.insert(tid, bind);
         }
+        if !all && scene_check() {
+            let missed = world
+                .entities()
+                .filter_map(|(_, e)| e.albedo)
+                .find(|tid| !self.gpu_mesh_albedo.contains_key(tid));
+            assert!(
+                missed.is_none(),
+                "a thing shows picture {missed:?} that has no material: it got the picture \
+                 without being new and without the render epoch moving"
+            );
+        }
         self.gpu_mesh_albedo
             .retain(|id, _| world.textures().contains_key(id));
         self.cutout_albedo
             .retain(|id, _| self.gpu_mesh_albedo.contains_key(id));
         self.non_opaque_albedo
             .retain(|id| self.gpu_mesh_albedo.contains_key(id));
+        let t = std::time::Instant::now();
         if let Some(b) = self.bindless.as_mut() {
             b.table.retain(|id| world.textures().contains_key(&id));
             let p = &self.pipelines;
@@ -1581,6 +1626,7 @@ impl Renderer {
                 [&p.albedo_sampler, &p.material_sampler],
             );
         }
+        cost.table(t);
 
         for (id, mat) in world.materials() {
             if self.gpu_materials.contains_key(id) {
@@ -1658,6 +1704,74 @@ impl Renderer {
             }
         }
         true
+    }
+}
+
+/// Where the time of one pass over the textures and materials went. The
+/// hitch log and the CPU trace name the parts (`materials.*`), so a long
+/// `sync.materials` says by itself what it was: uploads, the table of the
+/// instanced draws, a first look at a texture's alpha, or the walk itself.
+struct MaterialsCost {
+    began: std::time::Instant,
+    textures_ms: f32,
+    maps_ms: f32,
+    table_ms: f32,
+    alpha_ms: f32,
+    new: u32,
+}
+
+impl MaterialsCost {
+    fn start() -> Self {
+        Self {
+            began: std::time::Instant::now(),
+            textures_ms: 0.0,
+            maps_ms: 0.0,
+            table_ms: 0.0,
+            alpha_ms: 0.0,
+            new: 0,
+        }
+    }
+
+    fn ms(since: std::time::Instant) -> f32 {
+        since.elapsed().as_secs_f32() * 1000.0
+    }
+
+    /// A plain texture went up.
+    fn textures(&mut self, since: std::time::Instant) {
+        self.textures_ms += Self::ms(since);
+        self.new += 1;
+    }
+
+    /// A mesh's material was made, with its maps.
+    fn material(&mut self, since: std::time::Instant) {
+        self.maps_ms += Self::ms(since);
+        self.new += 1;
+    }
+
+    fn table(&mut self, since: std::time::Instant) {
+        self.table_ms += Self::ms(since);
+    }
+
+    fn alpha(&mut self, since: std::time::Instant) {
+        self.alpha_ms += Self::ms(since);
+    }
+
+    fn report(self, spans: &mut crate::cpu_trace::Spans, stats: &mut GpuFrameStats) {
+        stats.materials_new += self.new;
+        let parts = [self.textures_ms, self.maps_ms, self.table_ms, self.alpha_ms];
+        let walk = Self::ms(self.began) - parts.iter().sum::<f32>();
+        let named = [
+            ("materials.textures", self.textures_ms),
+            ("materials.maps", self.maps_ms),
+            ("materials.table", self.table_ms),
+            ("materials.alpha", self.alpha_ms),
+            ("materials.walk", walk),
+        ];
+        for (name, ms) in named {
+            if ms >= 0.2 {
+                spans.note(name, ms);
+            }
+        }
     }
 }
 

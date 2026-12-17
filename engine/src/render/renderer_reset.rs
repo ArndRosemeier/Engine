@@ -33,6 +33,7 @@ impl Renderer {
         self.gpu_skinned_meshes.clear();
         self.skinned_reach.clear();
         self.skin_prep.retain(|_| false);
+        self.skin_warm.clear();
         self.crowd.forget();
         // Textures and materials.
         self.gpu_textures.clear();

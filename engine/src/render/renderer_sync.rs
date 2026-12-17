@@ -93,6 +93,10 @@ impl Renderer {
         self.rebuild_if_asked(world);
         self.apply_present_mode(vw.vsync());
         self.frame_no += 1;
+        // Under a loading screen, and in verify runs (the same frames every
+        // time), everything that is ready goes up at once.
+        let steady = crate::verify::steady_frames() && !super::uploads::kept_in_verify();
+        self.uploads = super::uploads::UploadBudget::for_frame(slice.covered || steady);
         self.rigid_moves.clear();
         if self.frame_no.is_multiple_of(512) {
             // Forget moves long settled (the entries only matter for a while).
@@ -191,6 +195,7 @@ impl Renderer {
             }
         }
 
+        let custom = std::time::Instant::now();
         self.gpu_custom.sync(
             world,
             &self.device,
@@ -198,6 +203,10 @@ impl Renderer {
             [&self.pipelines.bind_layout, &self.pipelines.albedo_layout],
             self.wait_for_workers,
         );
+        let custom_ms = custom.elapsed().as_secs_f32() * 1000.0;
+        if custom_ms >= 0.2 {
+            self.cpu_spans.note("materials.custom", custom_ms);
+        }
         self.cpu_spans.mark("sync.materials", &mut t);
         // The sward: the ground beyond the grass blades wears their colour.
         let sward = world
@@ -762,9 +771,8 @@ impl Renderer {
         // morph table, reach and map hashes are made on a background thread
         // (SkinPrep); here only the GPU buffers and maps go up.
         let mut new_model_ms = 0.0_f32;
-        // Under a loading screen, and in verify runs (the same frames every
-        // time), every ready model goes up at once.
-        let all_at_once = slice.covered || crate::verify::steady_frames();
+        // The part of it that was maps (found or put up inside a model's upload).
+        let mut model_maps_ms = 0.0_f32;
         let mut charged = 0;
         let mut switched = false;
 
@@ -787,18 +795,36 @@ impl Renderer {
                 }
                 let model = Arc::clone(anim.animator.model());
                 let tier = job.1;
-                let made = self
+                if !self
                     .skin_prep
-                    .ready(*job, move || skinned::SkinPrep::of(&model, tier));
+                    .ready(*job, move || skinned::SkinPrep::of(&model, tier))
+                {
+                    return false;
+                }
                 // A camp coming into view brings many new models whose
-                // preparations finish together: one frame must not upload
-                // them all (ten models took 490 ms in one frame). The rest
-                // stay ready and go up in the next frames.
-                made && (all_at_once || skin_upload_admitted(new_model_ms))
+                // preparations finish together, each with a dozen maps at
+                // half a millisecond a map: a frame brings up a few maps
+                // (the frame's upload budget), and a model's buffers go up
+                // in a frame of their own once its maps are there. The
+                // rest stay ready and go on in the next frames.
+                let prep = self.skin_prep.made(job).expect("made");
+                let maps = prep.surfaces.iter().flat_map(|surface| {
+                    material::map_slots(surface.albedo.as_ref(), &surface.maps)
+                        .into_iter()
+                        .flatten()
+                });
+                let mut store = super::uploads::GpuMaps {
+                    cache: &mut self.skinned_maps,
+                    device: &self.device,
+                    queue: &self.queue,
+                };
+                let warm = self.skin_warm.entry(*job).or_default();
+                warm.advance(maps, &mut store, &mut self.uploads) && self.uploads.admit_large()
             });
             if let Some(job) = ready {
                 let prep = self.skin_prep.take(&job).expect("ready");
                 let t = std::time::Instant::now();
+                let maps_before = self.skinned_maps.hash_ms + self.skinned_maps.upload_ms;
                 let model = anim.animator.model();
                 let uploaded: Vec<GpuSkinnedMesh> = prep
                     .surfaces
@@ -825,7 +851,12 @@ impl Renderer {
                 let cloth_binds = skinned::upload_cloth_binds(&self.device, &prep.cloth_binds);
                 let total_vertices = u32::try_from(prep.source_vertices.len())
                     .expect("skinned model vertex count exceeds u32");
+                self.uploads.charge(t);
                 new_model_ms += t.elapsed().as_secs_f32() * 1000.0;
+                model_maps_ms +=
+                    self.skinned_maps.hash_ms + self.skinned_maps.upload_ms - maps_before;
+                // The materials hold the maps now.
+                self.skin_warm.remove(&job);
                 if resident {
                     switched = true;
                     // The entity's bind groups reference the previous static
@@ -916,6 +947,9 @@ impl Renderer {
                 apply_cloth_rev(prev_blend, 0.0, false, &mut gpu.cloth_rev);
             }
         }
+        self.gpu_stats.skinned_maps = std::mem::take(&mut self.skinned_maps.uploads);
+        self.gpu_stats.skinned_map_kb =
+            u32::try_from(self.skinned_maps.uploaded_bytes / 1024).unwrap_or(u32::MAX);
         charged += std::mem::take(&mut self.skinned_maps.uploaded_bytes);
         world.memory_budget.charge(charged);
         self.cpu_spans.mark("sync.skinned", &mut t);
@@ -926,12 +960,16 @@ impl Renderer {
             std::mem::take(&mut maps.hash_ms),
             std::mem::take(&mut maps.upload_ms),
         );
+        let skin_prep = &self.skin_prep;
+        self.skin_warm.retain(|job, _| skin_prep.contains(job));
         let parts = [
-            ("skinned.meshes", new_model_ms - hash_ms - upload_ms),
+            ("skinned.meshes", new_model_ms - model_maps_ms),
             ("skinned.map_hashes", hash_ms),
             ("skinned.map_uploads", upload_ms),
         ];
-        for (name, ms) in parts {
+        let maps = super::uploads::cost::take();
+        let maps = super::uploads::cost::NAMES.into_iter().zip(maps);
+        for (name, ms) in parts.into_iter().chain(maps) {
             if ms >= 0.2 {
                 self.cpu_spans.note(name, ms);
             }
@@ -2036,17 +2074,6 @@ impl Renderer {
     }
 }
 
-/// Milliseconds of skinned model uploads (buffers and maps) one frame may
-/// spend before further ready models wait for the next frame. The first
-/// model of a frame always goes up, however long it takes.
-const SKIN_UPLOAD_BUDGET_MS: f32 = 4.0;
-
-/// Whether another ready skinned model may go up this frame, after
-/// `spent_ms` of model uploads already.
-fn skin_upload_admitted(spent_ms: f32) -> bool {
-    spent_ms < SKIN_UPLOAD_BUDGET_MS
-}
-
 /// How near the camera (metres) a character's loose cloth is simulated;
 /// further away it rides purely on GPU bone skinning with zero CPU/GPU cost.
 const CLOTH_NEAR: f32 = 12.0;
@@ -2148,10 +2175,17 @@ fn covered_uploads_always_advance_and_uncovered_frames_finish() {
 
 #[test]
 fn many_ready_skinned_models_go_up_over_several_frames() {
-    // The first model of a frame always goes up; after the budget, the rest wait.
-    assert!(skin_upload_admitted(0.0));
-    assert!(!skin_upload_admitted(SKIN_UPLOAD_BUDGET_MS));
-    assert!(!skin_upload_admitted(42.0));
+    use super::uploads::{UploadBudget, LIMIT_MS};
+    // The first model of a frame always goes up; after one that took its
+    // milliseconds, the rest wait. Small ones share a frame.
+    let mut frame = UploadBudget::for_frame(false);
+    assert!(frame.admit_large());
+    frame.charge_ms(0.4);
+    assert!(frame.admit_large());
+    frame.charge_ms(LIMIT_MS);
+    assert!(!frame.admit_large() && !frame.admit());
+    frame.charge_ms(42.0);
+    assert!(!frame.admit_large());
 }
 
 #[cfg(test)]
