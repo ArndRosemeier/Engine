@@ -1132,6 +1132,7 @@ impl Renderer {
                 visible: entity_in_space(&self.draw_records, sc, prototype, space),
                 centre: local.centre.into(),
                 radius: local.radius,
+                half: gpu.cull_half(local),
                 index_count: u32::try_from(gpu.opaque_index_count)
                     .expect("opaque index count exceeds u32"),
                 first_index: gpu.first_index,
@@ -1214,7 +1215,14 @@ impl Renderer {
         let Some(mega) = self.mega_instances.as_mut() else {
             return;
         };
-        let stats = mega.dispatch(&self.device, &self.queue, encoder, frustum, hiz);
+        let stats = mega.dispatch(
+            &self.device,
+            &self.queue,
+            encoder,
+            frustum,
+            hiz,
+            self.occlusion_active,
+        );
         if stats.dispatches > 0 {
             self.gpu_stats.compute_culls += stats.batches;
             self.gpu_stats.cull_views += 1;

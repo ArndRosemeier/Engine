@@ -1176,19 +1176,9 @@ impl Renderer {
                 ),
             }
             self.cpu_spans.mark("prepass.hiz_cull", &mut tp);
-            self.encode_depth_prepass(
-                encoder,
-                sc,
-                live,
-                &main_cull,
-                main_uniform_slot,
-                PrepassPhase::Unseen,
-            );
-            self.cpu_spans.mark("prepass.unseen", &mut tp);
             if submit == InstanceSubmit::GpuIndirect {
                 // Instanced props: compact again, now also dropping the
-                // instances hidden behind the pyramid. The prepass above
-                // drew them all; the world pass draws only these.
+                // instances hidden behind the pyramid, before the recovery pass.
                 let frustum = self.frustum;
                 if self.mega_active {
                     let (test, pyramid) = self.occlusion.test_resources();
@@ -1260,6 +1250,15 @@ impl Renderer {
                 }
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
+            self.encode_depth_prepass(
+                encoder,
+                sc,
+                live,
+                &main_cull,
+                main_uniform_slot,
+                PrepassPhase::Unseen,
+            );
+            self.cpu_spans.mark("prepass.unseen", &mut tp);
         }
         self.mark_gpu(encoder, Mark::PrepassDone);
         if let Some(ao) = ao {
@@ -1296,7 +1295,14 @@ impl Renderer {
         self.cpu_spans.mark("world.record_opaque", &mut t);
         if sc.space_draws_environment(live) {
             if let Some(clip) = self.clipmap.as_mut() {
-                clip.encode_grass_cull(&self.device, &self.queue, encoder, &self.frustum);
+                clip.encode_grass_cull(
+                    &self.device,
+                    &self.queue,
+                    encoder,
+                    &self.frustum,
+                    self.occlusion.test_resources(),
+                    occluding,
+                );
             }
         }
         // With a prepass the world pass keeps its depth: hidden fragments

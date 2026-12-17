@@ -239,7 +239,10 @@ impl Renderer {
         let mut slots: Vec<usize> = Vec::new();
         if sun {
             for cascade in (0..CASCADES).filter(|&c| self.shadow_draw[c]) {
-                frustums.push(Frustum::from_view_projection(self.shadow_vp[cascade]));
+                frustums.push(Frustum::sun(
+                    self.shadow_vp[cascade],
+                    self.shadow.depth_texture.width(),
+                ));
                 slots.push(cascade);
             }
         }
@@ -263,6 +266,8 @@ impl Renderer {
         let mut selections = self.select_shadow_culls(sc, vw, &frustums);
         let changed_statics = self.sync_shadow_scene(sc, vw);
         if !changed_statics.is_empty() {
+            // Invalidate even faces not due in this frame.
+            self.shadow.lamps.clean.fill(None);
             for (c, gen) in self.static_caster_gen.iter_mut().enumerate() {
                 let frustum = Frustum::from_view_projection(self.shadow_vp[c]);
                 if changed_statics.iter().any(|b| frustum.intersects(*b)) {
@@ -450,6 +455,49 @@ impl Renderer {
         }
         // Bundles: every view's (moving) casters, and the static casters of
         // the cascades drawn into the cache this frame.
+        // The live lamp array also contains the rain view. Reuse an
+        // unchanged layer only while it contains *exclusively* static
+        // geometry. A moving light or dynamic overlay always draws.
+        let calm = vw.wind().abs() <= 1e-4;
+        let mode = if calm {
+            shadow_scene::ViewMode::MovingNoSway
+        } else {
+            shadow_scene::ViewMode::Moving
+        };
+        let clean_scene = shadow_cache_env().unwrap_or(vw.shadow_cache())
+            && !self
+                .shadow_scene
+                .as_ref()
+                .is_some_and(|s| s.has_draws_for_mode(mode));
+        for (i, &slot) in slots.iter().enumerate() {
+            let Some(layer) = super::lamp_layer_of(slot) else {
+                continue;
+            };
+            let previous = self.shadow.lamps.clean[layer].take();
+            if !clean_scene || !skinned_per_view[i].is_empty() {
+                continue;
+            }
+            let (fixed, moving) = self.split_static_casters(&selections[i], calm);
+            if !moving.draws.is_empty() || !moving.batch_draws.is_empty() {
+                continue;
+            }
+            let key = shadow::StaticShadowKey {
+                vp: lamp_views[layer].to_cols_array().map(f32::to_bits),
+                epoch: self.static_shadow_epoch,
+                voxel_epoch: if voxel_on {
+                    self.voxel.epoch()
+                } else {
+                    u64::MAX
+                },
+                still_sway: calm,
+                casters: caster_hash(&fixed, vw.living_in()),
+            };
+            self.shadow.lamps.clean[layer] = Some(key);
+            if previous == Some(key) {
+                uses[i] = ShadowCacheUse::HitSkip;
+                has_dynamics[i] = false;
+            }
+        }
         let mut bundle_slots = slots.clone();
         let mut bundle_selections: Vec<ShadowCullSelection> = Vec::new();
         bundle_selections.append(&mut selections);

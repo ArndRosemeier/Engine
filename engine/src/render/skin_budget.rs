@@ -25,7 +25,11 @@ impl SkinTier {
         let beyond = |limit: f32, active: bool| pixel > limit * if active { 0.75 } else { 1.0 };
         let trim =
             pressure >= Pressure::Tight || (pressure == Pressure::Guarded && current.is_none());
-        let level = if vertices < 1024 || !trim {
+        let level = if vertices >= 1024 && !trim && beyond(0.05, old.level >= 2) {
+            2
+        } else if vertices >= 1024 && !trim && beyond(0.025, old.level >= 1) {
+            1
+        } else if vertices < 1024 || !trim {
             // Keep a reduced model in the guard band until it is near again.
             if pressure == Pressure::Guarded
                 && old.level > 0
@@ -204,7 +208,16 @@ mod tests {
             128
         );
         let far = SkinTier::choose(0.03, Pressure::Normal, 0, None, 2048, 20000);
-        assert_eq!(far, SkinTier { level: 0, cap: 512 });
+        assert_eq!(far, SkinTier { level: 1, cap: 512 });
+        assert_eq!(small.level, 2);
+        assert_eq!(
+            SkinTier::choose(0.020, Pressure::Normal, 0, Some(far), 2048, 20000).level,
+            1
+        );
+        assert_eq!(
+            SkinTier::choose(0.010, Pressure::Normal, 0, Some(far), 2048, 20000).level,
+            0
+        );
         let lean = SkinTier::choose(0.03, Pressure::Critical, 1, Some(far), 2048, 20000);
         assert_eq!(lean, SkinTier { level: 2, cap: 256 });
         let close = SkinTier::choose(0.001, Pressure::Over, 2, Some(lean), 2048, 20000);

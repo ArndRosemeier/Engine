@@ -796,7 +796,7 @@ clicks, and `RagdollSettings { max_active, get_up_after, .. }`: beyond
 
 **Rooms (indoor culling):** describe interiors as rooms (boxes, optionally
 rotated) joined by openings (doors, windows, holes):
-`let r = world.add_room(Room::new(center, half), owner)?`,
+`let r = world.add_room(Room::new(center, half))?`,
 `world.add_opening(Opening::rect(r, None, bottom_center, normal, w, h), open)?`
 (`None` is the outside), then `world.set_room(entity, Some(r))` or
 `set_room_by_position(entity)`. Each frame only rooms the camera can see
@@ -807,6 +807,16 @@ them. `set_opening_open` changes an opening at runtime. Buildings made with
 windows are open, and a wall or door that breaks becomes a new opening.
 `room_count()` and `set_room_culling(false)` to compare. See
 `examples/interiors`.
+
+Use `world.set_lamp_room(lamp, Some(r))?` to omit a hidden room's lamps
+before shadow selection. Mark outdoor-only scenery with
+`world.set_exterior(id, true)?`. Keep walls, shared floors and equipment
+unassigned. Assign instanced geometry per prototype, with a separate
+batch for each room. A streamed furnished town owns its rooms and doorway
+handles in `SpawnedTown`. Its doors start open so games can add moving leaves.
+For large static landmarks, `mesh.spatial_parts(48., 0.1)` returns a local
+offset, a centred mesh and a small-detail flag for each part. Prepare
+the parts on a worker and transform the offset by the original placement.
 
 **Reflections:** glossy surfaces (chrome, glass, wet streets, polished
 floors) reflect what is around them. Screen-space reflections are on by

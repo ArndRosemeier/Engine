@@ -80,6 +80,7 @@ impl World {
     }
 
     pub fn remove_lamp(&mut self, id: crate::lamps::LampId) {
+        self.rooms.lamps.remove(&id);
         self.lamps.remove(&id);
         self.hierarchy.lamps.remove(&id);
     }

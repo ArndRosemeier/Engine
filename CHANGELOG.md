@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.389 (2026-12-17)
+
+- Skip hidden town interiors, lights and instance batches. Reduce distant skinning and subpixel shadows, and reuse clean lamp and rain views.
+
 ## 0.388 (2026-12-17)
 
 - Tests run where the work is done, not on GitHub: tools/check.py is the check before every merge (format, clippy for Linux and Windows, essential tests, version). The ci workflow runs only by hand.

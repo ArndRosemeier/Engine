@@ -115,6 +115,7 @@ impl Aabb {
 /// The six clip planes of a view-projection, pointing inward.
 #[derive(Clone, Copy, Debug)]
 pub struct Frustum {
+    pub min_radius: f32,
     planes: [Vec4; 6],
 }
 
@@ -134,14 +135,35 @@ impl Frustum {
         let row = |i: usize| Vec4::new(vp.x_axis[i], vp.y_axis[i], vp.z_axis[i], vp.w_axis[i]);
         let (x, y, z, w) = (row(0), row(1), row(2), row(3));
         let planes = [w + x, w - x, w + y, w - y, z, w - z].map(normalize_plane);
-        Self { planes }
+        Self {
+            planes,
+            min_radius: 0.,
+        }
+    }
+
+    /// Orthographic shadow views only. A diameter below half a texel
+    /// on both axes makes an unreliable subpixel caster. Perspective lamp
+    /// views and the camera deliberately keep the ordinary frustum.
+    pub fn sun(vp: Mat4, resolution: u32) -> Self {
+        let mut f = Self::from_view_projection(vp);
+        let scale = vp
+            .row(0)
+            .truncate()
+            .length()
+            .max(vp.row(1).truncate().length());
+        if scale > 0. && resolution > 0 {
+            f.min_radius = 0.5 / (resolution as f32 * scale);
+        }
+        f
     }
 
     /// Nothing outside is drawn; something merely close to the edge still is.
     pub fn intersects_sphere(&self, centre: Vec3, radius: f32) -> bool {
-        self.planes
-            .iter()
-            .all(|p| p.truncate().dot(centre) + p.w >= -radius)
+        radius >= self.min_radius
+            && self
+                .planes
+                .iter()
+                .all(|p| p.truncate().dot(centre) + p.w >= -radius)
     }
 
     pub fn intersects(&self, bounds: Bounds) -> bool {
@@ -161,6 +183,9 @@ impl Frustum {
 
     /// Classify a sphere without confusing "visible" with "needs fine culling".
     pub fn classify(&self, bounds: Bounds) -> Visibility {
+        if bounds.radius < self.min_radius {
+            return Visibility::Outside;
+        }
         let mut visibility = Visibility::Inside;
         for plane in &self.planes {
             let distance = plane.truncate().dot(bounds.centre) + plane.w;
@@ -183,6 +208,7 @@ impl Default for Frustum {
     /// Sees everything, for a renderer that has not drawn a frame yet.
     fn default() -> Self {
         Self {
+            min_radius: 0.,
             planes: [Vec4::new(0.0, 0.0, 0.0, f32::MAX); 6],
         }
     }
@@ -201,6 +227,17 @@ fn normalize_plane(p: Vec4) -> Vec4 {
 mod tests {
     use super::*;
     use crate::camera::Camera;
+
+    #[test]
+    fn only_subpixel_casters_leave_the_coarse_sun_view() {
+        let vp = glam::camera::rh::proj::directx::orthographic(-512., 512., -512., 512., 1., 100.);
+        let at = Vec3::new(0., 0., -5.);
+        let sun = Frustum::sun(vp, 1024);
+        assert!(Frustum::from_view_projection(vp).intersects_sphere(at, 0.2));
+        assert!(sun.intersects_sphere(at, 0.25));
+        assert!(!sun.intersects_sphere(at, 0.2));
+        assert!(Frustum::sun(vp, 2048).intersects_sphere(at, 0.2));
+    }
 
     fn looking_down_negative_z() -> Frustum {
         let camera = Camera::from_parts(

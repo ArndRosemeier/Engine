@@ -869,7 +869,7 @@ fn sphere_in_frustum(c: vec3<f32>, r: f32) -> bool {
             return false;
         }
     }
-    return true;
+    return cull.y_bounds.z == 0.0 || may_show(c-vec3<f32>(r),c+vec3<f32>(r));
 }
 
 @compute @workgroup_size(64)

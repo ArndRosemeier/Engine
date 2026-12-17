@@ -59,13 +59,15 @@ struct CullParams {
     first: u32,
     count: u32,
     group_base: u32,
-    _pad: u32,
+    min_radius: f32,
 }
 
 /// One range of one batch's instances to test.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct JobRaw {
+    half: [f32; 3],
+    _align: f32,
     centre: [f32; 3],
     radius: f32,
     /// First instance in the page.
@@ -111,7 +113,7 @@ struct CullParams {
     first: u32,
     count: u32,
     group_base: u32,
-    _pad: u32,
+    min_radius: f32,
 };
 
 struct DrawArgs {
@@ -130,6 +132,8 @@ struct Instance {
 };
 
 struct Job {
+    half_extent: vec3<f32>,
+    _align: f32,
     centre: vec3<f32>,
     radius: f32,
     source: u32,
@@ -256,7 +260,7 @@ fn compact(
     );
     let world_c = (model * vec4<f32>(job.centre, 1.0)).xyz;
     let world_r = job.radius * scale;
-    if !intersects_sphere(world_c, world_r) {
+    if world_r < params.min_radius || !intersects_sphere(world_c, world_r) {
         return;
     }
     EXTRA_TEST
@@ -268,10 +272,12 @@ fn compact(
 }
 "#;
 
-/// The occlusion variant: also drops instances whose sphere's box lies
+/// The occlusion variant: also drops instances whose transformed local box lies
 /// behind this frame's depth pyramid (see `occlusion.rs`).
 const HIZ_TEST: &str = r#"
-    if !may_show(world_c - vec3<f32>(world_r), world_c + vec3<f32>(world_r)) {
+    let h = job.half_extent;
+    let extent = abs(model[0].xyz) * h.x + abs(model[1].xyz) * h.y + abs(model[2].xyz) * h.z;
+    if !may_show(world_c - extent, world_c + extent) {
         return;
     }
 "#;
@@ -935,6 +941,7 @@ impl InstanceCull {
                     base_vertex: job.gpu.base_vertex,
                     slots: job.draws.slots(),
                     local: job.local,
+                    half: job.gpu.cull_half(job.local),
                     ranges: job.active_ranges,
                 }
             })
@@ -994,7 +1001,7 @@ impl InstanceCull {
                 first: u32::try_from(reset_first).expect("reset row exceeds u32"),
                 count: reset_count,
                 group_base: 0,
-                _pad: 0,
+                min_radius: frustum.min_radius,
             },
         );
         for &PageRun {
@@ -1015,7 +1022,7 @@ impl InstanceCull {
                         first: u32::try_from(job_first + first).expect("job row exceeds u32"),
                         count: u32::try_from(count).expect("job rows exceed u32"),
                         group_base: base,
-                        _pad: 0,
+                        min_radius: frustum.min_radius,
                     },
                 );
                 rows.push((page, chunk));
@@ -1034,7 +1041,7 @@ impl InstanceCull {
                     first: u32::try_from(pack_first).expect("pack row exceeds u32"),
                     count: pack_count,
                     group_base: 0,
-                    _pad: 0,
+                    min_radius: frustum.min_radius,
                 },
             );
         }
@@ -1108,6 +1115,7 @@ struct PlanJob<'a> {
     base_vertex: i32,
     slots: u32,
     local: Bounds,
+    half: [f32; 3],
     ranges: &'a [ActiveInstanceRange],
 }
 
@@ -1161,6 +1169,8 @@ fn plan_tables(
             rows.push(JobRaw {
                 centre: job.local.centre.into(),
                 radius: job.local.radius,
+                half: job.half,
+                _align: 0.,
                 source: job.first_instance + range.start,
                 count: range.count,
                 out_base: job.out_base,
@@ -1293,6 +1303,7 @@ mod tests {
             base_vertex: 4,
             slots: 1,
             local,
+            half: [1.; 3],
             ranges,
         };
         // Pages out of order, so the plan must group them.
@@ -1340,7 +1351,7 @@ mod tests {
     #[test]
     fn gpu_structs_match_their_wgsl_layout() {
         // WGSL: vec3 + 9 scalars round to 48; 8 scalars are 32; planes + 4.
-        assert_eq!(std::mem::size_of::<JobRaw>(), 48);
+        assert_eq!(std::mem::size_of::<JobRaw>(), 64);
         assert_eq!(std::mem::size_of::<ResetRaw>(), 32);
         assert_eq!(std::mem::size_of::<CullParams>(), 112);
         assert_eq!(std::mem::size_of::<PackRaw>(), 16);

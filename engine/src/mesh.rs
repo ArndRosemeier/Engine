@@ -1673,6 +1673,77 @@ impl Mesh {
         out
     }
 
+    /// Partition a large static mesh by face centre on an XZ grid.
+    /// Each part returns its local offset and a recentred mesh. Faces
+    /// stay whole, with their original winding, normals, UVs and maps.
+    /// A positive detail size separates faces smaller than that on ALL
+    /// axes into their own groups (the third return value is true).
+    /// Run on the preparation worker, before creating LODs.
+    pub fn spatial_parts(&self, cell: f32, detail: f32) -> Vec<(Vec3, Mesh, bool)> {
+        assert!(cell.is_finite() && cell > 0. && detail.is_finite() && detail >= 0.);
+        let mut groups = std::collections::BTreeMap::new();
+        for face in &self.faces {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = Vec3::splat(f32::NEG_INFINITY);
+            for &id in face {
+                let p = self.points[id.0 as usize];
+                min = min.min(p);
+                max = max.max(p);
+            }
+            let at = ((min + max) * (0.5 / cell)).floor();
+            let tiny = (max - min).max_element() < detail;
+            groups
+                .entry((at.x as i32, at.z as i32, tiny))
+                .or_insert_with(Vec::new)
+                .push(face);
+        }
+        let mut remap = vec![None; self.points.len()];
+        groups
+            .into_iter()
+            .enumerate()
+            .map(|(index, ((_, _, tiny), faces))| {
+                let mut part = Mesh {
+                    albedo: self.albedo.clone(),
+                    maps: self.maps.clone(),
+                    surface: self.surface,
+                    ..Default::default()
+                };
+                for face in faces {
+                    let ids = face
+                        .iter()
+                        .map(|id| {
+                            let i = id.0 as usize;
+                            if let Some((group, out)) = remap[i] {
+                                if group == index {
+                                    return out;
+                                }
+                            }
+                            let out = PointId(part.points.len() as u32);
+                            part.points.push(self.points[i]);
+                            part.colors.push(self.colors[i]);
+                            part.uvs.push(self.uvs[i]);
+                            if !self.normals.is_empty() {
+                                part.normals.push(self.normals[i]);
+                            }
+                            if !self.surface_overrides.is_empty() {
+                                part.surface_overrides.push(self.surface_overrides[i]);
+                            }
+                            remap[i] = Some((index, out));
+                            out
+                        })
+                        .collect();
+                    part.faces.push(ids);
+                }
+                let (lo, hi) = part.bounds().expect("group has faces");
+                let offset = (lo + hi) * 0.5;
+                for p in &mut part.points {
+                    *p -= offset;
+                }
+                (offset, part, tiny)
+            })
+            .collect()
+    }
+
     /// Does the slow part of a spawn now, on this thread (build it on a
     /// worker, spawn it with [`crate::World::spawn_prepared`]).
     pub fn prepare(mut self) -> PreparedMesh {
@@ -2351,6 +2422,24 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[test]
+fn spatial_parts_keep_faces_and_offsets() {
+    let mut m = Mesh::box_at(Vec3::splat(1.), Vec3::ONE, Color::WHITE).unwrap();
+    m.add_box(Vec3::new(80., 1., 1.), Vec3::splat(0.06), Color::WHITE)
+        .unwrap();
+    let parts = m.spatial_parts(32., 0.1);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[0].0, Vec3::ONE);
+    assert!(!parts[0].2 && parts[1].2);
+    assert_eq!(
+        parts
+            .iter()
+            .map(|(_, m, _)| m.build().indices.len() / 3)
+            .sum::<usize>(),
+        24
+    );
 }
 
 #[cfg(test)]
