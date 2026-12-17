@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.407 (2026-12-17)
+
+- Looking up at a waterfall from the bank no longer shows a dark blue stripe across the crest. Swimming under the surface keeps its underwater reflections.
+
 ## 0.406 (2026-12-17)
 
 - Agent rules: agents merge their own work to main when it is ready, without asking, and start runs in their own cloud that take under 30 minutes without asking first
