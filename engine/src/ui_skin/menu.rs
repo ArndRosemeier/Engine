@@ -331,8 +331,19 @@ impl SkinUi<'_> {
         hit
     }
 
+    /// Puts the keyboard into the [`SkinUi::text_field`] of this `id` (a chat
+    /// line opened by Enter). Call it before the field, in the frame it opens.
+    pub fn focus_field(&self, id: impl Hash) {
+        let id = Self::field_id(id).with("edit");
+        self.ctx.memory_mut(|m| m.request_focus(id));
+    }
+
+    fn field_id(id: impl Hash) -> Id {
+        Id::new(("skin-menu-field", Id::new(id)))
+    }
+
     /// A one-line text field on dark glass. `max_chars` caps the length;
-    /// `hint` shows while it is empty.
+    /// `hint` shows while it is empty. Escape or Enter leaves it.
     pub fn text_field(
         &self,
         id: impl Hash,
@@ -341,7 +352,7 @@ impl SkinUi<'_> {
         hint: &str,
         max_chars: usize,
     ) -> FieldHit {
-        let id = Id::new(("skin-menu-field", Id::new(id)));
+        let id = Self::field_id(id);
         let r = (rect.height() * 0.25).min(10.0);
         let focused_before = self.ctx.memory(|m| m.has_focus(id.with("edit")));
         let f = self.spring(id.with("focus"), focused_before, 0.2);
