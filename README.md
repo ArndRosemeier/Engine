@@ -1036,6 +1036,18 @@ the land (`brightness`), so a night sky can catch the eye and the night
 stay dark. `ENGINE_MOONS_BROKEN=1` on
 `examples/moons` breaks its big moon.
 
+**A broken moon whose core still burns:** `.glowing(0.9, rgb(150, 190, 255))`
+lets the core's light through the fissures (strongest round the torn side,
+on the dark side as well as the lit one), lays the inside of the moon bare
+where plates broke away (rough rock run through with glowing veins, hottest
+deep in the wound) and puts a soft halo round the disc; by day it is a faint
+ghost. It is drawn in the sky only and lights nothing on the land.
+`.shedding(0.8)` pours a stream of rubble from the torn side along the
+debris ribbon: boulders by the wound, with a lit and a dark side and hiding
+the dust and stars behind them, smaller and denser stones farther out, all
+drifting slowly away from the moon and tumbling as they go. Both run 0 to 1;
+the stream needs `debris` above 0.
+
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
 same cloud layer, not from the weather's `sun`. A full moon in a gap of a
