@@ -594,6 +594,10 @@ impl Renderer {
             .encode(&mut pass, scene_bind);
         }
         if unseen {
+            if self.prepass_done {
+                self.skin_depth(&mut pass, sc, space);
+                pass.set_bind_group(0, scene_bind, &[]);
+            }
             // Phase 2: candidates not drawn in phase 1, each through its
             // occlusion draw (zero instances when hidden).
             if let Some(multi) = self.scene_prepass(sc, main_cull, occlusion::ArgsRegion::Phase2) {
@@ -863,6 +867,48 @@ impl Renderer {
             );
         }
 
+        if phase == PrepassPhase::All {
+            self.skin_depth(&mut pass, sc, space);
+        }
+    }
+
+    pub(super) fn test_late_draws(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        sc: Scene<'_>,
+        space: SpaceId,
+    ) {
+        for anim in sc.animated() {
+            let id = anim.id;
+            if anim.space() != space || sc.not_drawn(id) || self.veiled.contains(&id) {
+                continue;
+            }
+            let Some(gpu) = self.gpu_skinned.get(&id) else {
+                continue;
+            };
+            let b = gpu.bounds;
+            if !self.frustum.intersects(b) || b.radius > 1e6 {
+                continue;
+            }
+            let level = self.skin_level_of(b);
+            let start = self.late_draws.len();
+            self.late_draws.skins.insert(id, start);
+            let r = glam::Vec3::splat(b.radius);
+            for mesh in &gpu.meshes {
+                self.late_draws
+                    .add(b.centre - r, b.centre + r, mesh.level(level), false);
+            }
+        }
+        self.water_gpu.queue_sheets(&mut self.late_draws);
+        self.late_draws.encode(
+            &self.device,
+            &self.queue,
+            encoder,
+            self.occlusion.test_resources(),
+        );
+    }
+
+    fn skin_depth(&self, pass: &mut wgpu::RenderPass<'_>, sc: Scene<'_>, space: SpaceId) {
         // Cutouts write depth exactly once in the shaded pass. Keep the
         // fragment-less prepass for solid surfaces, including the face.
         pass.set_pipeline(&self.skinned.depth_prepass_solid);
@@ -880,13 +926,17 @@ impl Renderer {
             }
             let level = self.skin_level_of(gpu.bounds);
             pass.set_vertex_buffer(1, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
+            for (i, mesh) in gpu.meshes.iter().enumerate() {
                 if !skinned::prepassed(mesh.solid, true) {
                     continue;
                 }
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(mesh.level(level), 0, 0..1);
+                if let Some((buf, offset)) = self.late_draws.skin(*id, i) {
+                    pass.draw_indexed_indirect(buf, offset);
+                } else {
+                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                }
             }
         }
     }

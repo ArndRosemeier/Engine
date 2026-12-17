@@ -272,7 +272,7 @@ impl Renderer {
                 0
             };
             pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
+            for (i, mesh) in gpu.meshes.iter().enumerate() {
                 let read_only = skinned::prepassed(mesh.solid, nowrite);
                 if bound_read_only != Some(read_only) {
                     pass.set_pipeline(if portal_mask {
@@ -284,7 +284,16 @@ impl Renderer {
                     });
                     bound_read_only = Some(read_only);
                 }
-                gpu.draw_mesh(pass, mesh, level);
+                gpu.draw_mesh(
+                    pass,
+                    mesh,
+                    level,
+                    if stamp {
+                        self.late_draws.skin(*id, i)
+                    } else {
+                        None
+                    },
+                );
             }
         }
         if space == SpaceId::DEFAULT {
@@ -437,8 +446,17 @@ impl Renderer {
                         &self.skinned.fringe
                     });
                     pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-                    for mesh in gpu.meshes.iter().filter(|m| m.fringe) {
-                        gpu.draw_mesh(pass, mesh, level);
+                    for (i, mesh) in gpu.meshes.iter().enumerate().filter(|(_, m)| m.fringe) {
+                        gpu.draw_mesh(
+                            pass,
+                            mesh,
+                            level,
+                            if stamp {
+                                self.late_draws.skin(id, i)
+                            } else {
+                                None
+                            },
+                        );
                     }
                     pass.set_pipeline(transparent_pipeline);
                 }

@@ -710,6 +710,7 @@ impl Renderer {
                 o
             },
             occlusion_auto: Default::default(),
+            late_draws: Default::default(),
             portal_sight,
             occlusion_active: false,
             occlusion_view_proj: glam::Mat4::IDENTITY,

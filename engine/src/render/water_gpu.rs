@@ -93,6 +93,7 @@ pub struct WaterSync<'a> {
 
 /// What a frame of water drawing needs from the renderer.
 pub struct WaterFrame<'a> {
+    pub(super) late: &'a super::late_draws::LateDraws,
     pub scene_view: &'a wgpu::TextureView,
     pub scene_texture: &'a wgpu::Texture,
     pub scene_bind: &'a wgpu::BindGroup,
@@ -138,6 +139,7 @@ impl Plan {
 }
 
 struct Targets {
+    scene: wgpu::TextureView,
     size: [u32; 2],
     refract: wgpu::Texture,
     refract_view: wgpu::TextureView,
@@ -383,11 +385,10 @@ impl WaterGpu {
         });
         let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("water-resolve-layout"),
-            entries: &[texture(
-                0,
-                wgpu::TextureSampleType::Depth,
-                depth_multisampled,
-            )],
+            entries: &[
+                texture(0, wgpu::TextureSampleType::Depth, depth_multisampled),
+                texture(1, float, false),
+            ],
         });
         let under_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("water-under-layout"),
@@ -500,7 +501,7 @@ impl WaterGpu {
             "water-depth-resolve",
             &resolve_shader,
             &[&resolve_layout],
-            &[color_target(DEPTH_COPY_FORMAT)],
+            &[color_target(DEPTH_COPY_FORMAT), color_target(HDR_FORMAT)],
             Some(wgpu::DepthStencilState {
                 format: WATER_DEPTH_FORMAT,
                 depth_write_enabled: true,
@@ -582,8 +583,13 @@ impl WaterGpu {
         device: &wgpu::Device,
         size: [u32; 2],
         main_depth: &wgpu::Texture,
+        scene: &wgpu::TextureView,
     ) {
-        if self.targets.as_ref().is_some_and(|t| t.size == size) {
+        if self
+            .targets
+            .as_ref()
+            .is_some_and(|t| t.size == size && t.scene == *scene)
+        {
             return;
         }
         self.surface_bind = None;
@@ -606,7 +612,9 @@ impl WaterGpu {
         let refract = make(
             "water-refract",
             HDR_FORMAT,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let depth_copy = make(
             "water-depth-copy",
@@ -629,10 +637,16 @@ impl WaterGpu {
         let resolve_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water-resolve-bind"),
             layout: &self.resolve_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&main_depth_view),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&main_depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(scene),
+                },
+            ],
         });
         let under_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("water-under-bind"),
@@ -657,6 +671,7 @@ impl WaterGpu {
             ],
         });
         self.targets = Some(Targets {
+            scene: scene.clone(),
             size,
             refract,
             refract_view,
@@ -1025,6 +1040,26 @@ impl WaterGpu {
 
     /// Draw the water onto the resolved scene, as [`sync`](Self::sync) left
     /// it for this frame.
+    pub(super) fn queue_sheets(&self, draws: &mut super::late_draws::LateDraws) {
+        let Some(p) = &self.plan else { return };
+        if !p.draws {
+            return;
+        }
+        // Match the exact order of the two colour loops. No tile sync
+        // occurs between queuing the bounds and consuming their rows.
+        let mut queue = |sheet: &FarSheet| {
+            if sheet.visible(&p.frustum) {
+                draws.add(sheet.bounds_min, sheet.bounds_max, 0..sheet.count, true);
+            }
+        };
+        if p.any_far_visible {
+            self.far.values().for_each(&mut queue);
+        }
+        if p.any_still_visible {
+            self.still.values().for_each(queue);
+        }
+    }
+
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -1039,7 +1074,7 @@ impl WaterGpu {
         debug_assert_eq!(main_depth.sample_count() > 1, self.depth_multisampled);
         let ext = frame.scene_texture.size();
         let size = [ext.width.max(1), ext.height.max(1)];
-        self.ensure_targets(device, size, main_depth);
+        self.ensure_targets(device, size, main_depth, frame.scene_view);
         if !plan.draws {
             return;
         }
@@ -1148,21 +1183,31 @@ impl WaterGpu {
             );
         };
 
-        // 1. Scene colour for refraction (only if any surface draws); scene depth, resolved.
-        if any_surface {
-            copy_scene(encoder);
-        }
+        // Fold the refraction copy into the depth resolve so that one
+        // GPU indirect command can skip both when every sheet is hidden.
+        // The ocean, simulation and underwater effect need the full image.
+        let mut sheet_args = frame.late.water();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-depth-resolve"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &targets.depth_copy_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &[
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.depth_copy_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                    Some(wgpu::RenderPassColorAttachment {
+                        view: &targets.refract_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    }),
+                ],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.water_depth_view,
                     depth_ops: Some(wgpu::Operations {
@@ -1176,7 +1221,13 @@ impl WaterGpu {
             });
             pass.set_pipeline(&self.resolve_pipeline);
             pass.set_bind_group(0, &targets.resolve_bind, &[]);
-            pass.draw(0..3, 0..1);
+            if let Some((buf, _)) =
+                sheet_args.filter(|_| !region_visible && !sea_visible && !need_under)
+            {
+                pass.draw_indirect(buf, 0);
+            } else {
+                pass.draw(0..3, 0..1);
+            }
         }
 
         // 2. The surface, then the open sea around it.
@@ -1243,7 +1294,12 @@ impl WaterGpu {
                     }
                     pass.set_vertex_buffer(0, sheet.vertices.slice(..));
                     pass.set_index_buffer(sheet.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..sheet.count, 0, 0..1);
+                    if let Some((buf, offset)) = &mut sheet_args {
+                        pass.draw_indexed_indirect(buf, *offset);
+                        *offset += super::late_draws::STRIDE;
+                    } else {
+                        pass.draw_indexed(0..sheet.count, 0, 0..1);
+                    }
                 }
             }
             // Still water the game placed, inside the region too.
@@ -1255,7 +1311,12 @@ impl WaterGpu {
                     }
                     pass.set_vertex_buffer(0, sheet.vertices.slice(..));
                     pass.set_index_buffer(sheet.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..sheet.count, 0, 0..1);
+                    if let Some((buf, offset)) = &mut sheet_args {
+                        pass.draw_indexed_indirect(buf, *offset);
+                        *offset += super::late_draws::STRIDE;
+                    } else {
+                        pass.draw_indexed(0..sheet.count, 0, 0..1);
+                    }
                 }
             }
         }
@@ -2173,6 +2234,7 @@ fn fs_full(in: FsIn) -> @location(0) vec4<f32> {
 "#;
 
 const RESOLVE_WGSL: &str = r#"
+@group(0) @binding(1) var scene_tex:texture_2d<f32>;
 @group(0) @binding(0) var depth_tex: DEPTH_TYPE;
 
 @vertex
@@ -2183,6 +2245,7 @@ fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 
 struct Out {
     @location(0) raw: vec4<f32>,
+    @location(1) colour: vec4<f32>,
     @builtin(frag_depth) depth: f32,
 };
 
@@ -2191,6 +2254,7 @@ fn fs_full(@builtin(position) pos: vec4<f32>) -> Out {
     let d = textureLoad(depth_tex, vec2<i32>(pos.xy), 0);
     var out: Out;
     out.raw = vec4<f32>(d, 0.0, 0.0, 0.0);
+    out.colour=textureLoad(scene_tex,vec2<i32>(pos.xy),0);
     out.depth = d;
     return out;
 }
