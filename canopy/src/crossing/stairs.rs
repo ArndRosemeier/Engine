@@ -170,6 +170,7 @@ fn stair_heads_clear_the_growing_trees() -> EngineResult<()> {
             style: crate::Style::Arbor,
             ..Default::default()
         },
+        crate::city::STREETS,
         None,
     )?;
     let high = &layout.paths[crate::city::STREETS.len()..];

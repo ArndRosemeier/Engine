@@ -70,14 +70,26 @@ impl Site {
 }
 
 pub fn sites() -> EngineResult<Vec<Site>> {
-    TREES
+    plant(&TREES)
+}
+
+/// Plant a surveyed district. Each pair faces across its bearing branches.
+/// Positions are (x, y, z, mature height, seed) in local metres.
+pub fn plant(roots: &[(f32, f32, f32, f32, u64); COURT]) -> EngineResult<Vec<Site>> {
+    roots
         .iter()
         .enumerate()
         .map(|(index, &(x, y, z, height, seed))| {
+            let (tx, _, tz, _, _) = roots[index ^ 1];
+            if !Vec3::new(x, y, z).is_finite() || (tx == x && tz == z) {
+                return Err(EngineError::InvalidValue(
+                    "invalid canopy tree position".into(),
+                ));
+            }
             let (tree, mut terrace) = GreatTree {
                 seed,
                 height,
-                heading_deg: heading(index),
+                heading_deg: (tx - x).atan2(tz - z).to_degrees(),
             }
             .plan_for_terrace()
             .map_err(|why| EngineError::InvalidValue(why.into()))?;
@@ -90,12 +102,6 @@ pub fn sites() -> EngineResult<Vec<Site>> {
             })
         })
         .collect()
-}
-
-fn heading(index: usize) -> f32 {
-    let (x, _, z, _, _) = TREES[index];
-    let (tx, _, tz, _, _) = TREES[index ^ 1];
-    (tx - x).atan2(tz - z).to_degrees()
 }
 
 #[cfg(test)]
