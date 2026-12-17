@@ -17,6 +17,7 @@
 //!    distance travelled through water, per pixel, so a camera half in and
 //!    half out shows both sides of the waterline.
 
+mod visibility;
 use super::postprocess::HDR_FORMAT;
 use crate::voxel_terrain::{FarTileKey, FarTiles};
 use crate::water::{StillWater, StillWaterId, Water};
@@ -110,6 +111,9 @@ struct Plan {
     on_gpu: bool,
     perimeter: usize,
     water_draws: u32,
+    sand: u32,
+    candidates: usize,
+    waves: [f32; 4],
     region_visible: bool,
     sea_visible: bool,
     any_far_visible: bool,
@@ -128,6 +132,9 @@ impl Plan {
             on_gpu: false,
             perimeter: 0,
             water_draws: 0,
+            sand: 0,
+            candidates: 0,
+            waves: [0.; 4],
             region_visible: false,
             sea_visible: false,
             any_far_visible: false,
@@ -247,6 +254,7 @@ pub struct WaterGpu {
     /// This frame's water as the sync phase read it; the draw takes it.
     plan: Option<Plan>,
     ground_pipeline: wgpu::RenderPipeline,
+    native: Option<visibility::Native>,
     resolve_pipeline: wgpu::RenderPipeline,
     under_pipeline: wgpu::RenderPipeline,
     surface_layout: wgpu::BindGroupLayout,
@@ -553,6 +561,7 @@ impl WaterGpu {
             synced_water: 0,
             plan: None,
             ground_pipeline,
+            native: None,
             resolve_pipeline,
             under_pipeline,
             surface_layout,
@@ -707,6 +716,9 @@ impl WaterGpu {
             })
         };
         let make = |label: &str, size: usize| make_with(label, size, wgpu::BufferUsages::empty());
+        if let Some(native) = &mut self.native {
+            native.reset_binding();
+        }
         self.buffers = Some(Buffers {
             state: make("water-state", cell_capacity * 16),
             corners: make("water-corners", cell_capacity * 64),
@@ -714,7 +726,11 @@ impl WaterGpu {
             draw: make("water-draw", draw_capacity * 4),
             marks: make("water-marks", cell_capacity * 16),
             ground: make("water-ground", cell_capacity * 4),
-            indirect: make_with("water-indirect", 32, wgpu::BufferUsages::INDIRECT),
+            indirect: make_with(
+                "water-indirect",
+                32,
+                wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC,
+            ),
             edge: make("water-edge", cell_capacity * 4),
             cell_capacity,
             draw_capacity,
@@ -1024,6 +1040,28 @@ impl WaterGpu {
             on_gpu,
             perimeter,
             water_draws,
+            sand: if !on_gpu && region_visible {
+                self.draw.len() as u32 - water_draws
+            } else {
+                0
+            },
+            candidates: if !region_visible {
+                0
+            } else if on_gpu {
+                2 * water.cell_count()
+            } else {
+                self.draw.len()
+            },
+            waves: water.sea().map_or([0.; 4], |sea| {
+                let pad = sea.swell.iter().map(|s| s.height.abs()).sum::<f32>() + 4.;
+                let (lo, hi) = (sea.level - pad, sea.level + pad);
+                [
+                    lo,
+                    hi,
+                    lo.min(self.region_y_bounds[0]),
+                    hi.max(self.region_y_bounds[1]),
+                ]
+            }),
             region_visible,
             sea_visible,
             any_far_visible,
@@ -1056,6 +1094,9 @@ impl WaterGpu {
         }
         if p.any_still_visible {
             self.still.values().for_each(queue);
+        }
+        if !p.need_under && (p.region_visible || p.sea_visible) {
+            draws.native_water();
         }
     }
 
@@ -1184,8 +1225,17 @@ impl WaterGpu {
 
         // Fold the refraction copy into the depth resolve so that one
         // GPU indirect command can skip both when every sheet is hidden.
-        // The ocean, simulation and underwater effect need the full image.
+        // The ocean and simulation can turn on the same resolve bit.
+        // Underwater fog needs the full image even without a surface.
         let mut sheet_args = frame.late.water();
+        let native = if !need_under && (region_visible || sea_visible) && sheet_args.is_some() {
+            self.native
+                .get_or_insert_with(|| visibility::Native::new(device))
+                .encode(device, queue, encoder, frame.late, buffers, &plan)
+        } else {
+            None
+        };
+        let gated = !need_under && (!(region_visible || sea_visible) || native.is_some());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-depth-resolve"),
@@ -1194,7 +1244,7 @@ impl WaterGpu {
                         view: &targets.depth_copy_view,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            load: wgpu::LoadOp::Load,
                             store: wgpu::StoreOp::Store,
                         },
                     }),
@@ -1202,7 +1252,7 @@ impl WaterGpu {
                         view: &targets.refract_view,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            load: wgpu::LoadOp::Load,
                             store: wgpu::StoreOp::Store,
                         },
                     }),
@@ -1210,7 +1260,7 @@ impl WaterGpu {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.water_depth_view,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(super::DEPTH_CLEAR),
+                        load: wgpu::LoadOp::Load,
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -1220,9 +1270,7 @@ impl WaterGpu {
             });
             pass.set_pipeline(&self.resolve_pipeline);
             pass.set_bind_group(0, &targets.resolve_bind, &[]);
-            if let Some((buf, _)) =
-                sheet_args.filter(|_| !region_visible && !sea_visible && !need_under)
-            {
+            if let Some((buf, _)) = sheet_args.filter(|_| gated) {
                 pass.draw_indirect(buf, 0);
             } else {
                 pass.draw(0..3, 0..1);
@@ -1245,11 +1293,8 @@ impl WaterGpu {
                     view: &targets.water_depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,
-                        store: if need_under {
-                            wgpu::StoreOp::Store
-                        } else {
-                            wgpu::StoreOp::Discard
-                        },
+                        // Discard would force a security clear on next frame's Load.
+                        store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
                 }),
@@ -1263,22 +1308,34 @@ impl WaterGpu {
                 if let (true, Some(ground_bind)) = (on_gpu, self.ground_bind.as_ref()) {
                     pass.set_bind_group(1, ground_bind, &[]);
                     pass.set_pipeline(&self.ground_pipeline);
-                    pass.draw_indirect(&buffers.indirect, 16);
+                    pass.draw_indirect(native.unwrap_or(&buffers.indirect), 16);
                     pass.set_bind_group(1, surface_bind, &[]);
                     pass.set_pipeline(&self.surface_pipeline);
-                    pass.draw_indirect(&buffers.indirect, 0);
+                    pass.draw_indirect(native.unwrap_or(&buffers.indirect), 0);
                 } else if (self.draw.len() as u32) > water_draws {
                     pass.set_pipeline(&self.ground_pipeline);
-                    pass.draw(0..6, water_draws..self.draw.len() as u32);
+                    if let Some(buf) = native {
+                        pass.draw_indirect(buf, 16);
+                    } else {
+                        pass.draw(0..6, water_draws..self.draw.len() as u32);
+                    }
                 }
                 if water_draws > 0 {
                     pass.set_pipeline(&self.surface_pipeline);
-                    pass.draw(0..6, 0..water_draws);
+                    if let Some(buf) = native {
+                        pass.draw_indirect(buf, 0);
+                    } else {
+                        pass.draw(0..6, 0..water_draws);
+                    }
                 }
             }
             if sea_visible {
                 pass.set_pipeline(&self.sea_pipeline);
-                pass.draw(0..6, 0..SEA_RINGS * perimeter as u32);
+                if let Some(buf) = native {
+                    pass.draw_indirect(buf, 32);
+                } else {
+                    pass.draw(0..6, 0..SEA_RINGS * perimeter as u32);
+                }
             }
             // Lakes and rivers beyond the simulated region.
             if any_far_visible {
@@ -1318,7 +1375,10 @@ impl WaterGpu {
 
         // 3. Under water: fog by distance through water.
         if need_under {
-            copy_scene(encoder);
+            // Without a surface the resolve already captured this colour.
+            if any_surface {
+                copy_scene(encoder);
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("water-under"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

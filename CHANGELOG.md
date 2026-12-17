@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.394 (2026-12-17)
+
+- Keep city draw tables stable through room changes, reuse local shadows, and cull hidden water and crowds more accurately.
+
 ## 0.393 (2026-12-17)
 
 - Allow 128 ground texture sets, including cave surfaces and GPU scatter masks, while keeping four weights per paint cell.

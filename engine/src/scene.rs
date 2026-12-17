@@ -71,7 +71,7 @@ pub(crate) struct FrameLists {
     /// The morph weights of all of them, one after the other.
     morph_weights: Vec<f32>,
     /// What the camera's view leaves out.
-    hidden: Hidden,
+    hidden: Arc<Hidden>,
     /// The rules the land's heights come from, when the land is made by
     /// rule (a procedural terrain or a height field): shadows march them.
     land_rules: Option<crate::terrain::TerrainRules>,
@@ -89,6 +89,51 @@ struct Hidden {
     unseen: HashSet<EntityId>,
     /// In a room the camera cannot see into.
     in_hidden_rooms: HashSet<EntityId>,
+}
+
+/// Each GPU table can miss frames independently (e.g. shadows off). Compare
+/// with its own last published visibility, never the previous game tick.
+/// No room count limit, and no work on frames with the same revision.
+#[derive(Default)]
+pub(crate) struct VisibilityChanges {
+    previous: Option<(u64, Arc<Hidden>, bool)>,
+}
+
+impl VisibilityChanges {
+    pub(crate) fn update(&mut self, sc: Scene<'_>, mut touch: impl FnMut(EntityId)) {
+        let rev = sc.draw_vis_rev();
+        let next = &sc.lists.hidden;
+        let all = sc.tables.every_room;
+        if let Some((old_rev, old, was_all)) = &self.previous {
+            if *old_rev == rev && old.made_for == next.made_for && *was_all == all {
+                return;
+            }
+            // Only ids in a changed set can have changed their final draw bit.
+            let before = Sight {
+                hidden: old,
+                every_room: *was_all,
+            };
+            let after = sc.sight();
+            let mut visit = |&id: &EntityId| {
+                if before.not_drawn(id) != after.not_drawn(id) {
+                    touch(id);
+                }
+            };
+            old.unseen
+                .symmetric_difference(&next.unseen)
+                .for_each(&mut visit);
+            match (*was_all, all) {
+                (false, false) => old
+                    .in_hidden_rooms
+                    .symmetric_difference(&next.in_hidden_rooms)
+                    .for_each(visit),
+                (false, true) => old.in_hidden_rooms.iter().for_each(visit),
+                (true, false) => next.in_hidden_rooms.iter().for_each(visit),
+                (true, true) => {}
+            }
+        }
+        self.previous = Some((rev, Arc::clone(next), all));
+    }
 }
 
 /// Whether a thing is left out of a scene's view: what a frame worker
@@ -185,8 +230,16 @@ impl FrameLists {
             .cloned();
         let made_for = Some((world.generation(), world.draw_vis_rev()));
         if self.hidden.made_for != made_for {
-            world.hidden_into(&mut self.hidden.unseen, &mut self.hidden.in_hidden_rooms);
-            self.hidden.made_for = made_for;
+            // The GPU tables may still be using the last snapshot.
+            let hidden = match Arc::get_mut(&mut self.hidden) {
+                Some(h) => h,
+                None => {
+                    self.hidden = Arc::default();
+                    Arc::get_mut(&mut self.hidden).unwrap()
+                }
+            };
+            world.hidden_into(&mut hidden.unseen, &mut hidden.in_hidden_rooms);
+            hidden.made_for = made_for;
         } else if crate::render::scene_check() {
             let (mut unseen, mut in_hidden_rooms) = (HashSet::new(), HashSet::new());
             world.hidden_into(&mut unseen, &mut in_hidden_rooms);

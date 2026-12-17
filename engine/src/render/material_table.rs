@@ -88,7 +88,7 @@ pub fn table_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             array(2),
             array(3),
             array(4),
-            kit::storage(5, wgpu::ShaderStages::FRAGMENT, true),
+            kit::storage(5, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
         ],
     })
 }
@@ -310,7 +310,7 @@ pub fn bindless_scene_source(source: &str) -> String {
     );
     swap(
         "    out.uv = v.uv;\n",
-        "    out.uv = v.uv;\n    out.material = v.material;\n",
+        "    out.uv = v.uv;\n    out.material = v.material;\n    mat_id = v.material;\n",
     );
     swap(
         "fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n",

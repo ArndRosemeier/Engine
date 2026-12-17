@@ -1178,7 +1178,7 @@ fn vs_main(v: VsIn) -> VsOut {
     out.lod_fade = v.tint.a;
     out.world_p = world.xyz;
     out.uv = v.uv;
-    out.obj_p = local * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
+    out.obj_p = (local + mat.triplanar_offset.xyz) * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
     out.obj_x = v.m0.xyz;
     out.obj_y = v.m1.xyz;
     out.surface = v.surface;

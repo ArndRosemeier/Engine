@@ -92,9 +92,11 @@ impl Renderer {
             resource: self.materials_synced,
             table: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: sc.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
+        scene
+            .visibility
+            .update(sc, |id| self.scene_touched.push(id));
         let removed = std::mem::take(&mut self.scene_removed);
         let added = std::mem::take(&mut self.scene_added);
         let mut written = 0;
@@ -595,9 +597,11 @@ impl Renderer {
             render: self.full_syncs,
             resource: self.materials_synced,
             space,
-            room_vis: sc.draw_vis_rev(),
         };
         let mut rebuild = scene.stamp != Some(stamp);
+        scene
+            .visibility
+            .update(sc, |id| self.shadow_touched.push(id));
         let mut changed = Vec::new();
         let removed = std::mem::take(&mut self.shadow_removed);
         let added = std::mem::take(&mut self.shadow_added);
@@ -1006,8 +1010,8 @@ impl Renderer {
             materials_synced: self.materials_synced,
             table_version: self.bindless.as_ref().map_or(0, |b| b.table.version()),
             space,
-            room_vis: sc.draw_vis_rev(),
         };
+        mega.note_visibility(sc);
         let need = mega.need(stamp);
         if need == mega_instance::Need::Nothing && !scene_check() {
             self.mega_instances = Some(mega);
@@ -1015,7 +1019,7 @@ impl Renderer {
         }
         // Fast paths: only what is drawn of each batch changed, so the
         // layout holds. Some batches' ranges (small life every frame): only
-        // those are read. Another room or space in view: every batch is
+        // those are read. Another space in view: every batch is
         // read for new jobs, and the meter counts the table as made anew.
         if need != mega_instance::Need::Layout {
             let gpu_batches = &self.gpu_instance_batches;

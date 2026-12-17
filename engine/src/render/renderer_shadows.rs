@@ -263,8 +263,11 @@ impl Renderer {
             return;
         }
         let mut t = std::time::Instant::now();
-        let mut selections = self.select_shadow_culls(sc, vw, &frustums);
-        let changed_statics = self.sync_shadow_scene(sc, vw);
+        // A wall hidden from the eye can still cast into a visible room.
+        // Light frustums own mesh visibility. Explicitly unseen stays hidden.
+        let light_scene = sc.every_room();
+        let mut selections = self.select_shadow_culls(light_scene, vw, &frustums);
+        let changed_statics = self.sync_shadow_scene(light_scene, vw);
         if !changed_statics.is_empty() {
             // Invalidate even faces not due in this frame.
             self.shadow.lamps.clean.fill(None);
@@ -459,22 +462,19 @@ impl Renderer {
         // unchanged layer only while it contains *exclusively* static
         // geometry. A moving light or dynamic overlay always draws.
         let calm = vw.wind().abs() <= 1e-4;
-        let mode = if calm {
-            shadow_scene::ViewMode::MovingNoSway
-        } else {
-            shadow_scene::ViewMode::Moving
-        };
-        let clean_scene = shadow_cache_env().unwrap_or(vw.shadow_cache())
-            && !self
-                .shadow_scene
-                .as_ref()
-                .is_some_and(|s| s.has_draws_for_mode(mode));
+        let clean_scene = shadow_cache_env().unwrap_or(vw.shadow_cache());
         for (i, &slot) in slots.iter().enumerate() {
             let Some(layer) = super::lamp_layer_of(slot) else {
                 continue;
             };
             let previous = self.shadow.lamps.clean[layer].take();
-            if !clean_scene || !skinned_per_view[i].is_empty() {
+            if !clean_scene
+                || !skinned_per_view[i].is_empty()
+                || self
+                    .shadow_scene
+                    .as_ref()
+                    .is_some_and(|s| s.moving_in(&frustums[i], calm))
+            {
                 continue;
             }
             let (fixed, moving) = self.split_static_casters(&selections[i], calm);

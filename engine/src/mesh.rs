@@ -207,6 +207,8 @@ pub struct MaterialMaps {
     /// to world size), so procedural meshes without UVs (rocks, cliffs,
     /// shattered pieces) texture seamlessly and the texture moves with them.
     pub triplanar: f32,
+    /// Offset in unscaled object metres for parts cut from a larger mesh.
+    pub triplanar_offset: [f32; 3],
     /// Triplanar maps only: how strongly the normal map comes back at a finer
     /// scale where the texture is seen from close by (its pixels larger than
     /// the screen's), so stone keeps its grain at arm's length instead of
@@ -479,6 +481,7 @@ impl Default for MaterialMaps {
             roughness: 0.65,
             metallic: 0.0,
             triplanar: 0.0,
+            triplanar_offset: [0.; 3],
             close_detail: 1.0,
             breakup: 1.0,
             relief: 0.0,
@@ -534,6 +537,7 @@ impl MaterialMaps {
             self.relief,
         ]
         .into_iter()
+        .chain(self.triplanar_offset)
         .chain(self.emissive_factor)
         .all(f32::is_finite);
         if !finite {
@@ -1708,7 +1712,9 @@ impl Mesh {
     }
 
     /// Partition a large static mesh by face centre on an XZ grid.
-    /// Each part returns its local offset and a recentred mesh. Faces
+    /// Each part returns its local offset and a recentred mesh. Triplanar
+    /// parts record the source origin so projection, grain and relief stay
+    /// continuous under arbitrary placement scales. Faces
     /// stay whole, with their original winding, normals, UVs and maps.
     /// A positive detail size separates faces smaller than that on ALL
     /// axes into their own groups (the third return value is true).
@@ -1770,6 +1776,9 @@ impl Mesh {
                 }
                 let (lo, hi) = part.bounds().expect("group has faces");
                 let offset = (lo + hi) * 0.5;
+                if let Some(maps) = part.maps.as_mut().filter(|m| m.triplanar > 0.) {
+                    maps.triplanar_offset = (Vec3::from(maps.triplanar_offset) + offset).to_array();
+                }
                 for p in &mut part.points {
                     *p -= offset;
                 }
@@ -2456,6 +2465,28 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[test]
+fn spatial_parts_preserve_triplanar_phase() {
+    let mut m = Mesh::new();
+    for x in [46., 50.] {
+        m.add_box((x, 1., 0.), (4., 2., 2.), crate::rgb(10, 20, 30))
+            .unwrap();
+    }
+    m.set_material_maps(MaterialMaps {
+        triplanar: 3.7,
+        ..Default::default()
+    })
+    .unwrap();
+    let parts = m.spatial_parts(48., 0.);
+    assert!(parts.len() >= 2);
+    for (offset, part, _) in parts {
+        assert!(offset.x > 40.);
+        let shift = Vec3::from(part.maps.unwrap().triplanar_offset);
+        assert_eq!(offset, shift);
+        assert!(part.points.iter().all(|p| m.points.contains(&(*p + shift))));
+    }
 }
 
 #[test]
