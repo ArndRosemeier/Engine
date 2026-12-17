@@ -3,3 +3,9 @@
 
 pub mod great_tree;
 pub mod rng;
+
+/// One bit per texture set for rules that select painted ground layers.
+pub type GroundLayerMask = u128;
+
+/// Shared palette capacity for ground planners and the renderer.
+pub const MAX_GROUND_LAYERS: usize = GroundLayerMask::BITS as usize;

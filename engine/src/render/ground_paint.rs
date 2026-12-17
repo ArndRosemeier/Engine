@@ -69,7 +69,12 @@ pub(crate) struct Sward<'a> {
 }
 
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
-pub(crate) const GROUND_PAINT_WGSL: &str = r#"
+pub(crate) fn ground_paint_wgsl() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| format!("const GP_LAYERS = {MAX_GROUND_LAYERS};\n{GROUND_PAINT_WGSL}"))
+}
+
+const GROUND_PAINT_WGSL: &str = r#"
 // Painted streamed ground (crate::ground_paint): texture sets laid where the
 // generator's paint maps say, height-blended.
 struct GroundPaint {
@@ -79,19 +84,19 @@ struct GroundPaint {
     // x: layer count (0: not painted), y: 1 when any layer has joints,
     // z: 1 when any layer has strata.
     info: vec4<f32>,
-    inv_tile: array<vec4<f32>, 16>,
-    normal_scale: array<vec4<f32>, 16>,
+    inv_tile: array<vec4<f32>, GP_LAYERS / 4>,
+    normal_scale: array<vec4<f32>, GP_LAYERS / 4>,
     // Per layer: crop colour (linear) and the distance it takes over at (0: none).
-    crop: array<vec4<f32>, 64>,
+    crop: array<vec4<f32>, GP_LAYERS>,
     // Per layer: grass in the joints (0..1).
-    joints: array<vec4<f32>, 16>,
+    joints: array<vec4<f32>, GP_LAYERS / 4>,
     // The map round the first far view (a portal's far end), like near.
     view: vec4<f32>,
     // Per layer: strata bed metres (0: none), strength, gentle-slope
     // amount, the set's mean linear luma.
-    strata: array<vec4<f32>, 64>,
+    strata: array<vec4<f32>, GP_LAYERS>,
     // Per layer, four bed colours (linear).
-    beds: array<vec4<f32>, 256>,
+    beds: array<vec4<f32>, GP_LAYERS * 4>,
     // The grass map and the coarse far map round the camera: origin x,
     // origin z, cell metres, samples per side (0: none).
     sward_near: vec4<f32>,
@@ -103,9 +108,9 @@ struct GroundPaint {
     // w: where it has given way to the painted ground again.
     sward_band: vec4<f32>,
     // Per layer: loose stones' colour (linear) and amount (0: none).
-    stones: array<vec4<f32>, 64>,
+    stones: array<vec4<f32>, GP_LAYERS>,
     // Per layer: the largest loose stones' size (m).
-    stone_size: array<vec4<f32>, 16>,
+    stone_size: array<vec4<f32>, GP_LAYERS / 4>,
     // The rock under the land: walls layer, floors layer, z 1 when set.
     under_land: vec4<f32>,
 };
@@ -845,6 +850,22 @@ mod tests {
     use super::*;
     use crate::ground_map::GroundMap;
     use glam::Vec2;
+
+    #[test]
+    fn ground_uniform_matches_shader_and_fits_scene_limits() {
+        let module = naga::front::wgsl::parse_str(ground_paint_wgsl()).unwrap();
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some("GroundPaint"))
+            .unwrap();
+        let naga::TypeInner::Struct { span, .. } = ty.inner else {
+            panic!("expected GroundPaint struct")
+        };
+        assert_eq!(span as usize, std::mem::size_of::<ParamsUniform>());
+        assert!(span <= wgpu::Limits::default().max_uniform_buffer_binding_size);
+        assert!(MAX_GROUND_LAYERS <= wgpu::Limits::default().max_texture_array_layers as usize);
+    }
 
     fn dummy_layer() -> crate::texgen::TextureLayer {
         crate::texgen::TextureLayer {

@@ -17,6 +17,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+pub use engine_procgen::GroundLayerMask;
 use glam::Vec2;
 
 use crate::error::{EngineError, EngineResult};
@@ -35,7 +36,7 @@ const COARSE_CELL: f32 = 3.0;
 /// How many texture sets one ground can hold. Any point shows at most
 /// [`CELL_LAYERS`] of them at once (the heaviest), so a big palette costs
 /// texture memory for its sets but nothing more per pixel.
-pub const MAX_GROUND_LAYERS: usize = 64;
+pub use engine_procgen::MAX_GROUND_LAYERS;
 
 /// How many sets a paint map keeps per cell: the heaviest there.
 pub const CELL_LAYERS: usize = 4;
@@ -222,9 +223,9 @@ impl ScatterKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScatterRule {
     pub kind: ScatterKind,
-    /// Bitmask of painted ground layers this rule may appear on (`1u64 << layer`;
-    /// `u64::MAX` matches any painted layer).
-    pub layer_mask: u64,
+    /// Bitmask of painted ground layers this rule may appear on (`1 << layer`;
+    /// `GroundLayerMask::MAX` matches any painted layer).
+    pub layer_mask: GroundLayerMask,
     /// Minimum combined paint weight across matched layers (0..1).
     pub min_layer_weight: f32,
     /// Placement probability per grid cell (0..1).
@@ -350,7 +351,7 @@ impl ScatterRule {
             };
         Self {
             kind,
-            layer_mask: u64::MAX,
+            layer_mask: GroundLayerMask::MAX,
             min_layer_weight: 0.35,
             density,
             spacing,
@@ -372,7 +373,7 @@ impl ScatterRule {
     /// Place only on painted ground layer `layer`.
     pub fn on_layer(mut self, layer: usize) -> Self {
         if layer < MAX_GROUND_LAYERS {
-            self.layer_mask = 1u64 << layer;
+            self.layer_mask = 1 << layer;
             self.invalid_layer = false;
         } else {
             self.layer_mask = 0;
@@ -383,11 +384,11 @@ impl ScatterRule {
 
     /// Place on any of the given painted ground layers.
     pub fn on_layers(mut self, layers: &[usize]) -> Self {
-        let mut mask = 0u64;
+        let mut mask: GroundLayerMask = 0;
         let mut invalid = false;
         for &l in layers {
             if l < MAX_GROUND_LAYERS {
-                mask |= 1u64 << l;
+                mask |= 1 << l;
             } else {
                 invalid = true;
             }
@@ -397,8 +398,8 @@ impl ScatterRule {
         self
     }
 
-    /// Place on painted layers selected by a 64-bit bitmask (`1u64 << layer`).
-    pub fn layer_mask(mut self, mask: u64) -> Self {
+    /// Place on painted layers selected by a bitmask (`1 << layer`).
+    pub fn layer_mask(mut self, mask: GroundLayerMask) -> Self {
         self.layer_mask = mask;
         self.invalid_layer = false;
         self
@@ -480,7 +481,7 @@ impl ScatterRule {
 
     /// Whether this rule matches painted ground layer `layer`.
     pub fn matches_layer(&self, layer: usize) -> bool {
-        !self.invalid_layer && layer < MAX_GROUND_LAYERS && (self.layer_mask & (1u64 << layer)) != 0
+        !self.invalid_layer && layer < MAX_GROUND_LAYERS && (self.layer_mask & (1 << layer)) != 0
     }
 
     /// Whether this rule will emit any cells on the GPU.
@@ -670,13 +671,13 @@ impl GroundLayers {
             )));
         }
         let valid_bits = if self.layers.len() >= MAX_GROUND_LAYERS {
-            u64::MAX
+            GroundLayerMask::MAX
         } else {
-            (1u64 << self.layers.len()) - 1
+            (1 << self.layers.len()) - 1
         };
         let mask_ok = if rule.invalid_layer || rule.layer_mask == 0 {
             false
-        } else if rule.layer_mask == u64::MAX {
+        } else if rule.layer_mask == GroundLayerMask::MAX {
             rule.layer_mask = valid_bits;
             true
         } else {
@@ -977,6 +978,38 @@ mod tests {
     }
 
     #[test]
+    fn paint_caves_and_scatter_reach_the_last_of_128_sets() {
+        let layers = GroundLayers::new(vec![dummy_set(); 128])
+            .unwrap()
+            .with_under_land(UnderLand {
+                walls: 64,
+                floors: 127,
+            })
+            .unwrap()
+            .with_scatter(ScatterRule::new(ScatterKind::Twig).on_layers(&[64, 127]))
+            .unwrap()
+            .with_scatter(ScatterRule::new(ScatterKind::Fern))
+            .unwrap();
+        let rule = &layers.scatter()[0];
+        for i in 0..128 {
+            assert_eq!(rule.matches_layer(i), matches!(i, 64 | 127));
+            assert!(layers.scatter()[1].matches_layer(i));
+        }
+        assert!(!layers.scatter()[1].matches_layer(128));
+        assert!(layers
+            .with_scatter(ScatterRule::new(ScatterKind::Twig).on_layer(128))
+            .is_err());
+        let mut weights = [0.0; MAX_GROUND_LAYERS];
+        for id in [0, 63, 64, 127] {
+            weights[id] = 0.25;
+        }
+        let cell = PaintMap::quantize(weights);
+        for id in [0, 63, 64, 127] {
+            assert!((cell.weight(id) - 0.25).abs() < 0.01);
+        }
+    }
+
+    #[test]
     fn scatter_rule_builders_and_layer_matching() {
         let r = ScatterRule::new(ScatterKind::Fern)
             .on_layers(&[1, 3])
@@ -1072,7 +1105,7 @@ mod tests {
         assert_eq!(with_one.max_scatter_reach(), 25.0);
         assert_ne!(with_one.rev(), rev0);
 
-        // Wildcard u64::MAX layer_mask clamps to valid layers (0..3 -> 0b111).
+        // Wildcard GroundLayerMask::MAX layer_mask clamps to valid layers (0..3 -> 0b111).
         let wildcard = base
             .clone()
             .with_scatter(ScatterRule::new(ScatterKind::Twig))
@@ -1100,7 +1133,7 @@ mod tests {
             .is_err());
         assert!(base
             .clone()
-            .with_scatter(ScatterRule::new(ScatterKind::Pebble).on_layers(&[0, 64]))
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).on_layers(&[0, MAX_GROUND_LAYERS]))
             .is_err());
         assert!(base
             .clone()

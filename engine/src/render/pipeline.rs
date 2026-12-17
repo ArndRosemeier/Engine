@@ -958,7 +958,7 @@ pub(crate) fn lit_shader_source(custom: Option<&str>) -> String {
     format!(
         "{}{MATERIAL_HOOK_WGSL}{vertex}\n{hook}{}{SHADER}{}",
         scene_shader_prefix(),
-        super::ground_paint::GROUND_PAINT_WGSL,
+        super::ground_paint::ground_paint_wgsl(),
         super::material::material_wgsl(1)
     )
 }
@@ -2250,7 +2250,7 @@ fn flower_field(q: vec2<f32>) -> vec4<f32> {
 }
 
 // Painted streamed ground: struct GroundPaint comes from
-// render::ground_paint::GROUND_PAINT_WGSL. Group 2 of the voxel pipelines.
+// render::ground_paint::ground_paint_wgsl. Group 2 of the voxel pipelines.
 @group(2) @binding(8) var gp_albedo: texture_2d_array<f32>;
 @group(2) @binding(9) var gp_normal: texture_2d_array<f32>;
 @group(2) @binding(10) var gp_orm: texture_2d_array<f32>;

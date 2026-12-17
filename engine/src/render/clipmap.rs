@@ -2289,7 +2289,7 @@ fn clipmap_source() -> String {
         super::shadow::CLIPMAP_SHADOW_WGSL,
         super::shadow::SHADOW_EVAL_WGSL,
         super::lights::LAMP_EVAL_WGSL,
-        super::ground_paint::GROUND_PAINT_WGSL,
+        super::ground_paint::ground_paint_wgsl(),
         super::grass::GRASS_COMMON_WGSL,
         super::grass::GRASS_RENDER_WGSL,
         super::decals::decal_wgsl(1, 19, 23, 16, true),
@@ -2300,7 +2300,7 @@ fn clipmap_source() -> String {
 fn grass_cull_source() -> String {
     format!(
         "{TERRAIN_COMMON_WGSL}{}{}{}{}",
-        super::ground_paint::GROUND_PAINT_WGSL,
+        super::ground_paint::ground_paint_wgsl(),
         super::grass::GRASS_COMMON_WGSL,
         ground_depth_source(),
         super::grass::GRASS_COMPUTE_WGSL,
