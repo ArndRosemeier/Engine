@@ -766,6 +766,7 @@ impl App {
         };
         let renderer = &mut drawer.renderer;
         renderer.cpu_spans.on = self.cpu_trace.is_some() || self.world.hitch_log().is_some();
+        renderer.cpu_spans.print = self.cpu_trace.is_some();
         let sync_t = Instant::now();
         let sync_cpu = cpu_now!(self);
         let size = renderer.size();

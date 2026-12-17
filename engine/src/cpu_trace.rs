@@ -114,6 +114,10 @@ fn counts_text(counts: &[(&'static str, f64, f64)], frames: f64) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct Spans {
     pub(crate) on: bool,
+    /// `ENGINE_CPU_TRACE` itself is on: its summaries go to the console.
+    /// A hitch log alone measures the spans but prints nothing, so a game
+    /// that keeps a hitch log has a quiet terminal.
+    pub(crate) print: bool,
     list: Vec<(&'static str, f32)>,
 }
 
