@@ -35,6 +35,7 @@ class Launch:
 VARIANTS: list[Launch] = [
     Launch("great_tree: walk across the bridge", "great_tree", {"GREAT_TREE_VIEW": "walk"}),
     Launch("great_tree: stroll through the market", "great_tree", {"GREAT_TREE_VIEW": "market"}),
+    Launch("great_tree: the living crown", "great_tree", {"GREAT_TREE_STYLE": "arbor"}),
     Launch("great_tree: stand above the falls", "great_tree", {"GREAT_TREE_VIEW": "overlook"}),
     Launch("great_tree: fly into the gorge", "great_tree", {"GREAT_TREE_VIEW": "gorge"}),
     Launch("great_tree: fly above the court", "great_tree", {"GREAT_TREE_VIEW": "high"}),

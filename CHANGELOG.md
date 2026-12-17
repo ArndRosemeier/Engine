@@ -7,6 +7,18 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.385 (2026-12-17)
+
+- The frame's threads (main, drawing, frame workers) keep to one hardware thread per core on Windows machines with six or more two-thread cores: a fight frame on a six-core PC went from 8.6 ms to 6.4-6.6 ms; ENGINE_FRAME_OWN_CORES=0 switches it off
+
+## 0.384 (2026-12-17)
+
+- The instanced batches' jobs table reads only the batches that changed (small life no longer makes it anew every frame), and a verify run fails when a table is made anew in nearly every frame
+
+## 0.383 (2026-12-16)
+
+- Grow canopy towns with living arches and hanging gardens or crystal vaults, with a walk from the ground up.
+
 ## 0.382 (2026-12-16)
 
 - Follow a river through the crystal city, from the high pools to a split waterfall beneath the bridges.

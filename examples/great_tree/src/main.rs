@@ -1,18 +1,10 @@
 //! Explore a crystal city in fourteen great trees. WASD to move, right mouse to look.
 //! F to walk or fly, 0–9 for viewpoints. GREAT_TREE_VIEW=tour for verification.
-mod city;
-mod crossing;
-mod gardens;
-mod gate;
 mod grove;
-mod life;
 mod light;
-mod pavilion;
-mod resident;
 mod river;
-mod spire;
-mod terrace;
 mod valley;
+use engine_canopy::{city, crossing};
 
 use engine::{architecture::FloorIndex, parallel::Job, prelude::*};
 

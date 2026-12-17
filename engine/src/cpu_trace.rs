@@ -19,7 +19,19 @@ pub(crate) struct CpuTrace {
 
 impl CpuTrace {
     pub(crate) fn from_env() -> Option<Self> {
-        crate::env::flag("ENGINE_CPU_TRACE", false).then(Self::default)
+        let on = crate::env::flag("ENGINE_CPU_TRACE", false);
+        if on {
+            match crate::parallel::frame_cores() {
+                Some(c) => eprintln!(
+                    "cpu trace: the frame's threads keep to one hardware thread per core \
+                     ({} of {} logical processors)",
+                    c.count(),
+                    c.of
+                ),
+                None => eprintln!("cpu trace: the frame's threads use every logical processor"),
+            }
+        }
+        on.then(Self::default)
     }
 
     pub(crate) fn add(&mut self, name: &'static str, ms: f32) {

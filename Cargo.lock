@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.382.0"
+version = "0.385.0"
 dependencies = [
  "ash",
  "bytemuck",
@@ -813,6 +813,13 @@ dependencies = [
  "wgpu-core",
  "windows-sys 0.59.0",
  "winit",
+]
+
+[[package]]
+name = "engine_canopy"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]
@@ -1262,6 +1269,7 @@ name = "great_tree"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "engine_canopy",
  "engine_waterfalls",
 ]
 

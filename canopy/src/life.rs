@@ -89,7 +89,7 @@ pub fn market(w: &mut Works, c: Vec3, d: Vec3, id: usize) -> EngineResult<()> {
             rgb(47, 108, 124),
         )?;
         flowers(&mut w.decor, vase + Y * 0.37, &mut rng, 0.57)?;
-        if shop {
+        if shop && w.design.figures {
             for (j, a) in [p + d * 1.92, p - d * 1.98, p + side * 1.87 * sign]
                 .into_iter()
                 .enumerate()
@@ -108,6 +108,14 @@ pub fn border(w: &mut Works, center: Vec3, rim: &[Vec3]) -> EngineResult<()> {
         for &edge in &chunk[1..6] {
             let dir = (edge - center).normalize();
             let p = edge - dir * 0.81;
+            // Keep the outer opening of each furnished bay clear, including
+            // large trunks which push the whole bay close to the rim.
+            if w.aisles
+                .iter()
+                .any(|&(_, end)| p.distance_squared(end) < 1.4 * 1.4)
+            {
+                continue;
+            }
             planter(w, p, &mut rng)?;
         }
     }

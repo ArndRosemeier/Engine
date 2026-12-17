@@ -1741,8 +1741,8 @@ pub fn run_with_settings(
     settings: crate::settings::Settings,
     update: impl FnMut(&mut World, &Frame) -> EngineResult<()> + 'static,
 ) -> EngineResult<()> {
-    // The frame comes first on this machine (see `frame_thread_priority`).
-    crate::parallel::frame_thread_priority();
+    // The frame comes first on this machine (see `frame_thread`).
+    crate::parallel::frame_thread();
     // A worker's panic stops the run (see `thread_panic`).
     crate::thread_panic::watch();
     // A held console window (a click into it, Ctrl+S) must not stop the

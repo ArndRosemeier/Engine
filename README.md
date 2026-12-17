@@ -2067,6 +2067,19 @@ The hitch log and the CPU trace name the parts: `skinned.map_uploads` and
 yourself: every new thing also costs its mesh, its rows in the renderer's
 tables and its own setup in your game.
 
+**The frame's threads on cores of their own** (Windows, machines with six
+or more cores that have two hardware threads each): the main thread, the
+drawing thread and the frame workers keep to one hardware thread of every
+core. Two busy threads on the two hardware threads of one core each run at
+about two thirds of their speed, and the system does put them there while
+other cores are idle: on a six-core machine with twelve hardware threads
+every part of the game update and of the drawing took a third longer with
+the drawing thread on (game update 6.4 ms against 4.5 ms; with the threads
+kept apart the frame of a fight went from 8.6 ms to 6.4 to 6.6 ms). Threads
+that load and build are not kept off the second hardware threads: loading
+uses every one and took as long as before. `ENGINE_FRAME_OWN_CORES=0` leaves the frame's threads where the
+system puts them; `ENGINE_CPU_TRACE=1` says in its first line which holds.
+
 **Occlusion culling** (automatic by default): meshes and instances hidden
 behind others, such as the blocks behind a street wall, are not drawn. In
 `OcclusionMode::Auto` Engine tries it whenever 32 or more meshes are in view,
@@ -2405,8 +2418,17 @@ The verifier checks the floor and clearance around each trunk, at each entrance,
 along every span and through the furnished bays. To check the routes
 without a window run `cargo test -p great_tree -- --include-ignored`.
 
+Set `GREAT_TREE_STYLE=arbor` to grow the second city with branching
+supports, woven rails, hanging gardens and a crown hall over the gorge.
+The example and games can share the optional `engine_canopy` crate.
+On a worker, call `city::sites()?`, then `crossing::build(&sites, design)?`.
+Give `Design::approach` a western street entrance in local metres and
+turn off `figures` when the game supplies its own inhabitants. Use
+`City::into_batches` to stream the assets at a common origin. For a save
+or a server, `crossing::walk_plan` builds just the crossing and floor index.
+
 To build another city, start with the tree sites and connections in
-`examples/great_tree/src/city.rs`. The bridge ends cut the openings in each
+`canopy/src/city.rs`. The bridge ends cut the openings in each
 terrace. The free arcs between them determine the room for pavilions.
 
 1. Choose a stable seed, mature height (20 through 1000 metres) and the
@@ -2669,10 +2691,12 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_HITCH_LOG` | A file to log hitches to, for a game that does not call `World::set_hitch_log` itself. Its own thread writes it. Each slow frame lists its phases, the time between frames, and the main thread's time outside both (`outside the phases`: before update, between update and the ticks, after the last frame's render). A sustained slowdown adds one warning with the busiest phase and mean rendering workload on slow frames. It takes at least 12 slow frames in each of two consecutive 60-frame blocks. Two blocks with fewer than six each rearm it. Loading, disabling the log or changing the threshold resets it. |
 | `ENGINE_CONSOLE_RELAY` | `0` writes printed lines straight to the console. By default stdout and stderr that are a console go through a pipe that a background thread passes on, so a held console (a click into the window on Windows starts a selection that stops every write; Ctrl+S in a terminal) holds only that thread, not the game. Output to a file or a pipe is left alone |
 | `ENGINE_FRAME_PRIORITY` | `normal` leaves the main thread and the frame's threads at normal priority. By default they run one step above (Windows), so loading threads and other programs cannot take their core for a time slice while every core is busy |
+| `ENGINE_FRAME_OWN_CORES` | `0` lets the main thread, the drawing thread and the frame workers run on every hardware thread. By default (Windows, six or more cores with two hardware threads each) they keep to one hardware thread per core, so two of them never share a core ("Quality and performance", the frame's threads on cores of their own) |
 | `ENGINE_CPU_TRACE=1` | Print every 2 s where the frame spent time on the main thread. The elapsed spans separate queue submission (`render.submit`), exposure (`render.eye_readback`), visibility readbacks (`render.visibility_readback`), optional GPU profiling (`render.profile`) and presentation. Verification waits for exposure readback to keep frames repeatable. Ordinary play reads it asynchronously. Other spans cover game update, each world tick, renderer sync and drawing (average and worst ms), the steps inside `world.collect_draws` (`draws.gpu_scene`, `draws.mega`, `draws.opaque`, `draws.others`, `draws.transparent`, `draws.voxel`), the rebuild meter (`rebuilds: <table>`: the share of frames in which the renderer made that table anew, which is 0 in a steady scene; also the `rebuilds` line of a hitch and `rebuilds` in a verify report) and every part the game names with `World::hitch_span` (as `game: <name>`; a hitch entry keeps the parts of 0.5 ms or more); also lists, every 120 full renderer syncs, which Engine calls asked for them (`sync.full` frames; moves, LOD switches and plain meshes spawned or despawned are synced one by one); and the change meter after the times (`changes: ...`, average and most per frame): how many parts of the drawn scene a frame changed and their size, counted as moved or changed entities (`touched`), new ones (`spawned`), lists of places the game set (`lists kB`), lists of model sets the engine rewrote as the camera moved (`lod lists`), characters' poses written (`poses`), and how often everything was brought over anew (`full`). A slow frame's hitch entry has the same numbers in its `changes` line |
 | `ENGINE_VOXEL_INLINE=1` / `0` | Sample new voxel ground within the frame (`1`; what verify runs do, so their frames repeat) or on background threads (`0`, the default outside verify runs) |
 | `ENGINE_UPLOAD_BUDGET=1` | Keep play's budget for first uploads (a few maps per frame, see "First uploads during play") in a verify run too, where everything otherwise goes up at once: a test of the budget. Things appear some frames later; the last frame is the same once all is there |
-| `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and stop at the first difference (slow; for tests) |
+| `ENGINE_SCENE_CHECK=1` | After each sync compare the GPU scene, the GPU shadow scene, the draw and shadow source lists and the instance batches with a rebuild from scratch, and the instanced batches' jobs with a read of every batch, and stop at the first difference (slow; for tests) |
+| `ENGINE_VERIFY_REBUILDS=<tables>` | Tables a verify run may make anew in nearly every frame without failing, by their names in the report's `rebuilds`, separated by commas |
 | `ENGINE_AUDIO=0` | Run silent: do not open a sound device |
 | `ENGINE_LOG_PIPELINES=1` | Print pipeline setup time, disk cache use, first five frames and custom shader validations, reuse, worker builds and join waits. Worker times can overlap. |
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
@@ -2769,6 +2793,13 @@ run really drew (its `settings` are the game's own, before `ENGINE_*`).
 `wall_seconds` counts from program start; with a loading screen,
 `loading_seconds` is the time until it went away and
 `wall_seconds_after_loading` the time the counted frames took.
+
+`rebuilds` in the report names every table the renderer made anew, with the
+frames it happened in (in all, and of the last 60). A run fails when a table
+was still made anew in 54 or more of its last 60 frames: a steady scene
+makes none anew, so something tells that table every frame that it changed,
+and every frame pays for it. A run that means to do so (it spawns a mesh
+every frame) names the tables: `ENGINE_VERIFY_REBUILDS="mesh rows,shadow rows"`.
 
 Frames under a loading screen (`World::show_loading`) don't count: the run is
 so many frames of the game after it loaded, however long loading took on that

@@ -4,6 +4,7 @@ members = [
     "engine",
     "procgen",
     "waterfalls",
+    "canopy",
     "examples/hello_mesh",
     "examples/occlusion_city",
     "examples/procedural_caves",
