@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.395 (2026-12-17)
+
+- Marble floor texture no longer crashes: unbedded stone gets even grain instead of an infinite noise frequency (issue 476)
+
 ## 0.394 (2026-12-17)
 
 - Canopy cities now expose connected walking lanes for bridges, stairs and terrace rings, including on a headless server.
