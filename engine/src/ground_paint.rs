@@ -878,8 +878,8 @@ fn mean_maps(t: &TextureLayer) -> [f32; 6] {
     let mut sum = [0.0f64; 6];
     let mut n = 0.0f64;
     for i in (0..px).step_by(step) {
-        for c in 0..4 {
-            sum[c] += t.normal[i * 4 + c] as f64;
+        for (c, v) in sum.iter_mut().take(4).enumerate() {
+            *v += t.normal[i * 4 + c] as f64;
         }
         sum[4] += t.orm[i * 4] as f64;
         sum[5] += t.orm[i * 4 + 1] as f64;
