@@ -661,7 +661,7 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
         sward_clump(at, bitcast<u32>(gpg.sward_dry.w)),
         on_map,
     );
-    let dry_k = clamp(0.45 * clump + 0.3 * step(0.93, r3) + 0.1 * wild, 0.0, 0.8);
+    let dry_k = clamp(0.32 * clump + 0.25 * step(0.93, r3) + 0.1 * wild, 0.0, 0.7);
     let dry0 = vec3<f32>(0.62, 0.56, 0.3) * dot(base0, vec3<f32>(0.33)) * 2.4;
     let dry1 = vec3<f32>(0.62, 0.56, 0.3) * dot(base1, vec3<f32>(0.33)) * 2.4;
     base0 = mix(base0, dry0, dry_k);
@@ -1045,7 +1045,9 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
 
     let tangent = normalize(vec3<f32>(0.0, up_h, 0.0) + bend * (2.0 * t) + vec3<f32>(0.0, 1e-4, 0.0));
     let face = normalize(cross(side, tangent));
-    var nrm = normalize(mix(face, ground_n, 0.7 + 0.2 * t));
+    // Bent towards the ground's normal only partly, so each blade catches
+    // the sun by its own facing and the sward shows its blades.
+    var nrm = normalize(mix(face, ground_n, 0.45 + 0.35 * t));
     if kind == 3u {
         nrm = normalize(ground_n + face * 0.12);
     }
@@ -1160,13 +1162,17 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     // round a target, a scorch mark), measured as if the blade were the
     // ground under it; they fade up the blade with the decal's depth.
     let ds = apply_decals(in.world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
-    // Darker in the dense lower part of the sward.
-    let albedo = ds.base * mix(0.6, 1.35, in.t * in.t);
+    // Darker in the dense lower part of the sward: deep and a little cooler
+    // at the root, the light caught at the tips.
+    let deep = 1.0 - in.t;
+    let albedo = ds.base * mix(0.4, 1.22, in.t * in.t) * mix(vec3<f32>(1.0), vec3<f32>(0.82, 0.96, 1.0), deep * deep);
     var lit = pbr_shade(albedo, n, v, light, 0.75, 0.0, vis, sun_diffuse);
     lit += ds.emit;
     // Sun shining through the blade when it is behind it.
+    // Light through a leaf is the leaf's colour twice over: deeper and more
+    // saturated than its lit face, not a pale wash.
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.t;
-    lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
+    lit += albedo * min(albedo * 2.6, vec3<f32>(1.0)) * frame.light_color * (1.0 - frame.ambient) * through * 0.75;
     lit += albedo * torch_light(in.world_p, n);
     // Lamps light the blades from either side in one pass.
     lit += lamp_light_two_sided(albedo, n, v, in.world_p, 0.75, 0.0, 0.6);

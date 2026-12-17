@@ -1233,12 +1233,49 @@ fn veg_far_cut(in: VsOut) -> bool {
     return edge * edge * 1.25 > veg_far_noise(in.world_p) + 0.12;
 }
 
+// Sun shining through the leaves towards the eye. Light that crossed a leaf
+// is the leaf's colour twice over (deeper, more saturated: the glow of a
+// backlit crown), strongest on the outer leaves, with a wider soft lobe so
+// the crown's rim lights up before the sun is straight behind it.
 fn veg_sun_through_leaves(base: vec3<f32>, n: vec3<f32>, world_p: vec3<f32>, vis: f32, trans: f32, occ: f32) -> vec3<f32> {
     let l = normalize(u.light_dir);
     let to_eye = normalize(u.eye - world_p);
-    let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 6.0);
+    let facing = clamp(dot(to_eye, -l), 0.0, 1.0);
+    let back = pow(facing, 6.0) * 0.8 + pow(facing, 2.0) * 0.22;
     let wrap = clamp(0.5 - 0.5 * dot(n, l), 0.0, 1.0);
-    return u.light_color * base * (back * 0.8 + wrap * 0.18) * trans * (1.0 - occ * 0.6) * vis;
+    let leaf_light = base * min(base * 2.4, vec3<f32>(1.0));
+    let outer = 1.0 - occ;
+    return u.light_color * leaf_light * (back * 2.2 + wrap * 0.4) * trans * outer * vis;
+}
+
+// Where a leaf asks the shadow map for the sun. Leaf cards are opaque to
+// the shadow map, but real leaves let light through and stand in a loose
+// crown, so asking at the leaf itself puts nearly the whole crown in its own
+// shadow (flat and dark). The question goes a little towards the sun, the
+// farther the nearer the leaf is to the crown's skin; looking towards the
+// sun (where light through the crown matters) it goes past the crown, so a
+// backlit crown glows when the sun reaches it and stays dark in a house's
+// or a hill's shadow. Still one lookup.
+fn veg_sun_probe(world_p: vec3<f32>, occ: f32) -> vec3<f32> {
+    let l = normalize(u.light_dir);
+    let facing = clamp(dot(normalize(u.eye - world_p), -l), 0.0, 1.0);
+    let reach = mix(0.25 + 0.75 * (1.0 - occ), 2.8, facing * facing);
+    return world_p + l * reach;
+}
+
+// Each tuft of leaves turned its own way (from its random): the crown
+// catches the light in clumps instead of shading as one smooth ball.
+fn veg_tuft_normal(crown_n: vec3<f32>, seed: f32) -> vec3<f32> {
+    let j = fract(vec3<f32>(seed * 12.9898, seed * 78.233, seed * 37.719) * 43.758) - 0.5;
+    return normalize(crown_n + j * 1.4);
+}
+
+// Sunlit leaves read warm yellow-green, leaves in the crown's shade cool
+// blue-green: by how much of the sun reaches the leaf (0..1).
+fn veg_warm_cool(c: vec3<f32>, sunlit: f32, occ: f32) -> vec3<f32> {
+    let warm = mix(vec3<f32>(1.0), vec3<f32>(1.05, 1.04, 0.86), sunlit);
+    let cool = mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.97, 1.06), occ * (1.0 - sunlit));
+    return c * warm * cool;
 }
 
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
@@ -1266,10 +1303,12 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Blossom is lighter than a turned leaf.
         let glow = select(vec2<f32>(3.2, 0.015), vec2<f32>(6.0, 0.16), in.surface4.w >= 2.0);
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
-        c *= 1.0 - occ * 0.62;
-        let vis = sun_visibility(in.world_p, geo_n, u.eye);
-        let ndl = max(dot(geo_n, l), 0.0);
-        let lit = shade_surface_occluded(c, geo_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.45, in.clip.xy)
+        c *= 1.0 - occ * 0.4;
+        let vis = sun_visibility(veg_sun_probe(in.world_p, occ), geo_n, u.eye);
+        let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
+        let ndl = max(dot(tuft_n, l), 0.0);
+        c = veg_warm_cool(c, ndl * vis, occ);
+        let lit = shade_surface_occluded(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.35, in.clip.xy)
             + veg_sun_through_leaves(c, geo_n, in.world_p, vis, in.surface.w, occ)
             + c * torch_light(in.world_p, geo_n);
         return vec4<f32>(haze(lit, in.world_p), coverage);
@@ -1338,7 +1377,19 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     }
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let ndl = max(dot(n, l), 0.0);
-    let lit = shade_surface(c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy);
+    var lit_c = c;
+    var glow = vec3<f32>(0.0);
+    if kind >= 0.25 {
+        // The near crown's light at a distance: warm where the sun is on
+        // it, cool in its own shade, its rim glowing when backlit.
+        let shade_k = 1.0 - smoothstep(0.0, 0.5, dot(geo_n, l));
+        lit_c = veg_warm_cool(c, ndl * vis, shade_k * 0.7);
+        let to_eye = normalize(u.eye - in.world_p);
+        let rim = pow(1.0 - abs(dot(geo_n, to_eye)), 2.0);
+        let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 2.0);
+        glow = u.light_color * c * min(c * 2.4, vec3<f32>(1.0)) * back * (0.25 + rim) * 0.5 * vis;
+    }
+    let lit = shade_surface(lit_c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy) + glow;
     return vec4<f32>(haze(lit, in.world_p), 1.0);
 }
 
@@ -2272,9 +2323,9 @@ fn gfbm3v_lod(p: vec3<f32>, gain: f32, foot: f32) -> vec3<f32> {
 }
 
 // How much brighter the blades read than flat ground of the same albedo.
-const SWARD_MATCH: f32 = 0.92;
+const SWARD_MATCH: f32 = 0.78;
 // The sward's floor under the blades: how dark, and how much of the ground.
-const SWARD_FLOOR: f32 = 0.6;
+const SWARD_FLOOR: f32 = 0.45;
 // Blades lit through by the sun read a little warmer than flat ground.
 const SWARD_SUN: vec3<f32> = vec3<f32>(1.05, 1.0, 0.86);
 const SWARD_FLOOR_AMOUNT: f32 = 0.6;
@@ -2956,7 +3007,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                     sward = mix(sward, sward_straw(p.xz, 0.55, sw_seed), sw_grain);
                 }
                 let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
-                sward = mix(sward, dryish, (0.45 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
+                sward = mix(sward, dryish, (0.32 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
                 sward *= 0.88 + 0.24 * (sward_patches(p.xz, sw_seed) * 0.5 + 0.5);
                 // The blades' own light (wrapped, lit through) over the ground's,
                 // and the dark floor of the sward under them.

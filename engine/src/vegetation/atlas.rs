@@ -1369,7 +1369,7 @@ fn leaf_atlas() -> Vec<u8> {
                     size: (0.8, 1.0),
                     twig_w: 2.5,
                     leaf: Leaf::Oval {
-                        col: [92.0, 38.0, 29.0],
+                        col: [94.0, 38.0, 31.0],
                         len: 30.0,
                         width: 17.0,
                         hw: ov,
@@ -1474,7 +1474,7 @@ fn leaf_atlas() -> Vec<u8> {
                     size: (0.8, 1.0),
                     twig_w: 2.0,
                     leaf: Leaf::Oval {
-                        col: [105.0, 42.0, 21.0],
+                        col: [104.0, 38.0, 26.0],
                         len: 19.0,
                         width: 11.0,
                         hw: |t| (PI * t).sin().max(0.0).powf(0.7),
@@ -1516,7 +1516,7 @@ fn leaf_atlas() -> Vec<u8> {
                     start_t: 0.04,
                     twig_col: [60.0, 30.0, 34.0],
                     leaf: Leaf::Oval {
-                        col: [76.0, 46.0, 40.0],
+                        col: [86.0, 38.0, 33.0],
                         len: 30.0,
                         width: 6.5,
                         hw: |t| (PI * t.powf(0.7)).sin().max(0.0).powf(0.8),
