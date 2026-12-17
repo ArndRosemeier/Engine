@@ -422,6 +422,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn air_steps_span_two_map_texels() {
+        // pipeline.rs `air_cloud_light` steps through the air no closer
+        // than about two of this map's texels.
+        let texel = MAP_EXTENT_M / MAP_SIZE as f32;
+        let wgsl = crate::render::pipeline::AIR_PERSPECTIVE_WGSL;
+        assert!(wgsl.contains("AIR_CLOUD_STEP_M: f32 = 32.0;"));
+        assert_eq!((32.0 / texel).round(), 2.0);
+    }
+
+    #[test]
     #[ignore = "full"]
     fn the_cloud_shadow_pass_validates() {
         crate::render::assert_valid_wgsl(&pass_shader());

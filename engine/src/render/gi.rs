@@ -41,6 +41,14 @@ const BLEND: f32 = 0.12;
 const BLEND_STILL: f32 = 0.03;
 /// Frames over which the weight eases from [`BLEND`] to [`BLEND_STILL`].
 const SETTLE_FRAMES: u32 = 60;
+/// Probes farther from the eye than this (in probes, along x and z; half of
+/// it along y) take turns: one in [`TURNS`] of them traces its rays each
+/// frame, the others keep their light. They light what is far off, where a
+/// pixel is small and the light changes slowly; the near ones trace every
+/// frame as before. About a third of the rays of tracing them all.
+const NEAR_PROBES: u32 = 8;
+/// How many frames the far probes share their turns over.
+const TURNS: u32 = 4;
 
 /// This frame's weight, `still` frames after the box last moved or the
 /// scene last changed.
@@ -50,6 +58,18 @@ fn blend_after(still: u32) -> f32 {
     }
     let t = still as f32 / SETTLE_FRAMES as f32;
     BLEND + (BLEND_STILL - BLEND) * t
+}
+
+/// The weight of a far probe's rays when it takes its turn, `still` frames
+/// after the last change. Once settled it is the near probes' weight: the
+/// history holds as many rays as before, gathered over [`TURNS`] times as
+/// long, so the light is as calm as it was. Right after a change it counts
+/// as two frames of the near probes' weight, easing to one as the scene
+/// settles: far light follows a change at half the near probes' pace.
+fn far_blend_after(still: u32) -> f32 {
+    let t = (still as f32 / SETTLE_FRAMES as f32).min(1.0);
+    let frames = 2.0 - t;
+    1.0 - (1.0 - blend_after(still)).powf(frames)
 }
 
 /// How many probes the box moved by, from `old` to `new`, when the probes
@@ -112,7 +132,8 @@ struct GiParams {
     sky_down: [f32; 3],
     shift_z: i32,
     light_dir: [f32; 3],
-    _p4: f32,
+    /// The weight of a far probe's rays on its turn ([`far_blend_after`]).
+    far_blend: f32,
 }
 
 /// Where the probe box sits this frame; also written to the shadow uniforms
@@ -549,7 +570,11 @@ impl GiVolume {
             sky_down: frame.sky.down,
             shift_z: shift.map_or(0, |s| s[2]),
             light_dir: frame.light_dir.normalize_or_zero().into(),
-            _p4: 0.0,
+            far_blend: if shift.is_none() {
+                1.0
+            } else {
+                far_blend_after(self.still)
+            },
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         rebuild
@@ -640,6 +665,8 @@ fn gi_source() -> String {
     )
     .replace("RAYS", &RAYS.to_string())
     .replace("MAX_STEPS", &MAX_STEPS.to_string())
+    .replace("NEAR_PROBES", &NEAR_PROBES.to_string())
+    .replace("TURNS", &TURNS.to_string())
 }
 
 const PARAMS_WGSL: &str = r#"
@@ -661,7 +688,7 @@ struct GiParams {
     sky_down: vec3<f32>,
     shift_z: i32,
     light_dir: vec3<f32>,
-    _p4: f32,
+    far_blend: f32,
 };
 @group(0) @binding(0) var<uniform> gi: GiParams;
 "#;
@@ -776,10 +803,44 @@ fn ray_dir(i: u32, frame: u32) -> vec3<f32> {
     return vec3<f32>(d.x, d.y * cos(a) - d.z * sin(a), d.y * sin(a) + d.z * cos(a));
 }
 
+// Whether probe `id` lies near the eye (NEAR_PROBES): those trace every
+// frame, the farther ones in turns.
+fn gi_near(id: vec3<u32>) -> bool {
+    let eye = (gi.eye - gi.origin) / (gi.voxel * 2.0) - vec3<f32>(0.5);
+    let reach = vec3<f32>(f32(NEAR_PROBES), f32(NEAR_PROBES) * 0.5, f32(NEAR_PROBES));
+    return all(abs(vec3<f32>(id) - eye) <= reach);
+}
+
+// A far probe's turn: neighbours take different frames, so each frame's
+// fresh probes are spread evenly through the box.
+fn gi_turn(id: vec3<u32>) -> bool {
+    let k = (id.x & 1u) + 2u * (id.z & 1u) + id.y;
+    return k % TURNS == gi.frame % TURNS;
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id >= gi.probe_dims) {
         return;
+    }
+    let c = vec3<i32>(id);
+    // This probe's history: where it stood in last frame's box.
+    let h = c + vec3<i32>(gi.shift_x, gi.shift_y, gi.shift_z);
+    let has_history = gi.blend < 1.0 && all(h >= vec3<i32>(0)) && all(h < vec3<i32>(gi.probe_dims));
+    let hc = clamp(h, vec3<i32>(0), vec3<i32>(gi.probe_dims) - vec3<i32>(1));
+    let near = gi_near(id);
+    if has_history && !near && !gi_turn(id) {
+        // Not this probe's turn: it keeps its light (a buried one stays
+        // marked), unless that history is broken.
+        let kept_r = textureLoad(gi_probe_r, hc, 0);
+        let kept_g = textureLoad(gi_probe_g, hc, 0);
+        let kept_b = textureLoad(gi_probe_b, hc, 0);
+        if gi_finite4(kept_r) && gi_finite4(kept_g) && gi_finite4(kept_b) {
+            textureStore(probe_r_out, id, kept_r);
+            textureStore(probe_g_out, id, kept_g);
+            textureStore(probe_b_out, id, kept_b);
+            return;
+        }
     }
     // A probe sits where eight voxels meet. It traces from the middle of the
     // first of them that is empty: a probe under a ceiling or beside a wall
@@ -858,11 +919,6 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let fresh_r = vec4<f32>(mean.r * k, lin_r * 3.0 * k);
     let fresh_g = vec4<f32>(mean.g * k, lin_g * 3.0 * k);
     let fresh_b = vec4<f32>(mean.b * k, lin_b * 3.0 * k);
-    let c = vec3<i32>(id);
-    // This probe's history: where it stood in last frame's box.
-    let h = c + vec3<i32>(gi.shift_x, gi.shift_y, gi.shift_z);
-    let has_history = all(h >= vec3<i32>(0)) && all(h < vec3<i32>(gi.probe_dims));
-    let hc = clamp(h, vec3<i32>(0), vec3<i32>(gi.probe_dims) - vec3<i32>(1));
     var old_r = textureLoad(gi_probe_r, hc, 0);
     var old_g = textureLoad(gi_probe_g, hc, 0);
     var old_b = textureLoad(gi_probe_b, hc, 0);
@@ -874,7 +930,7 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
     if !(gi_finite4(fresh_r) && gi_finite4(fresh_g) && gi_finite4(fresh_b)) {
         return;
     }
-    var blend = gi.blend;
+    var blend = select(gi.far_blend, gi.blend, near);
     if !has_history || old_r.x < 0.0 || !(gi_finite4(old_r) && gi_finite4(old_g) && gi_finite4(old_b)) {
         blend = 1.0;
     }
@@ -1017,6 +1073,11 @@ mod tests {
             blend_after(SETTLE_FRAMES / 2) < BLEND && blend_after(SETTLE_FRAMES / 2) > BLEND_STILL
         );
         assert_eq!(blend_after(SETTLE_FRAMES * 10), BLEND_STILL);
+        // Far probes trace one frame in TURNS: right after a change their
+        // rays count as two of the near probes' frames, once settled as one.
+        let two = 1.0 - (1.0 - BLEND) * (1.0 - BLEND);
+        assert!((far_blend_after(0) - two).abs() < 1e-6);
+        assert!((far_blend_after(SETTLE_FRAMES * 10) - BLEND_STILL).abs() < 1e-6);
     }
 
     #[test]

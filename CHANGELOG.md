@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.413 (2026-12-17)
+
+- Faster frames with the picture kept: characters seen only through a doorway are posed only when that doorway shows them (no longer every character in every space whenever a portal is on screen); the far light probes take turns, near ones still every frame (the bounce light differs by a few 255ths at most); painted ground skips the natural ground's rock beds and flowers where paint covers them, and far cliffs read their normal and ORM maps as means like far flat ground; the cloud shadow in the air takes fewer samples on short sight lines.
+
 ## 0.412 (2026-12-17)
 
 - Changing rooms updates only the affected objects. Reuse local shadows, skip hidden water and crowds, and keep stone textures aligned across split meshes.

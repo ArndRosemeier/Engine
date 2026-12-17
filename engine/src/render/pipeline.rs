@@ -530,7 +530,10 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
 // a cloud's shadow it scatters no sunlight, so looking towards the sun
 // rays fan out from the gaps and the hazy distance is dappled like the
 // land. The first AIR_CLOUD_REACH_M are sampled, jittered per pixel and
-// frame so TAA smooths the steps.
+// frame so TAA smooths the steps. A step every AIR_CLOUD_STEP_M at the
+// most, up to AIR_CLOUD_STEPS: the cloud shadow map's texels are about
+// 16 m (cloud_shadow::MAP_EXTENT_M / MAP_SIZE), so a near pixel's short stretch
+// of air reads the same few texels however often it is sampled.
 fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
     if shadow.cloud2.x <= 0.0 {
         return 1.0;
@@ -539,16 +542,18 @@ fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
     let clip = u.view_proj * vec4<f32>(world_p, 1.0);
     let px = floor(clip.xy / max(clip.w, 1e-4) * vec2<f32>(960.0, 540.0));
     let jitter = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))) + u.dither_frame * 0.618034);
+    let steps = clamp(i32(ceil(len / AIR_CLOUD_STEP_M)), 1, AIR_CLOUD_STEPS);
     var sum = 0.0;
-    for (var k = 0; k < AIR_CLOUD_STEPS; k++) {
-        let t = len * (f32(k) + jitter) / f32(AIR_CLOUD_STEPS);
+    for (var k = 0; k < steps; k++) {
+        let t = len * (f32(k) + jitter) / f32(steps);
         sum += cloud_light(u.eye + dir * t);
     }
-    return sum / f32(AIR_CLOUD_STEPS);
+    return sum / f32(steps);
 }
 
 const AIR_CLOUD_REACH_M: f32 = 12000.0;
 const AIR_CLOUD_STEPS: i32 = 8;
+const AIR_CLOUD_STEP_M: f32 = 32.0;
 "#;
 
 pub const LIGHTING_WGSL: &str = r#"
@@ -2460,7 +2465,7 @@ fn gp_under_layer(i: i32) -> bool {
 
 // One hex cell's sample: moved and turned by the cell's hash. The normal's
 // xy are turned back into the frame of `uv` (x along +u, y along -v).
-fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i32>, turn: f32) -> GpHex {
+fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i32>, turn: f32, detail: f32) -> GpHex {
     let h = gp_hash3(cell);
     let a = (h.z - 0.5) * turn * 6.2831853;
     let c = cos(a);
@@ -2473,6 +2478,12 @@ fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i3
     let uv2 = m * uv + h.xy;
     var o: GpHex;
     o.albedo = textureSampleGrad(gp_albedo, gp_sampler, uv2, i, m * gx, m * gy).rgb;
+    // Far off (gp_detail) the normal and ORM maps are their set's means.
+    if detail <= 0.0 {
+        o.orm = vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0);
+        o.nm = gp.mean_nm[i];
+        return o;
+    }
     o.orm = textureSampleGrad(gp_orm, gp_sampler, uv2, i, m * gx, m * gy);
     let nm = textureSampleGrad(gp_normal, gp_sampler, uv2, i, m * gx, m * gy);
     let t = r * (nm.xy * 2.0 - 1.0);
@@ -2481,8 +2492,9 @@ fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i3
 }
 
 // `turn`: how far a cell may turn, as a share of a full circle (0 keeps the
-// texture upright, for rock beds on walls).
-fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32) -> GpHex {
+// texture upright, for rock beds on walls). `detail` (gp_detail): how much
+// of the normal and ORM maps shows; at 0 they are not fetched.
+fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail: f32) -> GpHex {
     let st = uv * 3.4641016;
     let sk = vec2<f32>(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
     let base = vec2<i32>(floor(sk));
@@ -2504,7 +2516,7 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32) -> GpH
         if w[k] < max(w.x, max(w.y, w.z)) / 3.0 {
             continue;
         }
-        let one = gp_hex_one(i, uv, gx, gy, cells[k], turn);
+        let one = gp_hex_one(i, uv, gx, gy, cells[k], turn, detail);
         // Sharpened, and the higher relief wins at the seam.
         let wk = pow(w[k], 7.0) * mix(1.0, 0.05 + one.nm.a, 0.6);
         o.albedo += one.albedo * wk;
@@ -2514,8 +2526,8 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32) -> GpH
     }
     let inv = 1.0 / max(total, 1e-6);
     o.albedo *= inv;
-    o.nm *= inv;
-    o.orm *= inv;
+    o.nm = mix(gp.mean_nm[i], o.nm * inv, detail);
+    o.orm = mix(vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0), o.orm * inv, detail);
     return o;
 }
 
@@ -2675,7 +2687,7 @@ fn gp_flat_ex(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy
     let hex = gp_under_layer(i);
     var hx: GpHex;
     if hex {
-        hx = gp_hex(i, uv, gx, gy, select(1.0, 0.0, i == i32(gp.under_land.x)));
+        hx = gp_hex(i, uv, gx, gy, select(1.0, 0.0, i == i32(gp.under_land.x)), 1.0);
     }
     var albedo0: vec3<f32>;
     if hex {
@@ -2717,10 +2729,13 @@ fn gp_flat_ex(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy
 
 // World-space triplanar for banks and cliffs. Skips projection axes with
 // weight < 0.005 and reuses top-down samples when already fetched on slopes.
+// `detail` (gp_detail): far off the side views' normal and ORM maps are
+// their set's means, as on flat ground; the tiling cells stay.
 fn gp_tri_ex(
     i: i32,
     wp: vec3<f32>,
     geo: vec3<f32>,
+    detail: f32,
     dx: vec3<f32>,
     dy: vec3<f32>,
     has_y_full: bool,
@@ -2758,7 +2773,7 @@ fn gp_tri_ex(
         let uvx = vec2<f32>(p.z * sg.x, -p.y);
         let xx = vec2<f32>(ax.z * sg.x, -ax.y);
         let xy = vec2<f32>(ay.z * sg.x, -ay.y);
-        let hx = gp_hex(i, uvx, xx, xy, side_turn);
+        let hx = gp_hex(i, uvx, xx, xy, side_turn, detail);
         albedo += hx.albedo * w.x;
         o_acc += hx.orm * w.x;
         let nx = hx.nm;
@@ -2779,7 +2794,7 @@ fn gp_tri_ex(
             o_acc += y_orm * w.y;
             ny = y_nm;
         } else if hex {
-            let hx = gp_hex(i, uvy, yx, yy, side_turn);
+            let hx = gp_hex(i, uvy, yx, yy, side_turn, detail);
             albedo += hx.albedo * w.y;
             o_acc += hx.orm * w.y;
             ny = hx.nm;
@@ -2802,7 +2817,7 @@ fn gp_tri_ex(
         let uvz = vec2<f32>(-p.x * sg.z, -p.y);
         let zx = vec2<f32>(-ax.x * sg.z, -ax.y);
         let zy = vec2<f32>(-ay.x * sg.z, -ay.y);
-        let hz = gp_hex(i, uvz, zx, zy, side_turn);
+        let hz = gp_hex(i, uvz, zx, zy, side_turn, detail);
         albedo += hz.albedo * w.z;
         o_acc += hz.orm * w.z;
         let nz = hz.nm;
@@ -2862,10 +2877,10 @@ fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, lat: GpLattice, det
         // The side view's own hex cells (gp_tri_ex) take no reused texel
         // from a lattice layer's height blend: that one is turned.
         let reuse = has_nm && !gp_laid_in_cells(i);
-        out = gp_tri_ex(i, wp, geo, dx, dy, false, vec3<f32>(0.0), vec4<f32>(0.0), reuse, flat_nm);
+        out = gp_tri_ex(i, wp, geo, detail, dx, dy, false, vec3<f32>(0.0), vec4<f32>(0.0), reuse, flat_nm);
     } else {
         let a = gp_flat_any(i, wp.xz, geo, far, lat, detail, dx, dy, has_nm, flat_nm);
-        let b = gp_tri_ex(i, wp, geo, dx, dy, true, a.albedo0, a.orm, true, a.nm);
+        let b = gp_tri_ex(i, wp, geo, detail, dx, dy, true, a.albedo0, a.orm, true, a.nm);
         out.albedo = mix(a.sample.albedo, b.albedo, side);
         out.n = normalize(mix(a.sample.n, b.n, side));
         out.orh = mix(a.sample.orh, b.orh, side);
@@ -2969,8 +2984,65 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let dug = clamp(in.uv.y, 0.0, 1.0);
     let is_sand = i32(round(in.surface3.w)) == 2;
 
+    // Ground cover from the terrain (VoxelTerrain::with_ground_cover): how
+    // green the natural ground is and where the snow line lies. The instance
+    // carries both at its four corners (surface.w < 0 says so, and holds
+    // -1 / size); far tiles also store the green per vertex, in uv.y below 0.
+    var green = 1.0;
+    var snow_w = 0.0;
+    if in.surface.w < 0.0 {
+        let t = clamp(in.obj_p.xz * -in.surface.w, vec2<f32>(0.0), vec2<f32>(1.0));
+        green = mix(mix(in.surface4.x, in.surface4.y, t.x), mix(in.surface4.z, in.surface4.w, t.x), t.y);
+        if in.uv.y < 0.0 {
+            green = 1.0 + in.uv.y;
+        }
+        // The edge between green and dry ground wanders with the noise.
+        green = smoothstep(0.0, 1.0, clamp(green + (broad - 0.5) * 0.35 * (1.0 - abs(2.0 * green - 1.0)), 0.0, 1.0));
+        let snow_line = mix(mix(in.surface2.x, in.surface2.z, t.x), mix(in.surface2.w, in.surface5.z, t.x), t.y);
+        // Snow lies on what is not too steep, lower in the hollows of the noise.
+        snow_w = smoothstep(snow_line - 40.0, snow_line + 40.0, p.y + (broad - 0.5) * 90.0)
+            * smoothstep(0.3, 0.62, up);
+    }
+
+    // Painted ground: texture sets where the generator's paint maps say,
+    // their edges wandering a little so no map cell shows as a line.
+    var wt: GpWeights;
+    var ul = 0.0;
+    var paint_total = 0.0;
+    if gp.info.x > 0.5 {
+        // Both offsets from one three-channel noise: half the fetches.
+        let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
+        wt = gp_weights(p.xz + warp * 1.4);
+        // Under the land (a cave, a dug passage) the rock's own layers
+        // take over from the land's paint above: walls and floors.
+        // Dug rock (carved by the game or by digging) takes these too:
+        // without them it shows only the bare rock colour.
+        if gp.under_land.z > 0.5 {
+            ul = under_land(p, n0);
+            if ul > 0.0 {
+                for (var k = 0; k < wt.n; k++) {
+                    wt.w[k] *= 1.0 - ul;
+                }
+                let floor_k = smoothstep(0.5, 0.8, up);
+                gp_add(&wt, i32(gp.under_land.x), ul * (1.0 - floor_k));
+                gp_add(&wt, i32(gp.under_land.y), ul * floor_k);
+            }
+        }
+        for (var k = 0; k < wt.n; k++) {
+            paint_total += wt.w[k];
+        }
+    }
+    // How much of the natural ground the paint covers. Where it covers all
+    // of it, the natural ground's own rock beds and flowers are not worked
+    // out: mixing by 1 would throw them away.
+    var paint_k = 0.0;
+    if paint_total > 0.004 {
+        paint_k = min(paint_total, 1.0) * (1.0 - dug * (1.0 - ul)) * (1.0 - snow_w);
+    }
+    let natural_shows = paint_k < 1.0;
+
     var rock = vec3<f32>(0.0);
-    if (grass_w < 1.0 && earth_w < 1.0) || dug > 0.0 {
+    if natural_shows && ((grass_w < 1.0 && earth_w < 1.0) || dug > 0.0) {
         let strata = gfbm3_lod(vec3<f32>(p.x * 0.04, p.y * 0.85, p.z * 0.04) + vec3<f32>(seed * 0.3), 0.55, foot * 0.85);
         let rock_col = select(in.color.rgb, vec3<f32>(0.40, 0.37, 0.33), is_sand);
         rock = rock_col * (0.62 + 0.5 * strata) * (0.86 + 0.28 * fine);
@@ -3014,34 +3086,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         grass = mix(grass, sand, s);
         earth = mix(earth, sand * 0.88, s);
     }
-    var green_f = 1.0;
-    // Ground cover from the terrain (VoxelTerrain::with_ground_cover): how
-    // green the natural ground is and where the snow line lies. The instance
-    // carries both at its four corners (surface.w < 0 says so, and holds
-    // -1 / size); far tiles also store the green per vertex, in uv.y below 0.
-    var snow_w = 0.0;
+    let green_f = green;
     if in.surface.w < 0.0 {
-        let t = clamp(in.obj_p.xz * -in.surface.w, vec2<f32>(0.0), vec2<f32>(1.0));
-        var green = mix(mix(in.surface4.x, in.surface4.y, t.x), mix(in.surface4.z, in.surface4.w, t.x), t.y);
-        if in.uv.y < 0.0 {
-            green = 1.0 + in.uv.y;
-        }
-        // The edge between green and dry ground wanders with the noise.
-        green = smoothstep(0.0, 1.0, clamp(green + (broad - 0.5) * 0.35 * (1.0 - abs(2.0 * green - 1.0)), 0.0, 1.0));
         let dry = in.surface3.xyz * (0.9 + 0.2 * broad) * (0.9 + 0.2 * fine);
-        green_f = green;
         // (The flowers go in below, on the grass before it dries.)
         grass = mix(dry, grass, green);
         earth = mix(dry * 0.82, earth, green);
-        let snow_line = mix(mix(in.surface2.x, in.surface2.z, t.x), mix(in.surface2.w, in.surface5.z, t.x), t.y);
-        // Snow lies on what is not too steep, lower in the hollows of the noise.
-        snow_w = smoothstep(snow_line - 40.0, snow_line + 40.0, p.y + (broad - 0.5) * 90.0)
-            * smoothstep(0.3, 0.62, up);
     }
     // Wildflowers (the whole part of surface5.w, in hundredths): fields of
     // one colour on the grass. From afar a wash of colour; close by, dots.
     let flowers = floor(in.surface5.w) * 0.01;
-    if flowers > 0.0 {
+    if flowers > 0.0 && natural_shows {
         let ff = flower_field(p.xz);
         var amount = ff.w * flowers * green_f;
         if in.surface5.y > 0.5 {
@@ -3069,35 +3124,12 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var roughness = mix(in.surface.x, 0.95, max(grass_w, snow_w) * (1.0 - dug));
     var n = n_bump;
 
-    // Painted ground: texture sets where the generator's paint maps say,
-    // their edges wandering a little so no map cell shows as a line.
+    // The painted ground over it, by the weights found above.
     if gp.info.x > 0.5 {
-        // Both offsets from one three-channel noise: half the fetches.
-        let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
-        var wt = gp_weights(p.xz + warp * 1.4);
-        // Under the land (a cave, a dug passage) the rock's own layers
-        // take over from the land's paint above: walls and floors.
-        // Dug rock (carved by the game or by digging) takes these too:
-        // without them it shows only the bare rock colour.
-        var ul = 0.0;
-        if gp.under_land.z > 0.5 {
-            ul = under_land(p, n0);
-            if ul > 0.0 {
-                for (var k = 0; k < wt.n; k++) {
-                    wt.w[k] *= 1.0 - ul;
-                }
-                let floor_k = smoothstep(0.5, 0.8, up);
-                gp_add(&wt, i32(gp.under_land.x), ul * (1.0 - floor_k));
-                gp_add(&wt, i32(gp.under_land.y), ul * floor_k);
-            }
-        }
-        var total = 0.0;
-        for (var k = 0; k < wt.n; k++) {
-            total += wt.w[k];
-        }
+        let total = paint_total;
         if total > 0.004 {
             let s = gp_surface(p, n0, wt, dpx, dpy);
-            let k = min(total, 1.0) * (1.0 - dug * (1.0 - ul)) * (1.0 - snow_w);
+            let k = paint_k;
             // Broad brightness drift, so a set is lighter and darker in
             // patches over metres, as real ground is, and no stretch of it
             // looks like the next.

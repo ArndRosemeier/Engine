@@ -507,16 +507,83 @@ impl Renderer {
     }
 
     pub(super) fn portal_in_frustum(&self, sc: Scene<'_>, id: EntityId, eye: glam::Vec3) -> bool {
-        let plane = sc.portal_plane(id).expect("portal surface has a plane");
-        if plane.signed_distance(eye) < crate::portal::PORTAL_CLOSE_VIEW_DIST {
+        portal_in(&self.frustum, sc, id, eye)
+    }
+
+    /// The views through doorways whose far side is drawn this frame, at
+    /// every level the portal recursion reaches, each as the space it shows
+    /// and the frustum its draws are culled to: the walk
+    /// `render_portal_level` and `draw_doorway_view` make, without drawing.
+    /// Characters that only show through a doorway are posed for these
+    /// views (`encode_skinning`). None when the doorways cannot be read:
+    /// then every character is posed.
+    pub(super) fn doorway_sights(
+        &self,
+        sc: Scene<'_>,
+        vw: &View,
+        camera: &Camera,
+    ) -> Option<Vec<(SpaceId, Frustum)>> {
+        let mut out = Vec::new();
+        if !stencil::has_stencil() {
+            return Some(out);
+        }
+        let main = DoorwaySight {
+            camera: camera.clone(),
+            space: vw.living_in(),
+            level: 0,
+            entry: None,
+            frustum: self.frustum,
+        };
+        self.doorway_sights_from(sc, vw, main, &mut out)
+            .then_some(out)
+    }
+
+    /// One level of [`Self::doorway_sights`]; false when a doorway's
+    /// visibility could not be read.
+    fn doorway_sights_from(
+        &self,
+        sc: Scene<'_>,
+        vw: &View,
+        at: DoorwaySight,
+        out: &mut Vec<(SpaceId, Frustum)>,
+    ) -> bool {
+        // As `looks_through` in render_portal_level.
+        if at.level >= vw.portal_recursion() {
             return true;
         }
-        let radius =
-            (plane.half_width * plane.half_width + plane.half_height * plane.half_height).sqrt();
-        self.frustum.intersects(Bounds {
-            centre: plane.center,
-            radius,
-        })
+        let eye = at.camera.eye();
+        let look = at.camera.target() - eye;
+        if look.length_squared() <= 0.0 {
+            return true;
+        }
+        let Ok(portals) = sc.visible_portals_past(eye, look, at.space, at.entry) else {
+            return false;
+        };
+        for visible in portals {
+            if !portal_in(&at.frustum, sc, visible.src, eye)
+                || self.doorway_share(sc, vw, visible.src, eye, at.level) <= 0.0
+            {
+                continue;
+            }
+            let Ok(src_plane) = sc.portal_plane(visible.src) else {
+                return false;
+            };
+            let render_cam = portal_render_camera(&at.camera, src_plane);
+            let virt = portal_view_camera(&render_cam, &visible, src_plane);
+            let frustum = self.through_frustum(&render_cam, &virt, visible.src);
+            out.push((visible.dest_space, frustum));
+            let next = DoorwaySight {
+                camera: virt,
+                space: visible.dest_space,
+                level: at.level + 1,
+                entry: Some((visible.dst_center, visible.dst_normal)),
+                frustum,
+            };
+            if !self.doorway_sights_from(sc, vw, next, out) {
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn draw_portal_stencil_incr<'a>(
@@ -677,6 +744,31 @@ impl Renderer {
 /// The rectangle (NDC: x0, y0, x1, y1) that `bounds` covers on the screen
 /// of `vp`, inside the screen; None when part of it is behind the camera or
 /// it covers nothing.
+/// A view [`Renderer::doorway_sights`] walks from: its camera, the space
+/// it shows, its portal level, the opening it came out of and its frustum.
+struct DoorwaySight {
+    camera: Camera,
+    space: SpaceId,
+    level: u8,
+    entry: Option<(glam::Vec3, glam::Vec3)>,
+    frustum: Frustum,
+}
+
+/// Whether the opening of portal `id` lies in `frustum`, or the eye is so
+/// close to it that it fills the view.
+fn portal_in(frustum: &Frustum, sc: Scene<'_>, id: EntityId, eye: glam::Vec3) -> bool {
+    let plane = sc.portal_plane(id).expect("portal surface has a plane");
+    if plane.signed_distance(eye) < crate::portal::PORTAL_CLOSE_VIEW_DIST {
+        return true;
+    }
+    let radius =
+        (plane.half_width * plane.half_width + plane.half_height * plane.half_height).sqrt();
+    frustum.intersects(Bounds {
+        centre: plane.center,
+        radius,
+    })
+}
+
 fn screen_rect(vp: glam::Mat4, b: Bounds) -> Option<[f32; 4]> {
     let (lo, hi) = (
         b.centre - glam::Vec3::splat(b.radius),
