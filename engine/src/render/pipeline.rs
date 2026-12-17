@@ -2961,7 +2961,7 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
 // space, so crater sides and tunnels never show stretched texture.
 @fragment
 fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
-    let n0 = normalize(in.world_n);
+    var n0 = normalize(in.world_n);
     let p = in.world_p;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
@@ -2971,6 +2971,18 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let lod_k = exp2(u.weathering.w);
     let dpx = dpdx(p) * lod_k;
     let dpy = dpdy(p) * lod_k;
+
+    // The stream interpolates normals across the terrain. On exposed
+    // stone keep the planes of the actual triangles, including soffits.
+    // The sign of a screen-space cross depends on the view convention.
+    if gp.info.w > 0.5 && in.uv.y > 0.0 {
+        let face = cross(dpx, dpy);
+        let len2 = dot(face, face);
+        if len2 > 1e-24 {
+            let outward = select(-face, face, dot(n0, face) > 0.0);
+            n0 = normalize(mix(n0, outward * inverseSqrt(len2), 0.82 * min(1.0, in.uv.y)));
+        }
+    }
 
     let broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
     // Colour grain and the bumped normal from one three-channel noise.

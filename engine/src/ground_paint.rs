@@ -669,7 +669,7 @@ impl GroundLayers {
     }
 
     /// Give exposed voxel surfaces (including rock above the base and
-    /// excavations) a texture set. Underground walls and floors still
+    /// excavations) a texture set and faceted shading. Walls and floors below ground still
     /// take precedence. Without a layer, exposed rock uses terrain colour.
     pub fn with_exposed_rock(mut self, layer: usize) -> EngineResult<Self> {
         if layer >= self.layers.len() {
