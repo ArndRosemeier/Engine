@@ -547,6 +547,18 @@ mod tests {
         (wrap, inner)
     }
 
+    /// Marble has zero bedding; the stone generator once turned that into
+    /// a zero noise wavelength and overflowed (issue 476).
+    #[test]
+    fn unbedded_marble_generates_the_same_twice() {
+        const N: usize = 32;
+        let a = FacadeLayer::Marble.generate(N as u32);
+        let b = FacadeLayer::Marble.generate(N as u32);
+        assert_eq!(a.albedo.len(), N * N * 4);
+        assert_eq!(a.albedo, b.albedo);
+        assert_eq!(a.normal, b.normal);
+    }
+
     #[test]
     #[ignore = "full"]
     fn every_layer_tiles_varies_and_repeats() {

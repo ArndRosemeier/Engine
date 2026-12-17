@@ -95,6 +95,7 @@ impl River {
     pub fn prepare(floor: &FloorIndex) -> EngineResult<Self> {
         let mut pools = Vec::new();
         let mut falls = Vec::new();
+        let mut outgoing = Vec::new();
         let mut start = MOUTH as f32;
         // A separate pool at each elevation. Stop one metre short of the
         // next drop so the upstream return of the curtain overlaps the pool.
@@ -110,28 +111,22 @@ impl River {
                 |x, z| floor.height_at(x, z, -100., 300.),
             )?
             .joined_to(Vec2::new(center(mid), mid));
-            let streams = inlet.into_iter().flat_map(Ledge::streams);
-            let mut wakes = Vec::new();
-            for s in streams {
-                wakes.push(s.plunge_flow(&pool)?);
-                falls.push(s.prepare()?);
+            let incoming: Vec<_> = inlet.into_iter().flat_map(Ledge::streams).collect();
+            for fall in &incoming {
+                falls.push(fall.prepare()?);
             }
-            pools.push(pool.with_surface_flow(|p| {
+            pools.push(Waterfall::join_pool(pool, &incoming, &outgoing, |p| {
                 let approach = if start > MOUTH as f32 {
                     (1. - (p.y - start) / 16.).max(0.)
                 } else {
                     0.
                 };
                 let tangent = Vec2::new(center(p.y - 0.5) - center(p.y + 0.5), -1.);
-                let mut velocity = tangent * (0.73 + 1.48 * approach);
-                let mut foam = approach * approach * 0.55;
-                for wake in &wakes {
-                    let (jet, aeration) = wake(p);
-                    velocity = velocity.lerp(jet, aeration);
-                    foam = foam.max(aeration);
-                }
+                let velocity = tangent * (0.73 + 1.48 * approach);
+                let foam = approach * approach * 0.55;
                 (velocity, foam)
             })?);
+            outgoing = incoming;
             start = end + 1.;
         }
         Ok(Self { pools, falls })

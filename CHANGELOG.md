@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.395 (2026-12-17)
+## 0.397 (2026-12-17)
 
 - The broken moon can burn: light through its cracks and torn side, a halo, sharp craters, and a tumbling stream of rubble from the wound (MoonSpec::glowing, shedding)
+
+## 0.396 (2026-12-17)
+
+- Marble floor texture no longer crashes: unbedded stone gets even grain instead of an infinite noise frequency (issue 476)
+
+## 0.395 (2026-12-17)
+
+- Blend moving waterfalls into their upstream currents, carry foam across uneven crests and follow the impact into the pool without a straight waterline.
 
 ## 0.394 (2026-12-17)
 
