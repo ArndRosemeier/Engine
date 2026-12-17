@@ -748,6 +748,19 @@ appends the walls, floors, stairs, furniture, landing and approach to your
 collision boxes in the building's world frame. This works even for buildings
 a town would keep closed. These modules live under `engine::settlement`.
 
+A building left to ruin: set `style.ruin = Some(Ruin { decay, fall })` before
+planning. `decay` (0..1) wears the inside: plaster fallen to the stone, boards
+gone from the floors, litter of plaster, slates, laths and leaves, dirtier
+grime and balusters missing from the stairs. `fall: Some(RoofFall { a, b, ha,
+hb, floors })` caves the roof in over a rectangle of the building's frame: the
+cover is cut away along a ragged edge over rafters and laths, snapped or still
+spanning, the top ceiling and `floors` floors under it open with splintered
+boards and joists round the rim, and the wreck lies heaped on the floor that
+held (`InteriorFixtureKind::Fallen` and `Wreck` in the plan), with daylight
+falling in. The plan carries the holes, so drawing, the solids and the
+walkable floors agree. Keep the hole clear of the stairs; what stood in it is
+gone.
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,

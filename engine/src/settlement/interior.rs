@@ -23,7 +23,10 @@ use super::building::{
     Out, Rgb, V3, WALL_THICK,
 };
 use super::rng::Rng;
-use super::town::{BuildingKind, TownBuilding, WallKind};
+use super::town::{BuildingKind, Ruin, TownBuilding, WallKind};
+
+mod joinery;
+mod ruin;
 
 /// What a fixture inside is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +73,10 @@ pub enum InteriorFixtureKind {
     Sack,
     /// A kitchen's worktable, with bread, onions, flour and a cleaver on it.
     Worktable,
+    /// Where a fallen roof broke through this storey's floor (open: one falls).
+    Fallen,
+    /// What came down through a fallen roof, heaped on the floor that held.
+    Wreck,
 }
 
 /// A fixture: an axis-aligned block (in the building's frame) from its
@@ -202,6 +209,8 @@ pub struct InteriorPlan {
     pub spots: Vec<InteriorSpot>,
     /// Ways walked inside: in an inn, from the counter to each table.
     pub routes: Vec<InteriorRoute>,
+    /// How far the building has gone to ruin (its style's), if it is abandoned.
+    pub ruin: Option<Ruin>,
 }
 
 /// An axis-aligned box in the building's frame (y over its floor): what the
@@ -1802,7 +1811,7 @@ pub fn plan_interior(b: &TownBuilding, use_as: InteriorUse) -> InteriorPlan {
         }
     }
     let g = storeys[0];
-    InteriorPlan {
+    let mut plan = InteriorPlan {
         building: b.id,
         ha,
         hb: g.b1,
@@ -1822,7 +1831,12 @@ pub fn plan_interior(b: &TownBuilding, use_as: InteriorUse) -> InteriorPlan {
         fixtures,
         spots,
         routes,
+        ruin: None,
+    };
+    if let Some(r) = b.style.ruin {
+        ruin::fall_in(&mut plan, r);
     }
+    plan
 }
 
 // ------------------------------------------------------------------ mesh
@@ -1898,10 +1912,16 @@ fn rect_minus(r: Rect, holes: &[Rect]) -> Vec<Rect> {
     out
 }
 
+/// The holes in a storey's floor: a stair's well, or where a fallen roof broke it.
 fn well_rects(plan: &InteriorPlan, storey: usize) -> Vec<Rect> {
     plan.fixtures
         .iter()
-        .filter(|f| f.kind == InteriorFixtureKind::Well && f.storey == storey)
+        .filter(|f| {
+            matches!(
+                f.kind,
+                InteriorFixtureKind::Well | InteriorFixtureKind::Fallen
+            ) && f.storey == storey
+        })
         .map(|f| Rect {
             a0: f.a - f.w / 2.0,
             a1: f.a + f.w / 2.0,
@@ -1909,6 +1929,16 @@ fn well_rects(plan: &InteriorPlan, storey: usize) -> Vec<Rect> {
             b1: f.b + f.d / 2.0,
         })
         .collect()
+}
+
+/// The holes in a storey's ceiling: the wells of the floor above, and on
+/// the top storey where the roof fell in.
+fn ceiling_holes(plan: &InteriorPlan, storey: usize) -> Vec<Rect> {
+    let mut out = well_rects(plan, storey + 1);
+    if storey + 1 == plan.storeys.len() {
+        out.extend(ruin::roof_hole(plan));
+    }
+    out
 }
 
 /// Splits a..b at about `step` metres (and at `cuts` inside it).
@@ -2293,74 +2323,6 @@ fn grime(
         let w = (0.6 * amount * soot).min(0.8);
         m.tint[i] = c.map(|v| (v as f64 + (g - v as f64) * w).round() as u8);
     }
-}
-
-/// A flight of stairs: each step's tread and riser, the sides down to the floor, the back under its top.
-fn draw_stair(o: &mut Out, s: &InteriorStair) {
-    let (pa, pb, hw) = (-s.db, s.da, s.w / 2.0);
-    let p = |x: f64, y: f64, side: f64| -> V3 {
-        [
-            s.a + s.da * x + pa * side * hw,
-            y,
-            s.b + s.db * x + pb * side * hw,
-        ]
-    };
-    for i in 0..s.steps {
-        let (x0, y0) = (i as f64 * s.tread, i as f64 * s.riser);
-        let (x1, y1) = (x0 + s.tread, y0 + s.riser);
-        o.quad(
-            [
-                p(x0, y1, -1.0),
-                p(x1, y1, -1.0),
-                p(x1, y1, 1.0),
-                p(x0, y1, 1.0),
-            ],
-            [0.0, 1.0, 0.0],
-            [[x0, -hw], [x1, -hw], [x1, hw], [x0, hw]],
-            BuildingMat::Oak,
-            TIMBER,
-        );
-        o.quad(
-            [
-                p(x0, y0, -1.0),
-                p(x0, y0, 1.0),
-                p(x0, y1, 1.0),
-                p(x0, y1, -1.0),
-            ],
-            [-s.da, 0.0, -s.db],
-            [[-hw, y0], [hw, y0], [hw, y1], [-hw, y1]],
-            BuildingMat::Oak,
-            DARK,
-        );
-        for side in [-1.0, 1.0] {
-            o.quad(
-                [
-                    p(x0, 0.0, side),
-                    p(x1, 0.0, side),
-                    p(x1, y1, side),
-                    p(x0, y1, side),
-                ],
-                [pa * side, 0.0, pb * side],
-                [[x0, 0.0], [x1, 0.0], [x1, y1], [x0, y1]],
-                BuildingMat::Oak,
-                DARK,
-            );
-        }
-    }
-    let run = s.steps as f64 * s.tread;
-    let rise = s.steps as f64 * s.riser;
-    o.quad(
-        [
-            p(run, 0.0, -1.0),
-            p(run, 0.0, 1.0),
-            p(run, rise, 1.0),
-            p(run, rise, -1.0),
-        ],
-        [s.da, 0.0, s.db],
-        [[-hw, 0.0], [hw, 0.0], [hw, rise], [-hw, rise]],
-        BuildingMat::Oak,
-        DARK,
-    );
 }
 
 /// Half the width and depth of the chimney breast over a hearth, forge or oven.
@@ -3729,7 +3691,8 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
         K::Door => {
             o.cube(a0, a1, 0.0, f.h, b0, b1, BuildingMat::Oak, DARK, true);
         }
-        K::Stair | K::Well => {}
+        K::Stair | K::Well | K::Fallen => {}
+        K::Wreck => ruin::wreck(o, f, ceiling, seed),
         K::Hearth => fireplace(o, f, ceiling, seed, dress),
         K::Chair => chair(o, f, [0.0, 1.0], seed),
         K::Sack => sack(o, f.a, f.b, f.w.min(f.d) / 2.0, f.h, seed),
@@ -4269,7 +4232,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
 pub fn interior_lamps(plan: &InteriorPlan) -> Vec<(usize, [f64; 3])> {
     let mut out = vec![];
     for (k, st) in plan.storeys.iter().enumerate() {
-        let up = well_rects(plan, k + 1);
+        let up = ceiling_holes(plan, k);
         // A row under the heavy beam, and in deep halls more rows from the joists.
         let deep = st.b1 - st.b0;
         let rows = ((deep / 6.0).round() as usize).max(1);
@@ -4415,7 +4378,7 @@ fn herbs(
     lamps: &[[f64; 3]],
     seed: u32,
 ) {
-    let up = well_rects(plan, k + 1);
+    let up = ceiling_holes(plan, k);
     let mid = (st.b0 + st.b1) / 2.0;
     let beam = st.height - BEAM_DROP;
     let mut a = st.a0 + 0.5;
@@ -4702,7 +4665,7 @@ pub fn interior_mesh(
                 grid_quad(&mut o, q, 0.0, true, BuildingMat::Oak, TIMBER);
             }
         }
-        let up = well_rects(plan, k + 1);
+        let up = ceiling_holes(plan, k);
         for q in rect_minus(room, &up) {
             // Smoke-dark boards overhead.
             grid_quad(
@@ -4836,10 +4799,16 @@ pub fn interior_mesh(
         for w in &sh.walls {
             inner_wall(&mut o, w, sh.y0 - st.y, h, room, wall_mat, wall_tint);
         }
+        let wear = plan.ruin.map_or(0.0, |r| r.decay);
         for st2 in plan.stairs.iter().filter(|x| x.storey == k) {
-            draw_stair(&mut o, st2);
+            joinery::draw_stair(&mut o, st2, st, wear, b.seed);
         }
         for f in plan.fixtures.iter().filter(|f| f.storey == k) {
+            if f.kind == InteriorFixtureKind::Rail && f.h < 1.1 {
+                // A guard rail at waist height is a balustrade.
+                joinery::landing_balustrade(&mut o, f, wear, b.seed);
+                continue;
+            }
             if f.kind == InteriorFixtureKind::Chair {
                 // Toward the nearest hearth, along whichever axis is longer.
                 let fire = plan
@@ -4969,8 +4938,19 @@ pub fn interior_mesh(
             BuildingKind::Temple => 0.3,
             _ => 0.6,
         };
+        if let Some(r) = plan.ruin {
+            ruin::dress(&mut o, plan, k, sh, r, !stone, b.seed);
+        }
+        let used = (used + wear * 0.9).min(1.6);
         grime(&mut o.m, b, origin, st, &fires, used);
-        daylight(&mut o.m, b, origin, st, sh, k == 0);
+        let sky = ruin::roof_hole(plan)
+            .filter(|_| {
+                plan.fixtures
+                    .iter()
+                    .any(|f| f.kind == InteriorFixtureKind::Wreck && f.storey <= k)
+            })
+            .map(|r| (r, h));
+        daylight(&mut o.m, b, origin, st, sh, k == 0, sky);
         all.append(&o.m);
     }
     all
@@ -4985,6 +4965,7 @@ fn daylight(
     st: &InteriorStorey,
     sh: &HouseStorey,
     door_open: bool,
+    sky: Option<(Rect, f64)>,
 ) {
     let (ux, uz) = (b.angle.cos(), b.angle.sin());
     struct Light {
@@ -4992,6 +4973,7 @@ fn daylight(
         y: f64,
         b: f64,
         na: f64,
+        ny: f64,
         nb: f64,
         area: f64,
     }
@@ -5009,10 +4991,23 @@ fn daylight(
                 y: sh.y0 + (q.t0 + q.t1) / 2.0 - st.y,
                 b: w.b0 + db * s + da * WALL,
                 na: -db,
+                ny: 0.0,
                 nb: da,
                 area: (q.s1 - q.s0) * (q.t1 - q.t0) * if q.door { 1.0 } else { 0.8 },
             });
         }
+    }
+    // Where the roof fell in, the open sky overhead.
+    if let Some((r, y)) = sky {
+        lights.push(Light {
+            a: (r.a0 + r.a1) / 2.0,
+            y,
+            b: (r.b0 + r.b1) / 2.0,
+            na: 0.0,
+            ny: -1.0,
+            nb: 0.0,
+            area: (r.a1 - r.a0) * (r.b1 - r.b0) * 1.5,
+        });
     }
     let (wa, wb) = (st.a1 - st.a0, st.b1 - st.b0);
     let surface = 2.0 * (wa * wb + (wa + wb) * st.height);
@@ -5032,7 +5027,7 @@ fn daylight(
             let (ea, ey, eb) = (a - l.a, y - l.y, bb - l.b);
             let d2 = (ea * ea + ey * ey + eb * eb).max(0.25);
             let d = d2.sqrt();
-            let cw = (ea * l.na + eb * l.nb) / d;
+            let cw = (ea * l.na + ey * l.ny + eb * l.nb) / d;
             let cv = -(ea * n_a + ey * ny + eb * n_b) / d;
             if cw > 0.0 && cv > 0.0 {
                 f += l.area * cw * cv / (PI * d2);
@@ -5145,14 +5140,16 @@ pub fn interior_solids(plan: &InteriorPlan) -> Vec<InteriorBox> {
             });
         }
         if k + 1 == plan.storeys.len() {
-            out.push(InteriorBox {
-                a0: room.a0,
-                a1: room.a1,
-                y0: st.y + st.height,
-                y1: st.y + st.height + t,
-                b0: room.b0,
-                b1: room.b1,
-            });
+            for q in rect_minus(room, &ceiling_holes(plan, k)) {
+                out.push(InteriorBox {
+                    a0: q.a0,
+                    a1: q.a1,
+                    y0: st.y + st.height,
+                    y1: st.y + st.height + t,
+                    b0: q.b0,
+                    b1: q.b1,
+                });
+            }
         }
         for f in plan.fixtures.iter().filter(|f| f.storey == k) {
             use InteriorFixtureKind as K;
