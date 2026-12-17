@@ -23,7 +23,8 @@
 //! shingle roofs and a palisade with timber towers and beacons (views `gate`,
 //! `walk` on the wall walk, `wallair`); a capital (`VILLAGE_SIZE=4`) gets
 //! its stone wall (same views), and `VILLAGE_WALL=stone|palisade` walls any
-//! town; `orc_fortress` builds an orc war town (views `arena`, `keep`, `lane`
+//! town; `VILLAGE_STAIRS=wall` runs tall door steps along the house fronts
+//! (view `stairs` stands before the tallest flight); `orc_fortress` builds an orc war town (views `arena`, `keep`, `lane`
 //! down a street, `VILLAGE_LANE_UP` metres up, `aerial`); `orc` lays out a war-camp; `bivouac` a scouting party's open
 //! camp (a cook fire, hide lean-tos, a bone totem; `VILLAGE_SIZE` lean-tos;
 //! posts stand where its people sit, sleep and keep watch; views `camp`,
@@ -674,6 +675,14 @@ fn main() -> EngineResult<()> {
                             from: 0.45,
                         },
                     ];
+                }
+                // VILLAGE_STAIRS=wall: tall door steps run along the house
+                // fronts to a landing at the door, not out into the street.
+                if std::env::var("VILLAGE_STAIRS").is_ok_and(|v| v == "wall") {
+                    site.culture.wall_stairs = true;
+                    for d in &mut site.districts {
+                        d.culture.wall_stairs = true;
+                    }
                 }
                 // VILLAGE_WALL=stone|palisade walls any town.
                 if let Ok(k) = std::env::var("VILLAGE_WALL") {
@@ -1395,6 +1404,28 @@ fn main() -> EngineResult<()> {
                         scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + up, ez as f32);
                         scene.at = Vec3::new(ax as f32, height(ax, az) as f32 + 0.6, az as f32);
                     }
+                } else if view == "stairs" {
+                    // Before the house with the tallest door steps, a little to one side.
+                    use engine::settlement::building::door_risers;
+                    let tall = (plan.buildings.iter())
+                        .filter(|b| {
+                            b.form == BuildingForm::Framed
+                                && b.kind == BuildingKind::House
+                                && b.door_landing.is_none()
+                        })
+                        .max_by_key(|b| door_risers(b).min(9));
+                    if let Some(b) = tall {
+                        let (ux, uz) = (b.angle.cos(), b.angle.sin());
+                        // From the side a flight along the wall comes up from.
+                        let side = if b.style.side_steps < 0 { -5.5 } else { 5.5 };
+                        let (ex, ez) = (
+                            b.door[0] - b.vx * 6.0 + ux * side,
+                            b.door[1] - b.vz * 6.0 + uz * side,
+                        );
+                        scene.eye = Vec3::new(ex as f32, b.door_ground_y as f32 + 1.7, ez as f32);
+                        scene.at =
+                            Vec3::new(b.door[0] as f32, b.floor_y as f32 + 0.4, b.door[1] as f32);
+                    }
                 } else if view == "aerial" {
                     let r = plan.radius as f32;
                     scene.eye = Vec3::new(
@@ -1429,6 +1460,10 @@ fn main() -> EngineResult<()> {
                     world.look_first_person(scene.eye, 0.0, 0.0);
                     world.prepare_stream(30.0);
                 }
+                let flights = (plan.buildings.iter())
+                    .filter(|b| b.style.side_steps != 0)
+                    .count();
+                world.report("door_flights_along_walls", flights);
                 world.report("buildings", plan.buildings.len());
                 world.report("fixtures", plan.fixtures.len());
                 world.report("lots", plan.lots.len());
