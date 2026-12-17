@@ -262,7 +262,7 @@ pub fn material_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             texture(2),
             texture(3),
             texture(4),
-            kit::uniform(5, wgpu::ShaderStages::VERTEX_FRAGMENT),
+            kit::uniform(5, wgpu::ShaderStages::FRAGMENT),
         ],
     })
 }

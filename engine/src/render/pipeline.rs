@@ -1000,7 +1000,7 @@ struct VsOut {
     // Object-space position scaled to world size, and the object's x and y
     // axes in world space: triplanar texturing that moves with the mesh.
     @location(6) obj_p: vec3<f32>,
-    @location(7) @interpolate(flat) obj_x: vec3<f32>,
+    @location(7) @interpolate(flat) obj_x: vec4<f32>, // w carries the missing Z scale
     @location(8) @interpolate(flat) obj_y: vec3<f32>,
     @location(11) surface3: vec4<f32>,
     @location(12) surface4: vec4<f32>,
@@ -1178,8 +1178,8 @@ fn vs_main(v: VsIn) -> VsOut {
     out.lod_fade = v.tint.a;
     out.world_p = world.xyz;
     out.uv = v.uv;
-    out.obj_p = (local + mat.triplanar_offset.xyz) * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
-    out.obj_x = v.m0.xyz;
+    out.obj_p = local * vec3<f32>(length(v.m0.xyz), length(v.m1.xyz), length(v.m2.xyz));
+    out.obj_x = vec4<f32>(v.m0.xyz, length(v.m2.xyz));
     out.obj_y = v.m1.xyz;
     out.surface = v.surface;
     out.surface2 = v.surface2;
@@ -1446,18 +1446,22 @@ fn relief_uv(uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, view_t: vec3<f32>, dep
 // blend (after Ben Golus); maps follow the glTF convention, so the sample
 // v is negated to make +v run up the image like the projected axis.
 fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
-    let ax = normalize(in.obj_x);
+    let ax = normalize(in.obj_x.xyz);
     let ay = normalize(in.obj_y);
     let az = cross(ax, ay);
     let on = vec3<f32>(dot(geo_n, ax), dot(geo_n, ay), dot(geo_n, az));
     var w = pow(abs(on), vec3<f32>(4.0));
     w = w / max(w.x + w.y + w.z, 1e-5);
     let sg = select(vec3<f32>(-1.0), vec3<f32>(1.0), on >= vec3<f32>(0.0));
-    let p = in.obj_p * mat.triplanar.x;
+    // Restore the original projection in the fragment stage. Solid
+    // depth passes share the vertex shader without binding any material.
+    let scale = vec3<f32>(length(in.obj_x.xyz), length(in.obj_y), in.obj_x.w);
+    let obj = in.obj_p + scale * mat.triplanar_offset.xyz;
+    let p = obj * mat.triplanar.x;
     // Precompute gradients once in uniform control flow before skipping low-weight axes.
     let dpx = dpdx(p);
     let dpy = dpdy(p);
-    let q = in.obj_p * TRI_GRAIN_PER_METRE;
+    let q = obj * TRI_GRAIN_PER_METRE;
     let foot = max(length(dpdx(q)), length(dpdy(q)));
     var uvx = vec2<f32>(p.z * sg.x, -p.y);
     var uvy = vec2<f32>(p.x * sg.y, -p.z);
