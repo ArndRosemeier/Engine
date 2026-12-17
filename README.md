@@ -256,6 +256,15 @@ gives diggable ground (see `examples/voxel_destruction`);
 solid pieces; they become physics bodies that hit each other and sink away
 after `keep_seconds`.
 
+**Terrain with several floors.** Existing generators and callers keep
+`height(x, z)`. Use `WorldGenerator::height_with` to find the floor
+under a bridge or the ceiling over a path. For repeated probes at one
+location, `TerrainColumn` caches the base and enumerates floors and
+ceilings from the same density used to generate the rock. Use
+`solid_above(min, max)` for rock extending above the voxel margin.
+See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
+and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
+
 **Huge streamed worlds:** implement `WorldGenerator` (in `engine::stream`):
 `height(x, z)` for the ground, optionally `density(p, ground)` for caves and
 overhangs (with `carved_below(min, max)` saying how deep the caves reach, so

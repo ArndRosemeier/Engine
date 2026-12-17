@@ -79,6 +79,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod column;
+pub(crate) use column::crossings;
+pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
+
 /// Your world: its ground and what stands on it. Called on worker threads,
 /// so it must be cheap to share (`Send + Sync`) and the same input must give
 /// the same output (tiles are rebuilt whenever you come back).
@@ -86,6 +90,14 @@ pub trait WorldGenerator: Send + Sync + 'static {
     /// Ground height in metres at a point. Drawn to the horizon, and the
     /// base of [`Self::density`].
     fn height(&self, x: f32, z: f32) -> f32;
+
+    /// Search this generator's terrain before voxel edits, local cliff
+    /// displacement and placed objects. The default query reads [Self::height].
+    /// Returns None for a missing surface or an invalid range. See
+    /// [TerrainColumn::surfaces] for precision and sampling limits.
+    fn height_with(&self, x: f32, z: f32, query: HeightQuery) -> Option<f32> {
+        TerrainColumn::new(self, x, z).height_with(query)
+    }
 
     /// Solid (positive) or open (negative) at `p`, in metres; `ground` is
     /// [`Self::height`] at `p`. Override for caves, overhangs and arches; the
@@ -116,6 +128,14 @@ pub trait WorldGenerator: Send + Sync + 'static {
     /// hanging a known depth under level land.
     fn carved_below(&self, min: Vec2, max: Vec2) -> Option<f32> {
         let _ = (min, max);
+        None
+    }
+
+    /// Highest solid added by [Self::density] in this horizontal rectangle.
+    /// Like [Self::carved_below] this expands near voxel generation only,
+    /// up to 2 km above the highest ground in the rectangle. Return None
+    /// for unmodified ground or where [StreamSettings::voxel_above] suffices.
+    fn solid_above(&self, _min: Vec2, _max: Vec2) -> Option<f32> {
         None
     }
 
@@ -879,7 +899,7 @@ const CLIFF_REACH_M: f32 = 8.0;
 /// (bare rock and earth, see [`fill_with_ground`]).
 pub const CAVE_BELOW_M: f32 = 2.5;
 
-/// The deepest a generator's caves are followed below the ground (m): a
+/// Maximum extension above or below the terrain in metres. A
 /// wrong answer must not make a column of a thousand chunks.
 const MAX_CARVED: f32 = 2000.0;
 
@@ -912,19 +932,24 @@ fn build_block(
                 }
             }
             // Down to what the generator carves, wherever that lies.
+            let min = Vec2::new(ox, oz);
+            let max = Vec2::new(ox + cw, oz + cw);
             let carved = gen
-                .carved_below(Vec2::new(ox, oz), Vec2::new(ox + cw, oz + cw))
+                .carved_below(min, max)
                 .filter(|c| c.is_finite())
                 .map_or(f32::INFINITY, |c| c.max(lo - MAX_CARVED));
             let bottom = (lo - settings.voxel_below).min(carved);
             let y0 = ((bottom - 2.0 * vs) / cw).floor() as i32;
-            let y1 = ((hi + settings.voxel_above + 2.0 * vs) / cw).floor() as i32;
+            let peak = gen
+                .solid_above(min, max)
+                .filter(|h| h.is_finite())
+                .map_or(hi, |h| h.min(hi + MAX_CARVED));
             let (wide, r) = wide_ground(gen, Vec3::new(ox, 0.0, oz), vs, n, &ground);
             let low = low_from_wide(&wide, n, r);
             let cliff = CliffColumns::find(gen, Vec3::new(ox, 0.0, oz), vs, n, &wide, r);
             // A face pushed out reads ground from up the slope: keep its top.
             let hi = cliff.as_ref().map_or(hi, |c| hi.max(c.top));
-            let y1 = y1.max(((hi + settings.voxel_above + 2.0 * vs) / cw).floor() as i32);
+            let y1 = (((hi + settings.voxel_above).max(peak) + 2.0 * vs) / cw).floor() as i32;
             for cy in y0..=y1 {
                 let origin = Vec3::new(ox, cy as f32 * cw, oz);
                 fill_with_ground(
@@ -2490,14 +2515,8 @@ impl crate::water::WaterTerrain for GenShape<'_> {
     /// up it: a generator's height can be costly (a whole planet's relief),
     /// and a window has a hundred thousand columns.
     fn column(&self, x: f32, z: f32, y_min: f32, y_max: f32, out: &mut Vec<crate::water::Span>) {
-        let ground = self.gen.height(x, z);
-        crate::water::scan_column(
-            |y| self.gen.density(Vec3::new(x, y, z), ground),
-            y_min,
-            y_max,
-            self.scan_step(),
-            out,
-        );
+        let column = TerrainColumn::new(self.gen, x, z);
+        crate::water::scan_column(|y| column.density(y), y_min, y_max, self.scan_step(), out);
     }
 }
 

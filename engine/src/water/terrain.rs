@@ -56,31 +56,18 @@ pub fn scan_column(
     out: &mut Vec<Span>,
 ) {
     let step = step.max(1e-3);
-    let n = (((y_max - y_min) / step).ceil() as usize).max(1);
-    let mut prev_y = y_min;
-    let mut prev_d = density(y_min);
-    let mut open_from: Option<f32> = (prev_d <= 0.0).then_some(y_min);
-    for i in 1..=n {
-        let y = (y_min + i as f32 * step).min(y_max);
-        let d = density(y);
-        let was_open = prev_d <= 0.0;
-        let is_open = d <= 0.0;
-        if was_open != is_open {
-            // Linear zero crossing between the two samples.
-            let t = if (prev_d - d).abs() > 1e-12 {
-                (prev_d / (prev_d - d)).clamp(0.0, 1.0)
-            } else {
-                0.5
-            };
-            let yc = prev_y + (y - prev_y) * t;
-            if is_open {
-                open_from = Some(yc);
-            } else if let Some(floor) = open_from.take() {
-                out.push(Span { floor, ceil: yc });
+    use crate::stream::{crossings, TerrainSurface};
+    let first = density(y_min);
+    let mut open_from = (first <= 0.).then_some(y_min);
+    for hit in crossings(density, y_min, y_max, step, first) {
+        match hit {
+            TerrainSurface::Floor(y) => open_from = Some(y),
+            TerrainSurface::Ceiling(ceil) => {
+                if let Some(floor) = open_from.take() {
+                    out.push(Span { floor, ceil });
+                }
             }
         }
-        prev_y = y;
-        prev_d = d;
     }
     if let Some(floor) = open_from {
         out.push(Span {
