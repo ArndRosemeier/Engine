@@ -818,6 +818,9 @@ mod tests {
             );
             f
         };
+        // Asked in the very frame the field first appears (Enter opened it).
+        assert!(step(true, vec![]));
+        assert!(!step(false, vec![key(Key::Escape)]));
         assert!(!step(false, vec![]));
         assert!(step(true, vec![]));
         assert!(step(false, vec![Event::Text("hi".into())]));

@@ -334,8 +334,11 @@ impl SkinUi<'_> {
     /// Puts the keyboard into the [`SkinUi::text_field`] of this `id` (a chat
     /// line opened by Enter). Call it before the field, in the frame it opens.
     pub fn focus_field(&self, id: impl Hash) {
-        let id = Self::field_id(id).with("edit");
-        self.ctx.memory_mut(|m| m.request_focus(id));
+        // Kept for the field, which takes it after its editor is made: a
+        // request made before would be dropped by egui in the first frame
+        // of the field's layer (a sizing pass, where nothing takes focus).
+        let want = Self::field_id(id).with("want-focus");
+        self.ctx.data_mut(|d| d.insert_temp(want, true));
     }
 
     fn field_id(id: impl Hash) -> Id {
@@ -416,6 +419,13 @@ impl SkinUi<'_> {
                 ui.add_sized(size, edit)
             })
             .inner;
+        if self
+            .ctx
+            .data_mut(|d| d.remove_temp::<bool>(id.with("want-focus")))
+            == Some(true)
+        {
+            out.request_focus();
+        }
         self.ctx.move_to_top(out.layer_id);
         FieldHit {
             changed: out.changed(),
