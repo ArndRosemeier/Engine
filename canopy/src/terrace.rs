@@ -53,7 +53,12 @@ impl Ring {
         }) && !clear(self.center)
     }
 
-    pub fn build(&mut self, deck: &mut Mesh, w: &mut Works, id: usize) -> EngineResult<()> {
+    pub fn build(
+        &mut self,
+        deck: &mut Mesh,
+        mut works: Option<&mut Works>,
+        id: usize,
+    ) -> EngineResult<()> {
         self.mouths
             .sort_by(|a, b| angle(a[0] - self.center).total_cmp(&angle(b[0] - self.center)));
         let inside = |p: Vec3| self.center + (p - self.center).normalize() * self.inner;
@@ -88,10 +93,17 @@ impl Ring {
                 inner.push(inside(p));
                 slab(deck, [inside(p), p, q, inside(q)], false)?;
             }
+            let Some(w) = works.as_deref_mut() else {
+                continue;
+            };
             rail(w, &rim)?;
             for k in (0..steps).step_by(4) {
                 let dir = (rim[k] - self.center).normalize();
-                support(&mut w.frame, self.center, rim[k], dir, k % 12 == 0)?;
+                if w.design.style == crate::Style::Arbor {
+                    crate::wood::bough(&mut w.frame, self.center, rim[k], dir)?;
+                } else {
+                    support(&mut w.frame, self.center, rim[k], dir, k % 12 == 0)?;
+                }
                 if k % 8 == 0 {
                     w.ivy.hang(&rim[k..=k + 4], dir);
                 }
@@ -99,6 +111,7 @@ impl Ring {
             self.bays(w, id, i, start, sweep)?;
             life::border(w, self.center, &rim)?;
         }
+        let Some(w) = works else { return Ok(()) };
         inner.push(inner[0]);
         rail(w, &inner)?;
         self.inlay(w)?;
@@ -127,7 +140,10 @@ impl Ring {
             let dir = radial(a);
             let center = self.center + dir * (self.inner + 11.).max(26.);
             let style = 17 * id + arc * 3 + j;
-            if id == COURT || (id >= 2 && style % 4 == 1) {
+            if w.design.style == crate::Style::Arbor {
+                w.aisles.push((self.lane(a), center + dir * 5.8));
+                crate::wood::bower(w, center, dir, style)?;
+            } else if id == COURT || (id >= 2 && style % 4 == 1) {
                 crate::spire::needle(
                     w,
                     center,
