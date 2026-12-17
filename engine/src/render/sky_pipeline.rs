@@ -54,8 +54,11 @@ pub struct SkyUniforms {
     /// Per moon, in the order of `moons`: (normal of its path's plane,
     /// debris ribbon width in radians).
     pub moon_path: [[f32; 4]; crate::sky::MAX_MOONS],
-    /// Per moon: (debris density 0..1, cracks 0..1, unused, unused).
+    /// Per moon: (debris density 0..1, cracks 0..1, core glow 0..1,
+    /// rubble shed from the torn side 0..1).
     pub moon_broken: [[f32; 4]; crate::sky::MAX_MOONS],
+    /// Per moon: (colour of its core's glow, unused).
+    pub moon_core: [[f32; 4]; crate::sky::MAX_MOONS],
     /// Physically based atmosphere ([`crate::atmosphere`]): x 1 while the
     /// sky reads the sky-view table, yzw unused.
     pub atmo: [f32; 4],
@@ -128,6 +131,7 @@ impl SkyUniforms {
             moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
             moon_path: [[0.0; 4]; crate::sky::MAX_MOONS],
             moon_broken: [[0.0; 4]; crate::sky::MAX_MOONS],
+            moon_core: [[0.0; 4]; crate::sky::MAX_MOONS],
             atmo: [0.0; 4],
             atmo_sun: [0.0; 4],
             atmo_beta: [0.0; 4],
@@ -219,7 +223,9 @@ impl SkyUniforms {
             self.moon_glow[i] = [v.radius / crate::sky::MOON_RADIUS, v.light, v.moon.lit, 0.0];
             let n = v.path_normal;
             self.moon_path[i] = [n.x, n.y, n.z, v.debris_width];
-            self.moon_broken[i] = [v.debris, v.cracks, 0.0, 0.0];
+            self.moon_broken[i] = [v.debris, v.cracks, v.glow, v.shed];
+            let g = v.glow_color;
+            self.moon_core[i] = [g.x, g.y, g.z, 0.0];
         }
         self.moon_info = [
             seeded.len().min(crate::sky::MAX_MOONS) as f32,
@@ -506,6 +512,7 @@ struct SkyUniforms {
     moon_glow: array<vec4<f32>, 4>,
     moon_path: array<vec4<f32>, 4>,
     moon_broken: array<vec4<f32>, 4>,
+    moon_core: array<vec4<f32>, 4>,
     atmo: vec4<f32>,
     atmo_sun: vec4<f32>,
     atmo_beta: vec4<f32>,
@@ -883,17 +890,27 @@ fn moonlit_cloud(direction: vec3<f32>, shade: f32, edge: f32) -> vec3<f32> {
 fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> vec3<f32> {
     var layer = vec3<f32>(0.0);
     var cover = 0.0;
+    var halo = vec3<f32>(0.0);
     for (var i = 0; i < i32(s.moon_info.x); i++) {
         let m = s.moons[i * 3];
         let moon_r = m.w;
         let dir = m.xyz;
         let cos_m = dot(direction, dir);
         let cracks = s.moon_broken[i].y;
+        // The core's light by night, a faint ghost of it by day.
+        let glow = s.moon_broken[i].z * mix(0.2, 1.0, smoothstep(0.3, 1.5, s.moon_bright));
+        let core_col = s.moon_core[i].rgb;
+        let bright = s.moons[i * 3 + 1].w;
+        if glow > 0.0 {
+            // The burning core's halo: bright close round the disc, a wide
+            // faint glow beyond it.
+            let out = max(acos(clamp(cos_m, -1.0, 1.0)) / moon_r - 0.9, 0.0);
+            halo += core_col * glow * bright * (0.32 * exp(-out * 2.6) + 0.06 * exp(-out * 0.45));
+        }
         if cos_m <= cos(moon_r * (1.05 + 0.4 * cracks)) {
             continue;
         }
         let sun_side = s.moons[i * 3 + 1].xyz;
-        let bright = s.moons[i * 3 + 1].w;
         let tint = s.moons[i * 3 + 2].rgb;
         let seed = s.moons[i * 3 + 2].w * 13.7;
         let m_right = normalize(cross(dir, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-5, 0.0, 0.0));
@@ -905,6 +922,10 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         var bevel = 0.0;
         var fissure = 0.0;
         var rock = 1.0;
+        // Where plates broke away inside the core, the moon's inside lies bare.
+        var inner = 0.0;
+        // How strongly the core's light comes through the fissures here.
+        var burn = 0.0;
         if cracks > 0.0 {
             // Fixed in lunar coordinates. Distort both fracture scales with
             // the same strata so the outlines and their highlights agree.
@@ -919,11 +940,15 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let forward = dot(centre, axis);
             let bite = smoothstep(0.28, 0.92, forward);
             let fate = hash21(v.yz + vec2<f32>(seed, 3.0));
-            let exposed = length(centre) > 1.0 - cracks * (0.21 + 0.36 * bite);
+            // A burning core has torn a deeper wound open.
+            let exposed = length(centre) > 1.0 - cracks * (0.21 + (0.36 + 0.3 * glow) * bite);
             if exposed {
                 let piece = 1.0 - smoothstep(1.0, 1.07 + 0.32 * cracks * bite, mr2);
                 let detached = smoothstep(0.0, 0.042 * cracks, v.x);
                 m_disc = piece * detached * select(1.0, 0.0, fate < cracks * (0.30 + 0.68 * bite));
+                if glow > 0.0 {
+                    inner = (1.0 - m_disc) * (1.0 - smoothstep(0.80, 0.87, mr2));
+                }
             }
             // A few deep fissures across the face, finer cracks off them.
             let big = plates(broken * 1.6 + vec2<f32>(seed * 0.3 + 5.0, seed));
@@ -934,6 +959,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             // narrow across the intact hemisphere.
             let damage = smoothstep(-0.74, 0.44, dot(mp, axis) + 0.18 * grain.x);
             fissure = max(deep, fine) * cracks * mix(0.22, 1.0, damage);
+            burn = fissure * (0.2 + 1.4 * damage * damage);
             let slope = dot(mp - centre, vec2<f32>(dot(sun_side, m_right), dot(sun_side, m_up)));
             let lip = smoothstep(-0.075, 0.075, slope);
             bevel = (1.0 - smoothstep(0.0, 0.10, big.x)) * (1.0 - deep) * cracks
@@ -942,14 +968,19 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let pit = length(broken - centre) * 4.5;
             let bowl = 1.0 - smoothstep(0.06, 0.29, pit);
             let rim = 1.0 - smoothstep(0.0, 0.085, abs(pit - 0.26));
-            let scar = (rim * (0.06 + 0.34 * lip) - bowl * 0.33) * smoothstep(0.32, 0.85, fate);
+            let scar = (rim * (0.06 + 0.34 * lip) - bowl * 0.33) * smoothstep(0.62, 0.95, fate);
             rock += cracks * (scar + dot(grain, vec2<f32>(0.29, 0.16)) + 0.15 * (fate - 0.5));
         }
         let m_n = mp.x * m_right + mp.y * m_up - sqrt(max(0.0, 1.0 - mr2)) * dir;
         let m_lit = smoothstep(-0.04, 0.12, dot(m_n, sun_side));
         let maria = smoothstep(0.05, 0.45, pnoise(mp * 1.7 + vec2<f32>(3.1 + seed, 7.4)) * 0.7 + pnoise(mp * 3.9 + vec2<f32>(1.3, 2.9 + seed)) * 0.3);
         let craters = smoothstep(0.35, 0.7, pnoise(mp * 6.0 + vec2<f32>(5.7 + seed, 0.4))) * 0.14;
-        let albedo = (1.0 - maria * (0.38 + 0.19 * cracks)) * (1.0 - craters) * max(0.2, rock);
+        // A broken moon's face is pocked with sharp craters, big and small,
+        // shadowed on the sun's side and rimmed on the other.
+        let sun2 = vec2<f32>(dot(sun_side, m_right), dot(sun_side, m_up));
+        let pock = (crater_field(mp * 5.0 + vec2<f32>(seed, 1.0), sun2)
+            + 0.6 * crater_field(mp * 13.0 + vec2<f32>(2.0, seed), sun2)) * cracks;
+        let albedo = (1.0 - maria * (0.38 + 0.19 * cracks)) * (1.0 - craters) * max(0.2, rock) * max(0.3, 1.0 + pock);
         // Keep the solar terminator but roll off the light across the sphere.
         let shading = mix(1.0, 0.36 + 0.81 * sqrt(clamp(dot(m_n, sun_side), 0.0, 1.0)), cracks);
         let m_col = vec3<f32>(0.92, 0.9, 0.85) * tint * albedo * (m_lit * shading + 0.006) * bright
@@ -958,12 +989,36 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         // keeps a little relief on the unlit face.
         let relief = vec3<f32>(0.50, 0.63, 0.82) * bright
             * (0.042 * cracks * albedo + 0.65 * bevel * m_lit);
-        layer = mix(layer, (m_col + relief) * (1.0 - fissure), m_disc);
-        cover = max(cover, m_disc);
+        // The burning core shows through the fissures, lit side or dark.
+        let surface = (m_col + relief) * (1.0 - fissure) + core_col * bright * glow * burn * 4.0;
+        var bare = vec3<f32>(0.0);
+        if inner > 0.0 {
+            // The inside: a smaller sphere of dark rock, lit by the sun, run
+            // through with glowing veins that burn brighter towards its heart.
+            let ri2 = 0.87;
+            let in_n = normalize((mp.x * m_right + mp.y * m_up) / sqrt(ri2)
+                - sqrt(max(0.0, 1.0 - mr2 / ri2)) * dir);
+            let in_lit = smoothstep(-0.05, 0.4, dot(in_n, sun_side));
+            let depth_in = smoothstep(0.0, 0.5, 1.0 - sqrt(min(mr2 / ri2, 1.0)));
+            // Broken veins, not a net: warped plate borders, cut by noise.
+            let warp = mp * 3.3 + vec2<f32>(pnoise(mp * 6.0 + seed), pnoise(mp * 6.0 - seed)) * 0.3;
+            let vein = (1.0 - smoothstep(0.0, 0.04, plates(warp + vec2<f32>(seed * 1.3, 2.0)).x))
+                * smoothstep(-0.1, 0.35, pnoise(mp * 4.0 + vec2<f32>(seed, 8.0)));
+            // Rough rock in the light, not a smooth glowing ball.
+            let rough = 0.55 + 0.45 * smoothstep(-0.4, 0.5, pnoise(mp * 17.0 + vec2<f32>(seed, 3.0)))
+                * (0.7 + 0.3 * pnoise(mp * 41.0 - vec2<f32>(seed, 1.0)));
+            let heat = glow * rough * (0.3 + vein * (0.8 + 0.8 * depth_in) + 2.2 * depth_in * depth_in);
+            bare = vec3<f32>(0.30, 0.30, 0.34) * tint * bright * 0.2 * in_lit + core_col * bright * heat * 2.2;
+        }
+        let piece_cover = m_disc + inner;
+        let piece_col = select(surface, (surface * m_disc + bare * inner) / max(piece_cover, 1e-4), inner > 0.0);
+        layer = mix(layer, piece_col, piece_cover);
+        cover = max(cover, piece_cover);
     }
     let shown = s.moon_bright * (1.0 - s.overcast) * smoothstep(-0.01, 0.02, direction.y);
     // The dark side of a moon hides the stars and sky glow behind it a little.
-    return color_in * (1.0 - cover * 0.5 * shown) + layer * shown + stars * (1.0 - cover);
+    return color_in * (1.0 - cover * 0.5 * shown) + (layer + halo * (1.0 - cover)) * shown
+        + stars * (1.0 - cover);
 }
 
 // Voronoi plates for a broken moon: x the distance to the nearest plate
@@ -991,6 +1046,37 @@ fn plates(p: vec2<f32>) -> vec3<f32> {
     return vec3<f32>((second - best) * 0.5, cell);
 }
 
+// Craters over a moon's face, one chance per cell of `p`: a bowl shadowed
+// on the side that faces the sun (its wall hides the floor) and a lit rim
+// on the far side. Returns a change of brightness, about -0.4..0.3.
+fn crater_field(p: vec2<f32>, sun2: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let sd = sun2 / max(length(sun2), 1e-4);
+    var shade = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y));
+            let h = hash21(i + o + 41.7);
+            if h < 0.45 {
+                continue;
+            }
+            let c = o + vec2<f32>(hash21(i + o + 3.1), hash21(i + o + 9.4)) * 0.6 + 0.2;
+            let rad = 0.18 + 0.32 * hash21(i + o + 23.9) * hash21(i + o + 5.5);
+            let q = (f - c) / rad;
+            let d = length(q);
+            if d > 1.3 {
+                continue;
+            }
+            let toward = dot(q / max(d, 1e-4), sd);
+            let bowl = 1.0 - smoothstep(0.55, 0.95, d);
+            let rim = smoothstep(0.75, 0.95, d) * (1.0 - smoothstep(0.95, 1.25, d));
+            shade += bowl * (-0.08 - 0.32 * max(toward, 0.0)) + rim * 0.28 * max(-toward, 0.0);
+        }
+    }
+    return shade;
+}
+
 // Centre of a plate from `plates`, back in disc coordinates.
 fn plate_centre(v: vec3<f32>, seed: f32) -> vec2<f32> {
     let c = v.yz + vec2<f32>(hash21(v.yz), hash21(v.yz + 17.3)) * 0.8 + 0.1;
@@ -999,28 +1085,35 @@ fn plate_centre(v: vec3<f32>, seed: f32) -> vec2<f32> {
 
 // One shard per cell of `g` (cells along and across the ribbon), present
 // with probability `chance`: an angular fragment lit from the sun.
-fn debris_shard(g: vec2<f32>, salt: f32, chance: f32, size: f32, direction: vec3<f32>, nrm: vec3<f32>, sun: vec3<f32>) -> f32 {
+// `spin` turns each shard over time (radians per second at most): a
+// tumbling stone whose facets catch the light in turn. Returns (light,
+// coverage): coverage lets a stone hide what lies behind it.
+fn debris_shard(g: vec2<f32>, salt: f32, chance: f32, size: f32, spin: f32, direction: vec3<f32>, nrm: vec3<f32>, sun: vec3<f32>) -> vec2<f32> {
     let cell = floor(g);
     let h = hash21(cell + vec2<f32>(salt, 7.0));
     if h >= chance {
-        return 0.0;
+        return vec2<f32>(0.0);
     }
     let pos = vec2<f32>(hash21(cell + 1.7 + salt), hash21(cell + 4.3 + salt)) * 0.36 + 0.32;
     let r = (0.06 + 0.24 * hash21(cell + 9.9 + salt) * hash21(cell + 3.3)) * size;
     let q = (fract(g) - pos) / r;
+    // The outline turns as the stone tumbles; the light still comes from the sun.
+    let turn = spin * s.time * (hash21(cell + salt + 8.1) - 0.5);
+    let qt = vec2<f32>(q.x * cos(turn) - q.y * sin(turn), q.x * sin(turn) + q.y * cos(turn));
     let tilt = hash21(cell + salt + 5.2) - 0.5;
-    let u = q.x + tilt * q.y;
-    let v = q.y - tilt * q.x;
+    let u = qt.x + tilt * qt.y;
+    let v = qt.y - tilt * qt.x;
     let rr = max(abs(u) + 0.36 * abs(v), abs(v * 1.42 + u * 0.32) + 0.22 * abs(u));
     if rr >= 1.0 {
-        return 0.0;
+        return vec2<f32>(0.0);
     }
     let e_along = normalize(cross(nrm, direction) + vec3<f32>(1e-6));
     let e_across = cross(direction, e_along);
     let n3 = q.x * e_along + q.y * e_across - sqrt(max(0.0, 1.0 - rr * rr)) * direction;
     let lit = smoothstep(-0.15, 0.35, dot(normalize(n3), sun));
     let facet = select(0.48, 1.0, v > u * tilt);
-    return (1.0 - smoothstep(0.75, 1.0, rr)) * (lit * facet + 0.045) * (0.5 + hash21(cell + 2.2 + salt));
+    let edge = 1.0 - smoothstep(0.75, 1.0, rr);
+    return vec2<f32>(edge * (lit * facet + 0.045) * (0.5 + hash21(cell + 2.2 + salt)), edge);
 }
 
 // The debris of a broken moon: a ribbon of dust and tumbling shards along
@@ -1032,6 +1125,7 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
     // Full at night, a ghost of itself by day.
     let night = smoothstep(0.3, 1.5, s.moon_bright);
     var add = vec3<f32>(0.0);
+    var block = 0.0;
     for (var i = 0; i < i32(s.moon_info.x); i++) {
         let density = s.moon_broken[i].x;
         if density <= 0.0 {
@@ -1076,22 +1170,53 @@ fn draw_debris(color_in: vec3<f32>, direction: vec3<f32>) -> vec3<f32> {
             let coarse = m.w * 0.9;
             let boulder = m.w * 2.2;
             shard = debris_shard(vec2<f32>(along, off) / grit, seed * 1.7 + 3.0,
-                (core * 0.6 + veil * 0.3) * thin, 0.7, direction, nrm, sun) * 1.3;
+                (core * 0.6 + veil * 0.3) * thin, 0.7, 0.0, direction, nrm, sun).x * 1.3;
             shard = max(shard, debris_shard(vec2<f32>(along, off) / fine, seed * 3.1,
-                veil * thin * 0.45, 0.8, direction, nrm, sun));
+                veil * thin * 0.45, 0.8, 0.0, direction, nrm, sun).x);
             shard = max(shard, debris_shard(vec2<f32>(along, off) / coarse, seed * 5.3 + 11.0,
-                veil * thin * (0.3 + 0.6 * near), 1.0, direction, nrm, sun));
+                veil * thin * (0.3 + 0.6 * near), 1.0, 0.0, direction, nrm, sun).x);
             shard = max(shard, debris_shard(vec2<f32>(along, off) / boulder, seed * 7.9 + 23.0,
-                veil * thin * near * 0.8, 1.0, direction, nrm, sun));
+                veil * thin * near * 0.8, 1.0, 0.0, direction, nrm, sun).x);
         }
         // Dust scatters most opposite the sun, like the moon's own phase.
         let phase = 0.35 + 0.65 * (1.0 - dot(direction, sun)) * 0.5;
         let bright = s.moons[i * 3 + 1].w;
-        add += vec3<f32>(0.82, 0.87, 0.97) * tint * bright * (dust * 0.8 * phase + shard * night * night);
+        let shed = s.moon_broken[i].w;
+        var rubble = vec2<f32>(0.0);
+        var embers = 0.0;
+        if shed > 0.0 && night > 0.001 {
+            // Rubble pouring from the torn side (along > 0 faces the wound):
+            // from the limb out over some ten radii, widening as it goes,
+            // drifting slowly away from the moon.
+            let r = m.w;
+            let out = along / r;
+            let reach = smoothstep(0.75, 1.35, out) * exp(-max(out - 1.35, 0.0) / 6.0);
+            let sw = r * (0.5 + 0.13 * max(out, 0.0));
+            let xs = (off - r * 0.25 * pnoise(vec2<f32>(along * 3.0, seed + 9.0))) / sw;
+            let lane = exp(-xs * xs / 0.45) * reach * shed;
+            let flow = along - s.time * r * 0.02;
+            let small = mix(1.0, 0.55, clamp(out / 10.0, 0.0, 1.0));
+            let big = debris_shard(vec2<f32>(flow, off) / (r * 0.6), seed * 2.3 + 41.0,
+                lane * exp(-max(out - 1.35, 0.0) / 3.0), small * 2.6, 0.25, direction, nrm, sun);
+            let mid = debris_shard(vec2<f32>(flow, off) / (r * 0.24), seed * 4.1 + 53.0,
+                lane * 0.85, small * 1.8, 0.4, direction, nrm, sun);
+            let grain = debris_shard(vec2<f32>(flow, off) / (r * 0.09), seed * 6.7 + 67.0,
+                lane * 0.9, 1.3, 0.0, direction, nrm, sun);
+            rubble = vec2<f32>(max(max(big.x, mid.x), grain.x * 0.8), max(big.y, mid.y * 0.85));
+            // A burning core lights the dust where it leaves the wound.
+            embers = s.moon_broken[i].z * lane * exp(-max(out - 1.0, 0.0) / 1.8)
+                * (0.6 + 0.4 * streak);
+        }
+        let lit = vec3<f32>(0.82, 0.87, 0.97) * tint * bright;
+        // Stones in the stream hide the dust, the ribbon and the stars behind them.
+        add = add * (1.0 - rubble.y)
+            + lit * ((dust * 0.8 * phase + shard * night * night) * (1.0 - rubble.y) + rubble.x * night * night)
+            + s.moon_core[i].rgb * bright * embers * 0.35 * (1.0 - rubble.y);
+        block = max(block, rubble.y * night);
     }
     // Behind thick overcast, gone.
     let shown = mix(0.2, 1.0, night) * (1.0 - s.overcast) * smoothstep(-0.01, 0.03, direction.y);
-    return color_in + add * shown;
+    return color_in * (1.0 - block * 0.9 * shown) + add * shown;
 }
 
 
@@ -1411,6 +1536,7 @@ pub fn create_sky_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) 
         moon_glow: [[0.0; 4]; crate::sky::MAX_MOONS],
         moon_path: [[0.0; 4]; crate::sky::MAX_MOONS],
         moon_broken: [[0.0; 4]; crate::sky::MAX_MOONS],
+        moon_core: [[0.0; 4]; crate::sky::MAX_MOONS],
         atmo: [0.0; 4],
         atmo_sun: [0.0; 4],
         atmo_beta: [0.0; 4],
