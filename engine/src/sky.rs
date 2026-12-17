@@ -94,6 +94,18 @@ pub struct MoonSpec {
     /// (`brightness`): a moon that should catch the eye without lighting
     /// the night like day.
     pub shine: f32,
+    /// A broken moon's core still burning: 0 none .. 1 bright. Its light
+    /// shows through the fissures and the torn-open side (where the inside
+    /// of the moon lies bare), on the dark side as well as the lit one, and
+    /// as a halo round the disc. Only drawn in the sky, not cast on the land.
+    pub glow: f32,
+    /// Colour of that light (linear RGB).
+    pub glow_color: Vec3,
+    /// A stream of rubble pouring from the torn side along its path: 0
+    /// none .. 1 thick. Boulders near the wound (with a lit and a dark side,
+    /// hiding what is behind them), smaller and denser farther out,
+    /// drifting slowly away from the moon and tumbling as they go.
+    pub shed: f32,
 }
 
 impl Default for MoonSpec {
@@ -109,6 +121,9 @@ impl Default for MoonSpec {
             debris: 0.0,
             debris_width_deg: 6.0,
             shine: 1.0,
+            glow: 0.0,
+            glow_color: Vec3::new(0.75, 0.86, 1.0),
+            shed: 0.0,
         }
     }
 }
@@ -163,6 +178,21 @@ impl MoonSpec {
         self
     }
 
+    /// A broken moon whose core still burns: `glow` (0..1) of `color`
+    /// through its fissures and its torn side, and a halo round it.
+    pub fn glowing(mut self, glow: f32, color: crate::color::Color) -> Self {
+        self.glow = glow;
+        self.glow_color = color.to_vec3();
+        self
+    }
+
+    /// A stream of rubble (0..1) pouring from the torn side of a broken
+    /// moon along its path, drifting away and tumbling.
+    pub fn shedding(mut self, shed: f32) -> Self {
+        self.shed = shed;
+        self
+    }
+
     pub fn validate(&self) -> crate::error::EngineResult<()> {
         let ok = |v: f32, lo: f32, hi: f32| v.is_finite() && (lo..=hi).contains(&v);
         if !ok(self.size, 0.1, 8.0)
@@ -176,11 +206,15 @@ impl MoonSpec {
             || !ok(self.debris, 0.0, 1.0)
             || !ok(self.debris_width_deg, 1.0, 30.0)
             || !ok(self.shine, 0.0, 20.0)
+            || !ok(self.glow, 0.0, 1.0)
+            || !self.glow_color.is_finite()
+            || self.glow_color.min_element() < 0.0
+            || !ok(self.shed, 0.0, 1.0)
         {
             return Err(crate::error::EngineError::InvalidValue(
                 "moon out of range (size 0.1..8, period 0.1..10000 days, tilt -80..80, \
-                 brightness 0..10, cracks and debris 0..1, debris width 1..30 degrees, \
-                 shine 0..20)"
+                 brightness 0..10, cracks, debris, glow and shed 0..1, debris width 1..30 \
+                 degrees, shine 0..20, colours not negative)"
                     .into(),
             ));
         }
@@ -217,6 +251,9 @@ impl MoonSpec {
             debris: self.debris,
             debris_width: self.debris_width_deg.to_radians(),
             shine: self.shine,
+            glow: self.glow,
+            glow_color: self.glow_color,
+            shed: self.shed,
         }
     }
 }
@@ -245,6 +282,12 @@ pub struct MoonView {
     pub debris_width: f32,
     /// See [`MoonSpec::shine`].
     pub shine: f32,
+    /// See [`MoonSpec::glow`].
+    pub glow: f32,
+    /// See [`MoonSpec::glow_color`].
+    pub glow_color: Vec3,
+    /// See [`MoonSpec::shed`].
+    pub shed: f32,
 }
 
 /// Weather as the sky sees it.
@@ -467,6 +510,9 @@ pub fn sky_lighting(sun: Vec3, moon: Moon, wx: SkyWeather) -> SkyLighting {
         debris: 0.0,
         debris_width: 0.1,
         shine: 1.0,
+        glow: 0.0,
+        glow_color: Vec3::ONE,
+        shed: 0.0,
     };
     sky_lighting_moons(sun, &[view], wx)
 }

@@ -5,6 +5,7 @@
 //! agree.
 
 mod crest;
+mod fallen;
 
 use super::rng::Rng;
 use super::town::Crest;
@@ -4565,6 +4566,11 @@ fn mesh_of(
     }
     if b.trade == "ruler" {
         seat_of_rule(&mut o, b, &s, detail);
+    }
+    if let Some(fall) = b.style.ruin.and_then(|r| r.fall) {
+        if b.form != BuildingForm::Burrow {
+            fallen::fall_in(&mut o, b, &s, &fall);
+        }
     }
     if dress {
         rising_damp(&mut o.m, b.ground_y - origin[1]);

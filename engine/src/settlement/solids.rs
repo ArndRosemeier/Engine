@@ -298,6 +298,7 @@ pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &
             f.kind,
             K::Stair
                 | K::Well
+                | K::Fallen
                 | K::Door
                 | K::Rail
                 | K::Hearth

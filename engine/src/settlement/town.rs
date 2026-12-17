@@ -680,6 +680,35 @@ pub struct Style {
     pub band: Option<Rgb>,
     /// A ragged hide awning of this colour on poles over its door.
     pub awning: Option<Rgb>,
+    /// Left to ruin: worn, littered and perhaps fallen in (none for a lived-in building).
+    pub ruin: Option<Ruin>,
+}
+
+/// A building long abandoned. Its inside ([`super::interior`]) gathers damp,
+/// loses plaster and boards and is littered with what fell; where its roof
+/// fell in ([`RoofFall`]) the hole goes through the roof and down through
+/// the floors it broke, with the wreck heaped on the floor that held.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ruin {
+    /// How far gone it is, 0..1.
+    pub decay: f64,
+    /// Where the roof fell in, if it did.
+    pub fall: Option<RoofFall>,
+}
+
+/// A hole where the roof fell in: a rectangle in the building's frame (a
+/// along the front, b into the plot, from the footprint's middle).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoofFall {
+    /// Its middle.
+    pub a: f64,
+    pub b: f64,
+    /// Half its size along a and along b.
+    pub ha: f64,
+    pub hb: f64,
+    /// How many floors under the roof it broke through as well (0: the
+    /// roof and the top storey's ceiling only).
+    pub floors: usize,
 }
 
 /// A crested building's stonework and ornament.
