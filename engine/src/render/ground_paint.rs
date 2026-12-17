@@ -160,7 +160,7 @@ fn sw_noise(p: vec2<f32>, seed: u32) -> f32 {
 // in a line.
 fn sward_green(at: vec2<f32>, cover: f32, leafy: f32, dry: vec3<f32>, seed: u32) -> vec3<f32> {
     let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
-    let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
+    let green = mix(vec3<f32>(0.12, 0.29, 0.075), vec3<f32>(0.25, 0.38, 0.12), broad);
     return mix(dry, green, smoothstep(0.0, 1.0, cover) * leafy);
 }
 
