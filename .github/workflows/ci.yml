@@ -260,6 +260,9 @@ jobs:
           WATERFALL_VIEW: tour
         run: python3 tools/verify.py waterfall --frames 15 --shots 3,6,9,12 --width 640 --height 360
 
+      - name: "signposts (Signposts in the style of the people nearby, lettered with r)"
+        run: python3 tools/verify.py signposts --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

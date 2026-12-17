@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.403 (2026-12-17)
+
+- Road signposts in the style of the people who live nearby, lettered with real names and distances
+
 ## 0.402 (2026-12-17)
 
 - A text field asked for the keyboard in the frame it first appears keeps it (the party chat line opened by Enter).

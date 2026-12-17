@@ -1231,6 +1231,42 @@ storey (`route`, in straight legs round the furniture). The pose names are in
 `examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`; with
 `VILLAGE_VIEW=inn VILLAGE_HOUR=20` the inn of an evening).
 
+**Signposts (road signs of the people nearby):** a post with one lettered
+board per way, each pointing down its road and carrying the place's name
+and how far it is: `settlement::signpost::signpost(&style, &arms, seed)`
+with `SignArm::new("Wayfarer's Rest", "300 paces", yaw_deg)` per way (1 to
+6; yaw 0 points down +Z, 90 down +X). It returns a `Signpost`: `meshes`
+(the post and boards in texgen materials, and the lettered faces on their
+own strip texture), `lights` (braziers, lanterns and glowing letters: where
+to put a lamp or flames, `SignLightKind`), `solid` (one box to collide with)
+and `height`. Spawn the meshes at the post's foot without yaw: the boards
+carry the directions. How a signpost looks is data (`SignStyle`, serde):
+the post (`PostShape`: square, round, obelisk, monolith, pipe, trunk), the
+boards (`BoardShape`: arrow, round, leaf, plate, bark, fishtail; wood,
+metal or stone, painted or bare, tilted), the lettering (`SignFont`, ten
+open-licence faces from Roman capitals to runes and blackletter;
+`Finish`: carved, painted, burnt, inlaid metal, glowing), what crowns it
+(`SignCap`: a pyramid, a little roof, a skull, a brazier, a lantern, a
+leaf, a crystal...), what stands at its foot (`SignFoot`: a block, a cairn,
+steps, bones, roots) and what hangs on it (`Trinket`: iron bands, rags,
+flowers, gears, vines, rope), and how weathered it is (`age`: paint chips,
+grime towards the edges). Board length follows the name; long names
+shrink a little before the board grows past `max_length`. Ten styles are
+built in, `SignStyle::preset(name)` (`preset_names()`): `oak_fingerpost`
+(a village's painted oak), `hedge_post` (round green boards under a
+shingle hat), `war_stone` (iron plates on a red monolith, skull on top),
+`pipe_post` (driftwood on a copper pipe, stencilled), `flame_obelisk`
+(bronze on basalt, a brazier), `silver_leaf` (leaf boards inlaid in
+silver), `living_tree` (bark boards burnt into a trunk, a lantern),
+`bronze_stele` (runes on bronze), `tusk_monolith` (a giant's rough
+plank and tusks) and `lichen_slate` (slate with glowing letters, a
+crystal). Fire, lantern glass and glowing letters always glow; light their
+`lights` by night as the game likes. Lettering and texgen take a few milliseconds per sign: build
+them on a worker and hand the meshes over (`Mesh::prepare`). See
+`examples/signposts` (`SIGNPOSTS_STYLE=<name>` for a close look,
+`SIGNPOSTS_HOUR` for the time of day). The fonts' licence is
+`engine/assets/fonts/OFL.txt`.
+
 **Small life (butterflies, songbirds, fireflies, midges, moths):**
 `Critters` keeps a ring of the world round the player alive. Tell it the
 ground and what grows where (`CritterGround`: `height` and a `Habitat`:
@@ -2696,6 +2732,7 @@ cargo run --release -p <name>
 | `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
 | `great_tree` | Walk or fly through a city of crystal terraces and bridges |
 | `waterfall` | Three GPU-animated waterfalls with spray and plunge pools |
+| `signposts` | Signposts in the style of the people nearby, lettered with real names and distances |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
