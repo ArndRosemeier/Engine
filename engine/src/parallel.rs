@@ -134,12 +134,17 @@ pub(crate) fn take_pool_trace() -> PoolTrace {
     std::mem::take(&mut *POOL_TRACE.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Give the calling thread the frame's priority: the main thread and the
-/// frame's own threads run one step above normal (Windows), so no thread
-/// that loads or builds, in the game or in another program, takes their
-/// core for a time slice (15 to 30 ms, a visible hitch) while all cores
-/// are busy. `ENGINE_FRAME_PRIORITY=normal` leaves the priority alone.
-pub(crate) fn frame_thread_priority() {
+/// Mark the calling thread as one of the frame's threads (the main thread,
+/// the drawing thread, the frame pools' workers). Two things follow.
+///
+/// Priority: it runs one step above normal (Windows), so no thread that
+/// loads or builds, in the game or in another program, takes its core for
+/// a time slice (15 to 30 ms, a visible hitch) while all cores are busy.
+/// `ENGINE_FRAME_PRIORITY=normal` leaves the priority alone.
+///
+/// Cores: it keeps to one hardware thread of every core
+/// ([`frame_cores`]), so two of the frame's threads never share a core.
+pub(crate) fn frame_thread() {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on =
         *ON.get_or_init(|| crate::env::text("ENGINE_FRAME_PRIORITY").as_deref() != Some("normal"));
@@ -155,6 +160,134 @@ pub(crate) fn frame_thread_priority() {
     }
     #[cfg(not(windows))]
     let _ = on;
+    #[cfg(windows)]
+    if let Some(cores) = frame_cores() {
+        // SAFETY: changes only where the current thread may run; the mask
+        // names processors this process is allowed on.
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
+            SetThreadAffinityMask(GetCurrentThread(), cores.mask);
+        }
+    }
+}
+
+/// The fewest cores a machine needs before the frame's threads keep to one
+/// hardware thread each: the drawing thread, the game's thread and their
+/// helpers are up to eight, and on fewer cores than six they would crowd
+/// (six is what was measured).
+const FRAME_CORES_AT_LEAST: u32 = 6;
+
+/// Where the frame's threads run: one hardware thread of every core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameCores {
+    /// One bit per logical processor the frame's threads may use.
+    pub mask: usize,
+    /// The logical processors this process may use in all.
+    pub of: u32,
+}
+
+impl FrameCores {
+    /// The cores the frame's threads share.
+    pub(crate) fn count(&self) -> u32 {
+        self.mask.count_ones()
+    }
+}
+
+/// One hardware thread of every core, for a machine whose cores are the
+/// logical processors in `cores` (one mask per core) and a process allowed
+/// on `allowed`. `None` when nothing is gained or too little is left: no
+/// core has two hardware threads this process may use, or fewer than
+/// [`FRAME_CORES_AT_LEAST`] cores.
+fn one_thread_per_core(cores: &[usize], allowed: usize) -> Option<FrameCores> {
+    let mut mask = 0usize;
+    let mut shared = false;
+    for core in cores {
+        let usable = core & allowed;
+        if usable == 0 {
+            continue;
+        }
+        shared |= usable.count_ones() > 1;
+        mask |= 1 << usable.trailing_zeros();
+    }
+    (shared && mask.count_ones() >= FRAME_CORES_AT_LEAST).then_some(FrameCores {
+        mask,
+        of: allowed.count_ones(),
+    })
+}
+
+/// The processors the frame's threads keep to, `None` where they use every
+/// one (see [`one_thread_per_core`]; systems other than Windows; more than
+/// 64 logical processors; `ENGINE_FRAME_OWN_CORES=0`).
+///
+/// Why: two busy threads on the two hardware threads of one core each run
+/// at about two thirds of their speed. The system places a thread on the
+/// second hardware thread of a busy core even while other cores are idle,
+/// and with the drawing thread beside the game that cost every part of
+/// the game update and of the drawing a third (measured on a six-core
+/// machine with twelve hardware threads: 6.4 ms of game update against
+/// 4.5 ms). Threads that load and build are not kept off: they use every
+/// hardware thread, at their lower priority.
+pub(crate) fn frame_cores() -> Option<FrameCores> {
+    static CORES: std::sync::OnceLock<Option<FrameCores>> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        if !crate::env::flag("ENGINE_FRAME_OWN_CORES", true) {
+            return None;
+        }
+        let (cores, allowed) = machine_cores()?;
+        one_thread_per_core(&cores, allowed)
+    })
+}
+
+/// The machine's cores (the logical processors of each as a mask) and the
+/// processors this process is allowed on. `None` when the system does not
+/// say, or has more logical processors than a mask holds.
+#[cfg(windows)]
+fn machine_cores() -> Option<(Vec<usize>, usize)> {
+    use windows_sys::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformation, RelationProcessorCore, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetActiveProcessorGroupCount, GetCurrentProcess, GetProcessAffinityMask,
+    };
+    // SAFETY: the calls fill buffers of the sizes passed; the second call
+    // gets a buffer of the size the first asked for.
+    unsafe {
+        // Masks are per group of 64: with more groups a mask names only a part.
+        if GetActiveProcessorGroupCount() != 1 {
+            return None;
+        }
+        let (mut allowed, mut system) = (0usize, 0usize);
+        if GetProcessAffinityMask(GetCurrentProcess(), &mut allowed, &mut system) == 0 {
+            return None;
+        }
+        let mut bytes = 0u32;
+        GetLogicalProcessorInformation(std::ptr::null_mut(), &mut bytes);
+        let each = std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
+        let count = bytes as usize / each;
+        if count == 0 {
+            return None;
+        }
+        let mut info: Vec<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> = Vec::with_capacity(count);
+        let mut bytes = (count * each) as u32;
+        if GetLogicalProcessorInformation(info.as_mut_ptr(), &mut bytes) == 0 {
+            return None;
+        }
+        info.set_len((bytes as usize / each).min(count));
+        let cores = info
+            .iter()
+            .filter(|i| i.Relationship == RelationProcessorCore)
+            .map(|i| i.ProcessorMask)
+            .collect();
+        Some((cores, allowed))
+    }
+}
+
+/// Not read on other systems: there the frame's threads use every
+/// processor (nothing was measured, and a thread started later would
+/// inherit the limit).
+#[cfg(not(windows))]
+fn machine_cores() -> Option<(Vec<usize>, usize)> {
+    None
 }
 
 impl FramePool {
@@ -240,7 +373,7 @@ impl FramePool {
 
 fn frame_worker(shared: &FrameShared) {
     IN_FRAME_JOB.with(|f| f.set(true));
-    frame_thread_priority();
+    frame_thread();
     let mut seen = 0;
     let mut state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
     loop {
@@ -733,6 +866,31 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frame_threads_get_one_hardware_thread_of_every_core() {
+        // Six cores of two hardware threads each (0,1 | 2,3 | ...).
+        let six: Vec<usize> = (0..6).map(|c| 0b11 << (2 * c)).collect();
+        let cores = one_thread_per_core(&six, 0xFFF).expect("six shared cores");
+        assert_eq!((cores.mask, cores.count(), cores.of), (0x555, 6, 12));
+        // Eight such cores and eight small ones with one thread each.
+        let mut mixed: Vec<usize> = (0..8).map(|c| 0b11 << (2 * c)).collect();
+        mixed.extend((16..24).map(|bit| 1usize << bit));
+        let cores = one_thread_per_core(&mixed, 0xFF_FFFF).expect("mixed cores");
+        assert_eq!((cores.mask, cores.count()), (0xFF_5555, 16));
+        // Nothing to gain: no core has two hardware threads ...
+        let single: Vec<usize> = (0..8).map(|bit| 1usize << bit).collect();
+        assert_eq!(one_thread_per_core(&single, 0xFF), None);
+        // ... or the process is already kept to one of each.
+        assert_eq!(one_thread_per_core(&six, 0x555), None);
+        // Too little left: four cores, or a process allowed on three.
+        assert_eq!(one_thread_per_core(&six[..4], 0xFF), None);
+        assert_eq!(one_thread_per_core(&six, 0x3F), None);
+        // A process kept off the first hardware threads uses the second.
+        let cores = one_thread_per_core(&six, 0xFFE).expect("six cores");
+        assert_eq!(cores.mask, 0x556);
+        assert_eq!(cores.mask & !0xFFE, 0, "only allowed processors");
+    }
+
     #[test]
     #[ignore = "full"]
     fn a_value_made_beside_the_frame_arrives_and_is_taken_once() {
