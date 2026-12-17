@@ -1057,6 +1057,7 @@ impl App {
             .set_materials_compiled(renderer.compiled_materials());
         self.world
             .set_occlusion_stats(crate::world::OcclusionStats {
+                rebuilds: gpu.rebuilds,
                 tested: gpu.occlusion_tested,
                 hidden: gpu.occlusion_hidden,
                 doorways: gpu.portal_views,

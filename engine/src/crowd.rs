@@ -464,6 +464,7 @@ pub(crate) fn simplify_skin_mesh(
             roughness: mesh.maps.roughness,
             metallic: mesh.maps.metallic,
             triplanar: mesh.maps.triplanar,
+            triplanar_offset: mesh.maps.triplanar_offset,
             close_detail: mesh.maps.close_detail,
             breakup: mesh.maps.breakup,
             look: mesh.maps.look,

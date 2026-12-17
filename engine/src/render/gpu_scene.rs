@@ -63,7 +63,6 @@ pub struct SceneStamp {
     pub resource: u64,
     pub table: u64,
     pub space: SpaceId,
-    pub room_vis: u64,
 }
 
 /// One row as the CPU worked it out.
@@ -87,6 +86,7 @@ pub struct RowWrite {
 
 #[derive(Default)]
 pub struct GpuScene {
+    pub(super) visibility: crate::scene::VisibilityChanges,
     pub stamp: Option<SceneStamp>,
     pub ids: Vec<EntityId>,
     pub slots: Arc<HashMap<EntityId, u32>>,

@@ -377,10 +377,77 @@ pub struct CrowdViews {
 /// A crowd's model, the model it is drawn with, and its clips.
 type CrowdKey = (usize, usize, Vec<usize>);
 
+#[test]
+fn bounds_follow_a_wide_model_across_clip_frames() {
+    let v = SkinnedVertex {
+        position: [5., 0., 0.],
+        weights: [1., 0., 0., 0.],
+        ..bytemuck::Zeroable::zeroed()
+    };
+    let bake = Bake {
+        width: 3,
+        clips: vec![(0, 2)],
+        rows: vec![
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [1., 0., 0., 2.],
+            [0., 1., 0., 3.],
+            [0., 0., 1., 0.],
+        ],
+    };
+    let bounds = clip_bounds(&bake, &[vec![v]]);
+    assert!(bounds.min.x <= 5. && bounds.max.x >= 7. && bounds.max.y >= 3.);
+}
+
+// Enclose every baked pose, including the far model's actual silhouette.
+// Weighted skinning, time interpolation and cross-fades are convex blends
+// of the transformed joint boxes. Computed on the bake worker only.
+fn clip_bounds(bake: &Bake, vertices: &[Vec<SkinnedVertex>]) -> super::frustum::Aabb {
+    use super::frustum::Aabb;
+    let mut joints: Vec<Option<Aabb>> = vec![None; bake.width as usize / 3];
+    for v in vertices.iter().flatten() {
+        let p = Vec3::from_array(v.position);
+        let point = Aabb { min: p, max: p };
+        for (&j, &w) in v.joints.iter().zip(&v.weights) {
+            if w <= 0. {
+                continue;
+            }
+            if let Some(b) = joints.get_mut(j as usize) {
+                *b = Some(b.map_or(point, |old| old.union(point)));
+            }
+        }
+    }
+    let mut bounds = None::<Aabb>;
+    for (i, rows) in bake.rows.chunks_exact(3).enumerate() {
+        let Some(b) = joints[i % joints.len()] else {
+            continue;
+        };
+        let m = glam::Mat4::from_cols(
+            rows[0].into(),
+            rows[1].into(),
+            rows[2].into(),
+            glam::Vec4::W,
+        )
+        .transpose();
+        let now = b.transformed(m);
+        bounds = Some(bounds.map_or(now, |old| old.union(now)));
+    }
+    let b = bounds.unwrap_or(Aabb {
+        min: Vec3::splat(-1.),
+        max: Vec3::ONE,
+    });
+    Aabb {
+        min: b.min - Vec3::splat(0.01),
+        max: b.max + Vec3::splat(0.01),
+    }
+}
+
 /// What a crowd's drawing needs that is only arithmetic (see
 /// [`crate::parallel::Beside`]): the clips baked for the GPU and the drawn
 /// meshes' vertices; the maps' hashes are made with them.
 struct CrowdPrep {
+    bounds: super::frustum::Aabb,
     bake: Bake,
     vertices: Vec<Vec<SkinnedVertex>>,
 }
@@ -389,18 +456,22 @@ impl CrowdPrep {
     fn of(model: &AnimatedModel, drawn: &AnimatedModel, clips: &[usize]) -> Self {
         model.prepare();
         drawn.prepare();
+        let bake = bake(model, clips);
+        let vertices: Vec<_> = drawn
+            .meshes
+            .iter()
+            .map(|m| super::skinned::skinned_vertices(m, None))
+            .collect();
         Self {
-            bake: bake(model, clips),
-            vertices: drawn
-                .meshes
-                .iter()
-                .map(|m| super::skinned::skinned_vertices(m, None))
-                .collect(),
+            bounds: clip_bounds(&bake, &vertices),
+            bake,
+            vertices,
         }
     }
 }
 
 struct CrowdDraw {
+    bounds: super::frustum::Aabb,
     compact: Option<visibility::Compact>,
     culled: bool,
     key: CrowdKey,
@@ -696,7 +767,11 @@ impl CrowdGpu {
                     }
                     continue;
                 }
-                let CrowdPrep { bake, vertices } = self.preps.take(&key).expect("ready");
+                let CrowdPrep {
+                    bake,
+                    vertices,
+                    bounds,
+                } = self.preps.take(&key).expect("ready");
                 let height = (bake.rows.len() / bake.width as usize).max(1) as u32;
                 let anim = device.create_texture_with_data(
                     queue,
@@ -731,6 +806,7 @@ impl CrowdGpu {
                 self.draws.insert(
                     id.0,
                     CrowdDraw {
+                        bounds,
                         key,
                         // A simplified far mesh is drawn with the maps of
                         // the mesh it was made from.
@@ -783,9 +859,10 @@ impl CrowdGpu {
                 }
                 let raw = draw.bake.raw(crowd, &CrowdInstance::of(crowd, a));
                 draw.prev[slot] = Some(raw);
-                let s = a.place.scale.max(0.01);
-                let (centre, radius) = (at + Vec3::Y * 0.9 * s, 1.3 * s);
-                if frustum.intersects_sphere(centre, radius) {
+                let b = draw
+                    .bounds
+                    .transformed(glam::Mat4::from_cols_array_2d(&raw.model));
+                if frustum.intersects_aabb(b.min, b.max) {
                     self.scratch.push(raw);
                     if self.velocity.is_some() {
                         // An agent just come into far range has no last
@@ -798,7 +875,7 @@ impl CrowdGpu {
                 }
                 if d <= p.shadow_m {
                     for (list, cascade) in shadow.iter_mut().zip(cascades) {
-                        if cascade.intersects_sphere(centre, radius) {
+                        if cascade.intersects_aabb(b.min, b.max) {
                             list.push(raw);
                         }
                     }

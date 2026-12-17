@@ -5,7 +5,7 @@
 //! between frames: the draw sources, the shadow casters' rows, the layout
 //! of the instanced batches. Making one anew costs time in step with the
 //! whole scene, so it belongs to a frame in which the scene changed as a
-//! whole (new land, another room), never to a frame in which a few things
+//! whole (new land, another space), never to a frame in which a few things
 //! moved. A table that is made anew every frame of a steady scene is a
 //! bug, and one that no single frame shows: each frame is only a little
 //! slower. (Small life kept the instanced batches' layout new every frame

@@ -42,6 +42,10 @@ pub enum StaticKind {
 }
 
 impl StaticKind {
+    fn moves_in(self, view: &Frustum, bounds: Bounds, calm: bool) -> bool {
+        (self == Self::Moving || (self == Self::Swaying && !calm)) && view.intersects(bounds)
+    }
+
     pub fn is_cached(self) -> bool {
         self != Self::Moving
     }
@@ -209,16 +213,18 @@ pub struct ShadowStamp {
     pub render: u64,
     pub resource: u64,
     pub space: SpaceId,
-    pub room_vis: u64,
 }
 
 pub struct ShadowScene {
+    pub(super) visibility: crate::scene::VisibilityChanges,
     pub stamp: Option<ShadowStamp>,
     ids: Vec<EntityId>,
     /// Each id's row.
     slots: HashMap<EntityId, usize>,
     /// Bounds and static classification per row, for the cache's change test.
     meta: Vec<(Bounds, StaticKind)>,
+    /// Live moving and swaying rows only. Cache tests skip all rigid geometry.
+    dynamic: std::collections::HashSet<usize>,
     gpu_rows: Vec<GpuRow>,
     pub groups: Vec<ShadowGroup>,
     capacity: usize,
@@ -290,6 +296,8 @@ impl ShadowScene {
         });
         let (rows_buf, args, counts) = buffers(device, 1);
         Self {
+            visibility: Default::default(),
+            dynamic: Default::default(),
             stamp: None,
             ids: Vec::new(),
             slots: HashMap::new(),
@@ -452,6 +460,13 @@ impl ShadowScene {
             .map(|(i, id)| (*id, i))
             .collect();
         self.meta = rows.iter().map(|r| (r.bounds, r.static_kind)).collect();
+        self.dynamic.clear();
+        self.dynamic.extend(
+            self.meta
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &(_, kind))| (kind != StaticKind::Static).then_some(i)),
+        );
         self.gpu_rows = gpu_rows;
         self.groups = groups;
         self.dead = 0;
@@ -527,6 +542,7 @@ impl ShadowScene {
         self.slots.insert(row.id, slot);
         self.meta.push((row.bounds, row.static_kind));
         self.gpu_rows.push(gpu);
+        self.track_dynamic(slot, row.static_kind);
     }
 
     /// Drops caster `id`'s row: it stays in place drawing nothing until the
@@ -552,6 +568,7 @@ impl ShadowScene {
             (slot * stride) as u64,
             bytemuck::bytes_of(row),
         );
+        self.dynamic.remove(&slot);
         self.dead += 1;
     }
 
@@ -701,6 +718,7 @@ impl ShadowScene {
             changed.push(row.bounds);
         }
         if was_kind != row.static_kind {
+            self.track_dynamic(slot, row.static_kind);
             let g = &mut self.groups[was.group as usize];
             g.remove_kind(was_kind);
             g.add_kind(row.static_kind);
@@ -735,6 +753,7 @@ impl ShadowScene {
             let was = self.meta[i].1;
             let now = kind_of(*id);
             if now != was {
+                self.track_dynamic(i, now);
                 self.meta[i].1 = now;
                 self.gpu_rows[i].fixed = now as u32;
                 let g = &mut self.groups[self.gpu_rows[i].group as usize];
@@ -828,6 +847,21 @@ impl ShadowScene {
     pub fn has_draws_for_mode(&self, mode: ViewMode) -> bool {
         let raw = mode as u32;
         self.groups.iter().any(|g| group_draws_for_mode(raw, g))
+    }
+
+    fn track_dynamic(&mut self, slot: usize, kind: StaticKind) {
+        if kind == StaticKind::Static {
+            self.dynamic.remove(&slot);
+        } else {
+            self.dynamic.insert(slot);
+        }
+    }
+
+    pub fn moving_in(&self, view: &Frustum, calm: bool) -> bool {
+        self.dynamic.iter().any(|&i| {
+            let (bounds, kind) = self.meta[i];
+            self.gpu_rows[i].instance_count != 0 && kind.moves_in(view, bounds, calm)
+        })
     }
 
     /// Number of live rows counted as static in this scene (`still_sway`
@@ -929,6 +963,25 @@ fn buffers(device: &wgpu::Device, capacity: usize) -> (wgpu::Buffer, wgpu::Buffe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lamp_reuse_depends_on_motion_inside_its_own_face() {
+        let view = Frustum::from_view_projection(glam::Mat4::IDENTITY);
+        let b = Bounds {
+            centre: glam::Vec3::Z * 0.5,
+            radius: 0.2,
+        };
+        assert!(StaticKind::Moving.moves_in(&view, b, true));
+        assert!(StaticKind::Swaying.moves_in(&view, b, false));
+        assert!(!StaticKind::Swaying.moves_in(&view, b, true));
+        assert!(!StaticKind::Static.moves_in(&view, b, false));
+        let far = Bounds {
+            centre: glam::Vec3::X * 50.,
+            ..b
+        };
+        assert!(!StaticKind::Moving.moves_in(&view, far, false));
+        assert!(!StaticKind::Swaying.moves_in(&view, far, false));
+    }
 
     #[test]
     fn cull_shader_is_valid_wgsl() {
