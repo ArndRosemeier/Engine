@@ -83,6 +83,7 @@ impl World {
             LodSet {
                 levels: ids,
                 places: Vec::new(),
+                stream_limit: f32::INFINITY,
                 assigned_for: None,
                 assigned_views: Vec::new(),
                 bounds: None,
@@ -136,6 +137,22 @@ impl World {
         if let Err(e) = self.set_lod_places(id, places) {
             self.despawn_lod(id);
             return Err(e);
+        }
+        Ok(id)
+    }
+
+    /// Only the tile copy is bounded. Its template can still be placed
+    /// outside the stream, and an infinite last level remains explicit.
+    pub(crate) fn spawn_tile_lod(
+        &mut self,
+        model: LodId,
+        places: &[Place],
+        reach: f32,
+    ) -> EngineResult<LodId> {
+        let id = self.spawn_lod_like(model, places)?;
+        let set = self.lods.get_mut(&id).expect("just spawned");
+        if set.levels.last().is_some_and(|(_, end)| end.is_finite()) {
+            set.stream_limit = reach;
         }
         Ok(id)
     }
@@ -611,7 +628,7 @@ impl World {
             stale_sets.push(set);
         }
         let assign_set = |set: &&mut LodSet| {
-            let ends: Vec<f32> = set.levels.iter().map(|(_, d)| *d).collect();
+            let ends: Vec<f32> = set.ends(bias).collect();
             let mut lists = crate::lod::assign(&set.places, &ends, &eyes, bias, fade);
             // A level whose mesh is off the card lends its instances to the
             // next level that is on it, until it is back.

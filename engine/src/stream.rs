@@ -235,8 +235,8 @@ pub struct StreamSettings {
     pub far_cells: usize,
     /// Edge of one populated tile, in metres.
     pub tile_size: f32,
-    /// Tiles are populated out to this distance, in metres. Keep it at or
-    /// beyond the farthest LOD distance of your models.
+    /// Tiles are populated out to this distance, in metres. Models with a
+    /// finite range finish fading by this distance, even at high LOD bias.
     pub content_distance: f32,
     /// Around each far view (the far side of an open portal, see
     /// [`World::far_views`]): how far the ground is drawn, and how far its
@@ -2059,7 +2059,7 @@ impl WorldStream {
             if places.is_empty() {
                 continue;
             }
-            match world.spawn_lod_like(model, &places) {
+            match world.spawn_tile_lod(model, &places, self.settings.content_distance) {
                 Ok(id) => resident.lods.push(id),
                 Err(e) => {
                     eprintln!("world stream: model {model:?} on tile {}: {e}", tile.coord);

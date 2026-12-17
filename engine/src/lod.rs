@@ -97,6 +97,9 @@ fn lod_dither_keep(code: f32, frag: vec2<f32>, frame: f32) -> bool {
 pub(crate) struct LodSet {
     pub levels: Vec<(EntityId, f32)>,
     pub places: Vec<MeshInstance>,
+    /// World-space limit for finite models on streamed tiles, independent
+    /// of quality. Ordinary sets and always-visible models have no limit.
+    pub stream_limit: f32,
     /// Camera position and bias the levels were last assigned for.
     pub assigned_for: Option<(Vec3, f32)>,
     /// The far views (portal eyes) the levels were last assigned for.
@@ -178,10 +181,17 @@ impl LodSet {
         self.assigned_zone = None;
     }
 
+    /// Keep the fade inside the populated radius even at Ultra. Return
+    /// model distances so assignment and zone caching apply the same bias.
+    pub fn ends(&self, bias: f32) -> impl Iterator<Item = f32> + '_ {
+        let limit = self.stream_limit / bias;
+        self.levels.iter().map(move |(_, d)| d.min(limit))
+    }
+
     /// Distances where some instance changes level or fade (sorted).
     fn thresholds(&self, bias: f32, fade: f32) -> impl Iterator<Item = f32> + '_ {
         let mut start = 0.0;
-        self.levels.iter().flat_map(move |(_, d)| {
+        self.ends(bias).flat_map(move |d| {
             let end = d * bias;
             let pair = end.is_finite().then(|| {
                 let band = (end * fade).min((end - start) * 0.5);
@@ -192,18 +202,20 @@ impl LodSet {
         })
     }
 
-    /// The threshold zone every instance is in for a camera at `eye`, or
-    /// `None` when the set straddles a threshold.
+    /// A zone where every instance keeps the same level and opacity.
+    /// A group straddling a threshold or inside a fade cannot be reused.
     pub fn zone(&self, eye: Vec3, bias: f32, fade: f32) -> Option<usize> {
         let (c, r) = self.bounds?;
         let d = c.distance(eye);
         let (near, far) = ((d - r).max(0.0), d + r);
-        let (mut a, mut b) = (0, 0);
+        let (mut a, mut b) = (0usize, 0usize);
         for x in self.thresholds(bias, fade) {
             a += usize::from(x <= near);
             b += usize::from(x < far);
         }
-        (a == b).then_some(a)
+        // Each finite level contributes a pair (fade start, level end).
+        // Odd zones are inside a fade, even for one isolated tree.
+        (a == b && a.is_multiple_of(2)).then_some(a)
     }
 
     /// Smallest camera move that can change an assignment noticeably.
@@ -259,7 +271,9 @@ pub(crate) fn assign(
         let mut outgoing = *inst;
         outgoing.tint.a = fade_code(t, false);
         out[i].push(outgoing);
-        if i < last {
+        // The stream limit can collapse several levels onto one end.
+        // Fade out there without drawing a level with no range left.
+        if i < last && ends[i + 1] > ends[i] {
             let mut incoming = *inst;
             incoming.tint.a = fade_code(t, true);
             out[i + 1].push(incoming);

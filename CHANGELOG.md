@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.410 (2026-12-17)
+
+- Grass, flowers and clover thin gradually as you walk. Small groups of trees and shrubs now fade throughout each detail change.
+
 ## 0.409 (2026-12-17)
 
 - Looking up at a waterfall from the bank no longer shows a dark blue stripe across the crest. Swimming under the surface keeps its underwater reflections.
