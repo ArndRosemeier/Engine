@@ -199,6 +199,10 @@ pub struct GpuFrameStats {
     /// Doorways (at any depth) whose far side was not drawn because the
     /// frame's scene uniform slots ran out (too many doorways in view).
     pub portal_views_over_budget: u32,
+    /// Doorways (at any depth) that showed their own colour over some or
+    /// all of the opening instead of the far side (too far away, see
+    /// `World::set_portal_view_distance`, or past a budget).
+    pub portal_stand_ins: u32,
     /// Portal views into another space that drew that space's particles.
     pub portal_particle_views: u32,
     /// Sun cascades drawn anew this frame (0 to 3).
@@ -254,7 +258,7 @@ impl GpuFrameStats {
 
     pub fn draw_line(&self) -> String {
         format!(
-            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
+            "shadow_atlas={} cascades={} cache_hits={} cache_skips={} cache_fills={} cache_plain={} horizon={} submit={} inside={} boundary={} tested={} groups={} indirect={} occlusion_tested={} occlusion_hidden={} inst_ktris={} inst_hidden_ktris={} render_scale={}% portal_views={} portal_views_hidden={} portal_stand_ins={} multi_draws={} mega_batches={} mega_draws={} mega_prepass_draws={}",
             self.shadow_atlas,
             self.shadow_cascades_drawn,
             self.shadow_cache_hits,
@@ -275,6 +279,7 @@ impl GpuFrameStats {
             self.render_scale_pct,
             self.portal_views,
             self.portal_views_hidden,
+            self.portal_stand_ins,
             self.multi_draws,
             self.mega_batches,
             self.mega_draws,
@@ -1037,12 +1042,15 @@ pub(crate) use shadow::ELEMENT_STATE_WORDS;
 
 pub(crate) use stencil::depth_format;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum SceneUniformTarget {
     /// The live camera's view: the one the depth prepass and SSAO see.
     Main,
     /// Views through portals, where the occlusion texture does not apply.
     Portal,
+    /// A doorway's opening (its stencil and its stand-in): a portal view's
+    /// slot that also says how much of the far side is drawn, 0..1.
+    Doorway(f32),
     /// Reflection probe faces: no occlusion texture, but the GI probes hold.
     Probe,
 }

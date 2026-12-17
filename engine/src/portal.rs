@@ -31,6 +31,25 @@ pub const FAR_VIEW_PULL_M: f32 = 300.0;
 pub const FAR_VIEW_MIN_M: f32 = 48.0;
 /// The most far views a game may set (see [`crate::world::World::set_far_views`]).
 pub const MAX_FAR_VIEWS: usize = 8;
+/// With a portal view distance set ([`crate::world::World::set_portal_view_distance`]),
+/// an opening this much farther away than that already has its far side
+/// loaded, so it is ready when the view comes near enough to be drawn.
+pub const FAR_VIEW_LEAD_M: f32 = 60.0;
+/// Over the last this many metres of the portal view distance the far side
+/// fades into the opening's own colour, so the view does not pop in.
+pub const PORTAL_VIEW_FADE_M: f32 = 2.0;
+
+/// How much of an opening's far side is drawn at `distance` metres when the
+/// far side is drawn only up to `view_distance` (`None`: always all of it):
+/// 1 up to [`PORTAL_VIEW_FADE_M`] short of it, then less, and 0 from
+/// `view_distance` on. The rest of the opening shows its colour.
+pub fn portal_view_share(distance: f32, view_distance: Option<f32>) -> f32 {
+    let Some(reach) = view_distance else {
+        return 1.0;
+    };
+    let fade = PORTAL_VIEW_FADE_M.min(reach * 0.5).max(1e-3);
+    ((reach - distance) / fade).clamp(0.0, 1.0)
+}
 
 /// A named pocket of the world. Entities in different spaces never draw
 /// together, so a house interior can sit on top of the yard in coordinates.
@@ -320,6 +339,23 @@ impl PortalPlane {
     /// you look at to see the other space).
     pub fn signed_distance(self, point: Vec3) -> f32 {
         (point - self.center).dot(self.normal)
+    }
+
+    /// Metres from `point` to the nearest point of the opening's rectangle
+    /// (its edge or inside it), however the opening is scaled.
+    pub fn distance_to(self, point: Vec3) -> f32 {
+        let local = self.transform.inverse().transform_point3(point);
+        let near = Vec3::new(
+            local.x.clamp(-self.half_width, self.half_width),
+            local.y.clamp(-self.half_height, self.half_height),
+            0.0,
+        );
+        let world = self.transform.transform_point3(near);
+        if world.is_finite() {
+            world.distance(point)
+        } else {
+            self.center.distance(point)
+        }
     }
 }
 

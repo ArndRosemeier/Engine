@@ -5790,6 +5790,68 @@ fn an_open_portal_near_the_camera_lends_its_far_side_as_a_far_view() {
 }
 
 #[test]
+#[ignore = "full"]
+fn portal_views_are_drawn_and_loaded_only_near_with_a_view_distance() {
+    use crate::portal::{portal_view_share, PortalPlane, FAR_VIEW_LEAD_M, PORTAL_VIEW_FADE_M};
+    // Distance to the opening is to its nearest point, scale included.
+    let at = glam::Mat4::from_scale_rotation_translation(
+        Vec3::splat(2.0),
+        glam::Quat::IDENTITY,
+        Vec3::new(0.0, 1.5, 0.0),
+    );
+    let plane = PortalPlane::from_transform(at, 1.0, 1.5);
+    assert!((plane.distance_to(Vec3::new(0.0, 1.5, 10.0)) - 10.0).abs() < 1e-4);
+    // 2 m wide halves after the scale: 5 m to the side is 3 m off the edge.
+    assert!((plane.distance_to(Vec3::new(5.0, 1.5, 0.0)) - 3.0).abs() < 1e-4);
+    // All of the far side up to the fade, none from the distance on.
+    assert_eq!(portal_view_share(500.0, None), 1.0);
+    assert_eq!(
+        portal_view_share(10.0 - PORTAL_VIEW_FADE_M, Some(10.0)),
+        1.0
+    );
+    let mid = portal_view_share(10.0 - PORTAL_VIEW_FADE_M * 0.5, Some(10.0));
+    assert!((mid - 0.5).abs() < 1e-4, "{mid}");
+    assert_eq!(portal_view_share(10.0, Some(10.0)), 0.0);
+    assert_eq!(portal_view_share(30.0, Some(10.0)), 0.0);
+
+    let mut world = crate::World::default();
+    assert!(world.set_portal_view_distance(Some(0.0)).is_err());
+    assert!(world.set_portal_view_distance(Some(f32::NAN)).is_err());
+    assert!(world.set_portal_view_from(Some(Vec3::NAN)).is_err());
+    assert_eq!(world.far_view_pull_m(), crate::FAR_VIEW_PULL_M);
+    let near = world
+        .place(Mesh::opening(2.0, 3.0).unwrap(), Place::new(0.0, 1.5, 0.0))
+        .unwrap();
+    let far = world
+        .place(
+            Mesh::opening(2.0, 3.0).unwrap(),
+            Place::new(2000.0, 1.5, 0.0).with_yaw_deg(180.0),
+        )
+        .unwrap();
+    world
+        .create_portal(near, far, crate::PortalSettings::TELEPORTING)
+        .unwrap();
+    world.look_first_person((0.0, 1.6, 100.0), 180.0, 0.0);
+    assert_eq!(world.far_views().len(), 1, "300 m pull without a distance");
+    world.set_portal_view_distance(Some(10.0)).unwrap();
+    assert_eq!(world.far_view_pull_m(), 10.0 + FAR_VIEW_LEAD_M);
+    assert!(
+        world.far_views().is_empty(),
+        "100 m is past 10 m + the lead"
+    );
+    world.look_first_person((0.0, 1.6, 60.0), 180.0, 0.0);
+    assert_eq!(world.far_views().len(), 1, "loaded ahead of being drawn");
+    // Measured from the game's point (the player), not the camera.
+    world
+        .set_portal_view_from(Some(Vec3::new(0.0, 1.6, 200.0)))
+        .unwrap();
+    assert!(world.far_views().is_empty());
+    world.reset();
+    assert_eq!(world.portal_view_distance(), None);
+    assert_eq!(world.portal_view_from(), None);
+}
+
+#[test]
 fn a_loading_screen_is_up_from_show_until_hide() {
     // A game that never sees its world because the screen stayed up (or a
     // hide that the engine never hears of) is stuck behind it.

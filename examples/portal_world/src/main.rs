@@ -13,6 +13,7 @@
 //! shows the other place to who stands in front of it and nothing from
 //! behind), so a free-standing doorway is two portals back to back.
 //!
+//! `PORTAL_WORLD_VIEW_M=10` draws the far side only within 10 m.
 //! Controls: W/S walk, A/D turn, Esc quits. `PORTAL_WORLD_VIEW=look` stands
 //! still in front of the portal, `behind` behind it; the default walks
 //! through it after 3 s.
@@ -126,6 +127,11 @@ fn main() -> EngineResult<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(14.0);
+    // `PORTAL_WORLD_VIEW_M=10` draws the far side only within 10 m of the
+    // opening; farther away the doorway shows its own colour.
+    let view_m: Option<f32> = std::env::var("PORTAL_WORLD_VIEW_M")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let mut ground: Option<std::sync::Arc<Land>> = None;
     let mut pos = Vec3::ZERO;
     let mut yaw = 180.0_f32;
@@ -137,6 +143,7 @@ fn main() -> EngineResult<()> {
     Engine::run_with_settings("portal_world", settings, move |world, frame| {
         if frame.first {
             world.set_physical_sky(Some(PhysicalSky::at_hour(16.0)));
+            world.set_portal_view_distance(view_m)?;
             let pines = build_all(&[0u32, 1, 2], |&k| tree_model(TreeSpecies::Pine, k))?;
             let rocks = build_all(&[0usize, 1], |&k| rock_model(RockShape::ALL[k], k as u32))?;
             let land = std::sync::Arc::new(Land {
@@ -168,25 +175,30 @@ fn main() -> EngineResult<()> {
             let far = Vec3::new(FAR.0, land.height(FAR.0, FAR.1), FAR.1);
             stone_frame(world, near, 0.0)?;
             stone_frame(world, far, 180.0)?;
+            // Beyond the portal view distance the doorway glows dusky blue.
+            let opening = || {
+                Mesh::opening(OPEN_W, OPEN_H)?.opening_colour(
+                    rgb(120, 150, 210),
+                    rgb(60, 80, 140),
+                    1.5,
+                )
+            };
             let a = world.place(
-                Mesh::opening(OPEN_W, OPEN_H)?,
+                opening()?,
                 Place::new(near.x, near.y + OPEN_H * 0.5, near.z),
             )?;
             let b = world.place(
-                Mesh::opening(OPEN_W, OPEN_H)?,
+                opening()?,
                 Place::new(far.x, far.y + OPEN_H * 0.5, far.z).with_yaw_deg(180.0),
             )?;
             world.create_portal(a, b, PortalSettings::TELEPORTING)?;
             // The back faces: the same openings turned round, linked to
             // each other. Walking in from behind comes out behind the far end.
             let a_back = world.place(
-                Mesh::opening(OPEN_W, OPEN_H)?,
+                opening()?,
                 Place::new(near.x, near.y + OPEN_H * 0.5, near.z).with_yaw_deg(180.0),
             )?;
-            let b_back = world.place(
-                Mesh::opening(OPEN_W, OPEN_H)?,
-                Place::new(far.x, far.y + OPEN_H * 0.5, far.z),
-            )?;
+            let b_back = world.place(opening()?, Place::new(far.x, far.y + OPEN_H * 0.5, far.z))?;
             world.create_portal(a_back, b_back, PortalSettings::TELEPORTING)?;
 
             pos = Vec3::new(near.x + 0.6, near.y + 1.7, near.z + dist);

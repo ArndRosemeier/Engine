@@ -231,7 +231,10 @@ pub use physics::{
     TriggerEvent, TriggerShape,
 };
 pub use place::{GlobalPlace, MeshInstance, Place};
-pub use portal::{Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_PULL_M, MAX_FAR_VIEWS};
+pub use portal::{
+    Portal, PortalId, PortalSettings, SpaceId, FAR_VIEW_LEAD_M, FAR_VIEW_PULL_M, MAX_FAR_VIEWS,
+    PORTAL_VIEW_FADE_M,
+};
 pub use proc_terrain::{
     demo_terrain_rules, ClipmapConfig, Grass, HeightField, ProcTerrain, TerrainLayers,
 };
