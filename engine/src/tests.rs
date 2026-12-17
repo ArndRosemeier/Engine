@@ -1519,6 +1519,72 @@ fn lod_set_moves_instances_between_levels_with_the_camera() {
 }
 
 #[test]
+#[ignore = "full"]
+fn walking_through_a_compact_lod_group_keeps_both_fades_moving() {
+    use crate::{lod::LodLevel, mesh::Shape, world::World};
+    let mut world = World::new();
+    let level = |end| {
+        let mesh = Shape::box_at((0., 0., 0.), (1., 1., 1.), rgb(80, 120, 60)).unwrap();
+        LodLevel::new(mesh, end)
+    };
+    let id = world
+        .spawn_lod_at(vec![level(20.), level(100.)], &[Place::new(0., 0., 0.)])
+        .unwrap();
+    let levels = world.lod_levels(id).unwrap();
+    // Two steps inside each 10% band, then back. The set never straddles
+    // a threshold, but the outgoing pixels must still follow the eye.
+    for (level, end) in levels.iter().zip([20., 100.]) {
+        for t in [0.25, 0.5, 0.75, 0.5, 0.25] {
+            let x = end * (0.9 + 0.1 * t);
+            world.look_first_person((x, 0., 0.), -90., 0.);
+            world.tick_lods();
+            let code = world.entity(*level).unwrap().instances[0].tint.a;
+            assert!(
+                (code - crate::lod::fade_code(t, false)).abs() < 1e-5,
+                "{x}: {code}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "full"]
+fn streamed_models_fade_within_the_tile_reach_even_on_ultra() {
+    use crate::{lod::LodLevel, mesh::Shape, world::World};
+    let mut world = World::new();
+    let level = |end| {
+        let mesh = Shape::box_at((0., 0., 0.), (1., 1., 1.), rgb(80, 120, 60)).unwrap();
+        LodLevel::new(mesh, end)
+    };
+    let places = [Place::new(0., 0., 0.)];
+    let model = world
+        .spawn_lod_at(vec![level(120.), level(900.)], &places)
+        .unwrap();
+    let tile = world.spawn_tile_lod(model, &places, 1200.).unwrap();
+    let short = world.spawn_tile_lod(model, &places, 120.).unwrap();
+    let template = world.lod_levels(model).unwrap();
+    let levels = world.lod_levels(tile).unwrap();
+    let clipped = world.lod_levels(short).unwrap();
+    world.set_lod_bias(1.5).unwrap();
+    for (x, index) in [(114., 0), (1140., 1)] {
+        world.look_first_person((x, 0., 0.), -90., 0.);
+        world.tick_lods();
+        let id = if index == 0 { clipped[0] } else { levels[1] };
+        let code = world.entity(id).unwrap().instances[0].tint.a;
+        assert!((code + 1.5).abs() < 1e-5);
+        assert!(world.entity(clipped[1]).unwrap().instances.is_empty());
+        assert_eq!(
+            world.entity(template[index]).unwrap().instances[0].tint.a,
+            1.
+        );
+    }
+    world.look_first_person((1201., 0., 0.), -90., 0.);
+    world.tick_lods();
+    assert!(world.entity(levels[1]).unwrap().instances.is_empty());
+    assert_eq!(world.entity(template[1]).unwrap().instances.len(), 1);
+}
+
+#[test]
 fn lod_set_from_prepared_meshes_draws_like_one_from_meshes() {
     use crate::mesh::Shape;
     use crate::world::World;

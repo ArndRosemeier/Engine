@@ -220,7 +220,7 @@ impl Renderer {
                     near,
                     far: world.ground_map_far(),
                     dry: [d.x, d.y, d.z],
-                    outer: (g.distance * vw.grass_scale()).clamp(0.0, 400.0),
+                    outer: grass::GrassUniform::reach(&g, vw.grass_scale()),
                 }
             })
             .filter(|s| s.outer >= 2.0);
