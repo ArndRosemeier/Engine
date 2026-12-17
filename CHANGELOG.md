@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.405 (2026-12-17)
 
-- Agent rules: agents merge their own work to main when it is ready, without asking, and start runs in their own cloud that take under 30 minutes without asking first
+- Foliage looks better at no extra cost: tree crowns and bushes now see the sun (their leaves no longer shade the whole crown in the shadow map), tufts catch the light one by one, sunlit leaves warm and shaded ones cool, backlit crowns glow; grass is a deeper green with a dark floor between the blades and lit tips; willows less lime, boxwood and field bushes less black. Measured on an RTX 5070: no change in GPU time.
 
 ## 0.404 (2026-12-17)
 
