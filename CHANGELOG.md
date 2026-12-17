@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.384 (2026-12-17)
+
+- The instanced batches' jobs table reads only the batches that changed (small life no longer makes it anew every frame), and a verify run fails when a table is made anew in nearly every frame
+
 ## 0.383 (2026-12-16)
 
 - Grow canopy towns with living arches and hanging gardens or crystal vaults, with a walk from the ground up.
