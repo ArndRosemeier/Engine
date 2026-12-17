@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.405 (2026-12-17)
+
+- Agent rules: agents merge their own work to main when it is ready, without asking, and start runs in their own cloud that take under 30 minutes without asking first
+
 ## 0.404 (2026-12-17)
 
 - Door steps that keep to the house: with Culture::wall_stairs a tall flight runs along the front wall to a landing at the door, not out into the street
