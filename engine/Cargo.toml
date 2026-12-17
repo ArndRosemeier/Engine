@@ -25,6 +25,7 @@ rayon = { workspace = true }
 rapier3d = { workspace = true }
 rodio = { workspace = true }
 tiny-skia = { workspace = true }
+ab_glyph = "0.2"
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

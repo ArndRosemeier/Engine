@@ -2661,6 +2661,7 @@ cargo run --release -p <name>
 | `high_walk` | Follow a curved bridge with tapered ribs and cross beneath it |
 | `great_tree` | Walk or fly through a city of crystal terraces and bridges |
 | `waterfall` | Three GPU-animated waterfalls with spray and plunge pools |
+| `signposts` | Signposts in the style of the people nearby, lettered with real names and distances |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

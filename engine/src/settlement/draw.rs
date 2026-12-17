@@ -648,7 +648,7 @@ pub fn split_by_mat(m: &BuildingMesh) -> Vec<BuildingMesh> {
 
 /// A tint lifted onto the oak layer's own colour (the layer is already dark
 /// oak: the timbers' tints would take it near black).
-fn oak_tint(c: [u8; 3]) -> [u8; 3] {
+pub(crate) fn oak_tint(c: [u8; 3]) -> [u8; 3] {
     c.map(|v| (255.0 * (v as f64 / 150.0).min(1.0).sqrt()).round() as u8)
 }
 
