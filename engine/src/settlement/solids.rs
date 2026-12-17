@@ -233,28 +233,36 @@ fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     for f in e.floors.iter().chain(&e.posts) {
         out.extend(frame_box(b, f.u0, f.u1, -down, f.top, f.v0, f.v1));
     }
-    // The flight as a slab sloping through the steps' noses.
+    // The flight as a slab sloping through the steps' noses, along the way it runs.
     if let Some(r) = e.ramp {
-        let (dv, dy) = (r.high[0] - r.low[0], r.high[1] - r.low[1]);
-        let len = dv.hypot(dy);
-        let t = 0.3;
-        // The slab's middle: the slope's middle, half its thickness below.
-        let (nv, ny) = (-dy / len, dv / len);
-        let (mv, my) = (
-            (r.low[0] + r.high[0]) / 2.0 - nv * t / 2.0,
-            (r.low[1] + r.high[1]) / 2.0 - ny * t / 2.0,
+        let (du, dv, dy) = (
+            r.head[0] - r.foot[0],
+            r.head[1] - r.foot[1],
+            r.head[2] - r.foot[2],
         );
-        let a = (r.u0 + r.u1) / 2.0;
+        let run = du.hypot(dv);
+        let len = run.hypot(dy);
+        let t = 0.3;
+        // The slab's middle: the slope's middle, half its thickness below
+        // (straight down from the slope, so toward its foot on the ground).
+        let (back, ny) = (-dy / len, run / len);
+        let (mu, mv, my) = (
+            (r.foot[0] + r.head[0]) / 2.0 - du / run * back * t / 2.0,
+            (r.foot[1] + r.head[1]) / 2.0 - dv / run * back * t / 2.0,
+            (r.foot[2] + r.head[2]) / 2.0 - ny * t / 2.0,
+        );
         let (ux, uz) = (b.angle.cos(), b.angle.sin());
+        // Its local +Z along the way up.
+        let (wx, wz) = (ux * du + b.vx * dv, uz * du + b.vz * dv);
         out.push(SolidBox {
             center: [
-                b.cx + ux * a + b.vx * mv,
+                b.cx + ux * mu + b.vx * mv,
                 b.floor_y + my,
-                b.cz + uz * a + b.vz * mv,
+                b.cz + uz * mu + b.vz * mv,
             ],
-            half: [(r.u1 - r.u0) / 2.0, t / 2.0, len / 2.0],
-            yaw_deg: yaw_of(b),
-            pitch_deg: dy.atan2(dv).to_degrees(),
+            half: [r.half, t / 2.0, len / 2.0],
+            yaw_deg: wx.atan2(wz).to_degrees(),
+            pitch_deg: dy.atan2(run).to_degrees(),
         });
     }
 }
@@ -298,6 +306,7 @@ pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &
             f.kind,
             K::Stair
                 | K::Well
+                | K::Fallen
                 | K::Door
                 | K::Rail
                 | K::Hearth
@@ -376,6 +385,115 @@ mod tests {
         let lx = dx * c - dz * s;
         let lz = dx * s + dz * c;
         lx.abs() <= bx.half[0] && dy.abs() <= bx.half[1] && lz.abs() <= bx.half[2]
+    }
+
+    /// Door steps along the wall (`Style::side_steps`): the flight and its
+    /// landing keep within a stride of the wall and on the house's own
+    /// front, and the slab a walker climbs runs with them, from the ground
+    /// at the foot to the floor at the landing.
+    #[test]
+    fn door_steps_along_the_wall_keep_to_the_house_and_carry_a_walker() {
+        use crate::settlement::building::{
+            door_risers, Entrance, WALL_FLIGHT_OUT, WALL_LANDING_HALF,
+        };
+        use crate::settlement::rng::Rng;
+        use crate::settlement::town::{make_building, BuildingKind};
+        let flat = |_: f64, _: f64| 0.0;
+        let site = TownSite::new(7, 0.0, 0.0, 3.0, &flat);
+        // A house turned on the map, so its frame is not the world's.
+        let (ux, uz) = (0.6, 0.8);
+        let mut b = make_building(
+            0,
+            BuildingKind::House,
+            20.0,
+            -8.0,
+            ux,
+            uz,
+            -uz,
+            ux,
+            5.0,
+            4.0,
+            false,
+            false,
+            false,
+            1,
+            &site,
+            &mut Rng::new(3),
+        );
+        b.floor_y = b.door_ground_y + 1.26;
+        let hv = b.hv;
+        let out = |e: &Entrance| {
+            let boxes = e.floors.iter().chain(&e.steps);
+            boxes.fold(0.0f64, |m, f| m.max(-hv - f.v0))
+        };
+        let straight = building_entrance(&b);
+        assert_eq!(door_risers(&b), 7);
+        assert!(out(&straight) > 1.7, "straight out: {}", out(&straight));
+        assert!(straight.way.is_empty());
+        // Tilted boxes: `inside` above reads upright ones only.
+        let within = |bx: &SolidBox, p: [f64; 3]| {
+            let (s, c) = bx.yaw_deg.to_radians().sin_cos();
+            let (dx, dy, dz) = (
+                p[0] - bx.center[0],
+                p[1] - bx.center[1],
+                p[2] - bx.center[2],
+            );
+            let (lx, lz) = (dx * c - dz * s, dx * s + dz * c);
+            let (ps, pc) = bx.pitch_deg.to_radians().sin_cos();
+            let (y, z) = (dy * pc - lz * ps, lz * pc + dy * ps);
+            lx.abs() <= bx.half[0] && y.abs() <= bx.half[1] && z.abs() <= bx.half[2]
+        };
+        for side in [1i8, -1] {
+            b.style.side_steps = side;
+            let s = side as f64;
+            let e = building_entrance(&b);
+            assert!(out(&e) <= WALL_FLIGHT_OUT + 1e-9);
+            let mut boxes = e.floors.iter().chain(&e.steps);
+            assert!(
+                boxes.all(|f| f.u0 >= -b.hu && f.u1 <= b.hu),
+                "on its own front"
+            );
+            assert_eq!(e.steps.len(), 6);
+            // The landing lies before the door at the floor's height; the steps climb to it.
+            let landing = e.floors[0];
+            assert!(landing.u0 < -0.7 && landing.u1 > 0.7 && landing.top == 0.0);
+            assert!(e.steps.windows(2).all(|w| w[0].top < w[1].top));
+            assert!(e.steps.iter().all(|f| f.u0 * s >= 0.0 && f.u1 * s >= 0.0));
+            let ramp = e.ramp.unwrap();
+            let mid = -hv - (WALL_FLIGHT_OUT + 0.06) / 2.0;
+            let foot = s * (WALL_LANDING_HALF + 0.3 * 7.0);
+            assert!((ramp.top_at(foot, mid).unwrap() + 1.26).abs() < 1e-9);
+            assert!(ramp.top_at(s * WALL_LANDING_HALF, mid).unwrap().abs() < 1e-9);
+            assert_eq!(ramp.top_at(-s * 2.0, mid), None, "none on the other side");
+            assert_eq!(ramp.top_at(s * 2.0, -hv - WALL_FLIGHT_OUT - 0.2), None);
+            // The solids: under the slope there is something to stand on, over it nothing.
+            let mut solids = Vec::new();
+            entrance_boxes(&b, &mut solids);
+            let at = |u: f64, y: f64, v: f64| {
+                [
+                    b.cx + ux * u - uz * v,
+                    b.floor_y + y,
+                    b.cz + uz * u + ux * v,
+                ]
+            };
+            let hit = |p: [f64; 3]| solids.iter().any(|bx| within(bx, p));
+            for k in 1..7 {
+                let u = s * (WALL_LANDING_HALF + 0.3 * k as f64);
+                let top = ramp.top_at(u, mid).unwrap();
+                assert!(hit(at(u, top - 0.1, mid)), "side {side}: holds at step {k}");
+                assert!(
+                    !hit(at(u, top + 0.15, mid)),
+                    "side {side}: clear over step {k}"
+                );
+            }
+            assert!(hit(at(0.0, -0.1, mid)), "the landing holds");
+            assert!(!hit(at(0.0, 0.2, mid)));
+            // A walker's way: round to the foot, up the flight, across the landing.
+            assert_eq!(e.way.len(), 3);
+            assert!(e.way[0][1] < -hv - WALL_FLIGHT_OUT, "from the street");
+            assert!((e.way[1][0] - foot).abs() < 1e-9 && (e.way[1][1] - mid).abs() < 1e-9);
+            assert!(e.way[2][0] == 0.0 && (e.way[2][1] - mid).abs() < 1e-9);
+        }
     }
 
     #[test]

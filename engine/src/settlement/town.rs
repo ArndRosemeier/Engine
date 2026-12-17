@@ -598,6 +598,10 @@ pub struct Culture {
     /// Chance that a building of two or more storeys has a timber balcony
     /// on its first upper floor.
     pub balconies: f64,
+    /// Tall door steps keep to the house: a flight of five risers or more
+    /// runs along the front wall up to a landing before the door, where it
+    /// would otherwise run straight out into the street.
+    pub wall_stairs: bool,
     /// Street life on dressed buildings: lanterns on iron brackets by doors
     /// and arches, pots of plants at the wall's foot, rain and salt
     /// streaks under the sills.
@@ -655,6 +659,11 @@ pub struct Style {
     pub arcade: bool,
     /// A timber balcony on its first upper floor.
     pub balcony: bool,
+    /// Its door steps run along its front wall up to a landing before the
+    /// door: 1 from its +u side, -1 from its -u side, 0 straight out (see
+    /// [`Culture::wall_stairs`]). Set only by the planner, which keeps the
+    /// flight on the house's own front.
+    pub side_steps: i8,
     /// Lanterns, pots and streaks when dressed (see [`Culture::street_life`]).
     pub street_life: bool,
     /// A warehouse's front: loading doors one over another under a hoist beam.
@@ -680,6 +689,35 @@ pub struct Style {
     pub band: Option<Rgb>,
     /// A ragged hide awning of this colour on poles over its door.
     pub awning: Option<Rgb>,
+    /// Left to ruin: worn, littered and perhaps fallen in (none for a lived-in building).
+    pub ruin: Option<Ruin>,
+}
+
+/// A building long abandoned. Its inside ([`super::interior`]) gathers damp,
+/// loses plaster and boards and is littered with what fell; where its roof
+/// fell in ([`RoofFall`]) the hole goes through the roof and down through
+/// the floors it broke, with the wreck heaped on the floor that held.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ruin {
+    /// How far gone it is, 0..1.
+    pub decay: f64,
+    /// Where the roof fell in, if it did.
+    pub fall: Option<RoofFall>,
+}
+
+/// A hole where the roof fell in: a rectangle in the building's frame (a
+/// along the front, b into the plot, from the footprint's middle).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoofFall {
+    /// Its middle.
+    pub a: f64,
+    pub b: f64,
+    /// Half its size along a and along b.
+    pub ha: f64,
+    pub hb: f64,
+    /// How many floors under the roof it broke through as well (0: the
+    /// roof and the top storey's ceiling only).
+    pub floors: usize,
 }
 
 /// A crested building's stonework and ornament.
@@ -716,6 +754,7 @@ impl Culture {
             stone_base: 0.0,
             arcades: 0.0,
             balconies: 0.0,
+            wall_stairs: false,
             street_life: false,
             stones: Vec::new(),
             ashlar: false,
@@ -2382,6 +2421,9 @@ pub fn plan_town(site: &TownSite) -> TownPlan {
         }
         b.style = style_of(b, culture);
         b.style.people = people;
+        if culture.wall_stairs {
+            b.style.side_steps = wall_flight_side(b, &mut fx.list);
+        }
         if b.cover == RoofCover::Flat {
             b.pitch = 0.0;
         }
@@ -2998,6 +3040,54 @@ pub fn make_building(
     }
 }
 
+/// Which way a building's tall door steps run under [`Culture::wall_stairs`]:
+/// along its front from the side its own fixtures (a bench, a trough) leave
+/// free, by its seed where both sides are alike. 0 where they run straight
+/// out as ever: a short flight (it stands out no farther than a landing
+/// would), one that would pass the house's corner, and a front that is
+/// taken (a temple's porch, the seat's stair, a landing on the quay, a
+/// smithy with its yard work on both sides of the door: a forge stays at
+/// its wall). Any other fixture left in the flight's way moves out before it.
+fn wall_flight_side(b: &TownBuilding, fixtures: &mut [Fixture]) -> i8 {
+    use super::building::{door_risers, wall_flight_run, STEP_TREAD, WALL_FLIGHT_OUT};
+    const LEAST_RISERS: usize = 5;
+    let risers = door_risers(b);
+    let run = wall_flight_run(risers);
+    if b.form != BuildingForm::Framed
+        || b.kind == BuildingKind::Temple
+        || b.trade == "ruler"
+        || b.door_landing.is_some()
+        || risers < LEAST_RISERS
+        || run > b.hu - 0.05
+    {
+        return 0;
+    }
+    let (ux, uz) = (b.angle.cos(), b.angle.sin());
+    let reach = run + STEP_TREAD + 0.7;
+    let in_way = |f: &Fixture, side: f64| {
+        let (dx, dz) = (f.x - b.cx, f.z - b.cz);
+        let (u, v) = ((dx * ux + dz * uz) * side, dx * b.vx + dz * b.vz);
+        f.building == Some(b.id)
+            && u > 0.2
+            && u < reach
+            && v < -b.hv + 0.2
+            && v > -b.hv - WALL_FLIGHT_OUT - 0.7
+    };
+    let taken = |side: f64| fixtures.iter().filter(|f| in_way(f, side)).count();
+    let side = match (taken(1.0), taken(-1.0)) {
+        (0, n) if n > 0 => 1.0,
+        (n, 0) if n > 0 => -1.0,
+        (n, m) if n > 0 && m > 0 && b.kind == BuildingKind::Smithy => return 0,
+        _ if (b.seed >> 4) & 1 == 0 => 1.0,
+        _ => -1.0,
+    };
+    for f in fixtures.iter_mut().filter(|f| in_way(f, side)) {
+        f.x -= b.vx * WALL_FLIGHT_OUT;
+        f.z -= b.vz * WALL_FLIGHT_OUT;
+    }
+    side as i8
+}
+
 /// Rolls `b`'s [`Style`] from its own stream, and the wall and pitch its
 /// people choose. A smithy keeps its walls: its forge was set along them.
 fn style_of(b: &mut TownBuilding, culture: &Culture) -> Style {
@@ -3581,6 +3671,84 @@ pub fn dist_to_line(pts: &[f64], x: f64, z: f64) -> f64 {
 #[cfg(test)]
 mod invariants {
     use super::*;
+
+    /// Tall door steps ran 3 m straight out into Valenport's lanes (Arnd,
+    /// 2026-12-17): under wall stairs they keep to the house, on the side
+    /// its bench leaves free, and what is left in their way moves out.
+    #[test]
+    fn tall_door_steps_take_the_free_side_of_the_house_front() {
+        use super::super::building::{door_risers, WALL_FLIGHT_OUT};
+        let flat = |_: f64, _: f64| 0.0;
+        let site = TownSite::new(7, 0.0, 0.0, 3.0, &flat);
+        let house = |rise: f64, hu: f64| {
+            let mut b = make_building(
+                4,
+                BuildingKind::House,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                hu,
+                4.0,
+                false,
+                false,
+                false,
+                1,
+                &site,
+                &mut Rng::new(3),
+            );
+            b.floor_y = b.door_ground_y + rise;
+            b
+        };
+        let bench = |u: f64| Fixture {
+            id: 0,
+            kind: FixtureKind::Bench,
+            x: u,
+            z: -4.9,
+            yaw: 0.0,
+            building: Some(4),
+        };
+        let tall = house(1.26, 5.0);
+        assert_eq!(door_risers(&tall), 7);
+        // The bench's side stays the bench's.
+        let mut fx = [bench(2.0)];
+        assert_eq!(wall_flight_side(&tall, &mut fx), -1);
+        assert_eq!(fx[0], bench(2.0));
+        let mut fx = [bench(-2.0)];
+        assert_eq!(wall_flight_side(&tall, &mut fx), 1);
+        // A table either side of the door: the one in the way stands out before the flight.
+        let mut fx = [bench(2.0), bench(-2.0)];
+        let side = wall_flight_side(&tall, &mut fx) as f64;
+        assert!(side != 0.0);
+        let moved = fx.iter().filter(|f| f.z == -4.9 - WALL_FLIGHT_OUT).count();
+        assert_eq!(moved, 1);
+        assert!(fx.iter().all(|f| (f.z < -4.9) == (f.x * side > 0.0)));
+        // Another house's bench is none of its business.
+        let mut other = [Fixture {
+            building: Some(5),
+            ..bench(2.0)
+        }];
+        wall_flight_side(&tall, &mut other);
+        assert_eq!(other[0].z, -4.9);
+        // Short flights, flights longer than the front, and fronts that are taken stay as they were.
+        assert_eq!(wall_flight_side(&house(0.6, 5.0), &mut []), 0);
+        assert_eq!(wall_flight_side(&house(1.26, 2.6), &mut []), 0);
+        let mut quay = house(1.26, 5.0);
+        quay.door_landing = Some(1.0);
+        assert_eq!(wall_flight_side(&quay, &mut []), 0);
+        let mut seat = house(1.26, 5.0);
+        seat.trade = "ruler".into();
+        assert_eq!(wall_flight_side(&seat, &mut []), 0);
+        // A smithy's forge keeps its wall: the flight takes the other side, or none.
+        let mut smithy = house(1.26, 5.0);
+        smithy.kind = BuildingKind::Smithy;
+        assert_eq!(wall_flight_side(&smithy, &mut [bench(2.0)]), -1);
+        let mut fx = [bench(2.0), bench(-2.0)];
+        assert_eq!(wall_flight_side(&smithy, &mut fx), 0);
+        assert_eq!(fx, [bench(2.0), bench(-2.0)]);
+    }
 
     /// The market street used to be cut after the ring, behind a solid wall.
     #[test]

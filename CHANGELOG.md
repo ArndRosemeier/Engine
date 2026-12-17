@@ -7,9 +7,77 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.411 (2026-12-17)
+
+- Changing rooms updates only the affected objects. Reuse local shadows, skip hidden water and crowds, and keep stone textures aligned across split meshes.
+
+## 0.410 (2026-12-17)
+
+- Grass, flowers and clover thin gradually as you walk. Small groups of trees and shrubs now fade throughout each detail change.
+
+## 0.409 (2026-12-17)
+
+- Looking up at a waterfall from the bank no longer shows a dark blue stripe across the crest. Swimming under the surface keeps its underwater reflections.
+
+## 0.408 (2026-12-17)
+
+- Leaves no longer flicker more since the foliage pass: each tuft of leaves keeps a steady seed and a gentler tilt
+
+## 0.407 (2026-12-17)
+
+- A lantern carried at the belt lights its bearer evenly: no dark side and no shadows swinging over the hero (Lamp::even_on_carrier)
+
+## 0.406 (2026-12-17)
+
+- Agent rules: agents merge their own work to main when it is ready, without asking, and start runs in their own cloud that take under 30 minutes without asking first
+
+## 0.405 (2026-12-17)
+
+- Foliage looks better at no extra cost: tree crowns and bushes now see the sun (their leaves no longer shade the whole crown in the shadow map), tufts catch the light one by one, sunlit leaves warm and shaded ones cool, backlit crowns glow; grass is a deeper green with a dark floor between the blades and lit tips; willows less lime, boxwood and field bushes less black. Measured on an RTX 5070: no change in GPU time.
+
+## 0.404 (2026-12-17)
+
+- Door steps that keep to the house: with Culture::wall_stairs a tall flight runs along the front wall to a landing at the door, not out into the street
+
+## 0.403 (2026-12-17)
+
+- Road signposts in the style of the people who live nearby, lettered with real names and distances
+
+## 0.402 (2026-12-17)
+
+- A text field asked for the keyboard in the frame it first appears keeps it (the party chat line opened by Enter).
+
+## 0.401 (2026-12-17)
+
+- Wheel areas (lists, pages, maps) never take the clicks of the buttons in their window, whatever the drawing order: the cheat menu's Library page had killed every other button. Text fields can take the keyboard on request (focus_field).
+
+## 0.400 (2026-12-17)
+
+- Painted ground no longer repeats in a grid: every set is laid in hex cells (GroundLayers::with_tiling: Hex, Upright, Plain), far ground fetches colour only, and the broad light-and-dark drift is stronger
+
+## 0.399 (2026-12-17)
+
+- Buildings left to ruin (worn insides, a roof fallen in through the floors) and staircases with nosed treads, strings, newels and turned balusters
+
+## 0.398 (2026-12-17)
+
+- Rivers and lakes no longer play the surf loop: only shallow water at the sea's own level breaks as surf (the river and stream loops still play where water flows)
+
+## 0.397 (2026-12-17)
+
+- The broken moon can burn: light through its cracks and torn side, a halo, sharp craters, and a tumbling stream of rubble from the wound (MoonSpec::glowing, shedding)
+
+## 0.396 (2026-12-17)
+
+- Marble floor texture no longer crashes: unbedded stone gets even grain instead of an infinite noise frequency (issue 476)
+
+## 0.395 (2026-12-17)
+
+- Blend moving waterfalls into their upstream currents, carry foam across uneven crests and follow the impact into the pool without a straight waterline.
+
 ## 0.394 (2026-12-17)
 
-- Keep city draw tables stable through room changes, reuse local shadows, and cull hidden water and crowds more accurately.
+- Canopy cities now expose connected walking lanes for bridges, stairs and terrace rings, including on a headless server.
 
 ## 0.393 (2026-12-17)
 

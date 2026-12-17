@@ -74,6 +74,7 @@ members = [
     "examples/high_walk",
     "examples/great_tree",
     "examples/waterfall",
+    "examples/signposts",
 ]
 default-members = ["engine"]
 

@@ -23,6 +23,7 @@ pub mod livestock;
 pub mod lots;
 pub mod perches;
 pub mod rng;
+pub mod signpost;
 pub mod solids;
 pub mod streets;
 pub mod town;

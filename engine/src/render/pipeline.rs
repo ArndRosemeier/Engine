@@ -660,6 +660,9 @@ struct SurfaceLook {
     sun_boost: f32,
     // Eyes: gain on the wet cornea's reflections (sun, lamps, sky); 0 is 1.
     coat: f32,
+    // 1 on an animated character: a lamp that lights its carrier evenly
+    // (Lamp::even_on_carrier) does so on such a surface near the carrier.
+    character: f32,
 };
 var<private> look: SurfaceLook;
 
@@ -1197,6 +1200,7 @@ fn vs_main(v: VsIn) -> VsOut {
 // surface.w = leaf translucency.
 const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2560.0);
 const VEG_LEAF_V: f32 = 0.6;
+const TUFT_TILT: f32 = 0.7;
 const VEG_ALPHA_TEST: f32 = 0.45;
 
 fn veg_noise(x: vec3<f32>) -> f32 {
@@ -1233,12 +1237,56 @@ fn veg_far_cut(in: VsOut) -> bool {
     return edge * edge * 1.25 > veg_far_noise(in.world_p) + 0.12;
 }
 
+// Sun shining through the leaves towards the eye. Light that crossed a leaf
+// is the leaf's colour twice over (deeper, more saturated: the glow of a
+// backlit crown), strongest on the outer leaves, with a wider soft lobe so
+// the crown's rim lights up before the sun is straight behind it.
 fn veg_sun_through_leaves(base: vec3<f32>, n: vec3<f32>, world_p: vec3<f32>, vis: f32, trans: f32, occ: f32) -> vec3<f32> {
     let l = normalize(u.light_dir);
     let to_eye = normalize(u.eye - world_p);
-    let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 6.0);
+    let facing = clamp(dot(to_eye, -l), 0.0, 1.0);
+    let back = pow(facing, 6.0) * 0.8 + pow(facing, 2.0) * 0.22;
     let wrap = clamp(0.5 - 0.5 * dot(n, l), 0.0, 1.0);
-    return u.light_color * base * (back * 0.8 + wrap * 0.18) * trans * (1.0 - occ * 0.6) * vis;
+    let leaf_light = base * min(base * 2.4, vec3<f32>(1.0));
+    let outer = 1.0 - occ;
+    return u.light_color * leaf_light * (back * 2.2 + wrap * 0.4) * trans * outer * vis;
+}
+
+// Where a leaf asks the shadow map for the sun. Leaf cards are opaque to
+// the shadow map, but real leaves let light through and stand in a loose
+// crown, so asking at the leaf itself puts nearly the whole crown in its own
+// shadow (flat and dark). The question goes a little towards the sun, the
+// farther the nearer the leaf is to the crown's skin; looking towards the
+// sun (where light through the crown matters) it goes past the crown, so a
+// backlit crown glows when the sun reaches it and stays dark in a house's
+// or a hill's shadow. Still one lookup.
+fn veg_sun_probe(world_p: vec3<f32>, occ: f32) -> vec3<f32> {
+    let l = normalize(u.light_dir);
+    let facing = clamp(dot(normalize(u.eye - world_p), -l), 0.0, 1.0);
+    let reach = mix(0.25 + 0.75 * (1.0 - occ), 2.8, facing * facing);
+    return world_p + l * reach;
+}
+
+// Each tuft of leaves turned a little its own way (from its random): the
+// crown catches the light in clumps instead of shading as one smooth ball.
+// The random is rounded to one of 1024 whole seeds before it is hashed, so
+// a value the GPU blends across a card can never turn into noise that
+// differs from frame to frame; the tilt stays gentle, so neighbouring
+// tufts never jump from lit to dark as the camera moves.
+fn veg_tuft_normal(crown_n: vec3<f32>, seed: f32) -> vec3<f32> {
+    let k = floor(clamp(seed, 0.0, 1.0) * 1023.0 + 0.5);
+    var h = fract(vec3<f32>(k) * vec3<f32>(0.1031, 0.1030, 0.0973));
+    h += dot(h, h.yzx + 33.33);
+    let j = fract((h.xxy + h.yzz) * h.zyx) - 0.5;
+    return normalize(crown_n + j * TUFT_TILT);
+}
+
+// Sunlit leaves read warm yellow-green, leaves in the crown's shade cool
+// blue-green: by how much of the sun reaches the leaf (0..1).
+fn veg_warm_cool(c: vec3<f32>, sunlit: f32, occ: f32) -> vec3<f32> {
+    let warm = mix(vec3<f32>(1.0), vec3<f32>(1.05, 1.04, 0.86), sunlit);
+    let cool = mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.97, 1.06), occ * (1.0 - sunlit));
+    return c * warm * cool;
 }
 
 fn vegetation_shade(in: VsOut) -> vec4<f32> {
@@ -1266,10 +1314,12 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         // Blossom is lighter than a turned leaf.
         let glow = select(vec2<f32>(3.2, 0.015), vec2<f32>(6.0, 0.16), in.surface4.w >= 2.0);
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
-        c *= 1.0 - occ * 0.62;
-        let vis = sun_visibility(in.world_p, geo_n, u.eye);
-        let ndl = max(dot(geo_n, l), 0.0);
-        let lit = shade_surface_occluded(c, geo_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.45, in.clip.xy)
+        c *= 1.0 - occ * 0.4;
+        let vis = sun_visibility(veg_sun_probe(in.world_p, occ), geo_n, u.eye);
+        let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
+        let ndl = max(dot(tuft_n, l), 0.0);
+        c = veg_warm_cool(c, ndl * vis, occ);
+        let lit = shade_surface_occluded(c, tuft_n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.35, in.clip.xy)
             + veg_sun_through_leaves(c, geo_n, in.world_p, vis, in.surface.w, occ)
             + c * torch_light(in.world_p, geo_n);
         return vec4<f32>(haze(lit, in.world_p), coverage);
@@ -1338,7 +1388,19 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
     }
     let vis = sun_visibility(in.world_p, geo_n, u.eye);
     let ndl = max(dot(n, l), 0.0);
-    let lit = shade_surface(c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy);
+    var lit_c = c;
+    var glow = vec3<f32>(0.0);
+    if kind >= 0.25 {
+        // The near crown's light at a distance: warm where the sun is on
+        // it, cool in its own shade, its rim glowing when backlit.
+        let shade_k = 1.0 - smoothstep(0.0, 0.5, dot(geo_n, l));
+        lit_c = veg_warm_cool(c, ndl * vis, shade_k * 0.7);
+        let to_eye = normalize(u.eye - in.world_p);
+        let rim = pow(1.0 - abs(dot(geo_n, to_eye)), 2.0);
+        let back = pow(clamp(dot(to_eye, -l), 0.0, 1.0), 2.0);
+        glow = u.light_color * c * min(c * 2.4, vec3<f32>(1.0)) * back * (0.25 + rim) * 0.5 * vis;
+    }
+    let lit = shade_surface(lit_c, n, in.world_p, in.surface.x, 0.0, vis, ndl * 0.8 + 0.2 * ndl * ndl, in.clip.xy) + glow;
     return vec4<f32>(haze(lit, in.world_p), 1.0);
 }
 
@@ -2276,9 +2338,9 @@ fn gfbm3v_lod(p: vec3<f32>, gain: f32, foot: f32) -> vec3<f32> {
 }
 
 // How much brighter the blades read than flat ground of the same albedo.
-const SWARD_MATCH: f32 = 0.92;
+const SWARD_MATCH: f32 = 0.78;
 // The sward's floor under the blades: how dark, and how much of the ground.
-const SWARD_FLOOR: f32 = 0.6;
+const SWARD_FLOOR: f32 = 0.45;
 // Blades lit through by the sun read a little warmer than flat ground.
 const SWARD_SUN: vec3<f32> = vec3<f32>(1.05, 1.0, 0.86);
 const SWARD_FLOOR_AMOUNT: f32 = 0.6;
@@ -2455,6 +2517,150 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32) -> GpH
     o.nm *= inv;
     o.orm *= inv;
     return o;
+}
+
+// The painted ground's hex lattice (crate::ground_paint::Tiling): one in
+// world space for every layer of a pixel, so its cells, their hashes and
+// their weights are worked out once, not once per layer. Each cell moves,
+// turns and resizes the layer's picture its own way.
+struct GpLattice {
+    // Cells left out (a third of the strongest weight or less, under 1%
+    // after sharpening) weigh 0.
+    w: vec3<f32>,
+    // cos and sin of each cell's turn.
+    r0: vec2<f32>,
+    r1: vec2<f32>,
+    r2: vec2<f32>,
+    o0: vec2<f32>,
+    o1: vec2<f32>,
+    o2: vec2<f32>,
+    scale: vec3<f32>,
+    // The strongest cell, whose relief the layers' height blend reads.
+    top: i32,
+};
+
+fn gp_lattice(xz: vec2<f32>) -> GpLattice {
+    let st = xz * gp.lattice.x;
+    let sk = vec2<f32>(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
+    let base = vec2<i32>(floor(sk));
+    let f = fract(sk);
+    let fz = 1.0 - f.x - f.y;
+    let s = step(0.0, -fz);
+    let s2 = 2.0 * s - 1.0;
+    let w = vec3<f32>(-fz * s2, s - f.y * s2, s - f.x * s2);
+    let si = i32(s);
+    let h0 = gp_hash3(base + vec2<i32>(si, si));
+    let h1 = gp_hash3(base + vec2<i32>(si, 1 - si));
+    let h2 = gp_hash3(base + vec2<i32>(1 - si, si));
+    let a = (vec3<f32>(h0.z, h1.z, h2.z) - 0.5) * 6.2831853;
+    let c = cos(a);
+    let sn = sin(a);
+    var o: GpLattice;
+    let top_w = max(w.x, max(w.y, w.z));
+    // Sharpened: the seam between two cells is narrow.
+    let w7 = pow(w, vec3<f32>(7.0));
+    o.w = select(vec3<f32>(0.0), w7, w >= vec3<f32>(top_w * 0.5));
+    o.r0 = vec2<f32>(c.x, sn.x);
+    o.r1 = vec2<f32>(c.y, sn.y);
+    o.r2 = vec2<f32>(c.z, sn.z);
+    o.o0 = h0.xy;
+    o.o1 = h1.xy;
+    o.o2 = h2.xy;
+    o.scale = 0.8 + 0.4 * fract(17.31 * vec3<f32>(h0.x, h1.x, h2.x));
+    o.top = select(select(2, 1, w.y >= w.z), 0, w.x >= w.y && w.x >= w.z);
+    return o;
+}
+
+// One lattice cell's turn (identity for an upright layer) and offset.
+fn gp_cell_rot(lat: GpLattice, k: i32, upright: bool) -> vec2<f32> {
+    if upright {
+        return vec2<f32>(1.0, 0.0);
+    }
+    return select(select(lat.r2, lat.r1, k == 1), lat.r0, k == 0);
+}
+
+fn gp_cell_off(lat: GpLattice, k: i32) -> vec2<f32> {
+    return select(select(lat.o2, lat.o1, k == 1), lat.o0, k == 0);
+}
+
+// Layer i's normal map texel in lattice cell k, its xy turned back into the
+// frame of `uv` (x along +u, y along -v).
+fn gp_cell_nm(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, lat: GpLattice, k: i32, upright: bool) -> vec4<f32> {
+    let cs = gp_cell_rot(lat, k, upright);
+    let r = mat2x2<f32>(cs.x, cs.y, -cs.y, cs.x);
+    let m = r * lat.scale[k];
+    let nm = textureSampleGrad(gp_normal, gp_sampler, m * uv + gp_cell_off(lat, k), i, m * gx, m * gy);
+    let t = r * (nm.xy * 2.0 - 1.0);
+    return vec4<f32>(t * 0.5 + 0.5, nm.z, nm.a);
+}
+
+// How much of the normal and ORM maps a pixel at `eye_d` metres shows: far
+// off a pixel spans many texels and the filtered maps are their mean anyway,
+// so they fade to each set's mean and are not fetched at all.
+fn gp_detail(eye_d: f32) -> f32 {
+    return 1.0 - smoothstep(45.0, 75.0, eye_d);
+}
+
+fn gp_laid_in_cells(i: i32) -> bool {
+    return gp.lattice.y > 0.5 && gp.mean_orm[i].w < 1.5 && !gp_under_layer(i);
+}
+
+// Seen from above, laid in the lattice's cells. `key_nm`: the strongest
+// cell's normal texel, when the height blend already fetched it.
+fn gp_flat_lat(i: i32, xz: vec2<f32>, geo: vec3<f32>, lat: GpLattice, detail: f32, dx: vec3<f32>, dy: vec3<f32>, has_key: bool, key_nm: vec4<f32>) -> GpFlatOut {
+    let inv_tile = gp_tile(i);
+    let uv = vec2<f32>(xz.x, -xz.y) * inv_tile;
+    let gx = vec2<f32>(dx.x, -dx.z) * inv_tile;
+    let gy = vec2<f32>(dy.x, -dy.z) * inv_tile;
+    let upright = gp.mean_orm[i].w > 0.5;
+    let mean_nm = gp.mean_nm[i];
+    let mean_orm = vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0);
+    var albedo = vec3<f32>(0.0);
+    var nm = vec4<f32>(0.0);
+    var orm = vec4<f32>(0.0);
+    var total = 0.0;
+    for (var k = 0; k < 3; k++) {
+        if lat.w[k] <= 0.0 {
+            continue;
+        }
+        let cs = gp_cell_rot(lat, k, upright);
+        let r = mat2x2<f32>(cs.x, cs.y, -cs.y, cs.x);
+        let m = r * lat.scale[k];
+        let uv2 = m * uv + gp_cell_off(lat, k);
+        let a = textureSampleGrad(gp_albedo, gp_sampler, uv2, i, m * gx, m * gy).rgb;
+        var n1 = mean_nm;
+        var o1 = mean_orm;
+        if detail > 0.0 {
+            if has_key && k == lat.top {
+                n1 = key_nm;
+            } else {
+                let t = textureSampleGrad(gp_normal, gp_sampler, uv2, i, m * gx, m * gy);
+                let tr = r * (t.xy * 2.0 - 1.0);
+                n1 = vec4<f32>(tr * 0.5 + 0.5, t.z, t.a);
+            }
+            o1 = textureSampleGrad(gp_orm, gp_sampler, uv2, i, m * gx, m * gy);
+        }
+        // The higher relief wins at the seam.
+        let wk = lat.w[k] * mix(1.0, 0.05 + n1.a, 0.6);
+        albedo += a * wk;
+        nm += n1 * wk;
+        orm += o1 * wk;
+        total += wk;
+    }
+    let inv = 1.0 / max(total, 1e-6);
+    albedo *= inv;
+    nm = mix(mean_nm, nm * inv, detail);
+    orm = mix(mean_orm, orm * inv, detail);
+    var t = nm.xyz * 2.0 - 1.0;
+    t = vec3<f32>(t.xy * gp_nscale(i), t.z);
+    // Whiteout blend onto the ground normal.
+    let n = normalize(vec3<f32>(t.x + geo.x, abs(t.z) * geo.y, t.y + geo.z));
+    var res: GpFlatOut;
+    res.sample = GpSample(albedo, n, vec3<f32>(orm.r, orm.g, nm.a));
+    res.albedo0 = albedo;
+    res.nm = nm;
+    res.orm = orm;
+    return res;
 }
 
 // Seen from above: u along +x, v along -z. `far` fades in a second, larger
@@ -2640,15 +2846,25 @@ fn gp_strata(i: i32, wp: vec3<f32>, geo: vec3<f32>, albedo: vec3<f32>) -> vec3<f
 }
 
 // One layer, from above on gentle ground and from the side on steep.
-fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: vec3<f32>, has_nm: bool, flat_nm: vec4<f32>) -> GpSample {
+fn gp_flat_any(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, lat: GpLattice, detail: f32, dx: vec3<f32>, dy: vec3<f32>, has_nm: bool, flat_nm: vec4<f32>) -> GpFlatOut {
+    if gp_laid_in_cells(i) {
+        return gp_flat_lat(i, xz, geo, lat, detail, dx, dy, has_nm, flat_nm);
+    }
+    return gp_flat_ex(i, xz, geo, far, dx, dy, has_nm, flat_nm);
+}
+
+fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, lat: GpLattice, detail: f32, dx: vec3<f32>, dy: vec3<f32>, has_nm: bool, flat_nm: vec4<f32>) -> GpSample {
     let side = 1.0 - smoothstep(0.55, 0.75, geo.y);
     var out: GpSample;
     if side <= 0.0 {
-        out = gp_flat_ex(i, wp.xz, geo, far, dx, dy, has_nm, flat_nm).sample;
+        out = gp_flat_any(i, wp.xz, geo, far, lat, detail, dx, dy, has_nm, flat_nm).sample;
     } else if side >= 1.0 {
-        out = gp_tri_ex(i, wp, geo, dx, dy, false, vec3<f32>(0.0), vec4<f32>(0.0), has_nm, flat_nm);
+        // The side view's own hex cells (gp_tri_ex) take no reused texel
+        // from a lattice layer's height blend: that one is turned.
+        let reuse = has_nm && !gp_laid_in_cells(i);
+        out = gp_tri_ex(i, wp, geo, dx, dy, false, vec3<f32>(0.0), vec4<f32>(0.0), reuse, flat_nm);
     } else {
-        let a = gp_flat_ex(i, wp.xz, geo, far, dx, dy, has_nm, flat_nm);
+        let a = gp_flat_any(i, wp.xz, geo, far, lat, detail, dx, dy, has_nm, flat_nm);
         let b = gp_tri_ex(i, wp, geo, dx, dy, true, a.albedo0, a.orm, true, a.nm);
         out.albedo = mix(a.sample.albedo, b.albedo, side);
         out.n = normalize(mix(a.sample.n, b.n, side));
@@ -2662,20 +2878,34 @@ fn gp_layer(i: i32, wp: vec3<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy: 
 
 // Normal + relief height of one layer from above: fetched once for the height
 // blend and reused by `gp_flat_ex` / `gp_tri_ex` for layers that show through.
-fn gp_relief_nm(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
+fn gp_relief_nm(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>, lat: GpLattice, detail: f32) -> vec4<f32> {
     let inv_tile = gp_tile(i);
     let uv = vec2<f32>(xz.x, -xz.y) * inv_tile;
-    return textureSampleGrad(gp_normal, gp_sampler, uv, i,
-        vec2<f32>(dx.x, -dx.z) * inv_tile, vec2<f32>(dy.x, -dy.z) * inv_tile);
+    let gx = vec2<f32>(dx.x, -dx.z) * inv_tile;
+    let gy = vec2<f32>(dy.x, -dy.z) * inv_tile;
+    if gp_laid_in_cells(i) {
+        // Far off the relief is the set's mean: nothing to fetch.
+        if detail <= 0.0 {
+            return gp.mean_nm[i];
+        }
+        return gp_cell_nm(i, uv, gx, gy, lat, lat.top, gp.mean_orm[i].w > 0.5);
+    }
+    return textureSampleGrad(gp_normal, gp_sampler, uv, i, gx, gy);
 }
 
 // The painted surface: the relief of every present layer picks the one on
 // top, then only the layers that show through are sampled in full.
 fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
     let count = wt.n;
-    let far = smoothstep(25.0, 90.0, distance(u.eye, wp));
+    let eye_d = distance(u.eye, wp);
+    let far = smoothstep(25.0, 90.0, eye_d);
+    let detail = gp_detail(eye_d);
+    var lat: GpLattice;
+    if gp.lattice.y > 0.5 {
+        lat = gp_lattice(wp.xz);
+    }
     if count == 1 {
-        return gp_layer(wt.id[0], wp, geo, far, dx, dy, false, vec4<f32>(0.0));
+        return gp_layer(wt.id[0], wp, geo, far, lat, detail, dx, dy, false, vec4<f32>(0.0));
     }
     var key: array<f32, 8>;
     var rel_nm: array<vec4<f32>, 8>;
@@ -2683,7 +2913,7 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     for (var k = 0; k < count; k++) {
         key[k] = -1.0;
         if wt.w[k] > 0.004 {
-            let nm = gp_relief_nm(wt.id[k], wp.xz, dx, dy);
+            let nm = gp_relief_nm(wt.id[k], wp.xz, dx, dy, lat, detail);
             rel_nm[k] = nm;
             key[k] = wt.w[k] + nm.a * 0.5;
             best = max(best, key[k]);
@@ -2697,7 +2927,7 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     for (var k = 0; k < count; k++) {
         let b = key[k] - best + 0.18;
         if wt.w[k] > 0.004 && b > 0.0 {
-            let s = gp_layer(wt.id[k], wp, geo, far, dx, dy, true, rel_nm[k]);
+            let s = gp_layer(wt.id[k], wp, geo, far, lat, detail, dx, dy, true, rel_nm[k]);
             out.albedo += s.albedo * b;
             out.n += s.n * b;
             out.orh += s.orh * b;
@@ -2842,10 +3072,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // Painted ground: texture sets where the generator's paint maps say,
     // their edges wandering a little so no map cell shows as a line.
     if gp.info.x > 0.5 {
-        let warp = vec2<f32>(
-            gfbm3_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6),
-            gfbm3_lod(p * 0.6 + vec3<f32>(17.0, seed, 5.0), 0.5, foot * 0.6),
-        ) - 0.5;
+        // Both offsets from one three-channel noise: half the fetches.
+        let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
         var wt = gp_weights(p.xz + warp * 1.4);
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
@@ -2870,8 +3098,10 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         if total > 0.004 {
             let s = gp_surface(p, n0, wt, dpx, dpy);
             let k = min(total, 1.0) * (1.0 - dug * (1.0 - ul)) * (1.0 - snow_w);
-            // Broad brightness drift so repeats do not line up far off.
-            var painted = s.albedo * (0.9 + 0.2 * broad) * mix(1.0, s.orh.x, 0.6);
+            // Broad brightness drift, so a set is lighter and darker in
+            // patches over metres, as real ground is, and no stretch of it
+            // looks like the next.
+            var painted = s.albedo * (0.8 + 0.4 * broad) * mix(1.0, s.orh.x, 0.6);
             // Far off, a layer reads as the crop standing on it (grain on a
             // field), taking over where the grass blades end.
             let eye_d = distance(p.xz, u.eye.xz);
@@ -2960,7 +3190,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                     sward = mix(sward, sward_straw(p.xz, 0.55, sw_seed), sw_grain);
                 }
                 let dryish = vec3<f32>(0.62, 0.56, 0.3) * dot(sward, vec3<f32>(0.33)) * 2.4;
-                sward = mix(sward, dryish, (0.45 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
+                sward = mix(sward, dryish, (0.32 * sward_clump(p.xz, sw_seed) + 0.03) * (1.0 - soil));
                 sward *= 0.88 + 0.24 * (sward_patches(p.xz, sw_seed) * 0.5 + 0.5);
                 // The blades' own light (wrapped, lit through) over the ground's,
                 // and the dark floor of the sward under them.

@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.394.0" # Mutate only via tools/bump_version.py
+version = "0.411.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -25,6 +25,7 @@ rayon = { workspace = true }
 rapier3d = { workspace = true }
 rodio = { workspace = true }
 tiny-skia = { workspace = true }
+ab_glyph = "0.2"
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

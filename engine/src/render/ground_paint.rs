@@ -52,6 +52,14 @@ struct ParamsUniform {
     /// The rock under the land (crate::ground_paint::UnderLand): walls
     /// layer, floors layer, 1 when set, and how damp it is (0..1).
     under_land: [f32; 4],
+    /// The hex lattice ([`crate::ground_paint::Tiling`]): x lattice steps
+    /// per metre, y 1 when any layer is laid in hex cells.
+    lattice: [f32; 4],
+    /// Per layer: the set's mean normal map texel (relief in w).
+    mean_nm: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Per layer: mean occlusion, mean roughness, -, laying (0 hex,
+    /// 1 upright, 2 plain).
+    mean_orm: [[f32; 4]; MAX_GROUND_LAYERS],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -113,6 +121,15 @@ struct GroundPaint {
     stone_size: array<vec4<f32>, GP_LAYERS / 4>,
     // The rock under the land: walls layer, floors layer, z 1 when set.
     under_land: vec4<f32>,
+    // The hex lattice: x lattice steps per metre, y 1 when any layer is
+    // laid in hex cells.
+    lattice: vec4<f32>,
+    // Per layer: the set's mean normal map texel (relief in w), what the
+    // far ground shows in its place.
+    mean_nm: array<vec4<f32>, GP_LAYERS>,
+    // Per layer: mean occlusion, mean roughness, -, laying (0 hex,
+    // 1 upright, 2 plain).
+    mean_orm: array<vec4<f32>, GP_LAYERS>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -143,7 +160,7 @@ fn sw_noise(p: vec2<f32>, seed: u32) -> f32 {
 // in a line.
 fn sward_green(at: vec2<f32>, cover: f32, leafy: f32, dry: vec3<f32>, seed: u32) -> vec3<f32> {
     let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
-    let green = mix(vec3<f32>(0.20, 0.33, 0.10), vec3<f32>(0.36, 0.42, 0.16), broad);
+    let green = mix(vec3<f32>(0.12, 0.29, 0.075), vec3<f32>(0.25, 0.38, 0.12), broad);
     return mix(dry, green, smoothstep(0.0, 1.0, cover) * leafy);
 }
 
@@ -738,6 +755,19 @@ impl GroundPaintGpu {
                 }
                 if let Some(u) = l.under_land() {
                     p.under_land = [u.walls as f32, u.floors as f32, 1.0, l.under_land_damp()];
+                }
+                p.lattice[0] = 1.0 / l.hex_cell_metres().max(0.01);
+                for (i, (m, t)) in l.means().iter().zip(l.tiling()).enumerate() {
+                    let laying = match t {
+                        crate::ground_paint::Tiling::Hex => 0.0,
+                        crate::ground_paint::Tiling::Upright => 1.0,
+                        crate::ground_paint::Tiling::Plain => 2.0,
+                    };
+                    p.mean_nm[i] = [m[0], m[1], m[2], m[3]];
+                    p.mean_orm[i] = [m[4], m[5], 0.0, laying];
+                    if laying < 2.0 && i < l.len() {
+                        p.lattice[1] = 1.0;
+                    }
                 }
                 for (i, c) in l.crops().iter().enumerate() {
                     if let Some(c) = c {

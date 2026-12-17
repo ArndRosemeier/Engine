@@ -1,8 +1,7 @@
 //! Grass blades on the clipmap terrain.
 //!
-//! Nothing is stored: every blade is made in the vertex shader from its
-//! instance number. Two grids follow the camera, a fine one near by and one
-//! half as dense further out; both snap to their own spacing so blades stay
+//! Two grids follow the camera. One draws a blade from each 3×3 block
+//! at all distances. The other fills the gaps nearby. Both snap so blades stay
 //! put in the world as the camera moves. Each blade asks the terrain shader
 //! for its height and ground layer, so grass grows only where the ground is
 //! painted grass or meadow, takes its colour from that texture, sways with
@@ -116,6 +115,11 @@ pub(crate) struct GrassUniform {
 const _: () = assert!(std::mem::size_of::<GrassUniform>() == 96);
 
 impl GrassUniform {
+    /// Match the painted ground beyond the blades to their budgeted reach.
+    pub(super) fn reach(grass: &Grass, scale: f32) -> f32 {
+        Self::around(Vec3::ZERO, grass, scale, 0.0, 0.0).0.outer
+    }
+
     /// Grids around `eye` for these settings; `scale` stretches the distance
     /// (quality and LOD bias). Returns the uniform and the blade count.
     pub(crate) fn around(
@@ -137,16 +141,12 @@ impl GrassUniform {
             let z = ((eye.z - half) / step).floor() * step;
             (n, [x, z])
         };
-        let (mut n0, origin0) = grid(inner, spacing);
-        let (mut n1, origin1) = grid(outer, spacing * FAR_STEP);
-        // Over budget: drop the far grid first, then shrink the near one.
-        if n0 * n0 + n1 * n1 > MAX_BLADES {
-            n1 = ((MAX_BLADES.saturating_sub(n0 * n0)) as f32).sqrt() as u32;
-            if n1 < 2 {
-                n1 = 0;
-                n0 = n0.min((MAX_BLADES as f32).sqrt() as u32);
-            }
-        }
+        let (n0, origin0) = grid(inner, spacing);
+        // Cap the radius before snapping the grid. Truncating its rows
+        // afterwards cuts the grass off on just two sides of the eye.
+        let max_side = ((MAX_BLADES - n0 * n0) as f32).sqrt().floor();
+        let outer = outer.min((max_side - 2.0) * spacing * FAR_STEP * 0.5);
+        let (n1, origin1) = grid(outer, spacing * FAR_STEP);
         let u = Self {
             origin0,
             origin1,
@@ -363,52 +363,54 @@ struct BladeCell {
     fade: f32,
 };
 
+// One permanent blade per 3x3 block. Both grids use the very same fine
+// cell for its position, species, joint samples and wind phase.
+fn grass_anchor(block: vec2<i32>) -> vec2<i32> {
+    let pick = min(8, i32(9.0 * hash21(block.x, block.y, terrain.seed ^ 0x9E37u)));
+    return block * 3 + vec2<i32>(pick % 3, pick / 3);
+}
+
 fn blade_cell_init(ii: u32) -> BladeCell {
     var out: BladeCell;
     out.valid = false;
-    var tier = 0u;
-    var idx = ii;
-    var sp = grass.spacing;
-    var origin = grass.origin0;
-    var n = grass.n0;
-    if ii >= grass.n0 * grass.n0 {
-        tier = 1u;
-        idx = ii - grass.n0 * grass.n0;
-        sp = grass.spacing * 3.0;
-        origin = grass.origin1;
-        n = grass.n1;
+    let near_count = grass.n0 * grass.n0;
+    let anchor = ii >= near_count;
+    let idx = select(ii, ii - near_count, anchor);
+    let n = select(grass.n0, grass.n1, anchor);
+    let sp = grass.spacing;
+    let origin = select(grass.origin0, grass.origin1, anchor);
+    let step_m = select(sp, sp * 3.0, anchor);
+    var cell = vec2<i32>(round(origin / step_m)) + vec2<i32>(i32(idx % n), i32(idx / n));
+    if anchor {
+        cell = grass_anchor(cell);
+    } else {
+        // Integer division truncates towards zero. Floor also west and
+        // south of the origin so each anchor is drawn exactly once.
+        let block = vec2<i32>(floor(vec2<f32>(cell) / 3.0));
+        if all(cell == grass_anchor(block)) {
+            return out;
+        }
     }
-    if n == 0u {
-        return out;
-    }
-    let cell = vec2<i32>(
-        i32(round(origin.x / sp)) + i32(idx % n),
-        i32(round(origin.y / sp)) + i32(idx / n),
-    );
-    let k = terrain.seed ^ (tier * 0x9E3779B9u);
+    let k = terrain.seed;
     let r0 = hash21(cell.x, cell.y, k ^ 0x1111u);
     let r1 = hash21(cell.x, cell.y, k ^ 0x2222u);
     let r2 = hash21(cell.x, cell.y, k ^ 0x3333u);
     let r3 = hash21(cell.x, cell.y, k ^ 0x4444u);
     let xz = (vec2<f32>(cell) + vec2<f32>(r0, r1)) * sp;
 
-    // The near grid covers the inner square, the far grid the rest. The
-    // near one thins to the far one's density towards its edge, and blades
-    // widen to keep the cover.
-    let rel = xz - frame.eye.xz;
-    let cheb = max(abs(rel.x), abs(rel.y));
-    var keep = 1.0;
-    var widen = 3.0;
-    if tier == 0u {
-        if cheb > grass.inner {
+    // Thin the other eight blades radially. Each has its own short
+    // taper, so no whole row vanishes as the camera crosses a grid line.
+    let dist = length(xz - frame.eye.xz);
+    let detail = 1.0 - smoothstep(grass.inner * 0.5, grass.inner, dist);
+    var taper = 1.0;
+    if !anchor {
+        let rank = hash21(cell.x, cell.y, k ^ 0xC19Du) * 0.8;
+        taper = smoothstep(0.0, 0.2, detail - rank);
+        if taper <= 0.0 {
             return out;
         }
-        keep = mix(1.0, 1.0 / 9.0, smoothstep(grass.inner * 0.5, grass.inner, cheb));
-        widen = inverseSqrt(keep);
-    } else if cheb <= grass.inner {
-        return out;
     }
-    let dist = length(rel);
+    let widen = inverseSqrt(mix(1.0 / 9.0, 1.0, detail));
     let thin_from = gpg.sward_band.x;
     var fade = 1.0 - smoothstep(grass.outer * 0.65, grass.outer, dist);
     var thin = 1.0 - smoothstep(select(grass.outer * 0.45, thin_from, thin_from > 0.0), grass.outer, dist);
@@ -421,7 +423,10 @@ fn blade_cell_init(ii: u32) -> BladeCell {
         thin = min(thin, edge);
     }
     let lot = hash21(cell.x, cell.y, k ^ 0xD17Eu);
-    if r2 > keep || fade <= 0.0 || lot > thin * thin * (3.0 - 2.0 * thin) {
+    // Give distant blades the same soft exit before culling them.
+    let remaining = thin * thin * (3.0 - 2.0 * thin);
+    fade *= taper * smoothstep(0.0, 0.12, remaining - 0.88 * lot);
+    if fade <= 0.0 {
         return out;
     }
     out.valid = true;
@@ -616,12 +621,15 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     var side = vec3<f32>(cos(yaw), 0.0, sin(yaw));
     let to_eye = normalize(vec3<f32>(frame.eye.x - at.x, 0.0, frame.eye.z - at.y) + vec3<f32>(1e-4, 0.0, 0.0));
     let facing_cam = vec3<f32>(-to_eye.z, 0.0, to_eye.x);
-    side = normalize(mix(side, facing_cam * sign(dot(side, facing_cam) + 1e-4), select(0.45, 1.0, kind != 0u)));
+    // Turn smoothly through edge-on. A sign flip here reverses the
+    // lean and lighting of a blade in a single frame.
+    let turn = clamp(dot(side, facing_cam) * 5.0, -1.0, 1.0);
+    side = select(normalize(side + 0.82 * turn * facing_cam), facing_cam, kind != 0u);
     let fwd = vec3<f32>(-side.z, 0.0, side.x);
 
     let head = flower_size(species) * (1.0 + 0.5 * r3) * mix(1.2, 2.2, smoothstep(6.0, 30.0, dist)) * 1.5;
     let width = (0.034 + 0.02 * r3) * widen * mix(1.0, 1.6, heathy) * mix(1.0, 0.55, grain)
-        * sqrt(max(h / grass.height, 0.2)) * mix(1.0, 0.6, wild);
+        * sqrt(h / grass.height) * mix(1.0, 0.6, wild);
     let leaf = (0.05 + 0.03 * r3) * mix(1.0, 1.8, smoothstep(6.0, 30.0, dist));
 
     let wind_dir = vec3<f32>(0.9216, 0.0, 0.3871);
@@ -661,7 +669,7 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
         sward_clump(at, bitcast<u32>(gpg.sward_dry.w)),
         on_map,
     );
-    let dry_k = clamp(0.45 * clump + 0.3 * step(0.93, r3) + 0.1 * wild, 0.0, 0.8);
+    let dry_k = clamp(0.32 * clump + 0.25 * step(0.93, r3) + 0.1 * wild, 0.0, 0.7);
     let dry0 = vec3<f32>(0.62, 0.56, 0.3) * dot(base0, vec3<f32>(0.33)) * 2.4;
     let dry1 = vec3<f32>(0.62, 0.56, 0.3) * dot(base1, vec3<f32>(0.33)) * 2.4;
     base0 = mix(base0, dry0, dry_k);
@@ -679,10 +687,10 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
     var size_val = width;
     var head_w = 0.0;
     if kind == 1u {
-        size_val = head;
+        size_val = head * fade;
         head_w = f32(species) + 0.25 + 0.5 * r5;
     } else if kind == 3u {
-        size_val = leaf;
+        size_val = leaf * fade;
         head_w = 5.0 + 0.25 + 0.5 * r5;
     }
 
@@ -1045,7 +1053,9 @@ fn build_blade_vertex(vi: u32, b: GrassBlade) -> GrassOut {
 
     let tangent = normalize(vec3<f32>(0.0, up_h, 0.0) + bend * (2.0 * t) + vec3<f32>(0.0, 1e-4, 0.0));
     let face = normalize(cross(side, tangent));
-    var nrm = normalize(mix(face, ground_n, 0.7 + 0.2 * t));
+    // Bent towards the ground's normal only partly, so each blade catches
+    // the sun by its own facing and the sward shows its blades.
+    var nrm = normalize(mix(face, ground_n, 0.45 + 0.35 * t));
     if kind == 3u {
         nrm = normalize(ground_n + face * 0.12);
     }
@@ -1160,13 +1170,17 @@ fn shade_grass(in: GrassOut, colour: vec3<f32>) -> vec4<f32> {
     // round a target, a scorch mark), measured as if the blade were the
     // ground under it; they fade up the blade with the decal's depth.
     let ds = apply_decals(in.world_p, vec3<f32>(0.0, 1.0, 0.0), colour, 0.75, 0.0, frame.eye);
-    // Darker in the dense lower part of the sward.
-    let albedo = ds.base * mix(0.6, 1.35, in.t * in.t);
+    // Darker in the dense lower part of the sward: deep and a little cooler
+    // at the root, the light caught at the tips.
+    let deep = 1.0 - in.t;
+    let albedo = ds.base * mix(0.4, 1.22, in.t * in.t) * mix(vec3<f32>(1.0), vec3<f32>(0.82, 0.96, 1.0), deep * deep);
     var lit = pbr_shade(albedo, n, v, light, 0.75, 0.0, vis, sun_diffuse);
     lit += ds.emit;
     // Sun shining through the blade when it is behind it.
+    // Light through a leaf is the leaf's colour twice over: deeper and more
+    // saturated than its lit face, not a pale wash.
     let through = pow(max(dot(-v, l), 0.0), 3.0) * vis * in.t;
-    lit += albedo * frame.light_color * (1.0 - frame.ambient) * through * 0.45;
+    lit += albedo * min(albedo * 2.6, vec3<f32>(1.0)) * frame.light_color * (1.0 - frame.ambient) * through * 0.75;
     lit += albedo * torch_light(in.world_p, n);
     // Lamps light the blades from either side in one pass.
     lit += lamp_light_two_sided(albedo, n, v, in.world_p, 0.75, 0.0, 0.6);
@@ -1361,7 +1375,9 @@ mod tests {
             distance: 400.0,
             ..Grass::default()
         };
-        let (_, count) = GrassUniform::around(Vec3::ZERO, &dense, 1.0, 0.0, 0.0);
+        let (u, count) = GrassUniform::around(Vec3::ZERO, &dense, 1.0, 0.0, 0.0);
         assert!(count <= MAX_BLADES);
+        assert!(u.n1 as f32 * u.spacing * FAR_STEP >= 2.0 * u.outer);
+        assert!((u.origin1[0] + u.outer).abs() <= u.spacing * FAR_STEP);
     }
 }

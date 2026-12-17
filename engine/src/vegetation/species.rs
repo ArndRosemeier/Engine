@@ -1380,7 +1380,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 },
             ],
             leaf_levels: Some(vec![1, 2]),
-            far_color: [0.52, 0.6, 0.24],
+            far_color: [0.44, 0.54, 0.22],
             autumn: [0.86, 0.74, 0.24],
             ..base
         },
@@ -1503,9 +1503,9 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 ],
                 leaf_levels: Some(vec![1, 2]),
                 far_color: if boxwood {
-                    [0.16, 0.28, 0.12]
+                    [0.24, 0.37, 0.16]
                 } else {
-                    [0.27, 0.4, 0.17]
+                    [0.3, 0.44, 0.18]
                 },
                 autumn: if boxwood {
                     [0.16, 0.28, 0.12]
