@@ -1017,8 +1017,9 @@ impl<'a> SkinUi<'a> {
 
     /// A rectangle (design units) that takes the mouse wheel while the
     /// pointer is over it and no window lies on top: a list, a map. The hit's
-    /// `wheel` is the turn this frame. Widgets drawn on it after do not stop
-    /// the wheel.
+    /// `wheel` is the turn this frame. Widgets on it do not stop the wheel,
+    /// and it never takes their clicks, whether they are drawn before or
+    /// after it; a press on it where no widget lies is its own (a map's pan).
     pub fn wheel_rect(&self, id: impl Hash, rect: Rect) -> Hit {
         let id = Id::new(("skin-wheel", Id::new(id)));
         let screen = self.screen_rect(rect);

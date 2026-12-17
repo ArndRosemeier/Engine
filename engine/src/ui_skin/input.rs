@@ -40,7 +40,8 @@ const MAX_POINTS: usize = 24;
 pub(crate) enum Kind {
     /// A widget: takes clicks, hover and drags.
     Widget,
-    /// A widget that also takes the wheel (a list, a map).
+    /// A widget that also takes the wheel (a list, a map). It lies under
+    /// the widgets of its window, whatever the drawing order (`target`).
     Wheel,
     /// A window's floor: takes the pointer and the wheel so nothing under
     /// it sees them, and reports nothing.
@@ -277,6 +278,27 @@ impl Router {
         self.spots.iter().rev().find(|s| s.on & (1 << k) != 0)
     }
 
+    /// The spot a press, release or hover at point `k` lands on: the
+    /// topmost, except that a wheel area lies under the widgets of its
+    /// window wherever it was drawn. A list or page that asks for the wheel
+    /// after its buttons (the cheat menu's Library did, over the whole
+    /// window) must not swallow their clicks. A floor ends the search, so
+    /// what lies under a window is never reached; with no widget there, the
+    /// wheel area takes the press itself (a map dragged to pan).
+    fn target(&self, k: usize) -> Option<&Spot> {
+        let mut wheel = None;
+        for s in self.spots.iter().rev().filter(|s| s.on & (1 << k) != 0) {
+            match s.kind {
+                Kind::Widget => return Some(s),
+                Kind::Wheel => {
+                    wheel.get_or_insert(s);
+                }
+                Kind::Floor => return wheel.or(Some(s)),
+            }
+        }
+        wheel
+    }
+
     /// Plays this pass's events now (the engine calls it when the frame's
     /// UI is built), so the game's next frame already knows whether the
     /// pointer is on the UI.
@@ -298,7 +320,10 @@ impl Router {
                     self.down = true;
                     self.dragging = false;
                     self.press_at = Some(self.points[k]);
-                    self.owner = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                    self.owner = self
+                        .target(k)
+                        .filter(|s| s.kind != Kind::Floor)
+                        .map(|s| s.id);
                 }
                 Ev::Move(k) => {
                     if let (true, Some(o), Some(at), false) =
@@ -311,7 +336,10 @@ impl Router {
                     }
                 }
                 Ev::Release(k) => {
-                    let top = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                    let top = self
+                        .target(k)
+                        .filter(|s| s.kind != Kind::Floor)
+                        .map(|s| s.id);
                     if let Some(o) = self.owner {
                         if !self.dragging && top == Some(o) {
                             out.clicked.insert(o);
@@ -337,10 +365,16 @@ impl Router {
                     self.press_at = None;
                 }
                 Ev::Press2(k) => {
-                    self.owner2 = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                    self.owner2 = self
+                        .target(k)
+                        .filter(|s| s.kind != Kind::Floor)
+                        .map(|s| s.id);
                 }
                 Ev::Release2(k) => {
-                    let top = self.top(k).filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+                    let top = self
+                        .target(k)
+                        .filter(|s| s.kind != Kind::Floor)
+                        .map(|s| s.id);
                     if self.owner2.is_some() && top == self.owner2 {
                         out.secondary = top;
                     }
@@ -350,9 +384,11 @@ impl Router {
             }
         }
         if let Some(k) = last {
-            let top = self.top(k);
-            out.over = top.is_some();
-            out.hovered = top.filter(|s| s.kind != Kind::Floor).map(|s| s.id);
+            out.over = self.top(k).is_some();
+            out.hovered = self
+                .target(k)
+                .filter(|s| s.kind != Kind::Floor)
+                .map(|s| s.id);
             if self.wheel != Vec2::ZERO {
                 // Down from the top: widgets do not stop the wheel, a floor does.
                 for s in self.spots.iter().rev().filter(|s| s.on & (1 << k) != 0) {
@@ -721,6 +757,72 @@ mod tests {
         };
         assert!(turned(false) != 0.0);
         assert_eq!(turned(true), 0.0);
+    }
+
+    // Arnd: after the cheat menu's Library page all its buttons were dead.
+    // The page asked for the wheel over the whole window after the tabs and
+    // its other buttons were drawn, and the wheel area took their clicks.
+    // A wheel area lies under the widgets of its window, wherever it is
+    // drawn; with nothing on it, it still takes the press (a map's pan).
+    // Over budget: several egui passes with a titled window (text layout), ~12 ms in debug.
+    #[test]
+    fn a_wheel_area_drawn_after_buttons_never_takes_their_clicks() {
+        let rig = Rig::new();
+        let mut d = |ui: &SkinUi, o: &mut Vec<(&'static str, Hit)>| {
+            ui.hit_rect("hud", Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+            ui.window(Window::titled("menu", PANEL, "Cheats"));
+            o.push(("b", ui.button("b", B, "B", ButtonKind::Normal, true)));
+            o.push(("page", ui.wheel_rect("page", PANEL)));
+        };
+        let click = |at: Pos2, d: &mut Draw| {
+            rig.pass(vec![Event::PointerMoved(at), button(at, true)], d);
+            rig.pass(vec![button(at, false)], d);
+            rig.clicked(vec![], d)
+        };
+        assert_eq!(click(B.center(), &mut d), vec!["b"]);
+        // Off the button, on the page: the page, never the HUD under the window.
+        assert_eq!(click(pos2(500.0, 350.0), &mut d), vec!["page"]);
+        rig.pass(vec![Event::PointerMoved(B.center())], &mut d);
+        rig.pass(
+            vec![Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -40.0),
+                modifiers: Default::default(),
+            }],
+            &mut d,
+        );
+        let h = rig.pass(vec![], &mut d);
+        assert!(
+            h[1].1.wheel.y != 0.0,
+            "the wheel over the button still turns the page"
+        );
+    }
+
+    // The party chat line opens on Enter with the keyboard in it, through
+    // the skin's own field (it had its own egui editor for want of this).
+    #[test]
+    fn a_field_takes_the_keyboard_when_asked_and_escape_leaves_it() {
+        let rig = Rig::new();
+        let mut text = String::new();
+        let mut step = |focus: bool, events: Vec<Event>| {
+            let mut f = false;
+            rig.pass(
+                events,
+                &mut |ui: &SkinUi, _: &mut Vec<(&'static str, Hit)>| {
+                    if focus {
+                        ui.focus_field("chat");
+                    }
+                    let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(300.0, 40.0));
+                    f = ui.text_field("chat", r, &mut text, "", 40).focused;
+                },
+            );
+            f
+        };
+        assert!(!step(false, vec![]));
+        assert!(step(true, vec![]));
+        assert!(step(false, vec![Event::Text("hi".into())]));
+        assert!(!step(false, vec![key(Key::Escape)]));
+        assert_eq!(text, "hi");
     }
 
     // Over budget: several egui passes with a titled window (text layout), ~12 ms in debug.
