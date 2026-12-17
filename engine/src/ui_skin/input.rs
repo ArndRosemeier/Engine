@@ -800,6 +800,7 @@ mod tests {
 
     // The party chat line opens on Enter with the keyboard in it, through
     // the skin's own field (it had its own egui editor for want of this).
+    // Over budget: several egui passes with a titled window and a text field (text layout), ~12 ms in debug.
     #[test]
     fn a_field_takes_the_keyboard_when_asked_and_escape_leaves_it() {
         let rig = Rig::new();
