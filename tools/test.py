@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Run Engine's tests: the essential ones on every build, all of them on demand.
 
-    python tools/test.py           essential tests only (every build, CI, before a push)
+    python tools/test.py           essential tests only (every build; part of tools/check.py)
     python tools/test.py --full    every test, including the slow ones (only when asked for)
 
 Essential tests catch bugs that break games built on the engine. Each one
 has a budget of 10 ms. This script
 measures every essential test on its own and fails when one takes longer,
 unless the line right above its `#[test]` reads `// Over budget: <reason>`.
-All essential tests together have the CI test budget of 2 minutes (the time
+All essential tests together have the test budget of 2 minutes (the time
 the tests run; building them does not count): the run fails past it.
 
 Every other test is marked `#[ignore = "full"]` and runs only with --full,
@@ -17,7 +17,7 @@ and the `///` comments, about 1.5 minutes to compile). A new test is full
 unless it guards against a game-breaking bug and fits the budget.
 
 The verify runs of the examples (`python tools/verify.py <example>`) are on
-demand too; CI runs them, and --full, only when started by hand.
+demand too; the ci workflow runs them, and --full, only when started by hand.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUDGET_MS = 10.0
-# The CI test budget (every repo of the project): what runs on every push
+# The test budget (every repo of the project): what the check before every merge runs
 # finishes within 2 minutes. Never raise it to fit a test: make the test
 # faster or make it a full test.
 TOTAL_BUDGET_S = 120.0
