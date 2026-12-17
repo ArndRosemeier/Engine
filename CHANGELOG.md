@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.390 (2026-12-17)
+
+- Doorways can draw their far side only up close: World::set_portal_view_distance (Solvane uses 10 m from the player); farther away an opening shows its own colour (Mesh::opening_colour), fading in over 2 m, and its far side loads only 60 m ahead
+
 ## 0.389 (2026-12-17)
 
 - Skip hidden town interiors, lights and instance batches. Reduce distant skinning and subpixel shadows, and reuse clean lamp and rain views.
