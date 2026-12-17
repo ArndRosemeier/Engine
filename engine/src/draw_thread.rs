@@ -122,7 +122,7 @@ impl DrawSeat {
         }
         let begin = || {
             // Frame work, like the main thread's own.
-            crate::parallel::frame_thread_priority();
+            crate::parallel::frame_thread();
             crate::parallel::on_draw_thread();
         };
         Self::with_thread("engine draw", drawer, begin, draw_beside)

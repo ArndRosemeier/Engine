@@ -102,7 +102,7 @@ impl Tessellator {
             .spawn(move || {
                 // Frame work: the frame waits for it, so it runs at the
                 // frame's priority, not as background work.
-                crate::parallel::frame_thread_priority();
+                crate::parallel::frame_thread();
                 for (shapes, pixels_per_point, done) in todo {
                     let triangles = ctx.tessellate(shapes, pixels_per_point);
                     *idle.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
