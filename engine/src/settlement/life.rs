@@ -956,6 +956,12 @@ impl Room {
         self.world([0.0, self.b[0] + WALL_OUT - 0.3])
     }
 
+    /// Where a walker turns between the street and the doorstep, from the
+    /// street in: round to the foot of door steps that run along the wall.
+    fn way_in(&self) -> Vec<[f64; 2]> {
+        self.entrance.way.iter().map(|&p| self.world(p)).collect()
+    }
+
     /// The way across the floor between two world points of this room.
     fn route(&self, from: [f64; 2], to: [f64; 2]) -> Vec<[f64; 2]> {
         let (f, t) = (self.frame(from[0], from[1]), self.frame(to[0], to[1]));
@@ -979,11 +985,8 @@ impl Room {
             return Some(self.floor_y + f.top);
         }
         // Up the steps (and on the doorstep where no landing lies).
-        if let Some(r) = e.ramp {
-            if a >= r.u0 && a <= r.u1 && b >= r.low[0] && b <= r.high[0] {
-                let t = (b - r.low[0]) / (r.high[0] - r.low[0]).max(1e-6);
-                return Some(self.floor_y + r.low[1] + (r.high[1] - r.low[1]) * t);
-            }
+        if let Some(top) = e.ramp.and_then(|r| r.top_at(a, b)) {
+            return Some(self.floor_y + top);
         }
         (a.abs() <= self.door_w && b >= self.b[0] - 0.5 && b <= self.b[0]).then_some(self.y)
     }
@@ -1154,6 +1157,7 @@ impl TownLife {
                     let d = self.doors[r.building];
                     start = [d[0], d[1]];
                     join(&mut points, r.route([a.x, a.z], r.threshold()));
+                    join(&mut points, r.way_in().into_iter().rev().collect());
                     join(&mut points, vec![start]);
                     head_m = path_len(&points);
                 }
@@ -1164,6 +1168,7 @@ impl TownLife {
                 join(&mut points, self.walk(start, end));
                 if let Some(r) = rb {
                     let before = path_len(&points);
+                    join(&mut points, r.way_in());
                     join(&mut points, r.route(r.threshold(), [b.x, b.z]));
                     tail_m = path_len(&points) - before;
                 }
@@ -1967,6 +1972,71 @@ mod tests {
             }
         }
         assert!(most >= 4, "an evening in the inn: {most} people");
+    }
+
+    /// Door steps along the wall (`Style::side_steps`): someone coming in
+    /// goes round to the foot of the flight, up it and across the landing,
+    /// on the town's floors from the foot on, with no step up they could not take;
+    /// someone leaving walks the same way back.
+    #[test]
+    #[ignore = "full"]
+    fn people_climb_door_steps_that_run_along_the_wall() {
+        let mut plan = town();
+        let inn = (plan.buildings.iter())
+            .position(|b| b.kind == BuildingKind::Inn)
+            .expect("the town has an inn");
+        for side in [1i8, -1] {
+            let b = &mut plan.buildings[inn];
+            b.floor_y = b.door_ground_y + 1.26;
+            b.style.side_steps = side;
+            let (ground, floor) = (b.door_ground_y, b.floor_y);
+            let mut life = TownLife::new(&plan, 1, 1.0);
+            life.open_rooms(&plan);
+            let room = life.room(inn).expect("the inn stands open");
+            let turns = room.way_in();
+            assert_eq!(turns.len(), 3);
+            let indoors = life.in_room(room, 0, None);
+            let market = Spot {
+                x: plan.market[0],
+                z: plan.market[1],
+                yaw: 0.0,
+                inside: None,
+                pose: "stand",
+                floor: None,
+            };
+            let way = life.walk_spots(&market, &indoors);
+            let len = path_len(&way.points);
+            // From the foot of the flight in: the way's last stretch.
+            let foot = (way.points.iter())
+                .position(|p| (p[0] - turns[1][0]).hypot(p[1] - turns[1][1]) < 1e-9)
+                .expect("the way in passes the foot of the flight");
+            let from_foot = path_len(&way.points[foot..]);
+            assert!(way.tail_m > from_foot, "the turns are walked exactly");
+            // (A hair past the foot: on the slope's very edge rounding decides.)
+            let (mut walked, mut last) = (from_foot - 0.01, None::<f64>);
+            while walked >= 0.0 {
+                let (p, _) = along(&way.points, len - walked);
+                let y = (life.floor_at(p[0], p[1]))
+                    .unwrap_or_else(|| panic!("side {side}: no floor {walked} m before the end"));
+                if let Some(l) = last {
+                    assert!((y - l).abs() < 0.12, "side {side}: a step of {} m", y - l);
+                } else {
+                    assert!((y - ground).abs() < 0.01, "the flight starts on the ground");
+                }
+                last = Some(y);
+                walked -= 0.1;
+            }
+            assert!((last.unwrap() - room.y).abs() < 1e-6 && room.y >= floor);
+            // And out again the same way.
+            let out = life.walk_spots(&indoors, &market);
+            let at = |t: [f64; 2]| {
+                (out.points.iter())
+                    .position(|p| (p[0] - t[0]).hypot(p[1] - t[1]) < 1e-9)
+                    .expect("the way out passes every turn")
+            };
+            assert!(at(turns[2]) < at(turns[1]) && at(turns[1]) < at(turns[0]));
+            assert!(out.head_m > from_foot);
+        }
     }
 
     #[test]
