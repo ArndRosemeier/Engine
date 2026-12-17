@@ -11,8 +11,9 @@
 //!
 //! `ENGINE_MOONS_HOUR=h` and `ENGINE_MOONS_DAY=d` start at that time;
 //! `ENGINE_MOONS_ONE=1` starts with the one usual moon; `ENGINE_MOONS_BROKEN=1`
-//! breaks the big one: a cracked moon with a ribbon of its debris along its
-//! path, horizon to horizon.
+//! breaks the big one: a cracked moon whose core still burns through its
+//! fissures and torn side, with a ribbon of its debris along its path,
+//! horizon to horizon, and a stream of rubble pouring from the wound.
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -32,7 +33,10 @@ fn three_moons(broken: bool) -> Vec<MoonSpec> {
     vec![
         // A big pale moon on the usual path (or what is left of it).
         if broken {
-            big.cracked(0.7).debris(0.8, 7.0)
+            big.cracked(0.7)
+                .debris(0.8, 7.0)
+                .glowing(0.8, rgb(150, 190, 255))
+                .shedding(0.8)
         } else {
             big
         },

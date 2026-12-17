@@ -7,9 +7,25 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.397 (2026-12-17)
+## 0.401 (2026-12-17)
 
 - Road signposts in the style of the people who live nearby, lettered with real names and distances
+
+## 0.400 (2026-12-17)
+
+- Painted ground no longer repeats in a grid: every set is laid in hex cells (GroundLayers::with_tiling: Hex, Upright, Plain), far ground fetches colour only, and the broad light-and-dark drift is stronger
+
+## 0.399 (2026-12-17)
+
+- Buildings left to ruin (worn insides, a roof fallen in through the floors) and staircases with nosed treads, strings, newels and turned balusters
+
+## 0.398 (2026-12-17)
+
+- Rivers and lakes no longer play the surf loop: only shallow water at the sea's own level breaks as surf (the river and stream loops still play where water flows)
+
+## 0.397 (2026-12-17)
+
+- The broken moon can burn: light through its cracks and torn side, a halo, sharp craters, and a tumbling stream of rubble from the wound (MoonSpec::glowing, shedding)
 
 ## 0.396 (2026-12-17)
 

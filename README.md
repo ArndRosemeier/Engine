@@ -425,6 +425,15 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+No set repeats in a grid: seen from above, every set is laid in small hex cells (a third of
+the median tile across, one lattice for all sets), each cell moved, turned and a little
+resized, blended at their edges by the relief, and the whole ground drifts lighter and darker
+over metres. Sets with a direction keep it: `.with_tiling(2, Tiling::Upright)?` moves and
+resizes the cells but never turns them (field rows, bedded rock), and `.with_tiling(3,
+Tiling::Plain)?` lays one plain repeat for paving whose joints must line up (flags laid in
+courses, setts, cobbles). Past about 60 m the ground shows each set's colour only, with its
+normal and roughness taken as the set's mean: a pixel there spans many texels anyway, and the
+fetches saved pay for the cells.
 Caves and dug passages under the land wear their own rock, not the paint of the land above
 (its grass, its fields): `.with_under_land(UnderLand { walls: 6, floors: 7 })?` puts layer 6 on
 the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
@@ -752,6 +761,19 @@ appends the walls, floors, stairs, furniture, landing and approach to your
 collision boxes in the building's world frame. This works even for buildings
 a town would keep closed. These modules live under `engine::settlement`.
 
+A building left to ruin: set `style.ruin = Some(Ruin { decay, fall })` before
+planning. `decay` (0..1) wears the inside: plaster fallen to the stone, boards
+gone from the floors, litter of plaster, slates, laths and leaves, dirtier
+grime and balusters missing from the stairs. `fall: Some(RoofFall { a, b, ha,
+hb, floors })` caves the roof in over a rectangle of the building's frame: the
+cover is cut away along a ragged edge over rafters and laths, snapped or still
+spanning, the top ceiling and `floors` floors under it open with splintered
+boards and joists round the rim, and the wreck lies heaped on the floor that
+held (`InteriorFixtureKind::Fallen` and `Wreck` in the plan), with daylight
+falling in. The plan carries the holes, so drawing, the solids and the
+walkable floors agree. Keep the hole clear of the stairs; what stood in it is
+gone.
+
 **Joints:** `world.add_joint(a, b, Joint::hinge(Vec3::Y).at(point))?` joins two
 bodies; `world.pin(body, joint)?` joins one to a fixed point in the world.
 `Joint::hinge(axis)` (doors, wheels, levers; `.limits(min_deg, max_deg)`,
@@ -1035,6 +1057,18 @@ and debris three times as bright without changing the light it throws on
 the land (`brightness`), so a night sky can catch the eye and the night
 stay dark. `ENGINE_MOONS_BROKEN=1` on
 `examples/moons` breaks its big moon.
+
+**A broken moon whose core still burns:** `.glowing(0.9, rgb(150, 190, 255))`
+lets the core's light through the fissures (strongest round the torn side,
+on the dark side as well as the lit one), lays the inside of the moon bare
+where plates broke away (rough rock run through with glowing veins, hottest
+deep in the wound) and puts a soft halo round the disc; by day it is a faint
+ghost. It is drawn in the sky only and lights nothing on the land.
+`.shedding(0.8)` pours a stream of rubble from the torn side along the
+debris ribbon: boulders by the wound, with a lit and a dark side and hiding
+the dust and stars behind them, smaller and denser stones farther out, all
+drifting slowly away from the moon and tumbling as they go. Both run 0 to 1;
+the stream needs `debris` above 0.
 
 **Moonlight through the clouds:** a moon lights the scene as much as the
 clouds the sky draws over its disc let through, read each frame from the
@@ -2074,7 +2108,8 @@ rolling thunder (`Stock::Thunder`) — are built in
 `MusicTrack::procedural(seed, bpm)` are made in code. The engine also makes
 its own sounds for explosions, digging, crumbling and shattering, fires,
 splashes, hard impacts between bodies, and flowing water and surf near the
-camera; `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
+camera (surf only on shallows at the sea's own level, so rivers and lakes
+never sound like a beach); `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
 
 ### Quality and performance
 
