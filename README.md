@@ -2050,6 +2050,23 @@ point), and a hitch entry of such a frame says `drawn beside the game` and
 counts the wait, not the drawing, as the frame's work. A panic on the
 drawing thread stops the game with its message, like one on the game thread.
 
+**First uploads during play** (nothing to set): what arrives while the game
+plays goes to the card a little per frame. A camp that comes into view
+brings bodies with a dozen maps each, and a map costs about half a
+millisecond to put up (its smaller copies are drawn and it is packed), so a
+frame brings up a few maps of a waiting body, three milliseconds' worth,
+and the body's buffers in a frame of their own once its maps are there. The
+body is drawn when all of it is there, a few frames later than it was
+spawned (`skinned_waiting` in the hitch log counts the bodies that wait).
+Under a loading screen, and in a verify run, everything goes up at once.
+The hitch log and the CPU trace name the parts: `skinned.map_uploads` and
+`skinned.meshes` for bodies, `materials.maps`, `materials.textures`,
+`materials.table` and `materials.walk` for the textures of other things
+(these still go up in the frame they arrive), and `maps.write`, `maps.mips`,
+`maps.pack` for the steps of one map. Spawn what you can a little per frame
+yourself: every new thing also costs its mesh, its rows in the renderer's
+tables and its own setup in your game.
+
 **Occlusion culling** (automatic by default): meshes and instances hidden
 behind others, such as the blocks behind a street wall, are not drawn. In
 `OcclusionMode::Auto` Engine tries it whenever 32 or more meshes are in view,
