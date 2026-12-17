@@ -579,16 +579,20 @@ The distant mesh drops the fine fans. Each spill uses two emitters and
 two mist volumes until removed. No per-frame mesh update or readback is
 needed. See `examples/waterfall/src/gorge.rs` for the worker handoff.
 
-End the upper pool a metre before the lip. The sheet overlaps it. Use
-`fall.plunge_pool(pool)?` on the lower basin to check the landing height
-and give its surface an outward current. This replaces any previous flow
-map. For several inlets, collect one `fall.plunge_flow(&pool)?` per
-curtain and mix their wakes with the river current in a single call to
-`pool.with_surface_flow(|xz| (velocity, foam))?`. See
-`examples/great_tree/src/river.rs` for two falls sharing a pool. The
-callback runs once per corner, in world XZ. The GPU gets four extra
-bytes per still-water vertex for velocity (up to ±8 m/s on each axis)
-and foam (0 to 1). The shader moves the ripples and foam on that field.
+End the upper pool one metre before the lip. The continuous sheet starts
+six metres upstream, follows the scalloped lip and runs five metres out
+onto the receiving pool. Use `Waterfall::join_pool(pool, &incoming,
+&outgoing, |xz| (velocity, foam))?` once for each shelf. Pass the same
+falls that you prepare and install. The first slice lands on this shelf,
+the second leaves it. Either may be empty. See
+`examples/great_tree/src/river.rs` for split streams and successive drops.
+For a single incoming fall and no background current, `fall.plunge_pool(pool)?`
+does this directly. Both methods replace any previous flow map.
+
+The callback runs once per corner, in world XZ. The existing four bytes
+per vertex hold velocity (up to ±8 m/s on each axis), foam and the blend
+with the animated sheet. Ordinary `with_surface_flow` pools keep zero
+blend. This leaves pool depths, swimming and the number of draws unchanged.
 
 **Still water in caves, cisterns and basins:** the simulation would pour
 a pool in a cave down its tunnels. For water that just lies at one level,
