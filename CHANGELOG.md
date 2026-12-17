@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.415 (2026-12-18)
+
+- Keep natural bridges and high overhangs visible on distant terrain tiles using the same rock density as nearby voxels.
+
 ## 0.414 (2026-12-18)
 
 - Query floors and ceilings at different levels of generated terrain and stream rock above the base height.

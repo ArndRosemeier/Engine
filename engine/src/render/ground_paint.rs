@@ -21,7 +21,7 @@ struct ParamsUniform {
     /// Near map: origin x, origin z, cell (m), samples per side (0: none).
     near: [f32; 4],
     far: [f32; 4],
-    /// x: layer count (0: not painted).
+    /// x: layer count (0: not painted). w: exposed rock layer + 1, or zero.
     info: [f32; 4],
     inv_tile: [[f32; 4]; QUADS],
     normal_scale: [[f32; 4]; QUADS],
@@ -727,6 +727,7 @@ impl GroundPaintGpu {
             let painted = layers.filter(|_| paint.iter().any(|m| m.is_some()));
             if let Some(l) = painted {
                 p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
+                p.info[3] = l.exposed_rock().map_or(0., |i| (i + 1) as f32);
                 for (i, t) in l.layers().iter().enumerate() {
                     p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
                     p.normal_scale[i / 4][i % 4] = t.normal_scale;

@@ -273,6 +273,78 @@ mod tests {
     }
 
     #[test]
+    fn distant_arch_preserves_the_window_across_tile_levels() {
+        use super::super::{build_far, FarTileKey, StreamSettings};
+        let bridge = Bridge::default();
+        let tile = |x, level, far_cells| {
+            build_far(
+                &bridge,
+                &StreamSettings {
+                    far_cells,
+                    ..Default::default()
+                },
+                FarTileKey { x, z: 0, level },
+            )
+        };
+        let empty = tile(1, 0, 8);
+        assert!(empty.max.y < 3.);
+        assert_eq!(bridge.0.load(Ordering::Relaxed), 11 * 11);
+        let edge = |x, level, n: usize| {
+            let mesh = tile(x, level, n);
+            let base = (n + 1) * (n + 1) + 4 * (n + 1);
+            let position = |i: usize| {
+                let v = &mesh.vertices[i * 5..];
+                mesh.origin
+                    + Vec3::new(
+                        f32::from_bits(v[0]),
+                        f32::from_bits(v[1]),
+                        f32::from_bits(v[2]),
+                    )
+            };
+            assert_eq!(mesh.max.y, 60.);
+            let mut seam = Vec::new();
+            for i in base..mesh.vertex_count() {
+                let p = position(i);
+                assert_eq!(mesh.vertices[i * 5 + 4] >> 16, 32767, "base paint on rock");
+                if p.x.abs() < 0.001 && p.z >= 0. {
+                    seam.push(((p.y * 100.).round() as i32, (p.z * 100.).round() as i32));
+                    assert!(p.y >= 46.99, "filled the opening at {p:?}");
+                }
+            }
+            // An unbroken roof with outward normals on both sides, even
+            // when the height grid is much coarser than the opening.
+            assert!(seam.contains(&(4700, 0)) && seam.contains(&(6000, 0)));
+            let mut up = false;
+            let mut down = false;
+            for tri in mesh.indices[(n * n * 6 + 24 * n)..].chunks_exact(3) {
+                let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| position(i as usize));
+                if [a, b, c].iter().all(|p| p.y == 60.) {
+                    up = true;
+                    assert!((b - a).cross(c - a).y > 0.);
+                }
+                if [a, b, c]
+                    .iter()
+                    .all(|p| p.x.abs() <= 4.1 && p.z.abs() <= 4.1 && p.y < 48.)
+                {
+                    down = true;
+                    assert!((b - a).cross(c - a).y < 0.);
+                }
+            }
+            assert!(up && down);
+            // At a near/far transition the final surface-net cell can
+            // stop short of the plane. Both sides need real overlap.
+            let reaches = (base..mesh.vertex_count()).any(|i| {
+                let p = position(i);
+                (if x < 0 { p.x } else { -p.x }) > 4. && p.y > 50.
+            });
+            assert!(reaches, "gap at the last voxel column");
+            seam.sort();
+            seam
+        };
+        assert_eq!(edge(-1, 0, 32), edge(0, 4, 8));
+    }
+
+    #[test]
     fn limits_are_not_surfaces() {
         let bridge = Bridge::default();
         let c = TerrainColumn::new(&bridge, 0., 0.);
@@ -305,6 +377,9 @@ mod tests {
         let n = crate::volume::CHUNK_SIZE as usize + 1;
         let at = |y: usize| upper[(y - 32) * n * n];
         assert!(at(40) < 0. && at(50) > 0. && at(62) < 0.);
+        for y in [46, 47, 48, 59, 60, 61] {
+            assert_eq!(at(y).to_bits() & 3, 1, "base paint at {y}");
+        }
         let away = super::super::build_block(&bridge, &settings, IVec2::new(4, 4));
         assert!(away.iter().all(|(k, _)| k.y < 1));
     }

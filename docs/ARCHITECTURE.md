@@ -9,6 +9,7 @@
 | Assign a surface | World::set_entity_material via World::set_custom_material | Reject unknown IDs |
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
+| Stream rock above ground | `WorldGenerator::density` plus `solid_above` → `build_block` and `build_far` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
@@ -43,9 +44,36 @@ base once. Use a short reach for individual probes and run surveys on workers.
 over each requested rectangle. They expand near voxel generation up to
 2 km either side of the base. Returning None keeps the ordinary margin.
 A formation needs a bound even if its highest point stands between base
-height samples. Far tiles still use the base height. Keeping a distant
-opening visible will require a representation that preserves the opening
-through the transition to distant tiles. A topmost query alone fills it in.
+height samples.
+
+### Sparse rock on far tiles
+
+`build_far` keeps the height grid and its water. Where `solid_above`
+reports rock, `far_rock::append` splits just the occupied part of the tile
+into 16 by 16 cell patches. One extra sample on every side supplies
+gradients. Four rolling horizontal slices feed the Engine marching cubes
+routine. Near GPU surface nets stop up to one cell short of the edge.
+Two extra cells continue the rock into the adjacent block, tapering
+inwards to avoid coplanar faces. Pier bases extend into the lowered far ground. The
+worker appends the triangles to that tile with the same vertex encoding,
+culling bounds, upload, visibility and retirement as its ground.
+
+Give tight rectangular bounds, including any overhanging edges. Sparse
+formations share a world lattice at the outer voxel spacing (4 m with
+default settings), even when adjacent tiles use different height grids.
+Leave several cells of clearance for an opening. Very broad or complex
+additions can change detail at a tile edge. Over 64 patches, 640 vertical
+cells per patch or 96,000 added vertices, the worker retries the tile
+at half resolution. If even one coarse patch exceeds the limits it keeps
+only the base. Underground cuts and player edits stay local to near voxels.
+
+The two meshes share the exposed material. `fill_with_ground` marks
+added rock above the base and `far_rock` tags its vertices directly.
+The shader leaves base paint off these surfaces. Set
+`GroundLayers::with_exposed_rock` to texture them and other exposed
+surfaces such as fresh edits. The optional underground layers still
+take precedence inside caves. The palette index is checked by
+`exposed_rock_uses_a_checked_layer_and_keeps_cave_layers`.
 
 ## Structural masonry
 

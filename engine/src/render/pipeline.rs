@@ -3013,6 +3013,18 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Both offsets from one three-channel noise: half the fetches.
         let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
         wt = gp_weights(p.xz + warp * 1.4);
+        // A road in the base map must not climb a pier or cross a ceiling.
+        // Apply the exposed layer first so cave layers can still take over.
+        if gp.info.w > 0.5 && dug > 0.0 {
+            if dug >= 1.0 {
+                wt.n = 0;
+            } else {
+                for (var k = 0; k < wt.n; k++) {
+                    wt.w[k] *= 1.0 - dug;
+                }
+            }
+            gp_add(&wt, i32(gp.info.w) - 1, dug);
+        }
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
         // Dug rock (carved by the game or by digging) takes these too:
@@ -3037,7 +3049,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // out: mixing by 1 would throw them away.
     var paint_k = 0.0;
     if paint_total > 0.004 {
-        paint_k = min(paint_total, 1.0) * (1.0 - dug * (1.0 - ul)) * (1.0 - snow_w);
+        let bare_rock = select(dug * (1.0 - ul), 0.0, gp.info.w > 0.5);
+        paint_k = min(paint_total, 1.0) * (1.0 - bare_rock) * (1.0 - snow_w);
     }
     let natural_shows = paint_k < 1.0;
 

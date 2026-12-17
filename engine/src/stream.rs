@@ -11,8 +11,8 @@
 //!   building work as usual, and edits are kept when a block unloads and come
 //!   back when you return (and go into save files).
 //! - **Ground to the horizon.** Beyond the voxels, height-field tiles in a
-//!   quadtree (bigger and coarser with distance), drawn with the same shader
-//!   so the far ground looks like the near ground.
+//!   quadtree grow coarser with distance. Sparse meshes keep elevated rock
+//!   visible. The same shader draws both near and far terrain.
 //! - **Things on the ground.** [`WorldGenerator::populate`] fills one tile at
 //!   a time. Models you place there are drawn with per-instance LOD, in the
 //!   same GPU batches for every tile.
@@ -80,6 +80,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 mod column;
+mod far_rock;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
 
@@ -101,8 +102,8 @@ pub trait WorldGenerator: Send + Sync + 'static {
 
     /// Solid (positive) or open (negative) at `p`, in metres; `ground` is
     /// [`Self::height`] at `p`. Override for caves, overhangs and arches; the
-    /// default is plain ground. Only near the camera (the diggable voxels)
-    /// uses it; far ground is drawn from the height.
+    /// default is plain ground. Near voxels use it everywhere. Distant tiles
+    /// also sample it above ground wherever [Self::solid_above] reports rock.
     fn density(&self, p: Vec3, ground: f32) -> f32 {
         ground - p.y
     }
@@ -132,9 +133,9 @@ pub trait WorldGenerator: Send + Sync + 'static {
     }
 
     /// Highest solid added by [Self::density] in this horizontal rectangle.
-    /// Like [Self::carved_below] this expands near voxel generation only,
-    /// up to 2 km above the highest ground in the rectangle. Return None
-    /// for unmodified ground or where [StreamSettings::voxel_above] suffices.
+    /// Expands near voxel generation by up to 2 km and preserves additions
+    /// on far tiles. Return None outside the feature. A conservative, tight
+    /// bound keeps empty regions cheap at every level of the quadtree.
     fn solid_above(&self, _min: Vec2, _max: Vec2) -> Option<f32> {
         None
     }
@@ -884,7 +885,16 @@ fn fill_with_ground(
                 // column above it but level with the one beside it, and
                 // keeps the land's paint.
                 let cave = py < low[z * n + x] - CAVE_BELOW_M;
-                out.push(crate::volume::pack_material(d, u8::from(cave)));
+                // Above the base only a density addition can expose a
+                // surface. Include air samples bordering the solid so the
+                // vertex mask also covers the underside of a thin shelf.
+                let raised = py > g + step && d > (g - py) * inv;
+                let material = if cave || raised {
+                    crate::volume::MATERIAL_EXPOSED
+                } else {
+                    0
+                };
+                out.push(crate::volume::pack_material(d, material));
             }
         }
     }
@@ -997,7 +1007,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
     // steps between tiles of different detail.
     let sink = 0.04 * cell;
     let skirt = 2.0 + cell * 1.5;
-    let mesh = FarTileMesh::from_heights_and_cover(
+    let mut mesh = FarTileMesh::from_heights_and_cover(
         x0,
         z0,
         cell,
@@ -1007,6 +1017,7 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
         sink,
         skirt,
     );
+    far_rock::append(gen, settings, key, &mut mesh);
     // Lakes and rivers above the sea (the sea itself is drawn to the
     // horizon by the water).
     let sea = gen.sea().map(|s| s.level);
