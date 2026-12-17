@@ -339,18 +339,8 @@ impl<'w> Scene<'w> {
         space == SpaceId::DEFAULT || self.lists.environment_spaces.contains(&space)
     }
 
-    /// All openings in `live` that a view from `eye` along `look` faces,
-    /// nearest first.
-    pub(crate) fn visible_portals(
-        &self,
-        eye: Vec3,
-        look: Vec3,
-        live: SpaceId,
-    ) -> EngineResult<Vec<VisiblePortal>> {
-        self.lists.doorways.visible_past(eye, look, live, None)
-    }
-
-    /// [`Self::visible_portals`] for a view that came out of an opening
+    /// The openings in `live` that a view from `eye` along `look` faces,
+    /// nearest first, for a view that came out of an opening
     /// (`entry`: its centre and outward normal): openings at or behind
     /// that one's plane are left out.
     pub(crate) fn visible_portals_past(

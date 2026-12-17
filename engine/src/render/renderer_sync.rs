@@ -1027,11 +1027,13 @@ impl Renderer {
         let live = vw.living_in();
         let camera = vw.scene_camera();
         let look = camera.target() - camera.eye();
-        let has_portals = vw.portal_recursion() > 0
-            && look.length_squared() > 0.0
-            && sc
-                .visible_portals(camera.eye(), look, live)
-                .is_ok_and(|p| !p.is_empty());
+        // The views through doorways: a character that shows only in one
+        // is posed too, and only then. None (doorways unreadable): all are.
+        let doorways = if vw.portal_recursion() > 0 && look.length_squared() > 0.0 {
+            self.doorway_sights(sc, vw, camera)
+        } else {
+            Some(Vec::new())
+        };
         let probes = sc.reflection_probes();
         let probe_faces = self.reflect.capture_frustums(probes, vw.camera().far());
 
@@ -1070,7 +1072,12 @@ impl Renderer {
             let Some(gpu) = self.gpu_skinned.get_mut(id) else {
                 continue;
             };
-            let visible = if has_portals
+            let through_doorway = |(space, f): &(SpaceId, Frustum)| {
+                *space == anim.space() && f.intersects(gpu.bounds)
+            };
+            let visible = if doorways
+                .as_ref()
+                .is_none_or(|d| d.iter().any(through_doorway))
                 || (anim.space() == live && probe_faces.iter().any(|f| f.intersects(gpu.bounds)))
             {
                 true
