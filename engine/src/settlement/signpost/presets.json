@@ -1,0 +1,104 @@
+[
+  {
+    "name": "oak_fingerpost",
+    "age": 0.6,
+    "post": { "shape": "square", "mat": "wood", "color": [116, 116, 114], "width": 0.16, "taper": 0.12 },
+    "board": { "shape": "arrow", "mat": "wood", "color": [170, 150, 120], "paint": [222, 212, 186], "height": 0.25, "thickness": 0.035, "min_length": 0.85, "max_length": 1.5, "tilt_deg": 2.0 },
+    "letters": { "font": "roman", "color": [28, 24, 20], "finish": "carved", "border": [60, 52, 44] },
+    "cap": { "kind": "pyramid" },
+    "foot": { "kind": "block", "mat": "rubble", "color": [170, 164, 150] },
+    "trinkets": [ { "kind": "bands", "color": [70, 64, 58] } ]
+  },
+  {
+    "name": "hedge_post",
+    "scale": 0.85,
+    "age": 0.5,
+    "post": { "shape": "round", "mat": "wood", "color": [150, 120, 90], "width": 0.17, "taper": 0.15 },
+    "board": { "shape": "round", "mat": "wood", "color": [170, 140, 110], "paint": [70, 112, 66], "height": 0.28, "thickness": 0.045, "min_length": 0.8, "max_length": 1.45, "tilt_deg": 4.0 },
+    "letters": { "font": "friendly", "color": [246, 226, 150], "finish": "painted", "border": [214, 180, 90], "size": 0.32 },
+    "cap": { "kind": "roof", "color": [150, 110, 80] },
+    "foot": { "kind": "cairn", "color": [160, 150, 130] },
+    "trinkets": [ { "kind": "flowers" } ]
+  },
+  {
+    "name": "war_stone",
+    "scale": 1.1,
+    "age": 0.75,
+    "post": { "shape": "monolith", "mat": "blockwork", "color": [176, 92, 64], "width": 0.42, "taper": 0.3 },
+    "board": { "shape": "plate", "mat": "iron", "color": [150, 100, 80], "height": 0.25, "thickness": 0.02, "min_length": 0.8, "max_length": 1.35, "tilt_deg": 5.0 },
+    "letters": { "font": "blackletter", "color": [186, 58, 34], "finish": "painted", "size": 0.36 },
+    "cap": { "kind": "skull", "color": [222, 210, 180] },
+    "foot": { "kind": "bones", "color": [214, 200, 170] },
+    "trinkets": [ { "kind": "rags", "color": [130, 32, 26] } ]
+  },
+  {
+    "name": "pipe_post",
+    "scale": 0.9,
+    "age": 0.7,
+    "post": { "shape": "pipe", "mat": "iron", "color": [196, 120, 74], "width": 0.11 },
+    "board": { "shape": "fishtail", "mat": "wood", "color": [150, 140, 125], "height": 0.25, "thickness": 0.04, "min_length": 0.8, "max_length": 1.45, "tilt_deg": 6.0 },
+    "letters": { "font": "stencil", "color": [40, 190, 170], "finish": "painted", "border": [230, 130, 40], "size": 0.32 },
+    "cap": { "kind": "elbow", "color": [196, 120, 74] },
+    "foot": { "kind": "none" },
+    "trinkets": [ { "kind": "bands", "color": [190, 150, 80] }, { "kind": "gear", "color": [200, 160, 80] }, { "kind": "rope" } ]
+  },
+  {
+    "name": "flame_obelisk",
+    "scale": 1.05,
+    "age": 0.45,
+    "post": { "shape": "obelisk", "mat": "basalt", "color": [72, 66, 64], "width": 0.32, "taper": 0.45, "extra_height": 0.35 },
+    "board": { "shape": "plate", "mat": "iron", "color": [210, 150, 80], "height": 0.25, "thickness": 0.022, "min_length": 0.8, "max_length": 1.4 },
+    "letters": { "font": "noble", "color": [244, 204, 120], "finish": "inlaid", "border": [226, 170, 90], "size": 0.3 },
+    "cap": { "kind": "brazier", "color": [160, 110, 60] },
+    "foot": { "kind": "steps", "count": 3, "mat": "basalt", "color": [80, 74, 70] }
+  },
+  {
+    "name": "silver_leaf",
+    "age": 0.35,
+    "post": { "shape": "round", "mat": "stone", "color": [236, 232, 222], "width": 0.12, "taper": 0.25, "extra_height": 0.15 },
+    "board": { "shape": "leaf", "mat": "wood", "color": [230, 222, 205], "paint": [176, 142, 96], "height": 0.27, "thickness": 0.03, "min_length": 1.0, "max_length": 1.7, "tilt_deg": 1.0 },
+    "letters": { "font": "calligraphy", "color": [236, 240, 246], "finish": "inlaid", "size": 0.33 },
+    "cap": { "kind": "leaf", "color": [205, 210, 218] },
+    "foot": { "kind": "block", "mat": "stone", "color": [228, 224, 214] }
+  },
+  {
+    "name": "living_tree",
+    "age": 0.8,
+    "post": { "shape": "trunk", "mat": "wood", "color": [120, 100, 78], "width": 0.2, "taper": 0.35, "extra_height": 0.25 },
+    "board": { "shape": "bark", "mat": "wood", "color": [150, 120, 90], "height": 0.27, "thickness": 0.05, "min_length": 0.85, "max_length": 1.5, "tilt_deg": 5.0 },
+    "letters": { "font": "organic", "color": [34, 20, 12], "finish": "burnt", "size": 0.33 },
+    "cap": { "kind": "lantern", "glass": [255, 176, 80] },
+    "foot": { "kind": "roots", "color": [110, 92, 72] },
+    "trinkets": [ { "kind": "vines" } ]
+  },
+  {
+    "name": "bronze_stele",
+    "scale": 0.95,
+    "age": 0.55,
+    "post": { "shape": "obelisk", "mat": "basalt", "color": [92, 88, 86], "width": 0.36, "taper": 0.2 },
+    "board": { "shape": "arrow", "mat": "iron", "color": [196, 140, 82], "height": 0.25, "thickness": 0.03, "min_length": 0.8, "max_length": 1.4 },
+    "letters": { "font": "runic", "color": [236, 186, 112], "finish": "carved", "border": [214, 160, 92], "size": 0.32 },
+    "cap": { "kind": "brazier", "color": [150, 104, 62] },
+    "foot": { "kind": "steps", "count": 2, "mat": "basalt", "color": [96, 92, 88] },
+    "trinkets": [ { "kind": "bands", "color": [170, 116, 62] } ]
+  },
+  {
+    "name": "tusk_monolith",
+    "scale": 1.45,
+    "age": 0.55,
+    "post": { "shape": "monolith", "mat": "rock", "color": [140, 140, 138], "width": 0.5, "taper": 0.25 },
+    "board": { "shape": "plate", "mat": "wood", "color": [196, 182, 156], "height": 0.25, "thickness": 0.05, "min_length": 0.8, "max_length": 1.3, "tilt_deg": 3.0 },
+    "letters": { "font": "block", "color": [30, 26, 22], "finish": "carved", "size": 0.34 },
+    "cap": { "kind": "tusks", "color": [226, 214, 186] },
+    "foot": { "kind": "cairn", "color": [150, 150, 148] }
+  },
+  {
+    "name": "lichen_slate",
+    "age": 0.5,
+    "post": { "shape": "square", "mat": "slate", "color": [86, 72, 98], "width": 0.12, "taper": 0.2, "extra_height": 0.1 },
+    "board": { "shape": "leaf", "mat": "stone", "color": [214, 208, 220], "height": 0.25, "thickness": 0.03, "min_length": 0.95, "max_length": 1.6, "tilt_deg": 1.5 },
+    "letters": { "font": "engraved", "color": [176, 110, 255], "finish": "glowing", "glow": 2.2, "size": 0.3 },
+    "cap": { "kind": "crystal", "color": [180, 120, 255] },
+    "foot": { "kind": "block", "mat": "slate", "color": [80, 70, 92] }
+  }
+]
