@@ -2166,6 +2166,12 @@ fn water_colour(in: VsOut, sea_surface: bool) -> vec4<f32> {
         // Fade back to the full sheet before distant spill meshes retire.
         color = mix(color, plain, in.overlay * (1.0 - smoothstep(650., 850., dist)));
     } else {
+        // A camera on the bank can see the underside of an upstream pool
+        // through the falling water. Leave the curtain and its depth intact
+        // across the join. A swimmer still sees the real water surface.
+        if in.overlay > 0.0 && wp.eye_water.y < 0.5 {
+            discard;
+        }
         // Seen from below: Snell's window to the air, mirror outside it.
         let nb = -n;
         let ri = refract(-v, nb, 1.33);
