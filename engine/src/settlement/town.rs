@@ -3045,15 +3045,16 @@ pub fn make_building(
 /// free, by its seed where both sides are alike. 0 where they run straight
 /// out as ever: a short flight (it stands out no farther than a landing
 /// would), one that would pass the house's corner, and a front that is
-/// taken (a temple's porch, the seat's stair, a smithy's forge, a landing on
-/// the quay). A fixture left in the flight's way moves out before it.
+/// taken (a temple's porch, the seat's stair, a landing on the quay, a
+/// smithy with its yard work on both sides of the door: a forge stays at
+/// its wall). Any other fixture left in the flight's way moves out before it.
 fn wall_flight_side(b: &TownBuilding, fixtures: &mut [Fixture]) -> i8 {
     use super::building::{door_risers, wall_flight_run, STEP_TREAD, WALL_FLIGHT_OUT};
     const LEAST_RISERS: usize = 5;
     let risers = door_risers(b);
     let run = wall_flight_run(risers);
     if b.form != BuildingForm::Framed
-        || matches!(b.kind, BuildingKind::Temple | BuildingKind::Smithy)
+        || b.kind == BuildingKind::Temple
         || b.trade == "ruler"
         || b.door_landing.is_some()
         || risers < LEAST_RISERS
@@ -3076,6 +3077,7 @@ fn wall_flight_side(b: &TownBuilding, fixtures: &mut [Fixture]) -> i8 {
     let side = match (taken(1.0), taken(-1.0)) {
         (0, n) if n > 0 => 1.0,
         (n, 0) if n > 0 => -1.0,
+        (n, m) if n > 0 && m > 0 && b.kind == BuildingKind::Smithy => return 0,
         _ if (b.seed >> 4) & 1 == 0 => 1.0,
         _ => -1.0,
     };
@@ -3739,6 +3741,13 @@ mod invariants {
         let mut seat = house(1.26, 5.0);
         seat.trade = "ruler".into();
         assert_eq!(wall_flight_side(&seat, &mut []), 0);
+        // A smithy's forge keeps its wall: the flight takes the other side, or none.
+        let mut smithy = house(1.26, 5.0);
+        smithy.kind = BuildingKind::Smithy;
+        assert_eq!(wall_flight_side(&smithy, &mut [bench(2.0)]), -1);
+        let mut fx = [bench(2.0), bench(-2.0)];
+        assert_eq!(wall_flight_side(&smithy, &mut fx), 0);
+        assert_eq!(fx, [bench(2.0), bench(-2.0)]);
     }
 
     /// The market street used to be cut after the ring, behind a solid wall.
