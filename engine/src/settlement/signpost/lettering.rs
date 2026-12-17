@@ -231,9 +231,7 @@ fn blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
             let row = &a[y * w..(y + 1) * w];
             let mut acc = 0.0;
             let span = (2 * r + 1) as f32;
-            for x in 0..(r + 1).min(w) {
-                acc += row[x];
-            }
+            acc += row.iter().take((r + 1).min(w)).sum::<f32>();
             acc += row[0] * r as f32;
             for x in 0..w {
                 b[y * w + x] = acc / span;
@@ -519,8 +517,8 @@ pub(super) fn letter(
                         }
                     }
                 }
-                for k in 0..3 {
-                    c[k] *= 1.0 - grime;
+                for v in &mut c {
+                    *v *= 1.0 - grime;
                 }
                 col[i] = c;
                 rough[i] = r;

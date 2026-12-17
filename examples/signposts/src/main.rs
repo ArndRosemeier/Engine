@@ -114,7 +114,7 @@ fn main() -> EngineResult<()> {
                         range,
                     ))?;
                 }
-                world.report(&format!("height {}", names[*i]), sign.height);
+                world.report(format!("height {}", names[*i]), sign.height);
             }
             if only.is_some() {
                 // A few steps away, square to the board that points across
