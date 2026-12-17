@@ -883,7 +883,7 @@ impl Renderer {
     }
 
     pub fn take_gpu_stats(&mut self) -> GpuFrameStats {
-        if self.cpu_spans.on {
+        if self.cpu_spans.print {
             let s = &self.gpu_stats;
             let t = &mut self.cull_trace;
             t[0] += 1;

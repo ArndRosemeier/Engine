@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.411 (2026-12-17)
+
+- A game that keeps a hitch log no longer prints instance-cull and full-sync lines to the console; they show only with ENGINE_CPU_TRACE=1
+
 ## 0.410 (2026-12-17)
 
 - Grass, flowers and clover thin gradually as you walk. Small groups of trees and shrubs now fade throughout each detail change.
