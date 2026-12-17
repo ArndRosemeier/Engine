@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.397 (2026-12-17)
 
-- Rivers and lakes no longer play the surf loop: only shallow water at the sea's own level breaks as surf (the river and stream loops still play where water flows)
+- The broken moon can burn: light through its cracks and torn side, a halo, sharp craters, and a tumbling stream of rubble from the wound (MoonSpec::glowing, shedding)
 
 ## 0.396 (2026-12-17)
 
