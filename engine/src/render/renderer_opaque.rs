@@ -468,7 +468,11 @@ impl Renderer {
                 let mg = mega.groups(world_pass, solid_prepass);
                 if !mg.is_empty() {
                     mega_draws = mg.len() as u32;
-                    groups.extend(mg.iter().cloned());
+                    if world_pass {
+                        groups.extend(mg.iter().cloned());
+                    } else {
+                        groups.extend(mega.depth_groups(solid_prepass));
+                    }
                     Some(mega.args_buf().clone())
                 } else {
                     None
@@ -568,6 +572,27 @@ impl Renderer {
         let mut indirect_draws = 0;
         let scene_bind = self.pipelines.scene_bind_group(slot);
         pass.set_bind_group(0, scene_bind, &[]);
+        // AO uses the regular opaque bundle for phase one. Without AO
+        // seed the same town geometry here. Phase two recovers batches
+        // omitted from the seed, using this frame's compacted transforms.
+        if self.mega_active
+            && (phase == PrepassPhase::SeenOccluders || (unseen && self.prepass_done))
+        {
+            let mega = self.mega_instances.as_ref().expect("mega active");
+            MultiDraw {
+                pipeline: Some(self.pipelines.depth_prepass.clone()),
+                bindless_pipeline: self
+                    .bindless
+                    .as_ref()
+                    .map(|b| b.pipes.depth_prepass.clone()),
+                solid_prepass_pipeline: solid_prepass
+                    .then(|| self.pipelines.depth_prepass_solid.clone()),
+                groups: mega.depth_groups(solid_prepass).collect(),
+                mega_args: Some(mega.args_buf().clone()),
+                ..MultiDraw::default()
+            }
+            .encode(&mut pass, scene_bind);
+        }
         if unseen {
             // Phase 2: candidates not drawn in phase 1, each through its
             // occlusion draw (zero instances when hidden).

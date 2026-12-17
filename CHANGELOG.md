@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.388 (2026-12-17)
+
+- Skip hidden town interiors, lights and instance batches. Reduce distant skinning and subpixel shadows, and reuse clean lamp and rain views.
+
 ## 0.387 (2026-12-17)
 
 - Break up repeating rock on exposed cliffs and riverbanks. Living tree towns gain stairways around the trunks, high crossings and bark for roots grown to meet the land.

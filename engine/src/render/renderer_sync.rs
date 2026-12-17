@@ -1052,7 +1052,16 @@ impl Renderer {
             .lamps
             .frame_views
             .iter()
-            .map(|vp| Frustum::from_view_projection(*vp))
+            .enumerate()
+            .filter(|(i, vp)| {
+                self.shadow.lamps.needs_refresh(
+                    *i,
+                    **vp,
+                    self.frame_no,
+                    shadow::refresh_override().unwrap_or(vw.lamp_shadow_refresh()),
+                )
+            })
+            .map(|(_, vp)| Frustum::from_view_projection(*vp))
             .collect();
 
         let mut dispatches: Vec<(EntityId, usize)> = Vec::new();

@@ -342,6 +342,15 @@ impl GpuMesh {
         self.indices(0..self.opaque_index_count as u32)
     }
 
+    /// Same centre as Bounds::around. Wind can displace the rest pose,
+    /// so retain the old conservative envelope for swaying vertices.
+    pub fn cull_half(&self, sphere: Bounds) -> [f32; 3] {
+        match self.local_box {
+            Some(b) if !self.sways => ((b.max - b.min) * 0.5).to_array(),
+            _ => [sphere.radius; 3],
+        }
+    }
+
     pub fn local_sphere(&self) -> Option<Bounds> {
         self.local_bounds
     }

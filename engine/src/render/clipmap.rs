@@ -702,7 +702,7 @@ pub struct ClipmapRenderer {
     stone_cap: u32,
     indirect_buf: wgpu::Buffer,
     indirect_template: wgpu::Buffer,
-    cull_out_bind: wgpu::BindGroup,
+    cull_out_bind: GroundCullBind,
     compact_read_bind: wgpu::BindGroup,
     /// True once `encode_grass_cull` populated `indirect_buf` for this frame.
     grass_culled: bool,
@@ -745,6 +745,57 @@ fn ground_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// Compute-only resources. Group 1 has the same four output/dispatch
+/// buffers in both cullers, with the current depth test appended.
+#[derive(Default)]
+pub(super) struct GroundCullBind(Option<(wgpu::Buffer, wgpu::TextureView, wgpu::BindGroup)>);
+
+impl GroundCullBind {
+    pub(super) fn get(
+        &mut self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        buffers: [&wgpu::Buffer; 4],
+        depth: (&wgpu::Buffer, &wgpu::TextureView),
+    ) -> &wgpu::BindGroup {
+        let (params, pyramid) = depth;
+        if self
+            .0
+            .as_ref()
+            .is_none_or(|(p, v, _)| p != params || v != pyramid)
+        {
+            let buffer = |i: usize| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: buffers[i].as_entire_binding(),
+            };
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ground-detail-cull"),
+                layout,
+                entries: &[
+                    buffer(0),
+                    buffer(1),
+                    buffer(2),
+                    buffer(3),
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(pyramid),
+                    },
+                ],
+            });
+            self.0 = Some((params.clone(), pyramid.clone(), bind));
+        }
+        &self.0.as_ref().expect("bound above").2
+    }
+}
+
+pub(super) fn ground_depth_source() -> String {
+    format!("{}\n@group(1) @binding(4) var<uniform> occ: Params;\n@group(1) @binding(5) var pyramid: texture_2d<f32>;",super::occlusion::BOX_TEST_WGSL)
+}
+
 fn cull_out_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let storage_rw = |binding| kit::storage(binding, wgpu::ShaderStages::COMPUTE, false);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -754,6 +805,13 @@ fn cull_out_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             storage_rw(1),
             storage_rw(2),
             storage_rw(3),
+            kit::uniform(4, wgpu::ShaderStages::COMPUTE),
+            kit::texture_of(
+                5,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::TextureSampleType::Float { filterable: false },
+                wgpu::TextureViewDimension::D2,
+            ),
         ],
     })
 }
@@ -770,38 +828,14 @@ fn compact_read_bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-fn make_cull_binds(
+fn make_read_bind(
     device: &wgpu::Device,
-    out_layout: &wgpu::BindGroupLayout,
     read_layout: &wgpu::BindGroupLayout,
     cull_buf: &wgpu::Buffer,
     blades_buf: &wgpu::Buffer,
     stones_buf: &wgpu::Buffer,
-    indirect_buf: &wgpu::Buffer,
-) -> (wgpu::BindGroup, wgpu::BindGroup) {
-    let cull_out_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("clipmap-grass-cull-out-bg"),
-        layout: out_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: cull_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: blades_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: stones_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: indirect_buf.as_entire_binding(),
-            },
-        ],
-    });
-    let compact_read_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("clipmap-grass-compact-read-bg"),
         layout: read_layout,
         entries: &[
@@ -818,8 +852,7 @@ fn make_cull_binds(
                 resource: stones_buf.as_entire_binding(),
             },
         ],
-    });
-    (cull_out_bind, compact_read_bind)
+    })
 }
 
 fn ground_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
@@ -1496,14 +1529,13 @@ impl ClipmapRenderer {
             contents: bytemuck::cast_slice(&INDIRECT_TEMPLATE),
             usage: wgpu::BufferUsages::COPY_SRC,
         });
-        let (cull_out_bind, compact_read_bind) = make_cull_binds(
+        let cull_out_bind = GroundCullBind::default();
+        let compact_read_bind = make_read_bind(
             device,
-            &pipes.cull_out_layout,
             &pipes.compact_read_layout,
             &cull_buf,
             &blades_buf,
             &stones_buf,
-            &indirect_buf,
         );
         let scatter = super::scatter::ScatterGpu::new(device, &pipes.scatter);
 
@@ -1910,6 +1942,8 @@ impl ClipmapRenderer {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frustum: &Frustum,
+        depth: (&wgpu::Buffer, &wgpu::TextureView),
+        occluding: bool,
     ) {
         self.grass_culled = false;
         let has_grass_or_stones = self.grass_blades > 0 || self.stones > 0;
@@ -1958,17 +1992,14 @@ impl ClipmapRenderer {
                 rebind = true;
             }
             if rebind {
-                let (out_bind, read_bind) = make_cull_binds(
+                self.cull_out_bind = GroundCullBind::default();
+                self.compact_read_bind = make_read_bind(
                     device,
-                    &self.pipes.cull_out_layout,
                     &self.pipes.compact_read_layout,
                     &self.cull_buf,
                     &self.blades_buf,
                     &self.stones_buf,
-                    &self.indirect_buf,
                 );
-                self.cull_out_bind = out_bind;
-                self.compact_read_bind = read_bind;
             }
 
             let planes = cull_frustum.planes().map(|p| p.to_array());
@@ -1980,7 +2011,7 @@ impl ClipmapRenderer {
                     self.blade_cap,
                     self.stone_cap,
                 ],
-                y_bounds: [y_bounds[0], y_bounds[1], 0.0, 0.0],
+                y_bounds: [y_bounds[0], y_bounds[1], u32::from(occluding) as f32, 0.0],
             };
             queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cull_u));
             encoder.copy_buffer_to_buffer(
@@ -1996,7 +2027,18 @@ impl ClipmapRenderer {
                 timestamp_writes: None,
             });
             cpass.set_bind_group(0, &ring.bind_group, &[]);
-            cpass.set_bind_group(1, &self.cull_out_bind, &[]);
+            let bind = self.cull_out_bind.get(
+                device,
+                &self.pipes.cull_out_layout,
+                [
+                    &self.cull_buf,
+                    &self.blades_buf,
+                    &self.stones_buf,
+                    &self.indirect_buf,
+                ],
+                depth,
+            );
+            cpass.set_bind_group(1, bind, &[]);
             cpass.set_bind_group(2, &self.layer_bind, &[]);
             cpass.set_bind_group(3, ground_bind, &[]);
             if self.grass_blades > 0 {
@@ -2021,6 +2063,8 @@ impl ClipmapRenderer {
                 ground_bind,
                 &cull_frustum,
                 y_bounds,
+                depth,
+                occluding,
             );
         }
     }
@@ -2255,9 +2299,10 @@ fn clipmap_source() -> String {
 /// The compute culling & compaction shader for grass blades and loose stones.
 fn grass_cull_source() -> String {
     format!(
-        "{TERRAIN_COMMON_WGSL}{}{}{}",
+        "{TERRAIN_COMMON_WGSL}{}{}{}{}",
         super::ground_paint::GROUND_PAINT_WGSL,
         super::grass::GRASS_COMMON_WGSL,
+        ground_depth_source(),
         super::grass::GRASS_COMPUTE_WGSL,
     )
 }

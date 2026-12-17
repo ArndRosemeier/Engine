@@ -467,7 +467,9 @@ impl Renderer {
         let near_box = |bounds: Option<Bounds>| {
             bounds.is_none_or(|b| {
                 let d = (b.centre - box_centre).abs() - half;
-                d.max(glam::Vec3::ZERO).length() <= b.radius
+                // Two voxels per probe interval; omit details with
+                // diameter below a quarter of one voxel.
+                b.radius >= placement.spacing / 16. && d.max(glam::Vec3::ZERO).length() <= b.radius
             })
         };
         let meshes: Vec<EntityId> = self

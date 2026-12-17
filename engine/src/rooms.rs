@@ -22,9 +22,9 @@
 //! themselves: windows are open, and every wall panel or floor tile that
 //! breaks opens up the rooms on either side.
 //!
-//! Anything without a room is drawn as usual. Rooms cull meshes and animated
-//! characters (and their shadows); instanced meshes ignore rooms (merge a
-//! room's furniture into one mesh instead: it is also faster to draw).
+//! Unassigned objects (including shells, floors and player equipment) are
+//! always eligible. Use World::set_exterior for outdoor-only geometry.
+//! Give each room its own instanced batch and assign its prototype.
 
 use crate::error::{EngineError, EngineResult};
 use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
@@ -217,6 +217,9 @@ pub(crate) struct Rooms {
     pub free_openings: Vec<u32>,
     /// Rooms seen last frame (by index).
     pub visible: Vec<bool>,
+    pub outside_hidden: bool,
+    pub exterior: std::collections::HashSet<crate::world::EntityId>,
+    pub lamps: std::collections::HashMap<crate::lamps::LampId, RoomId>,
     pub enabled: bool,
     pub computed: bool,
     /// Monotonic revision bumped whenever room visibility, room culling
@@ -272,6 +275,7 @@ impl Rooms {
         for o in touching {
             self.remove_opening(OpeningId(o));
         }
+        self.lamps.retain(|_, r| *r != id);
         self.rooms[id.0 as usize] = None;
         self.visible[id.0 as usize] = true;
         self.free_rooms.push(id.0);
@@ -367,7 +371,12 @@ impl Rooms {
     /// From the room the eye is in (or outside), through every open opening
     /// whose outline is on screen, faces the eye and is not hidden behind
     /// another building's rooms, narrowing the view to the outline each time.
+    #[cfg(test)]
     pub fn visibility(&self, eye: Vec3, vp: Mat4) -> Vec<bool> {
+        self.traverse(eye, vp).0
+    }
+
+    pub fn traverse(&self, eye: Vec3, vp: Mat4) -> (Vec<bool>, bool) {
         let n = self.rooms.len();
         let mut seen = vec![false; n];
         let occluders = Occluders::build(self, vp);
@@ -438,7 +447,7 @@ impl Rooms {
                 stack.push((other, r, depth + 1));
             }
         }
-        seen
+        (seen, explored[n].is_none())
     }
 }
 

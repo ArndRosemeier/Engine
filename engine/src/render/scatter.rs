@@ -959,7 +959,7 @@ fn sc_sphere_in_frustum(c: vec3<f32>, r: f32) -> bool {
             return false;
         }
     }
-    return true;
+    return sc_dispatch.counts.w == 0u || may_show(c-vec3<f32>(r),c+vec3<f32>(r));
 }
 
 fn sc_kind_radius(kind: u32) -> f32 {
@@ -1338,7 +1338,7 @@ pub(crate) fn scatter_compute_source() -> String {
         "{}{}{}{SCATTER_STRUCTS_WGSL}{SCATTER_COMPUTE_WGSL}",
         super::clipmap::TERRAIN_COMMON_WGSL,
         super::ground_paint::GROUND_PAINT_WGSL,
-        "",
+        super::clipmap::ground_depth_source(),
     )
 }
 
@@ -1396,6 +1396,13 @@ impl ScatterPipelines {
                 kit::uniform(1, wgpu::ShaderStages::COMPUTE),
                 kit::storage(2, wgpu::ShaderStages::COMPUTE, false),
                 kit::storage(3, wgpu::ShaderStages::COMPUTE, false),
+                kit::uniform(4, wgpu::ShaderStages::COMPUTE),
+                kit::texture_of(
+                    5,
+                    wgpu::ShaderStages::COMPUTE,
+                    wgpu::TextureSampleType::Float { filterable: false },
+                    wgpu::TextureViewDimension::D2,
+                ),
             ],
         });
 
@@ -1549,7 +1556,7 @@ pub(crate) struct ScatterGpu {
     instances_buf: wgpu::Buffer,
     instance_cap: u32,
     indirect_buf: wgpu::Buffer,
-    cull_bind: wgpu::BindGroup,
+    cull_bind: super::clipmap::GroundCullBind,
     render_bind: wgpu::BindGroup,
     plan: ScatterFramePlan,
     time: f32,
@@ -1590,15 +1597,9 @@ impl ScatterGpu {
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (cull_bind, render_bind) = Self::make_binds(
-            device,
-            pipes,
-            &rules_buf,
-            &dispatch_buf,
-            &slice_buf,
-            &instances_buf,
-            &indirect_buf,
-        );
+        let cull_bind = super::clipmap::GroundCullBind::default();
+        let render_bind =
+            Self::render_bind(device, pipes, &dispatch_buf, &slice_buf, &instances_buf);
         Self {
             rules_buf,
             rules_rev: 0,
@@ -1619,38 +1620,14 @@ impl ScatterGpu {
         }
     }
 
-    fn make_binds(
+    fn render_bind(
         device: &wgpu::Device,
         pipes: &ScatterPipelines,
-        rules_buf: &wgpu::Buffer,
         dispatch_buf: &wgpu::Buffer,
         slice_buf: &wgpu::Buffer,
         instances_buf: &wgpu::Buffer,
-        indirect_buf: &wgpu::Buffer,
-    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
-        let cull_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scatter-cull-bg"),
-            layout: &pipes.cull_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: rules_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: dispatch_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: instances_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: indirect_buf.as_entire_binding(),
-                },
-            ],
-        });
-        let render_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("scatter-render-bg"),
             layout: &pipes.render_layout,
             entries: &[
@@ -1673,8 +1650,7 @@ impl ScatterGpu {
                     }),
                 },
             ],
-        });
-        (cull_bind, render_bind)
+        })
     }
 
     /// Dirty-gated upload of scatter rules from [`GroundLayers`].
@@ -1750,6 +1726,8 @@ impl ScatterGpu {
         ground_bind: &wgpu::BindGroup,
         frustum: &Frustum,
         y_bounds: [f32; 2],
+        depth: (&wgpu::Buffer, &wgpu::TextureView),
+        occluding: bool,
     ) {
         self.culled = false;
         if self.plan.total_cells == 0 || self.plan.total_instance_cap == 0 {
@@ -1763,17 +1741,14 @@ impl ScatterGpu {
                 usage: wgpu::BufferUsages::STORAGE,
                 mapped_at_creation: false,
             });
-            let (cb, rb) = Self::make_binds(
+            self.cull_bind = super::clipmap::GroundCullBind::default();
+            self.render_bind = Self::render_bind(
                 device,
                 pipes,
-                &self.rules_buf,
                 &self.dispatch_buf,
                 &self.slice_buf,
                 &self.instances_buf,
-                &self.indirect_buf,
             );
-            self.cull_bind = cb;
-            self.render_bind = rb;
         }
 
         let slices_key = (self.plan.slice_offsets, self.plan.slice_caps);
@@ -1806,7 +1781,7 @@ impl ScatterGpu {
                 self.active_rules.len() as u32,
                 self.plan.total_cells,
                 self.instance_cap,
-                0,
+                u32::from(occluding),
             ],
             frame_info: [y_bounds[0], y_bounds[1], self.time, self.wind],
             grids: self.plan.grids,
@@ -1829,7 +1804,18 @@ impl ScatterGpu {
             timestamp_writes: None,
         });
         cpass.set_bind_group(0, ring_bind, &[]);
-        cpass.set_bind_group(1, &self.cull_bind, &[]);
+        let bind = self.cull_bind.get(
+            device,
+            &pipes.cull_layout,
+            [
+                &self.rules_buf,
+                &self.dispatch_buf,
+                &self.instances_buf,
+                &self.indirect_buf,
+            ],
+            depth,
+        );
+        cpass.set_bind_group(1, bind, &[]);
         cpass.set_bind_group(2, layer_bind, &[]);
         cpass.set_bind_group(3, ground_bind, &[]);
         cpass.set_pipeline(&pipes.cull_pipeline);
