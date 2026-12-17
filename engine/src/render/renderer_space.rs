@@ -261,8 +261,8 @@ impl Renderer {
             let Some(gpu) = self.gpu_skinned.get(id) else {
                 continue;
             };
-            // Off screen in the top-level view (portal views look elsewhere).
-            if stamp && !self.frustum.intersects(gpu.bounds) {
+            // Main and probe draws both have their own current frustum.
+            if !portal_mask && !self.frustum.intersects(gpu.bounds) {
                 continue;
             }
             // Views through portals draw every triangle.
@@ -272,7 +272,7 @@ impl Renderer {
                 0
             };
             pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
+            for (i, mesh) in gpu.meshes.iter().enumerate() {
                 let read_only = skinned::prepassed(mesh.solid, nowrite);
                 if bound_read_only != Some(read_only) {
                     pass.set_pipeline(if portal_mask {
@@ -284,11 +284,20 @@ impl Renderer {
                     });
                     bound_read_only = Some(read_only);
                 }
-                gpu.draw_mesh(pass, mesh, level);
+                gpu.draw_mesh(
+                    pass,
+                    mesh,
+                    level,
+                    if stamp {
+                        self.late_draws.skin(*id, i)
+                    } else {
+                        None
+                    },
+                );
             }
         }
         if space == SpaceId::DEFAULT {
-            self.crowd.draw(pass, portal_mask);
+            self.crowd.draw(pass, portal_mask, stamp);
         }
         pass.set_bind_group(0, self.pipelines.scene_bind_group(uniform_slot), &[]);
 
@@ -437,8 +446,17 @@ impl Renderer {
                         &self.skinned.fringe
                     });
                     pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-                    for mesh in gpu.meshes.iter().filter(|m| m.fringe) {
-                        gpu.draw_mesh(pass, mesh, level);
+                    for (i, mesh) in gpu.meshes.iter().enumerate().filter(|(_, m)| m.fringe) {
+                        gpu.draw_mesh(
+                            pass,
+                            mesh,
+                            level,
+                            if stamp {
+                                self.late_draws.skin(id, i)
+                            } else {
+                                None
+                            },
+                        );
                     }
                     pass.set_pipeline(transparent_pipeline);
                 }

@@ -2,6 +2,7 @@
 //! of joint matrices (30 frames a second, blended in the vertex shader), and
 //! every far agent one instance: one draw per mesh for the whole crowd.
 
+mod visibility;
 use super::frustum::Frustum;
 use super::skinned::{GpuSkinnedMesh, SkinnedVertex};
 use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
@@ -400,6 +401,8 @@ impl CrowdPrep {
 }
 
 struct CrowdDraw {
+    compact: Option<visibility::Compact>,
+    culled: bool,
     key: CrowdKey,
     meshes: Vec<GpuSkinnedMesh>,
     bake: Bake,
@@ -418,6 +421,7 @@ struct CrowdDraw {
 }
 
 pub(crate) struct CrowdGpu {
+    cull_pipeline: Option<wgpu::ComputePipeline>,
     anim_layout: wgpu::BindGroupLayout,
     opaque: wgpu::RenderPipeline,
     opaque_portal: wgpu::RenderPipeline,
@@ -624,6 +628,7 @@ impl CrowdGpu {
             opaque_portal,
             shadow,
             velocity,
+            cull_pipeline: None,
             draws: HashMap::new(),
             preps: crate::parallel::Beside::new(),
             scratch: Vec::new(),
@@ -647,7 +652,10 @@ impl CrowdGpu {
             eye,
         } = *views;
         let live: Vec<u32> = sc.crowds().iter().map(|c| c.id.0).collect();
-        self.draws.retain(|id, _| live.contains(id));
+        self.draws.retain(|id, d| {
+            d.culled = false;
+            live.contains(id)
+        });
         let keys: Vec<CrowdKey> = sc
             .crowds()
             .iter()
@@ -746,6 +754,8 @@ impl CrowdGpu {
                         anim_bind,
                         instances: instance_buffer(device, capacity),
                         capacity,
+                        compact: None,
+                        culled: false,
                         visible: 0,
                         shadow: [0; 3],
                         prev: Vec::new(),
@@ -801,7 +811,9 @@ impl CrowdGpu {
                     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("crowd-motion"),
                         size: (cap * std::mem::size_of::<CrowdMotionRaw>()) as u64,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        usage: wgpu::BufferUsages::VERTEX
+                            | wgpu::BufferUsages::COPY_DST
+                            | wgpu::BufferUsages::STORAGE,
                         mapped_at_creation: false,
                     });
                     draw.motion = Some((buffer, cap));
@@ -825,7 +837,7 @@ impl CrowdGpu {
         }
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, portal_mask: bool) {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, portal_mask: bool, main: bool) {
         if self.draws.values().all(|d| d.visible == 0) {
             return;
         }
@@ -835,14 +847,7 @@ impl CrowdGpu {
             &self.opaque
         });
         for d in self.draws.values().filter(|d| d.visible > 0) {
-            pass.set_bind_group(1, &d.anim_bind, &[]);
-            pass.set_vertex_buffer(1, d.instances.slice(..));
-            for mesh in &d.meshes {
-                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..d.visible);
-            }
+            d.draw_visible(pass, &d.instances, main, false);
         }
     }
 
@@ -868,14 +873,7 @@ impl CrowdGpu {
                 pass.set_bind_group(3, motion, &[]);
                 set = true;
             }
-            pass.set_bind_group(1, &d.anim_bind, &[]);
-            pass.set_vertex_buffer(1, rows.slice(..));
-            for mesh in &d.meshes {
-                pass.set_bind_group(2, &mesh.albedo_bind, &[]);
-                pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.index_count, 0, 0..d.visible);
-            }
+            d.draw_visible(pass, rows, true, true);
         }
     }
 
@@ -923,7 +921,9 @@ fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("crowd-instances"),
         size: (capacity * std::mem::size_of::<CrowdInstanceRaw>()) as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        usage: wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_DST
+            | wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     })
 }

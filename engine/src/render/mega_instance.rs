@@ -315,6 +315,8 @@ impl From<MegaPipe> for MultiPipe {
 /// [`plan_mega_layout`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MegaBatchInput {
+    /// Nearest extent at layout build, ordered only within a material run.
+    pub near_m: u32,
     pub id: EntityId,
     /// True when guaranteed never to discard in `fs_depth` (solid mesh + all
     /// instances alpha >= 0.999 + opaque albedo texture).
@@ -435,7 +437,7 @@ pub(crate) fn plan_mega_layout<'a>(
     // Primary: solid batches first so all solid batches on each geometry arena
     // page form ONE contiguous run for `depth_prepass_solid`.
     // Secondary: geometry page, then pipeline (Plain vs Bindless), then bind
-    // key (sampler kind for bindless, texture id for plain), then EntityId for
+    // key (sampler kind for bindless, texture id for plain), then distance and ID for
     // deterministic order.
     indices.sort_unstable_by_key(|&i| {
         let b = &inputs[i];
@@ -444,6 +446,7 @@ pub(crate) fn plan_mega_layout<'a>(
             b.geom_page,
             b.bindless,
             b.bind_key,
+            b.near_m,
             b.id.raw(),
         )
     });
@@ -1876,6 +1879,7 @@ mod tests {
         visible: bool,
     ) -> MegaBatchInput {
         MegaBatchInput {
+            near_m: 0,
             id: EntityId::test(id),
             solid_depth,
             bindless,
@@ -2129,6 +2133,25 @@ mod tests {
         assert_eq!(plan.world_buckets.len(), 1);
         assert_eq!(plan.world_buckets[0].count, 64);
         assert_eq!(plan.world_buckets[0].pipe, MegaPipe::Bindless);
+    }
+
+    #[test]
+    fn grouped_depth_starts_with_near_batches_without_splitting_materials() {
+        let mut inputs = [
+            sample_input(1, true, true, 0, 0, 0, true),
+            sample_input(2, true, true, 0, 0, 100, true),
+            sample_input(3, true, true, 1, 0, 200, true),
+        ];
+        inputs[0].near_m = 80;
+        inputs[1].near_m = 12;
+        let range = [ActiveInstanceRange {
+            start: 0,
+            count: 10,
+        }];
+        let plan = plan_mega_layout(&inputs, |_| &range);
+        assert_eq!(plan.order, [inputs[1].id, inputs[0].id, inputs[2].id]);
+        assert_eq!(plan.prepass_solid_buckets.len(), 1);
+        assert_eq!(plan.world_buckets.len(), 2);
     }
 
     #[test]

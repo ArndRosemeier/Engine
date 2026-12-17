@@ -103,7 +103,7 @@ impl Renderer {
             let rows: Vec<gpu_scene::SceneRow> = added
                 .iter()
                 .filter(|id| !scene.slots.contains_key(id))
-                .filter_map(|&id| self.scene_row(sc, space, id, 0))
+                .filter_map(|&id| self.scene_row(sc, space, id))
                 .collect();
             if scene.worn() || !self.occlusion.fits(scene.ids.len() + rows.len()) {
                 rebuild = true;
@@ -153,7 +153,7 @@ impl Renderer {
             touched.sort_unstable();
             touched.dedup();
             for &id in &touched {
-                let row = self.scene_row(sc, space, id, 0);
+                let row = self.scene_row(sc, space, id);
                 let patched = match &row {
                     Some(row) => scene.patch(row),
                     // It has a row but no longer makes one: build again.
@@ -231,28 +231,20 @@ impl Renderer {
     /// Every opaque single mesh of `space` as a GPU scene row (a mesh a
     /// room hides draws no instances).
     pub(super) fn scene_rows(&self, sc: Scene<'_>, space: SpaceId) -> Vec<gpu_scene::SceneRow> {
+        // Seed the retained layout near to far. Keep the same rows on
+        // camera moves: sorting again would discard the visibility history.
         self.source_opaque
             .iter()
-            .enumerate()
-            .filter_map(|(order, &id)| {
-                self.scene_row(
-                    sc,
-                    space,
-                    id,
-                    u32::try_from(order).expect("scene row exceeds u32"),
-                )
-            })
+            .filter_map(|&id| self.scene_row(sc, space, id))
             .collect()
     }
 
-    /// Entity `id`'s GPU scene row (`order`: its place among the opaque
-    /// meshes), or `None` if it has none.
+    /// Entity `id`'s GPU scene row, or `None` if it has none.
     fn scene_row(
         &self,
         sc: Scene<'_>,
         space: SpaceId,
         id: EntityId,
-        order: u32,
     ) -> Option<gpu_scene::SceneRow> {
         let table = self.bindless.as_ref().map(|b| &b.table);
         let entity = *self.draw_records.get(&id)?;
@@ -284,9 +276,13 @@ impl Renderer {
         } else {
             u32::try_from(gpu.instance_count).expect("instance count exceeds u32")
         };
+        let eye = sc.view().scene_camera().eye();
         Some(gpu_scene::SceneRow {
             id,
-            order,
+            // Non-negative IEEE floats retain their order as unsigned bits.
+            order: eye
+                .distance_squared(eye.clamp(aabb.min, aabb.max))
+                .to_bits(),
             key: gpu_scene::GroupKey {
                 bindless: table_bind.is_some(),
                 solid_depth,
@@ -1124,6 +1120,9 @@ impl Renderer {
             };
             inputs.push(mega_instance::MegaBatchInput {
                 id: prototype,
+                near_m: gpu.bounds.map_or(u32::MAX, |b| {
+                    (b.centre.distance(vw.scene_camera().eye()) - b.radius).max(0.) as u32
+                }),
                 solid_depth,
                 bindless,
                 bind_key,

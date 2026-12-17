@@ -2118,8 +2118,12 @@ doesn't (open fields), trying again later and less often each time.
 count as occluders too. The
 depth prepass draws what was visible a frame ago, a depth pyramid is built
 from it, and the GPU tests every other mesh's box against this frame's depth,
-so nothing pops in: a stale answer only costs speed. Shadow maps still draw
-every caster (light bounce and reflections use them off screen too).
+so a camera cut can reveal a hidden mesh immediately. The same pyramid
+tests skinned characters, far crowd agents and water sheets. Colour and
+motion use the same visible agents. When only hidden sheets need water,
+the GPU skips the full-screen refraction and depth shader. Simulated
+water, open sea and underwater effects keep their own checks. Shadow
+maps and reflection probes use their own views.
 `world.occlusion_stats()` says how many meshes were tested and hidden.
 
 **Render scale** (off by default): `world.set_render_scale(0.75)` draws the

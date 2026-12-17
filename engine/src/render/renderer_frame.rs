@@ -100,6 +100,7 @@ impl Renderer {
                 water_gpu::WaterFrame {
                     scene_view,
                     scene_texture,
+                    late: &self.late_draws,
                     scene_bind: self.pipelines.scene_bind_group(self.main_uniform_slot),
                     view_proj,
                 },
@@ -1140,6 +1141,7 @@ impl Renderer {
         // Finer spans inside world.prepass_ao (its own clock).
         let mut tp = std::time::Instant::now();
         let depth = self.depth_view.clone();
+        self.late_draws.reset();
         let occluding = self.occlusion_active;
         // A full prepass (the world pass then only tests depth) for AO; for
         // occlusion alone just the meshes it needs, which is far cheaper
@@ -1258,6 +1260,13 @@ impl Renderer {
                 }
                 self.cpu_spans.mark("prepass.instances", &mut tp);
             }
+            self.test_late_draws(encoder, sc, live);
+            self.crowd.cull(
+                &self.device,
+                &self.queue,
+                encoder,
+                self.occlusion.test_resources(),
+            );
             self.encode_depth_prepass(
                 encoder,
                 sc,

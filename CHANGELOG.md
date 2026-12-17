@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.392 (2026-12-17)
+
+- Skip character, crowd and water sheet draws hidden behind scenery. Start grouped draws near the camera when building the layout, and update character poses for the reflection faces being captured.
+
 ## 0.391 (2026-12-17)
 
 - Anchor terrace braces to leaning trunks and let canopy towns survey their own trees and street networks.

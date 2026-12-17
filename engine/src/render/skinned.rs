@@ -1927,12 +1927,22 @@ impl GpuSkinnedEntity {
     }
 
     /// Both colour passes use the same deformation and triangle selection.
-    pub fn draw_mesh(&self, pass: &mut wgpu::RenderPass<'_>, mesh: &GpuSkinnedMesh, level: usize) {
+    pub fn draw_mesh(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        mesh: &GpuSkinnedMesh,
+        level: usize,
+        args: Option<(&wgpu::Buffer, u64)>,
+    ) {
         pass.set_bind_group(1, &mesh.albedo_bind, &[]);
         pass.set_vertex_buffer(0, self.deformed_cur_slice(mesh));
         pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
         pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(mesh.level(level), 0, 0..1);
+        if let Some((buf, offset)) = args {
+            pass.draw_indexed_indirect(buf, offset);
+        } else {
+            pass.draw_indexed(mesh.level(level), 0, 0..1);
+        }
     }
 
     /// Byte slice of `mesh`'s current deformed vertices in `deformed[cur_slot]`.

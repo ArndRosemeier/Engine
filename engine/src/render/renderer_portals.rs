@@ -26,14 +26,12 @@ impl Renderer {
         let live = vw.living_in();
         let no_cull = MainCullSelection::none();
         let clear = vw.clear_color().to_vec3();
-        let far = vw.camera().far().max(100.0);
         let (color, resolve, depth) = {
             let (c, r, d) = self.reflect.face_targets();
             (c.clone(), r.cloned(), d.clone())
         };
         for job in jobs {
-            let (forward, up) = reflect::face_view(job.face);
-            let camera = Camera::from_parts(job.center, job.center + forward, up, 90.0, 0.05, far);
+            let camera = job.camera(vw.camera().far());
             let slot = self.write_scene_uniforms(vw, &camera, None, SceneUniformTarget::Probe);
             self.collect_draws(sc, live, true, false, false);
             {

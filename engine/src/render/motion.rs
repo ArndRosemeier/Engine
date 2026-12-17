@@ -389,7 +389,7 @@ impl Renderer {
         };
         let solid_pipeline = self.skinned.velocity_solid.as_ref().filter(|_| on);
         let scene_bind = self.pipelines.scene_bind_group(self.main_uniform_slot);
-        let mut visible: Vec<(&super::skinned::GpuSkinnedEntity, usize)> = Vec::new();
+        let mut visible = Vec::new();
         for anim in sc.animated() {
             let id = &anim.id;
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
@@ -403,7 +403,7 @@ impl Renderer {
             }
             // The world pass's level, so the depth test matches.
             let level = self.skin_level_of(gpu.bounds);
-            visible.push((gpu, level));
+            visible.push((*id, gpu, level));
         }
         if visible.is_empty() {
             return;
@@ -413,16 +413,17 @@ impl Renderer {
             pass.set_pipeline(solid_pipeline);
             pass.set_bind_group(0, scene_bind, &[]);
             pass.set_bind_group(1, &self.motion.bind, &[]);
-            for &(gpu, level) in &visible {
+            for &(id, gpu, level) in &visible {
                 pass.set_vertex_buffer(2, gpu.instance_buf.slice(..));
-                for mesh in &gpu.meshes {
+                for (i, mesh) in gpu.meshes.iter().enumerate() {
                     if !mesh.solid {
                         continue;
                     }
                     pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                     pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
                     pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(mesh.level(level), 0, 0..1);
+                    self.late_draws
+                        .draw_skin(&mut pass, id, i, mesh.level(level));
                 }
             }
         }
@@ -430,9 +431,9 @@ impl Renderer {
         pass.set_pipeline(cutout_pipeline);
         pass.set_bind_group(0, scene_bind, &[]);
         pass.set_bind_group(2, &self.motion.bind, &[]);
-        for &(gpu, level) in &visible {
+        for &(id, gpu, level) in &visible {
             pass.set_vertex_buffer(3, gpu.instance_buf.slice(..));
-            for mesh in &gpu.meshes {
+            for (i, mesh) in gpu.meshes.iter().enumerate() {
                 if mesh.solid && solid_pipeline.is_some() {
                     continue;
                 }
@@ -441,7 +442,8 @@ impl Renderer {
                 pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
                 pass.set_vertex_buffer(2, mesh.vertex_buf.slice(..));
                 pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(mesh.level(level), 0, 0..1);
+                self.late_draws
+                    .draw_skin(&mut pass, id, i, mesh.level(level));
             }
         }
     }

@@ -22,6 +22,7 @@ mod grass;
 mod ground_paint;
 mod instance_cull;
 mod instance_tally;
+mod late_draws;
 mod lens_gpu;
 mod lights;
 pub(crate) mod material;
@@ -1352,6 +1353,7 @@ pub struct Renderer {
     instance_tris: instance_tally::InstanceTris,
     /// Skips meshes hidden behind others (see `occlusion.rs`).
     occlusion: occlusion::Occlusion,
+    late_draws: late_draws::LateDraws,
     /// Which doorways the main view can see (occlusion queries).
     portal_sight: portal_sight::PortalSight,
     /// Picks the frames `OcclusionMode::Auto` culls in.
