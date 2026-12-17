@@ -382,7 +382,7 @@ impl World {
         let wanted = self.audio.auto_sounds && bank::get().is_some();
         let (mut river, mut surf) = ((0.0f32, Vec3::ZERO, 0.0f32), (0.0f32, Vec3::ZERO, 0.0f32));
         if let (true, Some(water)) = (wanted, self.water()) {
-            let has_sea = water.sea().is_some();
+            let sea = water.sea();
             let (step, half) = (6.0f32, 5i32);
             for iz in -half..=half {
                 for ix in -half..=half {
@@ -403,7 +403,7 @@ impl World {
                         river.1 += at * flow * w;
                         river.2 += flow * w * s.current.length();
                     }
-                    if has_sea && s.water_depth < 1.2 {
+                    if sea.is_some_and(|sea| breaks_as_surf(sea, &s)) {
                         surf.0 += w;
                         surf.1 += at * w;
                     }
@@ -468,6 +468,14 @@ impl World {
         self.audio.set_volume(id, loudness * gain);
         Some(id)
     }
+}
+
+/// Shallow water at the sea's own level breaks as surf. A river or lake
+/// stands above the sea (or below it, behind a dam), so its shallows keep
+/// quiet here: they sound only as flowing water, when they flow.
+pub(crate) fn breaks_as_surf(sea: &crate::water::Sea, s: &crate::water::WaterSample) -> bool {
+    let swell = sea.swell.iter().map(|w| w.height).fold(0.0f32, f32::max);
+    s.water_depth < 1.2 && (s.surface_y - sea.level).abs() <= 0.5 * swell + 0.4
 }
 
 /// The rays that tell a cave (or a narrow gorge) from the open: up, four
@@ -554,6 +562,41 @@ mod tests {
         let s = world.play_sound(&Sound::tone(200.0, 1.0), PlaySound::following(id).looped());
         world.tick_audio(0.016);
         assert!(world.audio().is_playing(s));
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn only_the_sea_breaks_as_surf_not_river_or_lake_shallows() {
+        use crate::water::{Sea, Swell, WaterSample};
+        use glam::Vec2;
+        let sea = Sea::calm(0.0).with_swell(Swell {
+            height: 0.5,
+            period: 7.0,
+            direction_deg: 250.0,
+        });
+        let shallow = |surface_y: f32| WaterSample {
+            surface_y,
+            depth: 0.3,
+            water_depth: 0.6,
+            capped: false,
+            pressure_head: 0.3,
+            current: Vec2::ZERO,
+        };
+        assert!(super::breaks_as_surf(&sea, &shallow(0.2)), "a beach");
+        assert!(super::breaks_as_surf(&sea, &shallow(-0.25)), "a trough");
+        assert!(
+            !super::breaks_as_surf(&sea, &shallow(11.6)),
+            "a river bank inland"
+        );
+        assert!(
+            !super::breaks_as_surf(&sea, &shallow(3.0)),
+            "a lake above the sea"
+        );
+        let deep = WaterSample {
+            water_depth: 4.0,
+            ..shallow(0.0)
+        };
+        assert!(!super::breaks_as_surf(&sea, &deep), "open water");
     }
 }
 

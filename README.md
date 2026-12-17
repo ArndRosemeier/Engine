@@ -2050,7 +2050,8 @@ rolling thunder (`Stock::Thunder`) — are built in
 `MusicTrack::procedural(seed, bpm)` are made in code. The engine also makes
 its own sounds for explosions, digging, crumbling and shattering, fires,
 splashes, hard impacts between bodies, and flowing water and surf near the
-camera; `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
+camera (surf only on shallows at the sea's own level, so rivers and lakes
+never sound like a beach); `world.set_auto_sounds(false)` turns them off. See `examples/audio`.
 
 ### Quality and performance
 
