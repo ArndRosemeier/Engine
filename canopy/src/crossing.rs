@@ -4,6 +4,8 @@ use crate::{
     terrace::Ring,
 };
 use engine::{architecture::FloorIndex, prelude::*, vegetation::great_tree::TerraceSite};
+mod lanes;
+pub use lanes::StreetPlan;
 mod stairs;
 mod street;
 pub(super) use street::{lancet, rail, rib};
@@ -80,6 +82,7 @@ pub struct City {
     rings: Vec<Ring>,
     aisles: Vec<(Vec3, Vec3)>,
     paths: Vec<Vec<Vec3>>,
+    ends: Vec<lanes::Ends>,
 }
 
 impl City {
@@ -121,6 +124,11 @@ impl City {
             results.push((format!("bridge {i}"), ok));
         }
         results
+    }
+
+    /// Connected promenades, bridges and stairs in the same frame as the deck.
+    pub fn walking_lanes(&self) -> Vec<Vec<Vec3>> {
+        lanes::lanes(&self.rings, &self.paths, &self.ends)
     }
 
     pub fn into_batches(self) -> crate::Batches {
@@ -188,6 +196,7 @@ struct Layout {
     crossing: Crossing,
     rings: Vec<Ring>,
     paths: Vec<Vec<Vec3>>,
+    ends: Vec<lanes::Ends>,
 }
 
 /// A cold save or server needs only the measured walking surfaces. Use the
@@ -202,10 +211,24 @@ pub fn walk_streets(
     design: crate::Design,
     streets: &[(usize, usize)],
 ) -> EngineResult<(Crossing, FloorIndex)> {
+    let plan = street_plan(sites, design, streets)?;
+    Ok((plan.crossing, plan.floor))
+}
+
+/// The same lanes and floors as a rendered city, without its artwork.
+pub fn street_plan(
+    sites: &[Site],
+    design: crate::Design,
+    streets: &[(usize, usize)],
+) -> EngineResult<StreetPlan> {
     let layout = layout(sites, design, streets, None)?;
     let floor = FloorIndex::new(&layout.deck.prepare())
         .ok_or_else(|| EngineError::InvalidMesh("city deck".into()))?;
-    Ok((layout.crossing, floor))
+    Ok(StreetPlan {
+        crossing: layout.crossing,
+        lanes: lanes::lanes(&layout.rings, &layout.paths, &layout.ends),
+        floor,
+    })
 }
 
 fn layout(
@@ -229,6 +252,7 @@ fn layout(
         opening_radius: 10.,
     }));
     let mut paths = Vec::new();
+    let mut ends = Vec::new();
     let mut crossing = None;
     let mut deck = Mesh::new();
     for (i, &(a, b)) in streets.iter().enumerate() {
@@ -244,6 +268,7 @@ fn layout(
         if i == 0 {
             crossing = Some(Crossing::new(route[route.len() / 2]));
         }
+        ends.push((Some(a), b));
         rings[a].connect(route[0]);
         rings[b].connect(route[40]);
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
@@ -261,6 +286,7 @@ fn layout(
             center + dir * 32.,
             false,
         )?;
+        ends.push((None, 0));
         rings[0].connect(*route.last().unwrap());
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
         if let Some(w) = works.as_deref_mut() {
@@ -271,6 +297,7 @@ fn layout(
         for (a, b, rise, side) in [(0, 1, 21., 1.), (8, 9, 19., -1.), (12, 13, 23., 1.)] {
             let from = rings[a].reserve_stair();
             let to = rings[b].reserve_stair();
+            ends.push((Some(a), b));
             paths.push(stairs::high_walk(
                 &mut deck,
                 works.as_deref_mut(),
@@ -301,6 +328,7 @@ fn layout(
         deck,
         rings,
         paths,
+        ends,
         crossing: crossing.ok_or_else(|| EngineError::InvalidMesh("no entrance span".into()))?,
     })
 }
@@ -372,6 +400,7 @@ pub fn build_streets(
         mut deck,
         rings,
         paths,
+        ends,
         crossing,
     } = layout(sites, design, streets, Some(&mut w))?;
     w.opaque.push(w.ivy.build()?.near.prepare());
@@ -393,6 +422,7 @@ pub fn build_streets(
         orchard: crate::gardens::Trees::prepare(w.orchard)?,
         rings,
         paths,
+        ends,
         deck,
         floor,
         solids: w.solids,
@@ -421,16 +451,21 @@ mod tests {
                 },
             )?;
             assert_eq!(scene.panes.is_empty(), style == crate::Style::Arbor);
-            let (_, cold) = walk_plan(
+            let cold = street_plan(
                 &sites,
                 crate::Design {
                     style,
                     approach: Some(Vec3::new(-290., -37., -120.)),
                     figures: false,
                 },
+                STREETS,
             )?;
-            for p in scene.paths.iter().flatten() {
-                assert!(cold.height_at(p.x, p.z, p.y - 0.04, p.y + 0.04).is_some());
+            assert_eq!(cold.lanes, scene.walking_lanes());
+            for p in cold.lanes.iter().flatten() {
+                assert!(cold
+                    .floor
+                    .height_at(p.x, p.z, p.y - 0.04, p.y + 0.04)
+                    .is_some());
             }
             let mut world = World::new();
             world.add_solids(std::mem::take(&mut scene.solids))?;
