@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.391 (2026-12-17)
+
+- Anchor terrace braces to leaning trunks and let canopy towns survey their own trees and street networks.
+
 ## 0.390 (2026-12-17)
 
 - Doorways can draw their far side only up close: World::set_portal_view_distance (Solvane uses 10 m from the player); farther away an opening shows its own colour (Mesh::opening_colour), fading in over 2 m, and its far side loads only 60 m ahead

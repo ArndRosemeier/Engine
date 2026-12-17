@@ -28,8 +28,7 @@ fn branch(
     rib(out, &path, rgb(161, 112, 61))
 }
 
-pub fn bough(out: &mut Mesh, c: Vec3, rim: Vec3, d: Vec3) -> EngineResult<()> {
-    let root = c + d * 5. - Y * 24.;
+pub fn bough(out: &mut Mesh, c: Vec3, root: Vec3, rim: Vec3, d: Vec3) -> EngineResult<()> {
     let joint = c.lerp(rim, 0.62) - Y * 3.;
     branch(out, root, joint, Y * 4. - d * 3., 2.6, 0.98)?;
     for sign in [-1., 1.] {
@@ -114,7 +113,7 @@ pub fn heart(w: &mut Works, c: Vec3) -> EngineResult<()> {
         let angle = i as f32 * TAU / 12.;
         let axis = |a: f32| Vec3::new(a.sin(), 0., a.cos());
         let d = axis(angle);
-        let low = c - Y * 42. + d * 2.;
+        let low = c - Y * (12. + 2. * (3. * angle).cos()) + d * 3.;
         let base = c + d * 8.5;
         branch(&mut w.frame, low, base, -d * 3., 1.4, 1.05)?;
         for sign in [-1., 1.] {

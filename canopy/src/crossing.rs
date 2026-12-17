@@ -83,7 +83,8 @@ pub struct City {
 }
 
 impl City {
-    fn checks(&self, world: &World) -> Vec<(String, bool)> {
+    /// Walk the spans, terraces and aisles after installing the city solids.
+    pub fn checks(&self, world: &World) -> Vec<(String, bool)> {
         let clear = |p: Vec3| {
             self.floor
                 .height_at(p.x, p.z, p.y - 0.035, p.y + 0.035)
@@ -192,7 +193,16 @@ struct Layout {
 /// A cold save or server needs only the measured walking surfaces. Use the
 /// identical spans, bridge openings and ring triangulation without dressing.
 pub fn walk_plan(sites: &[Site], design: crate::Design) -> EngineResult<(Crossing, FloorIndex)> {
-    let layout = layout(sites, design, None)?;
+    walk_streets(sites, design, STREETS)
+}
+
+/// Headless equivalent of `build_streets`, including custom bridge mouths.
+pub fn walk_streets(
+    sites: &[Site],
+    design: crate::Design,
+    streets: &[(usize, usize)],
+) -> EngineResult<(Crossing, FloorIndex)> {
+    let layout = layout(sites, design, streets, None)?;
     let floor = FloorIndex::new(&layout.deck.prepare())
         .ok_or_else(|| EngineError::InvalidMesh("city deck".into()))?;
     Ok((layout.crossing, floor))
@@ -201,6 +211,7 @@ pub fn walk_plan(sites: &[Site], design: crate::Design) -> EngineResult<(Crossin
 fn layout(
     sites: &[Site],
     design: crate::Design,
+    streets: &[(usize, usize)],
     mut works: Option<&mut Works>,
 ) -> EngineResult<Layout> {
     if sites.len() != COURT || design.approach.is_some_and(|p| !p.is_finite()) {
@@ -208,7 +219,11 @@ fn layout(
             "invalid tree sites or street entrance".into(),
         ));
     }
-    let mut rings: Vec<_> = sites.iter().map(|site| Ring::new(site.terrace)).collect();
+    validate_streets(streets)?;
+    let mut rings: Vec<_> = sites
+        .iter()
+        .map(|site| Ring::on_tree(site, design.style))
+        .collect();
     rings.push(Ring::new(TerraceSite {
         center: HEART,
         opening_radius: 10.,
@@ -216,7 +231,7 @@ fn layout(
     let mut paths = Vec::new();
     let mut crossing = None;
     let mut deck = Mesh::new();
-    for (i, &(a, b)) in STREETS.iter().enumerate() {
+    for (i, &(a, b)) in streets.iter().enumerate() {
         let ca = rings[a].center;
         let cb = rings[b].center;
         let dir = (cb - ca).with_y(0.).normalize();
@@ -291,6 +306,46 @@ fn layout(
 }
 
 pub fn build(sites: &[Site], design: crate::Design) -> EngineResult<City> {
+    build_streets(sites, design, STREETS)
+}
+
+fn validate_streets(streets: &[(usize, usize)]) -> EngineResult<()> {
+    let mut degree = [0; COURT + 1];
+    let invalid = || EngineError::InvalidValue("invalid canopy street plan".into());
+    if streets.first() != Some(&(0, 1)) {
+        return Err(invalid());
+    }
+    for &(a, b) in streets {
+        if a == b || a > COURT || b > COURT {
+            return Err(invalid());
+        }
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    if degree.iter().any(|&n| n < 2) {
+        return Err(invalid());
+    }
+    let mut seen = [false; COURT + 1];
+    seen[0] = true;
+    for _ in 0..COURT {
+        for &(a, b) in streets {
+            seen[a] |= seen[b];
+            seen[b] |= seen[a];
+        }
+    }
+    if !seen.into_iter().all(|v| v) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Connect a custom street plan. Begin at (0,1), and give each site,
+/// including COURT, at least two non-overlapping ways in.
+pub fn build_streets(
+    sites: &[Site],
+    design: crate::Design,
+    streets: &[(usize, usize)],
+) -> EngineResult<City> {
     let mut w = Works {
         design,
         orchard: vec![],
@@ -318,7 +373,7 @@ pub fn build(sites: &[Site], design: crate::Design) -> EngineResult<City> {
         rings,
         paths,
         crossing,
-    } = layout(sites, design, Some(&mut w))?;
+    } = layout(sites, design, streets, Some(&mut w))?;
     w.opaque.push(w.ivy.build()?.near.prepare());
     if design.style == crate::Style::Arbor {
         use engine::texgen::{layer, FacadeLayer};

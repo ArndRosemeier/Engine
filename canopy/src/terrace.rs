@@ -13,6 +13,7 @@ pub struct Ring {
     mouths: Vec<[Vec3; 2]>,
     inner: f32,
     stair: bool,
+    anchor: Option<Vec3>,
 }
 
 fn angle(d: Vec3) -> f32 {
@@ -29,7 +30,29 @@ impl Ring {
             mouths: vec![],
             inner: site.opening_radius + 0.45,
             stair: false,
+            anchor: None,
         }
+    }
+
+    /// A leaning trunk can move several metres between the terrace
+    /// and its braces. Start the brace inside the actual lower cross section.
+    pub fn on_tree(site: &crate::city::Site, style: crate::Style) -> Self {
+        let mut ring = Self::new(site.terrace);
+        let y = ring.center.y
+            - site.base.position.y
+            - if style == crate::Style::Arbor {
+                24.
+            } else {
+                16.
+            };
+        let trunk = &site.tree.limbs()[0].joints;
+        let i = trunk
+            .partition_point(|j| j.center.y < y)
+            .clamp(1, trunk.len() - 1);
+        let (a, b) = (trunk[i - 1].center, trunk[i].center);
+        let t = ((y - a.y) / (b.y - a.y)).clamp(0., 1.);
+        ring.anchor = Some(site.base.position + a.lerp(b, t));
+        ring
     }
 
     pub fn connect(&mut self, mut edge: [Vec3; 2]) {
@@ -83,7 +106,7 @@ impl Ring {
             let start = angle(b - self.center);
             let sweep = (angle(next - self.center) - start).rem_euclid(TAU);
             if sweep > 4.5 {
-                return Err(EngineError::InvalidMesh("overlapping terrace gates".into()));
+                return Err(EngineError::InvalidMesh(format!("terrace {id} has overlapping gates or an unsupported arc of {sweep:.2} radians")));
             }
             let steps = 4 * ((sweep * 3.4).ceil() as usize).max(1);
             let rim: Vec<_> = (0..=steps)
@@ -114,9 +137,15 @@ impl Ring {
             for k in (0..steps).step_by(4) {
                 let dir = (rim[k] - self.center).normalize();
                 if w.design.style == crate::Style::Arbor {
-                    crate::wood::bough(&mut w.frame, self.center, rim[k], dir)?;
+                    let anchor = self
+                        .anchor
+                        .unwrap_or(self.center - Vec3::Y * 19. + dir * 2.);
+                    crate::wood::bough(&mut w.frame, self.center, anchor, rim[k], dir)?;
                 } else {
-                    support(&mut w.frame, self.center, rim[k], dir, k % 12 == 0)?;
+                    let anchor = self
+                        .anchor
+                        .unwrap_or(self.center - Vec3::Y * 12. + dir * 5.6);
+                    support(&mut w.frame, anchor, rim[k], dir, k % 12 == 0)?;
                 }
                 if k % 8 == 0 {
                     w.ivy.hang(&rim[k..=k + 4], dir);
@@ -230,14 +259,14 @@ fn slab(mesh: &mut Mesh, corners: [Vec3; 4], mouth: bool) -> EngineResult<()> {
     Ok(())
 }
 
-fn support(out: &mut Mesh, c: Vec3, rim: Vec3, d: Vec3, major: bool) -> EngineResult<()> {
+fn support(out: &mut Mesh, foot: Vec3, rim: Vec3, d: Vec3, major: bool) -> EngineResult<()> {
     let y = Vec3::Y;
-    let foot = c + d * 4. - y * 16.;
+    let rise = rim.y - foot.y;
     for sign in [-1., 1.] {
         let path: [_; 13] = std::array::from_fn(|j| {
             let t = j as f32 / 12.;
             let s = 1. - t;
-            let p = foot.lerp(rim, t) - y * (16. * s.powi(3) - 16. * s + 0.49)
+            let p = foot.lerp(rim, t) - y * (rise * s.powi(3) - rise * s + 0.49)
                 + y.cross(d) * sign * 4. * s * t;
             (p, 0.12 + 0.83 * s * s)
         });
