@@ -138,7 +138,10 @@ impl TNoise {
 
     /// Cycles per tile for a wavelength in metres.
     pub fn f(&self, lambda: f32) -> i32 {
-        debug_assert!(lambda > 0.0, "noise wavelength must be above zero, got {lambda}");
+        debug_assert!(
+            lambda > 0.0,
+            "noise wavelength must be above zero, got {lambda}"
+        );
         ((self.w / lambda).round() as i32).max(1)
     }
 
