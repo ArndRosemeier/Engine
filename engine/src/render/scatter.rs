@@ -74,8 +74,10 @@ pub(crate) struct ScatterMeshRange {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct ScatterRuleStatic {
-    /// x: kind (0..5), y: layer_mask_lo, z: layer_mask_hi, w: seed
+    /// x: kind (0..5), y: seed, zw: padding
     pub meta: [u32; 4],
+    /// Four consecutive groups of 32 painted layers, low bits first.
+    pub layer_mask: [u32; 4],
     /// x: min_layer_weight, y: density, z: spacing, w: base_reach
     pub dist: [f32; 4],
     /// x: scale_min, y: scale_max, z: max_slope, w: align_to_ground
@@ -88,7 +90,9 @@ pub(crate) struct ScatterRuleStatic {
     pub color_b: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterRuleStatic>() == 96);
+// The WGSL mask is one vec4<u32>. Every layer needs one bit.
+const _: () = assert!(crate::ground_paint::MAX_GROUND_LAYERS == 4 * u32::BITS as usize);
+const _: () = assert!(std::mem::size_of::<ScatterRuleStatic>() == 112);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -98,7 +102,7 @@ pub(crate) struct ScatterRulesUniform {
     pub rules: [ScatterRuleStatic; MAX_SCATTER_RULES],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterRulesUniform>() == 16 + 96 * MAX_SCATTER_RULES);
+const _: () = assert!(std::mem::size_of::<ScatterRulesUniform>() == 16 + 112 * MAX_SCATTER_RULES);
 
 impl Default for ScatterRulesUniform {
     fn default() -> Self {
@@ -849,8 +853,9 @@ pub(crate) fn build_scatter_meshes() -> (
 
 const SCATTER_STRUCTS_WGSL: &str = r#"
 struct ScatterRuleStatic {
-    // x: kind (0..5), y: layer_mask_lo, z: layer_mask_hi, w: seed
-    kind_mask: vec4<u32>,
+    // x: kind (0..5), y: seed, zw: padding
+    kind_seed: vec4<u32>,
+    layer_mask: vec4<u32>,
     // x: min_layer_weight, y: density, z: spacing, w: base_reach
     dist: vec4<f32>,
     // x: scale_min, y: scale_max, z: max_slope, w: align_to_ground
@@ -986,7 +991,7 @@ fn sc_rule_reach(r: u32) -> f32 {
     return sc_dispatch.reaches[r / 4u][r % 4u];
 }
 
-fn sc_layer_weight(xz: vec2<f32>, mask_lo: u32, mask_hi: u32) -> f32 {
+fn sc_layer_weight(xz: vec2<f32>, mask: vec4<u32>) -> f32 {
     let count = i32(sc_gpg.info.x);
     if count <= 0 {
         return 0.0;
@@ -1019,12 +1024,7 @@ fn sc_layer_weight(xz: vec2<f32>, mask_lo: u32, mask_hi: u32) -> f32 {
     var sum = 0.0;
     for (var j = 0; j < wt.n; j++) {
         let id = u32(wt.id[j]);
-        let matched = select(
-            (mask_hi & (1u << (id - 32u))) != 0u,
-            (mask_lo & (1u << id)) != 0u,
-            id < 32u,
-        );
-        if matched {
+        if (mask[id >> 5u] & (1u << (id & 31u))) != 0u {
             sum += wt.w[j];
         }
     }
@@ -1057,8 +1057,8 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let rule = sc_rules.rules[r_idx];
-    let kind = rule.kind_mask.x;
-    let seed = rule.kind_mask.w;
+    let kind = rule.kind_seed.x;
+    let seed = rule.kind_seed.y;
     let spacing = rule.dist.z;
     let eff_reach = sc_rule_reach(r_idx);
     if eff_reach < 1.0 {
@@ -1093,7 +1093,7 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Painted ground layer weight check.
     let min_w = rule.dist.x;
-    let layer_w = sc_layer_weight(xz, rule.kind_mask.y, rule.kind_mask.z);
+    let layer_w = sc_layer_weight(xz, rule.layer_mask);
     if layer_w < min_w {
         return;
     }
@@ -1337,7 +1337,7 @@ pub(crate) fn scatter_compute_source() -> String {
     format!(
         "{}{}{}{SCATTER_STRUCTS_WGSL}{SCATTER_COMPUTE_WGSL}",
         super::clipmap::TERRAIN_COMMON_WGSL,
-        super::ground_paint::GROUND_PAINT_WGSL,
+        super::ground_paint::ground_paint_wgsl(),
         super::clipmap::ground_depth_source(),
     )
 }
@@ -1884,12 +1884,8 @@ impl ScatterGpu {
 
 fn pack_rule_static(rule: &ScatterRule) -> ScatterRuleStatic {
     ScatterRuleStatic {
-        meta: [
-            rule.kind.index() as u32,
-            rule.layer_mask as u32,
-            (rule.layer_mask >> 32) as u32,
-            rule.seed,
-        ],
+        meta: [rule.kind.index() as u32, rule.seed, 0, 0],
+        layer_mask: std::array::from_fn(|i| (rule.layer_mask >> (32 * i)) as u32),
         dist: [
             rule.min_layer_weight,
             rule.density,
@@ -2065,6 +2061,16 @@ mod tests {
         let p_huge = ScatterFramePlan::build(&huge, Vec3::ZERO, 1.0);
         assert!(p_huge.total_cells <= MAX_SCATTER_CELLS);
         assert!(p_huge.total_cells > 0);
+    }
+
+    #[test]
+    fn scatter_packs_all_four_layer_mask_words() {
+        let rule = ScatterRule::new(ScatterKind::Twig)
+            .on_layers(&[0, 33, 66, 127])
+            .seed(123);
+        let packed = pack_rule_static(&rule);
+        assert_eq!(packed.layer_mask, [1, 2, 4, 1 << 31]);
+        assert_eq!(packed.meta[1], 123);
     }
 
     #[test]

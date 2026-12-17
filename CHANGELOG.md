@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.393 (2026-12-17)
+
+- Allow 128 ground texture sets, including cave surfaces and GPU scatter masks, while keeping four weights per paint cell.
+
 ## 0.392 (2026-12-17)
 
 - Skip character, crowd and water sheet draws hidden behind scenery. Start grouped draws near the camera when building the layout, and update character poses for the reflection faces being captured.
