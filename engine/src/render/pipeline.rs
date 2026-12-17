@@ -1200,6 +1200,7 @@ fn vs_main(v: VsIn) -> VsOut {
 // surface.w = leaf translucency.
 const VEG_ATLAS: vec2<f32> = vec2<f32>(1024.0, 2560.0);
 const VEG_LEAF_V: f32 = 0.6;
+const TUFT_TILT: f32 = 0.7;
 const VEG_ALPHA_TEST: f32 = 0.45;
 
 fn veg_noise(x: vec3<f32>) -> f32 {
@@ -1266,11 +1267,18 @@ fn veg_sun_probe(world_p: vec3<f32>, occ: f32) -> vec3<f32> {
     return world_p + l * reach;
 }
 
-// Each tuft of leaves turned its own way (from its random): the crown
-// catches the light in clumps instead of shading as one smooth ball.
+// Each tuft of leaves turned a little its own way (from its random): the
+// crown catches the light in clumps instead of shading as one smooth ball.
+// The random is rounded to one of 1024 whole seeds before it is hashed, so
+// a value the GPU blends across a card can never turn into noise that
+// differs from frame to frame; the tilt stays gentle, so neighbouring
+// tufts never jump from lit to dark as the camera moves.
 fn veg_tuft_normal(crown_n: vec3<f32>, seed: f32) -> vec3<f32> {
-    let j = fract(vec3<f32>(seed * 12.9898, seed * 78.233, seed * 37.719) * 43.758) - 0.5;
-    return normalize(crown_n + j * 1.4);
+    let k = floor(clamp(seed, 0.0, 1.0) * 1023.0 + 0.5);
+    var h = fract(vec3<f32>(k) * vec3<f32>(0.1031, 0.1030, 0.0973));
+    h += dot(h, h.yzx + 33.33);
+    let j = fract((h.xxy + h.yzz) * h.zyx) - 0.5;
+    return normalize(crown_n + j * TUFT_TILT);
 }
 
 // Sunlit leaves read warm yellow-green, leaves in the crown's shade cool
