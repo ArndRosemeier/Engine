@@ -1154,6 +1154,40 @@ impl Mesh {
         Ok(self)
     }
 
+    /// The colour a portal opening shows where its far side is not drawn:
+    /// beyond the portal view distance
+    /// ([`crate::world::World::set_portal_view_distance`]), past the portal
+    /// recursion depth, or on a GPU without a stencil. Points at the
+    /// opening's centre (its origin, as in [`Self::rift_opening`]) get
+    /// `centre`, every other point `edge`, blended across the faces; both
+    /// times `brightness` (1 as picked; emission blooms from about 1, so 3
+    /// to 5 glows). Unlit, in the air like the rest of the scene, and
+    /// see-through like the view where [`Self::opening_opacity`] is below 1.
+    /// [`Self::opening`] starts black: a dark doorway, right for a cave
+    /// mouth or a door into a house.
+    pub fn opening_colour(
+        mut self,
+        centre: Color,
+        edge: Color,
+        brightness: f32,
+    ) -> EngineResult<Self> {
+        if !brightness.is_finite() || brightness < 0.0 {
+            return Err(EngineError::InvalidMesh(
+                "opening brightness must be finite and not negative".into(),
+            ));
+        }
+        for (p, c) in self.points.iter().zip(&mut self.colors) {
+            let pick = if p.length_squared() < 1e-8 {
+                centre
+            } else {
+                edge
+            };
+            let rgb = pick.to_vec3() * brightness;
+            *c = Vec4::new(rgb.x, rgb.y, rgb.z, c.w);
+        }
+        Ok(self)
+    }
+
     /// The edge of a torn opening (see [`Self::rift_opening`]): points in
     /// the x/y plane, clockwise seen from `+Z`. Grow it for a rim round the
     /// opening.

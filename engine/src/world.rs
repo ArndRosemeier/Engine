@@ -1412,6 +1412,11 @@ pub struct World {
     next_portal_id: u32,
     /// Max portal-in-portal recursion depth for rendering.
     portal_recursion: u8,
+    /// How near an opening must be for its far side to be drawn (see
+    /// `set_portal_view_distance`); `None`: at any distance.
+    portal_view_distance: Option<f32>,
+    /// Where that distance is measured from; `None`: the camera.
+    portal_view_from: Option<Vec3>,
     travel_prev: Option<(SpaceId, Vec3)>,
     /// Destination opening ignored for one frame after crossing (prevents ping-pong).
     travel_gate: Option<EntityId>,
@@ -1634,6 +1639,8 @@ impl Default for World {
             portals: Vec::new(),
             next_portal_id: 1,
             portal_recursion: 3,
+            portal_view_distance: None,
+            portal_view_from: None,
             travel_prev: None,
             travel_gate: None,
             far_views: Vec::new(),

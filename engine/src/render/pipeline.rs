@@ -54,7 +54,8 @@ pub struct Uniforms {
     /// bias while TAA upscales (log2 of the render scale, else 0).
     pub weathering: [f32; 4],
     /// Extra sky light on the side facing the sun (rgb, same scale as
-    /// `sky_up`; less on the side facing away); w unused.
+    /// `sky_up`; less on the side facing away); w the share of a doorway's
+    /// far side drawn (portal openings only; 1 in every other slot).
     pub sky_side: [f32; 4],
     /// Physically based air ([`crate::atmosphere`]): the sun's light at the
     /// eye (rgb) and w 1 while it is on.
@@ -104,7 +105,7 @@ impl Uniforms {
             season: 0.0,
             weather: [0.0; 4],
             weathering: [0.0; 4],
-            sky_side: [0.0; 4],
+            sky_side: [0.0, 0.0, 0.0, 1.0],
             atmo_sun: [0.0; 4],
             atmo_scatter: [0.0; 4],
             atmo_ambient: [0.0; 4],

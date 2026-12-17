@@ -204,6 +204,21 @@ pub(crate) fn stencil_incr_depth_stencil() -> DepthStencilState {
     }
 }
 
+/// An opening's own colour where its far side is not drawn (too far, see
+/// `World::set_portal_view_distance`, or past the recursion or slot budget):
+/// drawn like a wall of this level, inside this level's stencil, with the
+/// same bias as the stencil marking so coplanar floors do not cover it.
+pub(crate) fn stand_in_depth_stencil() -> DepthStencilState {
+    DepthStencilState {
+        bias: wgpu::DepthBiasState {
+            constant: PORTAL_STENCIL_DEPTH_BIAS,
+            slope_scale: 1.0,
+            clamp: 0.0,
+        },
+        ..scene_depth_stencil_masked()
+    }
+}
+
 fn face_decr_on_pass() -> StencilFaceState {
     StencilFaceState {
         compare: CompareFunction::Equal,

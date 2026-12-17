@@ -253,6 +253,66 @@ impl World {
         self.portal_recursion = depth;
     }
 
+    /// Draw an opening's far side only while it is within `distance`
+    /// metres (measured to the nearest point of the opening, from the
+    /// camera or from [`Self::set_portal_view_from`]); `None` draws it at
+    /// any distance (the default). Farther away the opening shows its own
+    /// colour (its points' colour, see [`crate::mesh::Mesh::opening_colour`]),
+    /// in the air like everything else, and costs no more than a wall;
+    /// over the last [`crate::portal::PORTAL_VIEW_FADE_M`] the view fades into
+    /// it. A view through a doorway is a second scene drawn behind it, so
+    /// the saving is most of that scene for every doorway out of reach.
+    /// The far side then also loads only within the distance plus
+    /// [`crate::portal::FAR_VIEW_LEAD_M`] (see [`Self::far_view_pull_m`]).
+    pub fn set_portal_view_distance(&mut self, distance: Option<f32>) -> EngineResult<()> {
+        if let Some(d) = distance {
+            if !d.is_finite() || d <= 0.0 {
+                return Err(EngineError::InvalidValue(format!(
+                    "portal view distance must be finite and above 0, got {d}"
+                )));
+            }
+        }
+        self.portal_view_distance = distance;
+        Ok(())
+    }
+
+    /// See [`Self::set_portal_view_distance`].
+    pub fn portal_view_distance(&self) -> Option<f32> {
+        self.portal_view_distance
+    }
+
+    /// Measure the portal view distance from this point (the player, so a
+    /// follow camera's zoom changes nothing) instead of the camera; `None`
+    /// goes back to the camera. Views through a doorway seen through
+    /// another doorway measure from their own eye.
+    pub fn set_portal_view_from(&mut self, from: Option<Vec3>) -> EngineResult<()> {
+        if let Some(p) = from {
+            if !p.is_finite() {
+                return Err(EngineError::InvalidValue(format!(
+                    "portal view point {p} is not finite"
+                )));
+            }
+        }
+        self.portal_view_from = from;
+        Ok(())
+    }
+
+    /// See [`Self::set_portal_view_from`].
+    pub fn portal_view_from(&self) -> Option<Vec3> {
+        self.portal_view_from
+    }
+
+    /// How near an open portal must be for its far side to load (an eye
+    /// lent in [`Self::far_views`]): [`FAR_VIEW_PULL_M`], or with a portal
+    /// view distance that distance plus [`crate::portal::FAR_VIEW_LEAD_M`].
+    /// A game that loads far ends itself uses the same reach.
+    pub fn far_view_pull_m(&self) -> f32 {
+        match self.portal_view_distance {
+            Some(d) => (d + crate::portal::FAR_VIEW_LEAD_M).min(FAR_VIEW_PULL_M),
+            None => FAR_VIEW_PULL_M,
+        }
+    }
+
     pub(super) fn validate_portal_sides(&self, a: EntityId, b: EntityId) -> EngineResult<()> {
         if a == b {
             return Err(EngineError::InvalidValue(
@@ -289,8 +349,9 @@ impl World {
     /// models keep their detail for them and the voxel ground is meshed
     /// finely there. At most [`MAX_FAR_VIEWS`]; an empty list clears them.
     ///
-    /// Open portals add their own: an opening within [`FAR_VIEW_PULL_M`] of
-    /// the camera, which the camera is in front of, adds the eye it lends
+    /// Open portals add their own: an opening within [`Self::far_view_pull_m`]
+    /// (at most [`FAR_VIEW_PULL_M`]) of the camera, which the camera is in
+    /// front of, adds the eye it lends
     /// the view through it. So a portal needs no call; set far views to
     /// load a destination before its portal opens (during a spell's cast).
     pub fn set_far_views(&mut self, points: &[Vec3]) -> EngineResult<()> {
@@ -323,6 +384,8 @@ impl World {
             return out;
         }
         let live = self.live_space;
+        let pull = self.far_view_pull_m();
+        let from = self.portal_view_from.unwrap_or(eye);
         for portal in &self.portals {
             let (Some(a), Some(b)) = (
                 self.entities.get(&portal.a()),
@@ -335,7 +398,7 @@ impl World {
                     continue;
                 };
                 if plane.signed_distance(eye) <= -crate::portal::PORTAL_VISIBILITY_PLANE_EPS
-                    || plane.center.distance(eye) > FAR_VIEW_PULL_M
+                    || plane.distance_to(from) > pull
                 {
                     continue;
                 }
