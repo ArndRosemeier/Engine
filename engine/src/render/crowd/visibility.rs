@@ -14,6 +14,8 @@ struct Args {
 struct Draws {
     count: u32,
     stride: u32,
+    centre: vec3<f32>,
+    extent: vec3<f32>,
     meshes: array<Args>,
 }
 struct Pose {
@@ -32,9 +34,9 @@ fn test(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= draws.count { return; }
     let i = id.x * draws.stride;
     let pose = src[i];
-    let scale = max(length(pose.model[1].xyz), 0.01);
-    let centre = pose.model[3].xyz + vec3<f32>(0.0, 0.9 * scale, 0.0);
-    let r = vec3<f32>(1.3 * scale);
+    let centre = (pose.model * vec4<f32>(draws.centre, 1.0)).xyz;
+    let r = abs(pose.model[0].xyz)*draws.extent.x + abs(pose.model[1].xyz)*draws.extent.y
+          + abs(pose.model[2].xyz)*draws.extent.z;
     if !may_show(centre - r, centre + r) { return; }
     let slot = atomicAdd(&draws.meshes[0].instances, 1u);
     dst[slot] = pose;
@@ -94,7 +96,19 @@ impl CrowdGpu {
                     || c.pyramid != *pyramid
                     || c.poses.size() < size
             }) {
-                let mut words = vec![0, stride];
+                // WGSL aligns vec3 to 16, then the scalar draw array to 4.
+                let mut words = vec![0, stride, 0, 0];
+                words.extend(
+                    ((d.bounds.max + d.bounds.min) * 0.5)
+                        .to_array()
+                        .map(f32::to_bits),
+                );
+                words.push(0);
+                words.extend(
+                    ((d.bounds.max - d.bounds.min) * 0.5)
+                        .to_array()
+                        .map(f32::to_bits),
+                );
                 for m in &d.meshes {
                     words.extend([m.index_count, 0, 0, 0, 0]);
                 }
@@ -188,7 +202,7 @@ impl CrowdDraw {
             pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
             pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
             if let Some(c) = compact {
-                pass.draw_indexed_indirect(&c.args, 8 + 20 * i as u64);
+                pass.draw_indexed_indirect(&c.args, 44 + 20 * i as u64);
             } else {
                 pass.draw_indexed(0..mesh.index_count, 0, 0..self.visible);
             }

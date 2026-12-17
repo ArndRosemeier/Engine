@@ -266,6 +266,43 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn pan_patches_camera_rows_and_keeps_light_casters() {
+        let mut world = World::new();
+        let room = world
+            .add_room(Room::new(Vec3::Z * 5., Vec3::splat(2.)))
+            .unwrap();
+        world
+            .add_opening(
+                Opening::rect(room, None, Vec3::new(0., -1., 3.), -Vec3::Z, 1., 2.),
+                true,
+            )
+            .unwrap();
+        let id = world.spawn(Mesh::box_at(Vec3::Z * 5., Vec3::ONE, rgb(1, 2, 3)).unwrap());
+        world.set_room(id, Some(room)).unwrap();
+        let mut lists = crate::scene::FrameLists::default();
+        let mut camera = crate::scene::VisibilityChanges::default();
+        let mut light = crate::scene::VisibilityChanges::default();
+        for (i, dir) in [Vec3::Z, -Vec3::Z, Vec3::Z, Vec3::Z]
+            .into_iter()
+            .enumerate()
+        {
+            if i == 3 {
+                world.set_unseen(id, true).unwrap();
+            }
+            look(&mut world, Vec3::ZERO, dir);
+            let vw = world.view();
+            lists.fill(&world, &vw);
+            let sc = crate::scene::Scene::new(&world, &vw, &lists);
+            let mut rows = vec![];
+            camera.update(sc, |e| rows.push(e));
+            assert_eq!(rows, if i == 0 { vec![] } else { vec![id] });
+            rows.clear();
+            light.update(sc.every_room(), |e| rows.push(e));
+            assert_eq!(rows, if i == 3 { vec![id] } else { vec![] });
+        }
+    }
+
+    #[test]
     fn closed_room_hides_exterior_and_releases_lamps_on_reuse() {
         let mut w = World::new();
         let room = w.add_room(Room::new(Vec3::ZERO, Vec3::splat(2.))).unwrap();

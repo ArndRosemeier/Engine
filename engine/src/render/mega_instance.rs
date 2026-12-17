@@ -48,7 +48,7 @@ pub(crate) fn disabled_by_env() -> bool {
 /// and job tables need zero CPU work or GPU uploads this frame.
 ///
 /// The first three say which batches there are and how they draw: a change
-/// asks for a new layout. `space` and `room_vis` only say which of them are
+/// asks for a new layout. `space` only says which of them are
 /// in view: a change asks for new jobs ([`MegaInstances::need`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct MegaStamp {
@@ -56,7 +56,6 @@ pub(crate) struct MegaStamp {
     pub materials_synced: u64,
     pub table_version: u64,
     pub space: SpaceId,
-    pub room_vis: u64,
 }
 
 impl MegaStamp {
@@ -884,6 +883,7 @@ pub(crate) struct MegaDispatchStats {
 /// Unified GPU mega-buffer & indirect multi-draw manager for opaque instanced
 /// prop batches.
 pub(crate) struct MegaInstances {
+    pub(super) visibility: crate::scene::VisibilityChanges,
     reset_pipeline: wgpu::ComputePipeline,
     compact_pipeline: wgpu::ComputePipeline,
     hiz_pipeline: wgpu::ComputePipeline,
@@ -1089,6 +1089,7 @@ impl MegaInstances {
             tables_bind: None,
             pool: MegaPool::new(INITIAL_MEGA_INSTANCES, max_mega_instances(device)),
             full: false,
+            visibility: Default::default(),
             stamp: None,
             layout_dirty: true,
             changed: Vec::new(),
@@ -1317,6 +1318,15 @@ impl MegaInstances {
 
     pub fn tracked_batch_count(&self) -> usize {
         self.pool.len()
+    }
+
+    /// Camera movement changes ranges, never the batch layout or job table.
+    pub(super) fn note_visibility(&mut self, sc: crate::scene::Scene<'_>) {
+        self.visibility.update(sc, |id| {
+            if self.pool.slice(id).is_some() {
+                self.changed.push(id);
+            }
+        });
     }
 
     /// The least that brings the tables up to date for `stamp`.

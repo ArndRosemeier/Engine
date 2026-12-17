@@ -1481,7 +1481,7 @@ impl Renderer {
     /// it (`None`: something the renderer could not add one by one), and
     /// list them every 120 full syncs.
     fn note_full_sync(&mut self, site: Option<&'static std::panic::Location<'static>>) {
-        if !self.cpu_spans.on {
+        if !self.cpu_spans.print {
             return;
         }
         *self.full_sync_sites.entry(site).or_insert(0) += 1;

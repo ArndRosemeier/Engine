@@ -274,6 +274,9 @@ pub(crate) fn texture_key(
             mix(m.roughness.to_bits() as u64);
             mix(m.metallic.to_bits() as u64);
             mix(m.triplanar.to_bits() as u64);
+            for v in m.triplanar_offset {
+                mix(v.to_bits() as u64);
+            }
             mix(m.close_detail.to_bits() as u64);
             mix(m.breakup.to_bits() as u64);
             mix(m.relief.to_bits() as u64);
@@ -1979,6 +1982,8 @@ mod vsync_tests {
 /// The answer comes back from the GPU a frame or two late.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OcclusionStats {
+    /// Structural GPU work in the previous rendered frame.
+    pub rebuilds: crate::rebuilds::Rebuilds,
     pub tested: u32,
     pub hidden: u32,
     /// Doorways (portals) in the main view, and how many did not draw

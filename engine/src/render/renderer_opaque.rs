@@ -898,6 +898,7 @@ impl Renderer {
                 self.late_draws
                     .add(b.centre - r, b.centre + r, mesh.level(level), false);
             }
+            self.late_draws.group_skin(start);
         }
         self.water_gpu.queue_sheets(&mut self.late_draws);
         self.late_draws.encode(

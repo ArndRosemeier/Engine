@@ -572,6 +572,8 @@ pub fn town_pieces_with(
         let mut tiles = std::collections::BTreeMap::new();
         for (lod, detail) in [true, false].into_iter().enumerate() {
             let mesh = super::harbour::harbour_mesh(h, height, origin, detail);
+            // The same source index can belong to multiple cells and levels.
+            let mut remap = std::collections::HashMap::new();
             for tri in mesh.index.chunks_exact(3) {
                 let centre = tri
                     .iter()
@@ -592,14 +594,18 @@ pub fn town_pieces_with(
                 let dst = &mut levels[lod];
                 for &v in tri {
                     let v = v as usize;
-                    dst.index.push(dst.position.len() as u32);
-                    dst.position.push(std::array::from_fn(|axis| {
-                        (mesh.position[v][axis] as f64 + origin[axis] - at[axis]) as f32
-                    }));
-                    dst.normal.push(mesh.normal[v]);
-                    dst.uv.push(mesh.uv[v]);
-                    dst.mat.push(mesh.mat[v]);
-                    dst.tint.push(mesh.tint[v]);
+                    let index = remap.entry((i, j, k, v)).or_insert_with(|| {
+                        let index = dst.position.len() as u32;
+                        dst.position.push(std::array::from_fn(|axis| {
+                            (mesh.position[v][axis] as f64 + origin[axis] - at[axis]) as f32
+                        }));
+                        dst.normal.push(mesh.normal[v]);
+                        dst.uv.push(mesh.uv[v]);
+                        dst.mat.push(mesh.mat[v]);
+                        dst.tint.push(mesh.tint[v]);
+                        index
+                    });
+                    dst.index.push(*index);
                 }
             }
         }

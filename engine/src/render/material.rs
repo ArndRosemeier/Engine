@@ -25,6 +25,7 @@ pub struct MaterialParams {
     /// Triplanar mapping: x tiles per metre (0: mesh UVs), y close detail,
     /// z breakup, w relief depth in metres (see [`MaterialMaps`]).
     pub triplanar: [f32; 4],
+    pub triplanar_offset: [f32; 4],
     /// Skin scatter per channel (rgb) and light through (a); see `SurfaceLook`.
     pub scatter: [f32; 4],
     /// Cloth sheen colour (rgb) and roughness (a).
@@ -66,6 +67,9 @@ impl MaterialParams {
                 maps.breakup,
                 maps.relief,
             ],
+            triplanar_offset: glam::Vec3::from(maps.triplanar_offset)
+                .extend(0.)
+                .to_array(),
             scatter: [
                 maps.look.scatter[0],
                 maps.look.scatter[1],
@@ -125,6 +129,7 @@ struct MaterialParams {{
     has_normal: f32,
     normal_uv: vec4<f32>,
     triplanar: vec4<f32>,
+    triplanar_offset: vec4<f32>,
     scatter: vec4<f32>,
     sheen: vec4<f32>,
     strand: vec4<f32>,
@@ -1033,7 +1038,7 @@ mod look_tests {
     #[test]
     fn material_params_match_their_wgsl_layout() {
         // 4 scalars, emissive + has_normal, then six vec4s.
-        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 8 * 16);
+        assert_eq!(std::mem::size_of::<MaterialParams>(), 16 + 16 + 9 * 16);
         assert!(material_wgsl(2).contains(
             "scatter: vec4<f32>,\n    sheen: vec4<f32>,\n    strand: vec4<f32>,\n    growth: vec4<f32>,"
         ));

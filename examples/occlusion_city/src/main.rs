@@ -128,12 +128,44 @@ fn build(world: &mut World) -> EngineResult<()> {
     Ok(())
 }
 
+// OCCLUSION_CITY_VIEW=rooms: pan past open windows in a stationary street.
+// Ordinary meshes and instance batches must both appear without rebuilding.
+fn windows(world: &mut World) -> EngineResult<()> {
+    for s in [-1., 1.] {
+        let c = Vec3::new(s * 8., 2., 8.);
+        let room = world.add_room(Room::new(c, Vec3::new(3., 2., 3.)))?;
+        world.add_opening(
+            Opening::rect(room, None, c - Vec3::new(0., 2., 3.), -Vec3::Z, 3., 3.),
+            true,
+        )?;
+        for x in [-2.25, 2.25] {
+            world.spawn(Mesh::box_at(
+                c + Vec3::new(x, 0., -3.),
+                (1.5, 4., 0.2),
+                rgb(146, 121, 88),
+            )?);
+        }
+        let table = world.spawn(Mesh::box_at(c - Vec3::Y, (2., 1., 1.), rgb(130, 56, 40))?);
+        world.set_room(table, Some(room))?;
+        let lights = world.spawn_instanced(Mesh::box_at(
+            Vec3::ZERO,
+            Vec3::splat(0.5),
+            rgb(250, 198, 85),
+        )?);
+        world.set_instances(lights, &[Place::new(c.x, 2., c.z)])?;
+        world.set_room(lights, Some(room))?;
+    }
+    Ok(())
+}
+
 fn main() -> EngineResult<()> {
     let view = std::env::var("OCCLUSION_CITY_VIEW").unwrap_or_else(|_| "street".into());
     let still = std::env::var_os("ENGINE_SCREENSHOT").is_some();
     let mut t = 0.0f32;
     let mut report = 0.0f32;
     let mut frames = 0u32;
+    let mut pans = 0u32;
+    let mut previous = Vec::new();
     Engine::run("occlusion_city", move |world, frame| {
         if frame.first {
             world.set_vsync(false);
@@ -144,7 +176,37 @@ fn main() -> EngineResult<()> {
             if std::env::var("OCCLUSION_CITY_AO").is_ok_and(|v| v == "0") {
                 world.set_ambient_occlusion(None);
             }
-            build(world)?;
+            if view == "rooms" {
+                world.set_taa(false);
+                windows(world)?;
+            } else {
+                build(world)?;
+            }
+        }
+        if view == "rooms" {
+            let rooms = world.visible_rooms();
+            if pans >= 4 {
+                use engine::rebuilds::Table;
+                world.check(
+                    "the window in view changed",
+                    rooms != previous && rooms.len() == 1,
+                );
+                let stats = world.occlusion_stats();
+                world.check(
+                    "panning keeps scene, shadows and batch jobs",
+                    [Table::GpuScene, Table::ShadowScene, Table::BatchJobs]
+                        .iter()
+                        .all(|&t| stats.rebuilds.of(t) == 0),
+                );
+            }
+            previous = rooms;
+            world.look_first_person(
+                Vec3::Y * 1.7,
+                if pans.is_multiple_of(2) { 45. } else { -45. },
+                0.,
+            );
+            pans += 1;
+            return Ok(());
         }
         if !still {
             t += frame.dt;
