@@ -699,17 +699,19 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   Bound concurrency and memory. Preserve ordering, check readiness before
   handoff and keep owner-only work small. Explain unavoidable main-thread costs.
 
-- Work on a branch and open a pull request into `main`. CI must be green:
-  `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`
-  on Windows and Linux, and `python tools/test.py` (the essential tests) on
-  Linux. A push costs about 2 minutes of CI; keep it there. Windows tests,
-  full tests and verify runs are the slow suite ("Run workflow").
+- Work on a branch and open a pull request into `main`. Tests run where the
+  work is done, not on GitHub (Arnd, 2026-12-17: GitHub is congested at
+  times): before every merge, with main merged in, `python tools/check.py`
+  must be green (`cargo fmt --all --check`, `cargo clippy --workspace
+  --all-targets -- -D warnings` for Linux and Windows, `python tools/test.py`,
+  the version check). Nothing runs on GitHub on push or pull request; Windows
+  tests, full tests and verify runs are the slow suite ("Run workflow").
 - Tests: only essential tests (they catch bugs that break games) run on every
   build, and each has a 10 ms budget that `tools/test.py` measures; one over
   it needs `// Over budget: <reason>` above its `#[test]`. Every other test is
   `#[ignore = "full"]` and runs only on demand: `python tools/test.py --full`
-  (also the doc examples) and the verify runs, which CI runs when started by
-  hand ("Run workflow" on the ci workflow). A new test is full unless it
+  (also the doc examples) and the verify runs, which the ci workflow runs when
+  started by hand ("Run workflow"). A new test is full unless it
   guards against a game-breaking bug and fits the budget. Ask Arnd to run (or
   approve) the full set when you change what the slow tests cover (water,
   fluids, streaming, ragdolls, crowds, animation).
@@ -717,19 +719,19 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   before the 2 minute budget). Engine's essential tests keep their stricter 10 ms.
   Slow suites (full tests, Windows tests, verify runs) run only when Arnd starts
   or approves them (a bug hunt): ask him first.
-- **CI test budget: 2 minutes**, and Arnd counts the whole run: clippy and the
-  tests run in parallel jobs. The tests CI runs on every push and pull
-  request finish within 2 minutes (the time the tests run; installing and
-  compiling don't count). `tools/test.py` fails when the essential tests
-  together run longer. Never raise the budget to fit a test: make it faster
+- **Test budget: 2 minutes.** The essential tests the check runs before
+  every merge finish within 2 minutes (the time the tests run; compiling
+  doesn't count). `tools/test.py` fails when the essential tests together
+  run longer. Never raise the budget to fit a test: make it faster
   or make it a full test. Slow suites (Windows tests, the full tests, the
-  verify runs) never start on their own: only by hand ("Run workflow").
+  verify runs) never start on their own: only by hand ("Run workflow"),
+  when Arnd starts or approves them.
 - Raise the version by exactly 0.001 per merge:
   `python tools/bump_version.py "What this brings, in plain words"`.
 - Start a new runnable example with `python tools/new_example.py <name>
   "<what it shows>" --find "<a 'You want' line>"`: it adds the crate to the
   workspace `Cargo.toml`, the README Examples table, the "Where to find
-  things" table above and a verify step in `.github/workflows/ci.yml`
+  things" table above and a verify step in `.github/workflows/ci.yml` (by hand)
   (`--no-ci` when it cannot check itself). Variants with environment
   settings go into `run_examples.py` (`VARIANTS`). Examples call
   `world.set_vsync(false)` (or `Settings::vsync(false)`).

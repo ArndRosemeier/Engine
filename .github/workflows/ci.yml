@@ -1,15 +1,13 @@
 name: ci
 
-# Every pull request into main (and every push to main) must be clippy-clean on
-# Windows and Linux and pass the essential tests on Linux, in about 2 minutes
-# (the CI budget; see "Testing" in README.md). The slow suite is on demand:
-# start this workflow by hand ("Run workflow") for the essential tests on
-# Windows, the full tests and doc examples, and the verify runs.
+# By hand only ("Run workflow"). Since 2026-12-17 (Arnd: GitHub is congested
+# at times, and we run the tests anyway) nothing runs here on push or pull
+# request: before every merge to main, run `python tools/check.py` where the
+# work is done (format, clippy for Linux and Windows, the essential tests, the
+# version bump). Started by hand, this workflow is the slow suite: the
+# essential tests on Windows too, the full tests and doc examples, and the
+# verify runs, only when Arnd starts or approves it.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
