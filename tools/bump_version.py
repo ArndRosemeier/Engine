@@ -6,7 +6,7 @@
 
     python tools/bump_version.py --check [BASE_REF]
         Fails unless this branch's CHANGELOG.md is exactly one version above
-        BASE_REF's (default origin/main). CI runs this on every pull request.
+        BASE_REF's (default origin/main). tools/check.py runs this before a merge.
 
     python tools/bump_version.py --renumber [BASE_REF]
         After a rebase where another merge took your number: moves your
