@@ -425,6 +425,15 @@ beds on its steep faces, each bed one colour along the whole cliff (a mesa's red
 cream strata): `.with_strata(5, Strata::new([red, rust, ochre, cream], 3.2))?` (bed
 thickness in metres; `strength` and `on_slopes` say how fully the beds colour the face and
 how much they show on talus and benches). The texture keeps its own light and shade.
+No set repeats in a grid: seen from above, every set is laid in small hex cells (a third of
+the median tile across, one lattice for all sets), each cell moved, turned and a little
+resized, blended at their edges by the relief, and the whole ground drifts lighter and darker
+over metres. Sets with a direction keep it: `.with_tiling(2, Tiling::Upright)?` moves and
+resizes the cells but never turns them (field rows, bedded rock), and `.with_tiling(3,
+Tiling::Plain)?` lays one plain repeat for paving whose joints must line up (flags laid in
+courses, setts, cobbles). Past about 60 m the ground shows each set's colour only, with its
+normal and roughness taken as the set's mean: a pixel there spans many texels anyway, and the
+fetches saved pay for the cells.
 Caves and dug passages under the land wear their own rock, not the paint of the land above
 (its grass, its fields): `.with_under_land(UnderLand { walls: 6, floors: 7 })?` puts layer 6 on
 the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
