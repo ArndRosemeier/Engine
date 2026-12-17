@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.387 (2026-12-17)
+
+- Break up repeating rock on exposed cliffs and riverbanks. Living tree towns gain stairways around the trunks, high crossings and bark for roots grown to meet the land.
+
 ## 0.386 (2026-12-17)
 
 - What arrives while the game plays goes to the card a little per frame: a new body's maps go up ahead of it within 3 ms a frame, and the materials step reads only the new things instead of every thing in the world; the hitch log names the parts (materials.*, maps.*)

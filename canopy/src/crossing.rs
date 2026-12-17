@@ -4,6 +4,7 @@ use crate::{
     terrace::Ring,
 };
 use engine::{architecture::FloorIndex, prelude::*, vegetation::great_tree::TerraceSite};
+mod stairs;
 mod street;
 pub(super) use street::{lancet, rail, rib};
 
@@ -249,6 +250,23 @@ fn layout(
         paths.push(route.iter().map(|p| p[0].lerp(p[1], 0.5)).collect());
         if let Some(w) = works.as_deref_mut() {
             w.finish_section();
+        }
+    }
+    if design.style == crate::Style::Arbor {
+        for (a, b, rise, side) in [(0, 1, 21., 1.), (8, 9, 19., -1.), (12, 13, 23., 1.)] {
+            let from = rings[a].reserve_stair();
+            let to = rings[b].reserve_stair();
+            paths.push(stairs::high_walk(
+                &mut deck,
+                works.as_deref_mut(),
+                from,
+                to,
+                rise,
+                side,
+            )?);
+            if let Some(w) = works.as_deref_mut() {
+                w.finish_section();
+            }
         }
     }
     for (i, ring) in rings.iter_mut().enumerate() {

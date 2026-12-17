@@ -2366,9 +2366,8 @@ fn gp_weights(xz: vec2<f32>) -> GpWeights {
 // Hex-tile sampling (after Mikkelsen, "Practical Real-Time Hex-Tiling",
 // 2022): the texture is laid down in hex cells, each at its own random place
 // and turn, and the cells blend at their edges by the relief height, so no
-// square grid of repeats is left. Used for the rock under the land
-// (GroundLayers::with_under_land), which has nothing over it to hide a
-// repeat. Three samples of each map instead of one.
+// square grid of repeats is left. Use it on BOTH upright projections of
+// painted terrain (including distant banks), and all axes underground.
 struct GpHex {
     albedo: vec3<f32>,
     nm: vec4<f32>,
@@ -2388,7 +2387,7 @@ fn gp_hash3(c: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(f32(a >> 8u), f32(b >> 8u), f32(d >> 8u)) * (1.0 / 16777216.0);
 }
 
-fn gp_is_hex(i: i32) -> bool {
+fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
 
@@ -2400,11 +2399,15 @@ fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i3
     let c = cos(a);
     let sn = sin(a);
     let r = mat2x2<f32>(c, sn, -sn, c);
-    let uv2 = r * uv + h.xy;
+    // Vary the size of exposed outcrops too. Keep the authored scale
+    // underground. Rotate the tangent normal without the scale factor.
+    let scale = select(0.64 + 0.72 * fract(17.31 * h.x), 1.0, gp_under_layer(i));
+    let m = r * scale;
+    let uv2 = m * uv + h.xy;
     var o: GpHex;
-    o.albedo = textureSampleGrad(gp_albedo, gp_sampler, uv2, i, r * gx, r * gy).rgb;
-    o.orm = textureSampleGrad(gp_orm, gp_sampler, uv2, i, r * gx, r * gy);
-    let nm = textureSampleGrad(gp_normal, gp_sampler, uv2, i, r * gx, r * gy);
+    o.albedo = textureSampleGrad(gp_albedo, gp_sampler, uv2, i, m * gx, m * gy).rgb;
+    o.orm = textureSampleGrad(gp_orm, gp_sampler, uv2, i, m * gx, m * gy);
+    let nm = textureSampleGrad(gp_normal, gp_sampler, uv2, i, m * gx, m * gy);
     let t = r * (nm.xy * 2.0 - 1.0);
     o.nm = vec4<f32>(t * 0.5 + 0.5, nm.z, nm.a);
     return o;
@@ -2429,8 +2432,9 @@ fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32) -> GpH
     o.orm = vec4<f32>(0.0);
     var total = 0.0;
     for (var k = 0; k < 3; k++) {
-        // A cell this far from the point never shows past the sharpening.
-        if w[k] < 0.03 {
+        // After the seventh power, a third of the strongest weight
+        // contributes less than 0.05% before relief. Always keep the winner.
+        if w[k] < max(w.x, max(w.y, w.z)) / 3.0 {
             continue;
         }
         let one = gp_hex_one(i, uv, gx, gy, cells[k], turn);
@@ -2457,7 +2461,7 @@ fn gp_flat_ex(i: i32, xz: vec2<f32>, geo: vec3<f32>, far: f32, dx: vec3<f32>, dy
     let uv = vec2<f32>(xz.x, -xz.y) * inv_tile;
     let gx = vec2<f32>(dx.x, -dx.z) * inv_tile;
     let gy = vec2<f32>(dy.x, -dy.z) * inv_tile;
-    let hex = gp_is_hex(i);
+    let hex = gp_under_layer(i);
     var hx: GpHex;
     if hex {
         hx = gp_hex(i, uv, gx, gy, select(1.0, 0.0, i == i32(gp.under_land.x)));
@@ -2527,10 +2531,12 @@ fn gp_tri_ex(
     let p = wp * inv_tile;
     let ax = dx * inv_tile;
     let ay = dy * inv_tile;
-    let hex = gp_is_hex(i);
+    let hex = gp_under_layer(i);
     // Rock beds on cave walls and roofs keep their direction: the walls
     // layer moves its cells but does not turn them (turned beds swirl).
-    let side_turn = select(1.0, 0.0, i == i32(gp.under_land.x));
+    // Modest tilt breaks up rows in ordinary rock. Keep strata level.
+    let bedded = gp.strata[i].x > 0.0 || (hex && i == i32(gp.under_land.x));
+    let side_turn = select(select(0.16, 1.0, hex), 0.0, bedded);
 
     var albedo = vec3<f32>(0.0);
     var n_acc = vec3<f32>(0.0);
@@ -2541,17 +2547,10 @@ fn gp_tri_ex(
         let uvx = vec2<f32>(p.z * sg.x, -p.y);
         let xx = vec2<f32>(ax.z * sg.x, -ax.y);
         let xy = vec2<f32>(ay.z * sg.x, -ay.y);
-        var nx: vec4<f32>;
-        if hex {
-            let hx = gp_hex(i, uvx, xx, xy, side_turn);
-            albedo += hx.albedo * w.x;
-            o_acc += hx.orm * w.x;
-            nx = hx.nm;
-        } else {
-            albedo += textureSampleGrad(gp_albedo, gp_sampler, uvx, i, xx, xy).rgb * w.x;
-            o_acc += textureSampleGrad(gp_orm, gp_sampler, uvx, i, xx, xy) * w.x;
-            nx = textureSampleGrad(gp_normal, gp_sampler, uvx, i, xx, xy);
-        }
+        let hx = gp_hex(i, uvx, xx, xy, side_turn);
+        albedo += hx.albedo * w.x;
+        o_acc += hx.orm * w.x;
+        let nx = hx.nm;
         var tx = nx.xyz * 2.0 - 1.0;
         tx = vec3<f32>(tx.x * k * sg.x, tx.y * k, tx.z);
         tx = vec3<f32>(tx.xy + geo.zy, abs(tx.z) * geo.x);
@@ -2592,17 +2591,10 @@ fn gp_tri_ex(
         let uvz = vec2<f32>(-p.x * sg.z, -p.y);
         let zx = vec2<f32>(-ax.x * sg.z, -ax.y);
         let zy = vec2<f32>(-ay.x * sg.z, -ay.y);
-        var nz: vec4<f32>;
-        if hex {
-            let hx = gp_hex(i, uvz, zx, zy, side_turn);
-            albedo += hx.albedo * w.z;
-            o_acc += hx.orm * w.z;
-            nz = hx.nm;
-        } else {
-            albedo += textureSampleGrad(gp_albedo, gp_sampler, uvz, i, zx, zy).rgb * w.z;
-            o_acc += textureSampleGrad(gp_orm, gp_sampler, uvz, i, zx, zy) * w.z;
-            nz = textureSampleGrad(gp_normal, gp_sampler, uvz, i, zx, zy);
-        }
+        let hz = gp_hex(i, uvz, zx, zy, side_turn);
+        albedo += hz.albedo * w.z;
+        o_acc += hz.orm * w.z;
+        let nz = hz.nm;
         var tz = nz.xyz * 2.0 - 1.0;
         tz = vec3<f32>(tz.x * k * -sg.z, tz.y * k, tz.z);
         tz = vec3<f32>(tz.xy + geo.xy, abs(tz.z) * geo.z);
