@@ -640,6 +640,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Curved walkways, railings and branching supports | `examples/high_walk` |
 | Monumental trees with permanent terrace anchors | `examples/great_tree` |
 | Large waterfalls with moving curtains, foam and mist | `examples/waterfall` |
+| Road signposts in the style of the people who live nearby: lettered boards with place names and distances that point down the real roads, ten looks (human, halfling, orc, goblin, drakeborn, elf, sylvan, dwarf, giantkin, umbral) (`settlement::signpost`, `SignStyle::preset`) | `examples/signposts` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
