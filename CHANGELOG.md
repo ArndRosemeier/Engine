@@ -10,6 +10,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 ## 0.403 (2026-12-17)
 
 - Door steps that keep to the house: with Culture::wall_stairs a tall flight runs along the front wall to a landing at the door, not out into the street
+
 ## 0.402 (2026-12-17)
 
 - A text field asked for the keyboard in the frame it first appears keeps it (the party chat line opened by Enter).
