@@ -1,11 +1,11 @@
 use super::super::grow::{branch_frames, Part};
 use crate::tree::TreeLod;
-use engine_procgen::great_tree::{Limb, LimbKind, TreePlan};
+use engine_procgen::great_tree::{Limb, LimbKind};
 use glam::Vec3;
 use std::f32::consts::TAU;
 
-pub(super) fn build(part: &mut Part, plan: &TreePlan, detail: TreeLod) {
-    for (i, limb) in plan.limbs().iter().enumerate() {
+pub(super) fn build(part: &mut Part, limbs: &[Limb], detail: TreeLod) {
+    for (i, limb) in limbs.iter().enumerate() {
         let sides = match limb.kind {
             LimbKind::Trunk => [64, 32, 14],
             LimbKind::Root => [12, 8, 5],
