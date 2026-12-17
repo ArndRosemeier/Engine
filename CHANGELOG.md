@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.383 (2026-12-16)
+
+- Grow canopy towns with living arches and hanging gardens or crystal vaults, with a walk from the ground up.
+
 ## 0.382 (2026-12-16)
 
 - Follow a river through the crystal city, from the high pools to a split waterfall beneath the bridges.

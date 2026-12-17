@@ -29,6 +29,9 @@ pub fn observatory(w: &mut Works, c: Vec3, d: Vec3) -> EngineResult<()> {
         )?;
         rib(&mut w.frame, &[(p + Y * 8., 0.22), (sun, 0.11)], gold)?;
         lantern(w, p + Y * 10., 0.85)?;
+        if !w.design.figures {
+            continue;
+        }
         let q = c + side * 2.7 * s;
         w.solids.push(Solid::post(q, 0.4, 1.9));
         crate::resident::keeper(&mut w.decor, q, -s * side, 2)?;
@@ -78,8 +81,8 @@ pub fn orchard(w: &mut Works, c: Vec3, d: Vec3) -> EngineResult<()> {
 }
 
 pub struct Trees {
-    levels: Vec<(PreparedMesh, f32)>,
-    places: Vec<Place>,
+    pub(crate) levels: Vec<(PreparedMesh, f32)>,
+    pub(crate) places: Vec<Place>,
 }
 
 impl Trees {

@@ -35,6 +35,10 @@ pub fn prepare() -> EngineResult<Grove> {
     let mut trees = Vec::new();
     let relief = Relief::new();
     let sites = city::sites()?;
+    let mut design = engine_canopy::Design::default();
+    if engine::env::text("GREAT_TREE_STYLE").as_deref() == Some("arbor") {
+        design.style = engine_canopy::Style::Arbor;
+    }
     for (i, site) in sites.iter().enumerate() {
         let lod = if i < 2 { TreeLod::Hero } else { TreeLod::Mid };
         trees.push((great_tree::mesh(&site.tree, lod)?.prepare(), site.base));
@@ -42,6 +46,6 @@ pub fn prepare() -> EngineResult<Grove> {
     Ok(Grove {
         trees,
         valley: relief.build()?,
-        walk: crossing::build(&sites)?,
+        walk: crossing::build(&sites, design)?,
     })
 }

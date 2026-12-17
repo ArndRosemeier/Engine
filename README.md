@@ -2388,8 +2388,17 @@ The verifier checks the floor and clearance around each trunk, at each entrance,
 along every span and through the furnished bays. To check the routes
 without a window run `cargo test -p great_tree -- --include-ignored`.
 
+Set `GREAT_TREE_STYLE=arbor` to grow the second city with branching
+supports, woven rails, hanging gardens and a crown hall over the gorge.
+The example and games can share the optional `engine_canopy` crate.
+On a worker, call `city::sites()?`, then `crossing::build(&sites, design)?`.
+Give `Design::approach` a western street entrance in local metres and
+turn off `figures` when the game supplies its own inhabitants. Use
+`City::into_batches` to stream the assets at a common origin. For a save
+or a server, `crossing::walk_plan` builds just the crossing and floor index.
+
 To build another city, start with the tree sites and connections in
-`examples/great_tree/src/city.rs`. The bridge ends cut the openings in each
+`canopy/src/city.rs`. The bridge ends cut the openings in each
 terrace. The free arcs between them determine the room for pavilions.
 
 1. Choose a stable seed, mature height (20 through 1000 metres) and the

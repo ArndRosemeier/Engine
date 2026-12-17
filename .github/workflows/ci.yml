@@ -124,7 +124,7 @@ jobs:
 
       - name: Waterfalls, river landings and city crossings (on demand)
         if: github.event_name == 'workflow_dispatch' && (matrix.task == 'tests' || runner.os == 'Windows')
-        run: cargo test -p engine_waterfalls -p great_tree -- --include-ignored
+        run: cargo test -p engine_waterfalls -p engine_canopy -p great_tree -- --include-ignored
 
       - name: Keep the vendored wgpu build
         if: github.ref == 'refs/heads/main' && steps.wgpu.outputs.cache-hit != 'true'

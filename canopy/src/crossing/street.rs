@@ -56,9 +56,16 @@ pub fn rail(w: &mut Works, edge: &[Vec3]) -> EngineResult<()> {
         let v = (pair[1] - pair[0]).with_y(0.);
         w.solids.push(Solid::cuboid(
             pair[0].lerp(pair[1], 0.5) + Vec3::Y * 0.56,
-            Vec3::new(0.10, 0.72, v.length() * 0.5 + 0.025),
+            Vec3::new(
+                0.10,
+                0.72 + (pair[0].y - pair[1].y).abs() * 0.5,
+                v.length() * 0.5 + 0.025,
+            ),
             v.x.atan2(v.z).to_degrees(),
         ));
+    }
+    if w.design.style == crate::Style::Arbor {
+        return crate::wood::rail(&mut w.frame, edge);
     }
     w.panes.push(rail_glass(edge)?);
     let out = &mut w.frame;
@@ -99,7 +106,7 @@ fn brace(out: &mut Mesh, foot: Vec3, span: Vec3) -> EngineResult<()> {
 }
 
 pub(super) fn span(
-    w: &mut Works,
+    w: Option<&mut Works>,
     deck: &mut Mesh,
     start: Vec3,
     end: Vec3,
@@ -121,10 +128,13 @@ pub(super) fn span(
     let route = Walkway::new(&path)?;
     deck.append_translated(&route.mesh(0.61, rgb(194, 205, 217))?, Vec3::ZERO)?;
     let edges: Vec<_> = route.edges().collect();
+    let Some(w) = w else { return Ok(edges) };
     for side in 0..2 {
         let edge: Vec<_> = edges.iter().map(|v| v[side]).collect();
         rail(w, &edge)?;
-        pendants(&mut w.frame, &edge)?;
+        if w.design.style == crate::Style::Crystal {
+            pendants(&mut w.frame, &edge)?;
+        }
         for triple in edge[4..=36].windows(9).step_by(8) {
             for i in [0, 8] {
                 brace(&mut w.frame, triple[i], triple[4])?;
@@ -135,7 +145,7 @@ pub(super) fn span(
             w.ivy.hang(&edge[i..=i + 4], normal);
         }
     }
-    if gate {
+    if gate && w.design.style == crate::Style::Crystal {
         for (back, entry) in [(0, 4), (40, 36)] {
             crate::gate::vault(
                 &mut w.frame,
