@@ -2058,9 +2058,9 @@ about two thirds of their speed, and the system does put them there while
 other cores are idle: on a six-core machine with twelve hardware threads
 every part of the game update and of the drawing took a third longer with
 the drawing thread on (game update 6.4 ms against 4.5 ms; with the threads
-kept apart the frame of a fight went from 8.6 ms to 6.4 ms). Threads that
-load and build are not kept off the second hardware threads: loading uses
-every one. `ENGINE_FRAME_OWN_CORES=0` leaves the frame's threads where the
+kept apart the frame of a fight went from 8.6 ms to 6.4 to 6.6 ms). Threads
+that load and build are not kept off the second hardware threads: loading
+uses every one and took as long as before. `ENGINE_FRAME_OWN_CORES=0` leaves the frame's threads where the
 system puts them; `ENGINE_CPU_TRACE=1` says in its first line which holds.
 
 **Occlusion culling** (automatic by default): meshes and instances hidden
