@@ -10,7 +10,7 @@
 //! Shadowed lamps get layers in one depth-texture array: six (a cube) for a
 //! point lamp, one for a spotlight.
 
-use crate::lamps::{Lamp, LampShape, MAX_SHADOW_LAMPS};
+use crate::lamps::{BodySphere, Lamp, LampShape, MAX_SHADOW_LAMPS};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Vec3};
 
@@ -40,7 +40,9 @@ pub struct GpuLamp {
     pub color: [f32; 4],
     /// xyz spot direction, w cosine of the outer cone (-2 for point lamps).
     pub dir_cos: [f32; 4],
-    /// x cosine of the inner cone, y 1 for a spotlight, zw unused.
+    /// x cosine of the inner cone, y 1 for a spotlight, z the radius of
+    /// the sphere round the carrier a point lamp lights evenly (0: none;
+    /// its centre is then in `dir_cos.xyz`), w unused.
     pub extra: [f32; 4],
 }
 
@@ -146,8 +148,10 @@ pub fn lamp_counts(
 
 /// Choose this frame's lamps, give the most important ones shadow layers and
 /// build the cell grid. `visible` says whether a sphere touches the view.
+/// With each lamp comes the sphere round the carrier it lights evenly
+/// ([`Lamp::even_on_carrier`]), when it has one.
 pub fn build_frame(
-    lamps: impl Iterator<Item = (u32, Lamp)>,
+    lamps: impl Iterator<Item = (u32, Lamp, Option<BodySphere>)>,
     eye: Vec3,
     time: f32,
     shadow_budget: usize,
@@ -159,8 +163,9 @@ pub fn build_frame(
     let reach = GRID.x as f32 * 0.5 * CELL1_M * 0.94;
 
     // Candidates that can light something on screen, most important first.
-    let mut chosen: Vec<(f32, u32, Lamp, f32)> = lamps
-        .filter_map(|(seed, lamp)| {
+    type Chosen = (f32, u32, Lamp, f32, Option<BodySphere>);
+    let mut chosen: Vec<Chosen> = lamps
+        .filter_map(|(seed, lamp, carrier)| {
             let intensity = lamp.intensity_at(time, seed);
             if intensity <= 0.0 {
                 return None;
@@ -172,7 +177,7 @@ pub fn build_frame(
                 return None;
             }
             let score = intensity * lamp.range / (1.0 + gap * gap);
-            Some((score, seed, lamp, intensity * fade))
+            Some((score, seed, lamp, intensity * fade, carrier))
         })
         .collect();
     chosen.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -190,7 +195,7 @@ pub fn build_frame(
         frame.shadow_ignores.push(None);
     }
     let mut shadowed = 0;
-    for (_, _, lamp, intensity) in &chosen {
+    for (_, _, lamp, intensity, carrier) in &chosen {
         let mut layer = -1.0;
         if lamp.shadows && shadowed < shadow_budget {
             let need = match lamp.shape {
@@ -225,7 +230,12 @@ pub fn build_frame(
         }
         let c = lamp.color.to_vec3() * *intensity;
         let (dir_cos, extra) = match lamp.shape {
-            LampShape::Point => ([0.0, -1.0, 0.0, -2.0], [-2.0, 0.0, 0.0, 0.0]),
+            // A point lamp has no direction: its slots carry the sphere
+            // round the body it lights evenly.
+            LampShape::Point => match carrier {
+                Some((c, r)) if *r > 0.0 => ([c.x, c.y, c.z, -2.0], [-2.0, 0.0, *r, 0.0]),
+                _ => ([0.0, -1.0, 0.0, -2.0], [-2.0, 0.0, 0.0, 0.0]),
+            },
             LampShape::Spot {
                 direction,
                 angle_deg,
@@ -434,6 +444,28 @@ fn lamp_falloff(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> vec4<f32> {
 // Radius of a lamp's glowing part, for its highlight (metres).
 const LAMP_BULB_M: f32 = 0.08;
 
+// How much of a lamp's light reaches `p` as the even glow it gives its
+// carrier (Lamp::even_on_carrier): 1 on an animated character's surface
+// well inside the sphere round the carrier's body, fading to 0 at its rim
+// (anyone standing close), 0 everywhere else.
+fn lamp_carrier_share(lamp: GpuLamp, p: vec3<f32>) -> f32 {
+    let r = lamp.extra.z;
+    if look.character <= 0.0 || r <= 0.0 || lamp.extra.y > 0.5 {
+        return 0.0;
+    }
+    return 1.0 - smoothstep(r - 0.2, r, distance(p, lamp.dir_cos.xyz));
+}
+
+// The even glow itself: as strong all over as the lamp's light
+// LAMP_CARRIER_M away, softly brighter where the surface faces the eye, so
+// the body keeps its form; no dark side, no shadow, no highlight to swing
+// about.
+const LAMP_CARRIER_M: f32 = 1.4;
+fn lamp_carrier_light(diffuse_color: vec3<f32>, n: vec3<f32>, v: vec3<f32>, lamp: GpuLamp) -> vec3<f32> {
+    let facing = mix(0.55, 1.0, max(dot(n, v), 0.0));
+    return diffuse_color * lamp.color.rgb * (facing / (LAMP_CARRIER_M * LAMP_CARRIER_M + 0.25));
+}
+
 // Light from every lamp reaching `p`, shaded like the sun (GGX specular).
 fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
         roughness_in: f32, metallic_in: f32) -> vec3<f32> {
@@ -462,7 +494,13 @@ fn lamp_light(base: vec3<f32>, n: vec3<f32>, v: vec3<f32>, p: vec3<f32>,
     for (var i = 0u; i < count; i++) {
         let lamp = lamps[lamp_cells[offset + i]];
         let falloff = lamp_falloff_dist(lamp, p, 0.0);
-        var a = falloff.strength;
+        // The carrier of a lamp that lights it evenly takes that share of
+        // its light as a glow, the rest as from any other lamp.
+        let even = lamp_carrier_share(lamp, p);
+        if even > 0.0 {
+            sum += lamp_carrier_light(diffuse_color, n, v, lamp) * even;
+        }
+        var a = falloff.strength * (1.0 - even);
         if a <= 1e-4 {
             continue;
         }
@@ -767,6 +805,39 @@ impl LampResources {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lamps that light no carrier evenly.
+    fn bare(
+        lamps: impl IntoIterator<Item = (u32, Lamp)>,
+    ) -> impl Iterator<Item = (u32, Lamp, Option<BodySphere>)> {
+        lamps.into_iter().map(|(seed, lamp)| (seed, lamp, None))
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_lamp_lighting_its_carrier_evenly_carries_the_body_sphere() {
+        let body = EntityId::test(7);
+        let lantern = Lamp::point(Vec3::new(0.2, 0.9, 0.0), Color::WHITE, 2.0, 9.0)
+            .carried_by(body)
+            .even_on_carrier();
+        let lamps = [
+            (1, lantern, Some((Vec3::new(0.0, 0.9, 0.0), 1.2))),
+            (
+                2,
+                Lamp::point(Vec3::new(3.0, 2.0, 0.0), Color::WHITE, 4.0, 8.0),
+                None,
+            ),
+        ];
+        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        let carried = f.lamps.iter().find(|l| l.pos_range[0] == 0.2).unwrap();
+        assert_eq!(carried.dir_cos, [0.0, 0.9, 0.0, -2.0]);
+        assert_eq!(carried.extra[2], 1.2);
+        let other = f.lamps.iter().find(|l| l.pos_range[0] == 3.0).unwrap();
+        assert_eq!(
+            other.extra[2], 0.0,
+            "a lamp with no carrier lights nobody evenly"
+        );
+    }
     use crate::color::Color;
 
     fn read_cell(frame: &LampFrame, p: Vec3) -> Vec<u32> {
@@ -798,7 +869,7 @@ mod tests {
                 Lamp::point(Vec3::new(300.0, 1.0, 0.0), Color::WHITE, 50.0, 40.0),
             ),
         ];
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |_, _| true);
         assert_eq!(f.lamps.len(), 3);
         let near_a = read_cell(&f, Vec3::new(11.0, 1.0, 0.0));
         let near_far = read_cell(&f, Vec3::new(300.0, 1.0, 0.0));
@@ -829,9 +900,7 @@ mod tests {
             ),
         ];
         let rain = rain_view(Vec3::ZERO);
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| {
-            true
-        });
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| true);
         assert_eq!(f.shadow_ignores.len(), f.shadow_views.len());
         assert_eq!(f.shadow_ignores[0], None, "the rain view");
         assert!(f.shadow_ignores[1..7].iter().all(|i| *i == Some(body)));
@@ -847,7 +916,7 @@ mod tests {
                     .shadows(true),
             )
         });
-        let f = build_frame(lamps, Vec3::ZERO, 0.0, 2, None, |_, _| true);
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 2, None, |_, _| true);
         assert_eq!(f.shadow_views.len(), 12);
         let shadowed: Vec<f32> = f
             .lamps
@@ -870,9 +939,7 @@ mod tests {
                 Lamp::point(Vec3::new(-5.0, 0.0, 0.0), Color::WHITE, 3.0, 6.0),
             ),
         ];
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, None, |p, _| {
-            p.x > 0.0
-        });
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |p, _| p.x > 0.0);
         assert!(f.lamps.is_empty());
     }
 
@@ -930,9 +997,7 @@ mod tests {
             .shadows(true),
         )];
         let rain = rain_view(Vec3::new(3.0, 0.0, 4.0));
-        let f = build_frame(lamps.into_iter(), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| {
-            true
-        });
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, Some(rain), |_, _| true);
         assert_eq!(f.rain_layer, Some(0));
         assert_eq!(f.shadow_views.len(), 2);
         assert_eq!(

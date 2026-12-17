@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.407 (2026-12-17)
+## 0.409 (2026-12-17)
 
 - Looking up at a waterfall from the bank no longer shows a dark blue stripe across the crest. Swimming under the surface keeps its underwater reflections.
+
+## 0.408 (2026-12-17)
+
+- Leaves no longer flicker more since the foliage pass: each tuft of leaves keeps a steady seed and a gentler tilt
+
+## 0.407 (2026-12-17)
+
+- A lantern carried at the belt lights its bearer evenly: no dark side and no shadows swinging over the hero (Lamp::even_on_carrier)
 
 ## 0.406 (2026-12-17)
 

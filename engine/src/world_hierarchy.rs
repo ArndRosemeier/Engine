@@ -199,6 +199,33 @@ impl World {
         Ok(e.transform * e.animator.joint_globals()[index])
     }
 
+    /// A sphere round an animated character's body as it stands this frame
+    /// (its joints, padded for flesh, clothes and hair): centre and radius.
+    pub(crate) fn body_sphere(&self, id: EntityId) -> Option<crate::lamps::BodySphere> {
+        /// Skin, clothes and hair beyond the joints, m.
+        const PAD_M: f32 = 0.35;
+        let e = self.animated.get(&id)?;
+        let owned;
+        let globals = match e.animator.cached_globals() {
+            Some(g) => g,
+            None => {
+                owned = e.animator.joint_globals();
+                &owned[..]
+            }
+        };
+        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for g in globals {
+            let p = e.transform.transform_point3(g.w_axis.truncate());
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        if !(lo.is_finite() && hi.is_finite()) || lo.x > hi.x {
+            return None;
+        }
+        let centre = 0.5 * (lo + hi);
+        Some((centre, (hi - centre).length() + PAD_M))
+    }
+
     /// Let a lamp ride on an entity: `offset` is relative to it, and a
     /// spotlight's direction is taken in the entity's frame (a headlight
     /// pointing along +Z keeps pointing forward as the car turns).

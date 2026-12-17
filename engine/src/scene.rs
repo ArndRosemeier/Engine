@@ -27,7 +27,7 @@ use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
-use crate::lamps::{Lamp, LampId};
+use crate::lamps::{BodySphere, Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
@@ -40,6 +40,9 @@ use std::sync::Arc;
 /// the renderer's decal grid).
 pub(crate) const DECAL_REACH_M: f32 = 60.0;
 
+/// A lamp of the frame, with the sphere round the carrier it lights evenly.
+pub(crate) type FrameLamp = (LampId, Lamp, Option<BodySphere>);
+
 /// What a frame draws from lists, copied out of the world once a frame.
 ///
 /// Filled after the world's changes are taken, when the poses that decals
@@ -48,8 +51,9 @@ pub(crate) const DECAL_REACH_M: f32 = 60.0;
 #[derive(Default)]
 pub(crate) struct FrameLists {
     /// The lamps of the space the camera is in. One that rides on an
-    /// entity is not shadowed by it.
-    lamps: Vec<(LampId, Lamp)>,
+    /// entity is not shadowed by it. With each, the sphere round its
+    /// carrier's body (centre, radius) when it lights its carrier evenly.
+    lamps: Vec<FrameLamp>,
     /// Live reflection probes as (slot, probe, version).
     probes: Vec<(usize, ReflectionProbe, u64)>,
     /// Where else the land is drawn finely: the far sides of open doorways.
@@ -159,7 +163,11 @@ impl FrameLists {
                 .map(|(id, lamp, _)| {
                     let mut lamp = *lamp;
                     lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
-                    (id, lamp)
+                    let carrier = lamp
+                        .shadow_ignore
+                        .filter(|_| lamp.even_on_carrier)
+                        .and_then(|body| world.body_sphere(body));
+                    (id, lamp, carrier)
                 }),
         );
         self.probes.clear();
@@ -277,7 +285,7 @@ impl<'w> Scene<'w> {
     }
 
     /// The lamps of the space the camera is in.
-    pub(crate) fn lamps(&self) -> &'w [(LampId, Lamp)] {
+    pub(crate) fn lamps(&self) -> &'w [FrameLamp] {
         &self.lists.lamps
     }
 
