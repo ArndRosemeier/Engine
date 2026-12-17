@@ -380,7 +380,29 @@ shader looks see the next section.
 | Prepare GPU bindings | render::custom::Materials::sync | Four variants per source and separate bindings |
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
+| Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
+
+### Query the ground at a particular level
+
+```rust
+use engine::stream::{HeightQuery, TerrainColumn, WorldGenerator};
+
+struct Hill;
+impl WorldGenerator for Hill {
+    fn height(&self, x: f32, _: f32) -> f32 { 4.0 + x * 0.1 }
+}
+
+let land: &dyn WorldGenerator = &Hill;
+assert_eq!(land.height(0., 0.), 4.);
+let feet = HeightQuery::FloorBelow { y: 5., reach: 2. };
+assert_eq!(land.height_with(0., 0., feet), Some(4.));
+let here = TerrainColumn::new(land, 0., 0.);
+assert_eq!(here.height_with(HeightQuery::CeilingAbove { y: 5., reach: 3. }), None);
+```
+
+See [the generator contract](docs/ARCHITECTURE.md#terrain-columns) for
+overhangs, sample spacing and the difference from live collision.
 
 ### A path above another path
 
