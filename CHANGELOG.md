@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.416 (2026-12-18)
+
+- Rock is broken, not moulded: cliff relief is beds, joint columns and stepped blocks with flat faces (CliffFace::worn asks for the old soft relief), steep voxel ground is shaded by the planes of its triangles, and a plainly laid ground set keeps one repeat on steep faces
+
 ## 0.415 (2026-12-18)
 
 - Keep natural bridges and high overhangs visible on distant terrain tiles using the same rock density as nearby voxels.

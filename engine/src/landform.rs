@@ -252,13 +252,16 @@ impl Mesas {
     }
 }
 
-/// Rock on steep ground: beds of rock in courses, each split into blocks
-/// by joints, standing out of the face, where a smooth heightmap wall
-/// would be. Return one from
+/// Rock on steep ground: beds of rock in courses, cut into columns and
+/// blocks by joints, standing out of the face in steps, where a smooth
+/// heightmap wall would be. Return one from
 /// [`crate::stream::WorldGenerator::cliff_face`] and the voxel ground
 /// near the camera pushes its steep faces out by [`Self::relief`]: the
 /// wall itself gets ledges, overhangs and blocks, in the ground's own
 /// painted rock, solid to walk against. Gentle ground is left as it is.
+///
+/// Rock is broken, not moulded: the relief is flat faces and corners
+/// unless [`Self::worn`] asks for round rock.
 ///
 /// ```
 /// use engine::landform::CliffFace;
@@ -276,13 +279,18 @@ pub struct CliffFace {
     pub depth_m: f32,
     /// Usual length of a block along a bed, metres.
     pub joint_m: f32,
-    /// Small knobs and hollows on every block, metres.
+    /// How far a block's face lies out of true, metres (on worn rock:
+    /// knobs and hollows).
     pub rough_m: f32,
     /// How far the beds wander up and down along the face, metres.
     pub wander_m: f32,
     /// Ground steeper than this (metres of rise per metre) starts to show
     /// rock; it is fully rock from 0.8 steeper.
     pub min_slope: f32,
+    /// How worn the rock is: 0 broken into flat-faced blocks with sharp
+    /// corners (the rule), 1 worn round (the exception: old boulders,
+    /// water-smoothed stone).
+    pub worn: f32,
     pub seed: u32,
 }
 
@@ -297,6 +305,7 @@ impl CliffFace {
             rough_m: 0.3,
             wander_m: 1.2,
             min_slope: 1.1,
+            worn: 0.0,
             seed: 0,
         }
     }
@@ -319,7 +328,8 @@ impl CliffFace {
         self
     }
 
-    /// Knobs and hollows on the blocks, metres.
+    /// How far a block's face lies out of true from side to side, metres
+    /// (knobs and hollows on worn rock).
     pub fn rough(mut self, m: f32) -> Self {
         self.rough_m = m.clamp(0.0, 1.0);
         self
@@ -337,6 +347,13 @@ impl CliffFace {
         self
     }
 
+    /// Wear the rock round (0 broken, the default, to 1 round). Rock is
+    /// broken unless something wore it: ask for this only where it did.
+    pub fn worn(mut self, amount: f32) -> Self {
+        self.worn = amount.clamp(0.0, 1.0);
+        self
+    }
+
     pub fn seed(mut self, seed: u32) -> Self {
         self.seed = seed;
         self
@@ -347,18 +364,81 @@ impl CliffFace {
         self.amount * (self.depth_m + self.rough_m)
     }
 
-    /// How far the rock stands out of a steep face at `p`, metres (0 in a
-    /// joint, up to [`Self::max_relief`] on a block's face).
+    /// How far the rock stands out of a steep face at `p`, metres (0 to
+    /// [`Self::max_relief`]): broken into flat-faced blocks ([`Self::broken`]),
+    /// or worn round where [`Self::worn`] asks for it.
     pub fn relief(&self, p: Vec3) -> f32 {
-        use crate::vegetation::rng::{noise2, noise3, smoothstep};
         if self.amount <= 0.0 {
             return 0.0;
         }
-        let s = self.seed.wrapping_mul(0x9e37_79b9);
-        let wander = noise2(s ^ 0x51, p.x / 45.0, p.z / 45.0) * self.wander_m;
+        let r = if self.worn >= 1.0 {
+            self.soft(p)
+        } else if self.worn <= 0.0 {
+            self.broken(p)
+        } else {
+            self.broken(p) + (self.soft(p) - self.broken(p)) * self.worn
+        };
+        (r * self.amount).max(0.0)
+    }
+
+    /// The bed a height lies in, and how far up it (0..1).
+    fn bed(&self, s: u32, p: Vec3) -> (f32, f32) {
+        let wander =
+            crate::vegetation::rng::noise2(s ^ 0x51, p.x / 45.0, p.z / 45.0) * self.wander_m;
         let t = (p.y + wander) / self.bed_m;
-        let bed = t.floor();
-        let f = t - bed;
+        (t.floor(), t - t.floor())
+    }
+
+    /// Rock as it breaks. Each bed stands a little forward or back along
+    /// its whole length (a ledge that runs along the face). Two families
+    /// of upright joints, each on its own strike, cut the face into
+    /// columns that run through several beds: buttresses and recesses
+    /// with upright corners. Here and there a single block has fallen out
+    /// or stands proud. Every face is a plane a little out of true: flat
+    /// faces and corners, no bulges, and nothing finer than the voxels
+    /// that carry it.
+    fn broken(&self, p: Vec3) -> f32 {
+        use crate::rng::{hash2i, lowbias32, unit_of_u32};
+        let s = self.seed.wrapping_mul(0x9e37_79b9);
+        let (bed, f) = self.bed(s, p);
+        let bed = bed as i32;
+        let of_bed = lowbias32(s ^ (bed as u32).wrapping_mul(0x85eb_ca6b));
+        // A storey: the few beds a column runs through before the joints shift.
+        let storey = (bed + (lowbias32(s ^ 0x570e) & 3) as i32).div_euclid(4);
+        let of_storey = lowbias32(s ^ 0x51ab ^ (storey as u32).wrapping_mul(0xc2b2_ae35));
+        // The two strikes belong to the rock, not to a bed.
+        let strike = unit_of_u32(lowbias32(s ^ 0x57a1)) * std::f32::consts::PI;
+        let cross = strike + (70.0 + 40.0 * unit_of_u32(lowbias32(s ^ 0x57a2))).to_radians();
+        let mut cell = [0i32; 2];
+        let mut within = [0.0f32; 2];
+        for (k, angle) in [strike, cross].into_iter().enumerate() {
+            let wide = unit_of_u32(lowbias32(of_storey ^ (0x11 + k as u32)));
+            let spacing = self.joint_m * (0.75 + 0.7 * wide) * (1.0 + 0.4 * k as f32);
+            let shift = unit_of_u32(lowbias32(of_storey ^ (0x21 + k as u32)));
+            let along = (p.x * angle.cos() + p.z * angle.sin()) / spacing + shift;
+            cell[k] = along.floor() as i32;
+            within[k] = along - along.floor() - 0.5;
+        }
+        let column = hash2i(of_storey, cell[0], cell[1]);
+        let block = hash2i(of_bed, cell[0], cell[1]);
+        let stand: f32 = [0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 0.25][(column & 7) as usize];
+        let course: f32 = [0.0, 0.5, 0.5, 1.0][(of_bed & 3) as usize];
+        let single: f32 = match block & 15 {
+            0 | 1 => -1.0,
+            2 => 1.0,
+            _ => 0.0,
+        };
+        let step = (0.5 * stand + 0.3 * course + 0.2 * single).clamp(0.0, 1.0);
+        let lean = |shift: u32| ((column >> shift) & 0xff) as f32 / 127.5 - 1.0;
+        let tilt = (lean(8) * within[0] + lean(16) * within[1] + lean(24) * (f - 0.5)) / 3.0;
+        self.depth_m * step + self.rough_m * (0.5 + tilt)
+    }
+
+    /// Rock worn round: blocks with soft feet and tops, knobs and hollows.
+    fn soft(&self, p: Vec3) -> f32 {
+        use crate::vegetation::rng::{noise2, noise3, smoothstep};
+        let s = self.seed.wrapping_mul(0x9e37_79b9);
+        let (bed, f) = self.bed(s, p);
         let bs = s ^ (bed as i32 as u32).wrapping_mul(0x85eb_ca6b);
         // Upright joints split a bed into blocks; each block its own depth.
         let j = noise2(bs ^ 0x1f, p.x / self.joint_m, p.z / self.joint_m);
@@ -375,9 +455,8 @@ impl CliffFace {
         let across = smoothstep(0.0, 0.28, f) * (1.0 - 0.9 * smoothstep(0.78, 1.0, f));
         let block = across * joint;
         let knobs = noise3(s ^ 0x77, p / 1.1) * 0.6 + noise3(s ^ 0x99, p / 0.45) * 0.4;
-        let r = self.depth_m * (0.3 + 0.7 * deep) * block
-            + self.rough_m * (0.5 + 0.5 * knobs) * (0.3 + 0.7 * block);
-        (r * self.amount).max(0.0)
+        self.depth_m * (0.3 + 0.7 * deep) * block
+            + self.rough_m * (0.5 + 0.5 * knobs) * (0.3 + 0.7 * block)
     }
 }
 
@@ -388,6 +467,37 @@ pub const CLIFF_FACE_MAX_DEPTH_M: f32 = 4.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Broken rock is planes and steps: along a level line a block's face
+    /// is straight, and what breaks the line is a step, not a curve.
+    #[test]
+    #[ignore = "full"]
+    fn broken_rock_is_flat_faces_and_steps_and_worn_rock_curves() {
+        let bends = |face: &CliffFace| {
+            let r = |i: usize| face.relief(Vec3::new(3.0 + i as f32 * 0.05, 7.3, -2.0));
+            let (mut bent, mut steps) = (0, 0);
+            for i in 1..1999 {
+                let (a, b, c) = (r(i - 1), r(i), r(i + 1));
+                assert!(b >= 0.0 && b <= face.max_relief() + 1e-4);
+                let turn = (a - 2.0 * b + c).abs();
+                if turn > 0.02 {
+                    steps += 1;
+                } else if turn > 1e-4 {
+                    bent += 1;
+                }
+            }
+            (bent, steps)
+        };
+        let (bent, steps) = bends(&CliffFace::new(1.0).seed(3));
+        // Two faces that meet almost flush make a faint crease, not a curve.
+        assert!(bent <= 12, "a broken face bends at {bent} points");
+        assert!(
+            (4..80).contains(&steps),
+            "joints along 100 m: {steps} steps"
+        );
+        let (bent, _) = bends(&CliffFace::new(1.0).seed(3).worn(1.0));
+        assert!(bent > 500, "worn rock is round: {bent} bends");
+    }
 
     #[test]
     #[ignore = "full"]

@@ -2495,6 +2495,19 @@ fn gp_hex_one(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, cell: vec2<i3
 // texture upright, for rock beds on walls). `detail` (gp_detail): how much
 // of the normal and ORM maps shows; at 0 they are not fetched.
 fn gp_hex(i: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>, turn: f32, detail: f32) -> GpHex {
+    // A set laid plain (paving, bedded rock) keeps its one repeat on a
+    // steep face too: cells would break its joints and seams into pieces.
+    if gp.mean_orm[i].w > 1.5 && !gp_under_layer(i) {
+        var plain: GpHex;
+        plain.albedo = textureSampleGrad(gp_albedo, gp_sampler, uv, i, gx, gy).rgb;
+        plain.orm = vec4<f32>(gp.mean_orm[i].xy, 0.0, 0.0);
+        plain.nm = gp.mean_nm[i];
+        if detail > 0.0 {
+            plain.orm = mix(plain.orm, textureSampleGrad(gp_orm, gp_sampler, uv, i, gx, gy), detail);
+            plain.nm = mix(plain.nm, textureSampleGrad(gp_normal, gp_sampler, uv, i, gx, gy), detail);
+        }
+        return plain;
+    }
     let st = uv * 3.4641016;
     let sk = vec2<f32>(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
     let base = vec2<i32>(floor(sk));
@@ -2983,6 +2996,20 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             n0 = normalize(mix(n0, outward * inverseSqrt(len2), 0.82 * min(1.0, in.uv.y)));
         }
     }
+    // What grows and lies on the ground follows the smooth lie of the land.
+    let n_lie = n0;
+    // Rock is broken, not moulded: steep ground is shaded by the planes
+    // of its own triangles, so a block shows a flat face and a corner an
+    // edge. Rolling ground keeps the smooth normal.
+    {
+        let face = cross(dpx, dpy);
+        let len2 = dot(face, face);
+        let steep = 1.0 - smoothstep(0.6, 0.85, n_lie.y);
+        if len2 > 1e-24 && steep > 0.0 {
+            let outward = select(-face, face, dot(n0, face) > 0.0);
+            n0 = normalize(mix(n0, outward * inverseSqrt(len2), 0.85 * steep));
+        }
+    }
 
     let broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
     // Colour grain and the bumped normal from one three-channel noise.
@@ -2990,7 +3017,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let fine = grain.x;
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
 
-    let up = n0.y + (broad - 0.5) * 0.3;
+    let up = n_lie.y + (broad - 0.5) * 0.3;
     let grass_w = smoothstep(0.72, 0.84, up);
     let earth_w = smoothstep(0.42, 0.62, up);
     let dug = clamp(in.uv.y, 0.0, 1.0);
