@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.418 (2026-12-18)
+
+- A burning broken moon shines at every phase: its core lights the unlit face and its cracks glow brighter by night
+
 ## 0.417 (2026-12-18)
 
 - Stream distant foliage in the terrain tiles with seasonal colour and canopy relief.

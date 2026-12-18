@@ -898,14 +898,14 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         let cos_m = dot(direction, dir);
         let cracks = s.moon_broken[i].y;
         // The core's light by night, a faint ghost of it by day.
-        let glow = s.moon_broken[i].z * mix(0.2, 1.0, smoothstep(0.3, 1.5, s.moon_bright));
+        let glow = s.moon_broken[i].z * mix(0.12, 1.0, smoothstep(0.3, 1.5, s.moon_bright));
         let core_col = s.moon_core[i].rgb;
         let bright = s.moons[i * 3 + 1].w;
         if glow > 0.0 {
             // The burning core's halo: bright close round the disc, a wide
             // faint glow beyond it.
             let out = max(acos(clamp(cos_m, -1.0, 1.0)) / moon_r - 0.9, 0.0);
-            halo += core_col * glow * bright * (0.32 * exp(-out * 2.6) + 0.06 * exp(-out * 0.45));
+            halo += core_col * glow * bright * (0.45 * exp(-out * 2.6) + 0.09 * exp(-out * 0.45));
         }
         if cos_m <= cos(moon_r * (1.05 + 0.4 * cracks)) {
             continue;
@@ -926,6 +926,8 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         var inner = 0.0;
         // How strongly the core's light comes through the fissures here.
         var burn = 0.0;
+        // How near the torn side this point is (0 far .. 1 at the wound).
+        var damage_seen = 0.0;
         if cracks > 0.0 {
             // Fixed in lunar coordinates. Distort both fracture scales with
             // the same strata so the outlines and their highlights agree.
@@ -960,6 +962,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let damage = smoothstep(-0.74, 0.44, dot(mp, axis) + 0.18 * grain.x);
             fissure = max(deep, fine) * cracks * mix(0.22, 1.0, damage);
             burn = fissure * (0.2 + 1.4 * damage * damage);
+            damage_seen = damage;
             let slope = dot(mp - centre, vec2<f32>(dot(sun_side, m_right), dot(sun_side, m_up)));
             let lip = smoothstep(-0.075, 0.075, slope);
             bevel = (1.0 - smoothstep(0.0, 0.10, big.x)) * (1.0 - deep) * cracks
@@ -990,7 +993,12 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
         let relief = vec3<f32>(0.50, 0.63, 0.82) * bright
             * (0.042 * cracks * albedo + 0.65 * bevel * m_lit);
         // The burning core shows through the fissures, lit side or dark.
-        let surface = (m_col + relief) * (1.0 - fissure) + core_col * bright * glow * burn * 4.0;
+        // Its light also seeps through the whole unlit face, so the disc and
+        // its plates still read at new moon (the cracks brightest there).
+        let unlit = 1.0 - m_lit;
+        let seep = core_col * bright * glow * (1.1 + 0.6 * damage_seen) * albedo * unlit;
+        let surface = (m_col + relief) * (1.0 - fissure) + seep
+            + core_col * bright * glow * burn * (7.0 + 7.0 * unlit);
         var bare = vec3<f32>(0.0);
         if inner > 0.0 {
             // The inside: a smaller sphere of dark rock, lit by the sun, run
@@ -1008,7 +1016,7 @@ fn draw_moons(color_in: vec3<f32>, direction: vec3<f32>, stars: vec3<f32>) -> ve
             let rough = 0.55 + 0.45 * smoothstep(-0.4, 0.5, pnoise(mp * 17.0 + vec2<f32>(seed, 3.0)))
                 * (0.7 + 0.3 * pnoise(mp * 41.0 - vec2<f32>(seed, 1.0)));
             let heat = glow * rough * (0.3 + vein * (0.8 + 0.8 * depth_in) + 2.2 * depth_in * depth_in);
-            bare = vec3<f32>(0.30, 0.30, 0.34) * tint * bright * 0.2 * in_lit + core_col * bright * heat * 2.2;
+            bare = vec3<f32>(0.30, 0.30, 0.34) * tint * bright * 0.2 * in_lit + core_col * bright * heat * 3.2;
         }
         let piece_cover = m_disc + inner;
         let piece_col = select(surface, (surface * m_disc + bare * inner) / max(piece_cover, 1e-4), inner > 0.0);
