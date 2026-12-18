@@ -737,6 +737,7 @@ struct RoomSpot {
 /// A building that stands open: its ground floor and the places on it.
 #[derive(Clone, Debug)]
 struct Room {
+    curve: super::crescent::Crescent,
     building: usize,
     kind: BuildingKind,
     /// The building's frame: its middle, the way along its front, the way in.
@@ -777,7 +778,11 @@ impl Room {
         let plan: InteriorPlan = plan_interior(b, InteriorUse::Own);
         let g = plan.storeys[0];
         let (c, u, v) = ([b.cx, b.cz], [b.angle.cos(), b.angle.sin()], [b.vx, b.vz]);
-        let at = |a: f64, bb: f64| [c[0] + u[0] * a + v[0] * bb, c[1] + u[1] * a + v[1] * bb];
+        let curve = b.crescent();
+        let at = |a: f64, bb: f64| {
+            let bb = curve.map(a, bb);
+            [c[0] + u[0] * a + v[0] * bb, c[1] + u[1] * a + v[1] * bb]
+        };
         let yaw = |t: f64| {
             let (ct, st) = (t.cos(), t.sin());
             (u[1] * ct + v[1] * st).atan2(u[0] * ct + v[0] * st)
@@ -912,6 +917,7 @@ impl Room {
             work.extend(of(k));
         }
         Room {
+            curve,
             building: b.id,
             kind: b.kind,
             c,
@@ -938,13 +944,12 @@ impl Room {
     /// A world point in the building's frame.
     fn frame(&self, x: f64, z: f64) -> [f64; 2] {
         let (dx, dz) = (x - self.c[0], z - self.c[1]);
-        [
-            dx * self.u[0] + dz * self.u[1],
-            dx * self.v[0] + dz * self.v[1],
-        ]
+        let a = dx * self.u[0] + dz * self.u[1];
+        [a, self.curve.inverse(a, dx * self.v[0] + dz * self.v[1])]
     }
 
     fn world(&self, p: [f64; 2]) -> [f64; 2] {
+        let p = [p[0], self.curve.map(p[0], p[1])];
         [
             self.c[0] + self.u[0] * p[0] + self.v[0] * p[1],
             self.c[1] + self.u[1] * p[0] + self.v[1] * p[1],

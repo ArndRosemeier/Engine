@@ -643,6 +643,8 @@ pub struct Culture {
 /// building) changes nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style {
+    /// Forward sweep at each wing in metres. Set through TownBuilding::bend.
+    pub bow_m: f64,
     /// Its plaster's wash.
     pub wash: Option<Rgb>,
     /// Its shutters' and door's paint.
@@ -983,7 +985,7 @@ pub struct TownBuilding {
     pub vx: f64,
     /// v's direction (unit), away from the street.
     pub vz: f64,
-    /// The four corners, counter-clockwise.
+    /// The footprint boundary, counter-clockwise.
     pub poly: Poly,
     /// Storeys.
     pub floors: i64,

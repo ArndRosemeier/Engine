@@ -116,3 +116,35 @@ fn plunge_needs_a_wet_landing_at_the_right_elevation() {
     let at = f.impact().unwrap();
     assert_eq!(wet.surface_at(at.x, at.z), Some(at.y));
 }
+
+#[test]
+#[ignore = "full"]
+fn low_spills_leave_the_lip_visible() {
+    for drop_m in [1., 1.67, 2.5] {
+        let s = Waterfall {
+            drop_m,
+            width: 1.4,
+            ..fall()
+        };
+        let at = s.impact().unwrap();
+        let pool = StillWater::fill(at.y, Vec2::splat(-10.), Vec2::splat(10.), 0.5, |_, _| {
+            Some(at.y - 1.)
+        })
+        .unwrap();
+        let wake = s.plunge_flow(&pool).unwrap();
+        let hit = Vec2::new(at.x, at.z);
+        assert!(wake(hit).1 > 0.9);
+        assert_eq!(wake(hit + s.direction.normalize() * drop_m).1, 0.);
+        let (_, mist) = spray::impact(s, at);
+        for volume in mist {
+            let top = volume.center.y - at.y + volume.radius;
+            assert!(
+                top <= drop_m * 0.67,
+                "spray reaches {top} m on a {drop_m} m drop"
+            );
+        }
+    }
+    let s = fall();
+    let (_, [foot, _]) = spray::impact(s, s.impact().unwrap());
+    assert_eq!(foot.radius, s.duration() * GRAVITY * 0.17);
+}

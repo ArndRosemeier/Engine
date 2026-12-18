@@ -73,7 +73,8 @@ impl Waterfall {
             ));
         }
         let center = Vec2::new(at.x, at.z);
-        let radius = (s.drop_m.sqrt() * 2.8).clamp(3., 40.);
+        // A low spill should aerate the landing, leaving the rest of a bath calm.
+        let radius = (s.drop_m.sqrt() * 2.8).min(s.drop_m * 0.9).clamp(0.65, 40.);
         let side = s.direction.perp();
         Ok(move |p: Vec2| {
             let d = p - center;
