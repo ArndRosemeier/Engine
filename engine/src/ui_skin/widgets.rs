@@ -194,7 +194,7 @@ fn black(a: f32) -> [f32; 4] {
     [0.0, 0.0, 0.0, a]
 }
 
-impl SkinUi<'_> {
+impl<'a> SkinUi<'a> {
     /// A portrait at `at` with its gauges, name and idle motion. Returns
     /// what the pointer did (click a party member to target them).
     pub fn portrait(&self, id: impl Hash, at: Pos2, p: &Portrait) -> Hit {
@@ -1744,6 +1744,58 @@ impl SkinUi<'_> {
         alpha: f32,
     ) -> f32 {
         self.wrapped(xf, at, width, text, st, |_| alpha, 1.25)
+    }
+
+    /// This UI drawing above everything else of the skin this frame (the
+    /// tooltips' layer): a notice or a confirmation stays on top, whatever
+    /// the game draws after it.
+    pub fn above(&self) -> SkinUi<'a> {
+        SkinUi {
+            root: false,
+            skin: self.skin,
+            ctx: self.ctx.clone(),
+            painter: self.top.clone(),
+            top: self.top.clone(),
+            stage: self.stage,
+            size: self.size,
+            t: self.t,
+            ppp: self.ppp,
+            fonts_ok: self.fonts_ok,
+        }
+    }
+
+    /// A notice in a glass pane centred on `at`: a title and a line under
+    /// it ("Screenshot saved", the file). `age` is seconds since it was
+    /// raised; it fades in, holds, and fades out by `life` seconds. Draw it
+    /// on [`Self::above`] to keep it over the rest of the UI.
+    pub fn notice(&self, at: Pos2, title: &str, detail: &str, age: f32, life: f32) {
+        if !(0.0..life).contains(&age) {
+            return;
+        }
+        let a = (age / 0.2).min(1.0) * ((life - age) / 0.4).min(1.0);
+        let w = self
+            .text_width(title, "tip_title")
+            .max(self.text_width(detail, "small"))
+            + 48.0;
+        let h = if detail.is_empty() { 46.0 } else { 66.0 };
+        let rise = if self.reduced() {
+            0.0
+        } else {
+            (1.0 - (age / 0.25).min(1.0)) * 8.0
+        };
+        let rect = Rect::from_center_size(at + vec2(0.0, rise), vec2(w, h));
+        self.panel_in(Xf::IDENTITY, rect, [10.0; 4], "glass", "brass", a);
+        let title_at = if detail.is_empty() {
+            rect.center()
+        } else {
+            pos2(rect.center().x, rect.min.y + 22.0)
+        };
+        let xf = Xf::IDENTITY;
+        self.text(xf, title_at, Align2::CENTER_CENTER, title, "tip_title", a);
+        if !detail.is_empty() {
+            let at = pos2(rect.center().x, rect.max.y - 20.0);
+            self.text(xf, at, Align2::CENTER_CENTER, detail, "small", a);
+        }
     }
 
     /// A short message in the middle of the screen; `age` is seconds since
