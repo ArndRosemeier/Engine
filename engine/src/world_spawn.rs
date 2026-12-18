@@ -306,7 +306,12 @@ impl World {
                 self.order_stale = 0;
             }
         }
-        self.animated.remove(&id);
+        if self.animated.remove(&id).is_some() {
+            // An event still waiting would name an entity that is gone: a
+            // game reading it (a hoof on the ground under a horse) would
+            // ask the world about nothing.
+            self.anim_events.retain(|e| e.entity != id);
+        }
         self.animated_order.retain(|x| *x != id);
         self.chunk_entities.retain(|_, eid| *eid != id);
         self.anchored_entities.remove(&id);
