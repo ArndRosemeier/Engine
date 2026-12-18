@@ -132,6 +132,23 @@ pub trait WorldGenerator: Send + Sync + 'static {
         None
     }
 
+    /// The height under which a point is shut off from the sky: no sun, no
+    /// sky light and no daylight haze reach it, and the ground there is
+    /// painted as under the land ([`crate::ground_map::LandTop`]). The
+    /// default is [`Self::height`], which is right for caves carved under
+    /// the ground. A generator whose [`Self::density`] roofs a place over
+    /// the ground (a tunnel through a block, a natural bridge wide enough
+    /// to be dark under) returns the top of that roof there: without it the
+    /// sun's shadow maps alone darken such a place, a few dozen metres
+    /// round the camera, and daylight stands in the far end of every
+    /// tunnel. Leave a ledge that merely overhangs out of it: the ground
+    /// under one is lit from the side. Asked on a worker for the land round
+    /// the camera, where [`Self::carved_below`] or [`Self::solid_above`]
+    /// report something.
+    fn land_top(&self, x: f32, z: f32) -> f32 {
+        self.height(x, z)
+    }
+
     /// Highest solid added by [Self::density] in this horizontal rectangle.
     /// Expands near voxel generation by up to 2 km and preserves additions
     /// on far tiles. Return None outside the feature. A conservative, tight
@@ -2359,13 +2376,18 @@ impl WorldStream {
         let tx = self.tx.clone();
         self.pool.spawn(move || {
             let half = Vec2::splat(LAND_TOP_HALF);
-            let top = gen.carved_below(c - half, c + half).map(|_| {
+            // Caves under the ground, or roofs over it: either way there
+            // are places the sky does not reach.
+            let shut = gen
+                .carved_below(c - half, c + half)
+                .or_else(|| gen.solid_above(c - half, c + half));
+            let top = shut.map(|_| {
                 crate::ground_map::LandTop::build(
                     c,
                     LAND_TOP_HALF,
                     LAND_TOP_CELL,
                     atlas,
-                    &|x, z| gen.height(x, z),
+                    &|x, z| gen.land_top(x, z),
                 )
             });
             let _ = tx.send(JobOut::LandTop { centre: c, top });
