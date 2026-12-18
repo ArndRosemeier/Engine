@@ -851,7 +851,11 @@ impl Renderer {
             atmo_sun: atmo_haze[0],
             atmo_scatter: atmo_haze[1],
             atmo_ambient: atmo_haze[2],
-            atmo_shape: atmo_haze[3],
+            atmo_shape: {
+                let mut shape = atmo_haze[3];
+                shape[3] = vw.lod_bias();
+                shape
+            },
             glow: vw.glow_table(),
         };
         // Destination and live views share one encoder. Queue writes land

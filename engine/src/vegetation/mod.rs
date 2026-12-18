@@ -56,6 +56,39 @@ pub struct TreeModel {
 }
 
 impl TreeModel {
+    /// Average crown for a distant stand. Sample once when preparing a
+    /// model. Skip trunks, bare snags and deadwood. Includes custom blooms.
+    pub fn far_foliage(&self) -> Option<crate::stream::FarFoliage> {
+        let mut sum = glam::Vec3::ZERO;
+        let mut count = 0;
+        let mut turns = 0.;
+        for (color, surface) in self
+            .far
+            .point_colors()
+            .iter()
+            .zip(self.far.surface_overrides())
+        {
+            // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
+            if surface.profile == PROFILE_LEAF
+                || (surface.profile == PROFILE_FAR && surface.noise_gain >= 0.25)
+            {
+                sum += color.truncate();
+                turns += surface.coverage_level;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        let c = sum / count as f32;
+        Some(crate::stream::FarFoliage {
+            color: Color::rgb01_unchecked(c.x, c.y, c.z),
+            coverage: 1.,
+            height: self.height,
+            deciduous: turns > count as f32 * 0.5,
+        })
+    }
+
     /// What stops a walker at this tree placed at `place`: its trunk, up to
     /// the crown (see [`crate::solids`]). On a streamed tile:
     /// `tile.place(id, place); tile.add_solid(tree.trunk_solid(&place));`.
@@ -859,6 +892,10 @@ mod tests {
     fn every_species_grows_three_levels() {
         for s in TreeSpecies::ALL {
             let m = tree_model(s, 1).expect("tree grows");
+            let crown = m
+                .far_foliage()
+                .unwrap_or_else(|| panic!("{s:?} lacks a crown"));
+            assert_eq!(crown.height, m.height);
             let (near, mid, far) = (m.near.face_count(), m.mid.face_count(), m.far.face_count());
             assert!(near > mid && mid > far, "{s:?}: {near} > {mid} > {far}");
             // Both weeping leaves and Spanish moss keep textured curtain
