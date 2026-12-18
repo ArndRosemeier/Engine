@@ -523,15 +523,27 @@ towns stand in the flats). A cliff's foot is the land's own surface, not a cave:
 its painted ground (only points under the ground on every side within 8 m are bare cave
 rock).
 
-**Cliff faces** (`engine::landform::CliffFace`): steep ground in rock beds and jointed blocks
-instead of a smooth heightmap wall. Return one from the generator's `cliff_face(x, z)`:
+**Cliff faces** (`engine::landform::CliffFace`): steep ground as broken rock instead of a smooth
+heightmap wall. Return one from the generator's `cliff_face(x, z)`:
 `Some(CliffFace::new(1.0).beds(3.0).depth(1.6).joints(5.0).rough(0.3))` (bed thickness, how far
-the blocks stand out, block length, knobs, all in metres; `min_slope` says where the rock
-starts, 1.1 rise per run by default). The voxel ground near the camera pushes its steep faces
-out by the face's relief: ledges, overhangs and rounded blocks in the ground's own painted rock,
-solid to walk and climb against, with nothing hung on the wall. Gentle ground is left as it is,
-and the generator decides where (per region, not on a road's bed or by a doorway). Far ground
-beyond the voxels stays smooth. See `examples/cliff_faces` (`CLIFF_FACES=0` for the plain wall).
+the blocks stand out, joint spacing, how far a face lies out of true, all in metres; `min_slope`
+says where the rock starts, 1.1 rise per run by default). The voxel ground near the camera pushes
+its steep faces out by the face's relief, in the ground's own painted rock, solid to walk and
+climb against, with nothing hung on the wall. Gentle ground is left as it is, and the generator
+decides where (per region, not on a road's bed or by a doorway). Far ground beyond the voxels
+stays smooth. See `examples/cliff_faces` (`CLIFF_FACES=0` for the plain wall).
+
+**Rock is broken, not moulded.** The relief has no curves in it: each bed stands forward or back
+along its whole length (a ledge that runs along the face), two families of upright joints on fixed
+strikes cut the face into columns that run through several beds (buttresses and recesses with
+upright corners), single blocks have fallen out or stand proud, and every face is a plane a little
+out of true. Nothing in it is finer than the voxels that carry it: finer detail belongs to the
+texture set and to meshes laid on the wall. All steep voxel ground (steeper than about 35 to 50
+degrees), cliff face or not, is shaded by the planes of its own triangles, so a block shows a flat
+face and a corner an edge; what grows on the ground still follows the smooth lie of the land.
+Round rock is the exception and has to be asked for: `CliffFace::worn(1.0)` gives the old relief
+of soft-footed blocks, knobs and hollows (river-worn stone, old boulder country), and values
+between mix the two.
 
 **Physics:** `world.add_body(id, Body::dynamic())?` and the entity falls,
 collides and comes to rest; `Body::fixed()` for walls and floors (exact mesh),

@@ -598,6 +598,15 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
     entry out in full only when it is unusual (dynamic offsets,
     multisampled). Don't write another copy into a module: copies drift,
     and a drifted constant changes every seed's look.
+15. **Rock is broken, not moulded (Arnd, 2026-12-18: "rounded rock
+    disease").** Noise, smooth ramps and a voxel grid each round a shape
+    off, so rock made of them looks like soap, whatever the scene asks
+    for. Make rock from planes: beds, joints on fixed strikes, steps, flat
+    faces a little out of true (`CliffFace` does; `CliffFace::worn` is the
+    exception and has to be asked for). Put nothing finer than the grid
+    into a density: it comes out as lumps. Finer breaks belong to the
+    texture set and to flat-faced meshes laid on the wall. Steep voxel
+    ground is shaded by the planes of its own triangles.
 
 ## Where to find things
 
