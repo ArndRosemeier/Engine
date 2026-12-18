@@ -18,6 +18,16 @@
 //! Under the land (a cave, where the scene knows the land's top: `land_top`
 //! in `shadow.rs`) a ray that leaves the box, or runs out of steps, has not
 //! found the sky: the cave goes on past the box. It brings no light.
+//!
+//! Nor does a probe that is itself under the land take the sky's light, by
+//! whatever way a ray of its gets out. The probes reach 32 m from the
+//! camera, and past them a place under the land is dark: so the daylight a
+//! probe found down a tunnel's mouth went with the camera, a lit stretch
+//! that ended in black and moved off as one walked in (Arnd, 2026-12-18:
+//! "light receding from me"). How far the day reaches into a mouth is the
+//! land top's to say, the same from every camera: `under_land_at` rises
+//! over the first metres under the roof. What a probe there still gets is
+//! what comes off lit surfaces: the sunlit ground outside, a lamp, a shaft.
 
 use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
@@ -863,6 +873,9 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let start = vec3<f32>(start_cell) + vec3<f32>(0.5);
+    // A probe under the land takes no light straight from the sky, though a
+    // ray of its finds a way out (see the head of this file).
+    let open = 1.0 - under_land_at(gi.origin + start * gi.voxel);
 
     var mean = vec3<f32>(0.0);
     var lin_r = vec3<f32>(0.0);
@@ -905,9 +918,9 @@ fn cs_update(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         if !hit_something {
-            // The ray saw the sky, unless it ended under the land.
+            // The ray saw the sky, unless it began or ended under the land.
             let end = gi.origin + (start + dir * t_end) * gi.voxel;
-            radiance *= 1.0 - under_land_at(end);
+            radiance *= open * (1.0 - under_land_at(end));
         }
         mean += radiance;
         lin_r += radiance.r * dir;
