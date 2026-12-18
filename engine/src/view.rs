@@ -72,6 +72,7 @@ pub(crate) struct View {
     vsync: bool,
     texture_mip_drop: u8,
     grass_scale: f32,
+    lod_bias: f32,
     occlusion_mode: OcclusionMode,
     instance_submit: InstanceSubmit,
     portal_recursion: u8,
@@ -146,6 +147,7 @@ impl World {
             vsync: self.vsync(),
             texture_mip_drop: self.texture_mip_drop(),
             grass_scale: self.grass_scale(),
+            lod_bias: self.lod_bias(),
             occlusion_mode: self.occlusion_mode(),
             instance_submit: self.instance_submit(),
             portal_recursion: self.portal_recursion(),
@@ -224,6 +226,7 @@ copies! {
     /// Mip levels to leave off scalable textures while memory is tight.
     texture_mip_drop: u8,
     grass_scale: f32,
+    lod_bias: f32,
     /// The game's choice, or `ENGINE_OCCLUSION` when set.
     occlusion_mode: OcclusionMode,
     instance_submit: InstanceSubmit,

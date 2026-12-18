@@ -390,6 +390,21 @@ fields on the grass (a wash of scarlet, gold, violet, pink or cream from afar,
 dots close by; `flower_field(x, z)` gives the same amount and colour on the CPU,
 so a game can stand real flowers in them), and `t.with_painted_rock(1.0)` bands
 the rock's level beds red, ochre and cream.
+
+**Distant foliage.** Implement `WorldGenerator::far_foliage(x, z, height, green)`
+to carry woods and meadows beyond individual models. Return `None` for clearings,
+water and other bare sites. Use the same world-space planting rules as
+`populate`. Cache `TreeModel::far_foliage()` when generating a species, then
+set its coverage to the local density. Heights are in metres (0 for meadow,
+up to 31 for crowns). Use linear leaf colour before lighting. The stream
+samples each far tile on a worker and reuses the terrain's vertex storage.
+The GPU blends toward the canopy as trees thin out and raises a distant
+silhouette. Only colour continues to the horizon. Relief follows the
+450–900 m tree range scaled by the current LOD bias, clamped to
+300–1200 m. It affects visible terrain and camera depth, leaving collision,
+water simulation and shadow casters on the original ground. A stand is only
+as precise as the far grid, so give narrow clearings room at their edges.
+
 `t.with_grass(Some(Grass { height: 0.45, density: 2.0, distance: 60.0 }))`
 grows grass blades on the streamed ground near the camera, the same blades
 as on `ProcTerrain`: thick where `green` is 1, thinning to bare ground at 0,

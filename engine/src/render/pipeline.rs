@@ -66,7 +66,7 @@ pub struct Uniforms {
     /// The light of all higher scattering orders (rgb); w Mie's asymmetry g.
     pub atmo_ambient: [f32; 4],
     /// x Rayleigh and y Mie scale heights (m), z Mie extinction over its
-    /// scattering; w unused.
+    /// scattering; w is the current distance LOD bias.
     pub atmo_shape: [f32; 4],
     /// Glow channels ([`crate::mesh::SurfaceMaterial::glow_channel`]):
     /// rgb is the channel's glow colour (r below 0: the surface's own
@@ -1166,6 +1166,57 @@ fn grass_profile(p: vec3<f32>, seed: f32, gain: f32) -> vec3<f32> {
 
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
+    return scene_vertex(v);
+}
+
+// The height field always faces up, exposed stone never has a negative
+// edit weight. Only FarFoliage::pack uses both signs. Restore the normal
+// before interpolation and use four spare terrain varyings for the
+// premultiplied leaf colour and cover. Both depth and colour call this.
+@vertex
+fn vs_voxel(input: VsIn) -> VsOut {
+    var v = input;
+    var leaves = vec4<f32>(0.0);
+    if v.normal.y < 0.0 && v.uv.y < 0.0 {
+        let rgb = u32(round(-v.normal.y * 32767.0));
+        let fields = u32(round(-v.uv.y * 32767.0));
+        let c = vec3<f32>(vec3<u32>(rgb, rgb >> 5u, rgb >> 10u) & vec3<u32>(31u)) / 31.0;
+        var tone = c * c;
+        let cover = f32((fields >> 5u) & 15u) / 15.0;
+        let height = f32((fields >> 9u) & 31u);
+        let at = v.m3.xyz + v.position;
+        let d = distance(at, u.eye);
+        // Follow the same quality/tuning bias as the outgoing tree hulls.
+        // Clamped inside the stream radius. Leave a broad overlap so the
+        // forest floor darkens before we see between the last crowns.
+        let range = 900.0 * clamp(height / 15.0, 0.5, 1.0);
+        let end = clamp(range * u.atmo_shape.w, 300.0, 1200.0);
+        let wood = smoothstep(end * 0.46, end * 0.96, d);
+        // Do not expose the square cut between the voxel blocks
+        // and the height field when looking down from a high camera.
+        let meadow = smoothstep(265.0, 460.0, distance(at.xz, u.eye.xz));
+        let amount = cover * select(meadow, wood, height > 0.0);
+        if (fields & 16384u) != 0u {
+            let gold = vec3<f32>(0.43, 0.145, 0.023);
+            tone = mix(tone, gold, clamp(u.season, 0.0, 1.0));
+        }
+        leaves = vec4<f32>(tone * amount, amount);
+        // Keep the terrain intact at close range. At the horizon the
+        // colour stays while the projected height becomes negligible.
+        let relief = smoothstep(end * 0.69, end, d) * (1.0 - smoothstep(1800.0, 3500.0, d));
+        v.position.y += height * cover * relief;
+        v.normal.y = sqrt(max(0.0, 1.0 - dot(v.normal.xz, v.normal.xz)));
+        v.uv.y = f32(fields & 31u) / 31.0 - 1.0;
+    }
+    var out = scene_vertex(v);
+    out.uv.x = leaves.a;
+    out.surface.z = leaves.r;
+    out.obj_p.y = leaves.g;
+    out.color.a = leaves.b;
+    return out;
+}
+
+fn scene_vertex(v: VsIn) -> VsOut {
     var out: VsOut;
     if element_dead(v.element) && !dbg(2u) {
         // A broken element: every corner outside the view, so nothing draws.
@@ -3289,6 +3340,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
+    // Far vegetation lives in the same albedo space as the sward and
+    // receives the same light, cloud shadows, weather and aerial perspective.
+    if in.uv.x > 0.001 {
+        let leaf = vec3<f32>(in.surface.z, in.obj_p.y, in.color.a);
+        let facing = smoothstep(0.58, 0.86, n_lie.y) * (1.0 - snow_w) * (1.0 - dug);
+        // Reuse the band-limited ground noise to break up crowns.
+        let fleck = 1.0 + 0.76 * (broad - 0.5) + 0.34 * (fine - 0.5);
+        base = base * (1.0 - in.uv.x * facing) + leaf * (fleck * facing);
+        roughness = mix(roughness, 0.94, in.uv.x * facing);
+    }
+
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
@@ -3510,7 +3572,11 @@ pub fn create_pipelines(
             }),
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(if fs_entry == "fs_voxel" {
+                    "vs_voxel"
+                } else {
+                    "vs_main"
+                }),
                 buffers,
                 compilation_options: Default::default(),
             },
@@ -3712,7 +3778,7 @@ pub fn create_pipelines(
                 layout: Some(&voxel_depth_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some("vs_voxel"),
                     buffers: &super::voxel_terrain::VOXEL_BUFFERS,
                     compilation_options: Default::default(),
                 },

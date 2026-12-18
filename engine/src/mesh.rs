@@ -1475,12 +1475,10 @@ impl Mesh {
         self.surface
     }
 
-    #[cfg(test)]
     pub(crate) fn surface_overrides(&self) -> &[SurfaceMaterial] {
         &self.surface_overrides
     }
 
-    #[cfg(test)]
     pub(crate) fn point_colors(&self) -> &[Vec4] {
         &self.colors
     }
