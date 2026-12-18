@@ -1439,6 +1439,14 @@ in its far end and moves off as one walks in. Leave ledges that merely overhang 
 ground under one is lit from the side. The game reads the same map with `World::land_top()`
 (`LandTop::sample`), to light a lantern where the daylight ends.
 
+How far the day reaches in at a mouth is this map's to say, the same from every camera: a
+point is in the dark from 8 m under the land's top, in the light less than 4 m under it. So
+let `land_top` rise over the first metres under a roof (from 4 m over the floor at the mouth
+to the roof's real top 20 m in, say) and the daylight fades into the tunnel; return the
+roof's top at once and it ends at the mouth. The light probes add nothing of the sky to that
+under the land (they reach 32 m from the camera, so what they found down a mouth moved with
+the player): only what comes off lit surfaces, lamps and sunlit ground.
+
 **Parents and prefabs:** `world.attach(wheel, cart, Place::new(0.8, 0.3, 1.0))?`
 hangs one entity on another: it follows wherever the parent goes, and
 `set_place` on a child is relative to its parent. `spawn_pivot(place)` is an

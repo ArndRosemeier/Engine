@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.422 (2026-12-18)
+
+- Under the land the light probes take no light straight from the sky: daylight found down a tunnel's mouth no longer moves with the camera. How far the day reaches in is the land top's to say (README)
+
 ## 0.421 (2026-12-18)
 
 - Screenshots without the UI (Screenshot::without_ui), and pictures written on a background thread so a screenshot key does not stall a frame (Screenshot::in_background, World::take_written_screenshots).
