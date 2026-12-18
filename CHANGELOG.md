@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.420 (2026-12-18)
+
+- Screenshots without the UI (Screenshot::without_ui), and pictures written on a background thread so a screenshot key does not stall a frame (Screenshot::in_background, World::take_written_screenshots).
+
 ## 0.419 (2026-12-18)
 
 - A removed entity leaves no animation events behind: riding into a river no longer crashes Solvane

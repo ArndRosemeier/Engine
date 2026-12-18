@@ -1394,8 +1394,10 @@ pub struct World {
     pub(crate) remeshed: Vec<(EntityId, Option<crate::render::gpu_mesh::PackedMesh>)>,
     /// Ticks until the next residency pass.
     pub(crate) residency_wait: u32,
-    /// PNG paths the game asked to capture after the next drawn frame.
-    screenshot_queue: Vec<PathBuf>,
+    /// Pictures the game asked to capture after the next drawn frame.
+    screenshot_queue: Vec<crate::screenshot::Screenshot>,
+    /// Background screenshots written (or failed) since the game last looked.
+    pub(crate) screenshots_written: Vec<EngineResult<PathBuf>>,
     /// None closes immediately. Some records whether the game has a pending close.
     /// Mutate only via set_handle_close, defer_close_request and take_close_requested.
     close_request: Option<bool>,
@@ -1630,6 +1632,7 @@ impl Default for World {
             remeshed: Vec::new(),
             residency_wait: 0,
             screenshot_queue: Vec::new(),
+            screenshots_written: Vec::new(),
             close_request: None,
             exit_requested: false,
             ready: false,

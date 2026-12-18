@@ -351,9 +351,12 @@ impl Renderer {
         );
         self.mark_gpu(&mut encoder, Mark::PostDone);
         self.cpu_spans.mark("render.post", &mut t);
+        if std::mem::take(&mut self.capture_bare_next) {
+            self.store_composited(&mut encoder, &frame.texture, false);
+        }
         after(&self.device, &self.queue, &mut encoder, &view);
         if std::mem::take(&mut self.capture_next_frame) {
-            self.store_composited(&mut encoder, &frame.texture);
+            self.store_composited(&mut encoder, &frame.texture, true);
         }
         self.mark_gpu(&mut encoder, Mark::UiDone);
         self.cpu_spans.mark("render.post_ui", &mut t);
@@ -573,13 +576,25 @@ impl Renderer {
         self.presenting = on;
     }
 
-    /// Render the current world to a PNG (for demo QA / automation).
-    /// Ask the next `render_with` to keep the finished frame for `capture_png`.
-    pub fn request_capture(&mut self) {
-        self.capture_next_frame = true;
+    /// Ask the next `render_with` to keep the finished frame for
+    /// `capture_png`: with the UI painted on it, without it, or both.
+    pub fn request_capture(&mut self, ui: bool, bare: bool) {
+        self.capture_next_frame |= ui;
+        self.capture_bare_next |= bare;
     }
 
+    /// Render the current world to a PNG (for demo QA / automation).
     pub fn capture_png(&mut self, path: impl AsRef<std::path::Path>) -> crate::EngineResult<()> {
+        self.read_capture(true)?.save(path.as_ref())
+    }
+
+    /// Copy the kept frame (with the UI, or the world alone) off the GPU.
+    /// The rows stay as the GPU wrote them: turning them into a PNG is
+    /// [`crate::screenshot::Pixels::save`], which may run on another thread.
+    pub(crate) fn read_capture(
+        &mut self,
+        ui: bool,
+    ) -> crate::EngineResult<crate::screenshot::Pixels> {
         let width = self.config.width.max(1);
         let height = self.config.height.max(1);
         let format = self.config.format;
@@ -589,6 +604,21 @@ impl Renderer {
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded = unpadded.div_ceil(align) * align;
         let buffer_size = (padded * height) as u64;
+        let kept = if ui {
+            &self.last_color
+        } else {
+            &self.last_bare
+        };
+        let Some(src) = kept.as_ref() else {
+            return Err(crate::EngineError::Gpu(
+                if self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+                    "no frame to capture yet (request_capture comes before render_with)"
+                } else {
+                    "screenshots are off: this window surface cannot be copied"
+                }
+                .into(),
+            ));
+        };
         let output = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("capture-buf"),
             size: buffer_size,
@@ -601,16 +631,6 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("capture-encoder"),
             });
-        let Some(src) = self.last_color.as_ref() else {
-            return Err(crate::EngineError::Gpu(
-                if self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
-                    "no frame to capture yet (request_capture comes before render_with)"
-                } else {
-                    "screenshots are off: this window surface cannot be copied"
-                }
-                .into(),
-            ));
-        };
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: src,
@@ -645,41 +665,27 @@ impl Renderer {
             .expect("device poll failed");
         rx.recv().expect("map channel closed").expect("map failed");
 
-        let data = slice.get_mapped_range();
-        let mut rgba = vec![0u8; (width * height * 4) as usize];
-        let is_bgra = matches!(
-            format,
-            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
-        );
-        for y in 0..height as usize {
-            let src = &data[y * padded as usize..y * padded as usize + unpadded as usize];
-            let dst = &mut rgba[y * unpadded as usize..(y + 1) * unpadded as usize];
-            if is_bgra {
-                for (i, px) in src.chunks_exact(4).enumerate() {
-                    dst[i * 4] = px[2];
-                    dst[i * 4 + 1] = px[1];
-                    dst[i * 4 + 2] = px[0];
-                    dst[i * 4 + 3] = px[3];
-                }
-            } else {
-                dst.copy_from_slice(src);
-            }
-        }
-        drop(data);
+        let data = slice.get_mapped_range().to_vec();
         output.unmap();
-
-        image::save_buffer(path.as_ref(), &rgba, width, height, image::ColorType::Rgba8).map_err(
-            |source| crate::EngineError::ScreenshotSave {
-                path: path.as_ref().to_path_buf(),
-                source,
-            },
-        )
+        Ok(crate::screenshot::Pixels {
+            width,
+            height,
+            padded,
+            data,
+            bgra: matches!(
+                format,
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+            ),
+        })
     }
 
+    /// Copy the window's image into the kept frame: `ui` picks the one
+    /// with the UI painted on it, otherwise the world alone.
     pub(super) fn store_composited(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         src: &wgpu::Texture,
+        ui: bool,
     ) {
         if !self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
             return;
@@ -687,12 +693,17 @@ impl Renderer {
         let width = self.config.width.max(1);
         let height = self.config.height.max(1);
         let format = self.config.format;
-        let stale = self.last_color.as_ref().is_none_or(|t| {
+        let kept = if ui {
+            &mut self.last_color
+        } else {
+            &mut self.last_bare
+        };
+        let stale = kept.as_ref().is_none_or(|t| {
             let s = t.size();
             s.width != width || s.height != height || t.format() != format
         });
         if stale {
-            self.last_color = Some(self.device.create_texture(&wgpu::TextureDescriptor {
+            *kept = Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("last-color"),
                 size: wgpu::Extent3d {
                     width,
@@ -707,7 +718,7 @@ impl Renderer {
                 view_formats: &[],
             }));
         }
-        let dst = self.last_color.as_ref().expect("last-color");
+        let dst = kept.as_ref().expect("last-color");
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: src,

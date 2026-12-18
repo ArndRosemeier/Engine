@@ -1957,6 +1957,16 @@ as one. Run the same save or confirmation flow as your Quit command, then
 call `world.request_exit()` when ready. The window stays open if you cancel.
 Set `world.set_escape_quits(false)` separately if Escape opens your menu.
 
+**Screenshots:** `world.queue_screenshot("shot.png")` writes the window,
+UI included, once this frame is drawn. `world.take_screenshot(Screenshot::new(path))`
+chooses more: `.without_ui()` keeps the picture before the UI is painted (no
+HUD, windows, names over heads or floating numbers: the world alone), and
+`.in_background()` writes the PNG on a worker so the frame waits only for
+the GPU's copy, not the encoding (a player's screenshot key, without a
+hitch). Background results come back through `world.take_written_screenshots()`
+(the path, or why it failed); the run waits for pictures still being written
+before it ends.
+
 **Back to the menu without restarting:** `world.reset()` starts the world
 afresh, as a new program would have it: entities and components, models,
 lamps, terrain and the world stream, water, sky and weather, physics,

@@ -551,9 +551,22 @@ impl World {
         self.bind_listen
     }
 
-    /// Capture `path` as a PNG after this frame has been drawn.
+    /// Capture `path` as a PNG after this frame has been drawn, UI included.
     pub fn queue_screenshot(&mut self, path: impl AsRef<Path>) {
-        self.screenshot_queue.push(path.as_ref().to_path_buf());
+        self.take_screenshot(crate::screenshot::Screenshot::new(path));
+    }
+
+    /// Take a picture of the window once this frame is drawn: with or
+    /// without the UI, written at once or on a background thread
+    /// ([`crate::screenshot::Screenshot`]).
+    pub fn take_screenshot(&mut self, shot: crate::screenshot::Screenshot) {
+        self.screenshot_queue.push(shot);
+    }
+
+    /// Background screenshots ([`crate::screenshot::Screenshot::in_background`])
+    /// finished since the last call: the path written, or why it failed.
+    pub fn take_written_screenshots(&mut self) -> Vec<EngineResult<PathBuf>> {
+        std::mem::take(&mut self.screenshots_written)
     }
 
     /// Tell a waiting screenshot harness that the scene is ready.
@@ -602,7 +615,13 @@ impl World {
         !self.screenshot_queue.is_empty()
     }
 
-    pub(crate) fn take_screenshot_queue(&mut self) -> Vec<PathBuf> {
+    /// Whether a queued picture wants the UI (`.0`) or the world alone (`.1`).
+    pub(crate) fn screenshot_kinds(&self) -> (bool, bool) {
+        let q = &self.screenshot_queue;
+        (q.iter().any(|s| s.ui), q.iter().any(|s| !s.ui))
+    }
+
+    pub(crate) fn take_screenshot_queue(&mut self) -> Vec<crate::screenshot::Screenshot> {
         std::mem::take(&mut self.screenshot_queue)
     }
 
