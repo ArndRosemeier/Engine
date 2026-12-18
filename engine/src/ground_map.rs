@@ -280,6 +280,40 @@ mod land_top_tests {
     }
 
     #[test]
+    #[ignore = "full"]
+    fn a_roof_the_generator_reports_shuts_the_sky_out_but_not_at_its_mouths() {
+        use crate::stream::WorldGenerator;
+        // Level ground, and a roof 30 m up over x = -40 to 40, z = -60 to 60.
+        struct Tunnel;
+        impl WorldGenerator for Tunnel {
+            fn height(&self, _x: f32, _z: f32) -> f32 {
+                0.0
+            }
+            fn land_top(&self, x: f32, z: f32) -> f32 {
+                if x.abs() <= 40.0 && z.abs() <= 60.0 {
+                    30.0
+                } else {
+                    0.0
+                }
+            }
+        }
+        let top = LandTop::build(Vec2::ZERO, 96.0, 4.0, 64, &|x, z| Tunnel.land_top(x, z));
+        // Deep inside, a walker (2 m up) is well under the land's top;
+        // at a mouth and outside the sky is open.
+        assert_eq!(top.sample(0.0, 0.0), Some(30.0));
+        assert_eq!(top.sample(44.0, 0.0), Some(0.0));
+        assert_eq!(top.sample(60.0, 0.0), Some(0.0));
+        // The default keeps a generator without roofs as it was.
+        struct Plain;
+        impl WorldGenerator for Plain {
+            fn height(&self, x: f32, _z: f32) -> f32 {
+                x
+            }
+        }
+        assert_eq!(Plain.land_top(7.0, 3.0), 7.0);
+    }
+
+    #[test]
     fn the_soil_rides_along_with_the_cover() {
         let map = GroundMap::build_with_soil(Vec2::ZERO, 4.0, 2.0, &|x, _| {
             [0.0, 0.5, 0.0, 0.0, if x < 0.0 { 1.0 } else { 0.0 }]

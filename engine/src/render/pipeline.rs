@@ -3119,12 +3119,20 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         if gp.under_land.z > 0.5 {
             ul = under_land(p, n0);
             if ul > 0.0 {
+                // The land's own rock stays what it is: a tunnel through
+                // a chalk cliff is chalk inside. The rest gives way.
+                var own = 0.0;
                 for (var k = 0; k < wt.n; k++) {
-                    wt.w[k] *= 1.0 - ul;
+                    if gp.mean_orm[wt.id[k]].z > 0.5 {
+                        own += wt.w[k];
+                    } else {
+                        wt.w[k] *= 1.0 - ul;
+                    }
                 }
+                let take = ul * clamp(1.0 - own, 0.0, 1.0);
                 let floor_k = smoothstep(0.5, 0.8, up);
-                gp_add(&wt, i32(gp.under_land.x), ul * (1.0 - floor_k));
-                gp_add(&wt, i32(gp.under_land.y), ul * floor_k);
+                gp_add(&wt, i32(gp.under_land.x), take * (1.0 - floor_k));
+                gp_add(&wt, i32(gp.under_land.y), take * floor_k);
             }
         }
         for (var k = 0; k < wt.n; k++) {
