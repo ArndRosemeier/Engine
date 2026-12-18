@@ -81,8 +81,10 @@ use std::time::Instant;
 
 mod column;
 mod far_rock;
+mod foliage;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
+pub use foliage::FarFoliage;
 
 /// Your world: its ground and what stands on it. Called on worker threads,
 /// so it must be cheap to share (`Send + Sync`) and the same input must give
@@ -191,6 +193,16 @@ pub trait WorldGenerator: Send + Sync + 'static {
     /// [`VoxelTerrain::with_dry_ground`], through [`WorldStream::with_terrain`].
     fn ground_cover(&self, x: f32, z: f32) -> Option<GroundCover> {
         let _ = (x, z);
+        None
+    }
+
+    /// Optional distant foliage. Called on far tile workers, never per
+    /// frame. Use world coordinates so neighbouring tiles agree at seams.
+    /// Height and green reuse the ground samples before skirts or sinking.
+    /// Green defaults to one if there is no ground cover. Submerged samples
+    /// are skipped using the water levels already collected for this tile.
+    fn far_foliage(&self, x: f32, z: f32, height: f32, green: f32) -> Option<FarFoliage> {
+        let _ = (x, z, height, green);
         None
     }
 
@@ -1003,21 +1015,6 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             }
         }
     }
-    // Sunk a little so voxels win wherever both draw; skirts cover the
-    // steps between tiles of different detail.
-    let sink = 0.04 * cell;
-    let skirt = 2.0 + cell * 1.5;
-    let mut mesh = FarTileMesh::from_heights_and_cover(
-        x0,
-        z0,
-        cell,
-        n,
-        &heights,
-        covered.then_some(green.as_slice()),
-        sink,
-        skirt,
-    );
-    far_rock::append(gen, settings, key, &mut mesh);
     // Lakes and rivers above the sea (the sea itself is drawn to the
     // horizon by the water).
     let sea = gen.sea().map(|s| s.level);
@@ -1033,6 +1030,28 @@ fn build_far(gen: &dyn WorldGenerator, settings: &StreamSettings, key: FarTileKe
             levels.push(level);
         }
     }
+    // Sunk a little so voxels win wherever both draw; skirts cover the
+    // steps between tiles of different detail.
+    let sink = 0.04 * cell;
+    let skirt = 2.0 + cell * 1.5;
+    let mut mesh = FarTileMesh::from_land(
+        x0,
+        z0,
+        cell,
+        n,
+        &heights,
+        covered.then_some(green.as_slice()),
+        sink,
+        skirt,
+        &|x, z, i, green| {
+            let h = heights[i];
+            if levels[i].or(sea).is_some_and(|l| l >= h) {
+                return None;
+            }
+            gen.far_foliage(x, z, h, green)
+        },
+    );
+    far_rock::append(gen, settings, key, &mut mesh);
     if any {
         mesh.with_water(cell, n, &heights, &levels)
     } else {

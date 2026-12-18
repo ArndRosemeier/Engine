@@ -405,6 +405,27 @@ assert_eq!(here.height_with(HeightQuery::CeilingAbove { y: 5., reach: 3. }), Non
 See [the generator contract](docs/ARCHITECTURE.md#terrain-columns) for
 overhangs, sample spacing and the difference from live collision.
 
+### Woods to the horizon
+
+Cache a tree's crown once. Reuse your planting mask in the worker callback.
+See README “Distant foliage” for ranges and exclusions.
+
+```rust
+use engine::prelude::*;
+use engine::stream::{FarFoliage, WorldGenerator};
+
+struct Forest(FarFoliage);
+impl WorldGenerator for Forest {
+    fn height(&self, _: f32, _: f32) -> f32 { 10. }
+    fn far_foliage(&self, x: f32, _: f32, h: f32, green: f32) -> Option<FarFoliage> {
+        (h > 0. && x.abs() > 20.).then_some(FarFoliage { coverage: green, ..self.0 })
+    }
+}
+let oak = tree_model(TreeSpecies::Oak, 0).unwrap();
+let land = Forest(oak.far_foliage().unwrap());
+assert!(land.far_foliage(0., 0., 10., 1.).is_none());
+```
+
 ### Rock above ground
 
 Add mass to the same signed density the near voxels use. Supply the

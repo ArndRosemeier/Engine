@@ -202,6 +202,31 @@ impl FarTileMesh {
         sink: f32,
         skirt: f32,
     ) -> Self {
+        Self::from_land(
+            x0,
+            z0,
+            cell,
+            n,
+            heights,
+            green,
+            sink,
+            skirt,
+            &|_, _, _, _| None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_land(
+        x0: f32,
+        z0: f32,
+        cell: f32,
+        n: usize,
+        heights: &[f32],
+        green: Option<&[f32]>,
+        sink: f32,
+        skirt: f32,
+        foliage: &dyn Fn(f32, f32, usize, f32) -> Option<crate::stream::FarFoliage>,
+    ) -> Self {
         let w = n + 3;
         assert_eq!(heights.len(), w * w, "far tile needs (n + 3)^2 heights");
         if let Some(g) = green {
@@ -237,10 +262,22 @@ impl FarTileMesh {
             let dz = h(x + 1, z + 2) - h(x + 1, z);
             Vec3::new(-dx, 2.0 * cell, -dz).normalize_or(Vec3::Y)
         };
+        let mut max_rise = 0f32;
         for z in 0..=n {
             for x in 0..=n {
                 let p = Vec3::new(x as f32 * cell, h(x + 1, z + 1), z as f32 * cell);
-                mesh.push_vertex(p, normal_at(x, z), bare_at(x + 1, z + 1));
+                let mut normal = normal_at(x, z);
+                let mut bare = bare_at(x + 1, z + 1);
+                if let Some(stand) = foliage(x0 + p.x, z0 + p.z, (z + 1) * w + x + 1, 1. + bare) {
+                    if let Some((y, uv)) = stand.pack(1. + bare) {
+                        let rise = stand.height.clamp(0., 31.).ceil();
+                        max_rise = max_rise.max(rise);
+                        mesh.max.y = mesh.max.y.max(p.y + rise);
+                        normal.y = y;
+                        bare = uv;
+                    }
+                }
+                mesh.push_vertex(p, normal, bare);
             }
         }
         let row = (n + 1) as u32;
@@ -255,7 +292,9 @@ impl FarTileMesh {
             }
         }
         // Skirts: each edge gets a copy of its vertices pushed down, joined
-        // to the edge by a strip that faces outward.
+        // to the edge by a strip that faces outward. A fine tile can
+        // sample a crown between two bare points on its coarse neighbour.
+        let skirt = skirt + max_rise;
         let edges: [Vec<(usize, usize)>; 4] = [
             (0..=n).map(|x| (x, 0)).collect(),
             (0..=n).map(|z| (n, z)).collect(),
@@ -265,8 +304,14 @@ impl FarTileMesh {
         for edge in edges.iter() {
             let base = mesh.vertex_count() as u32;
             for &(x, z) in edge {
-                let p = Vec3::new(x as f32 * cell, h(x + 1, z + 1) - skirt, z as f32 * cell);
-                mesh.push_vertex(p, normal_at(x, z), bare_at(x + 1, z + 1));
+                // Keep the exact tagged normal and cover of the top
+                // edge. Only the vertical coordinate changes.
+                let src = (z * (n + 1) + x) * 5;
+                let dst = mesh.vertices.len();
+                let y = h(x + 1, z + 1) - skirt;
+                mesh.vertices.extend_from_within(src..src + 5);
+                mesh.vertices[dst + 1] = y.to_bits();
+                mesh.min.y = mesh.min.y.min(y);
             }
             for i in 0..n {
                 let (x, z) = edge[i];
