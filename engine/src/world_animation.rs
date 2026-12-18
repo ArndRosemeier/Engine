@@ -427,7 +427,9 @@ impl World {
             .map(|g| g.state_name())
     }
 
-    /// Clip events ("footstep") since the last call, oldest first.
+    /// Clip events ("footstep") since the last call, oldest first. Every
+    /// event names an entity that still exists: despawning one drops its
+    /// events not taken yet.
     pub fn take_anim_events(&mut self) -> Vec<AnimEvent> {
         std::mem::take(&mut self.anim_events)
     }

@@ -1104,7 +1104,8 @@ stay dark. `ENGINE_MOONS_BROKEN=1` on
 
 **A broken moon whose core still burns:** `.glowing(0.9, rgb(150, 190, 255))`
 lets the core's light through the fissures (strongest round the torn side,
-on the dark side as well as the lit one), lays the inside of the moon bare
+on the dark side as well as the lit one) and seep through the whole unlit
+face, so the moon still shines at new moon and its phases still show, lays the inside of the moon bare
 where plates broke away (rough rock run through with glowing veins, hottest
 deep in the wound) and puts a soft halo round the disc; by day it is a faint
 ghost. It is drawn in the sky only and lights nothing on the land.
