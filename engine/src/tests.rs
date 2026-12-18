@@ -5019,6 +5019,27 @@ mod anim_graphs {
             .all(|e| e.entity == id && e.name == "footstep" && e.state == "walk"));
     }
 
+    /// A rider who dives into a river loses the horse at once; a hoof it
+    /// struck in its last step must not name it any more.
+    #[test]
+    #[ignore = "full"]
+    fn a_despawned_entity_leaves_no_events_behind() {
+        let Some((mut world, id)) = setup() else {
+            return;
+        };
+        let other = world
+            .spawn_animated_shared(character().unwrap(), Place::default())
+            .unwrap();
+        world.set_anim_graph(other, graph()).unwrap();
+        world.set_anim_value(id, "speed", 1.4).unwrap();
+        world.set_anim_value(other, "speed", 1.4).unwrap();
+        run(&mut world, 1.5);
+        world.despawn(id);
+        let left = world.take_anim_events();
+        assert!(!left.is_empty(), "the other walker still steps");
+        assert!(left.iter().all(|e| e.entity == other), "{left:?}");
+    }
+
     #[test]
     #[ignore = "full"]
     fn match_speed_plays_faster_when_moving_faster() {
