@@ -716,7 +716,9 @@ impl Renderer {
             occlusion_view_proj: glam::Mat4::IDENTITY,
             prepass_done: false,
             last_color: None,
+            last_bare: None,
             capture_next_frame: false,
+            capture_bare_next: false,
             fx_volumes,
             veiled: HashSet::new(),
             fx_lines,
@@ -855,6 +857,7 @@ impl Renderer {
             .set_taa_views(&self.device, self.taa.history_views());
         self.lens.resize();
         self.last_color = None;
+        self.last_bare = None;
         self.water_gpu.resize();
     }
 

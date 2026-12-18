@@ -1366,9 +1366,13 @@ pub struct Renderer {
     prepass_done: bool,
     /// Last frame after overlay passes (egui). For capture_png.
     last_color: Option<wgpu::Texture>,
+    /// Last frame before the overlay passes: the world alone, no UI.
+    last_bare: Option<wgpu::Texture>,
     /// Keep a copy of the next presented frame for `capture_png`. Copying the
     /// whole swapchain image every frame costs bandwidth nobody uses.
     capture_next_frame: bool,
+    /// The same, before the UI is painted on it.
+    capture_bare_next: bool,
     particles: ParticleGpu,
     fx_volumes: fx_volumes_gpu::FxVolumeGpu,
     /// Animated entities a body veil hides this frame (`BodyFxs::veils`):

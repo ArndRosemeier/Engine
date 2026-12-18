@@ -121,6 +121,8 @@ struct App {
     game_error: Option<EngineError>,
     /// Why the engine itself had to stop (no GPU, window, GPU memory).
     exit_error: Option<EngineError>,
+    /// Background screenshots being written.
+    screenshot_writers: ScreenshotWriters,
     /// `ENGINE_VERIFY` run settings, and how it ended.
     verify: Option<crate::verify::Verify>,
     verify_result: Option<EngineResult<()>>,
@@ -242,6 +244,7 @@ impl App {
             fatal_error: None,
             game_error: None,
             exit_error: None,
+            screenshot_writers: ScreenshotWriters::default(),
             frame_ring: Default::default(),
             verify,
             verify_result: None,
@@ -803,7 +806,8 @@ impl App {
         }
         let capture = fixed_shot_due || self.world.has_screenshot_queued();
         if capture {
-            renderer.request_capture();
+            let (ui, bare) = self.world.screenshot_kinds();
+            renderer.request_capture(ui || fixed_shot_due, bare);
         }
         let render_t = Instant::now();
         let render_cpu = cpu_now!(self);
@@ -1202,18 +1206,19 @@ impl App {
         }
         self.frame_done_at = Some(Instant::now());
         self.world.verify_next_frame();
+        self.screenshot_writers.collect_into(&mut self.world);
         let queued = self.world.take_screenshot_queue();
-        for path in queued {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).unwrap_or_else(|error| {
-                    panic!(
-                        "failed to create screenshot directory {} for {}: {error}",
-                        parent.display(),
-                        path.display()
-                    )
-                });
-            }
-            if let Err(error) = renderer.capture_png(&path) {
+        for shot in queued {
+            let path = shot.path().to_path_buf();
+            let written = match renderer.read_capture(shot.with_ui()) {
+                Ok(pixels) if shot.background => {
+                    self.screenshot_writers.start(path, pixels);
+                    continue;
+                }
+                Ok(pixels) => pixels.save(&path),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = written {
                 self.exit_error = Some(error);
                 event_loop.exit();
                 return false;
@@ -1759,6 +1764,8 @@ pub fn run_with_settings(
     event_loop
         .run_app(&mut app)
         .map_err(EngineError::EventLoopRun)?;
+    // Pictures still being written are not cut off by the end of the run.
+    app.screenshot_writers.finish();
     if let Some(error) = app.exit_error.take() {
         return Err(error);
     }
@@ -1767,6 +1774,53 @@ pub fn run_with_settings(
     }
     // The game returned an error: the program ends with it (exit code 1).
     app.game_error.take().map_or(Ok(()), Err)
+}
+
+/// Screenshots written on background threads
+/// ([`crate::screenshot::Screenshot::in_background`]).
+#[derive(Default)]
+struct ScreenshotWriters {
+    running: Vec<std::thread::JoinHandle<EngineResult<std::path::PathBuf>>>,
+}
+
+impl ScreenshotWriters {
+    fn start(&mut self, path: std::path::PathBuf, pixels: crate::screenshot::Pixels) {
+        let work = move || pixels.save(&path).map(|()| path);
+        match crate::parallel::spawn_background("screenshot", work) {
+            Ok(handle) => self.running.push(handle),
+            Err(error) => panic!("failed to start the screenshot writer thread: {error}"),
+        }
+    }
+
+    /// Hand the finished ones to the game.
+    fn collect_into(&mut self, world: &mut World) {
+        let (done, running) = std::mem::take(&mut self.running)
+            .into_iter()
+            .partition::<Vec<_>, _>(|h| h.is_finished());
+        self.running = running;
+        for handle in done {
+            let written = handle.join().unwrap_or_else(|_| {
+                Err(EngineError::InvalidValue(
+                    "the screenshot writer panicked".into(),
+                ))
+            });
+            if let Ok(path) = &written {
+                eprintln!("wrote screenshot {}", path.display());
+            }
+            world.screenshots_written.push(written);
+        }
+    }
+
+    /// Wait for every picture still being written; report failures.
+    fn finish(&mut self) {
+        for handle in self.running.drain(..) {
+            match handle.join() {
+                Ok(Ok(path)) => eprintln!("wrote screenshot {}", path.display()),
+                Ok(Err(error)) => eprintln!("error: {error}"),
+                Err(_) => eprintln!("error: the screenshot writer panicked"),
+            }
+        }
+    }
 }
 
 /// Runs the game's callback until it first returns an error. The error is
