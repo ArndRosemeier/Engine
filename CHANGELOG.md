@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.418 (2026-12-18)
+
+- A tunnel through a block is dark by day: WorldGenerator::land_top tells the lighting where a roof over the ground shuts the sky out, so the daylight no longer stands in the far end of a tunnel and moves off as one walks in
+- GroundLayers::with_rock_of_the_land keeps a region's own rock on the walls of a tunnel through it, where the world's cave rock would be painted
+
 ## 0.417 (2026-12-18)
 
 - Stream distant foliage in the terrain tiles with seasonal colour and canopy relief.
