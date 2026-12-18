@@ -9,6 +9,7 @@ pub mod building;
 mod burrow;
 pub mod camp;
 pub mod clip;
+pub mod crescent;
 pub mod draw;
 pub mod dress;
 pub mod farmland;

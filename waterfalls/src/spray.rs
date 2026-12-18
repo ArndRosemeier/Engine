@@ -4,7 +4,9 @@ use super::*;
 // independent of the number of strips in the curtain.
 pub(super) fn impact(s: Waterfall, at: Vec3) -> ([ParticleEmitter; 2], [FxVolume; 2]) {
     let v = (s.duration() * GRAVITY).min(42.);
-    let r = (v * 0.17).min(0.55 * s.width).max(0.7);
+    // At garden scale a fixed spray floor can engulf the entire sheet.
+    // Drift reaches 3.02 radii above the pool. Leave the top third clear.
+    let r = (v * 0.17).min(0.55 * s.width).max(0.7).min(s.drop_m * 0.22);
     let forward = s.forward();
     let side = Vec3::Y.cross(forward);
     let white = rgb(222, 242, 250);

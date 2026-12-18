@@ -191,6 +191,16 @@ fn yaw_of(b: &TownBuilding) -> f64 {
 fn closed_box(b: &TownBuilding, out: &mut Vec<SolidBox>) {
     let y0 = b.ground_y - 0.5;
     let y1 = b.floor_y + b.floors.max(1) as f64 * b.floor_h;
+    if b.style.bow_m > 0. {
+        b.crescent().boxes(
+            b,
+            out,
+            [-b.hu, b.hu],
+            [y0 - b.floor_y, y1 - b.floor_y],
+            [-b.hv, b.hv],
+        );
+        return;
+    }
     out.push(SolidBox {
         center: [b.cx, (y0 + y1) / 2.0, b.cz],
         half: [b.hu, (y1 - y0) / 2.0, b.hv],
@@ -275,6 +285,10 @@ pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &
     let yaw = yaw_of(b);
     let mut push = |a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64| {
         if a1 - a0 < 1e-3 || y1 - y0 < 1e-3 || b1 - b0 < 1e-3 {
+            return;
+        }
+        if b.style.bow_m > 0. {
+            b.crescent().boxes(b, out, [a0, a1], [y0, y1], [b0, b1]);
             return;
         }
         let (a, bb) = ((a0 + a1) / 2.0, (b0 + b1) / 2.0);
@@ -385,6 +399,70 @@ mod tests {
         let lx = dx * c - dz * s;
         let lz = dx * s + dz * c;
         lx.abs() <= bx.half[0] && dy.abs() <= bx.half[1] && lz.abs() <= bx.half[2]
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn crescent_wings_keep_their_wall_and_leave_the_door_open() {
+        use crate::settlement::rng::Rng;
+        use crate::settlement::town::{make_building, BuildingKind};
+        let flat = |_: f64, _: f64| 0.0;
+        let site = TownSite::new(7, 0.0, 0.0, 3.0, &flat);
+        // A house turned on the map, so its frame is not the world's.
+        let (ux, uz) = (0.6, 0.8);
+        let mut b = make_building(
+            0,
+            BuildingKind::House,
+            20.0,
+            -8.0,
+            ux,
+            uz,
+            -uz,
+            ux,
+            5.0,
+            4.0,
+            false,
+            false,
+            false,
+            1,
+            &site,
+            &mut Rng::new(3),
+        );
+
+        b.bend(3.);
+        let curve = b.crescent();
+        assert_eq!(curve.map(1., -4.), -4.);
+        assert!(b.poly.len() > 8);
+        let mut walls = Vec::new();
+        for wing in [[-5., -1.], [1., 5.]] {
+            curve.boxes(&b, &mut walls, wing, [0., 3.], [-4.1, -3.9]);
+        }
+        let hit = |a: f64, z: f64| {
+            walls.iter().any(|q| {
+                inside(
+                    q,
+                    [
+                        b.cx + ux * a - uz * z,
+                        b.floor_y + 1.,
+                        b.cz + uz * a + ux * z,
+                    ],
+                )
+            })
+        };
+        for a in [-4.9, -2.5, 2.5, 4.9] {
+            let z = curve.map(a, -4.);
+            assert!((curve.inverse(a, z) + 4.).abs() < 1e-8);
+            assert!(hit(a, z));
+            assert!(!hit(a, z - 0.8));
+        }
+        assert!(!hit(0., -4.));
+        let origin = [b.cx, 0., b.cz];
+        let bent = crate::settlement::building::building_mesh(&b, origin, false);
+        b.bend(0.);
+        let straight = crate::settlement::building::building_mesh(&b, origin, false);
+        assert!(bent.triangle_count() > straight.triangle_count());
+        assert!(bent.position.iter().flatten().all(|v| v.is_finite()));
+        assert!(bent.normal.iter().flatten().all(|v| v.is_finite()));
     }
 
     /// Door steps along the wall (`Style::side_steps`): the flight and its

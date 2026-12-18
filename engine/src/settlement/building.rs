@@ -4699,6 +4699,7 @@ fn mesh_of(
     if dress {
         rising_damp(&mut o.m, b.ground_y - origin[1]);
     }
+    b.crescent().deform(b, origin, &mut o.m);
     o.m
 }
 

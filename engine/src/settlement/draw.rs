@@ -150,9 +150,9 @@ pub fn chimney_tops(plan: &TownPlan) -> Vec<[f64; 3]> {
             let k = chimney_stack(b, &s)?;
             let (c, sn) = (b.angle.cos(), b.angle.sin());
             Some([
-                b.cx + c * k.a + b.vx * k.b,
+                b.cx + c * k.a + b.vx * b.crescent().map(k.a, k.b),
                 b.floor_y + k.y1 + 0.1,
-                b.cz + sn * k.a + b.vz * k.b,
+                b.cz + sn * k.a + b.vz * b.crescent().map(k.a, k.b),
             ])
         })
         .collect()
@@ -182,6 +182,9 @@ fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
         return Ok(ids);
     }
     for b in &plan.buildings {
+        if b.style.bow_m > 0. {
+            continue;
+        }
         let chance = 0.55 * age.clamp(0.0, 1.0) as f64;
         if super::building::wobble(1, b.seed) * 0.5 + 0.5 > chance {
             continue;
@@ -1041,6 +1044,7 @@ impl HouseRoom {
     fn new(b: &super::town::TownBuilding) -> Self {
         let shape = house_shape(b);
         let point = |a: f64, y: f64, v: f64| {
+            let v = b.crescent().map(a, v);
             Vec3::new(
                 (b.cx + b.angle.cos() * a + b.vx * v) as f32,
                 (b.floor_y + y) as f32,
@@ -1063,9 +1067,10 @@ impl HouseRoom {
             }
         }
         let h = shape.top * 0.5;
+        let extra = (-b.hv - b.crescent().map(b.hu, -b.hv)) * 0.5;
         let room = Room::new(
-            point(0., h, 0.),
-            Vec3::new(b.hu as f32, h as f32, b.hv as f32),
+            point(0., h, -extra),
+            Vec3::new(b.hu as f32, h as f32, (b.hv + extra) as f32),
         )
         .rotated(glam::Quat::from_rotation_y(-b.angle as f32));
         Self { room, openings }

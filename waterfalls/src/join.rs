@@ -29,7 +29,7 @@ impl Join {
     fn approach(&self, p: Vec2) -> (Vec2, f32, f32) {
         let s = self.fall;
         let d = p - self.origin;
-        let upstream = -d.dot(s.direction);
+        let upstream = -d.dot(s.direction) / geometry::reach(s);
         let x = d.dot(self.across);
         let bank = ramp((s.width * 0.5 - x.abs()) / 0.8);
         if !(0.0..=APPROACH + 3.).contains(&upstream) || bank == 0. {
@@ -53,13 +53,14 @@ impl Join {
         let back = (-along / run).clamp(0., 1.);
         let extra = back * geometry::return_spread(s) / 1.08;
         let bank = ramp((s.width * 0.5 + extra - x.abs()) / (1.2 + back));
-        if bank == 0. || along < -run - 0.05 || along > RUNOUT + run * 0.115 + 0.65 {
+        let runout = RUNOUT * geometry::reach(s);
+        if bank == 0. || along < -run - 0.05 || along > runout + run * 0.115 + 0.65 {
             return 0.;
         }
         // Follow each column's actual contact, including the scalloped lip.
         let rib = flute(x + self.phase);
         let offset = along - rib * (run * 0.115 + (s.width * 0.032).min(0.65));
-        bank * ramp((RUNOUT - offset) / RUNOUT)
+        bank * ramp((runout - offset) / runout)
     }
 }
 

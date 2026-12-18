@@ -130,6 +130,18 @@ const HIT: f32 = 0.8;
 pub(super) const APPROACH: f32 = 6.;
 pub(super) const RUNOUT: f32 = 5.;
 
+// A narrow spill has a short approach and wake. Join's pool weights
+// and the moving surface must cover the same distance at either end.
+pub(super) fn reach(s: Waterfall) -> f32 {
+    (s.width.max(s.drop_m) / 4.).min(1.)
+}
+
+// Alpha carries displacement amplitude, independent of coverage. Keep the
+// broken skin and detached fans close to the sheet on low falls.
+fn motion(s: Waterfall) -> f32 {
+    (s.width.min(s.drop_m) / 6.).min(1.)
+}
+
 // Behind the fall the return current fans out towards both banks.
 // At contact its width must still match the bottom of the curtain.
 pub(super) fn return_spread(s: Waterfall) -> f32 {
@@ -145,7 +157,7 @@ fn backwash(s: Waterfall, x: f32, phase: f32, back: f32, edge: f32) -> Vertex {
     v.position.y -= (s.drop_m + v.position.y) * (distance * 0.55).min(1.);
     v.uv[1] += distance / 2.9;
     v.normal = v.normal.lerp(Vec3::Y, (distance * 1.5).min(1.)).normalize();
-    v.data = Color::rgb01_unchecked(edge, HIT * (1. - back), 0.);
+    v.data = Color::rgb01_unchecked(edge, HIT * (1. - back), 0.).with_alpha(motion(s));
     v
 }
 
@@ -160,17 +172,20 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
     // column, easing the offset in over the approach, never folding back.
     let scallop = drape * (s.width * 0.032).min(0.65);
     let advance = 1. - upstream;
-    let z = -APPROACH * upstream
+    let scale = reach(s);
+    let z = -APPROACH * scale * upstream
         + scallop * advance * advance * (3. - 2. * advance)
         + vz * flight * a
-        + RUNOUT * wake;
+        + RUNOUT * scale * wake;
     let lip_wave = (0.03 + 0.075 * drape) * advance;
     let roller = s.drop_m.sqrt().mul_add(0.07, 0.09).min(0.65);
     let lift = roller * (1. + 0.4 * drape) * a.powi(8) * (1. - wake).powi(2);
     let y = lip_wave * (1. - a) - s.drop_m * a * a + lift;
     // Signed travel time is continuous. Fast whitewater decelerates
     // into the spreading wake instead of restarting a texture at contact.
-    let t = -APPROACH * upstream / vz + a * flight + RUNOUT * wake * (0.21 + 0.13 * wake);
+    let t = -APPROACH * scale * upstream / vz
+        + a * flight
+        + RUNOUT * scale * wake * (0.21 + 0.13 * wake);
     let v = GRAVITY * a * flight;
     let normal = Vec3::new(0., vz, v)
         .normalize()
@@ -185,7 +200,8 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
         position: Vec3::new(x * (1. + 0.08 * a * a + 0.06 * wake), y, z),
         normal,
         uv: [x + phase, t],
-        data: Color::rgb01_unchecked(edge * envelope, a * HIT + wake * (1. - HIT), layer),
+        data: Color::rgb01_unchecked(edge * envelope, a * HIT + wake * (1. - HIT), layer)
+            .with_alpha(motion(s)),
     }
 }
 

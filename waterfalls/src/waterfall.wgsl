@@ -1,4 +1,4 @@
-// R = edge weight, G = flight to 0.8, then downstream wake, B = curtain layer.
+// R = edge weight, G = flight to 0.8, then downstream wake, B = curtain layer, A = motion scale.
 // Sample the engine's seamless 3D noise in the fragment stage. At vertices
 // use arithmetic only so no graphics resource needs a new binding.
 fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, c: vec4<f32>, time: f32) -> vec3<f32> {
@@ -8,7 +8,7 @@ fn vertex_offset(p: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, c: vec4<f32>, time: 
     let wobble = sin(uv.x * 0.54 + phase * 3.2);
     let roll = smoothstep(0.72, 0.84, c.g);
     let amp = mix(0.065 + c.g * (0.44 + c.b * 1.35), 0.22, roll)
-        * smoothstep(0., 0.5, c.r);
+        * smoothstep(0., 0.5, c.r) * c.a;
     return (n * (big * 0.68 + fine * 0.28 + wobble * 0.66) + vec3<f32>(wobble*0.42, 0., 0.)) * amp;
 }
 

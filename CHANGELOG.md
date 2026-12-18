@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.424 (2026-12-18)
+
+- Support crescent floor plans with tapered wings, a straight doorway and matching meshes, collision and resident movement. Keep the spill lip and falling water visible on small cascades by limiting spray height and the spread of foam with the drop.
+
 ## 0.423 (2026-12-18)
 
 - Skinned UI notices: ui.notice (a glass pane with a title and a line that fades in and out) and ui.above (draw over everything else of the skin this frame).

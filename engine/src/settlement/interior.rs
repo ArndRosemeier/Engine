@@ -4954,6 +4954,7 @@ pub fn interior_mesh(
         daylight(&mut o.m, b, origin, st, sh, k == 0, sky);
         all.append(&o.m);
     }
+    b.crescent().deform(b, origin, &mut all);
     all
 }
 
