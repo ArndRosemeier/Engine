@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.423 (2026-12-18)
+
+- Skinned UI notices: ui.notice (a glass pane with a title and a line that fades in and out) and ui.above (draw over everything else of the skin this frame).
+
 ## 0.422 (2026-12-18)
 
 - Under the land the light probes take no light straight from the sky: daylight found down a tunnel's mouth no longer moves with the camera. How far the day reaches in is the land top's to say (README)
