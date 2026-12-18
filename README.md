@@ -551,6 +551,10 @@ its steep faces out by the face's relief, in the ground's own painted rock, soli
 climb against, with nothing hung on the wall. Gentle ground is left as it is, and the generator
 decides where (per region, not on a road's bed or by a doorway). Far ground beyond the voxels
 stays smooth. See `examples/cliff_faces` (`CLIFF_FACES=0` for the plain wall).
+A generator whose `density` measures anything from the ground (a bed that juts so many metres
+over the land) also overrides `density_on_face(p, ground, face)`: where a face stands out it gets
+the ground and the face's height apart, takes `face - p.y` for the land and keeps measuring from
+`ground`. Left alone, such a bed climbs over its wall's rim by as much as the face stands out.
 
 **Rock is broken, not moulded.** The relief has no curves in it: each bed stands forward or back
 along its whole length (a ledge that runs along the face), two families of upright joints on fixed

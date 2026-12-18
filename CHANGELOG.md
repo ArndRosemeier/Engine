@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.425 (2026-12-18)
+
+- Where a cliff's face stands out, a generator is told the ground and the face apart (WorldGenerator::density_on_face), so rock it measures from the ground no longer climbs over the wall's rim
+
 ## 0.424 (2026-12-18)
 
 - Support crescent floor plans with tapered wings, a straight doorway and matching meshes, collision and resident movement. Keep the spill lip and falling water visible on small cascades by limiting spray height and the spread of foam with the drop.

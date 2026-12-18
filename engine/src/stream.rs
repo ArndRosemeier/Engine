@@ -110,6 +110,17 @@ pub trait WorldGenerator: Send + Sync + 'static {
         ground - p.y
     }
 
+    /// [`Self::density`] where a cliff's face stands out of the land
+    /// ([`Self::cliff_face`]): the land's surface is at `face` there (never
+    /// under `ground`, which is still [`Self::height`] at `p`). Override it
+    /// when `density` measures anything from the ground (a bed so many
+    /// metres over the land): the default takes the face for the ground,
+    /// which lifts all of that by as much as the face stands out.
+    fn density_on_face(&self, p: Vec3, ground: f32, face: f32) -> f32 {
+        let _ = ground;
+        self.density(p, face)
+    }
+
     /// Rock on the steep ground at a point: beds and jointed blocks that
     /// stand out of the face (see [`CliffFace`]), or `None` (the default)
     /// to keep steep ground as smooth as its height. Asked once per voxel
@@ -903,9 +914,14 @@ fn fill_with_ground(
             for x in 0..n {
                 let px = origin.x + x as f32 * step;
                 let p = Vec3::new(px, py, pz);
-                let g = ground[z * n + x];
-                let g = cliff.map_or(g, |c| c.ground(z * n + x, p, g));
-                let d = gen.density(p, g) * inv;
+                let own = ground[z * n + x];
+                let g = cliff.map_or(own, |c| c.ground(z * n + x, p, own));
+                let d = if g > own {
+                    gen.density_on_face(p, own, g)
+                } else {
+                    gen.density(p, own)
+                };
+                let d = d * inv;
                 let d = if d.is_finite() { d } else { -1.0 };
                 // Caves (surfaces well under the ground height) are bare
                 // rock and earth: no grass, no painted ground from above.
@@ -3526,6 +3542,67 @@ mod tests {
             }
         }
         assert!(pushed > 200, "the wall stands out: {pushed} samples");
+    }
+
+    /// A bed measured from the ground keeps its level where the wall's
+    /// face stands out: the generator is told the ground and the face.
+    #[test]
+    fn a_face_that_stands_out_leaves_the_ground_to_the_generator() {
+        /// A wall 24 m high with a bed 2 m thick under its rim, measured
+        /// from the ground (true) or from whatever it is handed (false).
+        struct Bedded(bool);
+        impl WorldGenerator for Bedded {
+            fn height(&self, x: f32, _z: f32) -> f32 {
+                ((x - 16.0) * 4.0).clamp(0.0, 24.0)
+            }
+            fn cliff_face(&self, _x: f32, _z: f32) -> Option<CliffFace> {
+                Some(CliffFace::new(1.0))
+            }
+            fn density(&self, p: Vec3, ground: f32) -> f32 {
+                self.density_on_face(p, ground, ground)
+            }
+            fn density_on_face(&self, p: Vec3, ground: f32, face: f32) -> f32 {
+                let own = self.height(p.x, p.z);
+                assert_eq!(ground, own, "the ground is the height");
+                assert!(face >= ground, "a face never cuts in");
+                let over = p.y - if self.0 { ground } else { face };
+                let bed = (over - (22.0 - own)).min(24.0 - own - over);
+                let juts = (10.0..22.0).contains(&p.x);
+                (face - p.y).max(if juts { bed } else { -1.0 })
+            }
+        }
+        let n = CHUNK_SIZE as usize + 1;
+        let origin = Vec3::ZERO;
+        let highest = |gen: &Bedded| {
+            let ground: Vec<f32> = (0..n * n)
+                .map(|i| gen.height((i % n) as f32, (i / n) as f32))
+                .collect();
+            let (wide, r) = wide_ground(gen, origin, 1.0, n, &ground);
+            let low = low_from_wide(&wide, n, r);
+            let cliff = CliffColumns::find(gen, origin, 1.0, n, &wide, r);
+            let mut out = vec![];
+            fill_with_ground(
+                gen,
+                origin,
+                1.0,
+                n,
+                &ground,
+                &low,
+                cliff.as_ref(),
+                1.0,
+                &mut out,
+            );
+            let top = out.iter().rposition(|&d| d > 0.0).expect("some rock");
+            top / (n * n)
+        };
+        assert!(
+            highest(&Bedded(false)) > 24,
+            "measured from the face the bed is lifted"
+        );
+        assert!(
+            highest(&Bedded(true)) <= 24,
+            "measured from the ground it stays under the rim"
+        );
     }
 
     #[test]
