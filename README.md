@@ -400,8 +400,8 @@ up to 31 for crowns). Use linear leaf colour before lighting. The stream
 samples each far tile on a worker and reuses the terrain's vertex storage.
 The GPU blends toward the canopy as trees thin out and raises a distant
 silhouette. Only colour continues to the horizon. Relief follows the
-450–900 m tree range scaled by the current LOD bias, clamped to
-300–1200 m. It affects visible terrain and camera depth, leaving collision,
+standard 900 m tree range scaled by the current LOD bias. Colour
+finishes blending at about 440–1200 m. Crowns rise beyond 365 m. It affects visible terrain and camera depth, leaving collision,
 water simulation and shadow casters on the original ground. A stand is only
 as precise as the far grid, so give narrow clearings room at their edges.
 

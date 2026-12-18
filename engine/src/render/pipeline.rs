@@ -1185,16 +1185,13 @@ fn vs_voxel(input: VsIn) -> VsOut {
         let cover = f32((fields >> 5u) & 15u) / 15.0;
         let height = f32((fields >> 9u) & 31u);
         let at = v.m3.xyz + v.position;
-        let d = distance(at, u.eye);
-        // Follow the same quality/tuning bias as the outgoing tree hulls.
-        // Clamped inside the stream radius. Leave a broad overlap so the
-        // forest floor darkens before we see between the last crowns.
-        let range = 900.0 * clamp(height / 15.0, 0.5, 1.0);
-        let end = clamp(range * u.atmo_shape.w, 300.0, 1200.0);
+        // Blend on the ground plane so high viewpoints and skirt
+        // vertices see the same transition. Individual crown heights
+        // must never move its start or adjacent samples form spikes.
+        let d = distance(at.xz, u.eye.xz);
+        let end = clamp(900.0 * u.atmo_shape.w, 440.0, 1200.0);
         let wood = smoothstep(end * 0.46, end * 0.96, d);
-        // Do not expose the square cut between the voxel blocks
-        // and the height field when looking down from a high camera.
-        let meadow = smoothstep(265.0, 460.0, distance(at.xz, u.eye.xz));
+        let meadow = smoothstep(265.0, 460.0, d);
         let amount = cover * select(meadow, wood, height > 0.0);
         if (fields & 16384u) != 0u {
             let gold = vec3<f32>(0.43, 0.145, 0.023);
@@ -1203,7 +1200,7 @@ fn vs_voxel(input: VsIn) -> VsOut {
         leaves = vec4<f32>(tone * amount, amount);
         // Keep the terrain intact at close range. At the horizon the
         // colour stays while the projected height becomes negligible.
-        let relief = smoothstep(end * 0.69, end, d) * (1.0 - smoothstep(1800.0, 3500.0, d));
+        let relief = smoothstep(max(365.0, end * 0.69), max(540.0, end), d) * (1.0 - smoothstep(1800.0, 3500.0, d));
         v.position.y += height * cover * relief;
         v.normal.y = sqrt(max(0.0, 1.0 - dot(v.normal.xz, v.normal.xz)));
         v.uv.y = f32(fields & 31u) / 31.0 - 1.0;
