@@ -471,6 +471,10 @@ map rules as before. Both layers, alone with nothing over them to hide a repeat,
 by hex tiling: each hex cell takes the texture at its own random place (and on floors its own
 turn; the beds of walls and roofs keep their direction), and the cells blend at their edges where the relief is higher, so
 no grid of tiles shows. It costs three samples of each map instead of one, only there.
+Where the land itself is rock (a chalk cliff, a basalt wall), a tunnel through it should show
+that rock and not the world's one cave rock: `.with_rock_of_the_land(layer)?` marks a layer as
+the land's own rock, and ground painted with it keeps it under the land, on walls and roofs
+alike. Mark the exposed-rock layer the same way and the underside of a rock roof matches.
 Rain never reaches a cave, so a damp one says so itself: `.with_damp_under_land(0.5)?`
 (0..1) wets the rock under the land in broad patches, darker and glossy so torches and lamps
 shine on it, and on the floors water stands in the hollows as small puddles (more as the
@@ -1424,6 +1428,16 @@ under the land's top gets no open-sky light. What lights a cave is what you
 put there: lamps, glowing things, and the daylight that really falls in
 through a mouth or a shaft. A shaft more than about 30 m deep gets its sky
 light only from the sun's shadows and the lamps, not from the probes.
+
+**So is a tunnel through a block.** Rock that `density` adds over the ground (see
+`solid_above`) roofs places the land's own height knows nothing of. Tell the lighting where
+such a roof shuts the sky out with `WorldGenerator::land_top(x, z)`: the top of the roof there,
+the ground everywhere else (the default). Under it a point is treated as in a cave: no sun, no
+sky light, no daylight haze, and the paint of the land under the ground. Without it only the
+sun's shadow maps darken a tunnel, as far as they reach round the camera, and daylight stands
+in its far end and moves off as one walks in. Leave ledges that merely overhang out of it: the
+ground under one is lit from the side. The game reads the same map with `World::land_top()`
+(`LandTop::sample`), to light a lantern where the daylight ends.
 
 **Parents and prefabs:** `world.attach(wheel, cart, Place::new(0.8, 0.3, 1.0))?`
 hangs one entity on another: it follows wherever the parent goes, and

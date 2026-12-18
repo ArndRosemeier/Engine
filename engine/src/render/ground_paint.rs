@@ -57,8 +57,8 @@ struct ParamsUniform {
     lattice: [f32; 4],
     /// Per layer: the set's mean normal map texel (relief in w).
     mean_nm: [[f32; 4]; MAX_GROUND_LAYERS],
-    /// Per layer: mean occlusion, mean roughness, -, laying (0 hex,
-    /// 1 upright, 2 plain).
+    /// Per layer: mean occlusion, mean roughness, 1 for the land's own
+    /// rock (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: [[f32; 4]; MAX_GROUND_LAYERS],
 }
 
@@ -127,8 +127,8 @@ struct GroundPaint {
     // Per layer: the set's mean normal map texel (relief in w), what the
     // far ground shows in its place.
     mean_nm: array<vec4<f32>, GP_LAYERS>,
-    // Per layer: mean occlusion, mean roughness, -, laying (0 hex,
-    // 1 upright, 2 plain).
+    // Per layer: mean occlusion, mean roughness, 1 for the land's own rock
+    // (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: array<vec4<f32>, GP_LAYERS>,
 };
 
@@ -765,7 +765,8 @@ impl GroundPaintGpu {
                         crate::ground_paint::Tiling::Plain => 2.0,
                     };
                     p.mean_nm[i] = [m[0], m[1], m[2], m[3]];
-                    p.mean_orm[i] = [m[4], m[5], 0.0, laying];
+                    let own = if l.rock_of_the_land()[i] { 1.0 } else { 0.0 };
+                    p.mean_orm[i] = [m[4], m[5], own, laying];
                     if laying < 2.0 && i < l.len() {
                         p.lattice[1] = 1.0;
                     }
