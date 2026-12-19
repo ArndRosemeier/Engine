@@ -170,6 +170,12 @@ fn sw_noise(p: vec2<f32>, seed: u32) -> f32 {
     return v * 2.0 - 1.0;
 }
 
+// The blades and their colour on the ground follow the same slope.
+// Pass the smooth terrain normal, never a face or normal-map normal.
+fn sward_slope(ground_n: vec3<f32>) -> f32 {
+    return smoothstep(0.66, 0.8, ground_n.y);
+}
+
 // The sward's own colour at xz (linear): the green of living grass, drying
 // to the ground's dry colour where it is less green. The blades vary round
 // it one by one; the ground beyond them wears it, so the grass does not end

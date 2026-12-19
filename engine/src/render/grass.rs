@@ -526,7 +526,7 @@ fn eval_blade_from_cell(c: BladeCell) -> BladeEval {
         ground_n = normalize(vec3<f32>(g.x - gx, e, g.x - gz));
         grain = g.z;
         wild = ground_wild_at(at) * (1.0 - grain);
-        cover = max(max(g.y, g.z), wild) * smoothstep(0.66, 0.8, ground_n.y);
+        cover = max(max(g.y, g.z), wild) * sward_slope(ground_n);
         leafy = smoothstep(0.0, 0.6, g.y);
         patches = sward_patches(at, bitcast<u32>(gpg.sward_dry.w));
         alive = smoothstep(0.15, 0.4, g.y);
