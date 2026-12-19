@@ -441,9 +441,9 @@ pub(crate) fn simplify_skin_mesh(
         material: mesh.material.clone(),
         positions: take(&order, &mesh.positions),
         normals: take(&order, &mesh.normals),
-        colors: take(&order, &mesh.colors),
+        colors: take(&order, &mesh.colors.read()),
         uvs: if mesh.uvs.len() == mesh.positions.len() {
-            take(&order, &mesh.uvs)
+            take(&order, &mesh.uvs.read())
         } else {
             Shared::default()
         },

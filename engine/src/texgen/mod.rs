@@ -440,8 +440,15 @@ pub fn layer(layer: impl Into<Layer>) -> Arc<TextureLayer> {
         .entry(key)
         .or_default()
         .clone();
-    slot.get_or_init(|| Arc::new(key.generate(TEX_SIZE)))
-        .clone()
+    slot.get_or_init(|| {
+        let mut made = key.generate(TEX_SIZE);
+        // It stays for the whole program: no more of it than it takes.
+        for map in [&mut made.albedo, &mut made.normal, &mut made.orm] {
+            map.pack();
+        }
+        Arc::new(made)
+    })
+    .clone()
 }
 
 /// Start generating `layers` on a background thread and return at once;

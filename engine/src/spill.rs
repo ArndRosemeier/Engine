@@ -74,7 +74,7 @@ impl Spilled {
     /// Puts `bytes` away (a write to a file: call it off the main thread).
     pub(crate) fn keep(mut bytes: Vec<u8>) -> Self {
         let len = bytes.len();
-        if len >= WORTH_IT {
+        if Self::worth_it(len) {
             if let Some(range) = spill().and_then(|s| write(s, &bytes)) {
                 return Self {
                     len,
@@ -90,21 +90,37 @@ impl Spilled {
     }
 
     /// The bytes as they were kept.
+    pub(crate) fn read(&self) -> Cow<'_, [u8]> {
+        match &self.at {
+            Place::Memory(bytes) => bytes.as_slice().into(),
+            Place::File(_) => {
+                let mut bytes = vec![0; self.len];
+                self.read_into(&mut bytes);
+                bytes.into()
+            }
+        }
+    }
+
+    /// [`Self::read`] into a place of the same length.
     ///
     /// # Panics
     /// When the disk fails to give back what it took: the file is this
     /// program's alone, so nothing else can have changed it.
-    pub(crate) fn read(&self) -> Cow<'_, [u8]> {
+    pub(crate) fn read_into(&self, out: &mut [u8]) {
+        assert_eq!(out.len(), self.len, "the length that was kept");
         match &self.at {
-            Place::Memory(bytes) => bytes.as_slice().into(),
+            Place::Memory(bytes) => out.copy_from_slice(bytes),
             Place::File(range) => {
                 let file = &spill().expect("bytes in the file mean there is one").file;
-                let mut bytes = vec![0; self.len];
-                read_at(file, &mut bytes, range.start * BLOCK)
+                read_at(file, out, range.start * BLOCK)
                     .expect("the temporary file gives back what was written");
-                bytes.into()
             }
         }
+    }
+
+    /// Whether so many bytes go to the file at all.
+    pub(crate) fn worth_it(len: usize) -> bool {
+        len >= WORTH_IT
     }
 
     /// How many bytes were kept.

@@ -148,6 +148,17 @@ pub struct MeshMorph {
     pub normals: Shared<Vec3>,
 }
 
+impl MeshMorph {
+    /// Puts its lists in a temporary file until somebody needs them
+    /// ([`Shared::put_away`]): a face's shapes are tens of megabytes, read
+    /// when its model goes to the card and never again.
+    pub fn put_away(&mut self) {
+        self.vertices.put_away();
+        self.positions.put_away();
+        self.normals.put_away();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Vec3Track {
     pub times: Shared<f32>,
@@ -355,13 +366,19 @@ impl AnimatedModel {
         }
     }
 
-    /// Keeps the model's maps compressed in RAM (see
-    /// [`crate::mesh::MapBytes::pack`]): call it, off the main thread, on a
-    /// model with new maps (a baked skin, a tinted garment) that is
-    /// finished. `limit_texture_size` does it too.
-    pub fn pack_textures(&mut self) {
+    /// Keeps what is only read when the model goes to the card out of the
+    /// way: its maps compressed (see [`crate::mesh::MapBytes::pack`]), its
+    /// colours, texture coordinates and morphs put away. Call it, off the main thread, on a finished
+    /// model with new maps (a baked skin, a tinted garment) or changed
+    /// morphs. Loading a model and `limit_texture_size` do their part too.
+    pub fn pack(&mut self) {
         for mesh in &mut self.meshes {
             crate::mesh::pack_maps(&mut mesh.albedo, Some(&mut mesh.maps));
+            mesh.colors.put_away();
+            mesh.uvs.put_away();
+            for morph in &mut mesh.morphs {
+                morph.put_away();
+            }
         }
     }
 
@@ -2569,6 +2586,9 @@ fn load_animated_document(
                 morphs.retain(|m| !m.vertices.is_empty());
             }
 
+            for m in &mut morphs {
+                m.put_away();
+            }
             meshes.push(SkinMesh {
                 positions: out_pos.into(),
                 normals: out_nrm.into(),
@@ -2821,6 +2841,7 @@ fn validate_morphs(model: &AnimatedModel) -> EngineResult<()> {
                 return bad("needs one position (and normal) offset per vertex");
             }
             if m.vertices
+                .read()
                 .iter()
                 .any(|&v| v as usize >= mesh.positions.len())
             {

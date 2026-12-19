@@ -200,9 +200,9 @@ impl MapBytes {
     /// Keeps the texels compressed from now on, in one copy for all maps
     /// with the same ones. Call it where a map is finished, off the main
     /// thread (a few milliseconds a megabyte); [`Mesh::prepare`],
-    /// [`AnimatedModel::pack_textures`] and every `limit_texture_size` do.
+    /// [`AnimatedModel::pack`] and every `limit_texture_size` do.
     ///
-    /// [`AnimatedModel::pack_textures`]: crate::anim::AnimatedModel::pack_textures
+    /// [`AnimatedModel::pack`]: crate::anim::AnimatedModel::pack
     pub fn pack(&mut self) {
         if self.0.packed.is_some() || self.len() < crate::texel_pack::WORTH_IT {
             return;

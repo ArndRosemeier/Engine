@@ -309,6 +309,7 @@ fn vs_shadow(v: VsIn) -> @builtin(position) vec4<f32> {
 /// The baked clips of one model: rows of `joints * 3` texels per frame.
 pub(crate) struct Bake {
     pub width: u32,
+    /// Empty once they are on the card (a town's crowds held 150 MB here).
     pub rows: Vec<[f32; 4]>,
     /// First row and frame count of idle and walk.
     pub clips: Vec<(u32, u32)>,
@@ -773,7 +774,7 @@ impl CrowdGpu {
                     continue;
                 }
                 let CrowdPrep {
-                    bake,
+                    mut bake,
                     vertices,
                     bounds,
                 } = self.preps.take(&key).expect("ready");
@@ -799,6 +800,7 @@ impl CrowdGpu {
                     wgpu::util::TextureDataOrder::LayerMajor,
                     bytemuck::cast_slice(&half_rows(&bake.rows)),
                 );
+                bake.rows = Vec::new();
                 let anim_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("crowd-anim"),
                     layout: &self.anim_layout,

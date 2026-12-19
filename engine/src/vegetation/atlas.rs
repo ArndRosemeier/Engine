@@ -66,10 +66,13 @@ fn build() -> Atlas {
         normal.extend_from_slice(&[128, 128, 255, 255]);
     }
     normal.extend_from_slice(&bark_nrm);
-    Atlas {
+    let mut atlas = Atlas {
         color: color.into(),
         normal: normal.into(),
-    }
+    };
+    atlas.color.pack();
+    atlas.normal.pack();
+    atlas
 }
 
 // -------------------------------------------------------------------------

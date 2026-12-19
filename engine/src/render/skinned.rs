@@ -455,10 +455,11 @@ pub fn morph_table(model: &AnimatedModel) -> (Vec<Vec<u32>>, Vec<MorphEntry>) {
         let mut first = vec![NO_MORPH; mesh.positions.len()];
         let mut moves = Vec::with_capacity(mesh.morphs.iter().map(|m| m.vertices.len()).sum());
         for m in mesh.morphs.iter().filter(|m| m.target < targets) {
-            for (k, &v) in m.vertices.iter().enumerate() {
+            let (positions, normals) = (m.positions.read(), m.normals.read());
+            for (k, &v) in m.vertices.read().iter().enumerate() {
                 if (v as usize) < first.len() {
-                    let n = m.normals.get(k).copied().unwrap_or_default();
-                    moves.push((v, m.target, m.positions[k], n));
+                    let n = normals.get(k).copied().unwrap_or_default();
+                    moves.push((v, m.target, positions[k], n));
                 }
             }
         }
@@ -533,7 +534,7 @@ pub fn upload_cloth_binds(device: &wgpu::Device, binds: &[ClothBind]) -> wgpu::B
 /// Whether `mesh` is completely opaque (no vertex alpha < 1 and no albedo
 /// texel alpha < 255), so depth prepass and motion vectors can skip alpha tests.
 pub fn skin_mesh_is_solid(mesh: &SkinMesh) -> bool {
-    if mesh.colors.iter().any(|c| c.w < 1.0) {
+    if mesh.colors.read().iter().any(|c| c.w < 1.0) {
         return false;
     }
     match &mesh.albedo {
@@ -1416,12 +1417,13 @@ impl GpuSkinnedModel {
 /// A mesh's vertices as the crowd pipeline reads them.
 pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<SkinnedVertex> {
     let normals = mesh.sound_normals();
+    let (colors, uvs) = (mesh.colors.read(), mesh.uvs.read());
     (0..mesh.positions.len())
         .map(|i| SkinnedVertex {
             position: mesh.positions[i].into(),
             normal: normals[i].into(),
-            color: mesh.colors[i].into(),
-            uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+            color: colors[i].into(),
+            uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]),
             joints: mesh.joints[i],
             weights: mesh.weights[i],
             morph: morph_rows
@@ -1434,10 +1436,11 @@ pub fn skinned_vertices(mesh: &SkinMesh, morph_rows: Option<&[u32]>) -> Vec<Skin
 
 /// Static attributes (`color`, `uv`, `bind_pos`) of one compute-skinned submesh.
 fn static_skinned_vertices(mesh: &SkinMesh) -> Vec<StaticSkinnedVertex> {
+    let (colors, uvs) = (mesh.colors.read(), mesh.uvs.read());
     (0..mesh.positions.len())
         .map(|i| StaticSkinnedVertex {
-            color: mesh.colors[i].into(),
-            uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+            color: colors[i].into(),
+            uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]),
             bind_pos: mesh.positions[i].into(),
         })
         .collect()
@@ -1630,8 +1633,9 @@ impl SkinReach {
             // A morph target can push a vertex further out.
             let mut morph = vec![0.0f32; mesh.positions.len()];
             for m in &mesh.morphs {
-                for (k, &v) in m.vertices.iter().enumerate() {
-                    if let (Some(slot), Some(d)) = (morph.get_mut(v as usize), m.positions.get(k)) {
+                let positions = m.positions.read();
+                for (k, &v) in m.vertices.read().iter().enumerate() {
+                    if let (Some(slot), Some(d)) = (morph.get_mut(v as usize), positions.get(k)) {
                         *slot += d.length();
                     }
                 }
