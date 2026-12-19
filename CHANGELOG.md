@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.438 (2026-12-19)
+
+- Less video memory lost inside memory blocks: big buffers and textures get memory of their own, upload staging stays apart from lasting blocks, gaps are filled best-fit (village 1067 -> 772 MiB held for the same buffers and textures); the gpu memory line shows what the blocks hold
+
 ## 0.437 (2026-12-19)
 
 - Mesh points take 36 bytes on the card instead of 48: the plants' wind numbers and the breakable parts sit in a buffer of their own, only for meshes that have them

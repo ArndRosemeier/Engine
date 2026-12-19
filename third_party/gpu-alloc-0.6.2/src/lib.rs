@@ -60,6 +60,7 @@ mod config;
 mod error;
 mod freelist;
 mod heap;
+pub use heap::device_memory_held;
 mod slab;
 mod usage;
 mod util;
