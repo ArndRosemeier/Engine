@@ -2526,15 +2526,26 @@ bundles and shadow views that baked its buffers in are recorded anew, so
 its memory really leaves; `gpu_pages_live_mib` in the census counts the
 pages still alive anywhere and should match `gpu_geometry_mib`.
 
-Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
-(normals as 16-bit fractions, colours and the coverage and overlay values
-as half floats; positions, texture coordinates and the noise scale and
-seed at full precision), and the shared vertex pages hold the meshes of
+Mesh memory is kept small on its own: vertices lie on the GPU in 48 bytes
+(normals as 16-bit fractions, colours as half floats, positions and texture
+coordinates at full precision). A vertex's surface (roughness, strata,
+noise, coverage) is a row in one table that all meshes share, 64 bytes for
+each different surface; a whole town needs a few thousand. The table has
+room for 65,536 different surfaces at once, so don't give every point of a
+mesh a surface of its own. The shared vertex pages hold the meshes of
 one square kilometre each (meshes drawn in many places share their own),
 so when a game despawns a town its pages go back to the device with it
 (a town's LOD sets count as one place too). Buffers and textures are cut
 from blocks of at most 64 MiB, so freed memory goes back to the driver
 instead of keeping a half-used 512 MiB block.
+
+In RAM, a texture map that is finished is kept compressed and once for
+each content (`MapBytes::pack`; `Mesh::prepare`, `limit_texture_size` and
+`AnimatedModel::pack_textures` do it), detailed LOD levels that may leave
+the card are kept compressed for their return, and the lists of an
+`AnimatedModel` are shared by its clones until one is changed
+(`engine::shared::Shared`). So load a model file once and clone it: a clone
+costs next to nothing.
 
 Finer knobs: `set_shadows`, `set_grass_scale`, `set_ambient_occlusion`, `set_global_illumination`,
 `set_bloom`, `set_tone_map`, `set_haze`, `set_lod_bias`, `set_view_distance`.

@@ -41,7 +41,7 @@ pub struct AlbedoMap {
 #[derive(Clone, Default)]
 pub struct MapBytes(std::sync::Arc<MapData>);
 
-/// Mutate only via MapBytes::deref_mut to invalidate both caches.
+/// Mutate only via MapBytes::deref_mut to invalidate the caches.
 /// A map's bytes with their hash, worked out once and kept: megabytes are
 /// read through only the first time a renderer asks (a town's people share
 /// their maps, and each new one asked again).
@@ -51,6 +51,9 @@ pub(crate) struct MapData {
     /// The texels; unset while they are only in `packed`.
     bytes: std::sync::OnceLock<Vec<u8>>,
     packed: Option<Vec<u8>>,
+    /// What [`MapBytes::pack`] made of these texels (`None`: not worth it),
+    /// so the clones of one map (a stone on every wall) pack it only once.
+    twin: std::sync::OnceLock<Option<std::sync::Arc<MapData>>>,
     hash: std::sync::OnceLock<u64>,
     alpha: std::sync::OnceLock<TexelAlpha>,
 }
@@ -80,6 +83,13 @@ impl MapData {
             (None, Some(packed)) => crate::texel_pack::unpack(packed, self.len).into(),
             (None, None) => (&[][..]).into(),
         }
+    }
+}
+
+#[cfg(test)]
+impl MapData {
+    pub(crate) fn twin_ready(&self) -> bool {
+        self.twin.get().is_some()
     }
 }
 
@@ -192,8 +202,12 @@ impl MapBytes {
     ///
     /// [`AnimatedModel::pack_textures`]: crate::anim::AnimatedModel::pack_textures
     pub fn pack(&mut self) {
-        if self.0.packed.is_none() && self.len() >= crate::texel_pack::WORTH_IT {
-            self.0 = crate::texel_pack::pack(self);
+        if self.0.packed.is_some() || self.len() < crate::texel_pack::WORTH_IT {
+            return;
+        }
+        let twin = self.0.twin.get_or_init(|| crate::texel_pack::pack(self));
+        if let Some(twin) = twin.clone() {
+            self.0 = twin;
         }
     }
 
@@ -240,6 +254,7 @@ impl std::ops::DerefMut for MapBytes {
         // (The bytes may change now: the hash is worked out again.)
         data.hash = std::sync::OnceLock::new();
         data.alpha = std::sync::OnceLock::new();
+        data.twin = std::sync::OnceLock::new();
         data.bytes.get_mut().map_or(&mut [], |b| b)
     }
 }

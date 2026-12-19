@@ -26,13 +26,15 @@ fn shelf() -> std::sync::MutexGuard<'static, Shelf> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// `map`'s texels packed, or the packed map that already has the same.
-pub(crate) fn pack(map: &MapBytes) -> Arc<MapData> {
+/// `map`'s texels packed, or the packed map that already has the same;
+/// `None` if packing saves too little. Reads all of the texels either way:
+/// only [`MapBytes::pack`] calls it, once for a map and its clones.
+pub(crate) fn pack(map: &MapBytes) -> Option<Arc<MapData>> {
     let key = (map.content_hash(), map.len());
     let had = shelf().get(&key).and_then(Weak::upgrade);
     if let Some(had) = had {
         if had.texels() == map.texels() {
-            return had;
+            return Some(had);
         }
     }
     let (texels, rest) = map.as_chunks::<4>();
@@ -41,9 +43,7 @@ pub(crate) fn pack(map: &MapBytes) -> Arc<MapData> {
     } else {
         None
     };
-    let Some(mut packed) = packed.filter(|p| p.len() < map.len() / 10 * 9) else {
-        return map.data().clone();
-    };
+    let mut packed = packed.filter(|p| p.len() < map.len() / 10 * 9)?;
     packed.shrink_to_fit();
     let data = Arc::new(MapData::packed(map, packed));
     let mut shelf = shelf();
@@ -51,7 +51,7 @@ pub(crate) fn pack(map: &MapBytes) -> Arc<MapData> {
         shelf.retain(|_, m| m.strong_count() > 0);
     }
     shelf.insert(key, Arc::downgrade(&data));
-    data
+    Some(data)
 }
 
 pub(crate) fn unpack(packed: &[u8], len: usize) -> Vec<u8> {
@@ -84,6 +84,13 @@ mod tests {
         b.pack();
         c.pack();
         assert!(b.shares(&a) && !c.shares(&a));
+        // So are the clones of a map that is not packed itself, without
+        // another look at the texels; a write forgets what was packed.
+        let (mut d, mut e) = (raw.clone(), raw.clone());
+        d.pack();
+        assert!(d.shares(&a) && raw.data().twin_ready());
+        e[0] = 9;
+        assert!(!e.data().twin_ready());
         // Writing unpacks a copy of its own.
         b[0] = 200;
         assert!(!b.shares(&a) && b[0] == 200 && b != a);
