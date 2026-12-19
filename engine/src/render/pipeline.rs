@@ -258,6 +258,11 @@ fn shade_surface_ao(
     } else {
         light.gi = vec4<f32>(0.0);
     }
+    // Beyond the probes the light from below is the open ground's: none
+    // of the sun's where the ground under the point lies in shade.
+    if light.gi.a < 1.0 && n.y < 0.5 {
+        light.sky_down *= ground_light_from_below(world_p, light.dir);
+    }
     let v = normalize(u.eye - world_p);
     light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag_xy);
     if dbg(128u) {

@@ -556,6 +556,9 @@ fn fs_land(in: VsOut) -> @location(0) vec4<f32> {
     // sky_up.w carries this view's AO strength.
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w);
     light.gi = gi_irradiance(in.world_p, n);
+    if light.gi.a < 1.0 && n.y < 0.5 {
+        light.sky_down *= ground_light_from_below(in.world_p, l);
+    }
     if layers.inv_tile_b.y > 0.5 && in.wet < 0.5 {
         let surf = ground_surface(in, n, grads);
         light.ao *= surf.orh.x;
