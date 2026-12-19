@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.431 (2026-12-19)
+
+- Exposed rock takes a cap: turf on the level top of a tunnel roof or a bed in the air (GroundLayers::with_rock_cap)
+
 ## 0.430 (2026-12-19)
 
 - Half a gigabyte less RAM for games with a painted ground: its texture sets go to the card in portions, and packing a map is one pass instead of one per mip level (the graphics driver keeps what it once set aside for either)
