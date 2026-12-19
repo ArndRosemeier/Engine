@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.432 (2026-12-19)
+
+- Try a game as on a small card: Settings::vram_budget_mib (or ENGINE_VRAM_BUDGET_MIB) makes the engine save video memory against that budget. Each placed copy of a mesh takes 64 bytes on the card instead of 96 (same picture).
+
 ## 0.431 (2026-12-19)
 
 - Exposed rock takes a cap: turf on the level top of a tunnel roof or a bed in the air (GroundLayers::with_rock_cap)

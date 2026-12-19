@@ -29,10 +29,38 @@ impl World {
         }
     }
 
-    pub(crate) fn set_gpu_census(&mut self, gpu: GpuCensus) {
+    pub(crate) fn set_gpu_census(&mut self, mut gpu: GpuCensus) {
+        (gpu.vram_used_mib, gpu.vram_budget_mib) = self.memory_budget.effective(
+            gpu.vram_used_mib,
+            gpu.vram_budget_mib,
+            gpu.buffer_mib + gpu.all_texture_mib,
+        );
         self.memory_budget
             .sample(gpu.vram_used_mib, gpu.vram_budget_mib);
         self.gpu_census = gpu;
+    }
+
+    /// Save video memory as if the card had only this much (MiB), when the
+    /// driver's own budget is larger: detail leaves the card at 85 % of it,
+    /// as on a card of that size. `None` goes back to the driver's budget.
+    /// `ENGINE_VRAM_BUDGET_MIB` overrides it (to try a game as on a 4 or
+    /// 6 GB card). Also [`Settings::vram_budget_mib`](crate::Settings).
+    pub fn set_vram_budget_mib(&mut self, mib: Option<u32>) -> EngineResult<()> {
+        if mib == Some(0) {
+            return Err(EngineError::InvalidValue(
+                "a video memory budget of 0 MiB".into(),
+            ));
+        }
+        self.memory_budget.cap_mib = crate::env::number::<u64>("ENGINE_VRAM_BUDGET_MIB")
+            .filter(|&m| m > 0)
+            .or(mib.map(u64::from));
+        Ok(())
+    }
+
+    /// The video memory budget the game set, or the environment's
+    /// (`ENGINE_VRAM_BUDGET_MIB`), in MiB.
+    pub fn vram_budget_mib(&self) -> Option<u64> {
+        self.memory_budget.cap_mib
     }
 
     /// Current driver pressure, after smoothing. No driver budget means Normal.

@@ -2335,6 +2335,13 @@ can change the actual cost.
   target allow a step back up. The stronger of memory and FPS reductions wins.
   Turning off target FPS leaves the distance and memory policies in place.
 
+**Trying a small card on a big one:** `Settings::vram_budget_mib(4096)` (or
+`world.set_vram_budget_mib(Some(4096))`, or `ENGINE_VRAM_BUDGET_MIB=4096` for
+one run) makes the engine save against that budget where the driver's own is
+larger, so a 12 GB card behaves like a 4 GB one. Without a driver budget the
+engine's own count of what it holds on the card stands in for the driver's.
+The `gpu memory` line (`ENGINE_FRAME_STATS=1`) says "saving as on a N MiB card".
+
 `world.texture_mip_drop()` is the requested reduction (0–2 levels). Power-of-two
 ground arrays go down to 256 px and character maps to 128 px, with smaller
 sources left alone. Ground arrays give up their largest levels one array at a
@@ -2905,6 +2912,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_DOF=0\|1` | Depth of field off whatever the game asked, or on with the defaults (auto focus) |
 | `ENGINE_MOTION_BLUR=0\|1` | Motion blur off whatever the game asked, or on with the defaults |
 | `ENGINE_PRESENT_MODE` | `fifo` (default, vsync), `fifo-relaxed`, `mailbox` or `immediate` (uncapped, to see the real frame rate) |
+| `ENGINE_VRAM_BUDGET_MIB=4096` | Save video memory as on a card of that size (`Settings::vram_budget_mib`): try a small card on a big one |
 | `ENGINE_FRAME_STATS=1` | Print frame-time statistics every 2 s (average, worst, spread: judges smoothness) |
 | `ENGINE_SMOOTH_DT=0` | Hand the raw frame time to `frame.dt` (by default it is smoothed so motion does not shake) |
 | `ENGINE_RENDER_THREAD=0\|1` | Draw every frame in step on the game thread whatever the game asked (`0`), or on the drawing thread beside the game (`1`), also in verify, screenshot and fixed-step runs, which otherwise never use it ("Quality and performance", drawing beside the game). A verify report counts the frames drawn that way in `drawn_beside` |

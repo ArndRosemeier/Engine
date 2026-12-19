@@ -720,10 +720,14 @@ struct DrawArgs {
 };
 
 struct Instance {
-    model: mat4x4<f32>,
-    tint: vec4<f32>,
+    // The model matrix's top three rows (`InstanceRaw::rows`).
+    r0: vec4<f32>,
+    r1: vec4<f32>,
+    r2: vec4<f32>,
+    // Tint as four half floats.
+    tint: vec2<u32>,
     // extra.x holds the material-table slot (`InstanceRaw::material`).
-    extra: vec4<u32>,
+    extra: vec2<u32>,
 };
 
 struct BatchDesc {
@@ -826,7 +830,7 @@ fn compact(
         return;
     }
     var inst = src[job.source + i];
-    let model = inst.model;
+    let model = instance_model(inst.r0, inst.r1, inst.r2);
     let scale = max(
         length(model[0].xyz),
         max(length(model[1].xyz), length(model[2].xyz)),
@@ -983,7 +987,9 @@ impl MegaInstances {
         let build = |label: &str, src: String, entry: &str, layouts: &[&wgpu::BindGroupLayout]| {
             let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    format!("{}{src}", crate::mesh::INSTANCE_MODEL_WGSL).into(),
+                ),
             });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -2467,9 +2473,10 @@ mod tests {
     #[test]
     fn mega_cull_shaders_validate() {
         let plain = MEGA_CULL_SHADER.replace("EXTRA_TEST", "");
-        super::super::assert_valid_wgsl(&plain);
+        let model = crate::mesh::INSTANCE_MODEL_WGSL;
+        super::super::assert_valid_wgsl(&format!("{model}{plain}"));
         let hiz = format!(
-            "{}{HIZ_BINDINGS}{}",
+            "{model}{}{HIZ_BINDINGS}{}",
             MEGA_CULL_SHADER.replace("EXTRA_TEST", HIZ_TEST),
             super::super::occlusion::BOX_TEST_WGSL
         );

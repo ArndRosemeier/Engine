@@ -291,7 +291,7 @@ impl GpuMesh {
             mesh_solid_depth,
             shadow_lod,
         } = mesh;
-        let instances_solid_depth = instances.iter().all(|i| i.tint[3] >= 0.999);
+        let instances_solid_depth = instances.iter().all(|i| i.alpha() >= 0.999);
         let instance_slots = arenas
             .instances
             .alloc(device, queue, instances, instances.len());
@@ -445,7 +445,7 @@ impl GpuMesh {
             );
         }
         self.instance_count = instances.len();
-        self.instances_solid_depth = instances.iter().all(|i| i.tint[3] >= 0.999);
+        self.instances_solid_depth = instances.iter().all(|i| i.alpha() >= 0.999);
         self.bounds = spread_over(self.local_bounds, instances);
         self.world_box = box_over(self.local_box, instances);
         reallocated
@@ -457,7 +457,7 @@ fn spread_over(local: Option<Bounds>, instances: &[InstanceRaw]) -> Option<Bound
     let local = local?;
     instances
         .iter()
-        .map(|i| local.transformed(Mat4::from_cols_array_2d(&i.model)))
+        .map(|i| local.transformed(i.model()))
         .reduce(Bounds::union)
 }
 
@@ -466,7 +466,7 @@ fn box_over(local: Option<Aabb>, instances: &[InstanceRaw]) -> Option<Aabb> {
     let local = local?;
     instances
         .iter()
-        .map(|i| local.transformed(Mat4::from_cols_array_2d(&i.model)))
+        .map(|i| local.transformed(i.model()))
         .reduce(Aabb::union)
 }
 

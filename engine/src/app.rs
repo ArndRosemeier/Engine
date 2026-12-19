@@ -456,6 +456,11 @@ impl App {
                             v.used * 100 / v.budget.max(1)
                         ))
                         .unwrap_or_default()
+                            + &self
+                                .world
+                                .vram_budget_mib()
+                                .map(|cap| format!(", saving as on a {cap} MiB card"))
+                                .unwrap_or_default()
                     );
                     let (parked, parked_vertices) = self.world.lod_parked();
                     eprintln!(
