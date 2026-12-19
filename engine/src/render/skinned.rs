@@ -29,7 +29,7 @@ pub struct SkinnedVertex {
     pub uv: [f32; 2],
     pub joints: [u16; 4],
     pub weights: [f32; 4],
-    /// Row of this vertex in the model's morph table, or [`NO_MORPH`].
+    /// Its first entry in the model's morph table, or [`NO_MORPH`].
     pub morph: u32,
 }
 
@@ -327,17 +327,17 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
     let v = src[i];
     var p = vec3<f32>(v.px, v.py, v.pz);
     var n = vec3<f32>(v.nx, v.ny, v.nz);
-    let mcount = params.info.y;
-    if v.morph != 0xffffffffu && mcount > 0u {
-        let base = v.morph * mcount;
-        for (var t = 0u; t < mcount; t++) {
+    if v.morph != 0xffffffffu && params.info.y > 0u {
+        // The targets that move this vertex, one entry each (`morph_table`).
+        let after = morph_table[v.morph].w >> 16u;
+        for (var k = 0u; k <= after; k++) {
+            let d = morph_table[v.morph + k];
+            let t = d.y >> 16u;
             let w = params.morph_w[t >> 2u][t & 3u];
-            if w == 0.0 {
-                continue;
+            if w != 0.0 {
+                p += w * vec3<f32>(unpack2x16float(d.x), unpack2x16float(d.y).x);
+                n += w * vec3<f32>(unpack2x16float(d.z), unpack2x16float(d.w).x);
             }
-            let d = morph_table[base + t];
-            p += w * vec3<f32>(unpack2x16float(d.x), unpack2x16float(d.y).x);
-            n += w * vec3<f32>(unpack2x16float(d.z), unpack2x16float(d.w).x);
         }
     }
     let j0 = v.joints & 0xffu;
@@ -433,57 +433,65 @@ fn pack_half2(a: f32, b: f32) -> u32 {
     f16_bits(a) as u32 | (f16_bits(b) as u32) << 16
 }
 
-/// A model's morph table: the rows of each mesh's vertices (one row per
-/// vertex some target moves, [`NO_MORPH`] for the rest) and the table, one
-/// `[u32; 4]` per row and target.
-pub fn morph_table(model: &AnimatedModel) -> (Vec<Vec<u32>>, Vec<[u32; 4]>) {
+/// One target's pull on one vertex: position and normal offset in half
+/// floats, with the target in the spare half beside `z` and the number of
+/// this vertex's entries after this one in the half beside the normal's `z`.
+pub type MorphEntry = [u32; 4];
+
+/// Entries of the same vertex after this one.
+pub fn morph_entries_left(entry: &MorphEntry) -> usize {
+    (entry[3] >> 16) as usize
+}
+
+/// A model's morph table: per mesh the first entry of each vertex (or
+/// [`NO_MORPH`]), and the entries. Only what moves has one: a face has some
+/// fifty targets and each moves a small part of it, so a full row for every
+/// vertex was mostly zeros (hundreds of megabytes for a town's people).
+pub fn morph_table(model: &AnimatedModel) -> (Vec<Vec<u32>>, Vec<MorphEntry>) {
     let targets = model.morph_targets.len();
-    let mut rows: Vec<Vec<u32>> = Vec::with_capacity(model.meshes.len());
-    let mut table: Vec<[u32; 4]> = Vec::new();
-    let mut next = 0u32;
+    let mut firsts: Vec<Vec<u32>> = Vec::with_capacity(model.meshes.len());
+    let mut table: Vec<MorphEntry> = Vec::new();
     for mesh in &model.meshes {
-        let mut mine = vec![NO_MORPH; mesh.positions.len()];
-        if targets == 0 || mesh.morphs.is_empty() {
-            rows.push(mine);
-            continue;
-        }
-        for m in &mesh.morphs {
-            for &v in &m.vertices {
-                if let Some(r) = mine.get_mut(v as usize).filter(|r| **r == NO_MORPH) {
-                    *r = next;
-                    next += 1;
+        let mut first = vec![NO_MORPH; mesh.positions.len()];
+        let mut moves = Vec::with_capacity(mesh.morphs.iter().map(|m| m.vertices.len()).sum());
+        for m in mesh.morphs.iter().filter(|m| m.target < targets) {
+            for (k, &v) in m.vertices.iter().enumerate() {
+                if (v as usize) < first.len() {
+                    let n = m.normals.get(k).copied().unwrap_or_default();
+                    moves.push((v, m.target, m.positions[k], n));
                 }
             }
         }
-        let mut offsets =
-            vec![(glam::Vec3::ZERO, glam::Vec3::ZERO); next as usize * targets - table.len()];
-        let base = table.len();
-        for m in &mesh.morphs {
-            for (k, &v) in m.vertices.iter().enumerate() {
-                let Some(&row) = mine.get(v as usize) else {
-                    continue;
-                };
-                let i = row as usize * targets + m.target - base;
-                offsets[i].0 += m.positions[k];
-                offsets[i].1 += m.normals.get(k).copied().unwrap_or_default();
+        moves.sort_by_key(|&(v, target, ..)| (v, target));
+        moves.dedup_by(|again, kept| {
+            let same = (again.0, again.1) == (kept.0, kept.1);
+            if same {
+                kept.2 += again.2;
+                kept.3 += again.3;
+            }
+            same
+        });
+        moves.retain(|(_, _, p, n)| *p != glam::Vec3::ZERO || *n != glam::Vec3::ZERO);
+        for of_one in moves.chunk_by(|a, b| a.0 == b.0) {
+            first[of_one[0].0 as usize] = table.len() as u32;
+            for (k, (_, target, p, n)) in of_one.iter().enumerate() {
+                let left = (of_one.len() - 1 - k) as u32;
+                table.push([
+                    pack_half2(p.x, p.y),
+                    u32::from(f16_bits(p.z)) | (*target as u32) << 16,
+                    pack_half2(n.x, n.y),
+                    u32::from(f16_bits(n.z)) | left << 16,
+                ]);
             }
         }
-        table.extend(offsets.iter().map(|(p, n)| {
-            [
-                pack_half2(p.x, p.y),
-                pack_half2(p.z, 0.0),
-                pack_half2(n.x, n.y),
-                pack_half2(n.z, 0.0),
-            ]
-        }));
-        rows.push(mine);
+        firsts.push(first);
     }
-    (rows, table)
+    (firsts, table)
 }
 
 /// The morph table on the GPU (a 1-row zero table when the model has none, so
 /// the bind group is always complete).
-pub fn upload_morph_table(device: &wgpu::Device, table: &[[u32; 4]]) -> wgpu::Buffer {
+pub fn upload_morph_table(device: &wgpu::Device, table: &[MorphEntry]) -> wgpu::Buffer {
     let zero = [[0u32; 4]];
     let data = if table.is_empty() { &zero[..] } else { table };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1475,7 +1483,7 @@ pub struct SkinPrep {
     pub solid: Vec<bool>,
     /// Each mesh's coarser detail levels (see [`skin_lods`]).
     pub lods: Vec<Vec<Vec<u32>>>,
-    pub morph_table: Vec<[u32; 4]>,
+    pub morph_table: Vec<MorphEntry>,
     /// Per-source-vertex cloth skin-wrap bindings (empty when the model has no cloth).
     pub cloth_binds: Vec<ClothBind>,
     pub cloth_particles: u32,
@@ -2320,7 +2328,7 @@ mod tests {
     }
 
     #[test]
-    fn morph_table_rows_cover_moved_vertices() {
+    fn the_morph_table_holds_what_moves_and_nothing_else() {
         let m = |target, v: u32, y: f32| MeshMorph {
             target,
             vertices: vec![v].into(),
@@ -2332,11 +2340,13 @@ mod tests {
             &["a", "b"],
         );
         let (rows, table) = morph_table(&model);
-        // Vertex 2 gets row 0, vertex 0 row 1; vertex 1 moves with nothing.
-        assert_eq!(rows, vec![vec![1, NO_MORPH, 0]]);
-        assert_eq!(table.len(), 2 * 2);
-        let y = |row: usize, t: usize| half((table[row * 2 + t][0] >> 16) as u16);
-        assert_eq!((y(0, 0), y(0, 1), y(1, 0), y(1, 1)), (0.5, -0.25, 0.0, 1.0));
+        // Vertex 0 moves with target 1, vertex 2 with both, vertex 1 with none.
+        assert_eq!(rows, vec![vec![0, NO_MORPH, 1]]);
+        let entries: Vec<_> = table
+            .iter()
+            .map(|e| (e[1] >> 16, half((e[0] >> 16) as u16), morph_entries_left(e)))
+            .collect();
+        assert_eq!(entries, [(1, 1.0, 0), (0, 0.5, 1), (1, -0.25, 0)]);
         assert_eq!(half(table[0][2] as u16), 1.0, "normal offset x");
         // No morph targets: every vertex is NO_MORPH and the table is empty.
         let (rows, table) = morph_table(&crate::anim::tests::morph_model(Vec::new(), &[]));
