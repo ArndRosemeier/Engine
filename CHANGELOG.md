@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.438 (2026-12-19)
 
-- Ground in the land's shade throws up only the sky's light: beyond the light probes, the underside of a ledge high on a gorge's wall no longer glows in the colour of sunlit earth over a floor the sun never reaches (ground_light_from_below, on the land's top map)
+- Less video memory lost inside memory blocks: big buffers and textures get memory of their own, upload staging stays apart from lasting blocks, gaps are filled best-fit (village 1067 -> 772 MiB held for the same buffers and textures); the gpu memory line shows what the blocks hold
 
 ## 0.437 (2026-12-19)
 

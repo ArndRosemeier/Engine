@@ -433,7 +433,7 @@ impl App {
                     let vram = r.vram();
                     let (n_buf, buf, n_tex, tex, blocks) = r.hal_memory();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks{}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks of {} MiB{}",
                         meshes >> 20,
                         geometry >> 20,
                         crate::render::room_report(&r.geometry_room()),
@@ -449,6 +449,9 @@ impl App {
                             .unwrap_or_default(),
                         buf >> 20,
                         tex >> 20,
+                        // (Vulkan: the blocks less the buffers and
+                        // textures are the room lost in them.)
+                        gpu_alloc::device_memory_held() >> 20,
                         vram.map(|v| format!(
                             "; driver: {} of {} MiB budget ({}%)",
                             v.used >> 20,

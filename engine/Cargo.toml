@@ -34,6 +34,7 @@ flate2 = { workspace = true }
 wgpu = { workspace = true, features = ["counters"] }
 # Every live buffer and texture by label (Engine patch, third_party/README.md).
 wgpu-core = "25.0.2"
+gpu-alloc = "0.6.2"
 # Checks custom material shader code when it is added (same version wgpu uses).
 naga = { version = "25.0.1", features = ["wgsl-in"] }
 winit = { workspace = true }
