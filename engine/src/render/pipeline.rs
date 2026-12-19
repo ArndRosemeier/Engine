@@ -3094,7 +3094,10 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
 // space, so crater sides and tunnels never show stretched texture.
 @fragment
 fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
-    var n0 = normalize(in.world_n);
+    // Keep vegetation independent of both rock shading passes. One
+    // upward-facing triangle in a cliff is too small to grow a meadow.
+    let n_lie = normalize(in.world_n);
+    var n0 = n_lie;
     let p = in.world_p;
     let seed = in.surface2.y;
     // Pixel size in metres: noise octaves finer than that are skipped.
@@ -3117,15 +3120,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             n0 = normalize(mix(n0, outward * inverseSqrt(len2), 0.82 * min(1.0, in.uv.y)));
         }
     }
-    // What grows and lies on the ground follows the smooth lie of the land.
-    let n_lie = n0;
     // Rock is broken, not moulded: steep ground is shaded by the planes
     // of its own triangles, so a block shows a flat face and a corner an
     // edge. Rolling ground keeps the smooth normal.
     {
         let face = cross(dpx, dpy);
         let len2 = dot(face, face);
-        let steep = 1.0 - smoothstep(0.6, 0.85, n_lie.y);
+        let steep = 1.0 - smoothstep(0.6, 0.85, n0.y);
         if len2 > 1e-24 && steep > 0.0 {
             let outward = select(-face, face, dot(n0, face) > 0.0);
             n0 = normalize(mix(n0, outward * inverseSqrt(len2), 0.85 * steep));
@@ -3411,7 +3412,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 soil = mix(sward_soil(sward_far_map, gp.sward_far, p.xz) * far.w, soil, near.w);
             }
             // Like the blades: none on steep faces.
-            cover *= smoothstep(0.66, 0.8, n0.y) * (1.0 - dug) * (1.0 - snow_w);
+            cover *= sward_slope(n_lie) * (1.0 - dug) * (1.0 - snow_w);
             if cover > 0.001 {
                 // Under the blades the ground is the sward's dark floor; out where
                 // they thin it takes the sward's colour as the blades show it.
