@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.430 (2026-12-19)
+
+- Half a gigabyte less RAM for games with a painted ground: its texture sets go to the card in portions, and packing a map is one pass instead of one per mip level (the graphics driver keeps what it once set aside for either)
+
 ## 0.429 (2026-12-19)
 
 - Worlds need far less memory: a mesh point takes 48 bytes on the card instead of 88 and names its surface in a table, maps are packed in RAM, and copies of meshes and maps that are seldom read lie in a temporary file (`ENGINE_SPILL=0` keeps them in RAM). A big town takes about 8 GB instead of 25, and 4 GB on the card instead of 9.

@@ -69,6 +69,38 @@ impl UploadBudget {
     }
 }
 
+/// What a big upload may have on its way to the card at once.
+const PORTION_BYTES: usize = 32 << 20;
+
+/// Sends a big upload in portions, each on the card before the next one is
+/// written. What is written waits in staging memory, and the driver never
+/// gives back the most it ever set aside for that: a game's ground (26
+/// texture sets, 416 MB before packing) written at once cost as much RAM for
+/// as long as the game ran. It waits for the card, so it is for uploads
+/// behind a loading screen or at start.
+#[derive(Debug, Default)]
+pub(crate) struct Portions {
+    waiting: usize,
+}
+
+impl Portions {
+    /// Call before each write of `bytes`.
+    pub(crate) fn before(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: usize) {
+        if self.full(bytes) {
+            queue.submit([]);
+            // (A lost device is reported by the frame's own submit.)
+            let _ = device.poll(wgpu::PollType::Wait);
+        }
+    }
+
+    /// Counts `bytes`; whether what waits has to go first.
+    fn full(&mut self, bytes: usize) -> bool {
+        let full = self.waiting > 0 && self.waiting + bytes > PORTION_BYTES;
+        self.waiting = if full { bytes } else { self.waiting + bytes };
+        full
+    }
+}
+
 /// Where the time of putting maps on the card went, for the trace and the
 /// hitch log (`maps.write`, `maps.mips`, `maps.pack`; `maps.submits` is the
 /// part of the last two spent handing the work to the GPU).
@@ -174,6 +206,18 @@ impl<H> MapWarmUp<H> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards the RAM a big upload costs for good.
+    #[test]
+    fn a_big_upload_goes_in_portions() {
+        let mut portions = Portions::default();
+        let level = 4 << 20;
+        let sent = (0..104).filter(|_| portions.full(level)).count();
+        assert_eq!(sent, 12, "416 MB, 32 at a time, the last with the frame");
+        // One bigger than a portion goes by itself.
+        assert!(portions.full(PORTION_BYTES * 2) && portions.full(1));
+        assert!(!Portions::default().full(PORTION_BYTES * 2));
+    }
 
     /// A store where a map costs one millisecond to put up.
     #[derive(Default)]
