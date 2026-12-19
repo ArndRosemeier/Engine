@@ -875,6 +875,7 @@ pub(crate) struct MegaBatchGpuHandles {
     pub albedo: Option<wgpu::BindGroup>,
     pub vertex: wgpu::Buffer,
     pub index: wgpu::Buffer,
+    pub index_format: wgpu::IndexFormat,
 }
 
 /// Statistics returned by [`MegaInstances::dispatch`].
@@ -1473,6 +1474,7 @@ impl MegaInstances {
                         pipe,
                         vertex: handles.vertex,
                         index: handles.index,
+                        index_format: handles.index_format,
                         instances: self.dst_buf.clone(),
                         source: GroupArgs::Mega,
                         offset: u64::from(s.start) * INDIRECT_STRIDE,

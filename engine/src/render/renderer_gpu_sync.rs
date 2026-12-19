@@ -295,6 +295,7 @@ impl Renderer {
                 bind: bind.clone(),
                 vertex: gpu.vertex_buf.clone(),
                 index: gpu.index_buf.clone(),
+                index_format: gpu.index_format,
                 instances: gpu.instance_buf.clone(),
             },
             mesh: occlusion::CandidateMesh {
@@ -367,7 +368,7 @@ impl Renderer {
                     (Some(b), Some(slot)) => (0, b.table.repeats(slot) as u64),
                     _ => (1, albedo.map_or(0, |t| t.0)),
                 };
-                (texture, gpu.geometry.page, gpu.instance_page())
+                (texture, gpu.geometry.draw_page(), gpu.instance_page())
             });
         }
         ids
@@ -476,7 +477,7 @@ impl Renderer {
                 .and_then(|e| e.albedo)
                 .filter(|tid| self.gpu_mesh_albedo.contains_key(tid))
                 .map_or(0, |tid| tid.0 + 1);
-            let key: Key = (albedo_key, gpu.geometry.page, target.page());
+            let key: Key = (albedo_key, gpu.geometry.draw_page(), target.page());
             groups
                 .entry(key)
                 .or_insert_with(|| {
@@ -736,6 +737,7 @@ impl Renderer {
                 albedo: albedo.cloned(),
                 vertex: gpu.vertex_buf.clone(),
                 index: gpu.index_buf.clone(),
+                index_format: gpu.index_format,
                 instances: gpu.instance_buf.clone(),
             },
             bounds,
@@ -982,7 +984,7 @@ impl Renderer {
                 bundle.set_bind_group(1, &material.bind_group, &[]);
                 bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
                 bundle.set_vertex_buffer(1, gpu.instance_slice());
-                bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                bundle.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
                 bundle.draw_indexed(
                     gpu.indices(0..opaque_index_count),
                     gpu.base_vertex,
@@ -1134,7 +1136,7 @@ impl Renderer {
                 solid_depth,
                 bindless,
                 bind_key,
-                geom_page: gpu.geometry.page,
+                geom_page: gpu.geometry.draw_page(),
                 material_slot,
                 visible: entity_in_space(&self.draw_records, sc, prototype, space),
                 centre: local.centre.into(),
@@ -1183,6 +1185,7 @@ impl Renderer {
                     albedo: Some(albedo.clone()),
                     vertex: gpu.vertex_buf.clone(),
                     index: gpu.index_buf.clone(),
+                    index_format: gpu.index_format,
                 }
             },
         );

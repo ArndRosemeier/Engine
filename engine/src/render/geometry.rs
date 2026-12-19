@@ -36,15 +36,37 @@ const FIRST_PAGE_BYTES: u64 = 1 << 20;
 const MAX_PAGE_BYTES: u64 = 16 << 20;
 
 const VERTEX_SIZE: u64 = std::mem::size_of::<GpuVertex>() as u64;
-const INDEX_SIZE: u64 = std::mem::size_of::<u32>() as u64;
+/// Most meshes have fewer points than a 16-bit index counts: their indices
+/// take two bytes each. A page holds meshes of both sizes; a multi-draw
+/// binds the page with one format, so draws are grouped by
+/// [`GpuGeometry::draw_page`], which tells the two apart.
+const SHORT_INDEX: u64 = 2;
+const WIDE_INDEX: u64 = 4;
+const _: () = assert!(VERTEX_SIZE.is_multiple_of(WIDE_INDEX));
+
+/// Whether a mesh of `vertices` points needs 32-bit indices.
+pub(crate) fn needs_wide_indices(vertices: usize) -> bool {
+    vertices > usize::from(u16::MAX) + 1
+}
+
+fn index_size(wide: bool) -> u64 {
+    if wide {
+        WIDE_INDEX
+    } else {
+        SHORT_INDEX
+    }
+}
+
 /// Indices in the room of one vertex: pages count in vertices, so a mesh's
 /// vertices and its indices both start on a whole number of their own.
-const INDICES_PER_UNIT: u64 = VERTEX_SIZE / INDEX_SIZE;
-const _: () = assert!(VERTEX_SIZE.is_multiple_of(INDEX_SIZE));
+fn indices_per_unit(wide: bool) -> u64 {
+    VERTEX_SIZE / index_size(wide)
+}
 
-/// Units of a page a mesh takes: its vertices, then its indices.
-fn units(vertices: u64, indices: u64) -> u64 {
-    vertices + indices.div_ceil(INDICES_PER_UNIT)
+/// Units of a page a mesh takes: its vertices, then its indices (16-bit
+/// ones padded to a whole four bytes, as the card copies in fours).
+fn units(vertices: u64, indices: u64, wide: bool) -> u64 {
+    vertices + indices.next_multiple_of(2).div_ceil(indices_per_unit(wide))
 }
 
 /// Best-fit range allocator with coalescing frees: the smallest hole that
@@ -200,11 +222,12 @@ impl Pages {
     /// it: emptier ones then run out of meshes and go back to the device.
     fn find(&mut self, group: u64, len: u64) -> Option<(usize, Range<u64>)> {
         for wanted in [group, SPARE_GROUP] {
+            let fits = |p: &&Page| p.group == wanted;
             let mut pages: Vec<(u64, usize)> = self
                 .pages
                 .iter()
                 .enumerate()
-                .filter_map(|(at, p)| Some((at, p.as_ref().filter(|p| p.group == wanted)?)))
+                .filter_map(|(at, p)| Some((at, p.as_ref().filter(fits)?)))
                 .map(|(at, p)| (p.room.capacity - p.room.used(), at))
                 .filter(|(free, _)| *free >= len)
                 .collect();
@@ -299,9 +322,20 @@ pub(crate) struct GpuGeometry {
     pub first_index: u32,
     pub vertex_count: u32,
     pub index_count: u32,
+    /// Bind `index_buf` with this: 16-bit for meshes of up to 65,536
+    /// points, else 32-bit.
+    pub index_format: wgpu::IndexFormat,
     /// Keeps the surfaces its vertices name in the shared table.
     _rows: Arc<RowLease>,
     pages: Arc<Mutex<Pages>>,
+}
+
+impl GpuGeometry {
+    /// Its page and index size together: draws of one draw page can go out
+    /// in one multi-draw (the page bound once, with one index format).
+    pub fn draw_page(&self) -> u32 {
+        self.page.wrapping_mul(2) + u32::from(self.index_format == wgpu::IndexFormat::Uint32)
+    }
 }
 
 impl Drop for GpuGeometry {
@@ -314,7 +348,8 @@ impl Drop for GpuGeometry {
             return;
         };
         let at = self.base_vertex as u64;
-        let len = units(self.vertex_count.into(), self.index_count.into());
+        let wide = self.index_format == wgpu::IndexFormat::Uint32;
+        let len = units(self.vertex_count.into(), self.index_count.into(), wide);
         p.room.release(at..at + len);
         if p.room.is_empty() {
             pages.trim(page);
@@ -355,15 +390,18 @@ impl GeometryArena {
                 first_index: 0,
                 vertex_count: 0,
                 index_count: 0,
+                index_format: wgpu::IndexFormat::Uint16,
                 _rows: rows,
                 pages: self.pages.clone(),
             });
         }
-        let len = units(vlen, ilen);
+        let wide = needs_wide_indices(vertices.len());
+        let len = units(vlen, ilen, wide);
         let (at, range) = match pages.find(group, len) {
             Some(found) => found,
             None => {
-                let page = new_page(device, page_room(pages.next_bytes(group), len), group);
+                let room = page_room(pages.next_bytes(group), len);
+                let page = new_page(device, room, group);
                 let at = match pages.pages.iter().position(Option::is_none) {
                     Some(free) => {
                         pages.pages[free] = Some(page);
@@ -379,7 +417,7 @@ impl GeometryArena {
             }
         };
         let p = pages.pages[at].as_ref().expect("allocated page is live");
-        let first_index = (range.start + vlen) * INDICES_PER_UNIT;
+        let first_index = (range.start + vlen) * indices_per_unit(wide);
         if !vertices.is_empty() {
             queue.write_buffer(
                 &p.buf,
@@ -388,11 +426,18 @@ impl GeometryArena {
             );
         }
         if !indices.is_empty() {
-            queue.write_buffer(
-                &p.buf,
-                first_index * INDEX_SIZE,
-                bytemuck::cast_slice(indices),
-            );
+            let at = first_index * index_size(wide);
+            if wide {
+                queue.write_buffer(&p.buf, at, bytemuck::cast_slice(indices));
+            } else {
+                // Padded to a whole four bytes; the pad is never drawn.
+                let mut short: Vec<u16> = Vec::with_capacity(indices.len() + 1);
+                short.extend(indices.iter().map(|&i| i as u16));
+                if short.len() % 2 == 1 {
+                    short.push(0);
+                }
+                queue.write_buffer(&p.buf, at, bytemuck::cast_slice(&short));
+            }
         }
         Arc::new(GpuGeometry {
             vertex_buf: p.buf.clone(),
@@ -402,6 +447,11 @@ impl GeometryArena {
             first_index: u32::try_from(first_index).expect("index offset exceeds u32"),
             vertex_count: u32::try_from(vlen).expect("vertex count exceeds u32"),
             index_count: u32::try_from(ilen).expect("index count exceeds u32"),
+            index_format: if wide {
+                wgpu::IndexFormat::Uint32
+            } else {
+                wgpu::IndexFormat::Uint16
+            },
             _rows: rows,
             pages: self.pages.clone(),
         })
@@ -644,9 +694,10 @@ mod tests {
             (MAX_PAGE_BYTES, 10, 3_000_000),
             (MAX_PAGE_BYTES, 1_000_000, 10),
         ] {
-            let len = units(v, i);
+            let wide = needs_wide_indices(v as usize);
+            let len = units(v, i, wide);
             let room = page_room(bytes, len);
-            assert!(room >= len && len * VERTEX_SIZE >= v * VERTEX_SIZE + i * INDEX_SIZE);
+            assert!(room >= len && len * VERTEX_SIZE >= v * VERTEX_SIZE + i * index_size(wide));
             // (A mesh past the biggest page has one of its own size.)
             let size = page_bytes(room * VERTEX_SIZE);
             assert!(
@@ -654,6 +705,16 @@ mod tests {
                 "{size}"
             );
         }
+    }
+
+    #[test]
+    fn small_meshes_take_half_the_room_for_their_indices() {
+        // 1,000 points and 6,000 indices: 16-bit indices fill 250 units.
+        assert_eq!(units(1000, 6000, false), 1250);
+        assert_eq!(units(1000, 6000, true), 1500);
+        // An odd count is padded to a whole four bytes, inside its units.
+        assert_eq!(units(10, 3, false), 11);
+        assert!(!needs_wide_indices(65_536) && needs_wide_indices(65_537));
     }
 
     #[test]

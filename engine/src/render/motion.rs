@@ -368,7 +368,7 @@ impl Renderer {
             for (id, row) in &rigid_draws {
                 let gpu = &self.gpu_meshes[id];
                 pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
-                pass.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
                 let first = gpu.first_index;
                 pass.draw_indexed(
                     first..first + gpu.opaque_index_count as u32,
@@ -421,7 +421,7 @@ impl Renderer {
                     }
                     pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                     pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
-                    pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
                     self.late_draws
                         .draw_skin(&mut pass, id, i, mesh.level(level));
                 }
@@ -441,7 +441,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
                 pass.set_vertex_buffer(1, gpu.deformed_prev_slice(mesh));
                 pass.set_vertex_buffer(2, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
                 self.late_draws
                     .draw_skin(&mut pass, id, i, mesh.level(level));
             }

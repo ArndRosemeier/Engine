@@ -142,6 +142,8 @@ pub struct GpuMesh {
     pub vertex_buf: wgpu::Buffer,
     /// The arena page's index buffer: draw with [`Self::indices`].
     pub index_buf: wgpu::Buffer,
+    /// The format to bind `index_buf` with (16-bit for most meshes).
+    pub index_format: wgpu::IndexFormat,
     /// Where this mesh's vertices start in `vertex_buf`.
     pub base_vertex: i32,
     /// Where this mesh's indices start in `index_buf`.
@@ -298,6 +300,7 @@ impl GpuMesh {
         Self {
             vertex_buf: geometry.vertex_buf.clone(),
             index_buf: geometry.index_buf.clone(),
+            index_format: geometry.index_format,
             base_vertex: geometry.base_vertex,
             first_index: geometry.first_index,
             geometry,

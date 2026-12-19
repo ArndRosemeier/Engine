@@ -327,6 +327,7 @@ impl Renderer {
             pipe: MultiPipe,
             vertex: wgpu::Buffer,
             index: wgpu::Buffer,
+            index_format: wgpu::IndexFormat,
             instances: wgpu::Buffer,
         }
         let table = self.bindless.as_ref().map(|b| &b.table);
@@ -349,13 +350,14 @@ impl Renderer {
                         } else {
                             (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
                         };
-                        let key: Key = (pipe, bind_key, d.gpu.geometry.page, target.page());
+                        let key: Key = (pipe, bind_key, d.gpu.geometry.draw_page(), target.page());
                         let at = *culled_index.entry(key).or_insert_with(|| {
                             culled_binds.push(GroupBinds {
                                 albedo: albedo.cloned(),
                                 pipe,
                                 vertex: d.gpu.vertex_buf.clone(),
                                 index: d.gpu.index_buf.clone(),
+                                index_format: d.gpu.index_format,
                                 instances: target.compact_at().0.clone(),
                             });
                             culled_rows.push(Vec::new());
@@ -379,13 +381,14 @@ impl Renderer {
             } else {
                 (MultiPipe::Plain, d.albedo_key, Some(d.albedo))
             };
-            let key: Key = (pipe, bind_key, g.geometry.page, g.instance_page());
+            let key: Key = (pipe, bind_key, g.geometry.draw_page(), g.instance_page());
             let at = *index.entry(key).or_insert_with(|| {
                 binds.push(GroupBinds {
                     albedo: albedo.cloned(),
                     pipe,
                     vertex: g.vertex_buf.clone(),
                     index: g.index_buf.clone(),
+                    index_format: g.index_format,
                     instances: g.instance_buf.clone(),
                 });
                 direct.push(Vec::new());
@@ -413,6 +416,7 @@ impl Renderer {
                 pipe: b.pipe,
                 vertex: b.vertex.clone(),
                 index: b.index.clone(),
+                index_format: b.index_format,
                 instances: b.instances.clone(),
                 source,
                 offset,
@@ -449,6 +453,7 @@ impl Renderer {
                     pipe: b.pipe,
                     vertex: b.vertex.clone(),
                     index: b.index.clone(),
+                    index_format: b.index_format,
                     instances: b.instances.clone(),
                     source: GroupArgs::Culled,
                     offset: u64::from(run[0]) * stride,
@@ -932,7 +937,7 @@ impl Renderer {
                     continue;
                 }
                 pass.set_vertex_buffer(0, gpu.deformed_cur_slice(mesh));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
                 self.late_draws.draw_skin(pass, *id, i, mesh.level(level));
             }
         }

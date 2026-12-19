@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.433 (2026-12-19)
+
+- Triangle lists take half the room: meshes and character parts of up to 65,536 points keep 16-bit indices on the card (same picture).
+
 ## 0.432 (2026-12-19)
 
 - Try a game as on a small card: Settings::vram_budget_mib (or ENGINE_VRAM_BUDGET_MIB) makes the engine save video memory against that budget. Each placed copy of a mesh takes 64 bytes on the card instead of 96 (same picture).
