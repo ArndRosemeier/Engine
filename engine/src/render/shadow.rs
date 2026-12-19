@@ -352,6 +352,10 @@ pub const SHADOW_EVAL_WGSL: &str = concat!(
 // this false: the occlusion texture describes what lies behind them.
 override SCENE_AO: bool = true;
 
+// Of the light that open ground gets by day, about this share is the
+// sky's: what ground in the shade still throws up.
+const GROUND_SKY_SHARE: f32 = 0.2;
+
 // The land's top at `xz` where the scene knows it (a streamed world with
 // caves: a coarse map that is never above the real ground), else far below
 // everything.
@@ -372,6 +376,41 @@ fn under_land_at(p: vec3<f32>) -> f32 {
 // so a cliff face reads the low ground in front of it and stays in the open.
 fn under_land(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return under_land_at(p + n * shadow.gi_spacing);
+}
+
+// How much of the light the open ground throws up reaches `p` from below,
+// where the scene knows the land's top: 1 over ground the light shines on,
+// the sky's share alone over ground that lies in the shade of the land
+// (the floor of a gorge, the foot of a scarp that faces away from the sun).
+// For light beyond the probes, which takes the ground under every point
+// for lit: without it the underside of every ledge high on a gorge's wall
+// glows in the colour of sunlit earth, over a floor the sun never reaches.
+// `to_light` points at the sun or the moon. Four steps toward it from the
+// ground under the point; the land's top is coarse and never above the
+// real ground, so a wall hides the light a little late, not early.
+fn ground_light_from_below(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
+    if (shadow.flags & 64u) == 0u {
+        return 1.0;
+    }
+    let top = land_top(p.xz);
+    if top < -9000.0 {
+        return 1.0;
+    }
+    let ground = min(top, p.y);
+    let flat = length(to_light.xz);
+    if to_light.y <= 0.0 || flat < 1e-4 {
+        return 1.0;
+    }
+    let way = to_light.xz / flat;
+    let climb = to_light.y / flat;
+    var lit = 1.0;
+    var reach = 8.0;
+    for (var i = 0; i < 4; i++) {
+        let over = land_top(p.xz + way * reach) - (ground + climb * reach);
+        lit = min(lit, 1.0 - smoothstep(0.0, 6.0, over));
+        reach *= 2.8;
+    }
+    return mix(GROUND_SKY_SHARE, 1.0, lit);
 }
 
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light

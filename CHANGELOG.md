@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.438 (2026-12-19)
+
+- Ground in the land's shade throws up only the sky's light: beyond the light probes, the underside of a ledge high on a gorge's wall no longer glows in the colour of sunlit earth over a floor the sun never reaches (ground_light_from_below, on the land's top map)
+
 ## 0.437 (2026-12-19)
 
 - Mesh points take 36 bytes on the card instead of 48: the plants' wind numbers and the breakable parts sit in a buffer of their own, only for meshes that have them

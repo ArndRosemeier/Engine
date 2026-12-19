@@ -1466,6 +1466,15 @@ roof's top at once and it ends at the mouth. The light probes add nothing of the
 under the land (they reach 32 m from the camera, so what they found down a mouth moved with
 the player): only what comes off lit surfaces, lamps and sunlit ground.
 
+**The floor of a gorge throws up no sunlight.** Beyond the probes a surface gets the open
+sky's light by the way it faces, and what faces down gets the light the ground throws up:
+the sun's and the sky's on it, in the ground's colour. Where the scene knows the land's top,
+that ground is looked at first: four steps toward the sun from the ground under the point,
+and where the land stands in the way (the floor of a gorge, the foot of a scarp that faces
+away from the sun) only the sky's share comes up (`ground_light_from_below` in
+`render/shadow.rs`). Without it the underside of every ledge high on a gorge's wall glows in
+the colour of sunlit earth, 30 m and more from the camera.
+
 **Parents and prefabs:** `world.attach(wheel, cart, Place::new(0.8, 0.3, 1.0))?`
 hangs one entity on another: it follows wherever the parent goes, and
 `set_place` on a child is relative to its parent. `spawn_pivot(place)` is an
