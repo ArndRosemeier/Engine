@@ -381,6 +381,7 @@ shader looks see the next section.
 | Check readiness | World::material_ready | Per-ID readiness after worker completion |
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 | Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
+| Show another rock on the exposed faces of a part of the world | `GroundLayers::with_exposed_rock` for the world, `with_exposed_rock_within` for the part | `a_part_of_the_world_takes_an_exposed_rock_of_its_own` |
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
@@ -433,7 +434,8 @@ highest possible elevation over each intersecting rectangle, including
 the middle of a span where neither pier touches the ground. Keep the
 rectangle test cheap. Far tiles subdivide it on workers. A painted
 world can use `GroundLayers::with_exposed_rock` to texture faces above
-the road. Use the same rock layer for the whole terrain.
+the road. Use the same rock layer for the whole terrain; a part of the
+world with a rock of its own gets it by `with_exposed_rock_within`.
 
 ```rust
 use engine::glam::{Vec2, Vec3};

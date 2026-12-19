@@ -265,7 +265,9 @@ ceilings from the same density used to generate the rock. Use
 ground. This bound lets distant tiles preserve the underside of an arch
 and the view through it using the same density as nearby voxels.
 `GroundLayers::with_exposed_rock(layer)` gives exposed surfaces a texture
-set so road and field paint stays on the base.
+set so road and field paint stays on the base. A part of the world whose
+rock is another one (red fins in the east of a land of white cliffs)
+takes its own inside a rectangle: `.with_exposed_rock_within(layer, min, max)?`.
 See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
 and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
 
@@ -474,7 +476,9 @@ no grid of tiles shows. It costs three samples of each map instead of one, only 
 Where the land itself is rock (a chalk cliff, a basalt wall), a tunnel through it should show
 that rock and not the world's one cave rock: `.with_rock_of_the_land(layer)?` marks a layer as
 the land's own rock, and ground painted with it keeps it under the land, on walls and roofs
-alike. Mark the exposed-rock layer the same way and the underside of a rock roof matches.
+alike. Mark the exposed-rock layer the same way and the underside of a rock roof matches;
+under the land that exposed rock stays only by the share of the land's own paint there that is
+rock of the land, so a cave dug under a meadow keeps the cave rock and is not made of the cliffs.
 Rain never reaches a cave, so a damp one says so itself: `.with_damp_under_land(0.5)?`
 (0..1) wets the rock under the land in broad patches, darker and glossy so torches and lamps
 shine on it, and on the floors water stands in the hollows as small puddles (more as the

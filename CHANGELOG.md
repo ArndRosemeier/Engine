@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.427 (2026-12-19)
+
+- A part of the world can have an exposed rock of its own (GroundLayers::with_exposed_rock_within), and under the land exposed rock stays the land's own rock only where the land's paint is that rock: a cave under a meadow keeps the cave rock
+
 ## 0.426 (2026-12-19)
 
 - Meshes need far less memory: each point names its surface in 4 bytes instead of 84, and a world set to release its mesh copies keeps those of LOD levels that come back

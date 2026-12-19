@@ -2507,6 +2507,23 @@ fn gp_hash3(c: vec2<i32>) -> vec3<f32> {
     return vec3<f32>(f32(a >> 8u), f32(b >> 8u), f32(d >> 8u)) * (1.0 / 16777216.0);
 }
 
+// The layer exposed rock is drawn in at a place (-1: none): that of its
+// part of the world (GroundLayers::with_exposed_rock_within), or the
+// world's one.
+fn gp_exposed_layer(xz: vec2<f32>) -> i32 {
+    for (var k = 0; k < GP_ROCK_AREAS; k++) {
+        let layer = gp.rock_area_layer[k / 4][k % 4];
+        if layer < 0.5 {
+            break;
+        }
+        let a = gp.rock_areas[k];
+        if all(xz >= a.xy) && all(xz <= a.zw) {
+            return i32(layer) - 1;
+        }
+    }
+    return i32(gp.info.w) - 1;
+}
+
 fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
@@ -3036,7 +3053,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The stream interpolates normals across the terrain. On exposed
     // stone keep the planes of the actual triangles, including soffits.
     // The sign of a screen-space cross depends on the view convention.
-    if gp.info.w > 0.5 && in.uv.y > 0.0 {
+    let rock_layer = gp_exposed_layer(p.xz);
+    if rock_layer >= 0 && in.uv.y > 0.0 {
         let face = cross(dpx, dpy);
         let len2 = dot(face, face);
         if len2 > 1e-24 {
@@ -3100,9 +3118,19 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Both offsets from one three-channel noise: half the fetches.
         let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
         wt = gp_weights(p.xz + warp * 1.4);
+        // How much of the land's own paint here is rock in itself: under
+        // the land the exposed rock stays by this share and no more, so a
+        // cave under grass and fields is not made of the cliffs' rock.
+        var land_rock = 0.0;
+        for (var k = 0; k < wt.n; k++) {
+            if gp.mean_orm[wt.id[k]].z > 0.5 {
+                land_rock += wt.w[k];
+            }
+        }
+        land_rock = clamp(land_rock, 0.0, 1.0);
         // A road in the base map must not climb a pier or cross a ceiling.
         // Apply the exposed layer first so cave layers can still take over.
-        if gp.info.w > 0.5 && dug > 0.0 {
+        if rock_layer >= 0 && dug > 0.0 {
             if dug >= 1.0 {
                 wt.n = 0;
             } else {
@@ -3110,7 +3138,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                     wt.w[k] *= 1.0 - dug;
                 }
             }
-            gp_add(&wt, i32(gp.info.w) - 1, dug);
+            gp_add(&wt, rock_layer, dug);
         }
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
@@ -3120,14 +3148,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
             ul = under_land(p, n0);
             if ul > 0.0 {
                 // The land's own rock stays what it is: a tunnel through
-                // a chalk cliff is chalk inside. The rest gives way.
+                // a chalk cliff is chalk inside. The rest gives way, and
+                // so does the exposed rock where the land's paint is not
+                // that rock: what was dug under a meadow is a cave.
                 var own = 0.0;
                 for (var k = 0; k < wt.n; k++) {
+                    var stays = 0.0;
                     if gp.mean_orm[wt.id[k]].z > 0.5 {
-                        own += wt.w[k];
-                    } else {
-                        wt.w[k] *= 1.0 - ul;
+                        stays = select(1.0, mix(1.0, land_rock, dug), wt.id[k] == rock_layer);
                     }
+                    own += wt.w[k] * stays;
+                    wt.w[k] *= 1.0 - ul * (1.0 - stays);
                 }
                 let take = ul * clamp(1.0 - own, 0.0, 1.0);
                 let floor_k = smoothstep(0.5, 0.8, up);
@@ -3144,7 +3175,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // out: mixing by 1 would throw them away.
     var paint_k = 0.0;
     if paint_total > 0.004 {
-        let bare_rock = select(dug * (1.0 - ul), 0.0, gp.info.w > 0.5);
+        let bare_rock = select(dug * (1.0 - ul), 0.0, rock_layer >= 0);
         paint_k = min(paint_total, 1.0) * (1.0 - bare_rock) * (1.0 - snow_w);
     }
     let natural_shows = paint_k < 1.0;
