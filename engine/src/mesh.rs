@@ -50,7 +50,7 @@ pub(crate) struct MapData {
     len: usize,
     /// The texels; unset while they are only in `packed`.
     bytes: std::sync::OnceLock<Vec<u8>>,
-    packed: Option<Vec<u8>>,
+    packed: Option<crate::spill::Spilled>,
     /// What [`MapBytes::pack`] made of these texels (`None`: not worth it),
     /// so the clones of one map (a stone on every wall) pack it only once.
     twin: std::sync::OnceLock<Option<std::sync::Arc<MapData>>>,
@@ -67,7 +67,7 @@ impl MapData {
         }
     }
 
-    pub(crate) fn packed(of: &MapBytes, packed: Vec<u8>) -> Self {
+    pub(crate) fn packed(of: &MapBytes, packed: crate::spill::Spilled) -> Self {
         Self {
             len: of.len(),
             packed: Some(packed),
@@ -80,7 +80,7 @@ impl MapData {
     pub(crate) fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
         match (self.bytes.get(), &self.packed) {
             (Some(bytes), _) => bytes.as_slice().into(),
-            (None, Some(packed)) => crate::texel_pack::unpack(packed, self.len).into(),
+            (None, Some(packed)) => crate::texel_pack::unpack(&packed.read(), self.len).into(),
             (None, None) => (&[][..]).into(),
         }
     }
@@ -154,7 +154,7 @@ impl MapBytes {
             Ok(MapData {
                 bytes, packed, len, ..
             }) => bytes.into_inner().unwrap_or_else(|| {
-                packed.map_or_else(Vec::new, |p| crate::texel_pack::unpack(&p, len))
+                packed.map_or_else(Vec::new, |p| crate::texel_pack::unpack(&p.read(), len))
             }),
             Err(shared) => shared.texels().into_owned(),
         }
@@ -193,7 +193,8 @@ impl MapBytes {
 
     /// Bytes held in RAM for the texels.
     pub fn ram_bytes(&self) -> usize {
-        self.0.bytes.get().map_or(0, Vec::capacity) + self.0.packed.as_ref().map_or(0, Vec::len)
+        self.0.bytes.get().map_or(0, Vec::capacity)
+            + self.0.packed.as_ref().map_or(0, |p| p.ram_bytes())
     }
 
     /// Keeps the texels compressed from now on, in one copy for all maps

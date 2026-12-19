@@ -162,6 +162,7 @@ pub(crate) mod draw_thread;
 pub(crate) mod marching_cubes;
 pub(crate) mod render;
 pub(crate) mod scene;
+pub(crate) mod spill;
 pub(crate) mod thread_panic;
 pub(crate) mod ui_backend;
 pub(crate) mod verify;

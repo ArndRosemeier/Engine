@@ -51,7 +51,9 @@ pub(crate) fn fade_code(t: f32, incoming: bool) -> f32 {
 }
 
 /// Moves the instances of each parked level (bit per level in `parked`)
-/// to the next level that is not parked. The last level is never parked.
+/// to the next level that is not parked. Past the last one they are drawn
+/// nowhere: a parked last level is farther away than anything of the set
+/// is drawn, or on its way back.
 pub(crate) fn lend_parked(lists: &mut [Vec<MeshInstance>], parked: u64) {
     let mut carried: Vec<MeshInstance> = Vec::new();
     for (k, list) in lists.iter_mut().enumerate() {
@@ -116,6 +118,9 @@ pub(crate) struct LodSet {
     /// Its detailed levels leave the graphics card while the camera is far
     /// from every instance (see `World::set_lod_detail_unload`).
     pub detail_unload: bool,
+    /// Nobody has decided `detail_unload` yet: the world may turn it on
+    /// (`World::let_lod_leave`).
+    pub unload_undecided: bool,
     /// Levels whose mesh is off the graphics card now (bit per level).
     /// Mutate only via World::mark_parked.
     pub parked: u64,

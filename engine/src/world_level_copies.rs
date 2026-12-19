@@ -164,13 +164,13 @@ impl LevelCopies {
         }
     }
 
-    /// Bytes the copies take.
+    /// Bytes the copies take in memory (the stored ones are in a file).
     pub(crate) fn bytes(&self) -> usize {
         self.copies
             .values()
             .map(|c| match c {
                 LevelCopy::Whole(m) => super::world_cpu_mesh::mesh_bytes(m),
-                LevelCopy::Stored(m) => m.bytes(),
+                LevelCopy::Stored(m) => m.ram_bytes(),
             })
             .sum()
     }

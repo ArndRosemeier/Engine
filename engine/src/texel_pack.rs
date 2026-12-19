@@ -1,6 +1,7 @@
-//! Texture maps kept compressed in RAM, one copy for each content.
+//! Texture maps kept compressed, one copy for each content, in a temporary
+//! file ([`crate::spill`]).
 //!
-//! The card has its own copy of every map; the one in RAM is only for the
+//! The card has its own copy of every map; this one is only for the
 //! next upload (a character that comes back, another size). It is packed
 //! without loss by meshoptimizer's vertex codec, a texel being a vertex of
 //! four bytes: flat and smooth maps and constant channels take little, and
@@ -43,9 +44,8 @@ pub(crate) fn pack(map: &MapBytes) -> Option<Arc<MapData>> {
     } else {
         None
     };
-    let mut packed = packed.filter(|p| p.len() < map.len() / 10 * 9)?;
-    packed.shrink_to_fit();
-    let data = Arc::new(MapData::packed(map, packed));
+    let packed = packed.filter(|p| p.len() < map.len() / 10 * 9)?;
+    let data = Arc::new(MapData::packed(map, crate::spill::Spilled::keep(packed)));
     let mut shelf = shelf();
     if shelf.len() == shelf.capacity() {
         shelf.retain(|_, m| m.strong_count() > 0);

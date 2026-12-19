@@ -1,14 +1,17 @@
-//! Detailed LOD meshes that leave the graphics card while nobody is near.
+//! LOD meshes that leave the graphics card while nobody is near.
 //!
 //! A town's buildings carry a close-up level of tens of thousands of
 //! vertices each, drawn only within a hundred metres or so, and a far level
 //! of a few hundred. Kept on the card at every distance, the close-up
 //! levels of one big town fill gigabytes of video memory while the player
-//! walks the land around it. A set with [`World::set_lod_detail_unload`]
-//! gives a level's mesh back to the card once the camera is well beyond
-//! where that level is drawn ([`PARK_AT`] times its distance) and brings it
-//! back, a few meshes a frame, once the camera comes within
-//! [`BRING_BACK_AT`] times it, well before it is needed. Its mesh stays in
+//! walks the land around it, and so do castles and dungeons kilometres away
+//! that nothing draws. A set with [`World::set_lod_detail_unload`] gives a
+//! level's mesh back to the card once the camera is well beyond where that
+//! level is drawn ([`PARK_AT`]) and brings it back, a few meshes a frame,
+//! once the camera comes near ([`BRING_BACK_AT`]), well before it is needed.
+//! In a world that lets go of its meshes after the upload
+//! ([`super::CpuMeshes::Release`]) that is every set big enough to be worth
+//! it, unless the game says otherwise. Its mesh stays in
 //! the world's memory (as every mesh does), so feet still stand on it and
 //! nothing has to be built again; it is packed for the card on a background
 //! thread before it comes back, so the main thread only copies it. Until a
@@ -22,7 +25,7 @@ use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
 
 /// A level leaves the card once every instance is this many times the
-/// level's distance away. (Every metre of it counts: in a big town the
+/// level's distance away (but no more than [`PARK_BEYOND_M`] past it). (Every metre of it counts: in a big town the
 /// close-ups between 1.65 and 2.5 times were half of the graphics memory,
 /// for nothing that is drawn.)
 pub const PARK_AT: f32 = 1.65;
@@ -30,6 +33,14 @@ pub const PARK_AT: f32 = 1.65;
 /// the level's distance. For a town's houses, drawn to 140 m, that leaves
 /// 55 m: four seconds at a gallop.
 pub const BRING_BACK_AT: f32 = 1.4;
+/// The way to a level is as long for one drawn to 1 km as for one drawn to
+/// 200 m, so it is never parked later or brought back earlier than these
+/// many metres before it is drawn (seven seconds at a gallop).
+pub const PARK_BEYOND_M: f32 = 160.0;
+pub const BRING_BACK_BEFORE_M: f32 = 100.0;
+/// Vertices that are worth the way off the card and back: the world lets
+/// sets with fewer alone, and so a set's last level with fewer.
+const WORTH_LEAVING: usize = 1000;
 /// Ticks between residency passes.
 const PASS_EVERY: u32 = 4;
 /// Vertices brought back per pass: packed already, each is a copy on the
@@ -38,11 +49,14 @@ const PASS_EVERY: u32 = 4;
 const BRING_BACK_VERTICES: usize = 250_000;
 
 impl World {
-    /// Let the detailed levels of LOD set `id` (all but the last) leave the
-    /// graphics card while the camera is far from every instance, and come
-    /// back as it nears. Meant for big one-off models drawn in one place,
-    /// such as a town's buildings ([`crate::settlement`] turns it on for
-    /// them). A set whose meshes other sets draw ([`Self::spawn_lod_like`])
+    /// Let the levels of LOD set `id` leave the graphics card while the
+    /// camera is far from every instance, and come back as it nears (the
+    /// last level too if it is big and ends somewhere). Meant for big
+    /// one-off models drawn in one place, such as a town's buildings
+    /// ([`crate::settlement`] turns it on for them). With
+    /// [`CpuMeshes::Release`](crate::CpuMeshes) it is on for every set of a
+    /// thousand vertices or more from when it gets its places, until this
+    /// says no. A set whose meshes other sets draw ([`Self::spawn_lod_like`])
     /// keeps them; asking for it on a like-set is an error.
     ///
     /// ```no_run
@@ -54,7 +68,8 @@ impl World {
     /// # Ok(()) }
     /// ```
     pub fn set_lod_detail_unload(&mut self, id: LodId, on: bool) -> EngineResult<()> {
-        let set = self.lods.get(&id).ok_or(EngineError::UnknownEntity)?;
+        let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
+        set.unload_undecided = false;
         if on {
             if set.liked {
                 return Ok(());
@@ -105,20 +120,120 @@ impl World {
         self.lods.get(&id).is_some_and(|s| s.detail_unload)
     }
 
+    /// TEMPORARY: what the meshes on the card are.
+    pub(crate) fn dump_meshes(&self) {
+        let mut by: std::collections::HashMap<String, (usize, usize, usize, usize)> =
+            Default::default();
+        let eye = self.camera().eye();
+        for (id, e) in &self.entities {
+            if e.instance_of.is_some() || self.level_copies.is_parked(*id) {
+                continue;
+            }
+            let (v, i) = match &e.released {
+                Some(r) => (r.vertex_count, r.index_count),
+                None => (e.mesh.vertex_count(), e.mesh.index_count()),
+            };
+            let bytes = v * 48 + i * 4;
+            let at = |t: &glam::Mat4| t.w_axis.truncate();
+            let place = e
+                .instances
+                .first()
+                .map_or(at(&e.transform), |p| at(&p.transform));
+            let dist = place.distance(eye);
+            let ring = [100.0, 250.0, 500.0, 1000.0, 2000.0, 1e9]
+                .iter()
+                .position(|r| dist < *r)
+                .unwrap_or(9);
+            let kind = match self.lod_members.get(id) {
+                Some((lod, k)) => {
+                    let s = &self.lods[lod];
+                    format!(
+                        "lod level {k} of {} to {:.0} m unload {} liked {}",
+                        s.levels.len(),
+                        s.levels[*k].1.min(99999.0),
+                        s.detail_unload,
+                        s.liked
+                    )
+                }
+                None => format!("plain instanced {}", e.instanced),
+            };
+            let size = match v {
+                0..=999 => "small",
+                1000..=9999 => "mid",
+                _ => "big",
+            };
+            let b = by.entry(format!("{kind} {size} ring {ring}")).or_default();
+            b.0 += 1;
+            b.1 += bytes;
+            b.2 += v;
+            b.3 += i;
+        }
+        let mut all: Vec<_> = by.into_iter().collect();
+        all.sort_by_key(|(_, b)| std::cmp::Reverse(b.1));
+        for (k, b) in all.iter().take(60) {
+            eprintln!(
+                "MESHES {:6.1} MiB {:5} meshes {:7} k vertices {:7} k indices: {k}",
+                b.1 as f64 / 1048576.0,
+                b.0,
+                b.2 / 1000,
+                b.3 / 1000
+            );
+        }
+    }
+
     /// Level meshes off the graphics card now, and their vertices.
     pub fn lod_parked(&self) -> (usize, usize) {
         self.level_copies.parked()
     }
 
-    /// Whether entity `id` is a level a set may park (its mesh then goes in
-    /// pages of its own, so parking frees whole pages).
-    pub(crate) fn lod_level_may_park(&self, id: EntityId) -> bool {
-        let Some((lod, k)) = self.lod_members.get(&id) else {
-            return false;
+    /// Turns unloading on for a set that just got places, where nobody has
+    /// decided it and the world lets go of meshes anyway. It leaves the card
+    /// with the next pass (before its first upload, if it is far).
+    pub(super) fn let_lod_leave(&mut self, id: LodId) {
+        if self.cpu_meshes() != super::CpuMeshes::Release {
+            return;
+        }
+        let Some(set) = self.lods.get(&id) else {
+            return;
         };
-        self.lods
-            .get(lod)
-            .is_some_and(|s| s.detail_unload && k + 1 < s.levels.len())
+        if !set.unload_undecided || set.liked || set.places.is_empty() {
+            return;
+        }
+        let own = |(e, _): &(EntityId, f32)| {
+            self.entities
+                .get(e)
+                .is_some_and(|e| e.instance_of.is_none())
+        };
+        let on = set.levels.iter().all(own)
+            && set
+                .levels
+                .iter()
+                .map(|(e, _)| self.level_size(*e).0)
+                .sum::<usize>()
+                >= WORTH_LEAVING;
+        if let Some(set) = self.lods.get_mut(&id) {
+            set.unload_undecided = false;
+            set.detail_unload = on;
+            self.residency_wait = 0;
+        }
+    }
+
+    /// How far entity `id` is drawn if it is a level its set may park (its
+    /// mesh then goes in pages of its own, so parking frees whole pages).
+    pub(crate) fn lod_level_may_park(&self, id: EntityId) -> Option<f32> {
+        let (lod, k) = self.lod_members.get(&id)?;
+        let set = self.lods.get(lod).filter(|s| s.detail_unload)?;
+        self.level_may_park(set, *k).then_some(set.levels[*k].1)
+    }
+
+    /// Whether level `k` of an unloading set leaves the card when far.
+    fn level_may_park(&self, set: &crate::lod::LodSet, k: usize) -> bool {
+        let (e, end) = set.levels[k];
+        // (A level that is parked already is one that may.)
+        end.is_finite()
+            && (k + 1 < set.levels.len()
+                || self.level_copies.is_parked(e)
+                || self.level_size(e).0 >= WORTH_LEAVING)
     }
 
     /// The entities whose mesh was parked or brought back since the last
@@ -169,7 +284,12 @@ impl World {
         }
     }
 
+    /// Vertices brought back per pass. Behind a loading screen (a teleport)
+    /// nobody sees a long frame, only a wall that is missing.
     fn return_budget(&self) -> usize {
+        if self.loading_shown() {
+            return usize::MAX;
+        }
         match self.memory_pressure() {
             crate::memory_budget::Pressure::Critical | crate::memory_budget::Pressure::Over => {
                 BRING_BACK_VERTICES / 4
@@ -196,19 +316,18 @@ impl World {
         let Some(set) = self.lods.get(&id) else {
             return false;
         };
-        if !set.detail_unload || set.levels.len() < 2 {
+        if !set.detail_unload {
             return false;
         }
         let d = self.lod_set_distance(id, eyes);
         let bias = self.lod_bias;
-        let last = set.levels.len() - 1;
         let mut park = Vec::new();
         let mut back = Vec::new();
-        for (e, end) in set.levels.iter().take(last) {
-            let end = end * bias;
-            if !end.is_finite() {
+        for (k, (e, end)) in set.levels.iter().enumerate() {
+            if !self.level_may_park(set, k) {
                 continue;
             }
+            let end = end * bias;
             let parked = self.level_copies.is_parked(*e);
             use crate::memory_budget::Pressure;
             let (vertices, indices) = self.level_size(*e);
@@ -220,9 +339,10 @@ impl World {
                 Pressure::Critical => (1.4, 1.15),
                 Pressure::Over => (1.3, 1.1),
             };
-            if !parked && d > end * park_at {
+            let past = |times: f32, most: f32| end + (end * (times - 1.0)).min(most);
+            if !parked && d > past(park_at, PARK_BEYOND_M) {
                 park.push(*e);
-            } else if parked && d < end * back_at {
+            } else if parked && d < past(back_at, BRING_BACK_BEFORE_M) {
                 back.push((*e, bytes));
             }
         }
@@ -351,6 +471,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    use super::{BRING_BACK_BEFORE_M, WORTH_LEAVING};
     use crate::prelude::*;
 
     fn house(world: &mut World, at: f32) -> LodId {
@@ -401,8 +522,70 @@ mod tests {
         assert!(world.take_remeshed()[0].1.is_some(), "ready for the card");
         assert!(
             !world.entity(far).unwrap().has_cpu_mesh(),
-            "the last level never parks"
+            "a small last level never parks"
         );
+    }
+
+    /// Guards the graphics memory of a world full of places: what nothing
+    /// draws is not on the card, without the game asking for it.
+    #[test]
+    fn a_world_that_releases_meshes_lets_every_big_far_set_leave() {
+        let mut world = World::new();
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let set = |world: &mut World, big: bool, at: f32| {
+            let mesh = if big {
+                let mut rock = Mesh::new();
+                for k in 0..8 {
+                    let ball = Shape::ball(Vec3::X * k as f32, 2.0, rgb(120, 110, 100));
+                    rock.append_translated(&ball.unwrap(), Vec3::ZERO).unwrap();
+                }
+                rock
+            } else {
+                Shape::box_at((0.0, 5.0, 0.0), (9.0, 9.0, 9.0), rgb(120, 110, 100)).unwrap()
+            };
+            let id = world
+                .spawn_lod_prepared(vec![(mesh.prepare(), 500.0)])
+                .unwrap();
+            world
+                .set_lod_places(id, &[Place::new(at, 0.0, 0.0)])
+                .unwrap();
+            id
+        };
+        // A world that keeps its meshes leaves them where the game put them.
+        let kept = set(&mut world, true, 3000.0);
+        world.tick_lods();
+        assert!(!world.lod_detail_unload(kept) && world.lod_parked().0 == 0);
+
+        world.set_cpu_meshes(CpuMeshes::Release);
+        let keep = set(&mut world, true, 3000.0);
+        assert!(world.level_size(world.lod_levels(keep).unwrap()[0]).0 >= WORTH_LEAVING);
+        let hut = set(&mut world, false, 3000.0);
+        let here = set(&mut world, true, 550.0);
+        let pinned = set(&mut world, true, 3000.0);
+        world.set_lod_detail_unload(pinned, false).unwrap();
+        world.tick_lods();
+        let level = |world: &World, id| world.lod_levels(id).unwrap()[0];
+        let parked = |world: &World, id| world.level_copies.is_parked(level(world, id));
+        assert!(parked(&world, keep), "big, far, its only level: gone");
+        assert!(!parked(&world, hut) && !parked(&world, here) && !parked(&world, pinned));
+        assert!(world.lod_level_may_park(level(&world, keep)).is_some());
+        assert!(world.lod_level_may_park(level(&world, hut)).is_none());
+
+        // Back before it is seen, and not from farther than it takes.
+        let walk_to = |world: &mut World, x: f32| {
+            world.look_at_up(Vec3::new(x, 1.0, 0.0), Vec3::new(3000.0, 1.0, 0.0), Vec3::Y);
+            for _ in 0..8 {
+                world.tick_lods();
+            }
+        };
+        walk_to(&mut world, 3000.0 - 500.0 - BRING_BACK_BEFORE_M - 30.0);
+        assert!(parked(&world, keep));
+        let start = std::time::Instant::now();
+        while parked(&world, keep) {
+            assert!(start.elapsed().as_secs() < 10, "it never came back");
+            walk_to(&mut world, 3000.0 - 500.0 - BRING_BACK_BEFORE_M + 20.0);
+            std::thread::yield_now();
+        }
     }
 
     #[test]

@@ -209,7 +209,7 @@ impl World {
             self.cpu_meshes.pending.remove(&id);
             // A level that leaves the card when far away comes back from
             // a small copy (see `World::set_lod_detail_unload`).
-            if self.lod_level_may_park(id) {
+            if self.lod_level_may_park(id).is_some() {
                 self.store_level(id);
                 continue;
             }

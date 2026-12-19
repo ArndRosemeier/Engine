@@ -90,6 +90,7 @@ impl World {
                 max_scale: 0.0,
                 assigned_zone: None,
                 detail_unload: false,
+                unload_undecided: true,
                 parked: 0,
                 liked: false,
             },
@@ -194,6 +195,7 @@ impl World {
         if let Some(&(e0, _)) = set.levels.first() {
             self.ground.mark_dirty(e0);
         }
+        self.let_lod_leave(id);
         Ok(())
     }
 

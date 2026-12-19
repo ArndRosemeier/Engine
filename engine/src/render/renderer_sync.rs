@@ -2178,8 +2178,8 @@ fn mesh_group(world: &World, id: EntityId, entity: &Entity, middle: Option<glam:
     if size.x > PLACE_CELL_M || size.z > PLACE_CELL_M {
         return SHARED_GROUP;
     }
-    if world.lod_level_may_park(id) {
-        return detail_group((lo + hi) * 0.5);
+    if let Some(distance) = world.lod_level_may_park(id) {
+        return detail_group((lo + hi) * 0.5, distance);
     }
     place_group((lo + hi) * 0.5)
 }

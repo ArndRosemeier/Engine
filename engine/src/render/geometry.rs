@@ -139,14 +139,17 @@ pub(crate) fn place_group(center: glam::Vec3) -> u64 {
 pub(crate) const DETAIL_CELL_M: f32 = 256.0;
 
 /// The page group of a detailed LOD level that may leave the card, whose
-/// middle is at `center`: its own pages per [`DETAIL_CELL_M`] square, so
-/// they empty and are freed when the camera walks away.
-pub(crate) fn detail_group(center: glam::Vec3) -> u64 {
+/// middle is at `center` and which is drawn to `distance`: its own pages per
+/// [`DETAIL_CELL_M`] square and doubling of the distance (nearer ones leave
+/// first), so they empty and are freed when the camera walks away.
+pub(crate) fn detail_group(center: glam::Vec3, distance: f32) -> u64 {
     let cx = (center.x / DETAIL_CELL_M).floor() as i32;
     let cz = (center.z / DETAIL_CELL_M).floor() as i32;
+    let ring = (distance / 80.0).max(1.0).log2().min(3.0) as u64;
+    let bits = |c: i32| u64::from(c as u32 & 0x3FFF_FFFF);
     // Bit 62 without bit 63: apart from SHARED_GROUP, SPARE_GROUP and
     // every place_group.
-    (1 << 62) | (u64::from(cx as u32 & 0x7FFF_FFFF) << 31) | u64::from(cz as u32 & 0x7FFF_FFFF)
+    (1 << 62) | (ring << 60) | (bits(cx) << 30) | bits(cz)
 }
 
 struct Page {

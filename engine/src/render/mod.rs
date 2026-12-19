@@ -10,7 +10,7 @@ mod decals;
 pub(crate) mod frustum;
 mod fx_lines_gpu;
 mod fx_volumes_gpu;
-mod geometry;
+pub(crate) mod geometry;
 mod gi;
 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod gpu_checkpoints;
