@@ -29,7 +29,6 @@ use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld as RapierWorld, QueryFilter, Ray,
     RigidBodyBuilder, RigidBodyHandle, TriMeshFlags,
 };
-use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 
 /// Water: 1000 kg per cubic metre. Densities in this module are relative to it.
@@ -55,6 +54,8 @@ const SINK_SECONDS: f32 = 2.0;
 
 #[path = "physics_gameplay.rs"]
 mod physics_gameplay;
+#[path = "physics_ground.rs"]
+mod physics_ground;
 #[path = "physics_ragdoll.rs"]
 mod physics_ragdoll;
 use physics_gameplay::{body_groups, ground_groups, TriggerTracked};
@@ -491,6 +492,7 @@ pub(crate) struct Physics {
     bodies: HashMap<EntityId, Tracked>,
     sinking: Vec<Sinking>,
     tiles: HashMap<IVec3, Tile>,
+    ahead: physics_ground::GroundAhead,
     source: GroundSource,
     plane: Option<ColliderHandle>,
     voxel_rev: u64,
@@ -627,6 +629,7 @@ impl Physics {
             bodies: HashMap::new(),
             sinking: Vec::new(),
             tiles: HashMap::new(),
+            ahead: physics_ground::GroundAhead::new(),
             source: GroundSource::None,
             plane: None,
             voxel_rev: 0,
@@ -1426,7 +1429,7 @@ impl Physics {
             self.world.wake_up_all(false);
         }
         match source {
-            GroundSource::Voxels { voxel_size, .. } => {
+            GroundSource::Voxels { .. } => {
                 let v = around.voxels.expect("voxels").volume();
                 // Rebuild tiles whose voxels changed and wake what rests there.
                 let (changed, removed) = if v.rev() == self.voxel_rev {
@@ -1467,17 +1470,9 @@ impl Physics {
                     }
                 }
                 let chunk_m = v.chunk_world_size();
-                let needed = self.needed_tiles(chunk_m, true);
+                let (needed, near) = self.needed_tiles(chunk_m, true);
                 let missing = missing_sorted(&needed, &self.tiles);
-                let built: Vec<(IVec3, Option<ColliderBuilder>)> = missing
-                    .par_iter()
-                    .map(|k| {
-                        let (verts, tris) = v.collision_triangles(*k);
-                        (*k, ground_mesh(verts, tris))
-                    })
-                    .collect();
-                let _ = voxel_size;
-                for (key, builder) in built {
+                for (key, builder) in self.ahead.resolve(v, missing) {
                     let collider = builder.map(|b| self.world.insert_collider(b, None));
                     self.tiles.insert(
                         key,
@@ -1488,18 +1483,16 @@ impl Physics {
                     );
                 }
                 self.touch_and_drop(&needed);
+                self.ahead.prepare(v, near, &self.tiles);
             }
             GroundSource::Heights { .. } => {
                 let (_, field) = around.heights.expect("heights");
-                let needed = self.needed_tiles(HEIGHT_TILE_M, false);
+                let (needed, _) = self.needed_tiles(HEIGHT_TILE_M, false);
                 let missing = missing_sorted(&needed, &self.tiles);
-                let built: Vec<(IVec3, Option<ColliderBuilder>)> = missing
-                    .par_iter()
-                    .map(|k| {
-                        let (verts, tris) = height_tile(field, *k);
-                        (*k, ground_mesh(verts, tris))
-                    })
-                    .collect();
+                let built = crate::parallel::frame_map(&missing, |k| {
+                    let (verts, tris) = height_tile(field, *k);
+                    (*k, ground_mesh(verts, tris))
+                });
                 for (key, builder) in built {
                     let collider = builder.map(|b| self.world.insert_collider(b, None));
                     self.tiles.insert(
@@ -1714,9 +1707,10 @@ impl Physics {
     }
 
     /// Tile keys overlapping each dynamic body's reach for the next step.
-    fn needed_tiles(&self, tile_m: f32, three_d: bool) -> HashSet<IVec3> {
+    fn needed_tiles(&self, tile_m: f32, three_d: bool) -> (HashSet<IVec3>, HashSet<IVec3>) {
         let h = 1.0 / self.settings.steps_per_second;
         let mut out = HashSet::new();
+        let mut near = HashSet::new();
         let ragdoll_parts = self.ragdoll_handles();
         let characters = self.character_handles();
         let handles = self
@@ -1725,8 +1719,9 @@ impl Physics {
             .filter(|t| t.kind == BodyKind::Dynamic)
             .map(|t| t.handle)
             .chain(ragdoll_parts)
-            .chain(characters);
-        for handle in handles {
+            .map(|handle| (handle, false))
+            .chain(characters.into_iter().map(|handle| (handle, true)));
+        for (handle, character) in handles {
             let Some(b) = self.world.bodies.get(handle) else {
                 continue;
             };
@@ -1744,6 +1739,22 @@ impl Physics {
             if (hi - lo).max_element() > 8 {
                 continue; // a giant body; don't build half the world
             }
+            if three_d && character {
+                // Look across edges and corners even when movement is set
+                // directly by the game and the body reports zero velocity.
+                let pad = Vec3::splat(6.0_f32.min(tile_m * 0.4));
+                let a = ((aabb.mins - reach - pad) / tile_m).floor().as_ivec3();
+                let b = ((aabb.maxs + reach + pad) / tile_m).floor().as_ivec3();
+                if a != lo || b != hi {
+                    for x in a.x..=b.x {
+                        for y in a.y..=b.y {
+                            for z in a.z..=b.z {
+                                near.insert(IVec3::new(x, y, z));
+                            }
+                        }
+                    }
+                }
+            }
             for x in lo.x..=hi.x {
                 for z in lo.z..=hi.z {
                     if three_d {
@@ -1756,7 +1767,7 @@ impl Physics {
                 }
             }
         }
-        out
+        (out, near)
     }
 
     /// A fixed box collider (a building element): `center`, `rotation` and
@@ -1850,6 +1861,7 @@ impl Physics {
     }
 
     fn clear_ground(&mut self) {
+        self.ahead = physics_ground::GroundAhead::new();
         for (_, tile) in self.tiles.drain() {
             if let Some(c) = tile.collider {
                 self.world.remove_collider(c);
@@ -1945,7 +1957,7 @@ fn missing_sorted(needed: &HashSet<IVec3>, tiles: &HashMap<IVec3, Tile>) -> Vec<
 /// Triangles of one height-terrain tile.
 fn height_tile(field: HeightFn, key: IVec3) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     // One extra step on every side: neighbouring tiles overlap, so nothing
-    // rests on a tile's open border edge (see `Volume::collision_triangles`).
+    // rests on a tile's open border edge (see `CollisionRegion::triangles`).
     let n = HEIGHT_TILE_SAMPLES + 2;
     let step = HEIGHT_TILE_M / (HEIGHT_TILE_SAMPLES - 1) as f32;
     let x0 = key.x as f32 * HEIGHT_TILE_M - step;

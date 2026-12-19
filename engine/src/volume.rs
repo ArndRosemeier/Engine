@@ -7,6 +7,7 @@ use crate::place::{ensure_finite, ensure_finite3};
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Sample material: surface uncovered or built by an edit (bare earth/rock).
 pub const MATERIAL_EXPOSED: u8 = 1;
@@ -23,6 +24,38 @@ fn smooth_min(a: f32, b: f32, k: f32) -> f32 {
 /// Number of voxels along one axis of a chunk (exclusive upper bound of cell grid).
 pub const CHUNK_SIZE: i32 = 32;
 
+#[test]
+#[ignore = "full"]
+fn collision_overlap_samples_each_missing_corner_once() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    struct Plane(AtomicUsize);
+    impl VolumeSource for Plane {
+        fn density(&self, p: Vec3) -> f32 {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            4.5 - p.y
+        }
+    }
+    let source = Arc::new(Plane(AtomicUsize::new(0)));
+    let mut v = Volume::new(1.0).with_source(source.clone());
+    let key = IVec3::new(-1, 0, -2);
+    v.generate_chunks(&[key], |p| 4.5 - p.y);
+    let mesh = v.collision_region(key).triangles();
+    let reads = source.0.load(Ordering::Relaxed);
+    // The overlap spans grid corners -1 through 33. Loaded corners 0..32
+    // (exclusive) come from the resident chunk, including at negative keys.
+    assert!(
+        reads <= 35_usize.pow(3) - 32_usize.pow(3),
+        "{reads} source reads"
+    );
+    assert!(!mesh.1.is_empty());
+    let base = key.as_vec3() * CHUNK_SIZE as f32;
+    v.ensure_bounds(base - Vec3::ONE, base + Vec3::splat(33.0));
+    assert_eq!(mesh, v.collision_region(key).triangles());
+}
+
 #[derive(Clone, Debug)]
 struct Chunk {
     /// Changed by an edit or written by the owner (not just a copy of the
@@ -30,7 +63,8 @@ struct Chunk {
     edited: bool,
     /// Density samples at cell corners: (CHUNK_SIZE+1)^3
     /// Positive = solid, negative = empty. Surface at 0.
-    samples: Vec<f32>,
+    // Collision workers share these. Mutate only via Shared's copy-on-write.
+    samples: crate::shared::Shared<f32>,
     /// Per-sample surface material (0 natural, 1 exposed by an edit),
     /// allocated on the first edit.
     materials: Option<Vec<u8>>,
@@ -44,7 +78,7 @@ impl Chunk {
         let n = (CHUNK_SIZE + 1) as usize;
         Self {
             edited: true,
-            samples: vec![-1.0; n * n * n],
+            samples: vec![-1.0; n * n * n].into(),
             materials: None,
             dirty: true,
             rev: 0,
@@ -195,6 +229,44 @@ impl Default for Volume {
     }
 }
 
+/// Read-only input to a ground job, including the neighbours used by the seam.
+/// Construct only via Volume::collision_region.
+pub(crate) struct CollisionRegion {
+    key: IVec3,
+    volume: Volume,
+}
+
+fn overlap_keys(key: IVec3) -> impl Iterator<Item = IVec3> {
+    (-1..=1).flat_map(move |x| {
+        (-1..=1).flat_map(move |y| (-1..=1).map(move |z| key + IVec3::new(x, y, z)))
+    })
+}
+
+impl CollisionRegion {
+    pub(crate) fn triangles(&self) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+        self.volume.collision_triangles(self.key)
+    }
+
+    /// An edit unshares samples. Also reject loads and evictions, which
+    /// need not change Volume::rev, but can change the overlap.
+    pub(crate) fn current(&self, v: &Volume) -> bool {
+        let same_source = match (&self.volume.source, &v.source) {
+            (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0),
+            (None, None) => true,
+            _ => false,
+        };
+        same_source
+            && self.volume.voxel_size == v.voxel_size
+            && overlap_keys(self.key).all(|k| {
+                match (self.volume.chunks.get(&k), v.chunks.get(&k)) {
+                    (Some(a), Some(b)) => a.samples.shares(&b.samples),
+                    (None, None) => true,
+                    _ => false,
+                }
+            })
+    }
+}
+
 impl Volume {
     pub fn voxel_size(&self) -> f32 {
         self.voxel_size
@@ -289,7 +361,7 @@ impl Volume {
             key,
             Chunk {
                 edited: false,
-                samples,
+                samples: samples.into(),
                 materials,
                 dirty: true,
                 rev: 0,
@@ -307,7 +379,7 @@ impl Volume {
             self.note_removed(key);
             Some(EditedChunk {
                 key,
-                samples: chunk.samples,
+                samples: chunk.samples.into_vec(),
                 materials: chunk.materials,
             })
         } else {
@@ -428,7 +500,7 @@ impl Volume {
             key,
             Chunk {
                 edited: true,
-                samples,
+                samples: samples.into(),
                 materials,
                 dirty: true,
                 rev: self.rev,
@@ -655,6 +727,27 @@ impl Volume {
         mesh
     }
 
+    pub(crate) fn collision_region(&self, key: IVec3) -> CollisionRegion {
+        let mut volume = Self::new(self.voxel_size);
+        volume.source.clone_from(&self.source);
+        for k in overlap_keys(key) {
+            if let Some(chunk) = self.chunks.get(&k) {
+                // Only densities are used. Do not copy materials or other regions.
+                volume.chunks.insert(
+                    k,
+                    Chunk {
+                        samples: chunk.samples.clone(),
+                        materials: None,
+                        edited: false,
+                        dirty: false,
+                        rev: 0,
+                    },
+                );
+            }
+        }
+        CollisionRegion { key, volume }
+    }
+
     /// One chunk's surface as a welded triangle list for physics colliders.
     /// Empty when the chunk is missing or holds no surface.
     ///
@@ -665,7 +758,7 @@ impl Volume {
     /// the overlap every resting point is inside at least one tile. Overlap
     /// cells are left out where the neighbour chunk is missing and the volume
     /// has no source, so no false wall appears at the edge of loaded ground.
-    pub(crate) fn collision_triangles(&self, chunk_key: IVec3) -> (Vec<Vec3>, Vec<[u32; 3]>) {
+    fn collision_triangles(&self, chunk_key: IVec3) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         let mut verts = Vec::new();
         let mut tris = Vec::new();
         let Some(chunk) = self.chunks.get(&chunk_key) else {
@@ -678,6 +771,10 @@ impl Volume {
         let mut index: HashMap<(i32, i32, i32), u32> = HashMap::new();
         let base = chunk_key * CHUNK_SIZE;
         let inside = 0..CHUNK_SIZE;
+        // Adjacent overlap cells ask for the same corner up to eight times.
+        // Absent neighbours may call the procedural generator on every read.
+        let n = (CHUNK_SIZE + 3) as usize;
+        let mut border = vec![f32::NAN; n * n * n];
         for y in -1..=CHUNK_SIZE {
             for z in -1..=CHUNK_SIZE {
                 for x in -1..=CHUNK_SIZE {
@@ -699,7 +796,14 @@ impl Volume {
                         if !self.has_source() && !self.chunks.contains_key(&neighbour) {
                             continue;
                         }
-                        let k = |dx: i32, dy: i32, dz: i32| self.corner(g + IVec3::new(dx, dy, dz));
+                        let mut k = |dx: i32, dy: i32, dz: i32| {
+                            let i = ((y + dy + 1) as usize * n + (z + dz + 1) as usize) * n
+                                + (x + dx + 1) as usize;
+                            if border[i].is_nan() {
+                                border[i] = self.corner(g + IVec3::new(dx, dy, dz));
+                            }
+                            border[i]
+                        };
                         [
                             k(0, 0, 0),
                             k(1, 0, 0),
@@ -883,7 +987,7 @@ impl Volume {
                 key,
                 Chunk {
                     edited: true,
-                    samples,
+                    samples: samples.into(),
                     materials: None,
                     dirty: true,
                     rev: self.rev,

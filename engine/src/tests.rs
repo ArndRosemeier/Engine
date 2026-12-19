@@ -2005,7 +2005,7 @@ fn bench_voxel_collision_tile() {
         16.0 + (p.x * 0.2).sin() * 4.0 + (p.z * 0.15).cos() * 4.0 - p.y
     });
     let t = std::time::Instant::now();
-    let (v, tris) = volume.collision_triangles(keys[0]);
+    let (v, tris) = volume.collision_region(keys[0]).triangles();
     let mesh_ms = t.elapsed().as_secs_f64() * 1e3;
     let t = std::time::Instant::now();
     let c = rapier3d::prelude::ColliderBuilder::trimesh_with_flags(
