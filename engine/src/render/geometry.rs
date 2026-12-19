@@ -5,7 +5,10 @@
 //! `base_vertex`) instead of binding its own buffers, so neighbouring draws
 //! keep the same bindings and many meshes can go out in one multi-draw.
 //!
-//! The arena is a list of pages, each a vertex buffer and an index buffer.
+//! The arena is a list of pages, each one buffer: a mesh's indices lie right
+//! behind its vertices in it. (With a buffer for each, one of the two is
+//! always the first to fill, and the rest of the other is lost: a tenth of
+//! a town's mesh memory.)
 //! Pages never move or grow, so a mesh's range stays valid for its whole
 //! life and nothing recorded has to be redone when another mesh arrives. A
 //! mesh lives in one page; new pages are larger the more their group holds
@@ -26,18 +29,23 @@ use crate::mesh::{GpuVertex, InstanceRaw};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-/// A group's first page: this many bytes of vertices. Pages are powers of
-/// two, which the card's allocator cuts without loss.
+/// A group's first page. Pages are powers of two, which the card's
+/// allocator cuts without loss.
 const FIRST_PAGE_BYTES: u64 = 1 << 20;
 /// Pages stop growing here.
 const MAX_PAGE_BYTES: u64 = 16 << 20;
-/// A page has this many times fewer bytes of indices than of vertices: room
-/// for 3 indices a vertex (Valenport's meshes use 2.2; room nobody uses is
-/// graphics memory too).
-const VERTEX_BYTES_PER_INDEX_BYTE: u64 = 4;
 
 const VERTEX_SIZE: u64 = std::mem::size_of::<GpuVertex>() as u64;
 const INDEX_SIZE: u64 = std::mem::size_of::<u32>() as u64;
+/// Indices in the room of one vertex: pages count in vertices, so a mesh's
+/// vertices and its indices both start on a whole number of their own.
+const INDICES_PER_UNIT: u64 = VERTEX_SIZE / INDEX_SIZE;
+const _: () = assert!(VERTEX_SIZE.is_multiple_of(INDEX_SIZE));
+
+/// Units of a page a mesh takes: its vertices, then its indices.
+fn units(vertices: u64, indices: u64) -> u64 {
+    vertices + indices.div_ceil(INDICES_PER_UNIT)
+}
 
 /// Best-fit range allocator with coalescing frees: the smallest hole that
 /// holds a range gets it, so big holes stay whole.
@@ -142,10 +150,9 @@ pub(crate) fn detail_group(center: glam::Vec3) -> u64 {
 }
 
 struct Page {
-    vertex_buf: wgpu::Buffer,
-    index_buf: wgpu::Buffer,
-    vertices: RangeAlloc,
-    indices: RangeAlloc,
+    buf: wgpu::Buffer,
+    /// In [`units`].
+    room: RangeAlloc,
     group: u64,
 }
 
@@ -157,7 +164,7 @@ struct Pages {
     /// Tiny buffers for meshes with nothing in them (a LOD level whose
     /// mesh is off the card): they hold no page, so pages still empty and
     /// go when the last real mesh in them does.
-    empty: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    empty: Option<wgpu::Buffer>,
 }
 
 /// Both arenas keep one empty page for reuse. Only a page taken out of its
@@ -178,60 +185,46 @@ fn retire_if_spare<T>(pages: &mut [Option<T>], at: usize, empty: impl Fn(&T) -> 
 impl Pages {
     /// The one spare, if kept, is available to every group.
     fn trim(&mut self, emptied: usize) {
-        if retire_if_spare(&mut self.pages, emptied, |p| {
-            p.vertices.is_empty() && p.indices.is_empty()
-        })
-        .is_some()
-        {
+        if retire_if_spare(&mut self.pages, emptied, |p| p.room.is_empty()).is_some() {
             self.dropped = true;
         } else if let Some(p) = self.pages[emptied].as_mut() {
             p.group = SPARE_GROUP;
         }
     }
 
-    /// Room for `vlen` vertices and `ilen` indices in a page of `group`,
-    /// or else in the spare page, which then joins the group. The fullest
-    /// page that has the room gives it: emptier ones then run out of meshes
-    /// and go back to the device.
-    fn find(
-        &mut self,
-        group: u64,
-        vlen: u64,
-        ilen: u64,
-    ) -> Option<(usize, Range<u64>, Range<u64>)> {
+    /// Room for `len` units in a page of `group`, or else in the spare page,
+    /// which then joins the group. The fullest page that has the room gives
+    /// it: emptier ones then run out of meshes and go back to the device.
+    fn find(&mut self, group: u64, len: u64) -> Option<(usize, Range<u64>)> {
         for wanted in [group, SPARE_GROUP] {
             let mut pages: Vec<(u64, usize)> = self
                 .pages
                 .iter()
                 .enumerate()
                 .filter_map(|(at, p)| Some((at, p.as_ref().filter(|p| p.group == wanted)?)))
-                .map(|(at, p)| (p.vertices.capacity - p.vertices.used(), at))
-                .filter(|(free, _)| *free >= vlen)
+                .map(|(at, p)| (p.room.capacity - p.room.used(), at))
+                .filter(|(free, _)| *free >= len)
                 .collect();
             pages.sort_unstable();
             for (_, at) in pages {
                 let p = self.pages[at].as_mut().expect("a page just listed");
-                let Some(v) = p.vertices.alloc(vlen) else {
-                    continue;
-                };
-                if let Some(i) = p.indices.alloc(ilen) {
+                if let Some(range) = p.room.alloc(len) {
                     p.group = group;
-                    return Some((at, v, i));
+                    return Some((at, range));
                 }
-                p.vertices.release(v);
             }
         }
         None
     }
 
-    /// Vertex bytes of `group`'s next new page.
+    /// Bytes of `group`'s next new page.
     fn next_bytes(&self, group: u64) -> u64 {
         let of_group = self.pages.iter().flatten().filter(|p| p.group == group);
-        page_bytes_after(of_group.map(|p| p.vertex_buf.size()).sum())
+        page_bytes_after(of_group.map(|p| p.buf.size()).sum())
     }
 }
 
-/// Vertex bytes of the next page of a group whose pages hold `held` bytes:
+/// Bytes of the next page of a group whose pages hold `held` bytes:
 /// half as much again, so a small group never leaves a big page half empty.
 fn page_bytes_after(held: u64) -> u64 {
     let half = (held / 2).clamp(FIRST_PAGE_BYTES, MAX_PAGE_BYTES);
@@ -244,9 +237,9 @@ fn page_bytes_after(held: u64) -> u64 {
 pub struct PageRoom {
     pub pages: usize,
     pub groups: usize,
-    /// Bytes of vertices, then of indices: in use and in all.
-    pub used: [u64; 2],
-    pub held: [u64; 2],
+    /// Bytes in use and in all.
+    pub used: u64,
+    pub held: u64,
 }
 
 /// The shared buffers meshes are drawn from.
@@ -294,6 +287,7 @@ pub(crate) struct GeometryArena {
 /// One mesh's place in the arena. Its range is freed when the last clone of
 /// the `Arc` holding it is dropped.
 pub(crate) struct GpuGeometry {
+    /// The page's buffer, bound for vertices and (the same) for indices.
     pub vertex_buf: wgpu::Buffer,
     pub index_buf: wgpu::Buffer,
     /// Page the ranges are in: draws in the same page share bindings.
@@ -316,11 +310,10 @@ impl Drop for GpuGeometry {
         let Some(Some(p)) = pages.pages.get_mut(page) else {
             return;
         };
-        let v = self.base_vertex as u64;
-        let i = u64::from(self.first_index);
-        p.vertices.release(v..v + u64::from(self.vertex_count));
-        p.indices.release(i..i + u64::from(self.index_count));
-        if p.vertices.is_empty() && p.indices.is_empty() {
+        let at = self.base_vertex as u64;
+        let len = units(self.vertex_count.into(), self.index_count.into());
+        p.room.release(at..at + len);
+        if p.room.is_empty() {
             pages.trim(page);
         }
     }
@@ -342,27 +335,17 @@ impl GeometryArena {
         let ilen = indices.len() as u64;
         let mut pages = self.pages.lock().expect("geometry arena lock poisoned");
         if vlen == 0 && ilen == 0 {
-            let (vertex_buf, index_buf) = pages
-                .empty
-                .get_or_insert_with(|| {
-                    let copy = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
-                    let buf = |label, usage| {
-                        device.create_buffer(&wgpu::BufferDescriptor {
-                            label: Some(label),
-                            size: 256,
-                            usage,
-                            mapped_at_creation: false,
-                        })
-                    };
-                    (
-                        buf("empty-vertices", wgpu::BufferUsages::VERTEX | copy),
-                        buf("empty-indices", wgpu::BufferUsages::INDEX | copy),
-                    )
+            let empty = pages.empty.get_or_insert_with(|| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("empty-mesh"),
+                    size: 256,
+                    usage: PAGE_USAGES,
+                    mapped_at_creation: false,
                 })
-                .clone();
+            });
             return Arc::new(GpuGeometry {
-                vertex_buf,
-                index_buf,
+                vertex_buf: empty.clone(),
+                index_buf: empty.clone(),
                 // No page: dropping it gives nothing back.
                 page: EMPTY_PAGE,
                 base_vertex: 0,
@@ -373,12 +356,11 @@ impl GeometryArena {
                 pages: self.pages.clone(),
             });
         }
-        let found = pages.find(group, vlen, ilen);
-        let (at, v, i) = match found {
+        let len = units(vlen, ilen);
+        let (at, range) = match pages.find(group, len) {
             Some(found) => found,
             None => {
-                let (vertices, indices) = page_room(pages.next_bytes(group), vlen, ilen);
-                let page = new_page(device, vertices, indices, group);
+                let page = new_page(device, page_room(pages.next_bytes(group), len), group);
                 let at = match pages.pages.iter().position(Option::is_none) {
                     Some(free) => {
                         pages.pages[free] = Some(page);
@@ -390,32 +372,31 @@ impl GeometryArena {
                     }
                 };
                 let p = pages.pages[at].as_mut().expect("page just made");
-                let v = p.vertices.alloc(vlen).expect("new page holds the mesh");
-                let i = p.indices.alloc(ilen).expect("new page holds the mesh");
-                (at, v, i)
+                (at, p.room.alloc(len).expect("new page holds the mesh"))
             }
         };
         let p = pages.pages[at].as_ref().expect("allocated page is live");
+        let first_index = (range.start + vlen) * INDICES_PER_UNIT;
         if !vertices.is_empty() {
             queue.write_buffer(
-                &p.vertex_buf,
-                v.start * VERTEX_SIZE,
+                &p.buf,
+                range.start * VERTEX_SIZE,
                 bytemuck::cast_slice(vertices),
             );
         }
         if !indices.is_empty() {
             queue.write_buffer(
-                &p.index_buf,
-                i.start * INDEX_SIZE,
+                &p.buf,
+                first_index * INDEX_SIZE,
                 bytemuck::cast_slice(indices),
             );
         }
         Arc::new(GpuGeometry {
-            vertex_buf: p.vertex_buf.clone(),
-            index_buf: p.index_buf.clone(),
+            vertex_buf: p.buf.clone(),
+            index_buf: p.buf.clone(),
             page: u32::try_from(at).expect("page count exceeds u32"),
-            base_vertex: i32::try_from(v.start).expect("vertex offset exceeds i32"),
-            first_index: u32::try_from(i.start).expect("index offset exceeds u32"),
+            base_vertex: i32::try_from(range.start).expect("vertex offset exceeds i32"),
+            first_index: u32::try_from(first_index).expect("index offset exceeds u32"),
             vertex_count: u32::try_from(vlen).expect("vertex count exceeds u32"),
             index_count: u32::try_from(ilen).expect("index count exceeds u32"),
             _rows: rows,
@@ -444,13 +425,8 @@ impl GeometryArena {
             let r = &mut rooms[kind];
             r.pages += 1;
             r.groups += usize::from(groups.insert(p.group));
-            for (k, (a, size)) in [(&p.vertices, VERTEX_SIZE), (&p.indices, INDEX_SIZE)]
-                .into_iter()
-                .enumerate()
-            {
-                r.used[k] += a.used() * size;
-                r.held[k] += a.capacity * size;
-            }
+            r.used += p.room.used() * VERTEX_SIZE;
+            r.held += p.buf.size();
         }
         rooms
     }
@@ -458,12 +434,7 @@ impl GeometryArena {
     /// Bytes of GPU memory the pages take, used or not.
     pub fn reserved_bytes(&self) -> u64 {
         let pages = self.pages.lock().expect("geometry arena lock poisoned");
-        pages
-            .pages
-            .iter()
-            .flatten()
-            .map(|p| p.vertex_buf.size() + p.index_buf.size())
-            .sum()
+        pages.pages.iter().flatten().map(|p| p.buf.size()).sum()
     }
 }
 
@@ -628,40 +599,31 @@ fn page_bytes(bytes: u64) -> u64 {
     }
 }
 
-/// Vertices and indices a new page of `bytes` vertex bytes holds. One for a
-/// mesh that does not fit is bigger: the next power of two, or for a mesh
-/// past [`MAX_PAGE_BYTES`] just the mesh.
-fn page_room(bytes: u64, vlen: u64, ilen: u64) -> (u64, u64) {
-    let room = |standard: u64, needed: u64| match needed <= standard {
-        true => standard,
-        false if needed <= MAX_PAGE_BYTES => needed.next_power_of_two(),
-        false => needed,
+/// Units a new page of `bytes` has that must hold `len` of them.
+fn page_room(bytes: u64, len: u64) -> u64 {
+    let needed = len * VERTEX_SIZE;
+    let bytes = match needed {
+        n if n <= bytes => bytes,
+        n if n <= MAX_PAGE_BYTES => n.next_power_of_two(),
+        n => n,
     };
-    let vertex_bytes = room(bytes, vlen * VERTEX_SIZE);
-    let index_bytes = room(
-        vertex_bytes / VERTEX_BYTES_PER_INDEX_BYTE,
-        ilen * INDEX_SIZE,
-    );
-    (vertex_bytes / VERTEX_SIZE, index_bytes / INDEX_SIZE)
+    bytes / VERTEX_SIZE
 }
 
-fn new_page(device: &wgpu::Device, vertices: u64, indices: u64, group: u64) -> Page {
-    let copy = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC;
+const PAGE_USAGES: wgpu::BufferUsages = wgpu::BufferUsages::VERTEX
+    .union(wgpu::BufferUsages::INDEX)
+    .union(wgpu::BufferUsages::COPY_DST)
+    .union(wgpu::BufferUsages::COPY_SRC);
+
+fn new_page(device: &wgpu::Device, room: u64, group: u64) -> Page {
     Page {
-        vertex_buf: device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mesh-vertex-page"),
-            size: page_bytes(vertices * VERTEX_SIZE),
-            usage: wgpu::BufferUsages::VERTEX | copy,
+        buf: device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mesh-page"),
+            size: page_bytes(room * VERTEX_SIZE),
+            usage: PAGE_USAGES,
             mapped_at_creation: false,
         }),
-        index_buf: device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("mesh-index-page"),
-            size: page_bytes(indices * INDEX_SIZE),
-            usage: wgpu::BufferUsages::INDEX | copy,
-            mapped_at_creation: false,
-        }),
-        vertices: RangeAlloc::new(vertices),
-        indices: RangeAlloc::new(indices),
+        room: RangeAlloc::new(room),
         group,
     }
 }
@@ -679,16 +641,15 @@ mod tests {
             (MAX_PAGE_BYTES, 10, 3_000_000),
             (MAX_PAGE_BYTES, 1_000_000, 10),
         ] {
-            let (vertices, indices) = page_room(bytes, v, i);
-            assert!(vertices >= v && indices >= i);
-            for (need, size) in [
-                (v * VERTEX_SIZE, vertices * VERTEX_SIZE),
-                (i * INDEX_SIZE, indices * INDEX_SIZE),
-            ] {
-                // (A mesh past the biggest page has one of its own size.)
-                let size = page_bytes(size);
-                assert!(size.is_power_of_two() || need > MAX_PAGE_BYTES, "{size}");
-            }
+            let len = units(v, i);
+            let room = page_room(bytes, len);
+            assert!(room >= len && len * VERTEX_SIZE >= v * VERTEX_SIZE + i * INDEX_SIZE);
+            // (A mesh past the biggest page has one of its own size.)
+            let size = page_bytes(room * VERTEX_SIZE);
+            assert!(
+                size.is_power_of_two() || len * VERTEX_SIZE > MAX_PAGE_BYTES,
+                "{size}"
+            );
         }
     }
 
@@ -809,7 +770,7 @@ mod tests {
             b
         };
         // At most one spare page stays beyond what home needs on its own.
-        let spare = MAX_PAGE_BYTES + MAX_PAGE_BYTES / VERTEX_BYTES_PER_INDEX_BYTE;
+        let spare = MAX_PAGE_BYTES;
         assert!(after < both, "nothing came back ({after} of {both} bytes)");
         assert!(
             after <= home_only + spare,

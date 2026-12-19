@@ -60,7 +60,7 @@ mod uploads;
 mod voxel_terrain;
 
 /// How full the geometry pages are, for the memory report: per kind of group
-/// the used and held MiB of vertices and of indices.
+/// the used and held MiB.
 pub(crate) fn room_report(rooms: &[geometry::PageRoom; 3]) -> String {
     let mib = |b: u64| b >> 20;
     ["shared", "by place", "close-ups"]
@@ -68,11 +68,9 @@ pub(crate) fn room_report(rooms: &[geometry::PageRoom; 3]) -> String {
         .zip(rooms)
         .map(|(name, r)| {
             format!(
-                "{name} {}/{} + {}/{} in {} pages of {} groups",
-                mib(r.used[0]),
-                mib(r.held[0]),
-                mib(r.used[1]),
-                mib(r.held[1]),
+                "{name} {}/{} in {} pages of {} groups",
+                mib(r.used),
+                mib(r.held),
                 r.pages,
                 r.groups
             )
