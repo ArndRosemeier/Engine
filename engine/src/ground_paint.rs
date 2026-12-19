@@ -86,6 +86,8 @@ pub struct GroundLayers {
     rock_areas: Vec<RockArea>,
     /// Layers that are rock in themselves ([`GroundLayers::with_rock_of_the_land`]).
     rock_of_the_land: [bool; MAX_GROUND_LAYERS],
+    /// Per layer: what grows on it as exposed rock ([`GroundLayers::with_rock_cap`]).
+    rock_caps: [Option<usize>; MAX_GROUND_LAYERS],
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
     under_land_damp: f32,
 }
@@ -581,6 +583,7 @@ impl GroundLayers {
             exposed_rock: None,
             rock_areas: Vec::new(),
             rock_of_the_land: [false; MAX_GROUND_LAYERS],
+            rock_caps: [None; MAX_GROUND_LAYERS],
             under_land_damp: 0.0,
             scatter: Vec::new(),
         })
@@ -735,6 +738,31 @@ impl GroundLayers {
     /// The parts of the world with an exposed rock of their own.
     pub fn rock_areas(&self) -> &[RockArea] {
         &self.rock_areas
+    }
+
+    /// Say what grows on exposed rock of layer `rock` where it faces up
+    /// under the open sky: layer `cap` (turf, heath, moss). Rock that a
+    /// density raises is bare on every side by itself, so the roof of a
+    /// tunnel shows as a strip of bare stone where it crosses a meadow,
+    /// and every ledge is swept clean. With a cap the top of such rock is
+    /// drawn in `cap`; its faces and undersides stay rock, and under the
+    /// land the cap gives way to the cave like any other paint. (The cap
+    /// is paint only: no blades of grass stand on rock over the land.)
+    pub fn with_rock_cap(mut self, rock: usize, cap: usize) -> EngineResult<Self> {
+        let n = self.layers.len();
+        if rock >= n || cap >= n || rock == cap {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: rock cap {cap} on rock layer {rock}, of {n} layers"
+            )));
+        }
+        self.rock_caps[rock] = Some(cap);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Per layer: what grows on it as exposed rock ([`Self::with_rock_cap`]).
+    pub fn rock_caps(&self) -> &[Option<usize>; MAX_GROUND_LAYERS] {
+        &self.rock_caps
     }
 
     /// Say that a layer is the land's own rock (a chalk cliff, a basalt
@@ -1245,6 +1273,19 @@ mod tests {
         assert_ne!(rock.rev(), base.rev());
         assert_eq!(rock.exposed_rock(), Some(0));
         assert_eq!(rock.under_land(), base.under_land());
+    }
+
+    #[test]
+    fn exposed_rock_takes_a_cap_of_another_layer() {
+        let base = GroundLayers::new(vec![dummy_set(), dummy_set()]).unwrap();
+        assert!(base.rock_caps().iter().all(Option::is_none));
+        let capped = base.clone().with_rock_cap(0, 1).unwrap();
+        assert_eq!(capped.rock_caps()[0], Some(1));
+        assert_eq!(capped.rock_caps()[1], None);
+        assert_ne!(capped.rev(), base.rev());
+        assert!(base.clone().with_rock_cap(0, 0).is_err());
+        assert!(base.clone().with_rock_cap(2, 1).is_err());
+        assert!(base.with_rock_cap(0, 2).is_err());
     }
 
     #[test]

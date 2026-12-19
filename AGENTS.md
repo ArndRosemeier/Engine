@@ -436,6 +436,7 @@ rectangle test cheap. Far tiles subdivide it on workers. A painted
 world can use `GroundLayers::with_exposed_rock` to texture faces above
 the road. Use the same rock layer for the whole terrain; a part of the
 world with a rock of its own gets it by `with_exposed_rock_within`.
+Turf on the level top of such rock: `with_rock_cap(rock, turf)`.
 
 ```rust
 use engine::glam::{Vec2, Vec3};

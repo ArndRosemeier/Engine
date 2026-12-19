@@ -64,6 +64,9 @@ struct ParamsUniform {
     /// max x, max z; and each one's layer + 1 (0: no more).
     rock_areas: [[f32; 4]; MAX_ROCK_AREAS],
     rock_area_layer: [[f32; 4]; MAX_ROCK_AREAS / 4],
+    /// Per layer: the layer + 1 that grows on it where it is exposed rock
+    /// facing up under the open sky (0: none).
+    rock_cap: [[f32; 4]; QUADS],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -140,6 +143,9 @@ struct GroundPaint {
     // max x, max z; and each one's layer + 1 (0: no more).
     rock_areas: array<vec4<f32>, GP_ROCK_AREAS>,
     rock_area_layer: array<vec4<f32>, GP_ROCK_AREAS / 4>,
+    // Per layer: the layer + 1 that grows on it where it is exposed rock
+    // facing up under the open sky (0: none).
+    rock_cap: array<vec4<f32>, GP_LAYERS / 4>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -741,6 +747,9 @@ impl GroundPaintGpu {
                 for (i, a) in l.rock_areas().iter().enumerate() {
                     p.rock_areas[i] = [a.min.x, a.min.y, a.max.x, a.max.y];
                     p.rock_area_layer[i / 4][i % 4] = (a.layer + 1) as f32;
+                }
+                for (i, cap) in l.rock_caps().iter().enumerate() {
+                    p.rock_cap[i / 4][i % 4] = cap.map_or(0., |c| (c + 1) as f32);
                 }
                 for (i, t) in l.layers().iter().enumerate() {
                     p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);

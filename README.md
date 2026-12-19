@@ -268,6 +268,9 @@ and the view through it using the same density as nearby voxels.
 set so road and field paint stays on the base. A part of the world whose
 rock is another one (red fins in the east of a land of white cliffs)
 takes its own inside a rectangle: `.with_exposed_rock_within(layer, min, max)?`.
+Raised rock is bare on every side, its level top too: a tunnel's roof
+shows as a strip of stone across the meadow it runs under. Name what
+grows there with `.with_rock_cap(rock, turf)?`; faces and undersides stay rock.
 See the [example](AGENTS.md#query-the-ground-at-a-particular-level)
 and [sampling limits](docs/ARCHITECTURE.md#terrain-columns).
 
