@@ -2303,8 +2303,8 @@ over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
 With `set_target_fps` the scale moves by itself: frames that run slow step it
 down (to `set_min_render_scale`, default 0.67) before anything else is
 traded, and room to spare steps it back up, one step at a time and only
-where the frame rate would still hold. The scale set here is the most it
-draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
+where the frame rate would still hold. Frames behind a loading screen don't
+count. The scale set here is the most it draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
 #### Adaptive memory and texture resolution
 

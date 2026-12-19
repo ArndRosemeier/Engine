@@ -48,7 +48,7 @@ impl World {
     }
 
     pub(crate) fn observe_render_cost(&mut self, dt: f32, render_ms: f32) {
-        if let Some(tuner) = &mut self.auto_tune {
+        if let Some(tuner) = self.watching_tuner() {
             tuner.observe_render(dt, render_ms);
         }
     }

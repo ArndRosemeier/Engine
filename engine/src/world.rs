@@ -1461,6 +1461,7 @@ pub struct World {
     occlusion_stats: OcclusionStats,
     tone_map: ToneMap,
     grass: f32,
+    // Feed it frames only via World::watching_tuner.
     auto_tune: Option<crate::quality::AutoTune>,
     /// How many times the world was reset ([`World::reset`]); the renderer
     /// drops the old scene's GPU copies when it changes.
