@@ -241,7 +241,11 @@ pub fn create_water_pipelines(
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_main"),
-                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[
+                    GpuVertex::LAYOUT,
+                    InstanceRaw::LAYOUT,
+                    GpuVertex::EXTRA_LAYOUT,
+                ],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {

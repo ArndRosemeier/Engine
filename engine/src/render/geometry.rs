@@ -25,7 +25,7 @@
 //! (instanced) share [`SHARED_GROUP`].
 
 use super::surface_rows::RowLease;
-use crate::mesh::{GpuVertex, InstanceRaw};
+use crate::mesh::{CardExtra, CardVertex, GpuVertex, InstanceRaw};
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +35,9 @@ const FIRST_PAGE_BYTES: u64 = 1 << 20;
 /// Pages stop growing here.
 const MAX_PAGE_BYTES: u64 = 16 << 20;
 
-const VERTEX_SIZE: u64 = std::mem::size_of::<GpuVertex>() as u64;
+const VERTEX_SIZE: u64 = std::mem::size_of::<CardVertex>() as u64;
+/// A point's [`CardExtra`], in a page's extras buffer at the point's index.
+const EXTRA_SIZE: u64 = std::mem::size_of::<CardExtra>() as u64;
 /// Most meshes have fewer points than a 16-bit index counts: their indices
 /// take two bytes each. A page holds meshes of both sizes; a multi-draw
 /// binds the page with one format, so draws are grouped by
@@ -176,6 +178,10 @@ pub(crate) fn detail_group(center: glam::Vec3, distance: f32) -> u64 {
 
 struct Page {
     buf: wgpu::Buffer,
+    /// The points' [`CardExtra`] at their index: the page's own buffer if
+    /// it holds meshes that need them (`extras`), else the shared zeros.
+    extras_buf: wgpu::Buffer,
+    extras: bool,
     /// In [`units`].
     room: RangeAlloc,
     group: u64,
@@ -190,6 +196,10 @@ struct Pages {
     /// mesh is off the card): they hold no page, so pages still empty and
     /// go when the last real mesh in them does.
     empty: Option<wgpu::Buffer>,
+    /// Zeros as every page without extras reads them: at least as long as
+    /// the largest such page has units (a new buffer when a longer page
+    /// comes; pages keep the one they were made with).
+    zeros: Option<wgpu::Buffer>,
 }
 
 /// Both arenas keep one empty page for reuse. Only a page taken out of its
@@ -220,9 +230,9 @@ impl Pages {
     /// Room for `len` units in a page of `group`, or else in the spare page,
     /// which then joins the group. The fullest page that has the room gives
     /// it: emptier ones then run out of meshes and go back to the device.
-    fn find(&mut self, group: u64, len: u64) -> Option<(usize, Range<u64>)> {
+    fn find(&mut self, group: u64, extras: bool, len: u64) -> Option<(usize, Range<u64>)> {
         for wanted in [group, SPARE_GROUP] {
-            let fits = |p: &&Page| p.group == wanted;
+            let fits = |p: &&Page| p.group == wanted && p.extras == extras;
             let mut pages: Vec<(u64, usize)> = self
                 .pages
                 .iter()
@@ -244,8 +254,12 @@ impl Pages {
     }
 
     /// Bytes of `group`'s next new page.
-    fn next_bytes(&self, group: u64) -> u64 {
-        let of_group = self.pages.iter().flatten().filter(|p| p.group == group);
+    fn next_bytes(&self, group: u64, extras: bool) -> u64 {
+        let of_group = self
+            .pages
+            .iter()
+            .flatten()
+            .filter(|p| p.group == group && p.extras == extras);
         page_bytes_after(of_group.map(|p| p.buf.size()).sum())
     }
 }
@@ -315,6 +329,8 @@ pub(crate) struct GeometryArena {
 pub(crate) struct GpuGeometry {
     /// The page's buffer, bound for vertices and (the same) for indices.
     pub vertex_buf: wgpu::Buffer,
+    /// The page's [`CardExtra`] buffer, bound to vertex slot 2.
+    pub extras_buf: wgpu::Buffer,
     pub index_buf: wgpu::Buffer,
     /// Page the ranges are in: draws in the same page share bindings.
     pub page: u32,
@@ -383,6 +399,7 @@ impl GeometryArena {
             });
             return Arc::new(GpuGeometry {
                 vertex_buf: empty.clone(),
+                extras_buf: empty.clone(),
                 index_buf: empty.clone(),
                 // No page: dropping it gives nothing back.
                 page: EMPTY_PAGE,
@@ -397,11 +414,17 @@ impl GeometryArena {
         }
         let wide = needs_wide_indices(vertices.len());
         let len = units(vlen, ilen, wide);
-        let (at, range) = match pages.find(group, len) {
+        let extras = vertices.iter().any(GpuVertex::needs_extra);
+        let (at, range) = match pages.find(group, extras, len) {
             Some(found) => found,
             None => {
-                let room = page_room(pages.next_bytes(group), len);
-                let page = new_page(device, room, group);
+                let room = page_room(pages.next_bytes(group, extras), len);
+                let extras_buf = if extras {
+                    extras_buffer(device, room, "mesh-page-extras")
+                } else {
+                    pages.zeros_for(device, room)
+                };
+                let page = new_page(device, room, group, extras_buf, extras);
                 let at = match pages.pages.iter().position(Option::is_none) {
                     Some(free) => {
                         pages.pages[free] = Some(page);
@@ -419,11 +442,20 @@ impl GeometryArena {
         let p = pages.pages[at].as_ref().expect("allocated page is live");
         let first_index = (range.start + vlen) * indices_per_unit(wide);
         if !vertices.is_empty() {
+            let card: Vec<CardVertex> = vertices.iter().map(GpuVertex::card).collect();
             queue.write_buffer(
                 &p.buf,
                 range.start * VERTEX_SIZE,
-                bytemuck::cast_slice(vertices),
+                bytemuck::cast_slice(&card),
             );
+            if extras {
+                let extra: Vec<CardExtra> = vertices.iter().map(GpuVertex::extra).collect();
+                queue.write_buffer(
+                    &p.extras_buf,
+                    range.start * EXTRA_SIZE,
+                    bytemuck::cast_slice(&extra),
+                );
+            }
         }
         if !indices.is_empty() {
             let at = first_index * index_size(wide);
@@ -441,6 +473,7 @@ impl GeometryArena {
         }
         Arc::new(GpuGeometry {
             vertex_buf: p.buf.clone(),
+            extras_buf: p.extras_buf.clone(),
             index_buf: p.buf.clone(),
             page: u32::try_from(at).expect("page count exceeds u32"),
             base_vertex: i32::try_from(range.start).expect("vertex offset exceeds i32"),
@@ -478,8 +511,9 @@ impl GeometryArena {
             let r = &mut rooms[kind];
             r.pages += 1;
             r.groups += usize::from(groups.insert(p.group));
-            r.used += p.room.used() * VERTEX_SIZE;
-            r.held += p.buf.size();
+            let point = VERTEX_SIZE + if p.extras { EXTRA_SIZE } else { 0 };
+            r.used += p.room.used() * point;
+            r.held += p.buf.size() + if p.extras { p.extras_buf.size() } else { 0 };
         }
         rooms
     }
@@ -487,7 +521,9 @@ impl GeometryArena {
     /// Bytes of GPU memory the pages take, used or not.
     pub fn reserved_bytes(&self) -> u64 {
         let pages = self.pages.lock().expect("geometry arena lock poisoned");
-        pages.pages.iter().flatten().map(|p| p.buf.size()).sum()
+        let own = |p: &Page| p.buf.size() + if p.extras { p.extras_buf.size() } else { 0 };
+        let zeros = pages.zeros.as_ref().map_or(0, wgpu::Buffer::size);
+        pages.pages.iter().flatten().map(own).sum::<u64>() + zeros
     }
 }
 
@@ -668,7 +704,13 @@ const PAGE_USAGES: wgpu::BufferUsages = wgpu::BufferUsages::VERTEX
     .union(wgpu::BufferUsages::COPY_DST)
     .union(wgpu::BufferUsages::COPY_SRC);
 
-fn new_page(device: &wgpu::Device, room: u64, group: u64) -> Page {
+fn new_page(
+    device: &wgpu::Device,
+    room: u64,
+    group: u64,
+    extras_buf: wgpu::Buffer,
+    extras: bool,
+) -> Page {
     Page {
         buf: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mesh-page"),
@@ -676,8 +718,35 @@ fn new_page(device: &wgpu::Device, room: u64, group: u64) -> Page {
             usage: PAGE_USAGES,
             mapped_at_creation: false,
         }),
+        extras_buf,
+        extras,
         room: RangeAlloc::new(room),
         group,
+    }
+}
+
+/// A [`CardExtra`] for each of `room` units (the card fills a new buffer
+/// with zeros).
+fn extras_buffer(device: &wgpu::Device, room: u64, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: (room * EXTRA_SIZE).max(4),
+        usage: wgpu::BufferUsages::VERTEX
+            .union(wgpu::BufferUsages::COPY_DST)
+            .union(wgpu::BufferUsages::COPY_SRC),
+        mapped_at_creation: false,
+    })
+}
+
+impl Pages {
+    /// The shared zeros, long enough for a page of `room` units.
+    fn zeros_for(&mut self, device: &wgpu::Device, room: u64) -> wgpu::Buffer {
+        let long_enough = |b: &wgpu::Buffer| b.size() >= room * EXTRA_SIZE;
+        if !self.zeros.as_ref().is_some_and(long_enough) {
+            let units = room.max(MAX_PAGE_BYTES / VERTEX_SIZE);
+            self.zeros = Some(extras_buffer(device, units, "mesh-page-zeros"));
+        }
+        self.zeros.clone().expect("made above")
     }
 }
 
@@ -709,9 +778,10 @@ mod tests {
 
     #[test]
     fn small_meshes_take_half_the_room_for_their_indices() {
-        // 1,000 points and 6,000 indices: 16-bit indices fill 250 units.
-        assert_eq!(units(1000, 6000, false), 1250);
-        assert_eq!(units(1000, 6000, true), 1500);
+        // 1,000 points and 6,000 indices: 12,000 bytes of 16-bit indices
+        // fill 334 units of 36 bytes, 24,000 bytes of 32-bit ones 667.
+        assert_eq!(units(1000, 6000, false), 1334);
+        assert_eq!(units(1000, 6000, true), 1667);
         // An odd count is padded to a whole four bytes, inside its units.
         assert_eq!(units(10, 3, false), 11);
         assert!(!needs_wide_indices(65_536) && needs_wide_indices(65_537));

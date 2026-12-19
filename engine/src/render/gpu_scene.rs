@@ -44,6 +44,7 @@ pub struct GroupKey {
     pub solid_depth: bool,
     pub bind: wgpu::BindGroup,
     pub vertex: wgpu::Buffer,
+    pub extras: wgpu::Buffer,
     pub index: wgpu::Buffer,
     pub index_format: wgpu::IndexFormat,
     pub instances: wgpu::Buffer,

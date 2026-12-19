@@ -386,6 +386,7 @@ impl<'r> OpaqueDraw<'r> {
         let (_, indirect) = self.sources();
         bundle.set_bind_group(1, self.albedo, &[]);
         bundle.set_vertex_buffer(0, g.vertex_buf.slice(..));
+        bundle.set_vertex_buffer(2, g.extras_buf.slice(..));
         match self.submit {
             OpaqueSubmit::Mesh(MeshSubmit::Compacted) => {
                 bundle.set_vertex_buffer(1, cull_target(g).compact_slice())
@@ -410,6 +411,7 @@ impl<'r> OpaqueDraw<'r> {
 struct OpaqueKey {
     albedo: wgpu::BindGroup,
     vertex: wgpu::Buffer,
+    extras: wgpu::Buffer,
     index: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
     /// Where the mesh starts in the arena pages: first index, base vertex,
@@ -454,6 +456,7 @@ impl OpaqueKey {
         Self {
             albedo: d.albedo.clone(),
             vertex: g.vertex_buf.clone(),
+            extras: g.extras_buf.clone(),
             index: g.index_buf.clone(),
             index_format: g.index_format,
             offsets: (
@@ -537,6 +540,7 @@ struct MultiGroup {
     albedo: Option<wgpu::BindGroup>,
     pipe: MultiPipe,
     vertex: wgpu::Buffer,
+    extras: wgpu::Buffer,
     index: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
     instances: wgpu::Buffer,
@@ -640,6 +644,7 @@ impl MultiDraw {
             }
             if bound_vertex != Some(&g.vertex) {
                 pass.set_vertex_buffer(0, g.vertex.slice(..));
+                pass.set_vertex_buffer(2, g.extras.slice(..));
                 bound_vertex = Some(&g.vertex);
             }
             if bound_instances != Some(&g.instances) {
@@ -867,6 +872,7 @@ struct ShadowMultiGroup {
     cutout: bool,
     albedo: Option<wgpu::BindGroup>,
     vertex: wgpu::Buffer,
+    extras: wgpu::Buffer,
     index: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
     instances: wgpu::Buffer,
@@ -907,6 +913,7 @@ impl ShadowMulti {
             }
             if bound.is_none_or(|b| b.vertex != g.vertex) {
                 pass.set_vertex_buffer(0, g.vertex.slice(..));
+                pass.set_vertex_buffer(2, g.extras.slice(..));
             }
             if bound.is_none_or(|b| b.instances != g.instances) {
                 pass.set_vertex_buffer(1, g.instances.slice(..));
@@ -1530,6 +1537,7 @@ fn encode_shadow_bundle_draw<'a>(
     far: bool,
 ) {
     bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+    bundle.set_vertex_buffer(2, gpu.extras_buf.slice(..));
     bundle.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     match submit {
         MeshSubmit::Compacted => {
@@ -1569,6 +1577,7 @@ fn submit_batch_draw(
         return;
     }
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+    pass.set_vertex_buffer(2, gpu.extras_buf.slice(..));
     pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     for range in &batch.active_ranges {
         pass.set_vertex_buffer(1, gpu.instance_slice_from(range.start as usize));
@@ -1588,6 +1597,7 @@ fn submit_mesh_draw(
     indirect_draws: &mut u32,
 ) {
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+    pass.set_vertex_buffer(2, gpu.extras_buf.slice(..));
     pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     match submit {
         MeshSubmit::Compacted => {
@@ -1617,6 +1627,7 @@ fn submit_occluded_draw(
     range_offset: u64,
 ) {
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+    pass.set_vertex_buffer(2, gpu.extras_buf.slice(..));
     pass.set_vertex_buffer(1, gpu.instance_slice());
     pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     pass.draw_indexed_indirect(args, occlusion::OcclusionFrame::offset(slot, range_offset));
@@ -1673,6 +1684,7 @@ fn scene_groups<'a>(
             albedo,
             pipe,
             vertex: g.key.vertex.clone(),
+            extras: g.key.extras.clone(),
             index: g.key.index.clone(),
             index_format: g.key.index_format,
             instances: g.key.instances.clone(),
@@ -1763,6 +1775,7 @@ fn draw_shadow_scene(
         }
         if bound.is_none_or(|b| b.vertex != k.vertex) {
             pass.set_vertex_buffer(0, k.vertex.slice(..));
+            pass.set_vertex_buffer(2, k.extras.slice(..));
         }
         if bound.is_none_or(|b| b.instances != k.instances) {
             pass.set_vertex_buffer(1, k.instances.slice(..));

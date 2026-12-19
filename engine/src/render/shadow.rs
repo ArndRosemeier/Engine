@@ -1816,7 +1816,11 @@ impl ShadowGpu {
             vertex: wgpu::VertexState {
                 module: &mesh_shader,
                 entry_point: Some("vs_mesh"),
-                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[
+                    GpuVertex::LAYOUT,
+                    InstanceRaw::LAYOUT,
+                    GpuVertex::EXTRA_LAYOUT,
+                ],
                 compilation_options: Default::default(),
             },
             fragment: None,
@@ -2145,7 +2149,11 @@ impl ShadowGpu {
                 vertex: wgpu::VertexState {
                     module: &self.mesh_shader,
                     entry_point: Some("vs_mesh"),
-                    buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
+                    buffers: &[
+                        GpuVertex::LAYOUT,
+                        InstanceRaw::LAYOUT,
+                        GpuVertex::EXTRA_LAYOUT,
+                    ],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {

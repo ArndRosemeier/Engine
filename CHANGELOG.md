@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.437 (2026-12-19)
+
+- Mesh points take 36 bytes on the card instead of 48: the plants' wind numbers and the breakable parts sit in a buffer of their own, only for meshes that have them
+
 ## 0.436 (2026-12-19)
 
 - Shadow maps take half the video memory: 16-bit depth for the sun cascades, their cache and lamp maps

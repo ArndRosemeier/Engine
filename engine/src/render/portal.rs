@@ -139,7 +139,11 @@ impl PortalGpu {
         let mesh_vertex = wgpu::VertexState {
             module: &mesh_shader,
             entry_point: Some("vs_main"),
-            buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
+            buffers: &[
+                GpuVertex::LAYOUT,
+                InstanceRaw::LAYOUT,
+                GpuVertex::EXTRA_LAYOUT,
+            ],
             compilation_options: Default::default(),
         };
         Self {

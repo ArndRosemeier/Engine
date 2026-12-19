@@ -140,6 +140,8 @@ pub(crate) fn vertex_may_discard_depth(color_a: f32, profile: f32) -> bool {
 pub struct GpuMesh {
     /// The arena page's vertex buffer: draw with [`Self::base_vertex`].
     pub vertex_buf: wgpu::Buffer,
+    /// The page's point extras ([`crate::mesh::CardExtra`]), vertex slot 2.
+    pub extras_buf: wgpu::Buffer,
     /// The arena page's index buffer: draw with [`Self::indices`].
     pub index_buf: wgpu::Buffer,
     /// The format to bind `index_buf` with (16-bit for most meshes).
@@ -299,6 +301,7 @@ impl GpuMesh {
             .alloc(device, queue, instances, instances.len());
         Self {
             vertex_buf: geometry.vertex_buf.clone(),
+            extras_buf: geometry.extras_buf.clone(),
             index_buf: geometry.index_buf.clone(),
             index_format: geometry.index_format,
             base_vertex: geometry.base_vertex,
