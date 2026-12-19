@@ -25,6 +25,12 @@ const _: () = assert!(MAX_JOINTS == 128);
 /// bridges, cliffs of mesh) out to [`ShadowSettings::far_end_m`], and one
 /// round the first far view (a portal's far end), so the land seen through
 /// a doorway has its shadows.
+/// Every shadow map's depth (sun cascades, their static cache, lamp maps):
+/// 16-bit steps over each view's depth range, half the memory of 32-bit
+/// floats. The constant depth bias counts in these steps, so it grows with
+/// them and keeps acne away.
+pub const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+
 pub const CASCADE_COUNT: usize = 5;
 /// The far cascade's index.
 pub const FAR_CASCADE: usize = 3;
@@ -1293,7 +1299,7 @@ impl StaticShadowCache {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
+            format: SHADOW_DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -1564,7 +1570,7 @@ impl ShadowGpu {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
+            format: SHADOW_DEPTH_FORMAT,
             // Copy destination: cached static casters are copied in.
             usage: wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -1573,7 +1579,7 @@ impl ShadowGpu {
         });
         let map_array_view = depth_texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("shadow-map-array"),
-            format: Some(wgpu::TextureFormat::Depth32Float),
+            format: Some(SHADOW_DEPTH_FORMAT),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             aspect: wgpu::TextureAspect::DepthOnly,
             base_mip_level: 0,
@@ -1585,7 +1591,7 @@ impl ShadowGpu {
         let layer_views = std::array::from_fn(|i| {
             depth_texture.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("shadow-cascade-layer"),
-                format: Some(wgpu::TextureFormat::Depth32Float),
+                format: Some(SHADOW_DEPTH_FORMAT),
                 dimension: Some(wgpu::TextureViewDimension::D2),
                 aspect: wgpu::TextureAspect::DepthOnly,
                 base_mip_level: 0,
@@ -1793,7 +1799,7 @@ impl ShadowGpu {
         });
 
         let depth_state = wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
+            format: SHADOW_DEPTH_FORMAT,
             depth_write_enabled: true,
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
