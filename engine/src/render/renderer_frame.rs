@@ -48,6 +48,18 @@ impl Renderer {
             .frame_encoder
             .take()
             .expect("Renderer::sync_land_and_water runs before each frame that is drawn");
+        // Surfaces that meshes packed since the last frame entered in the
+        // surface table go to the card before anything is drawn.
+        if self.pipelines.palette.sync(&self.device, &self.queue) {
+            self.pipelines
+                .rebuild_scene_bind_groups(&self.device, &self.shadow);
+            // The terrain bundle holds the old scene bind group.
+            self.terrain_bundle_ids.clear();
+            self.terrain_bundle = [None, None];
+            self.gpu_stats
+                .rebuilds
+                .note(crate::rebuilds::Table::SurfacePalette);
+        }
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
             self.instance_tris = self.instance_tally.collect().add(self.mega_tally.collect());
