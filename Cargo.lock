@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.437.0"
+version = "0.438.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -796,6 +796,7 @@ dependencies = [
  "flate2",
  "glam 0.33.12",
  "gltf",
+ "gpu-alloc",
  "half",
  "image",
  "libc",

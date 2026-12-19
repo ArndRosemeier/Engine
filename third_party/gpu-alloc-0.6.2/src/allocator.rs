@@ -23,6 +23,23 @@ use {
 // lost half as much again, and a page of 24 MiB took 32 MiB. Blocks that
 // would lose much of it are cut from a free list at their own size instead.
 
+// Engine patch: a block cut from a chunk keeps the whole chunk while it lives,
+// and a block that leaves leaves a gap only a smaller block can use. Mesh
+// pages grow by doubling, so their old pages left gaps that nothing filled:
+// in a village, chunks held 872 MiB for 528 MiB of blocks. Lasting
+// resources of `DEDICATED_FROM` or more get memory of their own, freed with
+// them; the chunks hold only small blocks and grow no larger than the game's
+// hint (wgpu's own config let short-lived blocks stretch them to 128 MiB);
+// and a block takes the smallest gap that fits it (`FreeList::get_block`).
+
+/// Where the free list of `memory_type`'s lasting or short-lived blocks is.
+fn freelist_slot(memory_type: u32, transient: bool) -> usize {
+    memory_type as usize * 2 + usize::from(transient)
+}
+
+/// Lasting buffers and textures of this size or more get memory of their own.
+const DEDICATED_FROM: u64 = 4 << 20;
+
 /// Free-list blocks of lasting resources start and end on this grid, so a
 /// buffer and a texture never share a page (Vulkan's
 /// `bufferImageGranularity`, 64 KiB at most on known hardware).
@@ -55,6 +72,9 @@ pub struct GpuAllocator<M> {
     buffer_device_address: bool,
 
     buddy_allocators: Box<[Option<BuddyAllocator<M>>]>,
+    /// Engine patch: two per memory type (`freelist_slot`), lasting blocks
+    /// apart from short-lived ones, so an upload's staging blocks never
+    /// leave gaps between lasting blocks that keep their chunks alive.
     freelist_allocators: Box<[Option<FreeListAllocator<M>>]>,
 }
 
@@ -128,7 +148,12 @@ where
             initial_buddy_dedicated_size: config.initial_buddy_dedicated_size,
 
             buddy_allocators: props.memory_types.as_ref().iter().map(|_| None).collect(),
-            freelist_allocators: props.memory_types.as_ref().iter().map(|_| None).collect(),
+            freelist_allocators: props
+                .memory_types
+                .as_ref()
+                .iter()
+                .flat_map(|_| [None, None])
+                .collect(),
         }
     }
 
@@ -247,7 +272,12 @@ where
                     Strategy::Dedicated
                 }
                 (_, true) => {
-                    let threshold = self.transient_dedicated_threshold.min(heap.size() / 32);
+                    // Engine patch: a short-lived block fits a free-list chunk
+                    // (see `final_free_list_chunk` below).
+                    let threshold = self
+                        .transient_dedicated_threshold
+                        .min(self.final_free_list_chunk.max(self.starting_free_list_chunk))
+                        .min(heap.size() / 32);
 
                     if request.size < threshold {
                         Strategy::FreeList
@@ -256,7 +286,10 @@ where
                     }
                 }
                 (_, false) => {
-                    let threshold = self.dedicated_threshold.min(heap.size() / 32);
+                    let threshold = self
+                        .dedicated_threshold
+                        .min(DEDICATED_FROM)
+                        .min(heap.size() / 32);
 
                     if request.size < threshold {
                         // Engine patch (see `exact_size`).
@@ -304,7 +337,9 @@ where
                     }
                 }
                 Strategy::FreeList => {
-                    let allocator = match &mut self.freelist_allocators[index as usize] {
+                    let allocator = match &mut self.freelist_allocators
+                        [freelist_slot(index, transient)]
+                    {
                         Some(allocator) => allocator,
                         slot => {
                             let starting_free_list_chunk = match align_down(
@@ -318,7 +353,6 @@ where
                             let final_free_list_chunk = match align_down(
                                 self.final_free_list_chunk
                                     .max(self.starting_free_list_chunk)
-                                    .max(self.transient_dedicated_threshold)
                                     .min(heap.size() / 32),
                                 atom_mask,
                             ) {
@@ -360,6 +394,7 @@ where
                                     chunk: block.chunk,
                                     ptr: block.ptr,
                                     memory: block.memory,
+                                    transient,
                                 },
                             ))
                         }
@@ -551,11 +586,16 @@ where
                     &mut self.allocations_remains,
                 );
             }
-            MemoryBlockFlavor::FreeList { chunk, ptr, memory } => {
+            MemoryBlockFlavor::FreeList {
+                chunk,
+                ptr,
+                memory,
+                transient,
+            } => {
                 let heap = self.memory_types[memory_type as usize].heap;
                 let heap = &mut self.memory_heaps[heap as usize];
 
-                let allocator = self.freelist_allocators[memory_type as usize]
+                let allocator = self.freelist_allocators[freelist_slot(memory_type, transient)]
                     .as_mut()
                     .expect("Allocator should exist");
 
@@ -616,7 +656,7 @@ where
             .enumerate()
             .filter_map(|(index, allocator)| Some((index, allocator.as_mut()?)))
         {
-            let memory_type = &self.memory_types[index];
+            let memory_type = &self.memory_types[index / 2];
             let heap = memory_type.heap;
             let heap = &mut self.memory_heaps[heap as usize];
 

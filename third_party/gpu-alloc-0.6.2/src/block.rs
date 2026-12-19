@@ -76,6 +76,8 @@ pub(crate) enum MemoryBlockFlavor<M> {
         chunk: u64,
         ptr: Option<NonNull<u8>>,
         memory: Arc<M>,
+        /// Engine patch: cut from the short-lived blocks' free list.
+        transient: bool,
     },
 }
 

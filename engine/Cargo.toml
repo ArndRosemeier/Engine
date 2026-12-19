@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.437.0" # Mutate only via tools/bump_version.py
+version = "0.438.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -34,6 +34,7 @@ flate2 = { workspace = true }
 wgpu = { workspace = true, features = ["counters"] }
 # Every live buffer and texture by label (Engine patch, third_party/README.md).
 wgpu-core = "25.0.2"
+gpu-alloc = "0.6.2"
 # Checks custom material shader code when it is added (same version wgpu uses).
 naga = { version = "25.0.1", features = ["wgsl-in"] }
 winit = { workspace = true }

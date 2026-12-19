@@ -32,11 +32,29 @@ so a game can see what holds its video memory.
 ## gpu-alloc-0.6.2
 
 The memory allocator under wgpu-hal's Vulkan backend, 0.6.2 from crates.io
-with one change: a lasting buffer or texture of 256 KiB or more is cut at its
-own size from a free list when rounding it up to a power of two (what the
-buddy allocator does) would cost more than a sixteenth. A texture with its
-mip levels is 4/3 of a power of two, so it took half as much again; in
-Solvane's Valenport the rounding cost 1.2 of 5.0 GB of graphics memory, and
-Windows counts that memory against the program's RAM too. Look for "Engine
-patch" in `src/allocator.rs`. Games that patch wgpu to Engine's copy should
-patch `gpu-alloc` the same way; without it they only use more memory.
+with these changes (look for "Engine patch" in `src/allocator.rs`,
+`src/freelist.rs`, `src/block.rs` and `src/heap.rs`):
+
+- A lasting buffer or texture of 256 KiB or more is cut at its own size from
+  a free list when rounding it up to a power of two (what the buddy
+  allocator does) would cost more than a sixteenth. A texture with its mip
+  levels is 4/3 of a power of two, so it took half as much again; in
+  Solvane's Valenport the rounding cost 1.2 of 5.0 GB of graphics memory,
+  and Windows counts that memory against the program's RAM too.
+- A lasting buffer or texture of 4 MiB or more gets memory of its own, freed
+  with it. Cut from a chunk, it kept the whole chunk alive and left a gap
+  when it went that only smaller blocks could use; mesh pages grow by
+  doubling, so in Engine's village chunks held 872 MiB for 528 MiB of
+  blocks.
+- Short-lived blocks (wgpu's staging buffers for uploads) have free lists of
+  their own, apart from lasting blocks, and stretch chunks no larger than the
+  game's hint (wgpu let them grow to 128 MiB). A block takes the smallest gap
+  that fits it rather than the newest.
+- `device_memory_held()` says how much device memory all allocators hold;
+  less the buffers and textures, it is the room lost in chunks (Engine's
+  `gpu memory` line prints it).
+
+Together, in the size-3 village: 1067 MiB held for 715 MiB of buffers and
+textures before, 772 MiB for 710 after. Games that patch wgpu to Engine's
+copy should patch `gpu-alloc` the same way; without it they only use more
+memory.

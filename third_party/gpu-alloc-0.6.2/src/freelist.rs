@@ -54,16 +54,21 @@ impl<M> FreeList<M> {
         self.get_block_at(self.array.len() - 1, align_mask, size)
     }
 
+    /// Engine patch: the smallest region that fits (the latest of equals),
+    /// not the latest that fits, so big gaps stay whole for big blocks.
     pub fn get_block(&mut self, align_mask: u64, size: u64) -> Option<FreeListBlock<M>> {
-        let (index, _) = self.array.iter().enumerate().rev().find(|(_, region)| {
-            match region.end.checked_sub(size) {
+        let (index, _) = self
+            .array
+            .iter()
+            .enumerate()
+            .filter(|(_, region)| match region.end.checked_sub(size) {
                 Some(start) => {
                     let aligned_start = align_down(start, align_mask);
                     aligned_start >= region.start
                 }
                 None => false,
-            }
-        })?;
+            })
+            .min_by_key(|(index, region)| (region.end - region.start, usize::MAX - index))?;
 
         Some(self.get_block_at(index, align_mask, size))
     }
