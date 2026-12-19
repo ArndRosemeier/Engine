@@ -1349,7 +1349,7 @@ impl Renderer {
             if anim.space() != space || sc.not_drawn(id) || self.veiled.contains(&id) {
                 continue;
             }
-            let Some(gpu) = self.gpu_skinned.get(&id) else {
+            let Some(gpu) = self.posed_skin(&id) else {
                 continue;
             };
             if (!frustum_cull || self.frustum.intersects(gpu.bounds))

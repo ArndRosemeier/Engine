@@ -642,7 +642,7 @@ impl Renderer {
                     encoder,
                     skinned: skinned
                         .iter()
-                        .filter_map(|id| this.gpu_skinned.get(id))
+                        .filter_map(|id| this.posed_skin(id))
                         .collect(),
                     voxel,
                 },

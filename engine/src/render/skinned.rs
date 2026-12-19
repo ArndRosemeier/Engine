@@ -58,10 +58,23 @@ impl SkinnedVertex {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct DeformedVertex {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
+    /// The normal as four signed 16-bit numbers (x, y, z, 0), see [`pack_normal`].
+    pub normal: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<DeformedVertex>() == 24);
+const _: () = assert!(std::mem::size_of::<DeformedVertex>() == 20);
+
+/// A unit normal as `Snorm16x4` (x, y, z, 0): what `pack2x16snorm` writes in `cs_skin`.
+pub fn pack_normal(n: [f32; 3]) -> [u32; 2] {
+    let s = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16 as u32;
+    [s(n[0]) | (s(n[1]) << 16), s(n[2])]
+}
+
+/// Four weights `0..=1` as `Unorm16x4`: what `unpack2x16unorm` reads in `cs_skin`.
+fn pack_weights(w: [f32; 4]) -> [u32; 2] {
+    let u = |v: f32| (v.clamp(0.0, 1.0) * 65535.0).round() as u32;
+    [u(w[0]) | (u(w[1]) << 16), u(w[2]) | (u(w[3]) << 16)]
+}
 
 impl DeformedVertex {
     /// Deformed position + normal (main world pass, body FX).
@@ -70,7 +83,7 @@ impl DeformedVertex {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &wgpu::vertex_attr_array![
             0 => Float32x3,
-            1 => Float32x3,
+            1 => Snorm16x4,
         ],
     };
 
@@ -99,14 +112,15 @@ impl DeformedVertex {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct StaticSkinnedVertex {
-    pub color: [f32; 4],
+    /// Linear colour in half floats.
+    pub color: [u16; 4],
     pub uv: [f32; 2],
     /// Bind-pose position, used by body FX shells so procedural frost/char
     /// patterns stick to the skin as the character moves.
     pub bind_pos: [f32; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<StaticSkinnedVertex>() == 36);
+const _: () = assert!(std::mem::size_of::<StaticSkinnedVertex>() == 28);
 
 impl StaticSkinnedVertex {
     /// Color and UV for shaded and cutout motion passes.
@@ -115,13 +129,13 @@ impl StaticSkinnedVertex {
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &[
             wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
+                format: wgpu::VertexFormat::Float16x4,
                 offset: 0,
                 shader_location: 2,
             },
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x2,
-                offset: 16,
+                offset: 8,
                 shader_location: 3,
             },
         ],
@@ -135,32 +149,34 @@ impl StaticSkinnedVertex {
         attributes: &[
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x2,
-                offset: 16,
+                offset: 8,
                 shader_location: 3,
             },
             wgpu::VertexAttribute {
                 format: wgpu::VertexFormat::Float32x3,
-                offset: 24,
+                offset: 16,
                 shader_location: 4,
             },
         ],
     };
 }
 
-/// Compact 48-byte compute-skinning source vertex (all submeshes of a model
+/// Compact 36-byte compute-skinning source vertex (all submeshes of a model
 /// packed into one storage buffer so each character dispatches once).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SkinSourceVertex {
     pub position: [f32; 3],
     pub morph: u32,
-    pub normal: [f32; 3],
+    /// [`pack_normal`].
+    pub normal: [u32; 2],
     /// Four joint indices (`0..MAX_JOINTS`), one byte each.
     pub joints: u32,
-    pub weights: [f32; 4],
+    /// [`pack_weights`].
+    pub weights: [u32; 2],
 }
 
-const _: () = assert!(std::mem::size_of::<SkinSourceVertex>() == 48);
+const _: () = assert!(std::mem::size_of::<SkinSourceVertex>() == 36);
 
 /// Per-character instance transforms: this frame's and last frame's world
 /// matrices (128 bytes). Motion vectors read both; all other passes read `cur`.
@@ -287,20 +303,19 @@ struct SkinSource {
     py: f32,
     pz: f32,
     morph: u32,
-    nx: f32,
-    ny: f32,
-    nz: f32,
+    nxy: u32,
+    nz: u32,
     joints: u32,
-    weights: vec4<f32>,
+    w01: u32,
+    w23: u32,
 };
 
 struct DeformedVertex {
     px: f32,
     py: f32,
     pz: f32,
-    nx: f32,
-    ny: f32,
-    nz: f32,
+    nxy: u32,
+    nz: u32,
 };
 
 struct ClothBind {
@@ -326,7 +341,8 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let v = src[i];
     var p = vec3<f32>(v.px, v.py, v.pz);
-    var n = vec3<f32>(v.nx, v.ny, v.nz);
+    var n = vec3<f32>(unpack2x16snorm(v.nxy), unpack2x16snorm(v.nz).x);
+    let weights = vec4<f32>(unpack2x16unorm(v.w01), unpack2x16unorm(v.w23));
     if v.morph != 0xffffffffu && params.info.y > 0u {
         // The targets that move this vertex, one entry each (`morph_table`).
         let after = morph_table[v.morph].w >> 16u;
@@ -344,15 +360,15 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
     let j1 = (v.joints >> 8u) & 0xffu;
     let j2 = (v.joints >> 16u) & 0xffu;
     let j3 = (v.joints >> 24u) & 0xffu;
-    var skin = params.joints[j0] * v.weights.x;
-    if v.weights.y != 0.0 {
-        skin += params.joints[j1] * v.weights.y;
+    var skin = params.joints[j0] * weights.x;
+    if weights.y != 0.0 {
+        skin += params.joints[j1] * weights.y;
     }
-    if v.weights.z != 0.0 {
-        skin += params.joints[j2] * v.weights.z;
+    if weights.z != 0.0 {
+        skin += params.joints[j2] * weights.z;
     }
-    if v.weights.w != 0.0 {
-        skin += params.joints[j3] * v.weights.w;
+    if weights.w != 0.0 {
+        skin += params.joints[j3] * weights.w;
     }
     var sp = (skin * vec4<f32>(p, 1.0)).xyz;
     var sn = (skin * vec4<f32>(n, 0.0)).xyz;
@@ -396,7 +412,7 @@ fn cs_skin(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
     }
-    dst[i] = DeformedVertex(sp.x, sp.y, sp.z, sn.x, sn.y, sn.z);
+    dst[i] = DeformedVertex(sp.x, sp.y, sp.z, pack2x16snorm(sn.xy), pack2x16snorm(vec2<f32>(sn.z, 0.0)));
 }
 "#;
 
@@ -1453,7 +1469,7 @@ fn static_skinned_vertices(mesh: &SkinMesh) -> Vec<StaticSkinnedVertex> {
     let (colors, uvs) = (mesh.colors.read(), mesh.uvs.read());
     (0..mesh.positions.len())
         .map(|i| StaticSkinnedVertex {
-            color: colors[i].into(),
+            color: crate::mesh::half4(colors[i].into()),
             uv: uvs.get(i).copied().unwrap_or([0.0, 0.0]),
             bind_pos: mesh.positions[i].into(),
         })
@@ -1477,9 +1493,9 @@ fn append_skin_sources(mesh: &SkinMesh, morph_rows: &[u32], out: &mut Vec<SkinSo
         out.push(SkinSourceVertex {
             position: mesh.positions[i].into(),
             morph: morph_rows.get(i).copied().unwrap_or(NO_MORPH),
-            normal: normals[i].into(),
+            normal: pack_normal(normals[i].into()),
             joints: pack_joints(mesh.joints[i]),
-            weights: mesh.weights[i],
+            weights: pack_weights(mesh.weights[i]),
         });
     }
 }
@@ -1751,6 +1767,12 @@ impl SkinFrameState {
         }
     }
 
+    /// Skin anew at the next visible frame, with no motion from before
+    /// (the posed copies were let go).
+    pub fn forget_pose(&mut self) {
+        self.skinned_once = false;
+    }
+
     pub fn step(
         &mut self,
         visible: bool,
@@ -1817,6 +1839,25 @@ impl SkinFrameState {
     }
 }
 
+/// Frames a character goes unseen (no view, no shadow, no doorway, no probe)
+/// before its posed copies leave the card. It skins anew when next seen,
+/// as after any cull, so only memory changes.
+pub const SKIN_SLEEP_FRAMES: u32 = 240;
+
+/// The model buffers a character's skinning reads.
+struct SkinInputs {
+    source: wgpu::Buffer,
+    morph_table: wgpu::Buffer,
+    cloth_binds: wgpu::Buffer,
+}
+
+/// A character's posed copies: ping-pong deformed `(position, normal)`
+/// vertex buffers written by `cs_skin`, and the compute bind group for each.
+pub struct Posed {
+    pub deformed: [wgpu::Buffer; 2],
+    pub skin_binds: [wgpu::BindGroup; 2],
+}
+
 pub struct GpuSkinnedEntity {
     /// A sphere around the posed character in the world, renewed whenever its
     /// pose or transform changes; what the views cull it by.
@@ -1830,10 +1871,13 @@ pub struct GpuSkinnedEntity {
     pub total_vertices: u32,
     pub instance_buf: wgpu::Buffer,
     pub skin_buf: wgpu::Buffer,
-    /// Ping-pong deformed `(position, normal)` vertex buffers written by `cs_skin`.
-    pub deformed: [wgpu::Buffer; 2],
-    /// Compute bind group for writing `deformed[0]` or `deformed[1]`.
-    pub skin_binds: [wgpu::BindGroup; 2],
+    /// The model's buffers `cs_skin` reads, to bind again when it wakes.
+    inputs: SkinInputs,
+    /// The posed copies, only while the character is seen or casts a shadow
+    /// that is (see [`SKIN_SLEEP_FRAMES`]).
+    posed: Option<Posed>,
+    /// Frames in a row in which no view needed this character.
+    unseen_frames: u32,
     /// Where the character's loose cloth is (model space), two `vec4`s per
     /// particle (`pos`, `normal`), read by `cs_skin`.
     pub cloth_buf: wgpu::Buffer,
@@ -1852,10 +1896,10 @@ pub struct GpuSkinnedEntity {
 
 impl GpuSkinnedEntity {
     /// Same shared GPU source/static meshes as another character of this model;
-    /// allocates per-entity ping-pong deformed buffers and uniform buffers.
+    /// allocates per-entity uniform buffers. The posed copies come when a view
+    /// first needs the character (`prepare_frame`).
     pub fn from_model(
         device: &wgpu::Device,
-        compute_layout: &wgpu::BindGroupLayout,
         model: &GpuSkinnedModel,
         transform: Mat4,
         joints: &[Mat4],
@@ -1885,52 +1929,11 @@ impl GpuSkinnedEntity {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let deformed_bytes =
-            (model.total_vertices.max(1) as u64) * std::mem::size_of::<DeformedVertex>() as u64;
-        let deformed = std::array::from_fn(|slot| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(if slot == 0 {
-                    "skinned-deformed-0"
-                } else {
-                    "skinned-deformed-1"
-                }),
-                size: deformed_bytes,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
-                mapped_at_creation: false,
-            })
-        });
-        let skin_binds = std::array::from_fn(|slot| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("skin-compute-bind"),
-                layout: compute_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: skin_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: model.source_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: model.morph_table.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: deformed[slot].as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: model.cloth_binds.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: cloth_buf.as_entire_binding(),
-                    },
-                ],
-            })
-        });
+        let inputs = SkinInputs {
+            source: model.source_buf.clone(),
+            morph_table: model.morph_table.clone(),
+            cloth_binds: model.cloth_binds.clone(),
+        };
         Self {
             bounds: Bounds {
                 centre: transform.w_axis.truncate(),
@@ -1943,14 +1946,68 @@ impl GpuSkinnedEntity {
             total_vertices: model.total_vertices,
             instance_buf,
             skin_buf,
-            deformed,
-            skin_binds,
+            inputs,
+            posed: None,
+            unseen_frames: 0,
             cloth_buf,
             cloth_rev: 0,
             cloth_blend: 0.0,
             state: SkinFrameState::new(transform),
             params_scratch: params,
         }
+    }
+
+    fn make_posed(&self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Posed {
+        let bytes =
+            (self.total_vertices.max(1) as u64) * std::mem::size_of::<DeformedVertex>() as u64;
+        let deformed: [wgpu::Buffer; 2] = std::array::from_fn(|slot| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(["skinned-deformed-0", "skinned-deformed-1"][slot]),
+                size: bytes,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        });
+        let skin_binds = std::array::from_fn(|slot| {
+            let entries = [
+                &self.skin_buf,
+                &self.inputs.source,
+                &self.inputs.morph_table,
+                &deformed[slot],
+                &self.inputs.cloth_binds,
+                &self.cloth_buf,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(binding, buf)| wgpu::BindGroupEntry {
+                binding: binding as u32,
+                resource: buf.as_entire_binding(),
+            })
+            .collect::<Vec<_>>();
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("skin-compute-bind"),
+                layout,
+                entries: &entries,
+            })
+        });
+        Posed {
+            deformed,
+            skin_binds,
+        }
+    }
+
+    /// Whether the character has posed copies on the card; a pass draws it only then.
+    pub fn is_posed(&self) -> bool {
+        self.posed.is_some()
+    }
+
+    /// The compute bind group that writes `slot` (only after `prepare_frame` chose it).
+    pub fn skin_bind(&self, slot: usize) -> &wgpu::BindGroup {
+        &self
+            .posed
+            .as_ref()
+            .expect("skinned only while posed")
+            .skin_binds[slot]
     }
 
     /// Both colour passes use the same deformation and triangle selection.
@@ -1986,15 +2043,22 @@ impl GpuSkinnedEntity {
         let stride = std::mem::size_of::<DeformedVertex>() as u64;
         let start = u64::from(mesh.vertex_offset) * stride;
         let len = u64::from(mesh.vertex_count.max(1)) * stride;
-        let buf = &self.deformed[slot];
+        let buf = &self
+            .posed
+            .as_ref()
+            .expect("drawn only while posed")
+            .deformed[slot];
         let end = (start + len).min(buf.size());
         buf.slice(start..end)
     }
 
     /// Advance this character's frame state, uploading only what changed, and
     /// return `Some(slot)` if `cs_skin` should be dispatched into `deformed[slot]`.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_frame(
         &mut self,
+        device: &wgpu::Device,
+        compute_layout: &wgpu::BindGroupLayout,
         queue: &wgpu::Queue,
         visible: bool,
         transform: Mat4,
@@ -2002,6 +2066,18 @@ impl GpuSkinnedEntity {
         joints: &[Mat4],
         morph_weights: &[f32],
     ) -> Option<usize> {
+        self.unseen_frames = if visible {
+            0
+        } else {
+            self.unseen_frames.saturating_add(1)
+        };
+        if self.unseen_frames >= SKIN_SLEEP_FRAMES {
+            self.posed = None;
+        }
+        if visible && self.posed.is_none() {
+            self.posed = Some(self.make_posed(device, compute_layout));
+            self.state.forget_pose();
+        }
         let decision = self.state.step(visible, transform, pose_rev, morph_weights);
         if decision.upload_instance {
             let raw = SkinnedInstanceRaw::new(self.state.cur_transform, self.state.prev_transform);
@@ -2024,7 +2100,9 @@ impl GpuSkinnedEntity {
 
     /// Video memory of this entity's ping-pong deformed buffers (bytes).
     pub fn deformed_bytes(&self) -> u64 {
-        self.deformed[0].size() + self.deformed[1].size()
+        self.posed
+            .as_ref()
+            .map_or(0, |p| p.deformed[0].size() + p.deformed[1].size())
     }
 }
 
@@ -2049,6 +2127,19 @@ mod tests {
         for samples in [1, 4] {
             crate::render::assert_valid_wgsl(&skinned_source(samples));
         }
+    }
+
+    #[test]
+    fn a_still_character_whose_posed_copies_left_skins_again_when_seen() {
+        let t = Mat4::IDENTITY;
+        let mut s = SkinFrameState::new(t);
+        assert_eq!(s.step(true, t, 7, &[]).dispatch_slot, Some(0));
+        assert_eq!(s.step(false, t, 7, &[]).dispatch_slot, None);
+        // The same pose as before, but its copies are new and empty.
+        s.forget_pose();
+        let d = s.step(true, t, 7, &[]);
+        assert_eq!(d.dispatch_slot, Some(s.cur_slot));
+        assert_eq!(s.prev_slot, s.cur_slot);
     }
 
     #[test]

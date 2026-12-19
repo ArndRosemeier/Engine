@@ -258,7 +258,7 @@ impl Renderer {
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
-            let Some(gpu) = self.gpu_skinned.get(id) else {
+            let Some(gpu) = self.posed_skin(id) else {
                 continue;
             };
             // Main and probe draws both have their own current frustum.

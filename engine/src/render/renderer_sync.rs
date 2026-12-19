@@ -916,7 +916,6 @@ impl Renderer {
                     self.gpu_stats.skinned_new += 1;
                     let mut gpu = GpuSkinnedEntity::from_model(
                         &self.device,
-                        &self.skinned.compute_skin_layout,
                         model,
                         anim.transform,
                         joints,
@@ -1110,6 +1109,8 @@ impl Renderer {
                 continue;
             };
             if let Some(slot) = gpu.prepare_frame(
+                &self.device,
+                &self.skinned.compute_skin_layout,
                 &self.queue,
                 visible,
                 anim.transform(),
@@ -1133,7 +1134,7 @@ impl Renderer {
         pass.set_pipeline(&self.skinned.compute_skin);
         for (id, slot) in dispatches {
             let gpu = &self.gpu_skinned[&id];
-            pass.set_bind_group(0, &gpu.skin_binds[slot], &[]);
+            pass.set_bind_group(0, gpu.skin_bind(slot), &[]);
             pass.dispatch_workgroups(gpu.total_vertices.div_ceil(skinned::SKIN_WORKGROUP), 1, 1);
         }
     }

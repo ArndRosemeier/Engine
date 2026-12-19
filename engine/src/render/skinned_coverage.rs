@@ -205,10 +205,10 @@ fn draw(
             };
             positions.push(DeformedVertex {
                 position: [x0 + x * (x1 - x0) + shift, y * 2.0 - 1.0, z],
-                normal: [0., 0., 1.],
+                normal: pack_normal([0., 0., 1.]),
             });
             vertices.push(StaticSkinnedVertex {
-                color,
+                color: crate::mesh::half4(color),
                 uv: [0.25 + x * repeats, y],
                 bind_pos: [0.; 3],
             });

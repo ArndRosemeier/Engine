@@ -118,7 +118,7 @@ impl Renderer {
                 .body_fx()
                 .iter()
                 .filter_map(|fx| {
-                    let gpu = self.gpu_skinned.get(&fx.entity)?;
+                    let gpu = self.gpu_skinned.get(&fx.entity).filter(|g| g.is_posed())?;
                     self.frustum
                         .intersects(gpu.bounds)
                         .then(|| (gpu, fx_volumes_gpu::BodyRaw::of(fx)))
@@ -549,6 +549,11 @@ impl Renderer {
             + self.crowd.buffer_bytes();
         let (n, maps) = self.skinned_maps.usage();
         (buffers, maps, n)
+    }
+
+    /// A character a pass may draw: one with posed copies on the card.
+    pub(super) fn posed_skin(&self, id: &EntityId) -> Option<&GpuSkinnedEntity> {
+        self.gpu_skinned.get(id).filter(|g| g.is_posed())
     }
 
     pub fn device(&self) -> &wgpu::Device {
