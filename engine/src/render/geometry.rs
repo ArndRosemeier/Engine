@@ -21,6 +21,7 @@
 //! held by a few meshes of somewhere else. Meshes drawn in many places
 //! (instanced) share [`SHARED_GROUP`].
 
+use super::surface_rows::RowLease;
 use crate::mesh::{GpuVertex, InstanceRaw};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -31,7 +32,8 @@ const FIRST_PAGE_VERTICES: u64 = 32 * 1024;
 /// Pages stop growing here (about 50 MB of vertices).
 const MAX_PAGE_VERTICES: u64 = 512 * 1024;
 /// Index room per vertex room in a page.
-const INDICES_PER_VERTEX: u64 = 4;
+/// (Valenport's meshes use 2.2; room nobody uses is graphics memory too.)
+const INDICES_PER_VERTEX: u64 = 3;
 
 const VERTEX_SIZE: u64 = std::mem::size_of::<GpuVertex>() as u64;
 const INDEX_SIZE: u64 = std::mem::size_of::<u32>() as u64;
@@ -266,6 +268,8 @@ pub(crate) struct GpuGeometry {
     pub first_index: u32,
     pub vertex_count: u32,
     pub index_count: u32,
+    /// Keeps the surfaces its vertices name in the shared table.
+    _rows: Arc<RowLease>,
     pages: Arc<Mutex<Pages>>,
 }
 
@@ -297,6 +301,7 @@ impl GeometryArena {
         queue: &wgpu::Queue,
         vertices: &[GpuVertex],
         indices: &[u32],
+        rows: Arc<RowLease>,
         group: u64,
     ) -> Arc<GpuGeometry> {
         let vlen = vertices.len() as u64;
@@ -330,6 +335,7 @@ impl GeometryArena {
                 first_index: 0,
                 vertex_count: 0,
                 index_count: 0,
+                _rows: rows,
                 pages: self.pages.clone(),
             });
         }
@@ -384,6 +390,7 @@ impl GeometryArena {
             first_index: u32::try_from(i.start).expect("index offset exceeds u32"),
             vertex_count: u32::try_from(vlen).expect("vertex count exceeds u32"),
             index_count: u32::try_from(ilen).expect("index count exceeds u32"),
+            _rows: rows,
             pages: self.pages.clone(),
         })
     }
@@ -680,8 +687,8 @@ mod tests {
         let mut town_meshes = Vec::new();
         let mut home_meshes = Vec::new();
         for _ in 0..40 {
-            town_meshes.push(arena.upload(&device, &queue, &verts, &idx, town));
-            home_meshes.push(arena.upload(&device, &queue, &verts, &idx, home));
+            town_meshes.push(arena.upload(&device, &queue, &verts, &idx, Default::default(), town));
+            home_meshes.push(arena.upload(&device, &queue, &verts, &idx, Default::default(), home));
         }
         let both = arena.reserved_bytes();
         drop(town_meshes);
@@ -690,7 +697,7 @@ mod tests {
         let home_only = {
             let alone = super::GeometryArena::default();
             let kept: Vec<_> = (0..40)
-                .map(|_| alone.upload(&device, &queue, &verts, &idx, home))
+                .map(|_| alone.upload(&device, &queue, &verts, &idx, Default::default(), home))
                 .collect();
             let b = alone.reserved_bytes();
             drop(kept);

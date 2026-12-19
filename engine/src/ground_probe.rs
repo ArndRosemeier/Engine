@@ -63,6 +63,7 @@ impl GroundMesh {
         if tris.is_empty() {
             return None;
         }
+        tris.shrink_to_fit();
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for t in &tris {
             for p in t {

@@ -7,14 +7,60 @@ use std::sync::Arc;
 /// Decoded samples, shared by every voice that plays them.
 #[derive(Debug)]
 pub(crate) struct SoundData {
-    /// Interleaved samples in -1..1.
-    pub samples: Vec<f32>,
+    /// Interleaved.
+    pub samples: Samples,
     /// 1 (mono) or 2 (stereo).
     pub channels: u16,
     pub rate: u32,
 }
 
+/// A clip's samples, about -1..1.
+#[derive(Debug)]
+pub(crate) enum Samples {
+    /// As they were made.
+    Exact(Vec<f32>),
+    /// In 16 bits (a CD's), one step being `step`: a game's loaded
+    /// clips are minutes of sound, and as floats they held a quarter
+    /// gigabyte (Solvane, 2026-12-19).
+    Short { samples: Vec<i16>, step: f32 },
+}
+
+impl Samples {
+    fn short(exact: &[f32]) -> Self {
+        // (A decoder may go a little over 1: scaled, not cut off.)
+        let loudest = exact.iter().fold(1.0f32, |m, s| m.max(s.abs()));
+        let step = loudest / f32::from(i16::MAX);
+        Self::Short {
+            samples: exact.iter().map(|s| (s / step).round() as i16).collect(),
+            step,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Exact(s) => s.len(),
+            Self::Short { samples, .. } => samples.len(),
+        }
+    }
+
+    #[inline]
+    fn at(&self, i: usize) -> f32 {
+        match self {
+            Self::Exact(s) => s[i],
+            Self::Short { samples, step } => f32::from(samples[i]) * step,
+        }
+    }
+}
+
 impl SoundData {
+    #[cfg(test)]
+    pub fn exact(&self) -> &[f32] {
+        match &self.samples {
+            Samples::Exact(s) => s,
+            Samples::Short { .. } => panic!("a clip made in code keeps its samples"),
+        }
+    }
+
     pub fn frames(&self) -> usize {
         self.samples.len() / self.channels as usize
     }
@@ -23,10 +69,10 @@ impl SoundData {
     #[inline]
     pub fn frame(&self, i: usize) -> (f32, f32) {
         if self.channels == 1 {
-            let s = self.samples[i];
+            let s = self.samples.at(i);
             (s, s)
         } else {
-            (self.samples[2 * i], self.samples[2 * i + 1])
+            (self.samples.at(2 * i), self.samples.at(2 * i + 1))
         }
     }
 }
@@ -74,7 +120,7 @@ impl Sound {
             n => raw.chunks(n as usize).flat_map(|f| [f[0], f[1]]).collect(),
         };
         Ok(Self(Arc::new(SoundData {
-            samples,
+            samples: Samples::short(&samples),
             channels: channels.min(2),
             rate,
         })))
@@ -103,7 +149,7 @@ impl Sound {
             ));
         }
         Ok(Self(Arc::new(SoundData {
-            samples,
+            samples: Samples::Exact(samples),
             channels,
             rate,
         })))
@@ -125,7 +171,20 @@ impl Sound {
 
 #[cfg(test)]
 mod tests {
-    use super::Sound;
+    use super::{Samples, Sound};
+
+    #[test]
+    fn a_loaded_clip_in_16_bits_sounds_the_same() {
+        let exact: Vec<f32> = (0..500).map(|i| (i as f32 * 0.1).sin() * 1.2).collect();
+        let short = Samples::short(&exact);
+        for (i, s) in exact.iter().enumerate() {
+            assert!(
+                (short.at(i) - s).abs() < 2e-5,
+                "{i}: {} of {s}",
+                short.at(i)
+            );
+        }
+    }
 
     #[test]
     fn samples_must_fill_whole_frames() {

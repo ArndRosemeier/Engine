@@ -106,7 +106,7 @@ mod tests {
         let ball = Shape::ball(Vec3::new(3.0, 1.0, 2.0), 1.5, rgb(90, 120, 70)).unwrap();
         let built = ball.prepare().built;
         let packed = PackedMesh::new(&built);
-        let raw = packed.vertices.len() * 96 + packed.indices.len() * 4;
+        let raw = std::mem::size_of_val(&packed.vertices[..]) + packed.indices.len() * 4;
         let stored = StoredMesh::of(PackedMesh::new(&built)).expect("not empty");
         assert!(stored.bytes() * 3 < raw, "{} of {raw}", stored.bytes());
         let back = stored.unpack();

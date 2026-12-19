@@ -586,9 +586,11 @@ mod tests {
     fn tone(rate: u32, seconds: f32) -> Arc<SoundData> {
         let n = (rate as f32 * seconds) as usize;
         Arc::new(SoundData {
-            samples: (0..n)
-                .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5)
-                .collect(),
+            samples: crate::audio::sound::Samples::Exact(
+                (0..n)
+                    .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5)
+                    .collect(),
+            ),
             channels: 1,
             rate,
         })

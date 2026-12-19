@@ -401,7 +401,7 @@ impl Renderer {
             let data = read_back(&self.device, &self.queue, &bufs);
             for (k, id) in chunk.iter().enumerate() {
                 let e = world.entity(*id).expect("filtered above");
-                let verts = e.mesh.to_gpu_vertices();
+                let verts = super::gpu_mesh::PackedMesh::new(&e.mesh).vertices;
                 let vcpu: &[u8] = bytemuck::cast_slice(&verts);
                 let icpu: &[u8] = bytemuck::cast_slice(&e.mesh.indices);
                 let (vg, ig) = (&data[2 * k], &data[2 * k + 1]);

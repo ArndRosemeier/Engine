@@ -1,7 +1,8 @@
 use super::frustum::{Aabb, Bounds};
 use super::geometry::{GpuGeometry, GpuInstances, MeshArenas};
 use super::instance_cull::CullTarget;
-use crate::mesh::{BuiltMesh, InstanceRaw};
+use super::surface_rows::{self, RowLease};
+use crate::mesh::{BuiltMesh, GpuVertex, InstanceRaw, Vertex};
 use glam::Mat4;
 use std::ops::Range;
 use std::sync::Arc;
@@ -25,7 +26,9 @@ struct MeshGpuSource {
 /// device, so it can run on worker threads.
 #[derive(Clone)]
 pub(crate) struct PackedMesh {
-    pub(super) vertices: Vec<crate::mesh::GpuVertex>,
+    pub(super) vertices: Vec<GpuVertex>,
+    /// Keeps the surfaces the vertices name in the shared table.
+    pub(super) rows: Arc<RowLease>,
     pub(super) indices: Vec<u32>,
     pub(super) index_count: usize,
     pub(super) opaque_index_count: usize,
@@ -47,6 +50,35 @@ impl std::fmt::Debug for PackedMesh {
     }
 }
 
+/// The vertices as the card stores them, and the lease on their surfaces.
+fn pack_vertices(all: &[Vertex]) -> (Vec<GpuVertex>, Arc<RowLease>) {
+    let mut wanted = Vec::new();
+    let mut at = std::collections::HashMap::new();
+    // Each vertex's place in `wanted`: mostly the one before it has too.
+    let places: Vec<usize> = all
+        .iter()
+        .scan(None, |last, v| {
+            let row = v.surface_row();
+            let place = match *last {
+                Some((r, place)) if r == row => place,
+                _ => *at.entry(row).or_insert_with(|| {
+                    wanted.push(row);
+                    wanted.len() - 1
+                }),
+            };
+            *last = Some((row, place));
+            Some(place)
+        })
+        .collect();
+    let (numbers, lease) = surface_rows::lease(&wanted);
+    let vertices = all
+        .iter()
+        .zip(places)
+        .map(|(v, p)| v.to_gpu(numbers[p]))
+        .collect();
+    (vertices, lease)
+}
+
 impl PackedMesh {
     /// Reuse the box measured during packing for geometry page ownership.
     pub(super) fn centre(&self) -> Option<glam::Vec3> {
@@ -55,7 +87,7 @@ impl PackedMesh {
 
     pub(crate) fn new(mesh: &BuiltMesh) -> Self {
         let interleaved = mesh.to_interleaved();
-        let vertices: Vec<_> = interleaved.iter().map(|v| v.to_gpu()).collect();
+        let (vertices, rows) = pack_vertices(&interleaved);
         let indices = if mesh.shadow_lod.is_empty() {
             mesh.indices.clone()
         } else {
@@ -79,6 +111,7 @@ impl PackedMesh {
         };
         Self {
             vertices,
+            rows,
             indices,
             index_count: mesh.indices.len(),
             opaque_index_count,
@@ -174,6 +207,7 @@ impl GpuMesh {
     ) -> Self {
         let PackedMesh {
             vertices,
+            rows,
             indices,
             index_count,
             opaque_index_count,
@@ -185,7 +219,7 @@ impl GpuMesh {
         } = packed;
         let g = arenas
             .geometry
-            .upload(device, queue, &vertices, &indices, group);
+            .upload(device, queue, &vertices, &indices, rows, group);
         // The far cascade's coarser cut goes right after the mesh's own
         // indices, over the same vertices.
         let shadow_lod = (shadow_lod_len > 0).then(|| {

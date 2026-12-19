@@ -672,6 +672,7 @@ impl LampResources {
         device: &wgpu::Device,
         cascade_layout: &wgpu::BindGroupLayout,
         element_states: &wgpu::Buffer,
+        surfaces: &super::surface_rows::SurfaceTable,
     ) -> Self {
         use wgpu::util::DeviceExt;
         let storage = |label: &str, size: usize| {
@@ -740,6 +741,10 @@ impl LampResources {
                         wgpu::BindGroupEntry {
                             binding: 1,
                             resource: element_states.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: surfaces.buffer.as_entire_binding(),
                         },
                     ],
                 })

@@ -71,6 +71,7 @@ impl Renderer {
     /// Take the world's changes for the frame `vw` was taken for.
     pub fn sync_world(&mut self, world: &mut World, vw: &View) {
         self.sync_scene(world, vw, UploadSlice::new(None));
+        self.shadow.surfaces.sync(&self.queue);
     }
 
     pub(crate) fn sync_covered(&mut self, world: &mut World, vw: &View) -> bool {
@@ -78,6 +79,7 @@ impl Renderer {
         let mut slice = UploadSlice::new(budget);
         slice.covered = true;
         let done = self.sync_scene(world, vw, slice);
+        self.shadow.surfaces.sync(&self.queue);
         if !done {
             // No world draw on a partial frame. Submit the staged writes
             // now so staging buffers do not accumulate behind the screen.

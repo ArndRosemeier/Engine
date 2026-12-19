@@ -704,8 +704,8 @@ struct MeshIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(3) uv: vec2<f32>,
-    @location(5) surface2: vec4<f32>,
-    @location(11) surface3: vec4<f32>,
+    @location(4) surface_row: u32,
+    @location(5) vary: vec4<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
@@ -729,14 +729,15 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
     }
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     var local = v.position;
-    if v.surface3.w > 7.5 && v.surface3.w < 10.5 {
-        let flutter = select(0.0, 1.0, v.surface3.w < 8.5);
-        local = veg_wind(local, v.normal, v.surface2.x, flutter, v.surface2.y, model,
+    let profile = half4(surface_rows[v.surface_row].surface34.xy).w;
+    if profile > 7.5 && profile < 10.5 {
+        let flutter = select(0.0, 1.0, profile < 8.5);
+        local = veg_wind(local, v.normal, v.vary.x, flutter, v.vary.y, model,
             cascade.wind.x, cascade.wind.y);
     }
     out.clip = cascade.view_proj * (model * vec4<f32>(local, 1.0));
     out.uv = v.uv;
-    out.profile = v.surface3.w;
+    out.profile = profile;
     return out;
 }
 
@@ -1184,6 +1185,7 @@ pub struct ShadowGpu {
     pub uniform_buf: wgpu::Buffer,
     /// One bit per breakable element, set when it is gone.
     pub element_states: wgpu::Buffer,
+    pub surfaces: super::surface_rows::SurfaceTable,
     pub resource_layout: wgpu::BindGroupLayout,
     resource_binds: [wgpu::BindGroup; 2],
     #[allow(dead_code)]
@@ -1694,9 +1696,12 @@ impl ShadowGpu {
             entries: &[
                 kit::uniform(0, wgpu::ShaderStages::VERTEX),
                 element_state_entry(1),
+                super::surface_rows::layout_entry(2),
             ],
         });
-        let lamps = super::lights::LampResources::new(device, &cascade_layout, &element_states);
+        let surfaces = super::surface_rows::SurfaceTable::new(device);
+        let lamps =
+            super::lights::LampResources::new(device, &cascade_layout, &element_states, &surfaces);
         let (cloud_texture, cloud_view) = super::cloud_shadow::create_map(device);
         let noise = super::ground_paint::noise_lattice(device, queue);
         let resource_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1754,6 +1759,10 @@ impl ShadowGpu {
                         binding: 1,
                         resource: element_states.as_entire_binding(),
                     },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: surfaces.buffer.as_entire_binding(),
+                    },
                 ],
             })
         });
@@ -1762,9 +1771,10 @@ impl ShadowGpu {
             label: Some("shadow-mesh-depth"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}{}{}",
+                    "{}{}{}{}",
                     super::pipeline::VEG_WIND_WGSL,
                     element_dead_wgsl(0, 1),
+                    super::surface_rows::wgsl(0, 2),
                     MESH_DEPTH_WGSL
                 )
                 .into(),
@@ -1861,6 +1871,7 @@ impl ShadowGpu {
         Self {
             uniform_buf,
             element_states,
+            surfaces,
             resource_layout,
             resource_binds,
             cascade_layout,
@@ -1942,6 +1953,7 @@ impl ShadowGpu {
             wgpu::TextureSampleType::Float { filterable: false },
             wgpu::TextureViewDimension::D2,
         ));
+        entries.push(super::surface_rows::layout_entry(28));
         entries
     }
 
@@ -2088,6 +2100,10 @@ impl ShadowGpu {
         out.push(wgpu::BindGroupEntry {
             binding: 27,
             resource: wgpu::BindingResource::TextureView(&self.reflect.ssr_depth_view),
+        });
+        out.push(wgpu::BindGroupEntry {
+            binding: 28,
+            resource: self.surfaces.buffer.as_entire_binding(),
         });
         out
     }

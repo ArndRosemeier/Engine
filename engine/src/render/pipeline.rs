@@ -891,8 +891,9 @@ fn gvalue4(p: vec3<f32>) -> vec4<f32> {
 
 pub fn scene_shader_prefix() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
         super::shadow::element_dead_wgsl(0, 15),
+        super::surface_rows::wgsl(0, 28),
         VEG_WIND_WGSL,
         crate::lod::LOD_DITHER_WGSL,
         LIGHTING_WGSL,
@@ -989,12 +990,50 @@ struct VsIn {
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
     @location(10) tint: vec4<f32>,
+    // Its row in the table of surfaces, and what stands in for the row's
+    // surface2 in vegetation (crate::mesh::GpuVertex).
+    @location(4) surface_row: u32,
+    @location(5) vary: vec4<f32>,
+    @location(14) element: u32,
+};
+
+// Voxel ground has one surface per instance (VoxelInstance).
+struct VoxelVsIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(6) m0: vec4<f32>,
+    @location(7) m1: vec4<f32>,
+    @location(8) m2: vec4<f32>,
+    @location(9) m3: vec4<f32>,
+    @location(10) tint: vec4<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) surface2: vec4<f32>,
     @location(11) surface3: vec4<f32>,
     @location(12) surface4: vec4<f32>,
     @location(13) surface5: vec4<f32>,
     @location(14) element: u32,
+};
+
+// A vertex of either kind with its surface, as scene_vertex draws it.
+struct SceneVertex {
+    position: vec3<f32>,
+    normal: vec3<f32>,
+    color: vec4<f32>,
+    uv: vec2<f32>,
+    m0: vec4<f32>,
+    m1: vec4<f32>,
+    m2: vec4<f32>,
+    m3: vec4<f32>,
+    tint: vec4<f32>,
+    surface: vec4<f32>,
+    surface2: vec4<f32>,
+    surface3: vec4<f32>,
+    surface4: vec4<f32>,
+    surface5: vec4<f32>,
+    element: u32,
+    material: u32,
 };
 
 struct VsOut {
@@ -1166,7 +1205,13 @@ fn grass_profile(p: vec3<f32>, seed: f32, gain: f32) -> vec3<f32> {
 
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
-    return scene_vertex(v);
+    let row = surface_rows[v.surface_row];
+    let surface3 = half4(row.surface34.xy);
+    let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 10.5);
+    let material = 0u;
+    return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
+        v.m0, v.m1, v.m2, v.m3, v.tint, row.surface, surface2, surface3,
+        half4(row.surface34.zw), half4(row.surface5.xy), v.element, material));
 }
 
 // The height field always faces up, exposed stone never has a negative
@@ -1174,8 +1219,10 @@ fn vs_main(v: VsIn) -> VsOut {
 // before interpolation and use four spare terrain varyings for the
 // premultiplied leaf colour and cover. Both depth and colour call this.
 @vertex
-fn vs_voxel(input: VsIn) -> VsOut {
-    var v = input;
+fn vs_voxel(i: VoxelVsIn) -> VsOut {
+    var v = SceneVertex(i.position, i.normal, i.color, i.uv,
+        i.m0, i.m1, i.m2, i.m3, i.tint, i.surface, i.surface2, i.surface3,
+        i.surface4, i.surface5, i.element, 0u);
     var leaves = vec4<f32>(0.0);
     if v.normal.y < 0.0 && v.uv.y < 0.0 {
         let rgb = u32(round(-v.normal.y * 32767.0));
@@ -1213,7 +1260,7 @@ fn vs_voxel(input: VsIn) -> VsOut {
     return out;
 }
 
-fn scene_vertex(v: VsIn) -> VsOut {
+fn scene_vertex(v: SceneVertex) -> VsOut {
     var out: VsOut;
     if element_dead(v.element) && !dbg(2u) {
         // A broken element: every corner outside the view, so nothing draws.

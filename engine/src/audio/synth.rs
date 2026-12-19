@@ -658,7 +658,7 @@ mod tests {
             Sound::thunder(12, 1.0),
             Sound::tone(440.0, 0.2),
         ] {
-            let peak = s.0.samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let peak = s.0.exact().iter().fold(0.0f32, |m, v| m.max(v.abs()));
             assert!(peak > 0.1 && peak <= 1.0, "peak {peak}");
             assert!(s.duration() > 0.05);
         }
@@ -670,15 +670,15 @@ mod tests {
         let close_a = Sound::thunder(77, 1.0);
         let close_b = Sound::thunder(77, 1.0);
         let distant = Sound::thunder(77, 0.0);
-        assert_eq!(close_a.0.samples, close_b.0.samples);
-        assert_ne!(close_a.0.samples, Sound::thunder(78, 1.0).0.samples);
+        assert_eq!(close_a.0.exact(), close_b.0.exact());
+        assert_ne!(close_a.0.exact(), Sound::thunder(78, 1.0).0.exact());
         assert_eq!(close_a.sample_rate(), 48_000);
         assert_eq!(distant.sample_rate(), 48_000);
         assert!(distant.duration() > close_a.duration() + 1.0);
 
         for (label, s) in [("close", &close_a), ("distant", &distant)] {
             let mut peak = 0.0_f32;
-            for &x in s.0.samples.iter() {
+            for &x in s.0.exact().iter() {
                 assert!(x.is_finite(), "{label} sample not finite");
                 peak = peak.max(x.abs());
             }
@@ -702,8 +702,8 @@ mod tests {
             }
             (diff_e / sig_e.max(1e-12)).sqrt() as f32
         };
-        let close_hf = hf_ratio(&close_a.0.samples);
-        let dist_hf = hf_ratio(&distant.0.samples);
+        let close_hf = hf_ratio(&close_a.0.exact());
+        let dist_hf = hf_ratio(&distant.0.exact());
         assert!(
             close_hf > dist_hf * 2.0,
             "close strike should have much brighter opening than distant rumble: close={close_hf:.4} distant={dist_hf:.4}"
@@ -711,10 +711,10 @@ mod tests {
 
         // Distant thunder starts smoothly (quiet first 40 ms) without a sharp crack.
         let onset_n = (0.04 * 48_000.0) as usize;
-        let dist_onset_peak = distant.0.samples[..onset_n]
+        let dist_onset_peak = distant.0.exact()[..onset_n]
             .iter()
             .fold(0.0_f32, |m, &x| m.max(x.abs()));
-        let close_onset_peak = close_a.0.samples[..onset_n]
+        let close_onset_peak = close_a.0.exact()[..onset_n]
             .iter()
             .fold(0.0_f32, |m, &x| m.max(x.abs()));
         assert!(
@@ -726,8 +726,8 @@ mod tests {
     #[test]
     #[ignore = "full"]
     fn same_seed_same_sound() {
-        assert_eq!(Sound::crumble(42).0.samples, Sound::crumble(42).0.samples);
-        assert_ne!(Sound::crumble(42).0.samples, Sound::crumble(43).0.samples);
+        assert_eq!(Sound::crumble(42).0.exact(), Sound::crumble(42).0.exact());
+        assert_ne!(Sound::crumble(42).0.exact(), Sound::crumble(43).0.exact());
     }
 
     #[test]

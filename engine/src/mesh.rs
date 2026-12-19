@@ -738,6 +738,12 @@ impl PointSurfaces {
         self.ids[i] = k;
     }
 
+    /// Gives back the room the lists grew into.
+    pub fn trim(&mut self) {
+        self.palette.shrink_to_fit();
+        self.ids.shrink_to_fit();
+    }
+
     /// Every point to `s`.
     pub fn fill(&mut self, s: SurfaceMaterial) {
         *self = Self::uniform(s, self.len());
@@ -2187,7 +2193,7 @@ impl Mesh {
         let mut normals = Vec::new();
         let mut colors = Vec::new();
         let mut uvs = Vec::new();
-        let mut indices = Vec::new();
+        let mut indices = Vec::with_capacity(self.faces.iter().map(|f| (f.len() - 2) * 3).sum());
         let mut surfaces = PointSurfaces::new();
 
         let mut emit = |faces: &[&[PointId]],
@@ -2274,6 +2280,7 @@ impl Mesh {
             surface_overrides: surfaces,
             shadow_lod: Vec::new(),
         }
+        .trimmed()
     }
 
     fn averaged_vertex_normals(&self) -> Vec<Vec3> {
@@ -2395,12 +2402,16 @@ impl BuiltMesh {
         self.indices.len() / 3
     }
 
-    /// The vertices as the GPU stores them (see [`GpuVertex`]).
-    pub(crate) fn to_gpu_vertices(&self) -> Vec<GpuVertex> {
-        self.to_interleaved()
-            .into_iter()
-            .map(Vertex::to_gpu)
-            .collect()
+    /// Gives back the room its lists grew into: a town's meshes wait in
+    /// RAM by the thousand until their upload.
+    fn trimmed(mut self) -> Self {
+        self.positions.shrink_to_fit();
+        self.normals.shrink_to_fit();
+        self.colors.shrink_to_fit();
+        self.uvs.shrink_to_fit();
+        self.indices.shrink_to_fit();
+        self.surface_overrides.trim();
+        self
     }
 
     pub(crate) fn to_interleaved(&self) -> Vec<Vertex> {
@@ -2572,30 +2583,29 @@ pub(crate) struct Vertex {
     pub element: u32,
 }
 
-/// A [`Vertex`] as it lies in the GPU's vertex buffers: 96 bytes instead of
-/// 132. The shaders read the same attributes as before (the GPU widens them
-/// to 32-bit floats), so no shader changes. Kept at full precision:
-/// position, texture coordinates, and `surface`/`surface2`, which hold the
-/// noise scale and seed (a tiny error there would move a pattern). Packed:
-/// the normal as 16-bit signed fractions (error under 0.00002), the colour
-/// and `surface3..5` (orientation, profile, coverage, overlay: values
-/// around 0..10) as half floats.
+/// A [`Vertex`] as it lies in the GPU's vertex buffers: 48 bytes instead of
+/// 132. Its surface is a row of the table all meshes share
+/// ([`crate::render::surface_rows`]), named by `surface`; the vertex
+/// shaders read it there. Kept at full precision: position, texture
+/// coordinates and, in the row, the noise scale and seed (a tiny error
+/// there would move a pattern). Packed: the normal as 16-bit signed
+/// fractions (error under 0.00002), the colour and `vary` as half floats.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuVertex {
     pub position: [f32; 3],
-    pub normal: [i16; 4],
+    pub normal: [i16; 3],
+    /// The number of its row in the surface table.
+    pub surface: u16,
     pub color: [u16; 4],
     pub uv: [f32; 2],
-    pub surface: [f32; 4],
-    pub surface2: [f32; 4],
-    pub surface3: [u16; 4],
-    pub surface4: [u16; 4],
-    pub surface5: [u16; 4],
+    /// What differs from point to point in vegetation and stands in for the
+    /// row's `surface2` there: wind, tuft, occlusion, kind. Else zero.
+    pub vary: [u16; 4],
     pub element: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GpuVertex>() == 96);
+const _: () = assert!(std::mem::size_of::<GpuVertex>() == 48);
 
 fn half4(v: [f32; 4]) -> [u16; 4] {
     v.map(|x| half::f16::from_f32(x).to_bits())
@@ -2607,21 +2617,45 @@ fn snorm16(x: f32) -> i16 {
 }
 
 impl Vertex {
-    /// The packed form the GPU reads (see [`GpuVertex`]).
-    pub fn to_gpu(self) -> GpuVertex {
-        let [x, y, z] = self.normal;
+    /// The packed form the GPU reads (see [`GpuVertex`]), with the number
+    /// of its [`Self::surface_row`].
+    pub fn to_gpu(self, surface: u16) -> GpuVertex {
+        let vary = if self.varies() {
+            half4(self.surface2)
+        } else {
+            [0; 4]
+        };
         GpuVertex {
             position: self.position,
-            normal: [snorm16(x), snorm16(y), snorm16(z), 0],
+            normal: self.normal.map(snorm16),
+            surface,
             color: half4(self.color),
             uv: self.uv,
-            surface: self.surface,
-            surface2: self.surface2,
-            surface3: half4(self.surface3),
-            surface4: half4(self.surface4),
-            surface5: half4(self.surface5),
+            vary,
             element: self.element,
         }
+    }
+
+    /// Whether its `surface2` goes into the vertex: the same test as the
+    /// shaders' `mesh_surface2`.
+    fn varies(&self) -> bool {
+        crate::render::gpu_mesh::vertex_sways(half::f16::from_f32(self.surface3[3]).to_f32())
+    }
+
+    /// Its surface as a row of the shared table.
+    pub fn surface_row(&self) -> crate::render::surface_rows::SurfaceRow {
+        let two = |v: [f32; 4]| -> [u32; 2] { bytemuck::cast(half4(v)) };
+        let surface2 = if self.varies() {
+            [0; 4]
+        } else {
+            self.surface2.map(f32::to_bits)
+        };
+        let [a, b, c, d] = self.surface.map(f32::to_bits);
+        let [e, f, g, h] = surface2;
+        let [i, j] = two(self.surface3);
+        let [k, l] = two(self.surface4);
+        let [m, n] = two(self.surface5);
+        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, 0, 0])
     }
 }
 
@@ -2629,19 +2663,29 @@ impl GpuVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Snorm16x4,
-            2 => Float16x4,
-            3 => Float32x2,
-            4 => Float32x4,
-            5 => Float32x4,
-            11 => Float16x4,
-            12 => Float16x4,
-            13 => Float16x4,
-            14 => Uint32,
+        attributes: &[
+            vertex_attr(0, 0, wgpu::VertexFormat::Float32x3),
+            // (The shaders take xyz; w is half of what follows.)
+            vertex_attr(1, 12, wgpu::VertexFormat::Snorm16x4),
+            vertex_attr(4, 18, wgpu::VertexFormat::Uint16),
+            vertex_attr(2, 20, wgpu::VertexFormat::Float16x4),
+            vertex_attr(3, 28, wgpu::VertexFormat::Float32x2),
+            vertex_attr(5, 36, wgpu::VertexFormat::Float16x4),
+            vertex_attr(14, 44, wgpu::VertexFormat::Uint32),
         ],
     };
+}
+
+const fn vertex_attr(
+    shader_location: u32,
+    offset: u64,
+    format: wgpu::VertexFormat,
+) -> wgpu::VertexAttribute {
+    wgpu::VertexAttribute {
+        offset,
+        shader_location,
+        format,
+    }
 }
 
 #[repr(C)]
@@ -2847,12 +2891,16 @@ mod gpu_vertex_tests {
             surface5: [0.25, 0.8, 0.6, 0.0],
             element: 0x3000_0005,
         };
-        let g = v.to_gpu();
+        let g = v.to_gpu(7);
+        let row = v.surface_row().0;
+        let floats = |w: &[u32]| -> [f32; 4] { std::array::from_fn(|i| f32::from_bits(w[i])) };
+        let halves = |w: &[u32]| -> [u16; 4] { bytemuck::cast([w[0], w[1]]) };
         // Untouched: position, uv, noise scale and seed, element.
         assert_eq!(g.position, v.position);
         assert_eq!(g.uv, v.uv);
-        assert_eq!(g.surface, v.surface);
-        assert_eq!(g.surface2, v.surface2);
+        assert_eq!(floats(&row[..4]), v.surface);
+        assert_eq!(floats(&row[4..8]), [0.0; 4], "bark sways: in the vertex");
+        assert_eq!(g.surface, 7);
         assert_eq!(g.element, v.element);
         for i in 0..3 {
             assert!((f32::from(g.normal[i]) / 32767.0 - v.normal[i]).abs() < 2e-5);
@@ -2864,12 +2912,20 @@ mod gpu_vertex_tests {
                 .all(|(x, y)| (x - y).abs() <= y.abs() * 1e-3 + 1e-6)
         };
         assert!(near(back(g.color), v.color));
-        assert!(near(back(g.surface3), v.surface3));
-        assert!(near(back(g.surface4), v.surface4));
-        assert!(near(back(g.surface5), v.surface5));
+        assert!(near(back(g.vary), v.surface2));
+        assert!(near(back(halves(&row[8..])), v.surface3));
+        assert!(near(back(halves(&row[10..])), v.surface4));
+        assert!(near(back(halves(&row[12..])), v.surface5));
         // Profiles and whole numbers come back exactly.
-        assert_eq!(back(g.surface3)[3], 9.0);
-        assert_eq!(back(g.surface4)[3], 2.375);
+        assert_eq!(back(halves(&row[8..]))[3], 9.0);
+        assert_eq!(back(halves(&row[10..]))[3], 2.375);
+        // Stone keeps its noise scale and seed exactly, in the row.
+        let stone = Vertex {
+            surface3: [0.0, 1.0, 0.0, 3.0],
+            ..v
+        };
+        assert_eq!(floats(&stone.surface_row().0[4..8]), v.surface2);
+        assert_eq!(stone.to_gpu(0).vary, [0; 4]);
     }
 }
 
