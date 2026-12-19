@@ -106,12 +106,10 @@ impl TextureLayer {
     }
 
     /// Reduce the pixel density of the whole set on a loading worker.
-    /// The same area in metres still repeats. All three maps stay aligned.
+    /// The same area in metres still repeats. All three maps stay aligned,
+    /// and are packed in RAM ([`crate::mesh::MapBytes::pack`]) at any size.
     pub fn limit_texture_size(&mut self, max_side: u32) {
         use crate::render::material::{limit_map, MapKind};
-        if self.size <= max_side.max(1) {
-            return;
-        }
         let size = self.size;
         for (bytes, kind) in [
             (&mut self.albedo, MapKind::Color),
@@ -125,6 +123,7 @@ impl TextureLayer {
             };
             limit_map(&mut map, kind, max_side);
             *bytes = map.rgba;
+            bytes.pack();
             self.size = map.width;
         }
     }
@@ -441,8 +440,15 @@ pub fn layer(layer: impl Into<Layer>) -> Arc<TextureLayer> {
         .entry(key)
         .or_default()
         .clone();
-    slot.get_or_init(|| Arc::new(key.generate(TEX_SIZE)))
-        .clone()
+    slot.get_or_init(|| {
+        let mut made = key.generate(TEX_SIZE);
+        // It stays for the whole program: no more of it than it takes.
+        for map in [&mut made.albedo, &mut made.normal, &mut made.orm] {
+            map.pack();
+        }
+        Arc::new(made)
+    })
+    .clone()
 }
 
 /// Start generating `layers` on a background thread and return at once;

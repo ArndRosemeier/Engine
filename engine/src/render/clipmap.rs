@@ -998,7 +998,8 @@ pub(crate) fn layer_arrays_from(
 ) -> [wgpu::Texture; 3] {
     use super::material::MapKind;
     let size = mips.size >> skip;
-    let make = |kind: MapKind, chains: &[MipChain]| {
+    let mut portions = super::uploads::Portions::default();
+    let mut make = |kind: MapKind, chains: &[MipChain]| {
         let count = chains.len().max(1) as u32;
         let format = if kind == MapKind::Color {
             wgpu::TextureFormat::Rgba8UnormSrgb
@@ -1028,6 +1029,7 @@ pub(crate) fn layer_arrays_from(
         });
         for (layer, chain) in chains.iter().enumerate() {
             for (level, (w, h, data)) in chain.iter().skip(skip as usize).enumerate() {
+                portions.before(device, queue, data.len());
                 queue.write_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &texture,

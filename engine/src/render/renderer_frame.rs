@@ -48,18 +48,6 @@ impl Renderer {
             .frame_encoder
             .take()
             .expect("Renderer::sync_land_and_water runs before each frame that is drawn");
-        // Surfaces that meshes packed since the last frame entered in the
-        // surface table go to the card before anything is drawn.
-        if self.pipelines.palette.sync(&self.device, &self.queue) {
-            self.pipelines
-                .rebuild_scene_bind_groups(&self.device, &self.shadow);
-            // The terrain bundle holds the old scene bind group.
-            self.terrain_bundle_ids.clear();
-            self.terrain_bundle = [None, None];
-            self.gpu_stats
-                .rebuilds
-                .note(crate::rebuilds::Table::SurfacePalette);
-        }
         if self.occlusion_active {
             self.occlusion.collect(&self.device);
             self.instance_tris = self.instance_tally.collect().add(self.mega_tally.collect());
@@ -456,12 +444,6 @@ impl Renderer {
     /// The mesh memory of [`Self::mesh_and_texture_bytes`] by part (bytes):
     /// vertex and index pages, instance pages, the GPU cull's buffers, the
     /// mega-instance pool.
-    /// Bytes of the geometry pages that meshes use (see `mesh_parts`'s
-    /// first part for all the pages hold).
-    pub fn geometry_used(&self) -> u64 {
-        self.arenas.geometry.used_bytes()
-    }
-
     pub fn mesh_parts(&self) -> [u64; 4] {
         [
             self.arenas.geometry.reserved_bytes(),
@@ -471,6 +453,11 @@ impl Renderer {
                 .as_ref()
                 .map_or(0, |m| m.reserved_bytes()),
         ]
+    }
+
+    /// How full the geometry pages are, by kind of group.
+    pub fn geometry_room(&self) -> [super::geometry::PageRoom; 3] {
+        self.arenas.geometry.room()
     }
 
     /// What the driver says this program uses and may use (see

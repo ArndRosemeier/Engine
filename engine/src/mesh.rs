@@ -1,8 +1,8 @@
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
+use crate::shared::Shared;
 use glam::{Vec3, Vec4};
-use std::collections::HashMap;
 
 /// Opaque index into [`Mesh`] points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,33 +33,78 @@ pub struct AlbedoMap {
 /// copying megabytes, and writing to a shared copy copies it first (so a
 /// change never shows through another map). Reads like a `[u8]`; make one
 /// from a `Vec<u8>` with `.into()`.
+///
+/// Once uploaded, the texels are hardly read again. [`Self::pack`] keeps
+/// them compressed (without loss) and shares them with every other map of
+/// the same texels; reading a packed map like a slice unpacks it for good,
+/// [`Self::texels`] only for the reader.
 #[derive(Clone, Default)]
 pub struct MapBytes(std::sync::Arc<MapData>);
 
-/// Mutate only via MapBytes::deref_mut to invalidate both caches.
+/// Mutate only via MapBytes::deref_mut to invalidate the caches.
 /// A map's bytes with their hash, worked out once and kept: megabytes are
 /// read through only the first time a renderer asks (a town's people share
 /// their maps, and each new one asked again).
 #[derive(Default)]
-struct MapData {
-    bytes: Vec<u8>,
+pub(crate) struct MapData {
+    len: usize,
+    /// The texels; unset while they are only in `packed`.
+    bytes: std::sync::OnceLock<Vec<u8>>,
+    packed: Option<crate::spill::Spilled>,
+    /// What [`MapBytes::pack`] made of these texels (`None`: not worth it),
+    /// so the clones of one map (a stone on every wall) pack it only once.
+    twin: std::sync::OnceLock<Option<std::sync::Arc<MapData>>>,
     hash: std::sync::OnceLock<u64>,
     alpha: std::sync::OnceLock<TexelAlpha>,
+    /// Unpacked ahead of an upload (see [`WarmMaps`]).
+    warm: std::sync::Mutex<Option<Vec<u8>>>,
+}
+
+impl MapData {
+    fn raw(bytes: Vec<u8>) -> Self {
+        Self {
+            len: bytes.len(),
+            bytes: bytes.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn packed(of: &MapBytes, packed: crate::spill::Spilled) -> Self {
+        Self {
+            len: of.len(),
+            packed: Some(packed),
+            hash: of.content_hash().into(),
+            alpha: of.texel_alpha().into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        match (self.bytes.get(), &self.packed) {
+            (Some(bytes), _) => bytes.as_slice().into(),
+            (None, Some(packed)) => crate::texel_pack::unpack(&packed.read(), self.len).into(),
+            (None, None) => (&[][..]).into(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl MapData {
+    pub(crate) fn twin_ready(&self) -> bool {
+        self.twin.get().is_some()
+    }
 }
 
 impl Clone for MapData {
     /// A copy to write to: its hash is worked out afresh.
     fn clone(&self) -> Self {
-        Self {
-            bytes: self.bytes.clone(),
-            ..Self::default()
-        }
+        Self::raw(self.texels().into_owned())
     }
 }
 
 impl PartialEq for MapBytes {
     fn eq(&self, other: &Self) -> bool {
-        self.shares(other) || self.0.bytes == other.0.bytes
+        self.shares(other) || (self.len() == other.len() && self.texels() == other.texels())
     }
 }
 
@@ -91,7 +136,7 @@ impl TexelAlpha {
 
 impl MapBytes {
     pub(crate) fn texel_alpha(&self) -> TexelAlpha {
-        *self.0.alpha.get_or_init(|| TexelAlpha::of(self))
+        *self.0.alpha.get_or_init(|| TexelAlpha::of(&self.texels()))
     }
 
     #[cfg(test)]
@@ -108,8 +153,12 @@ impl MapBytes {
     /// The bytes as a `Vec`, copied only if another map shares them.
     pub fn into_vec(self) -> Vec<u8> {
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(mine) => mine.bytes,
-            Err(shared) => shared.bytes.clone(),
+            Ok(MapData {
+                bytes, packed, len, ..
+            }) => bytes.into_inner().unwrap_or_else(|| {
+                packed.map_or_else(Vec::new, |p| crate::texel_pack::unpack(&p.read(), len))
+            }),
+            Err(shared) => shared.texels().into_owned(),
         }
     }
 
@@ -122,7 +171,67 @@ impl MapBytes {
         *self
             .0
             .hash
-            .get_or_init(|| crate::world::content_hash(&self.0.bytes))
+            .get_or_init(|| crate::world::content_hash(&self.texels()))
+    }
+
+    /// How many bytes the texels are (unpacked).
+    pub fn len(&self) -> usize {
+        self.0.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    /// The texels for one reader: a packed map stays packed.
+    pub fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.0.texels()
+    }
+
+    /// Unpacks a packed map ahead for the one [`Self::take_texels`] that
+    /// follows (call it on another thread than that). Mutate `warm` only
+    /// here and there; [`WarmMaps`] clears what nobody took.
+    fn warm(&self) {
+        if self.0.packed.is_some() && self.0.bytes.get().is_none() {
+            let texels = self.0.texels().into_owned();
+            *self.0.warm.lock().unwrap_or_else(|e| e.into_inner()) = Some(texels);
+        }
+    }
+
+    fn cool(&self) -> Option<Vec<u8>> {
+        (self.0.warm.lock().unwrap_or_else(|e| e.into_inner())).take()
+    }
+
+    /// [`Self::texels`] for the upload: those unpacked ahead if there are.
+    pub(crate) fn take_texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.cool().map_or_else(|| self.texels(), Into::into)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn data(&self) -> &std::sync::Arc<MapData> {
+        &self.0
+    }
+
+    /// Bytes held in RAM for the texels.
+    pub fn ram_bytes(&self) -> usize {
+        self.0.bytes.get().map_or(0, Vec::capacity)
+            + self.0.packed.as_ref().map_or(0, |p| p.ram_bytes())
+    }
+
+    /// Keeps the texels compressed from now on, in one copy for all maps
+    /// with the same ones. Call it where a map is finished, off the main
+    /// thread (a few milliseconds a megabyte); [`Mesh::prepare`],
+    /// [`AnimatedModel::pack`] and every `limit_texture_size` do.
+    ///
+    /// [`AnimatedModel::pack`]: crate::anim::AnimatedModel::pack
+    pub fn pack(&mut self) {
+        if self.0.packed.is_some() || self.len() < crate::texel_pack::WORTH_IT {
+            return;
+        }
+        let twin = self.0.twin.get_or_init(|| crate::texel_pack::pack(self));
+        if let Some(twin) = twin.clone() {
+            self.0 = twin;
+        }
     }
 
     /// Does another map hold these bytes too (a clone of this one, or the
@@ -138,12 +247,27 @@ impl MapBytes {
     }
 }
 
+/// Maps unpacked ahead on the frame's threads, for the uploads that follow.
+pub(crate) struct WarmMaps(Vec<MapBytes>);
+
+impl WarmMaps {
+    pub(crate) fn of(maps: Vec<MapBytes>) -> Self {
+        crate::parallel::frame_map(&maps, MapBytes::warm);
+        Self(maps)
+    }
+}
+
+impl Drop for WarmMaps {
+    fn drop(&mut self) {
+        for map in &self.0 {
+            map.cool();
+        }
+    }
+}
+
 impl From<Vec<u8>> for MapBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(std::sync::Arc::new(MapData {
-            bytes,
-            ..MapData::default()
-        }))
+        Self(std::sync::Arc::new(MapData::raw(bytes)))
     }
 }
 
@@ -156,24 +280,37 @@ impl FromIterator<u8> for MapBytes {
 impl std::ops::Deref for MapBytes {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        &self.0.bytes
+        self.0.bytes.get_or_init(|| self.texels().into_owned())
     }
 }
 
 impl std::ops::DerefMut for MapBytes {
     /// Copies the bytes first if another map shares them.
     fn deref_mut(&mut self) -> &mut [u8] {
+        if self.0.packed.is_some() {
+            // (The packed copy is other maps' too.)
+            self.0 = std::sync::Arc::new((*self.0).clone());
+        }
         let data = std::sync::Arc::make_mut(&mut self.0);
         // (The bytes may change now: the hash is worked out again.)
         data.hash = std::sync::OnceLock::new();
         data.alpha = std::sync::OnceLock::new();
-        &mut data.bytes
+        data.twin = std::sync::OnceLock::new();
+        data.bytes.get_mut().map_or(&mut [], |b| b)
     }
 }
 
 impl std::fmt::Debug for MapBytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "MapBytes({} bytes)", self.0.bytes.len())
+        write!(f, "MapBytes({} bytes)", self.len())
+    }
+}
+
+/// Packs the maps of one surface (see [`MapBytes::pack`]).
+pub(crate) fn pack_maps(albedo: &mut Option<AlbedoMap>, maps: Option<&mut MaterialMaps>) {
+    let others = maps.map(|m| [&mut m.normal, &mut m.orm, &mut m.emissive]);
+    for map in others.into_iter().flatten().chain([albedo]).flatten() {
+        map.rgba.pack();
     }
 }
 
@@ -1134,6 +1271,53 @@ impl PreparedMesh {
     }
 }
 
+/// A [`PreparedMesh`] that waits for its turn out of the way: its lists are
+/// put away ([`Shared::put_away`]). Both ways belong off the main thread.
+#[derive(Debug)]
+pub(crate) struct WaitingMesh {
+    /// The mesh, its long lists empty.
+    rest: PreparedMesh,
+    positions: Shared<Vec3>,
+    normals: Shared<Vec3>,
+    colors: Shared<Vec4>,
+    uvs: Shared<[f32; 2]>,
+    ids: Shared<u32>,
+    indices: Shared<u32>,
+}
+
+impl From<PreparedMesh> for WaitingMesh {
+    fn from(mut rest: PreparedMesh) -> Self {
+        fn away<T: bytemuck::Pod>(list: &mut Vec<T>) -> Shared<T> {
+            let mut list: Shared<T> = std::mem::take(list).into();
+            list.put_away();
+            list
+        }
+        let m = &mut rest.built;
+        Self {
+            positions: away(&mut m.positions),
+            normals: away(&mut m.normals),
+            colors: away(&mut m.colors),
+            uvs: away(&mut m.uvs),
+            ids: away(&mut m.surface_overrides.ids),
+            indices: away(&mut m.indices),
+            rest,
+        }
+    }
+}
+
+impl From<WaitingMesh> for PreparedMesh {
+    fn from(w: WaitingMesh) -> Self {
+        let mut mesh = w.rest;
+        mesh.built.positions = w.positions.into_vec();
+        mesh.built.normals = w.normals.into_vec();
+        mesh.built.colors = w.colors.into_vec();
+        mesh.built.uvs = w.uvs.into_vec();
+        mesh.built.surface_overrides.ids = w.ids.into_vec();
+        mesh.built.indices = w.indices.into_vec();
+        mesh
+    }
+}
+
 /// Friendly alias — same type as [`Mesh`].
 pub type Shape = Mesh;
 
@@ -1570,6 +1754,7 @@ impl Mesh {
         } else if let Some(map) = &mut self.albedo {
             limit_map(map, MapKind::Color, max_side);
         }
+        pack_maps(&mut self.albedo, self.maps.as_mut());
     }
 
     /// Attach normal, occlusion-roughness-metallic and emissive maps.
@@ -1955,7 +2140,8 @@ impl Mesh {
     /// worker, spawn it with [`crate::World::spawn_prepared`]).
     pub fn prepare(mut self) -> PreparedMesh {
         let built = self.build();
-        let (albedo, maps) = (self.albedo.take(), self.maps.take());
+        let (mut albedo, mut maps) = (self.albedo.take(), self.maps.take());
+        pack_maps(&mut albedo, maps.as_mut());
         // On the preparation worker, before the renderer needs either alpha test.
         if let Some(map) = &albedo {
             map.rgba.texel_alpha();
@@ -2113,7 +2299,7 @@ impl Mesh {
         let mut normals = Vec::new();
         let mut colors = Vec::new();
         let mut uvs = Vec::new();
-        let mut indices = Vec::new();
+        let mut indices = Vec::with_capacity(self.faces.iter().map(|f| (f.len() - 2) * 3).sum());
         let mut surfaces = PointSurfaces::new();
 
         let mut emit = |faces: &[&[PointId]],
@@ -2336,11 +2522,6 @@ impl BuiltMesh {
         self.indices.len() / 3
     }
 
-    /// The vertices as the GPU stores them (see [`GpuVertex`]).
-    pub(crate) fn to_gpu_vertices(&self) -> Vec<GpuVertex> {
-        pack_vertices(&self.to_interleaved())
-    }
-
     pub(crate) fn to_interleaved(&self) -> Vec<Vertex> {
         self.positions
             .iter()
@@ -2555,42 +2736,42 @@ pub(crate) struct Vertex {
     pub element: u32,
 }
 
-/// A [`Vertex`] as it lies in the GPU's vertex buffers: 60 bytes instead of
-/// 132. Kept at full precision: position, texture coordinates and
-/// `surface2`, which holds the wind weight, per-tuft random and noise seed
-/// (different on nearly every leaf card; a tiny error there would move a
-/// pattern). Packed: the normal as 16-bit signed fractions (error under
-/// 0.00002) with the surface's profile in its fourth part (for the shadow
-/// pass, see [`PROFILE_SPAN`]), the colour as half floats. The rest of the
-/// surface (`surface`, `surface3..5`: the same for whole parts of a mesh)
-/// lies in the renderer's surface table, and the vertex holds its number
-/// there (`crate::render::surface_palette`).
+/// A [`Vertex`] as it lies in the GPU's vertex buffers: 48 bytes instead of
+/// 132. Its surface is a row of the table all meshes share
+/// ([`crate::render::surface_rows`]), named by `surface`; the vertex
+/// shaders read it there. Kept at full precision: position, texture
+/// coordinates and, in the row, the noise scale and seed (a tiny error
+/// there would move a pattern). Packed: the normal as 16-bit signed
+/// fractions (error under 0.00002), the colour and `vary` as half floats.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuVertex {
     pub position: [f32; 3],
-    pub normal: [i16; 4],
+    pub normal: [i16; 3],
+    /// The number of its row in the surface table.
+    pub surface: u16,
     pub color: [u16; 4],
     pub uv: [f32; 2],
-    pub surface2: [f32; 4],
-    pub surface_id: u32,
+    /// What differs from point to point in vegetation and stands in for the
+    /// row's `surface2` there: wind, tuft, occlusion, kind. Else zero.
+    pub vary: [u16; 4],
     pub element: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GpuVertex>() == 60);
+const _: () = assert!(std::mem::size_of::<GpuVertex>() == 48);
 
-/// The normal's fourth part holds the profile divided by this (profiles
-/// are small whole numbers, see [`SurfaceMaterial::profile`]).
-pub(crate) const PROFILE_SPAN: f32 = 32.0;
-
-fn half4(v: [f32; 4]) -> [u16; 4] {
+pub(crate) fn half4(v: [f32; 4]) -> [u16; 4] {
     v.map(|x| half::f16::from_f32(x).to_bits())
 }
 
-/// `v` as half floats and back: what the card used to read for
-/// `surface3..5`, so the surface table keeps the picture as it was.
-fn halved4(v: [f32; 4]) -> [f32; 4] {
-    v.map(|x| half::f16::from_f32(x).to_f32())
+/// A tuft's random number on the face of the die the shader throws with it
+/// (`veg_tuft_normal`: 0 to 1023), so half precision never turns it over to
+/// the next face and the tuft to another light.
+fn on_tuft_die(tuft: f32) -> f32 {
+    match (0.0..=1.0).contains(&tuft) {
+        true => (tuft * 1023.0 + 0.5).floor() / 1023.0,
+        false => tuft,
+    }
 }
 
 fn snorm16(x: f32) -> i16 {
@@ -2599,90 +2780,76 @@ fn snorm16(x: f32) -> i16 {
 }
 
 impl Vertex {
-    /// The vertex's entry for the surface table: `surface` and
-    /// `surface3..5`, as bits.
-    pub(crate) fn palette_entry(&self) -> [u32; 16] {
-        let mut e = [0u32; 16];
-        let parts = [
-            self.surface,
-            halved4(self.surface3),
-            halved4(self.surface4),
-            halved4(self.surface5),
-        ];
-        for (k, part) in parts.iter().enumerate() {
-            for (c, x) in part.iter().enumerate() {
-                e[k * 4 + c] = x.to_bits();
-            }
-        }
-        e
-    }
-
-    /// The packed form the GPU reads (see [`GpuVertex`]), with its number
-    /// in the surface table.
-    pub fn to_gpu(self, surface_id: u32) -> GpuVertex {
-        let [x, y, z] = self.normal;
+    /// The packed form the GPU reads (see [`GpuVertex`]), with the number
+    /// of its [`Self::surface_row`].
+    pub fn to_gpu(self, surface: u16) -> GpuVertex {
+        let vary = if self.varies() {
+            let [wind, tuft, occlusion, kind] = self.surface2;
+            half4([wind, on_tuft_die(tuft), occlusion, kind])
+        } else {
+            [0; 4]
+        };
         GpuVertex {
             position: self.position,
-            normal: [
-                snorm16(x),
-                snorm16(y),
-                snorm16(z),
-                snorm16(self.surface3[3] / PROFILE_SPAN),
-            ],
+            normal: self.normal.map(snorm16),
+            surface,
             color: half4(self.color),
             uv: self.uv,
-            surface2: self.surface2,
-            surface_id,
+            vary,
             element: self.element,
         }
     }
-}
 
-/// `vertices` packed for the GPU, their surfaces entered in the surface
-/// table (one lock for the whole mesh).
-pub(crate) fn pack_vertices(vertices: &[Vertex]) -> Vec<GpuVertex> {
-    let mut local: HashMap<[u32; 16], u32> = HashMap::new();
-    let mut entries = Vec::new();
-    let mut last: Option<([u32; 16], u32)> = None;
-    let slots: Vec<u32> = vertices
-        .iter()
-        .map(|v| {
-            let e = v.palette_entry();
-            if let Some((le, ls)) = last {
-                if le == e {
-                    return ls;
-                }
-            }
-            let slot = *local.entry(e).or_insert_with(|| {
-                entries.push(e);
-                entries.len() as u32 - 1
-            });
-            last = Some((e, slot));
-            slot
-        })
-        .collect();
-    let numbers = crate::render::surface_palette::numbers(&entries);
-    vertices
-        .iter()
-        .zip(slots)
-        .map(|(v, s)| v.to_gpu(numbers[s as usize]))
-        .collect()
+    /// Whether its `surface2` goes into the vertex: the same test as the
+    /// shaders' `mesh_surface2`.
+    fn varies(&self) -> bool {
+        crate::render::gpu_mesh::vertex_sways(half::f16::from_f32(self.surface3[3]).to_f32())
+    }
+
+    /// Its surface as a row of the shared table.
+    pub fn surface_row(&self) -> crate::render::surface_rows::SurfaceRow {
+        let two = |v: [f32; 4]| -> [u32; 2] { bytemuck::cast(half4(v)) };
+        let surface2 = if self.varies() {
+            [0; 4]
+        } else {
+            self.surface2.map(f32::to_bits)
+        };
+        let [a, b, c, d] = self.surface.map(f32::to_bits);
+        let [e, f, g, h] = surface2;
+        let [i, j] = two(self.surface3);
+        let [k, l] = two(self.surface4);
+        let [m, n] = two(self.surface5);
+        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, 0, 0])
+    }
 }
 
 impl GpuVertex {
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &wgpu::vertex_attr_array![
-            0 => Float32x3,
-            1 => Snorm16x4,
-            2 => Float16x4,
-            3 => Float32x2,
-            5 => Float32x4,
-            4 => Uint32,
-            14 => Uint32,
+        attributes: &[
+            vertex_attr(0, 0, wgpu::VertexFormat::Float32x3),
+            // (The shaders take xyz; w is half of what follows.)
+            vertex_attr(1, 12, wgpu::VertexFormat::Snorm16x4),
+            vertex_attr(4, 18, wgpu::VertexFormat::Uint16),
+            vertex_attr(2, 20, wgpu::VertexFormat::Float16x4),
+            vertex_attr(3, 28, wgpu::VertexFormat::Float32x2),
+            vertex_attr(5, 36, wgpu::VertexFormat::Float16x4),
+            vertex_attr(14, 44, wgpu::VertexFormat::Uint32),
         ],
     };
+}
+
+const fn vertex_attr(
+    shader_location: u32,
+    offset: u64,
+    format: wgpu::VertexFormat,
+) -> wgpu::VertexAttribute {
+    wgpu::VertexAttribute {
+        offset,
+        shader_location,
+        format,
+    }
 }
 
 #[repr(C)]
@@ -2723,6 +2890,35 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[test]
+fn a_map_unpacked_ahead_is_taken_once_and_never_kept() {
+    let raw: MapBytes = (0..64 * 1024u32).map(|i| (i / 900) as u8).collect();
+    let mut map = raw.clone();
+    map.pack();
+    let held = |m: &MapBytes| m.0.warm.lock().unwrap().is_some();
+    let warm = WarmMaps::of(vec![map.clone(), raw.clone()]);
+    assert!(held(&map) && !held(&raw));
+    assert!(map.take_texels() == raw.texels() && !held(&map));
+    assert!(map.take_texels() == raw.texels(), "also without");
+    map.warm();
+    drop(warm);
+    assert!(!held(&map), "nobody took it");
+}
+
+#[test]
+fn a_mesh_that_waits_in_the_file_comes_back_the_same() {
+    let mut m = Mesh::new();
+    for k in 0..40 {
+        m.add_box((k as f32, 1., 0.), (0.8, 2., 2.), crate::rgb(10, k, 30))
+            .unwrap();
+    }
+    let was = m.prepare();
+    let waits = WaitingMesh::from(was.clone());
+    assert!(waits.rest.vertex_count() == 0 && waits.positions.len() == was.vertex_count());
+    let back = PreparedMesh::from(waits);
+    assert_eq!(format!("{:?}", back.built), format!("{:?}", was.built));
 }
 
 #[test]
@@ -2888,20 +3084,20 @@ mod gpu_vertex_tests {
             surface5: [0.25, 0.8, 0.6, 0.0],
             element: 0x3000_0005,
         };
-        let g = pack_vertices(&[v])[0];
-        // Untouched: position, uv, seed and wind, element.
+        let g = v.to_gpu(7);
+        let row = v.surface_row().0;
+        let floats = |w: &[u32]| -> [f32; 4] { std::array::from_fn(|i| f32::from_bits(w[i])) };
+        let halves = |w: &[u32]| -> [u16; 4] { bytemuck::cast([w[0], w[1]]) };
+        // Untouched: position, uv, noise scale and seed, element.
         assert_eq!(g.position, v.position);
         assert_eq!(g.uv, v.uv);
-        assert_eq!(g.surface2, v.surface2);
+        assert_eq!(floats(&row[..4]), v.surface);
+        assert_eq!(floats(&row[4..8]), [0.0; 4], "bark sways: in the vertex");
+        assert_eq!(g.surface, 7);
         assert_eq!(g.element, v.element);
         for i in 0..3 {
             assert!((f32::from(g.normal[i]) / 32767.0 - v.normal[i]).abs() < 2e-5);
         }
-        // The profile rides on the normal for the shadow pass.
-        assert_eq!(
-            (f32::from(g.normal[3]) / 32767.0 * PROFILE_SPAN).round(),
-            9.0
-        );
         let back = |h: [u16; 4]| h.map(|b| half::f16::from_bits(b).to_f32());
         let near = |a: [f32; 4], b: [f32; 4]| {
             a.iter()
@@ -2909,22 +3105,27 @@ mod gpu_vertex_tests {
                 .all(|(x, y)| (x - y).abs() <= y.abs() * 1e-3 + 1e-6)
         };
         assert!(near(back(g.color), v.color));
-        // The rest of the surface is in the table: noise scale exact,
-        // the others as the card read them before.
-        let e = crate::render::surface_palette::entry(g.surface_id).unwrap();
-        let part = |k: usize| std::array::from_fn::<f32, 4, _>(|c| f32::from_bits(e[k * 4 + c]));
-        assert_eq!(part(0), v.surface);
-        assert!(near(part(1), v.surface3));
-        assert!(near(part(2), v.surface4));
-        assert!(near(part(3), v.surface5));
+        assert!(near(back(g.vary), v.surface2));
+        assert!(near(back(halves(&row[8..])), v.surface3));
+        assert!(near(back(halves(&row[10..])), v.surface4));
+        assert!(near(back(halves(&row[12..])), v.surface5));
         // Profiles and whole numbers come back exactly.
-        assert_eq!(part(1)[3], 9.0);
-        assert_eq!(part(2)[3], 2.375);
-        // A second vertex with the same surface shares its entry.
-        let mut w = v;
-        w.surface2[1] = 3.0;
-        let both = pack_vertices(&[v, w]);
-        assert_eq!(both[0].surface_id, both[1].surface_id);
+        assert_eq!(back(halves(&row[8..]))[3], 9.0);
+        assert_eq!(back(halves(&row[10..]))[3], 2.375);
+        // Every face of the tufts' die comes back as itself.
+        let face = |tuft: f32| (tuft * 1023.0 + 0.5).floor();
+        for i in 0..=4096 {
+            let surface2 = [0.3, i as f32 / 4096.0, 0.5, 0.0];
+            let tuft = back(Vertex { surface2, ..v }.to_gpu(0).vary)[1];
+            assert_eq!(face(tuft), face(surface2[1]));
+        }
+        // Stone keeps its noise scale and seed exactly, in the row.
+        let stone = Vertex {
+            surface3: [0.0, 1.0, 0.0, 3.0],
+            ..v
+        };
+        assert_eq!(floats(&stone.surface_row().0[4..8]), v.surface2);
+        assert_eq!(stone.to_gpu(0).vary, [0; 4]);
     }
 }
 

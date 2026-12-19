@@ -13,15 +13,17 @@ use super::fixtures::fixture_mesh_with;
 use super::solids::SolidBox;
 use super::town::{BuildingForm, Fixture, FixtureKind, TownPlan};
 use crate::color::Color;
-use crate::error::EngineResult;
+use crate::error::{EngineError, EngineResult};
 use crate::lod::LodId;
-use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial};
+use crate::mesh::{Growth, Mesh, PreparedMesh, SurfaceMaterial, WaitingMesh};
+use crate::parallel::Job;
 use crate::place::Place;
 use crate::rooms::{Opening, OpeningId, Room, RoomId};
 use crate::texgen::{layer, FacadeLayer, Layer, MedievalLayer, NaturalLayer, RoofLayer};
-use crate::vegetation::{Ivy, IvyGrowth, IvyModel};
+use crate::vegetation::{Ivy, IvyGrowth};
 use crate::world::World;
 use crate::world::{ColliderBox, EntityId};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 /// The texgen layer a building material is drawn with.
@@ -168,18 +170,19 @@ fn ivy_place(b: &super::town::TownBuilding) -> Place {
 /// `age` 0..1): on the widest stretch of a wall between its windows and
 /// doors, from the ground to the eaves. One LOD set per building.
 pub fn spawn_town_ivy(world: &mut World, plan: &TownPlan, age: f32) -> EngineResult<Vec<LodId>> {
-    town_ivy(plan, age)?
+    town_ivy(plan, age)
         .into_iter()
-        .map(|(ivy, place)| world.spawn_lod_at(ivy.lod_levels(), &[place]))
+        .map(|(ivy, place)| world.spawn_lod_at(ivy.build()?.lod_levels(), &[place]))
         .collect()
 }
 
-/// The town's ivy, grown ([`spawn_town_ivy`]): each building's model and where it is placed.
-fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
+/// The town's ivy ([`spawn_town_ivy`]): how each building's climbs and where it
+/// is placed. Build one model at a time: a town's all at once are a gigabyte.
+fn town_ivy(plan: &TownPlan, age: f32) -> Vec<(IvyGrowth, Place)> {
     let mut ids = Vec::new();
     // Nothing climbs the walls of a war town in the dry crags.
     if plan.culture.fortress {
-        return Ok(ids);
+        return ids;
     }
     for b in &plan.buildings {
         if b.style.bow_m > 0. {
@@ -216,7 +219,7 @@ fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
                 ivy.climb(at(a, -b.hv - 0.03), along, out, w as f32, h as f32);
             }
             if !spots.is_empty() {
-                ids.push((ivy.build()?, ivy_place(b)));
+                ids.push((ivy, ivy_place(b)));
             }
             continue;
         }
@@ -296,10 +299,10 @@ fn town_ivy(plan: &TownPlan, age: f32) -> EngineResult<Vec<(IvyModel, Place)>> {
             any = true;
         }
         if any {
-            ids.push((ivy.build()?, ivy_place(b)));
+            ids.push((ivy, ivy_place(b)));
         }
     }
-    Ok(ids)
+    ids
 }
 
 /// One cell of a town in one material: near and far meshes, positions
@@ -818,7 +821,7 @@ pub fn spawn_town_with(
         // This convenience API returns only LOD handles. The streamed
         // API owns rooms and their portals through SpawnedTown.
         set.house = None;
-        set.spawn(world, &mut spawned)?;
+        set.fetch().spawn(world, &mut spawned)?;
     }
     Ok(spawned.sets)
 }
@@ -892,22 +895,28 @@ fn prepared_sets(
         })
         .collect::<EngineResult<_>>()?;
     if look.dress {
-        let ivy = town_ivy(plan, look.age)?;
-        sets.par_extend(ivy.into_par_iter().map(|(ivy, at)| {
+        let ivy = town_ivy(plan, look.age).into_par_iter().map(|(ivy, at)| {
             let levels = ivy
+                .build()?
                 .lod_levels()
                 .into_iter()
                 .map(|l| (l.mesh.prepare(), l.max_distance))
                 .collect();
-            PreparedSet::new(levels, at, false)
-        }));
+            Ok(PreparedSet::new(levels, at, false))
+        });
+        sets.extend(ivy.collect::<EngineResult<Vec<_>>>()?);
     }
     Ok(sets)
 }
 
+/// Vertices fetched from the file at a time, ahead of their turn (some ten
+/// frames of [`HandOver::default`], 40 MB).
+const FETCH_VERTICES: usize = 600_000;
+
 /// One hand-over of a [`PreparedTown`]: a LOD set, or a pane seen from inside.
-struct PreparedSet {
-    levels: Vec<(PreparedMesh, f32)>,
+/// `M` is [`WaitingMesh`] until its turn comes near, then [`PreparedMesh`].
+struct PreparedSet<M = WaitingMesh> {
+    levels: Vec<(M, f32)>,
     place: Place,
     house: Option<(usize, Arc<HouseRoom>)>,
     /// Glass casts no shadow (the sun comes in through it).
@@ -918,8 +927,16 @@ struct PreparedSet {
 /// A town built and made ready to spawn, away from the main thread
 /// ([`prepare_town`]). [`Self::spawn_some`] hands it to the world a little
 /// each frame, so a town that comes into view costs no frame.
+///
+/// The pieces wait in a temporary file ([`crate::spill`]; a big town is a
+/// gigabyte of them) and are fetched on a background thread a little ahead
+/// of their turn.
 pub struct PreparedTown {
-    sets: std::collections::VecDeque<PreparedSet>,
+    sets: VecDeque<PreparedSet>,
+    /// On their way out of the file: how many, and the job.
+    coming: Option<(usize, Job<Vec<PreparedSet<PreparedMesh>>>)>,
+    /// Next in turn, before those coming.
+    here: VecDeque<PreparedSet<PreparedMesh>>,
     solids: std::collections::VecDeque<SolidBox>,
 }
 
@@ -959,7 +976,8 @@ impl SpawnedTown {
 }
 
 /// How much of a [`PreparedTown`] one frame takes in
-/// ([`PreparedTown::spawn_some`]). Every call hands over at least one thing.
+/// ([`PreparedTown::spawn_some`]). Every call hands over at least one thing,
+/// but for a frame in which the next pieces are still being fetched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandOver {
     /// Stop once the hand-over itself has taken this long (seconds).
@@ -1020,6 +1038,8 @@ pub fn prepare_town(
         };
         Ok(PreparedTown {
             sets: sets.into(),
+            coming: None,
+            here: VecDeque::new(),
             solids: solids.into(),
         })
     });
@@ -1081,7 +1101,7 @@ impl PreparedSet {
     fn new(levels: Vec<(PreparedMesh, f32)>, place: Place, pane: bool) -> Self {
         let vertices = levels.iter().map(|l| l.0.vertex_count()).sum();
         Self {
-            levels,
+            levels: levels.into_iter().map(|(m, d)| (m.into(), d)).collect(),
             place,
             pane,
             house: None,
@@ -1089,6 +1109,23 @@ impl PreparedSet {
         }
     }
 
+    /// Back in memory, for its turn.
+    fn fetch(self) -> PreparedSet<PreparedMesh> {
+        PreparedSet {
+            levels: self
+                .levels
+                .into_iter()
+                .map(|(m, d)| (m.into(), d))
+                .collect(),
+            place: self.place,
+            house: self.house,
+            pane: self.pane,
+            vertices: self.vertices,
+        }
+    }
+}
+
+impl PreparedSet<PreparedMesh> {
     /// Into the world; what it made is added to `into`.
     fn spawn(self, world: &mut World, into: &mut SpawnedTown) -> EngineResult<()> {
         let id = world.spawn_lod_prepared(self.levels)?;
@@ -1129,12 +1166,47 @@ impl PreparedSet {
 impl PreparedTown {
     /// How many hand-overs are left (sets, and boxes).
     pub fn left(&self) -> (usize, usize) {
-        (self.sets.len(), self.solids.len())
+        let coming = self.coming.as_ref().map_or(0, |c| c.0);
+        (
+            self.sets.len() + coming + self.here.len(),
+            self.solids.len(),
+        )
     }
 
     /// True once everything is in the world.
     pub fn is_done(&self) -> bool {
-        self.sets.is_empty() && self.solids.is_empty()
+        self.left() == (0, 0)
+    }
+
+    /// The next set to hand over; `None` while it is being fetched (or when
+    /// none is left). Keeps [`FETCH_VERTICES`] on their way ahead of need.
+    fn next_set(&mut self) -> EngineResult<Option<PreparedSet<PreparedMesh>>> {
+        if crate::verify::steady_frames() {
+            // The same frames every run: no thread decides what is ready.
+            return Ok(self.sets.pop_front().map(PreparedSet::fetch));
+        }
+        if let Some(done) = self.coming.as_ref().and_then(|(_, job)| job.poll()) {
+            self.coming = None;
+            self.here.extend(done.map_err(EngineError::InvalidValue)?);
+        }
+        let ahead: usize = self.here.iter().map(|s| s.vertices).sum();
+        if self.coming.is_none() && ahead < FETCH_VERTICES && !self.sets.is_empty() {
+            let (mut next, mut vertices) = (Vec::new(), 0);
+            while vertices < FETCH_VERTICES {
+                let Some(set) = self.sets.pop_front() else {
+                    break;
+                };
+                vertices += set.vertices;
+                next.push(set);
+            }
+            let count = next.len();
+            let job = Job::start("engine-town-pieces", move || {
+                next.into_iter().map(PreparedSet::fetch).collect()
+            });
+            let job = job.map_err(|e| EngineError::InvalidValue(e.to_string()))?;
+            self.coming = Some((count, job));
+        }
+        Ok(self.here.pop_front())
     }
 
     /// Hands over what is nearest to (x, z) first: call it once before the
@@ -1174,7 +1246,7 @@ impl PreparedTown {
             return Ok(self.is_done());
         }
         let mut vertices = 0;
-        while let Some(set) = self.sets.pop_front() {
+        while let Some(set) = self.next_set()? {
             vertices += set.vertices;
             set.spawn(world, into)?;
             if vertices >= budget.vertices || spent(start) {
@@ -1360,7 +1432,8 @@ mod tests {
         let mut calls = 0;
         while !town.spawn_some(&mut world, &mut spawned, budget).unwrap() {
             calls += 1;
-            assert!(calls < 100_000, "the hand-over never ends");
+            std::thread::yield_now();
+            assert!(calls < 10_000_000, "the hand-over never ends");
         }
         assert!(calls > 20, "handed over in {calls} calls: no slices");
         // All panes are owned by the LOD sets.

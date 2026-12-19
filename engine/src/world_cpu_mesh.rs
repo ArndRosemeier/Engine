@@ -25,7 +25,7 @@ pub enum CpuMeshes {
     Keep,
     /// Drop the copy after the upload. The entity draws as before and feet
     /// still stand on it (levels of a LOD set that unloads its detail keep
-    /// theirs, which they come back from), but [`World::shatter`] and [`World::add_body`]
+    /// a compressed one, which they come back from), but [`World::shatter`] and [`World::add_body`]
     /// refuse it, and the z-fighting finder and GPU byte check skip it
     /// (copies are kept while the `ENGINE_ZFIGHT` watcher runs). Keep the ones you will need with [`World::keep_cpu_mesh`]
     /// (or shatter them before the next frame is drawn). Saves about as
@@ -41,6 +41,18 @@ pub(crate) struct Released {
     /// Local bounds of the positions (`lo > hi` for an empty mesh).
     pub lo: Vec3,
     pub hi: Vec3,
+}
+
+impl Released {
+    fn of(mesh: &BuiltMesh) -> Self {
+        let (lo, hi) = bounds(mesh);
+        Self {
+            vertex_count: mesh.vertex_count(),
+            index_count: mesh.index_count(),
+            lo,
+            hi,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +79,18 @@ impl CpuMeshState {
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.pending.remove(&id);
     }
+}
+
+/// Bytes a mesh takes in RAM.
+pub(super) fn mesh_bytes(m: &BuiltMesh) -> usize {
+    m.positions.capacity() * std::mem::size_of::<Vec3>()
+        + m.normals.capacity() * std::mem::size_of::<Vec3>()
+        + m.colors.capacity() * std::mem::size_of::<glam::Vec4>()
+        + m.uvs.capacity() * 8
+        + m.indices.capacity() * 4
+        + m.shadow_lod.capacity() * 4
+        + m.elements.capacity() * 4
+        + m.surface_overrides.bytes()
 }
 
 fn bounds(mesh: &BuiltMesh) -> (Vec3, Vec3) {
@@ -118,17 +142,9 @@ impl World {
     pub fn cpu_mesh_bytes(&self) -> usize {
         self.entities
             .values()
-            .map(|e| {
-                let m = &e.mesh;
-                m.positions.capacity() * std::mem::size_of::<Vec3>()
-                    + m.normals.capacity() * std::mem::size_of::<Vec3>()
-                    + m.colors.capacity() * std::mem::size_of::<glam::Vec4>()
-                    + m.uvs.capacity() * 8
-                    + m.indices.capacity() * 4
-                    + m.elements.capacity() * 4
-                    + m.surface_overrides.bytes()
-            })
-            .sum()
+            .map(|e| mesh_bytes(&e.mesh))
+            .sum::<usize>()
+            + self.level_copies.bytes()
     }
 
     /// Bytes held in what feet stand on (upward faces of meshes, kept for
@@ -147,6 +163,28 @@ impl World {
             Some(_) => Ok(()),
             None => Err(EngineError::UnknownEntity),
         }
+    }
+
+    /// Moves a level's mesh from its entity into the copy it parks with,
+    /// stored small in the background; false when it has none to move.
+    pub(crate) fn store_level(&mut self, id: EntityId) -> bool {
+        let Some(e) = self.entities.get_mut(&id) else {
+            return false;
+        };
+        if e.released.is_some() || e.instance_of.is_some() || e.mesh.positions.is_empty() {
+            return false;
+        }
+        let mesh = std::mem::take(&mut e.mesh);
+        e.released = Some(Released::of(&mesh));
+        self.level_copies.insert(id, mesh, true);
+        self.cpu_meshes.pending.remove(&id);
+        self.cpu_meshes.released += 1;
+        true
+    }
+
+    /// Whether `id`'s mesh leaves its entity as soon as the card has it.
+    pub(crate) fn will_release(&self, id: EntityId) -> bool {
+        self.cpu_meshes.pending.contains(&id) && !self.zfight_watching()
     }
 
     /// Called by the renderer after a sync: drop the CPU copies of pending
@@ -170,8 +208,9 @@ impl World {
         for id in ready {
             self.cpu_meshes.pending.remove(&id);
             // A level that leaves the card when far away comes back from
-            // this copy (see `World::set_lod_detail_unload`): it stays.
-            if self.lod_level_may_park(id) {
+            // a small copy (see `World::set_lod_detail_unload`).
+            if self.lod_level_may_park(id).is_some() {
+                self.store_level(id);
                 continue;
             }
             let walkable = !self.ground.is_ignored(id);
@@ -183,13 +222,7 @@ impl World {
             }
             let water = matches!(e.material, Some(SurfaceMaterialRef::Water(_)));
             let mesh = std::mem::take(&mut e.mesh);
-            let (lo, hi) = bounds(&mesh);
-            e.released = Some(Released {
-                vertex_count: mesh.vertex_count(),
-                index_count: mesh.index_count(),
-                lo,
-                hi,
-            });
+            e.released = Some(Released::of(&mesh));
             self.cpu_meshes.released += 1;
             taken.push((id, mesh, walkable && !water));
         }

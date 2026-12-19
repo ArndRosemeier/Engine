@@ -891,8 +891,9 @@ fn gvalue4(p: vec3<f32>) -> vec4<f32> {
 
 pub fn scene_shader_prefix() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
         super::shadow::element_dead_wgsl(0, 15),
+        super::surface_rows::wgsl(0, 28),
         VEG_WIND_WGSL,
         crate::lod::LOD_DITHER_WGSL,
         LIGHTING_WGSL,
@@ -979,8 +980,6 @@ const SHADER: &str = r#"
 @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
 
-// A mesh vertex (crate::mesh::GpuVertex): the surface except `surface2`
-// is an entry of the surface table (crate::render::surface_palette).
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -991,21 +990,15 @@ struct VsIn {
     @location(8) m2: vec4<f32>,
     @location(9) m3: vec4<f32>,
     @location(10) tint: vec4<f32>,
-    @location(4) surface_id: u32,
-    @location(5) surface2: vec4<f32>,
+    // Its row in the table of surfaces, and what stands in for the row's
+    // surface2 in vegetation (crate::mesh::GpuVertex).
+    @location(4) surface_row: u32,
+    @location(5) vary: vec4<f32>,
     @location(14) element: u32,
 };
 
-struct SurfaceEntry {
-    surface: vec4<f32>,
-    surface3: vec4<f32>,
-    surface4: vec4<f32>,
-    surface5: vec4<f32>,
-};
-@group(0) @binding(28) var<storage, read> surface_palette: array<SurfaceEntry>;
-
-// A voxel ground vertex: the region's surface comes with its instance.
-struct VoxelIn {
+// Voxel ground has one surface per instance (VoxelInstance).
+struct VoxelVsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
@@ -1023,8 +1016,8 @@ struct VoxelIn {
     @location(14) element: u32,
 };
 
-// What the scene's vertex stage works from, whichever buffer it came in.
-struct Vert {
+// A vertex of either kind with its surface, as scene_vertex draws it.
+struct SceneVertex {
     position: vec3<f32>,
     normal: vec3<f32>,
     color: vec4<f32>,
@@ -1042,48 +1035,6 @@ struct Vert {
     element: u32,
     material: u32,
 };
-
-fn mesh_vert(v: VsIn) -> Vert {
-    var w: Vert;
-    w.position = v.position;
-    w.normal = v.normal;
-    w.color = v.color;
-    w.uv = v.uv;
-    w.m0 = v.m0;
-    w.m1 = v.m1;
-    w.m2 = v.m2;
-    w.m3 = v.m3;
-    w.tint = v.tint;
-    let s = surface_palette[v.surface_id];
-    w.surface = s.surface;
-    w.surface2 = v.surface2;
-    w.surface3 = s.surface3;
-    w.surface4 = s.surface4;
-    w.surface5 = s.surface5;
-    w.element = v.element;
-    w.material = 0u; // the instance's material in the bindless shader
-    return w;
-}
-
-fn voxel_vert(v: VoxelIn) -> Vert {
-    var w: Vert;
-    w.position = v.position;
-    w.normal = v.normal;
-    w.color = v.color;
-    w.uv = v.uv;
-    w.m0 = v.m0;
-    w.m1 = v.m1;
-    w.m2 = v.m2;
-    w.m3 = v.m3;
-    w.tint = v.tint;
-    w.surface = v.surface;
-    w.surface2 = v.surface2;
-    w.surface3 = v.surface3;
-    w.surface4 = v.surface4;
-    w.surface5 = v.surface5;
-    w.element = v.element;
-    return w;
-}
 
 struct VsOut {
     @builtin(position) @invariant clip: vec4<f32>,
@@ -1254,7 +1205,13 @@ fn grass_profile(p: vec3<f32>, seed: f32, gain: f32) -> vec3<f32> {
 
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
-    return scene_vertex(mesh_vert(v));
+    let row = surface_rows[v.surface_row];
+    let surface3 = half4(row.surface34.xy);
+    let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 10.5);
+    let material = 0u;
+    return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
+        v.m0, v.m1, v.m2, v.m3, v.tint, row.surface, surface2, surface3,
+        half4(row.surface34.zw), half4(row.surface5.xy), v.element, material));
 }
 
 // The height field always faces up, exposed stone never has a negative
@@ -1262,8 +1219,10 @@ fn vs_main(v: VsIn) -> VsOut {
 // before interpolation and use four spare terrain varyings for the
 // premultiplied leaf colour and cover. Both depth and colour call this.
 @vertex
-fn vs_voxel(input: VoxelIn) -> VsOut {
-    var v = voxel_vert(input);
+fn vs_voxel(i: VoxelVsIn) -> VsOut {
+    var v = SceneVertex(i.position, i.normal, i.color, i.uv,
+        i.m0, i.m1, i.m2, i.m3, i.tint, i.surface, i.surface2, i.surface3,
+        i.surface4, i.surface5, i.element, 0u);
     var leaves = vec4<f32>(0.0);
     if v.normal.y < 0.0 && v.uv.y < 0.0 {
         let rgb = u32(round(-v.normal.y * 32767.0));
@@ -1301,7 +1260,7 @@ fn vs_voxel(input: VoxelIn) -> VsOut {
     return out;
 }
 
-fn scene_vertex(v: Vert) -> VsOut {
+fn scene_vertex(v: SceneVertex) -> VsOut {
     var out: VsOut;
     if element_dead(v.element) && !dbg(2u) {
         // A broken element: every corner outside the view, so nothing draws.
@@ -3548,9 +3507,6 @@ pub struct Pipelines {
     pub air_sky: wgpu::RenderPipeline,
     pub air_sky_portal: wgpu::RenderPipeline,
     pub scene_uniforms: SceneUniformSlots,
-    /// The surface table mesh vertices point into (group 0, binding
-    /// [`SURFACE_PALETTE_BINDING`]).
-    pub palette: super::surface_palette::PaletteGpu,
     pub bind_layout: wgpu::BindGroupLayout,
     /// Mesh material group: albedo, sampler, normal, ORM, emissive, factors.
     pub albedo_layout: wgpu::BindGroupLayout,
@@ -3591,7 +3547,6 @@ impl Pipelines {
                     &self.bind_layout,
                     shadow,
                     &self.scene_uniforms.buffers[slot],
-                    &self.palette.buffer,
                     slot,
                     phase,
                 )
@@ -3600,23 +3555,15 @@ impl Pipelines {
     }
 }
 
-/// The surface table's binding in the scene group (group 0).
-pub(crate) const SURFACE_PALETTE_BINDING: u32 = 28;
-
 fn create_scene_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     shadow: &super::shadow::ShadowGpu,
     buffer: &wgpu::Buffer,
-    palette: &wgpu::Buffer,
     slot: usize,
     gi_phase: usize,
 ) -> wgpu::BindGroup {
-    let mut entries = shadow.scene_bind_entries_for_phase(buffer.as_entire_binding(), gi_phase);
-    entries.push(wgpu::BindGroupEntry {
-        binding: SURFACE_PALETTE_BINDING,
-        resource: palette.as_entire_binding(),
-    });
+    let entries = shadow.scene_bind_entries_for_phase(buffer.as_entire_binding(), gi_phase);
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(&format!("uniform-bind-{slot}-gi{gi_phase}")),
         layout,
@@ -3640,7 +3587,6 @@ pub fn create_pipelines(
         entries: &super::shadow::ShadowGpu::scene_layout_entries(),
     });
 
-    let palette = super::surface_palette::PaletteGpu::new(device);
     let scene_uniforms = {
         let buffers = std::array::from_fn(|slot| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -3651,15 +3597,7 @@ pub fn create_pipelines(
         });
         let bind_groups = std::array::from_fn(|phase| {
             std::array::from_fn(|slot| {
-                create_scene_bind_group(
-                    device,
-                    &bind_layout,
-                    shadow,
-                    &buffers[slot],
-                    &palette.buffer,
-                    slot,
-                    phase,
-                )
+                create_scene_bind_group(device, &bind_layout, shadow, &buffers[slot], slot, phase)
             })
         });
         SceneUniformSlots {
@@ -3980,7 +3918,6 @@ pub fn create_pipelines(
         air_sky,
         air_sky_portal,
         scene_uniforms,
-        palette,
         bind_layout,
         albedo_layout,
         albedo_sampler,

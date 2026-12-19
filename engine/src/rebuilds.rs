@@ -45,12 +45,10 @@ pub enum Table {
     BatchJobs,
     /// The static shadow layers, drawn again in full.
     StaticShadows,
-    /// The surface table on the card, grown (made bigger and sent again).
-    SurfacePalette,
 }
 
 impl Table {
-    pub const ALL: [Table; 10] = [
+    pub const ALL: [Table; 9] = [
         Table::FullSync,
         Table::DrawSources,
         Table::ShadowSources,
@@ -60,7 +58,6 @@ impl Table {
         Table::BatchLayout,
         Table::BatchJobs,
         Table::StaticShadows,
-        Table::SurfacePalette,
     ];
 
     /// The name in the trace, the hitch log and the report.
@@ -75,7 +72,6 @@ impl Table {
             Table::BatchLayout => "batch layout",
             Table::BatchJobs => "batch jobs",
             Table::StaticShadows => "static shadows",
-            Table::SurfacePalette => "surface table",
         }
     }
 
@@ -90,7 +86,6 @@ impl Table {
             Table::BatchLayout => "rebuilds: batch layout",
             Table::BatchJobs => "rebuilds: batch jobs",
             Table::StaticShadows => "rebuilds: static shadows",
-            Table::SurfacePalette => "rebuilds: surface table",
         }
     }
 }

@@ -301,8 +301,12 @@ pub fn bindless_scene_source(source: &str) -> String {
         "@group(1) @binding(5) var<storage, read> mats: array<MaterialParams>;",
     );
     swap(
-        "    @location(14) element: u32,\n};",
-        "    @location(14) element: u32,\n    @location(15) material: u32,\n};",
+        "    @location(5) vary: vec4<f32>,\n",
+        "    @location(5) vary: vec4<f32>,\n    @location(15) material: u32,\n",
+    );
+    swap(
+        "    let material = 0u;\n",
+        "    let material = v.material;\n",
     );
     swap(
         "    @location(15) @interpolate(flat) glow: vec4<f32>,\n};",
@@ -311,10 +315,6 @@ pub fn bindless_scene_source(source: &str) -> String {
     swap(
         "    out.uv = v.uv;\n",
         "    out.uv = v.uv;\n    out.material = v.material;\n",
-    );
-    swap(
-        "    w.material = 0u; // the instance's material in the bindless shader\n",
-        "    w.material = v.material;\n",
     );
     swap(
         "fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n",

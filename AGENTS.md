@@ -383,6 +383,12 @@ shader looks see the next section.
 | Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Show another rock on the exposed faces of a part of the world | `GroundLayers::with_exposed_rock` for the world, `with_exposed_rock_within` for the part | `a_part_of_the_world_takes_an_exposed_rock_of_its_own` |
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
+| Share a model's lists between its copies (points, key times) | `shared::Shared`: clone it, writing copies it first | `copies_share_until_one_is_written` |
+| Keep a map's texels small in RAM | `MapBytes::pack` when the map is finished, `MapBytes::texels` to read it without unpacking it for good | `packed_maps_read_the_same_take_less_and_are_shared_by_content` |
+| Put a mesh's surfaces on the card | `PackedMesh::new` → `surface_rows::lease`; the vertex names its row, the lease keeps it | `rows_are_shared_counted_and_reused_and_the_card_gets_what_changed`, `packed_vertices_keep_what_the_shaders_read` |
+| Keep what a close LOD level needs to come back to the card | `LevelCopies` (`world_level_copies.rs`), compressed by `StoredMesh` | `released_meshes_spare_the_levels_that_come_back`, `a_stored_mesh_comes_back_bit_for_bit_and_takes_less` |
+| Keep something that is seldom read out of RAM | `Shared::put_away` and `Shared::read` for a list, `Spilled::keep` (`spill.rs`) inside the engine | `a_list_put_away_reads_the_same_and_comes_back_to_stay`, `spilled_bytes_come_back_and_take_no_memory` |
+| Take what nothing draws off the card | `World::let_lod_leave` and `World::set_lod_detail_unload` → the residency pass (`world_lod_residency.rs`) | `a_world_that_releases_meshes_lets_every_big_far_set_leave`, `a_last_level_is_back_in_the_very_frame_that_needs_it` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
 ### Query the ground at a particular level

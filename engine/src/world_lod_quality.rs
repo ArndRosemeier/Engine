@@ -90,6 +90,9 @@ impl World {
                 max_scale: 0.0,
                 assigned_zone: None,
                 detail_unload: false,
+                unload_undecided: true,
+                residency_rest: 0.0,
+                empty_passes: 0,
                 parked: 0,
                 liked: false,
             },
@@ -191,9 +194,14 @@ impl World {
         set.assigned_for = None;
         set.assigned_zone = None;
         set.update_bounds();
+        // Its last level may be needed at once (see `World::fill_holes`).
+        if set.parked >> (set.levels.len() - 1).min(63) & 1 != 0 {
+            self.residency_wait = 0;
+        }
         if let Some(&(e0, _)) = set.levels.first() {
             self.ground.mark_dirty(e0);
         }
+        self.let_lod_leave(id);
         Ok(())
     }
 
@@ -527,6 +535,16 @@ impl World {
         self.tick_fx(dt);
     }
 
+    /// The tuner, where the frame says what drawing costs: none without a
+    /// target rate, and none behind a loading screen. Covered frames are
+    /// slow from loading; judged by them every game began with short detail
+    /// distances, and without GI and AO once loading took a while.
+    /// Frames reach the tuner only through here.
+    pub(crate) fn watching_tuner(&mut self) -> Option<&mut crate::quality::AutoTune> {
+        let covered = self.loading_shown();
+        self.auto_tune.as_mut().filter(|_| !covered)
+    }
+
     pub(crate) fn tick_auto_quality(&mut self, dt: f32) {
         use crate::quality::{Knobs, TuneStep};
         let knobs = Knobs {
@@ -536,7 +554,7 @@ impl World {
             gi: self.global_illumination.is_some(),
             ao: self.ambient_occlusion.is_some(),
         };
-        let Some(t) = &mut self.auto_tune else {
+        let Some(t) = self.watching_tuner() else {
             return;
         };
         match t.tick(dt, knobs) {
@@ -806,6 +824,31 @@ mod tests {
     use crate::color::Color;
     use crate::lod::LodLevel;
     use crate::mesh::Shape;
+
+    /// Loading frames must not cost the game its picture.
+    #[test]
+    fn slow_frames_behind_a_loading_screen_cost_no_detail() {
+        let mut world = World::new();
+        world.set_ambient_occlusion(Some(crate::AmbientOcclusion::default()));
+        world.set_target_fps(Some(60.0)).unwrap();
+        let before = (world.lod_bias(), world.render_scale());
+        let slow_seconds = |world: &mut World| {
+            for _ in 0..300 {
+                world.tick_auto_quality(0.1);
+                world.observe_render_cost(0.1, 90.0);
+            }
+        };
+        world.show_loading(crate::loading_screen::LoadingScreen::new(|_, _| {}));
+        slow_seconds(&mut world);
+        assert_eq!((world.lod_bias(), world.render_scale()), before);
+        assert!(world.ambient_occlusion().is_some());
+        assert_eq!(world.texture_mip_drop(), 0);
+        // Frames the player sees count as ever.
+        world.hide_loading(0.0);
+        slow_seconds(&mut world);
+        assert!(world.lod_bias() < before.0 && world.render_scale() < before.1);
+        assert!(world.ambient_occlusion().is_none() && world.texture_mip_drop() > 0);
+    }
 
     #[test]
     fn lod_unchanged_level_skips_instance_epoch_bump() {
