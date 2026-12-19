@@ -1944,7 +1944,11 @@ with crescent health and power gauges, frost creeping over at low health, a
 threat ring), `ui.hotbar(id, &Hotbar { .. })` (sockets on an arc; cooldowns
 frost over like a moon's phase and a glint runs round when they clear; an
 on/off power that is on, `AbilitySlot::active`, is lit with a warm breathing
-halo and rim; it returns the clicked and hovered socket), `ui.target(..)`, `ui.compass(..)`,
+halo and rim; it returns the clicked and hovered socket), `ui.target(..)` (portrait, name,
+health and cast; `Target::toward_deg` puts a small pointer on the portrait's rim towards
+the target, clockwise from straight ahead, so the player sees which way to turn;
+`Target::astrolabe` adds a moon-glass half-ring over it with an arm that swings as Tab
+moves on), `ui.compass(..)`,
 `ui.buffs(..)` (breathing glows; `ui.buffs_hit(..)` also returns the clicked one, so a click can end the player's own buff), `ui.pips(..)`, `ui.notched_bar(..)`,
 `ui.rate_chevrons(id, at, &RateChevrons { color, level, count, boosted, idle })`
 (a stack of chevrons for how fast a pool refills: one lights per `level`

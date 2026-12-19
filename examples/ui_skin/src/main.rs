@@ -1092,7 +1092,8 @@ fn main() -> EngineResult<()> {
                     _ => None,
                 },
                 target_of_target: (!game.mob_dead[t]).then_some("Ysolde"),
-                arm_deg: [0.0, 52.0, -52.0][t],
+                astrolabe: Some([0.0, 52.0, -52.0][t]),
+                toward_deg: Some([0.0, 52.0, -52.0][t] * 2.0),
                 dead: game.mob_dead[t],
             },
         );
