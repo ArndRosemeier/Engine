@@ -69,11 +69,7 @@ fn triangles(mesh: &BuiltMesh, transform: Mat4) -> Vec<Tri> {
             n: (normal_m * mesh.normals.get(i).copied().unwrap_or(Vec3::Y)).normalize_or_zero(),
             c: mesh.colors.get(i).copied().unwrap_or(Vec4::ONE),
             uv: mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
-            s: mesh
-                .surface_overrides
-                .get(i)
-                .copied()
-                .unwrap_or(mesh.surface),
+            s: mesh.surface_overrides.at_or(i, mesh.surface),
         })
         .collect();
     mesh.indices
@@ -383,7 +379,7 @@ pub fn fracture(
             indices: Vec::with_capacity(cell.len() * 3),
             opaque_index_count: 0,
             surface,
-            surface_overrides: Vec::new(),
+            surface_overrides: crate::mesh::PointSurfaces::new(),
         };
         let per_vertex = !mesh.surface_overrides.is_empty();
         let mut radius: f32 = 0.0;

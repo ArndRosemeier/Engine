@@ -358,6 +358,26 @@ mod tests {
     }
 
     #[test]
+    fn released_meshes_spare_the_levels_that_come_back() {
+        let mut world = World::new();
+        world.set_cpu_meshes(CpuMeshes::Release);
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let town = house(&mut world, 8.);
+        let [near, far] = world.lod_levels(town).unwrap()[..] else {
+            panic!("two levels")
+        };
+        world.release_uploaded(|_| true);
+        assert!(
+            world.entity(near).unwrap().has_cpu_mesh(),
+            "it parks from this copy"
+        );
+        assert!(
+            !world.entity(far).unwrap().has_cpu_mesh(),
+            "the last level never parks"
+        );
+    }
+
+    #[test]
     fn a_single_copy_pins_its_parked_prototype_just_like_a_whole_set() {
         let mut world = World::new();
         world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);

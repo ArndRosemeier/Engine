@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.426 (2026-12-19)
+
+- Meshes need far less memory: each point names its surface in 4 bytes instead of 84, and a world set to release its mesh copies keeps those of LOD levels that come back
+
 ## 0.425 (2026-12-18)
 
 - Where a cliff's face stands out, a generator is told the ground and the face apart (WorldGenerator::density_on_face), so rock it measures from the ground no longer climbs over the wall's rim
