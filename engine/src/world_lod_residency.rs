@@ -157,6 +157,9 @@ impl World {
                 }
                 None => format!("plain instanced {}", e.instanced),
             };
+            if v >= 10_000 && !self.lod_members.contains_key(id) {
+                eprintln!("PLAIN {v} at {place:.0} space {:?}", e.space);
+            }
             let size = match v {
                 0..=999 => "small",
                 1000..=9999 => "mid",
