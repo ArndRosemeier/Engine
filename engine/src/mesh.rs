@@ -1,6 +1,7 @@
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
+use crate::shared::Shared;
 use glam::{Vec3, Vec4};
 use std::collections::HashMap;
 
@@ -1229,6 +1230,53 @@ impl PreparedMesh {
     /// Vertices, as built: what a spawn uploads.
     pub fn vertex_count(&self) -> usize {
         self.built.positions.len()
+    }
+}
+
+/// A [`PreparedMesh`] that waits for its turn out of the way: its lists are
+/// put away ([`Shared::put_away`]). Both ways belong off the main thread.
+#[derive(Debug)]
+pub(crate) struct WaitingMesh {
+    /// The mesh, its long lists empty.
+    rest: PreparedMesh,
+    positions: Shared<Vec3>,
+    normals: Shared<Vec3>,
+    colors: Shared<Vec4>,
+    uvs: Shared<[f32; 2]>,
+    ids: Shared<u32>,
+    indices: Shared<u32>,
+}
+
+impl From<PreparedMesh> for WaitingMesh {
+    fn from(mut rest: PreparedMesh) -> Self {
+        fn away<T: bytemuck::Pod>(list: &mut Vec<T>) -> Shared<T> {
+            let mut list: Shared<T> = std::mem::take(list).into();
+            list.put_away();
+            list
+        }
+        let m = &mut rest.built;
+        Self {
+            positions: away(&mut m.positions),
+            normals: away(&mut m.normals),
+            colors: away(&mut m.colors),
+            uvs: away(&mut m.uvs),
+            ids: away(&mut m.surface_overrides.ids),
+            indices: away(&mut m.indices),
+            rest,
+        }
+    }
+}
+
+impl From<WaitingMesh> for PreparedMesh {
+    fn from(w: WaitingMesh) -> Self {
+        let mut mesh = w.rest;
+        mesh.built.positions = w.positions.into_vec();
+        mesh.built.normals = w.normals.into_vec();
+        mesh.built.colors = w.colors.into_vec();
+        mesh.built.uvs = w.uvs.into_vec();
+        mesh.built.surface_overrides.ids = w.ids.into_vec();
+        mesh.built.indices = w.indices.into_vec();
+        mesh
     }
 }
 
@@ -2754,6 +2802,20 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[test]
+fn a_mesh_that_waits_in_the_file_comes_back_the_same() {
+    let mut m = Mesh::new();
+    for k in 0..40 {
+        m.add_box((k as f32, 1., 0.), (0.8, 2., 2.), crate::rgb(10, k, 30))
+            .unwrap();
+    }
+    let was = m.prepare();
+    let waits = WaitingMesh::from(was.clone());
+    assert!(waits.rest.vertex_count() == 0 && waits.positions.len() == was.vertex_count());
+    let back = PreparedMesh::from(waits);
+    assert_eq!(format!("{:?}", back.built), format!("{:?}", was.built));
 }
 
 #[test]
