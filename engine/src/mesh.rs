@@ -584,6 +584,165 @@ pub struct SurfaceMaterial {
     pub glow_channel: u8,
 }
 
+/// The surface of each point of a mesh, kept small: each distinct
+/// [`SurfaceMaterial`] once, and a 4-byte number per point that names it.
+///
+/// A plain `Vec<SurfaceMaterial>` cost 84 bytes a point, about two thirds
+/// of a mesh kept in RAM: a town at Valenport held gigabytes of the same
+/// few materials repeated (Solvane, 2026-12-18, a player PC ran out of
+/// memory while loading). Points whose surfaces are all different (the
+/// vegetation's per-point wind and tint) cost 4 bytes more than before.
+///
+/// Empty means every point uses the mesh's own `surface`.
+#[derive(Clone, Debug, Default)]
+pub struct PointSurfaces {
+    palette: Vec<SurfaceMaterial>,
+    ids: Vec<u32>,
+}
+
+/// How many of the latest palette entries a new point's surface is looked
+/// for in before it gets an entry of its own (a bound on the work per
+/// point; a material seen long ago may then come twice).
+const SURFACE_LOOKBACK: usize = 16;
+
+impl PointSurfaces {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `n` points of surface `s`.
+    pub fn uniform(s: SurfaceMaterial, n: usize) -> Self {
+        Self {
+            palette: if n > 0 { vec![s] } else { Vec::new() },
+            ids: vec![0; n],
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// Point `i`'s surface.
+    pub fn get(&self, i: usize) -> Option<SurfaceMaterial> {
+        self.ids.get(i).map(|&k| self.palette[k as usize])
+    }
+
+    /// Point `i`'s surface, or `fallback` past the end (an empty list:
+    /// the mesh's own surface).
+    pub fn at_or(&self, i: usize, fallback: SurfaceMaterial) -> SurfaceMaterial {
+        self.get(i).unwrap_or(fallback)
+    }
+
+    fn id_of(&mut self, s: SurfaceMaterial) -> u32 {
+        if let Some(&last) = self.ids.last() {
+            if self.palette[last as usize] == s {
+                return last;
+            }
+        }
+        self.id_of_entry(s)
+    }
+
+    pub fn push(&mut self, s: SurfaceMaterial) {
+        let k = self.id_of(s);
+        self.ids.push(k);
+    }
+
+    /// Sets point `i`'s surface (`i` < [`Self::len`]).
+    pub fn set(&mut self, i: usize, s: SurfaceMaterial) {
+        let k = self.id_of(s);
+        self.ids[i] = k;
+    }
+
+    /// Every point to `s`.
+    pub fn fill(&mut self, s: SurfaceMaterial) {
+        *self = Self::uniform(s, self.len());
+    }
+
+    /// Appends `other`'s points.
+    pub fn extend_from(&mut self, other: &PointSurfaces) {
+        let map: Vec<u32> = other.palette.iter().map(|s| self.id_of_entry(*s)).collect();
+        self.ids.extend(other.ids.iter().map(|&k| map[k as usize]));
+    }
+
+    /// Keeps the first `n` points.
+    pub fn truncate(&mut self, n: usize) {
+        self.ids.truncate(n);
+    }
+
+    /// `s`'s palette entry, looked for among the latest ones only.
+    fn id_of_entry(&mut self, s: SurfaceMaterial) -> u32 {
+        let n = self.palette.len();
+        for k in (n.saturating_sub(SURFACE_LOOKBACK)..n).rev() {
+            if self.palette[k] == s {
+                return k as u32;
+            }
+        }
+        self.palette.push(s);
+        n as u32
+    }
+
+    /// The surfaces point by point.
+    pub fn iter(&self) -> impl Iterator<Item = SurfaceMaterial> + '_ {
+        self.ids.iter().map(|&k| self.palette[k as usize])
+    }
+
+    pub fn contains(&self, s: &SurfaceMaterial) -> bool {
+        self.palette.contains(s)
+    }
+
+    /// Bytes held (for the memory counts).
+    pub fn bytes(&self) -> usize {
+        self.palette.capacity() * std::mem::size_of::<SurfaceMaterial>() + self.ids.capacity() * 4
+    }
+
+    pub fn reserve(&mut self, n: usize) {
+        self.ids.reserve(n);
+    }
+}
+
+impl PartialEq for PointSurfaces {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl std::ops::Index<usize> for PointSurfaces {
+    type Output = SurfaceMaterial;
+    fn index(&self, i: usize) -> &SurfaceMaterial {
+        &self.palette[self.ids[i] as usize]
+    }
+}
+
+impl From<Vec<SurfaceMaterial>> for PointSurfaces {
+    fn from(v: Vec<SurfaceMaterial>) -> Self {
+        v.into_iter().collect()
+    }
+}
+
+impl FromIterator<SurfaceMaterial> for PointSurfaces {
+    fn from_iter<I: IntoIterator<Item = SurfaceMaterial>>(it: I) -> Self {
+        let it = it.into_iter();
+        let mut out = Self::new();
+        out.reserve(it.size_hint().0);
+        for s in it {
+            out.push(s);
+        }
+        out
+    }
+}
+
+impl Extend<SurfaceMaterial> for PointSurfaces {
+    fn extend<I: IntoIterator<Item = SurfaceMaterial>>(&mut self, it: I) {
+        for s in it {
+            self.push(s);
+        }
+    }
+}
+
 impl Default for SurfaceMaterial {
     fn default() -> Self {
         Self::DEFAULT
@@ -941,7 +1100,7 @@ pub struct Mesh {
     albedo: Option<AlbedoMap>,
     maps: Option<MaterialMaps>,
     surface: SurfaceMaterial,
-    surface_overrides: Vec<SurfaceMaterial>,
+    surface_overrides: PointSurfaces,
 }
 
 /// A mesh made ready to spawn ([`Mesh::prepare`]): triangulated, with
@@ -1475,7 +1634,7 @@ impl Mesh {
         self.surface
     }
 
-    pub(crate) fn surface_overrides(&self) -> &[SurfaceMaterial] {
+    pub(crate) fn surface_overrides(&self) -> &PointSurfaces {
         &self.surface_overrides
     }
 
@@ -1483,7 +1642,7 @@ impl Mesh {
         &self.colors
     }
 
-    pub(crate) fn set_surface_overrides(&mut self, overrides: Vec<SurfaceMaterial>) {
+    pub(crate) fn set_surface_overrides(&mut self, overrides: PointSurfaces) {
         assert_eq!(
             overrides.len(),
             self.points.len(),
@@ -1595,7 +1754,8 @@ impl Mesh {
         let n = self.points.len() - ids.len();
         self.colors[n..].copy_from_slice(&other.colors);
         self.uvs[n..].copy_from_slice(&other.uvs);
-        self.surface_overrides[n..].copy_from_slice(&other.surface_overrides);
+        self.surface_overrides.truncate(n);
+        self.surface_overrides.extend_from(&other.surface_overrides);
         if other.has_normals() {
             if self.normals.is_empty() {
                 self.normals = vec![Vec3::ZERO; self.points.len()];
@@ -1843,7 +2003,7 @@ impl Mesh {
         let mut colors = Vec::new();
         let mut uvs = Vec::new();
         let mut indices = Vec::new();
-        let mut surfaces = Vec::new();
+        let mut surfaces = PointSurfaces::new();
 
         let mut emit = |faces: &[&[PointId]],
                         positions: &mut Vec<Vec3>,
@@ -1945,7 +2105,7 @@ impl Mesh {
         let mut colors = Vec::new();
         let mut uvs = Vec::new();
         let mut indices = Vec::new();
-        let mut surfaces = Vec::new();
+        let mut surfaces = PointSurfaces::new();
 
         let mut emit = |faces: &[&[PointId]],
                         remap: &mut [u32],
@@ -2081,7 +2241,7 @@ pub struct BuiltMesh {
     pub opaque_index_count: usize,
     pub surface: SurfaceMaterial,
     /// Optional per-vertex materials for imported multi-material meshes.
-    pub surface_overrides: Vec<SurfaceMaterial>,
+    pub surface_overrides: PointSurfaces,
     /// Optional per-vertex breakable element ids (see [`crate::building`]):
     /// 0 is none, otherwise the vertex disappears when its element breaks.
     pub elements: Vec<u32>,
@@ -2171,27 +2331,15 @@ impl BuiltMesh {
                 color: self.colors[i].into(),
                 uv: self.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
                 surface: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     [m.roughness, m.metallic, m.emission, m.detail_scale]
                 },
                 surface2: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     [m.strata_strength, m.seed, m.warp_strength, m.noise_gain]
                 },
                 surface3: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     [
                         m.orientation[0],
                         m.orientation[1],
@@ -2200,11 +2348,7 @@ impl BuiltMesh {
                     ]
                 },
                 surface4: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     [
                         m.coverage_direction[0],
                         m.coverage_direction[1],
@@ -2213,11 +2357,7 @@ impl BuiltMesh {
                     ]
                 },
                 surface5: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     [
                         m.coverage_softness,
                         m.coverage_strength,
@@ -2226,11 +2366,7 @@ impl BuiltMesh {
                     ]
                 },
                 element: {
-                    let m = self
-                        .surface_overrides
-                        .get(i)
-                        .copied()
-                        .unwrap_or(self.surface);
+                    let m = self.surface_overrides.at_or(i, self.surface);
                     let channel =
                         (m.glow_channel.min(GLOW_CHANNELS as u8 - 1) as u32) << ELEMENT_BITS;
                     (self.elements.get(i).copied().unwrap_or(0) & ELEMENT_MASK) | channel
@@ -2246,7 +2382,7 @@ impl BuiltMesh {
         let mut colors = Vec::new();
         let mut uvs = Vec::new();
         let mut indices = Vec::new();
-        let mut surfaces = Vec::new();
+        let mut surfaces = PointSurfaces::new();
 
         let mut push_range = |src: &BuiltMesh,
                               index_start: usize,
@@ -2266,7 +2402,7 @@ impl BuiltMesh {
                     normals.push(src.normals[i]);
                     colors.push(src.colors[i]);
                     uvs.push(src.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
-                    surfaces.push(src.surface_overrides.get(i).copied().unwrap_or(src.surface));
+                    surfaces.push(src.surface_overrides.at_or(i, src.surface));
                     id
                 });
                 indices.push(new);
@@ -2651,5 +2787,51 @@ mod gpu_vertex_tests {
         // Profiles and whole numbers come back exactly.
         assert_eq!(back(g.surface3)[3], 9.0);
         assert_eq!(back(g.surface4)[3], 2.375);
+    }
+}
+
+#[cfg(test)]
+mod point_surface_tests {
+    use super::*;
+    use crate::color::rgb;
+
+    // Guards the GPU vertices of every mesh: a wrong surface turns metal
+    // into stone or puts glow on a wall.
+    #[test]
+    fn a_mesh_keeps_each_points_surface_in_a_few_bytes() {
+        let wood = SurfaceMaterial::WOOD;
+        let lit = SurfaceMaterial {
+            emission: 3.0,
+            ..SurfaceMaterial::DEFAULT
+        };
+        let mut a = Mesh::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(200, 200, 200)).unwrap();
+        a.set_surface_material(wood);
+        let mut panes: Vec<SurfaceMaterial> = (0..a.point_count()).map(|_| wood).collect();
+        panes[0] = lit;
+        a.set_surface_overrides(panes.into());
+        let mut b = Mesh::box_at((0.0, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(200, 200, 200)).unwrap();
+        b.set_surface_material(SurfaceMaterial::DEFAULT);
+        let n = a.point_count();
+        a.append_translated(&b, Vec3::X * 2.0).unwrap();
+        let s = a.surface_overrides();
+        assert_eq!(s.len(), a.point_count());
+        assert_eq!(s.get(0), Some(lit));
+        assert_eq!(s[1], wood);
+        assert!(s.iter().skip(n).all(|m| m == SurfaceMaterial::DEFAULT));
+        // Three materials over 48 points: a table of three, not 48 copies.
+        assert!(
+            s.bytes() < 48 * std::mem::size_of::<SurfaceMaterial>() / 4,
+            "{}",
+            s.bytes()
+        );
+        // The built mesh hands the GPU the same surfaces.
+        let built = a.build();
+        let glowing = built
+            .to_interleaved()
+            .iter()
+            .filter(|v| v.surface[2] == 3.0)
+            .count();
+        assert!(glowing >= 1 && glowing < built.vertex_count());
+        assert_eq!(built.surface_overrides.len(), built.vertex_count());
     }
 }

@@ -24,7 +24,8 @@ pub enum CpuMeshes {
     #[default]
     Keep,
     /// Drop the copy after the upload. The entity draws as before and feet
-    /// still stand on it, but [`World::shatter`] and [`World::add_body`]
+    /// still stand on it (levels of a LOD set that unloads its detail keep
+    /// theirs, which they come back from), but [`World::shatter`] and [`World::add_body`]
     /// refuse it, and the z-fighting finder and GPU byte check skip it
     /// (copies are kept while the `ENGINE_ZFIGHT` watcher runs). Keep the ones you will need with [`World::keep_cpu_mesh`]
     /// (or shatter them before the next frame is drawn). Saves about as
@@ -125,8 +126,7 @@ impl World {
                     + m.uvs.capacity() * 8
                     + m.indices.capacity() * 4
                     + m.elements.capacity() * 4
-                    + m.surface_overrides.capacity()
-                        * std::mem::size_of::<crate::mesh::SurfaceMaterial>()
+                    + m.surface_overrides.bytes()
             })
             .sum()
     }
@@ -169,6 +169,11 @@ impl World {
         let mut taken: Vec<(EntityId, BuiltMesh, bool)> = Vec::with_capacity(ready.len());
         for id in ready {
             self.cpu_meshes.pending.remove(&id);
+            // A level that leaves the card when far away comes back from
+            // this copy (see `World::set_lod_detail_unload`): it stays.
+            if self.lod_level_may_park(id) {
+                continue;
+            }
             let walkable = !self.ground.is_ignored(id);
             let Some(e) = self.entities.get_mut(&id) else {
                 continue;

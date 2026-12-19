@@ -177,7 +177,7 @@ fn load_gltf_document(
         indices: Vec::new(),
         opaque_index_count: 0,
         surface: Default::default(),
-        surface_overrides: Vec::new(),
+        surface_overrides: crate::mesh::PointSurfaces::new(),
     };
 
     for mesh in document.meshes() {
@@ -302,7 +302,7 @@ fn load_gltf_document(
                 opaque_index_count: indices.len(),
                 indices,
                 surface: material,
-                surface_overrides: vec![material; vertex_count],
+                surface_overrides: crate::mesh::PointSurfaces::uniform(material, vertex_count),
             };
             combined.append_translated(&part, Vec3::ZERO);
 
