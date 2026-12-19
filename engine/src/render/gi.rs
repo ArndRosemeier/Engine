@@ -312,7 +312,13 @@ impl GiVolume {
         });
         let voxel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi-voxelize-shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{PARAMS_WGSL}{}{VOXEL_WGSL}", crate::mesh::INSTANCE_MODEL_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{PARAMS_WGSL}{}{VOXEL_WGSL}",
+                    crate::mesh::INSTANCE_MODEL_WGSL
+                )
+                .into(),
+            ),
         });
 
         let cs = wgpu::ShaderStages::COMPUTE;

@@ -2892,7 +2892,11 @@ impl InstanceRaw {
     pub fn from_matrix_tint(m: glam::Mat4, tint: crate::color::Color) -> Self {
         let t = m.transpose();
         Self {
-            rows: [t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()],
+            rows: [
+                t.x_axis.to_array(),
+                t.y_axis.to_array(),
+                t.z_axis.to_array(),
+            ],
             tint: half4([tint.r, tint.g, tint.b, tint.a]),
             material: 0,
             _pad: 0,
@@ -2930,7 +2934,8 @@ fn an_instance_keeps_its_matrix_in_three_rows() {
         glam::Quat::from_euler(glam::EulerRot::YXZ, 0.7, -0.2, 0.3),
         glam::Vec3::new(1200.5, -3.25, 88.0),
     );
-    let raw = InstanceRaw::from_matrix_tint(m, crate::color::Color::rgb01_unchecked(1.0, 0.5, 0.25));
+    let raw =
+        InstanceRaw::from_matrix_tint(m, crate::color::Color::rgb01_unchecked(1.0, 0.5, 0.25));
     assert_eq!(raw.model(), m);
     assert_eq!(raw.rows[0][3], 1200.5);
     assert_eq!(raw.alpha(), 1.0);

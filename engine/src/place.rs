@@ -316,7 +316,10 @@ mod tests {
         let raw = InstanceRaw::from_matrix_tint(Mat4::IDENTITY, red);
         let bytes = bytes_of(&raw);
         // Three rows = 48 bytes, then linear RGBA in half floats.
-        assert_eq!(&bytes[48..56], bytemuck::bytes_of(&crate::mesh::half4([1.0, 0.25, 0.125, 1.0])));
+        assert_eq!(
+            &bytes[48..56],
+            bytemuck::bytes_of(&crate::mesh::half4([1.0, 0.25, 0.125, 1.0]))
+        );
         let white = InstanceRaw::from_matrix(Mat4::IDENTITY);
         assert_ne!(&bytes[48..56], &bytemuck::bytes_of(&white)[48..56]);
     }
