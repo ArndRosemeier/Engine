@@ -184,7 +184,7 @@ mod tests {
         ] {
             for v in 0..3 {
                 let s = Sound::stock(stock, v);
-                let peak = s.0.exact().iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                let peak = s.0.samples().iter().fold(0.0f32, |m, x| m.max(x.abs()));
                 assert!(peak > 0.02, "{stock:?} {v} peak {peak}");
                 assert_eq!(s.sample_rate(), 48_000);
             }

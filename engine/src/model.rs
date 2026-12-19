@@ -322,6 +322,7 @@ fn load_gltf_document(
     }
 
     recompute_normals_if_needed(&mut combined);
+    combined.shrink_to_fit();
     Ok(combined)
 }
 

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.428 (2026-12-19)
+
+- Meshes take about 40 % less video memory: a vertex is 60 bytes instead of 96 (its surface sits once in a shared table of surfaces, the picture stays exactly the same). Mesh copies kept in RAM give back unused room, glTF models of many parts load without copying everything per part, and sounds are kept at half the size (16-bit).
+
 ## 0.427 (2026-12-19)
 
 - A part of the world can have an exposed rock of its own (GroundLayers::with_exposed_rock_within), and under the land exposed rock stays the land's own rock only where the land's paint is that rock: a cave under a meadow keeps the cave rock

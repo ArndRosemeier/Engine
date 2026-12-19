@@ -3,7 +3,6 @@ use crate::error::{EngineError, EngineResult};
 use crate::place::ensure_finite3;
 use crate::shared::Shared;
 use glam::{Vec3, Vec4};
-use std::collections::HashMap;
 
 /// Opaque index into [`Mesh`] points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -795,12 +794,6 @@ impl PointSurfaces {
         self.ids[i] = k;
     }
 
-    /// Gives back the room the lists grew into.
-    pub fn trim(&mut self) {
-        self.palette.shrink_to_fit();
-        self.ids.shrink_to_fit();
-    }
-
     /// Every point to `s`.
     pub fn fill(&mut self, s: SurfaceMaterial) {
         *self = Self::uniform(s, self.len());
@@ -845,6 +838,12 @@ impl PointSurfaces {
 
     pub fn reserve(&mut self, n: usize) {
         self.ids.reserve(n);
+    }
+
+    /// Gives back room the lists grew into but do not use.
+    pub fn shrink_to_fit(&mut self) {
+        self.palette.shrink_to_fit();
+        self.ids.shrink_to_fit();
     }
 }
 
@@ -2167,6 +2166,7 @@ impl Mesh {
         if self.albedo.is_none() {
             built.shadow_lod = shadow_lod(&built);
         }
+        built.shrink_to_fit();
         built
     }
     /// Like [`Self::build`], but averages face normals at shared authoring points
@@ -2176,7 +2176,9 @@ impl Mesh {
     /// ranges stay split), so a heightfield of N×N samples stays N² vertices
     /// rather than six per quad.
     pub fn build_smooth(&self) -> BuiltMesh {
-        self.build_indexed_smooth()
+        let mut built = self.build_indexed_smooth();
+        built.shrink_to_fit();
+        built
     }
 
     fn build_flat(&self) -> BuiltMesh {
@@ -2384,7 +2386,6 @@ impl Mesh {
             surface_overrides: surfaces,
             shadow_lod: Vec::new(),
         }
-        .trimmed()
     }
 
     fn averaged_vertex_normals(&self) -> Vec<Vec3> {
@@ -2494,6 +2495,21 @@ pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
 }
 
 impl BuiltMesh {
+    /// Gives back room the lists grew into but do not use. A mesh is built
+    /// by pushing, so its lists end up to twice as long as they need to be;
+    /// a mesh kept in the world's memory (a close-up level that leaves the
+    /// card and comes back) holds that room for the whole game.
+    pub fn shrink_to_fit(&mut self) {
+        self.positions.shrink_to_fit();
+        self.normals.shrink_to_fit();
+        self.colors.shrink_to_fit();
+        self.uvs.shrink_to_fit();
+        self.indices.shrink_to_fit();
+        self.surface_overrides.shrink_to_fit();
+        self.elements.shrink_to_fit();
+        self.shadow_lod.shrink_to_fit();
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.positions.len()
     }
@@ -2504,18 +2520,6 @@ impl BuiltMesh {
 
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
-    }
-
-    /// Gives back the room its lists grew into: a town's meshes wait in
-    /// RAM by the thousand until their upload.
-    fn trimmed(mut self) -> Self {
-        self.positions.shrink_to_fit();
-        self.normals.shrink_to_fit();
-        self.colors.shrink_to_fit();
-        self.uvs.shrink_to_fit();
-        self.indices.shrink_to_fit();
-        self.surface_overrides.trim();
-        self
     }
 
     pub(crate) fn to_interleaved(&self) -> Vec<Vertex> {
@@ -2574,6 +2578,13 @@ impl BuiltMesh {
     }
 
     pub fn append_translated(&mut self, other: &BuiltMesh, translation: Vec3) {
+        if self.opaque_index_count == self.indices.len()
+            && self.elements.is_empty()
+            && other.elements.is_empty()
+        {
+            self.append_after_opaque(other, translation);
+            return;
+        }
         // Preserve opaque-then-transparent ordering across both meshes.
         let mut positions = Vec::new();
         let mut normals = Vec::new();
@@ -2591,19 +2602,18 @@ impl BuiltMesh {
                               colors: &mut Vec<Vec4>,
                               uvs: &mut Vec<[f32; 2]>,
                               indices: &mut Vec<u32>| {
-            let mut remap = HashMap::new();
+            let mut remap = vec![u32::MAX; src.positions.len()];
             for &old in &src.indices[index_start..index_end] {
-                let new = *remap.entry(old).or_insert_with(|| {
-                    let i = old as usize;
-                    let id = positions.len() as u32;
+                let i = old as usize;
+                if remap[i] == u32::MAX {
+                    remap[i] = positions.len() as u32;
                     positions.push(src.positions[i] + translation);
                     normals.push(src.normals[i]);
                     colors.push(src.colors[i]);
                     uvs.push(src.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
                     surfaces.push(src.surface_overrides.at_or(i, src.surface));
-                    id
-                });
-                indices.push(new);
+                }
+                indices.push(remap[i]);
             }
         };
 
@@ -2660,6 +2670,45 @@ impl BuiltMesh {
         self.surface_overrides = surfaces;
         self.indices = indices;
         self.opaque_index_count = opaque_index_count;
+    }
+
+    /// [`Self::append_translated`] for a mesh with no see-through part:
+    /// `other`'s triangles go on the end in place, opaque ones first. A
+    /// model of many parts (a glTF file) is gathered this way; copying the
+    /// whole of what was gathered for every part made that quadratic.
+    fn append_after_opaque(&mut self, other: &BuiltMesh, translation: Vec3) {
+        let n = self.positions.len();
+        self.normals.resize(n, Vec3::Y);
+        self.colors.resize(n, Vec4::ONE);
+        self.uvs.resize(n, [0.0, 0.0]);
+        while self.surface_overrides.len() < n {
+            self.surface_overrides.push(self.surface);
+        }
+        self.surface_overrides.truncate(n);
+        let more = other.positions.len();
+        self.positions.reserve(more);
+        self.normals.reserve(more);
+        self.colors.reserve(more);
+        self.uvs.reserve(more);
+        self.surface_overrides.reserve(more);
+        self.indices.reserve(other.indices.len());
+        let mut remap = vec![u32::MAX; more];
+        for &old in &other.indices {
+            let i = old as usize;
+            if remap[i] == u32::MAX {
+                remap[i] = self.positions.len() as u32;
+                self.positions.push(other.positions[i] + translation);
+                self.normals.push(other.normals[i]);
+                self.colors.push(other.colors[i]);
+                self.uvs
+                    .push(other.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+                self.surface_overrides
+                    .push(other.surface_overrides.at_or(i, other.surface));
+            }
+            self.indices.push(remap[i]);
+        }
+        self.opaque_index_count =
+            self.indices.len() - (other.indices.len() - other.opaque_index_count);
     }
 }
 
@@ -3123,5 +3172,42 @@ mod point_surface_tests {
             .count();
         assert!(glowing >= 1 && glowing < built.vertex_count());
         assert_eq!(built.surface_overrides.len(), built.vertex_count());
+    }
+
+    // Guards models gathered from many parts (glTF): each part's
+    // triangles, surfaces and see-through range must survive the gathering.
+    #[test]
+    fn built_parts_gather_in_place_and_keep_the_see_through_last() {
+        let part = |x: f32, alpha: f32, s: SurfaceMaterial| {
+            let mut m = Mesh::box_at((x, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(200, 100, 50)).unwrap();
+            m.set_surface_material(s);
+            let mut b = m.build();
+            b.shadow_lod.clear();
+            if alpha < 1.0 {
+                b.colors.iter_mut().for_each(|c| c.w = alpha);
+                b.opaque_index_count = 0;
+            }
+            b
+        };
+        let a = part(0.0, 1.0, SurfaceMaterial::WOOD);
+        let glass = part(2.0, 0.5, SurfaceMaterial::DEFAULT);
+        let c = part(4.0, 1.0, SurfaceMaterial::DEFAULT);
+        let mut all = a.clone();
+        all.append_translated(&glass, Vec3::Y);
+        all.append_translated(&c, Vec3::ZERO);
+        let tris = a.triangle_count() + glass.triangle_count() + c.triangle_count();
+        assert_eq!(all.triangle_count(), tris);
+        assert_eq!(all.vertex_count(), all.surface_overrides.len());
+        assert_eq!(all.opaque_index_count, a.indices.len() + c.indices.len());
+        // The see-through part's corners are the last ones, lifted by one.
+        let last = all.indices[all.opaque_index_count] as usize;
+        assert!(all.colors[last].w < 1.0 && all.positions[last].y > 0.4);
+        assert_eq!(all.surface_overrides[0], SurfaceMaterial::WOOD);
+        assert!(all
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < all.vertex_count()));
+        all.shrink_to_fit();
+        assert_eq!(all.positions.capacity(), all.positions.len());
     }
 }
