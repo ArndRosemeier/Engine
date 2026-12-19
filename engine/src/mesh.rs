@@ -702,6 +702,12 @@ impl PointSurfaces {
     pub fn reserve(&mut self, n: usize) {
         self.ids.reserve(n);
     }
+
+    /// Gives back room the lists grew into but do not use.
+    pub fn shrink_to_fit(&mut self) {
+        self.palette.shrink_to_fit();
+        self.ids.shrink_to_fit();
+    }
 }
 
 impl PartialEq for PointSurfaces {
@@ -1974,6 +1980,7 @@ impl Mesh {
         if self.albedo.is_none() {
             built.shadow_lod = shadow_lod(&built);
         }
+        built.shrink_to_fit();
         built
     }
     /// Like [`Self::build`], but averages face normals at shared authoring points
@@ -1983,7 +1990,9 @@ impl Mesh {
     /// ranges stay split), so a heightfield of N×N samples stays N² vertices
     /// rather than six per quad.
     pub fn build_smooth(&self) -> BuiltMesh {
-        self.build_indexed_smooth()
+        let mut built = self.build_indexed_smooth();
+        built.shrink_to_fit();
+        built
     }
 
     fn build_flat(&self) -> BuiltMesh {
@@ -2300,6 +2309,21 @@ pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
 }
 
 impl BuiltMesh {
+    /// Gives back room the lists grew into but do not use. A mesh is built
+    /// by pushing, so its lists end up to twice as long as they need to be;
+    /// a mesh kept in the world's memory (a close-up level that leaves the
+    /// card and comes back) holds that room for the whole game.
+    pub fn shrink_to_fit(&mut self) {
+        self.positions.shrink_to_fit();
+        self.normals.shrink_to_fit();
+        self.colors.shrink_to_fit();
+        self.uvs.shrink_to_fit();
+        self.indices.shrink_to_fit();
+        self.surface_overrides.shrink_to_fit();
+        self.elements.shrink_to_fit();
+        self.shadow_lod.shrink_to_fit();
+    }
+
     pub fn vertex_count(&self) -> usize {
         self.positions.len()
     }
@@ -2314,10 +2338,7 @@ impl BuiltMesh {
 
     /// The vertices as the GPU stores them (see [`GpuVertex`]).
     pub(crate) fn to_gpu_vertices(&self) -> Vec<GpuVertex> {
-        self.to_interleaved()
-            .into_iter()
-            .map(Vertex::to_gpu)
-            .collect()
+        pack_vertices(&self.to_interleaved())
     }
 
     pub(crate) fn to_interleaved(&self) -> Vec<Vertex> {
@@ -2376,6 +2397,13 @@ impl BuiltMesh {
     }
 
     pub fn append_translated(&mut self, other: &BuiltMesh, translation: Vec3) {
+        if self.opaque_index_count == self.indices.len()
+            && self.elements.is_empty()
+            && other.elements.is_empty()
+        {
+            self.append_after_opaque(other, translation);
+            return;
+        }
         // Preserve opaque-then-transparent ordering across both meshes.
         let mut positions = Vec::new();
         let mut normals = Vec::new();
@@ -2393,19 +2421,18 @@ impl BuiltMesh {
                               colors: &mut Vec<Vec4>,
                               uvs: &mut Vec<[f32; 2]>,
                               indices: &mut Vec<u32>| {
-            let mut remap = HashMap::new();
+            let mut remap = vec![u32::MAX; src.positions.len()];
             for &old in &src.indices[index_start..index_end] {
-                let new = *remap.entry(old).or_insert_with(|| {
-                    let i = old as usize;
-                    let id = positions.len() as u32;
+                let i = old as usize;
+                if remap[i] == u32::MAX {
+                    remap[i] = positions.len() as u32;
                     positions.push(src.positions[i] + translation);
                     normals.push(src.normals[i]);
                     colors.push(src.colors[i]);
                     uvs.push(src.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
                     surfaces.push(src.surface_overrides.at_or(i, src.surface));
-                    id
-                });
-                indices.push(new);
+                }
+                indices.push(remap[i]);
             }
         };
 
@@ -2463,6 +2490,45 @@ impl BuiltMesh {
         self.indices = indices;
         self.opaque_index_count = opaque_index_count;
     }
+
+    /// [`Self::append_translated`] for a mesh with no see-through part:
+    /// `other`'s triangles go on the end in place, opaque ones first. A
+    /// model of many parts (a glTF file) is gathered this way; copying the
+    /// whole of what was gathered for every part made that quadratic.
+    fn append_after_opaque(&mut self, other: &BuiltMesh, translation: Vec3) {
+        let n = self.positions.len();
+        self.normals.resize(n, Vec3::Y);
+        self.colors.resize(n, Vec4::ONE);
+        self.uvs.resize(n, [0.0, 0.0]);
+        while self.surface_overrides.len() < n {
+            self.surface_overrides.push(self.surface);
+        }
+        self.surface_overrides.truncate(n);
+        let more = other.positions.len();
+        self.positions.reserve(more);
+        self.normals.reserve(more);
+        self.colors.reserve(more);
+        self.uvs.reserve(more);
+        self.surface_overrides.reserve(more);
+        self.indices.reserve(other.indices.len());
+        let mut remap = vec![u32::MAX; more];
+        for &old in &other.indices {
+            let i = old as usize;
+            if remap[i] == u32::MAX {
+                remap[i] = self.positions.len() as u32;
+                self.positions.push(other.positions[i] + translation);
+                self.normals.push(other.normals[i]);
+                self.colors.push(other.colors[i]);
+                self.uvs
+                    .push(other.uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+                self.surface_overrides
+                    .push(other.surface_overrides.at_or(i, other.surface));
+            }
+            self.indices.push(remap[i]);
+        }
+        self.opaque_index_count =
+            self.indices.len() - (other.indices.len() - other.opaque_index_count);
+    }
 }
 
 /// Number of glow channels ([`SurfaceMaterial::glow_channel`]).
@@ -2489,14 +2555,16 @@ pub(crate) struct Vertex {
     pub element: u32,
 }
 
-/// A [`Vertex`] as it lies in the GPU's vertex buffers: 96 bytes instead of
-/// 132. The shaders read the same attributes as before (the GPU widens them
-/// to 32-bit floats), so no shader changes. Kept at full precision:
-/// position, texture coordinates, and `surface`/`surface2`, which hold the
-/// noise scale and seed (a tiny error there would move a pattern). Packed:
-/// the normal as 16-bit signed fractions (error under 0.00002), the colour
-/// and `surface3..5` (orientation, profile, coverage, overlay: values
-/// around 0..10) as half floats.
+/// A [`Vertex`] as it lies in the GPU's vertex buffers: 60 bytes instead of
+/// 132. Kept at full precision: position, texture coordinates and
+/// `surface2`, which holds the wind weight, per-tuft random and noise seed
+/// (different on nearly every leaf card; a tiny error there would move a
+/// pattern). Packed: the normal as 16-bit signed fractions (error under
+/// 0.00002) with the surface's profile in its fourth part (for the shadow
+/// pass, see [`PROFILE_SPAN`]), the colour as half floats. The rest of the
+/// surface (`surface`, `surface3..5`: the same for whole parts of a mesh)
+/// lies in the renderer's surface table, and the vertex holds its number
+/// there (`crate::render::surface_palette`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct GpuVertex {
@@ -2504,18 +2572,25 @@ pub(crate) struct GpuVertex {
     pub normal: [i16; 4],
     pub color: [u16; 4],
     pub uv: [f32; 2],
-    pub surface: [f32; 4],
     pub surface2: [f32; 4],
-    pub surface3: [u16; 4],
-    pub surface4: [u16; 4],
-    pub surface5: [u16; 4],
+    pub surface_id: u32,
     pub element: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<GpuVertex>() == 96);
+const _: () = assert!(std::mem::size_of::<GpuVertex>() == 60);
+
+/// The normal's fourth part holds the profile divided by this (profiles
+/// are small whole numbers, see [`SurfaceMaterial::profile`]).
+pub(crate) const PROFILE_SPAN: f32 = 32.0;
 
 fn half4(v: [f32; 4]) -> [u16; 4] {
     v.map(|x| half::f16::from_f32(x).to_bits())
+}
+
+/// `v` as half floats and back: what the card used to read for
+/// `surface3..5`, so the surface table keeps the picture as it was.
+fn halved4(v: [f32; 4]) -> [f32; 4] {
+    v.map(|x| half::f16::from_f32(x).to_f32())
 }
 
 fn snorm16(x: f32) -> i16 {
@@ -2524,22 +2599,74 @@ fn snorm16(x: f32) -> i16 {
 }
 
 impl Vertex {
-    /// The packed form the GPU reads (see [`GpuVertex`]).
-    pub fn to_gpu(self) -> GpuVertex {
+    /// The vertex's entry for the surface table: `surface` and
+    /// `surface3..5`, as bits.
+    pub(crate) fn palette_entry(&self) -> [u32; 16] {
+        let mut e = [0u32; 16];
+        let parts = [
+            self.surface,
+            halved4(self.surface3),
+            halved4(self.surface4),
+            halved4(self.surface5),
+        ];
+        for (k, part) in parts.iter().enumerate() {
+            for (c, x) in part.iter().enumerate() {
+                e[k * 4 + c] = x.to_bits();
+            }
+        }
+        e
+    }
+
+    /// The packed form the GPU reads (see [`GpuVertex`]), with its number
+    /// in the surface table.
+    pub fn to_gpu(self, surface_id: u32) -> GpuVertex {
         let [x, y, z] = self.normal;
         GpuVertex {
             position: self.position,
-            normal: [snorm16(x), snorm16(y), snorm16(z), 0],
+            normal: [
+                snorm16(x),
+                snorm16(y),
+                snorm16(z),
+                snorm16(self.surface3[3] / PROFILE_SPAN),
+            ],
             color: half4(self.color),
             uv: self.uv,
-            surface: self.surface,
             surface2: self.surface2,
-            surface3: half4(self.surface3),
-            surface4: half4(self.surface4),
-            surface5: half4(self.surface5),
+            surface_id,
             element: self.element,
         }
     }
+}
+
+/// `vertices` packed for the GPU, their surfaces entered in the surface
+/// table (one lock for the whole mesh).
+pub(crate) fn pack_vertices(vertices: &[Vertex]) -> Vec<GpuVertex> {
+    let mut local: HashMap<[u32; 16], u32> = HashMap::new();
+    let mut entries = Vec::new();
+    let mut last: Option<([u32; 16], u32)> = None;
+    let slots: Vec<u32> = vertices
+        .iter()
+        .map(|v| {
+            let e = v.palette_entry();
+            if let Some((le, ls)) = last {
+                if le == e {
+                    return ls;
+                }
+            }
+            let slot = *local.entry(e).or_insert_with(|| {
+                entries.push(e);
+                entries.len() as u32 - 1
+            });
+            last = Some((e, slot));
+            slot
+        })
+        .collect();
+    let numbers = crate::render::surface_palette::numbers(&entries);
+    vertices
+        .iter()
+        .zip(slots)
+        .map(|(v, s)| v.to_gpu(numbers[s as usize]))
+        .collect()
 }
 
 impl GpuVertex {
@@ -2551,11 +2678,8 @@ impl GpuVertex {
             1 => Snorm16x4,
             2 => Float16x4,
             3 => Float32x2,
-            4 => Float32x4,
             5 => Float32x4,
-            11 => Float16x4,
-            12 => Float16x4,
-            13 => Float16x4,
+            4 => Uint32,
             14 => Uint32,
         ],
     };
@@ -2764,16 +2888,20 @@ mod gpu_vertex_tests {
             surface5: [0.25, 0.8, 0.6, 0.0],
             element: 0x3000_0005,
         };
-        let g = v.to_gpu();
-        // Untouched: position, uv, noise scale and seed, element.
+        let g = pack_vertices(&[v])[0];
+        // Untouched: position, uv, seed and wind, element.
         assert_eq!(g.position, v.position);
         assert_eq!(g.uv, v.uv);
-        assert_eq!(g.surface, v.surface);
         assert_eq!(g.surface2, v.surface2);
         assert_eq!(g.element, v.element);
         for i in 0..3 {
             assert!((f32::from(g.normal[i]) / 32767.0 - v.normal[i]).abs() < 2e-5);
         }
+        // The profile rides on the normal for the shadow pass.
+        assert_eq!(
+            (f32::from(g.normal[3]) / 32767.0 * PROFILE_SPAN).round(),
+            9.0
+        );
         let back = |h: [u16; 4]| h.map(|b| half::f16::from_bits(b).to_f32());
         let near = |a: [f32; 4], b: [f32; 4]| {
             a.iter()
@@ -2781,12 +2909,22 @@ mod gpu_vertex_tests {
                 .all(|(x, y)| (x - y).abs() <= y.abs() * 1e-3 + 1e-6)
         };
         assert!(near(back(g.color), v.color));
-        assert!(near(back(g.surface3), v.surface3));
-        assert!(near(back(g.surface4), v.surface4));
-        assert!(near(back(g.surface5), v.surface5));
+        // The rest of the surface is in the table: noise scale exact,
+        // the others as the card read them before.
+        let e = crate::render::surface_palette::entry(g.surface_id).unwrap();
+        let part = |k: usize| std::array::from_fn::<f32, 4, _>(|c| f32::from_bits(e[k * 4 + c]));
+        assert_eq!(part(0), v.surface);
+        assert!(near(part(1), v.surface3));
+        assert!(near(part(2), v.surface4));
+        assert!(near(part(3), v.surface5));
         // Profiles and whole numbers come back exactly.
-        assert_eq!(back(g.surface3)[3], 9.0);
-        assert_eq!(back(g.surface4)[3], 2.375);
+        assert_eq!(part(1)[3], 9.0);
+        assert_eq!(part(2)[3], 2.375);
+        // A second vertex with the same surface shares its entry.
+        let mut w = v;
+        w.surface2[1] = 3.0;
+        let both = pack_vertices(&[v, w]);
+        assert_eq!(both[0].surface_id, both[1].surface_id);
     }
 }
 
@@ -2833,5 +2971,42 @@ mod point_surface_tests {
             .count();
         assert!(glowing >= 1 && glowing < built.vertex_count());
         assert_eq!(built.surface_overrides.len(), built.vertex_count());
+    }
+
+    // Guards models gathered from many parts (glTF): each part's
+    // triangles, surfaces and see-through range must survive the gathering.
+    #[test]
+    fn built_parts_gather_in_place_and_keep_the_see_through_last() {
+        let part = |x: f32, alpha: f32, s: SurfaceMaterial| {
+            let mut m = Mesh::box_at((x, 0.0, 0.0), (1.0, 1.0, 1.0), rgb(200, 100, 50)).unwrap();
+            m.set_surface_material(s);
+            let mut b = m.build();
+            b.shadow_lod.clear();
+            if alpha < 1.0 {
+                b.colors.iter_mut().for_each(|c| c.w = alpha);
+                b.opaque_index_count = 0;
+            }
+            b
+        };
+        let a = part(0.0, 1.0, SurfaceMaterial::WOOD);
+        let glass = part(2.0, 0.5, SurfaceMaterial::DEFAULT);
+        let c = part(4.0, 1.0, SurfaceMaterial::DEFAULT);
+        let mut all = a.clone();
+        all.append_translated(&glass, Vec3::Y);
+        all.append_translated(&c, Vec3::ZERO);
+        let tris = a.triangle_count() + glass.triangle_count() + c.triangle_count();
+        assert_eq!(all.triangle_count(), tris);
+        assert_eq!(all.vertex_count(), all.surface_overrides.len());
+        assert_eq!(all.opaque_index_count, a.indices.len() + c.indices.len());
+        // The see-through part's corners are the last ones, lifted by one.
+        let last = all.indices[all.opaque_index_count] as usize;
+        assert!(all.colors[last].w < 1.0 && all.positions[last].y > 0.4);
+        assert_eq!(all.surface_overrides[0], SurfaceMaterial::WOOD);
+        assert!(all
+            .indices
+            .iter()
+            .all(|&i| (i as usize) < all.vertex_count()));
+        all.shrink_to_fit();
+        assert_eq!(all.positions.capacity(), all.positions.len());
     }
 }

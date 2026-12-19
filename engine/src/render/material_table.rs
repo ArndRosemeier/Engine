@@ -313,6 +313,10 @@ pub fn bindless_scene_source(source: &str) -> String {
         "    out.uv = v.uv;\n    out.material = v.material;\n",
     );
     swap(
+        "    w.material = 0u; // the instance's material in the bindless shader\n",
+        "    w.material = v.material;\n",
+    );
+    swap(
         "fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n",
         "fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n    mat_id = in.material;\n",
     );

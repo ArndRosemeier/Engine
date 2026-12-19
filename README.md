@@ -2526,10 +2526,15 @@ bundles and shadow views that baked its buffers in are recorded anew, so
 its memory really leaves; `gpu_pages_live_mib` in the census counts the
 pages still alive anywhere and should match `gpu_geometry_mib`.
 
-Mesh memory is kept small on its own: vertices lie on the GPU in 96 bytes
-(normals as 16-bit fractions, colours and the coverage and overlay values
-as half floats; positions, texture coordinates and the noise scale and
-seed at full precision), and the shared vertex pages hold the meshes of
+Mesh memory is kept small on its own: vertices lie on the GPU in 60 bytes
+(normals as 16-bit fractions, colours as half floats; positions, texture
+coordinates and the per-card wind, random and seed values at full
+precision). The rest of a vertex's surface (roughness, noise scale,
+orientation, profile, cover and overlay), which is the same over whole
+parts of a mesh, lies once in a table of surfaces shared by every mesh,
+and the vertex holds its 4-byte number there. A mesh kept in memory for
+coming back to the card holds no spare room, and a point's surface takes
+4 bytes there too. The shared vertex pages hold the meshes of
 one square kilometre each (meshes drawn in many places share their own),
 so when a game despawns a town its pages go back to the device with it
 (a town's LOD sets count as one place too). Buffers and textures are cut

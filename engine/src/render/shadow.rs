@@ -702,10 +702,10 @@ fn vs_main(v: VsIn) -> @builtin(position) vec4<f32> {
 
 struct MeshIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
+    // w: the surface's profile over PROFILE_SPAN (crate::mesh::GpuVertex).
+    @location(1) normal: vec4<f32>,
     @location(3) uv: vec2<f32>,
     @location(5) surface2: vec4<f32>,
-    @location(11) surface3: vec4<f32>,
     @location(6) m0: vec4<f32>,
     @location(7) m1: vec4<f32>,
     @location(8) m2: vec4<f32>,
@@ -729,14 +729,15 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
     }
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     var local = v.position;
-    if v.surface3.w > 7.5 && v.surface3.w < 10.5 {
-        let flutter = select(0.0, 1.0, v.surface3.w < 8.5);
-        local = veg_wind(local, v.normal, v.surface2.x, flutter, v.surface2.y, model,
+    let profile = round(v.normal.w * PROFILE_SPAN);
+    if profile > 7.5 && profile < 10.5 {
+        let flutter = select(0.0, 1.0, profile < 8.5);
+        local = veg_wind(local, v.normal.xyz, v.surface2.x, flutter, v.surface2.y, model,
             cascade.wind.x, cascade.wind.y);
     }
     out.clip = cascade.view_proj * (model * vec4<f32>(local, 1.0));
     out.uv = v.uv;
-    out.profile = v.surface3.w;
+    out.profile = profile;
     return out;
 }
 
@@ -1762,7 +1763,8 @@ impl ShadowGpu {
             label: Some("shadow-mesh-depth"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}{}{}",
+                    "const PROFILE_SPAN: f32 = {:?};\n{}{}{}",
+                    crate::mesh::PROFILE_SPAN,
                     super::pipeline::VEG_WIND_WGSL,
                     element_dead_wgsl(0, 1),
                     MESH_DEPTH_WGSL
@@ -1941,6 +1943,11 @@ impl ShadowGpu {
             wgpu::ShaderStages::FRAGMENT,
             wgpu::TextureSampleType::Float { filterable: false },
             wgpu::TextureViewDimension::D2,
+        ));
+        entries.push(kit::storage(
+            super::pipeline::SURFACE_PALETTE_BINDING,
+            wgpu::ShaderStages::VERTEX,
+            true,
         ));
         entries
     }

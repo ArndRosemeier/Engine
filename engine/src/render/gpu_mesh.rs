@@ -54,7 +54,7 @@ impl PackedMesh {
 
     pub(crate) fn new(mesh: &BuiltMesh) -> Self {
         let interleaved = mesh.to_interleaved();
-        let vertices: Vec<_> = interleaved.iter().map(|v| v.to_gpu()).collect();
+        let vertices = crate::mesh::pack_vertices(&interleaved);
         let indices = if mesh.shadow_lod.is_empty() {
             mesh.indices.clone()
         } else {
