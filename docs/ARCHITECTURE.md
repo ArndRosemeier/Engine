@@ -85,6 +85,12 @@ exposed surfaces inside a rectangle of the world (up to eight; the first
 that holds a point wins, the world's layer takes the rest). The shader
 picks it per pixel (`gp_exposed_layer`); the rectangles are checked by
 `a_part_of_the_world_takes_an_exposed_rock_of_its_own`.
+`GroundLayers::with_rock_cap(rock, cap)` draws exposed rock of one layer
+in another where it faces up (the weight the grass uses), so the top of
+a tunnel's roof or a ledge grows turf. The cap is paint only (no blades
+stand on rock over the land) and is not rock of the land, so under the
+land it gives way to the cave layers. Checked by
+`exposed_rock_takes_a_cap_of_another_layer`.
 
 ## Structural masonry
 

@@ -3185,7 +3185,16 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                     wt.w[k] *= 1.0 - dug;
                 }
             }
-            gp_add(&wt, rock_layer, dug);
+            // Rock that faces up under the open sky carries what grows
+            // on it (GroundLayers::with_rock_cap): the roof of a tunnel
+            // where it crosses a meadow is turf, not a strip of bare
+            // stone. Under the land the cap gives way like any paint.
+            let cap = i32(gp.rock_cap[rock_layer / 4][rock_layer % 4]) - 1;
+            let capped = select(0.0, grass_w, cap >= 0);
+            gp_add(&wt, rock_layer, dug * (1.0 - capped));
+            if capped > 0.0 {
+                gp_add(&wt, cap, dug * capped);
+            }
         }
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
