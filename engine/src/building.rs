@@ -881,7 +881,8 @@ fn append(dst: &mut BuiltMesh, src: &BuiltMesh, element: u32) {
     }
     let had_overrides = !dst.surface_overrides.is_empty();
     if !src.surface_overrides.is_empty() && !had_overrides {
-        dst.surface_overrides = vec![dst.surface; dst.positions.len()];
+        dst.surface_overrides =
+            crate::mesh::PointSurfaces::uniform(dst.surface, dst.positions.len());
     }
     dst.positions.extend_from_slice(&src.positions);
     dst.normals.extend_from_slice(&src.normals);
@@ -895,8 +896,7 @@ fn append(dst: &mut BuiltMesh, src: &BuiltMesh, element: u32) {
             dst.surface_overrides
                 .extend(std::iter::repeat_n(src.surface, src.positions.len()));
         } else {
-            dst.surface_overrides
-                .extend_from_slice(&src.surface_overrides);
+            dst.surface_overrides.extend_from(&src.surface_overrides);
         }
     }
     dst.elements

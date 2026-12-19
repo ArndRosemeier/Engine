@@ -66,7 +66,7 @@ impl TreeModel {
             .far
             .point_colors()
             .iter()
-            .zip(self.far.surface_overrides())
+            .zip(self.far.surface_overrides().iter())
         {
             // As in the far shader, 0 is bark, 0.5 palm fronds and 1 crown.
             if surface.profile == PROFILE_LEAF
@@ -843,7 +843,7 @@ fn textured_mesh_core(
             |v| surface(PROFILE_FAR, v, 0.9, 0.0, v.autumn, v.deciduous),
         )?;
     }
-    mesh.set_surface_overrides(surfaces);
+    mesh.set_surface_overrides(surfaces.into());
     let a = atlas::atlas();
     mesh.set_albedo_map(AlbedoMap {
         width: atlas::ATLAS_W,
@@ -879,7 +879,7 @@ fn far_mesh(far: &Part) -> EngineResult<Mesh> {
         |_| [0.0, 0.0],
         |v| surface(PROFILE_FAR, v, 0.9, 0.0, v.autumn, v.deciduous),
     )?;
-    mesh.set_surface_overrides(surfaces);
+    mesh.set_surface_overrides(surfaces.into());
     Ok(mesh)
 }
 

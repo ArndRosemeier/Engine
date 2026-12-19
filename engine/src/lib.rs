@@ -216,8 +216,8 @@ pub use lens::{DepthOfField, MotionBlur};
 pub use limits::EngineLimits;
 pub use local_fog::{FogShape, LocalFog, LocalFogId, LocalFogs, MAX_LOCAL_FOGS};
 pub use mesh::{
-    AlbedoMap, BuiltMesh, EyeLook, Growth, MaterialMaps, Mesh, PointId, PreparedMesh, Shape,
-    SurfaceLook, SurfaceMaterial,
+    AlbedoMap, BuiltMesh, EyeLook, Growth, MaterialMaps, Mesh, PointId, PointSurfaces,
+    PreparedMesh, Shape, SurfaceLook, SurfaceMaterial,
 };
 pub use model::{scatter_places, Model, ModelScene};
 pub use particles::{
