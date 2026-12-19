@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.434 (2026-12-19)
+
+- Prepare ground collision ahead of walkers and reuse terrain samples at chunk seams to prevent pauses on streamed land
+
 ## 0.433 (2026-12-19)
 
 - Triangle lists take half the room: meshes and character parts of up to 65,536 points keep 16-bit indices on the card (same picture).

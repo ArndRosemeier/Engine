@@ -825,6 +825,15 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
             });
             BesideSlot::Making(std::sync::Mutex::new(rx))
         });
+        Self::poll_slot(slot)
+    }
+
+    /// Check existing work without capturing a fresh copy of the input.
+    pub(crate) fn poll(&mut self, key: &K) -> bool {
+        self.slots.get_mut(key).is_some_and(Self::poll_slot)
+    }
+
+    fn poll_slot(slot: &mut BesideSlot<T>) -> bool {
         if let BesideSlot::Making(rx) = slot {
             let got = rx.get_mut().unwrap_or_else(|e| e.into_inner()).try_recv();
             match got {
@@ -861,6 +870,12 @@ impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
     /// Forgets the keys `keep` says no (made or still being made).
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
         self.slots.retain(|k, _| keep(k));
+    }
+
+    /// Count unwanted jobs against a caller's limit until they finish.
+    pub(crate) fn retain_or_pending(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.slots
+            .retain(|k, slot| keep(k) || !Self::poll_slot(slot));
     }
 }
 
