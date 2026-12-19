@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.436 (2026-12-19)
+
+- Shadow maps take half the video memory: 16-bit depth for the sun cascades, their cache and lamp maps
+
 ## 0.435 (2026-12-19)
 
 - Characters take less video memory: smaller points, and the posed copies of a character no view needs leave the card until it is seen again

@@ -1463,7 +1463,7 @@ impl ShadowBundleCtx<'_> {
                     label: Some("visible-shadow-casters"),
                     color_formats: &[],
                     depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-                        format: wgpu::TextureFormat::Depth32Float,
+                        format: shadow::SHADOW_DEPTH_FORMAT,
                         depth_read_only: false,
                         stencil_read_only: true,
                     }),
