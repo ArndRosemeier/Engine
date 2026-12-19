@@ -4398,11 +4398,11 @@ mod characters_and_joints {
     #[test]
     #[ignore = "full"]
     fn a_pull_up_rises_before_it_moves_over() {
-        assert_eq!(Climb::mantle_shares(0.0), (0.0, 0.0));
-        assert_eq!(Climb::mantle_shares(1.0), (1.0, 1.0));
-        let (rise, over) = Climb::mantle_shares(0.6);
+        assert_eq!(crate::physics::Climb::mantle_shares(0.0), (0.0, 0.0));
+        assert_eq!(crate::physics::Climb::mantle_shares(1.0), (1.0, 1.0));
+        let (rise, over) = crate::physics::Climb::mantle_shares(0.6);
         assert!((rise - 1.0).abs() < 1e-6 && over.abs() < 1e-6);
-        let (rise, over) = Climb::mantle_shares(0.3);
+        let (rise, over) = crate::physics::Climb::mantle_shares(0.3);
         assert!(rise > 0.3 && rise < 1.0 && over == 0.0);
     }
 
