@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.434 (2026-12-19)
+## 0.435 (2026-12-19)
 
 - Characters take less video memory: smaller points, and the posed copies of a character no view needs leave the card until it is seen again
+
+## 0.434 (2026-12-19)
+
+- Prepare ground collision ahead of walkers and reuse terrain samples at chunk seams to prevent pauses on streamed land
 
 ## 0.433 (2026-12-19)
 

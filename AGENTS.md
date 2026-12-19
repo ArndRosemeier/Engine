@@ -373,6 +373,7 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Spread first uploads under a loading screen | World::set_loading_upload_budget, World::loading_uploads_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
 | Register a shader program | World::add_material | Exact source, valid code and finite values |
 | Animate a material | World::set_material_param | Independent revisions |
