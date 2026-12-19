@@ -457,9 +457,6 @@ impl App {
                         ))
                         .unwrap_or_default()
                     );
-                    if self.frame_index % 5 == 0 {
-                        self.world.dump_meshes();
-                    }
                     let (parked, parked_vertices) = self.world.lod_parked();
                     eprintln!(
                         "gpu memory by name: {}; close-ups off the card: {parked} ({} k vertices)",
