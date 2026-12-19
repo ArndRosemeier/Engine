@@ -59,7 +59,7 @@ mod proof {
 
         let raw_w = InstanceRaw::from_matrix_tint(Mat4::IDENTITY, warm);
         let raw_c = InstanceRaw::from_matrix_tint(Mat4::IDENTITY, cool);
-        assert_ne!(&bytes_of(&raw_w)[64..80], &bytes_of(&raw_c)[64..80]);
+        assert_ne!(&bytes_of(&raw_w)[48..56], &bytes_of(&raw_c)[48..56]);
 
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target");
         std::fs::create_dir_all(&dir).unwrap_or_else(|error| {

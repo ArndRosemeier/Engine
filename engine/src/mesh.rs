@@ -2852,17 +2852,37 @@ const fn vertex_attr(
     }
 }
 
+/// One placed copy of a mesh as the GPU reads it: 64 bytes. The model
+/// matrix is affine, so only its top three rows are kept (`rows[i]` is row
+/// `i`: x, y and z of the three axes and the place); the shaders build the
+/// matrix again with `instance_model`. The tint is linear RGBA in half
+/// floats.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct InstanceRaw {
-    pub model: [[f32; 4]; 4],
-    /// Linear RGBA multiply (white = authored look).
-    pub tint: [f32; 4],
+    pub rows: [[f32; 4]; 3],
+    /// Linear RGBA multiply (white = authored look), half floats.
+    pub tint: [u16; 4],
     /// The mesh's slot in the renderer's material table (texture arrays),
     /// stamped when the instances are uploaded.
     pub material: u32,
-    pub _pad: [u32; 3],
+    pub _pad: u32,
 }
+
+const _: () = assert!(std::mem::size_of::<InstanceRaw>() == 64);
+
+/// WGSL that turns an instance's three rows back into its model matrix
+/// (prepended to every shader that reads [`InstanceRaw`]).
+pub(crate) const INSTANCE_MODEL_WGSL: &str = "
+fn instance_model(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>) -> mat4x4<f32> {
+    return mat4x4<f32>(
+        vec4<f32>(r0.x, r1.x, r2.x, 0.0),
+        vec4<f32>(r0.y, r1.y, r2.y, 0.0),
+        vec4<f32>(r0.z, r1.z, r2.z, 0.0),
+        vec4<f32>(r0.w, r1.w, r2.w, 1.0),
+    );
+}
+";
 
 impl InstanceRaw {
     pub fn from_matrix(m: glam::Mat4) -> Self {
@@ -2870,26 +2890,56 @@ impl InstanceRaw {
     }
 
     pub fn from_matrix_tint(m: glam::Mat4, tint: crate::color::Color) -> Self {
+        let t = m.transpose();
         Self {
-            model: m.to_cols_array_2d(),
-            tint: [tint.r, tint.g, tint.b, tint.a],
+            rows: [
+                t.x_axis.to_array(),
+                t.y_axis.to_array(),
+                t.z_axis.to_array(),
+            ],
+            tint: half4([tint.r, tint.g, tint.b, tint.a]),
             material: 0,
-            _pad: [0; 3],
+            _pad: 0,
         }
+    }
+
+    /// The model matrix again (the bottom row is 0, 0, 0, 1).
+    pub fn model(&self) -> glam::Mat4 {
+        let [r0, r1, r2] = self.rows.map(glam::Vec4::from_array);
+        glam::Mat4::from_cols(r0, r1, r2, glam::Vec4::W).transpose()
+    }
+
+    /// The tint's alpha.
+    pub fn alpha(&self) -> f32 {
+        half::f16::from_bits(self.tint[3]).to_f32()
     }
 
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<InstanceRaw>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &wgpu::vertex_attr_array![
-            6 => Float32x4,
-            7 => Float32x4,
-            8 => Float32x4,
-            9 => Float32x4,
-            10 => Float32x4,
-            15 => Uint32,
+        attributes: &[
+            vertex_attr(6, 0, wgpu::VertexFormat::Float32x4),
+            vertex_attr(7, 16, wgpu::VertexFormat::Float32x4),
+            vertex_attr(8, 32, wgpu::VertexFormat::Float32x4),
+            vertex_attr(10, 48, wgpu::VertexFormat::Float16x4),
+            vertex_attr(15, 56, wgpu::VertexFormat::Uint32),
         ],
     };
+}
+
+#[test]
+fn an_instance_keeps_its_matrix_in_three_rows() {
+    let m = glam::Mat4::from_scale_rotation_translation(
+        glam::Vec3::new(1.5, 0.5, 2.0),
+        glam::Quat::from_euler(glam::EulerRot::YXZ, 0.7, -0.2, 0.3),
+        glam::Vec3::new(1200.5, -3.25, 88.0),
+    );
+    let raw =
+        InstanceRaw::from_matrix_tint(m, crate::color::Color::rgb01_unchecked(1.0, 0.5, 0.25));
+    assert_eq!(raw.model(), m);
+    assert_eq!(raw.rows[0][3], 1200.5);
+    assert_eq!(raw.alpha(), 1.0);
+    assert_eq!(half::f16::from_bits(raw.tint[1]).to_f32(), 0.5);
 }
 
 #[test]

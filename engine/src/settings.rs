@@ -63,6 +63,9 @@ pub struct Settings {
     pub min_render_scale: f32,
     /// How far the camera sees, in metres (default `None`: the engine's own).
     pub view_distance: Option<f32>,
+    /// Save video memory as if the card had only this much, in MiB (default
+    /// `None`: the driver's budget). See `World::set_vram_budget_mib`.
+    pub vram_budget_mib: Option<u32>,
     /// Open a sound device (default on). Off runs silent.
     pub audio: bool,
     /// Step every frame by exactly this many seconds instead of the real
@@ -103,6 +106,7 @@ impl Default for Settings {
             target_fps: None,
             min_render_scale: crate::quality::DEFAULT_MIN_RENDER_SCALE,
             view_distance: None,
+            vram_budget_mib: None,
             audio: true,
             fixed_dt: None,
             whats_new_button: true,
@@ -165,6 +169,12 @@ impl Settings {
         self.view_distance = Some(metres);
         self
     }
+    /// Save video memory as if the card had only `mib` MiB (see the field).
+    pub fn vram_budget_mib(mut self, mib: u32) -> Self {
+        self.vram_budget_mib = Some(mib);
+        self
+    }
+
     pub fn audio(mut self, on: bool) -> Self {
         self.audio = on;
         self
@@ -217,6 +227,9 @@ impl Settings {
             if !m.is_finite() || m <= 0.0 {
                 return bad(format!("view_distance must be above 0, got {m}"));
             }
+        }
+        if self.vram_budget_mib == Some(0) {
+            return bad("vram_budget_mib must be above 0".into());
         }
         if let Some(dt) = self.fixed_dt {
             if !dt.is_finite() || dt <= 0.0 || dt > 1.0 {

@@ -56,9 +56,24 @@ pub(crate) struct MemoryBudget {
     pending: u64,
     pub pressure: Pressure,
     calm: u8,
+    /// The game's own ceiling in MiB (`World::set_vram_budget_mib`), below
+    /// the driver's budget: a big card then behaves like a small one.
+    pub cap_mib: Option<u64>,
 }
 
 impl MemoryBudget {
+    /// The budget the engine saves against, in MiB: the driver's, or the
+    /// game's ceiling where that is lower. Without a driver budget the
+    /// ceiling stands alone, and `counted` (what the engine itself holds
+    /// on the card) stands in for the driver's use. Returns (used, budget).
+    pub fn effective(&self, used: u64, budget: u64, counted: u64) -> (u64, u64) {
+        match self.cap_mib {
+            None => (used, budget),
+            Some(cap) if budget == 0 => (if used == 0 { counted } else { used }, cap),
+            Some(cap) => (used, budget.min(cap)),
+        }
+    }
+
     // The next driver reading subsumes charges since the previous sample.
     // Rising pressure acts immediately. Require several consecutive low
     // readings and a five-point gap before returning one step of detail.
@@ -117,5 +132,20 @@ mod tests {
         assert_eq!(b.pressure, Pressure::Critical);
         b.sample(0, 0);
         assert_eq!(b.pressure, Pressure::Normal);
+    }
+
+    #[test]
+    fn a_ceiling_makes_a_big_card_save_like_a_small_one() {
+        let mut b = MemoryBudget::default();
+        assert_eq!(b.effective(3900, 12000, 3500), (3900, 12000));
+        b.cap_mib = Some(4096);
+        let (used, budget) = b.effective(3900, 12000, 3500);
+        assert_eq!((used, budget), (3900, 4096));
+        b.sample(used, budget);
+        assert_eq!(b.pressure, Pressure::Critical);
+        // A driver that tells nothing: the engine's own count is the use.
+        assert_eq!(b.effective(0, 0, 3500), (3500, 4096));
+        // A ceiling above the driver's budget changes nothing.
+        assert_eq!(b.effective(3900, 3000, 3500), (3900, 3000));
     }
 }

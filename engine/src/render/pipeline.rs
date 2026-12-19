@@ -891,7 +891,8 @@ fn gvalue4(p: vec3<f32>) -> vec4<f32> {
 
 pub fn scene_shader_prefix() -> String {
     format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
+        crate::mesh::INSTANCE_MODEL_WGSL,
         super::shadow::element_dead_wgsl(0, 15),
         super::surface_rows::wgsl(0, 28),
         VEG_WIND_WGSL,
@@ -985,10 +986,10 @@ struct VsIn {
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) uv: vec2<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
+    // The instance's model matrix, top three rows (InstanceRaw).
+    @location(6) r0: vec4<f32>,
+    @location(7) r1: vec4<f32>,
+    @location(8) r2: vec4<f32>,
     @location(10) tint: vec4<f32>,
     // Its row in the table of surfaces, and what stands in for the row's
     // surface2 in vegetation (crate::mesh::GpuVertex).
@@ -1209,8 +1210,9 @@ fn vs_main(v: VsIn) -> VsOut {
     let surface3 = half4(row.surface34.xy);
     let surface2 = select(row.surface2, v.vary, surface3.w > 7.5 && surface3.w < 10.5);
     let material = 0u;
+    let model = instance_model(v.r0, v.r1, v.r2);
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
-        v.m0, v.m1, v.m2, v.m3, v.tint, row.surface, surface2, surface3,
+        model[0], model[1], model[2], model[3], v.tint, row.surface, surface2, surface3,
         half4(row.surface34.zw), half4(row.surface5.xy), v.element, material));
 }
 

@@ -1867,7 +1867,7 @@ impl Renderer {
                 .extend(entity.instances.iter().map(|inst| {
                     InstanceRaw::from_matrix_tint(entity.transform * inst.transform, inst.tint)
                 }));
-            slot.solid_depth = self.instance_scratch.iter().all(|i| i.tint[3] >= 0.999);
+            slot.solid_depth = self.instance_scratch.iter().all(|i| i.alpha() >= 0.999);
             slot.bounds = batch.gpu.bounds_for_instances(&self.instance_scratch);
             // Pad to the old count with dead entries so a shrink leaves no
             // stale instances behind.
@@ -2031,7 +2031,7 @@ impl Renderer {
                     }));
                 let solid_depth = self.instance_scratch[start..]
                     .iter()
-                    .all(|i| i.tint[3] >= 0.999);
+                    .all(|i| i.alpha() >= 0.999);
                 let bounds = prototype_gpu.bounds_for_instances(&self.instance_scratch[start..]);
                 let capacity =
                     batch_slot_capacity(source.instance_count.max(source.instance_reserve));

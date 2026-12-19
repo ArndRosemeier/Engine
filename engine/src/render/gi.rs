@@ -312,7 +312,13 @@ impl GiVolume {
         });
         let voxel_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gi-voxelize-shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{PARAMS_WGSL}{VOXEL_WGSL}").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!(
+                    "{PARAMS_WGSL}{}{VOXEL_WGSL}",
+                    crate::mesh::INSTANCE_MODEL_WGSL
+                )
+                .into(),
+            ),
         });
 
         let cs = wgpu::ShaderStages::COMPUTE;
@@ -970,10 +976,10 @@ struct Axis {
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(2) color: vec4<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
+    // The instance's model matrix, top three rows (InstanceRaw).
+    @location(6) r0: vec4<f32>,
+    @location(7) r1: vec4<f32>,
+    @location(8) r2: vec4<f32>,
     @location(10) tint: vec4<f32>,
 };
 
@@ -987,7 +993,7 @@ struct VsOut {
 // pass so surfaces facing any way leave fragments in the volume.
 @vertex
 fn vs_voxel(v: VsIn) -> VsOut {
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let model = instance_model(v.r0, v.r1, v.r2);
     let world = (model * vec4<f32>(v.position, 1.0)).xyz;
     let local = (world - gi.origin) / (vec3<f32>(gi.vox_dims) * gi.voxel);
     var flat = vec3<f32>(local.x, local.y, local.z);
@@ -1028,7 +1034,12 @@ mod tests {
     #[test]
     fn the_probe_shader_is_valid_wgsl() {
         crate::render::assert_valid_wgsl(&super::gi_source());
-        crate::render::assert_valid_wgsl(&format!("{}{}", super::PARAMS_WGSL, super::VOXEL_WGSL));
+        crate::render::assert_valid_wgsl(&format!(
+            "{}{}{}",
+            super::PARAMS_WGSL,
+            crate::mesh::INSTANCE_MODEL_WGSL,
+            super::VOXEL_WGSL
+        ));
     }
 
     use super::*;

@@ -706,10 +706,10 @@ struct MeshIn {
     @location(3) uv: vec2<f32>,
     @location(4) surface_row: u32,
     @location(5) vary: vec4<f32>,
-    @location(6) m0: vec4<f32>,
-    @location(7) m1: vec4<f32>,
-    @location(8) m2: vec4<f32>,
-    @location(9) m3: vec4<f32>,
+    // The instance's model matrix, top three rows (InstanceRaw).
+    @location(6) r0: vec4<f32>,
+    @location(7) r1: vec4<f32>,
+    @location(8) r2: vec4<f32>,
     @location(14) element: u32,
 };
 
@@ -727,7 +727,7 @@ fn vs_mesh(v: MeshIn) -> MeshOut {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         return out;
     }
-    let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let model = instance_model(v.r0, v.r1, v.r2);
     var local = v.position;
     let profile = half4(surface_rows[v.surface_row].surface34.xy).w;
     if profile > 7.5 && profile < 10.5 {
@@ -1771,8 +1771,9 @@ impl ShadowGpu {
             label: Some("shadow-mesh-depth"),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "{}{}{}{}",
+                    "{}{}{}{}{}",
                     super::pipeline::VEG_WIND_WGSL,
+                    crate::mesh::INSTANCE_MODEL_WGSL,
                     element_dead_wgsl(0, 1),
                     super::surface_rows::wgsl(0, 2),
                     MESH_DEPTH_WGSL

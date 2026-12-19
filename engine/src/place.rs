@@ -306,22 +306,22 @@ mod tests {
     }
 
     #[test]
-    fn instance_raw_packs_tint_after_the_model_matrix() {
+    fn instance_raw_packs_tint_after_the_model_rows() {
         use crate::mesh::InstanceRaw;
         use bytemuck::bytes_of;
         use glam::Mat4;
 
-        assert_eq!(std::mem::size_of::<InstanceRaw>(), 96);
+        assert_eq!(std::mem::size_of::<InstanceRaw>(), 64);
         let red = Color::rgb01_unchecked(1.0, 0.25, 0.125);
         let raw = InstanceRaw::from_matrix_tint(Mat4::IDENTITY, red);
         let bytes = bytes_of(&raw);
-        // mat4 = 64 bytes, then linear RGBA.
+        // Three rows = 48 bytes, then linear RGBA in half floats.
         assert_eq!(
-            &bytes[64..80],
-            bytemuck::bytes_of(&[1.0_f32, 0.25, 0.125, 1.0])
+            &bytes[48..56],
+            bytemuck::bytes_of(&crate::mesh::half4([1.0, 0.25, 0.125, 1.0]))
         );
         let white = InstanceRaw::from_matrix(Mat4::IDENTITY);
-        assert_ne!(&bytes[64..80], &bytemuck::bytes_of(&white)[64..80]);
+        assert_ne!(&bytes[48..56], &bytemuck::bytes_of(&white)[48..56]);
     }
 
     /// Mesh shader contract: `base = vertex_color * instance_tint * albedo`.
