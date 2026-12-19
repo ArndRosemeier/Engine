@@ -784,7 +784,11 @@ falls all the way: it takes no new hold, however it walks into the wall,
 until it stands on ground it could walk on or floats (`off_wall` is true
 until then). `world.character(id)` gives `climbing`, `mantling`,
 `off_wall` and `wall_normal` (face `-wall_normal`) for the game's clips
-and facing. Characters that stand against a gravity field do
+and facing. A pull-up rises first, then moves over the edge:
+`Climb::mantle_shares(t)` gives both shares `t` of the way through, so a
+pull-up clip that carries its own rise can take it out along the same path
+(otherwise the clip's rise and the character's add up, and the body flies
+above the ledge). Characters that stand against a gravity field do
 not climb.
 
 **Solid trees, rocks and fences (cheap solids):** trees, rocks and walls
