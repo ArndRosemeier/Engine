@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.441 (2026-12-19)
+
+- Target frame: a small pointer on the portrait's rim shows which way the target lies (Target::toward_deg); the astrolabe over it is optional (Target::astrolabe)
+
 ## 0.440 (2026-12-19)
 
 - Grass colour follows the slope of the land just like the blades, keeping isolated green triangles off rocky cliffs.
