@@ -179,7 +179,7 @@ impl Renderer {
                             origin: wgpu::Origin3d::ZERO,
                             aspect: wgpu::TextureAspect::All,
                         },
-                        &cpu.rgba,
+                        &cpu.rgba.texels(),
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some(cpu.width * 4),

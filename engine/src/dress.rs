@@ -530,7 +530,7 @@ impl Dresser {
                         }
                     }
                 }
-                m.push = push;
+                m.push = push.into();
                 layers.push(Layered {
                     mesh: i,
                     layer,
@@ -1736,7 +1736,7 @@ struct Posed {
 
 impl Posed {
     fn rest(m: &SkinMesh) -> Self {
-        Self::with(m, m.positions.clone(), m.normals.clone())
+        Self::with(m, m.positions.to_vec(), m.normals.to_vec())
     }
 
     fn skinned(m: &SkinMesh, mats: &[Mat4], placed: Option<&HashMap<u32, Vec3>>) -> Self {
@@ -2823,7 +2823,7 @@ fn hide(meshes: &mut [SkinMesh], layers: &[Layered], hidden: &[Vec<bool>]) {
             .flatten()
             .copied()
             .collect();
-        m.indices = kept;
+        m.indices = kept.into();
     }
 }
 
@@ -2993,19 +2993,19 @@ mod tests {
         // its points).
         let (rings, sides) = ((((y1 - y0) / 0.04).ceil() as usize).max(8), 12usize);
         let mut m = SkinMesh {
-            positions: vec![],
-            normals: vec![],
-            colors: vec![],
-            uvs: vec![],
-            joints: vec![],
-            weights: vec![],
-            indices: vec![],
+            positions: vec![].into(),
+            normals: vec![].into(),
+            colors: vec![].into(),
+            uvs: vec![].into(),
+            joints: vec![].into(),
+            weights: vec![].into(),
+            indices: vec![].into(),
             double_sided: true,
             albedo: None,
             maps: MaterialMaps::default(),
             morphs: vec![],
             material: material.into(),
-            push: vec![],
+            push: Default::default(),
         };
         for r in 0..=rings {
             let y = y0 + (y1 - y0) * r as f32 / rings as f32;
@@ -3037,8 +3037,8 @@ mod tests {
         let bend = Quat::from_rotation_z(60f32.to_radians());
         let mut channels = vec![JointChannels::default(), JointChannels::default()];
         channels[1].rotation = Some(QuatTrack {
-            times: vec![0.0, 1.0],
-            values: vec![Quat::IDENTITY, bend],
+            times: vec![0.0, 1.0].into(),
+            values: vec![Quat::IDENTITY, bend].into(),
         });
         AnimatedModel {
             skeleton: Skeleton {
@@ -3052,7 +3052,7 @@ mod tests {
             clips: vec![AnimationClip {
                 name: "bend".into(),
                 duration: 1.0,
-                channels,
+                channels: channels.into(),
             }],
             bind_local: vec![
                 (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),

@@ -344,7 +344,14 @@ pub fn upload_map(
     use super::uploads::cost;
     if let Some(gen) = gpu_mips {
         // Level 0 only; the GPU draws the smaller ones (no CPU work per texel).
-        write_level(queue, &texture, 0, map.width, map.height, &map.rgba);
+        write_level(
+            queue,
+            &texture,
+            0,
+            map.width,
+            map.height,
+            &map.rgba.texels(),
+        );
         cost::add(cost::Part::Write, began);
         let t = std::time::Instant::now();
         gen.generate(device, queue, &texture, kind);
@@ -403,7 +410,7 @@ use crate::color::{linear_to_srgb, srgb_to_linear};
 /// Box-filtered mip levels, level 0 first. Colour is averaged in linear
 /// light, normals are renormalised so distant bumps flatten correctly.
 pub(crate) fn mip_chain(map: &AlbedoMap, kind: MapKind) -> Vec<(u32, u32, Vec<u8>)> {
-    let mut levels = vec![(map.width, map.height, map.rgba.to_vec())];
+    let mut levels = vec![(map.width, map.height, map.rgba.texels().into_owned())];
     loop {
         let (w, h, src) = levels.last().expect("level 0");
         if *w == 1 && *h == 1 {
@@ -589,10 +596,11 @@ pub(crate) fn limit_map(m: &mut AlbedoMap, kind: MapKind, cap: u32) {
     if m.width.max(m.height) <= cap {
         return;
     }
+    let texels = m.rgba.texels();
     let target_cov = (kind == MapKind::Color)
-        .then(|| mixed_alpha_coverage(&m.rgba))
+        .then(|| mixed_alpha_coverage(&texels))
         .flatten();
-    let (mut width, mut height, mut rgba) = next_mip(m.width, m.height, &m.rgba, kind);
+    let (mut width, mut height, mut rgba) = next_mip(m.width, m.height, &texels, kind);
     while width.max(height) > cap {
         let next = next_mip(width, height, &rgba, kind);
         width = next.0;

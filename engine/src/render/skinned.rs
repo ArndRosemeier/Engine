@@ -530,7 +530,7 @@ pub fn skin_mesh_is_solid(mesh: &SkinMesh) -> bool {
     }
     match &mesh.albedo {
         None => true,
-        Some(map) => map.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255),
+        Some(map) => !map.rgba.texel_alpha().non_opaque,
     }
 }
 
@@ -2323,9 +2323,9 @@ mod tests {
     fn morph_table_rows_cover_moved_vertices() {
         let m = |target, v: u32, y: f32| MeshMorph {
             target,
-            vertices: vec![v],
-            positions: vec![Vec3::new(0.0, y, 0.0)],
-            normals: vec![Vec3::X],
+            vertices: vec![v].into(),
+            positions: vec![Vec3::new(0.0, y, 0.0)].into(),
+            normals: vec![Vec3::X].into(),
         };
         let model = crate::anim::tests::morph_model(
             vec![m(0, 2, 0.5), m(1, 2, -0.25), m(1, 0, 1.0)],

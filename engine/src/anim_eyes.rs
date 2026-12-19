@@ -841,7 +841,7 @@ fn repair_eye_mesh(mesh: &mut crate::anim::SkinMesh, iris_center: [f32; 2]) -> u
                 a, m[0], m[2], m[0], b, m[1], m[2], m[1], c, m[0], m[1], m[2],
             ]);
         }
-        mesh.indices = indices;
+        mesh.indices = indices.into();
     }
     // The polar map and the normals, from the shape.
     for i in 0..mesh.positions.len() {
@@ -949,9 +949,9 @@ mod tests {
         use crate::anim::MeshMorph;
         let blink = MeshMorph {
             target: 0,
-            vertices: vec![0],
-            positions: vec![Vec3::new(0.0, -0.001, 0.0)],
-            normals: vec![],
+            vertices: vec![0].into(),
+            positions: vec![Vec3::new(0.0, -0.001, 0.0)].into(),
+            normals: vec![].into(),
         };
         let mut m = crate::anim::tests::morph_model(vec![blink], &["eyeBlink"]);
         m.skeleton.joint_names = vec!["head".into()];
@@ -971,13 +971,13 @@ mod tests {
             }
         }
         let n = pos.len();
-        mesh.normals = vec![Vec3::Z; n];
-        mesh.colors = vec![glam::Vec4::ONE; n];
-        mesh.uvs = vec![[0.5, 0.5]; n];
-        mesh.joints = vec![[0; 4]; n];
-        mesh.weights = vec![[1.0, 0.0, 0.0, 0.0]; n];
-        mesh.positions = pos;
-        mesh.indices = idx;
+        mesh.normals = vec![Vec3::Z; n].into();
+        mesh.colors = vec![glam::Vec4::ONE; n].into();
+        mesh.uvs = vec![[0.5, 0.5]; n].into();
+        mesh.joints = vec![[0; 4]; n].into();
+        mesh.weights = vec![[1.0, 0.0, 0.0, 0.0]; n].into();
+        mesh.positions = pos.into();
+        mesh.indices = idx.into();
         m
     }
 

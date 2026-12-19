@@ -39,11 +39,16 @@ impl GroundMesh {
 
     /// The upward faces of `mesh`; `None` if it has none.
     pub(crate) fn build(mesh: &BuiltMesh) -> Option<Self> {
+        Self::of(&mesh.positions, &mesh.indices)
+    }
+
+    /// As [`Self::build`], from a mesh's points and triangles.
+    pub(crate) fn of(positions: &[Vec3], indices: &[u32]) -> Option<Self> {
         let mut tris = Vec::new();
-        for ix in mesh.indices.chunks_exact(3) {
+        for ix in indices.chunks_exact(3) {
             let Some(t) = ix
                 .iter()
-                .map(|&i| mesh.positions.get(i as usize).copied())
+                .map(|&i| positions.get(i as usize).copied())
                 .collect::<Option<Vec<Vec3>>>()
             else {
                 continue;

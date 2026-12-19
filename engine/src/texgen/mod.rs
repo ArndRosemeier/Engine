@@ -125,6 +125,7 @@ impl TextureLayer {
             };
             limit_map(&mut map, kind, max_side);
             *bytes = map.rgba;
+            bytes.pack();
             self.size = map.width;
         }
     }

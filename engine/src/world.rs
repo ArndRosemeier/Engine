@@ -79,6 +79,8 @@ mod world_hierarchy;
 pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
 mod world_lamps;
+#[path = "world_level_copies.rs"]
+mod world_level_copies;
 #[path = "world_lighting.rs"]
 mod world_lighting;
 #[path = "world_loading.rs"]
@@ -1384,7 +1386,7 @@ pub struct World {
     pub(crate) lod_members: HashMap<EntityId, (LodId, usize)>,
     /// Meshes of LOD levels taken off the graphics card while the camera is
     /// far (see `World::set_lod_detail_unload`), by their level entity.
-    pub(crate) parked_meshes: HashMap<EntityId, std::sync::Arc<crate::mesh::BuiltMesh>>,
+    pub(crate) level_copies: world_level_copies::LevelCopies,
     /// Parked meshes being packed for the card on a background thread,
     /// ahead of coming back.
     pub(crate) packing: crate::parallel::Beside<EntityId, crate::render::gpu_mesh::PackedMesh>,
@@ -1627,7 +1629,7 @@ impl Default for World {
             hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
             lod_members: HashMap::new(),
-            parked_meshes: HashMap::new(),
+            level_copies: world_level_copies::LevelCopies::new(),
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
             residency_wait: 0,

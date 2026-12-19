@@ -50,6 +50,7 @@ mod skinned;
 mod sky_pipeline;
 mod ssao;
 mod stencil;
+pub(crate) mod stored_mesh;
 pub(crate) mod taa;
 mod terrain_pipeline;
 mod terrain_shadow;

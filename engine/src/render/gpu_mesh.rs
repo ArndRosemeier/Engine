@@ -23,16 +23,17 @@ struct MeshGpuSource {
 /// indices (the far shadow cut after its own) and what a draw needs to
 /// know of it. Making one is most of an upload's CPU time and needs no
 /// device, so it can run on worker threads.
+#[derive(Clone)]
 pub(crate) struct PackedMesh {
-    vertices: Vec<crate::mesh::GpuVertex>,
-    indices: Vec<u32>,
-    index_count: usize,
-    opaque_index_count: usize,
-    shadow_lod_len: usize,
-    local_bounds: Option<Bounds>,
-    local_box: Option<Aabb>,
-    sways: bool,
-    mesh_solid_depth: bool,
+    pub(super) vertices: Vec<crate::mesh::GpuVertex>,
+    pub(super) indices: Vec<u32>,
+    pub(super) index_count: usize,
+    pub(super) opaque_index_count: usize,
+    pub(super) shadow_lod_len: usize,
+    pub(super) local_bounds: Option<Bounds>,
+    pub(super) local_box: Option<Aabb>,
+    pub(super) sways: bool,
+    pub(super) mesh_solid_depth: bool,
 }
 
 impl std::fmt::Debug for PackedMesh {

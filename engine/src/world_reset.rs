@@ -201,7 +201,7 @@ impl World {
             hitch_ms,
             step_spans,
             lod_members: _,
-            parked_meshes: _,
+            level_copies: _,
             packing: _,
             remeshed: _,
             residency_wait: _,

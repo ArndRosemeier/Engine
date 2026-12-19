@@ -25,6 +25,7 @@ use crate::anim::{AnimatedModel, SkinMesh, MAX_JOINTS};
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::MaterialMaps;
 use crate::place::Place;
+use crate::shared::Shared;
 use crate::world::EntityId;
 use glam::Vec3;
 use std::sync::Arc;
@@ -433,7 +434,7 @@ pub(crate) fn simplify_skin_mesh(
             order.push(i as usize);
         }
     }
-    fn take<T: Copy>(order: &[usize], v: &[T]) -> Vec<T> {
+    fn take<T: Copy>(order: &[usize], v: &[T]) -> Shared<T> {
         order.iter().map(|&i| v[i]).collect()
     }
     Some(SkinMesh {
@@ -444,7 +445,7 @@ pub(crate) fn simplify_skin_mesh(
         uvs: if mesh.uvs.len() == mesh.positions.len() {
             take(&order, &mesh.uvs)
         } else {
-            Vec::new()
+            Shared::default()
         },
         joints: take(&order, &mesh.joints),
         weights: take(&order, &mesh.weights),
@@ -473,7 +474,7 @@ pub(crate) fn simplify_skin_mesh(
         },
         // Too far to see a face move.
         morphs: Vec::new(),
-        push: vec![],
+        push: Default::default(),
     })
 }
 

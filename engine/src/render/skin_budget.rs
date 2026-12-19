@@ -124,7 +124,7 @@ impl SkinPrep {
                 let mut levels = std::mem::take(&mut self.lods[i]);
                 levels.swap_remove(tier.level.min(levels.len()) - 1)
             } else {
-                m.indices.clone()
+                m.indices.to_vec()
             };
             self.surfaces.push(SkinSurface {
                 indices,
@@ -179,15 +179,15 @@ mod tests {
         let mut model = crate::anim::tests::morph_model(
             vec![crate::anim::MeshMorph {
                 target: 0,
-                vertices: vec![0, 2],
-                positions: vec![Vec3::X, Vec3::Y],
-                normals: vec![],
+                vertices: vec![0, 2].into(),
+                positions: vec![Vec3::X, Vec3::Y].into(),
+                normals: vec![].into(),
             }],
             &["blink"],
         );
         model.meshes.push(model.meshes[0].clone());
         model.meshes[0].indices.clear();
-        model.meshes[1].indices = vec![2, 1, 2];
+        model.meshes[1].indices = vec![2, 1, 2].into();
         let full = SkinPrep::of(&model, SkinTier { level: 0, cap: 512 });
         let small = SkinPrep::of(&model, SkinTier { level: 1, cap: 512 });
         assert_eq!(small.source_vertices.len(), 2);

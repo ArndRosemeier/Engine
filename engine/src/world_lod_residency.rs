@@ -13,14 +13,13 @@
 //! nothing has to be built again; it is packed for the card on a background
 //! thread before it comes back, so the main thread only copies it. Until a
 //! level is back its instances draw with the next coarser level (after a
-//! teleport, say).
+//! teleport, say). The copies themselves are in `world_level_copies.rs`.
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
 use crate::lod::LodId;
 use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
-use std::sync::Arc;
 
 /// A level leaves the card once every instance is this many times the
 /// level's distance away.
@@ -77,7 +76,7 @@ impl World {
             .levels
             .iter()
             .map(|(e, _)| *e)
-            .filter(|e| self.parked_meshes.contains_key(e))
+            .filter(|e| self.level_copies.is_parked(*e))
             .collect();
         if let Some(set) = self.lods.get_mut(&id) {
             set.detail_unload = on;
@@ -105,19 +104,7 @@ impl World {
 
     /// Level meshes off the graphics card now, and their vertices.
     pub fn lod_parked(&self) -> (usize, usize) {
-        (
-            self.parked_meshes.len(),
-            self.parked_meshes.values().map(|m| m.vertex_count()).sum(),
-        )
-    }
-
-    /// The mesh entity `id` was built with, also while it is parked (what
-    /// feet stand on and the ground's bounds read).
-    pub(crate) fn resident_or_parked_mesh(&self, id: EntityId) -> Option<&crate::mesh::BuiltMesh> {
-        self.parked_meshes
-            .get(&id)
-            .map(|m| &**m)
-            .or_else(|| self.entities.get(&id).map(|e| &e.mesh))
+        self.level_copies.parked()
     }
 
     /// Whether entity `id` is a level a set may park (its mesh then goes in
@@ -151,6 +138,9 @@ impl World {
             return;
         }
         self.residency_wait = PASS_EVERY;
+        if self.level_copies.storing() {
+            self.level_copies.store_some();
+        }
         let ids: Vec<LodId> = self
             .lods
             .iter()
@@ -161,8 +151,8 @@ impl World {
             return;
         }
         // Packing that nobody waits for any more (parked meshes despawned).
-        let parked = &self.parked_meshes;
-        self.packing.retain(|e| parked.contains_key(e));
+        let copies = &self.level_copies;
+        self.packing.retain(|e| copies.is_parked(*e));
         let eyes = self.lod_eyes();
         // Nearest sets first, so the budget goes where it is needed soonest.
         let mut order: Vec<(f32, LodId)> = ids
@@ -216,12 +206,10 @@ impl World {
             if !end.is_finite() {
                 continue;
             }
-            let parked = self.parked_meshes.contains_key(e);
+            let parked = self.level_copies.is_parked(*e);
             use crate::memory_budget::Pressure;
-            let mesh = self.resident_or_parked_mesh(*e);
-            let bytes = mesh.map_or(0, |m| {
-                m.vertex_count() as u64 * 48 + m.index_count() as u64 * 4
-            });
+            let (vertices, indices) = self.level_size(*e);
+            let bytes = vertices as u64 * 48 + indices as u64 * 4;
             let (park_at, back_at) = match self.memory_budget.forecast(bytes) {
                 Pressure::Normal => (PARK_AT, BRING_BACK_AT),
                 Pressure::Guarded => (2.0, 1.65),
@@ -245,13 +233,13 @@ impl World {
             }
             // Packed on a background thread first; it comes back once that
             // is done (a later pass, unless this is a verify run).
-            let Some(mesh) = self.parked_meshes.get(&e).cloned() else {
+            let Some(copy) = self.level_copies.get(e).cloned() else {
                 continue;
             };
-            if !self.packing.ready(e, move || PackedMesh::new(&mesh)) {
+            if !self.packing.ready(e, move || copy.packed()) {
                 continue;
             }
-            let n = self.parked_meshes.get(&e).map_or(0, |m| m.vertex_count());
+            let n = self.level_size(e).0;
             if n > *budget && *budget < self.return_budget() {
                 *budget = 0;
                 break;
@@ -285,18 +273,31 @@ impl World {
 
     /// Takes level entity `e`'s mesh off the card (into the world's store).
     fn park(&mut self, e: EntityId) -> bool {
+        // One that will let go of its mesh anyway never takes it up again.
+        if self.will_release(e) {
+            self.store_level(e);
+        }
         let Some(ent) = self.entities.get_mut(&e) else {
             return false;
         };
-        // A released CPU copy cannot come back; a like-entity has no mesh
-        // of its own.
-        if ent.released.is_some() || ent.instance_of.is_some() || ent.mesh.positions.is_empty() {
-            return false;
+        if let Some(released) = &mut ent.released {
+            // (Without a copy it cannot come back.)
+            if self.level_copies.get(e).is_none() {
+                return false;
+            }
+            released.vertex_count = 0;
+            released.index_count = 0;
+        } else {
+            // A like-entity has no mesh of its own.
+            if ent.instance_of.is_some() || ent.mesh.positions.is_empty() {
+                return false;
+            }
+            let mesh = std::mem::take(&mut ent.mesh);
+            self.level_copies.insert(e, mesh, false);
         }
-        let mesh = std::mem::take(&mut ent.mesh);
         ent.instances.clear();
         ent.bump_xform();
-        self.parked_meshes.insert(e, Arc::new(mesh));
+        self.level_copies.park(e);
         self.mark_parked(e, true);
         self.remeshed.push((e, None));
         true
@@ -305,13 +306,22 @@ impl World {
     /// Puts level entity `e`'s parked mesh back (uploaded with the next
     /// sync, from `packed` when it was packed already).
     fn bring_back(&mut self, e: EntityId, packed: Option<PackedMesh>) {
-        let Some(mesh) = self.parked_meshes.remove(&e) else {
+        if !self.level_copies.is_parked(e) {
             return;
-        };
+        }
         self.packing.retain(|k| *k != e);
         if let Some(ent) = self.entities.get_mut(&e) {
-            // The packing job let go of its handle when it finished.
-            ent.mesh = Arc::try_unwrap(mesh).unwrap_or_else(|shared| (*shared).clone());
+            let mut packed = packed;
+            if let Some(released) = &mut ent.released {
+                // Its small copy stays: it may park again.
+                let copy = self.level_copies.get(e).expect("a parked level's copy");
+                released.vertex_count = copy.vertex_count();
+                released.index_count = copy.index_count();
+                packed = Some(packed.unwrap_or_else(|| copy.packed()));
+                self.level_copies.unpark(e);
+            } else if let Some(mesh) = self.level_copies.take_whole(e) {
+                ent.mesh = mesh;
+            }
             ent.bump_xform();
             self.mark_parked(e, false);
             self.remeshed.push((e, packed));
@@ -367,10 +377,25 @@ mod tests {
             panic!("two levels")
         };
         world.release_uploaded(|_| true);
-        assert!(
-            world.entity(near).unwrap().has_cpu_mesh(),
-            "it parks from this copy"
-        );
+        let whole = world.level_size(near);
+        assert!(!world.entity(near).unwrap().has_cpu_mesh());
+        let start = std::time::Instant::now();
+        while world.level_copies.storing() {
+            assert!(start.elapsed().as_secs() < 20, "never stored");
+            world.level_copies.store_some();
+        }
+        // Out of sight it leaves the card, and comes back from its copy.
+        world
+            .set_lod_places(town, &[Place::new(900., 0., 0.)])
+            .unwrap();
+        world.take_remeshed();
+        assert!(world.park(near));
+        assert_eq!(world.entity(near).unwrap().vertex_count(), 0);
+        assert_eq!((world.lod_parked().0, world.level_size(near)), (1, whole));
+        assert!(world.take_remeshed()[0].1.is_none());
+        world.bring_back(near, None);
+        assert_eq!(world.entity(near).unwrap().vertex_count(), whole.0);
+        assert!(world.take_remeshed()[0].1.is_some(), "ready for the card");
         assert!(
             !world.entity(far).unwrap().has_cpu_mesh(),
             "the last level never parks"
@@ -510,7 +535,8 @@ mod tests {
             .is_empty());
         // Feet still stand on a parked mesh.
         assert!(world
-            .resident_or_parked_mesh(near_levels[0])
-            .is_some_and(|m| !m.positions.is_empty()));
+            .level_copies
+            .get(near_levels[0])
+            .is_some_and(|c| c.ground().is_some()));
     }
 }

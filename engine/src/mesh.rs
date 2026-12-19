@@ -33,6 +33,11 @@ pub struct AlbedoMap {
 /// copying megabytes, and writing to a shared copy copies it first (so a
 /// change never shows through another map). Reads like a `[u8]`; make one
 /// from a `Vec<u8>` with `.into()`.
+///
+/// Once uploaded, the texels are hardly read again. [`Self::pack`] keeps
+/// them compressed (without loss) and shares them with every other map of
+/// the same texels; reading a packed map like a slice unpacks it for good,
+/// [`Self::texels`] only for the reader.
 #[derive(Clone, Default)]
 pub struct MapBytes(std::sync::Arc<MapData>);
 
@@ -41,25 +46,53 @@ pub struct MapBytes(std::sync::Arc<MapData>);
 /// read through only the first time a renderer asks (a town's people share
 /// their maps, and each new one asked again).
 #[derive(Default)]
-struct MapData {
-    bytes: Vec<u8>,
+pub(crate) struct MapData {
+    len: usize,
+    /// The texels; unset while they are only in `packed`.
+    bytes: std::sync::OnceLock<Vec<u8>>,
+    packed: Option<Vec<u8>>,
     hash: std::sync::OnceLock<u64>,
     alpha: std::sync::OnceLock<TexelAlpha>,
+}
+
+impl MapData {
+    fn raw(bytes: Vec<u8>) -> Self {
+        Self {
+            len: bytes.len(),
+            bytes: bytes.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn packed(of: &MapBytes, packed: Vec<u8>) -> Self {
+        Self {
+            len: of.len(),
+            packed: Some(packed),
+            hash: of.content_hash().into(),
+            alpha: of.texel_alpha().into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        match (self.bytes.get(), &self.packed) {
+            (Some(bytes), _) => bytes.as_slice().into(),
+            (None, Some(packed)) => crate::texel_pack::unpack(packed, self.len).into(),
+            (None, None) => (&[][..]).into(),
+        }
+    }
 }
 
 impl Clone for MapData {
     /// A copy to write to: its hash is worked out afresh.
     fn clone(&self) -> Self {
-        Self {
-            bytes: self.bytes.clone(),
-            ..Self::default()
-        }
+        Self::raw(self.texels().into_owned())
     }
 }
 
 impl PartialEq for MapBytes {
     fn eq(&self, other: &Self) -> bool {
-        self.shares(other) || self.0.bytes == other.0.bytes
+        self.shares(other) || (self.len() == other.len() && self.texels() == other.texels())
     }
 }
 
@@ -91,7 +124,7 @@ impl TexelAlpha {
 
 impl MapBytes {
     pub(crate) fn texel_alpha(&self) -> TexelAlpha {
-        *self.0.alpha.get_or_init(|| TexelAlpha::of(self))
+        *self.0.alpha.get_or_init(|| TexelAlpha::of(&self.texels()))
     }
 
     #[cfg(test)]
@@ -108,8 +141,12 @@ impl MapBytes {
     /// The bytes as a `Vec`, copied only if another map shares them.
     pub fn into_vec(self) -> Vec<u8> {
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(mine) => mine.bytes,
-            Err(shared) => shared.bytes.clone(),
+            Ok(MapData {
+                bytes, packed, len, ..
+            }) => bytes.into_inner().unwrap_or_else(|| {
+                packed.map_or_else(Vec::new, |p| crate::texel_pack::unpack(&p, len))
+            }),
+            Err(shared) => shared.texels().into_owned(),
         }
     }
 
@@ -122,7 +159,42 @@ impl MapBytes {
         *self
             .0
             .hash
-            .get_or_init(|| crate::world::content_hash(&self.0.bytes))
+            .get_or_init(|| crate::world::content_hash(&self.texels()))
+    }
+
+    /// How many bytes the texels are (unpacked).
+    pub fn len(&self) -> usize {
+        self.0.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    /// The texels for one reader: a packed map stays packed.
+    pub fn texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.0.texels()
+    }
+
+    pub(crate) fn data(&self) -> &std::sync::Arc<MapData> {
+        &self.0
+    }
+
+    /// Bytes held in RAM for the texels.
+    pub fn ram_bytes(&self) -> usize {
+        self.0.bytes.get().map_or(0, Vec::capacity) + self.0.packed.as_ref().map_or(0, Vec::len)
+    }
+
+    /// Keeps the texels compressed from now on, in one copy for all maps
+    /// with the same ones. Call it where a map is finished, off the main
+    /// thread (a few milliseconds a megabyte); [`Mesh::prepare`],
+    /// [`AnimatedModel::pack_textures`] and every `limit_texture_size` do.
+    ///
+    /// [`AnimatedModel::pack_textures`]: crate::anim::AnimatedModel::pack_textures
+    pub fn pack(&mut self) {
+        if self.0.packed.is_none() && self.len() >= crate::texel_pack::WORTH_IT {
+            self.0 = crate::texel_pack::pack(self);
+        }
     }
 
     /// Does another map hold these bytes too (a clone of this one, or the
@@ -140,10 +212,7 @@ impl MapBytes {
 
 impl From<Vec<u8>> for MapBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(std::sync::Arc::new(MapData {
-            bytes,
-            ..MapData::default()
-        }))
+        Self(std::sync::Arc::new(MapData::raw(bytes)))
     }
 }
 
@@ -156,24 +225,36 @@ impl FromIterator<u8> for MapBytes {
 impl std::ops::Deref for MapBytes {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        &self.0.bytes
+        self.0.bytes.get_or_init(|| self.texels().into_owned())
     }
 }
 
 impl std::ops::DerefMut for MapBytes {
     /// Copies the bytes first if another map shares them.
     fn deref_mut(&mut self) -> &mut [u8] {
+        if self.0.packed.is_some() {
+            // (The packed copy is other maps' too.)
+            self.0 = std::sync::Arc::new((*self.0).clone());
+        }
         let data = std::sync::Arc::make_mut(&mut self.0);
         // (The bytes may change now: the hash is worked out again.)
         data.hash = std::sync::OnceLock::new();
         data.alpha = std::sync::OnceLock::new();
-        &mut data.bytes
+        data.bytes.get_mut().map_or(&mut [], |b| b)
     }
 }
 
 impl std::fmt::Debug for MapBytes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "MapBytes({} bytes)", self.0.bytes.len())
+        write!(f, "MapBytes({} bytes)", self.len())
+    }
+}
+
+/// Packs the maps of one surface (see [`MapBytes::pack`]).
+pub(crate) fn pack_maps(albedo: &mut Option<AlbedoMap>, maps: Option<&mut MaterialMaps>) {
+    let others = maps.map(|m| [&mut m.normal, &mut m.orm, &mut m.emissive]);
+    for map in others.into_iter().flatten().chain([albedo]).flatten() {
+        map.rgba.pack();
     }
 }
 
@@ -1564,6 +1645,7 @@ impl Mesh {
         } else if let Some(map) = &mut self.albedo {
             limit_map(map, MapKind::Color, max_side);
         }
+        pack_maps(&mut self.albedo, self.maps.as_mut());
     }
 
     /// Attach normal, occlusion-roughness-metallic and emissive maps.
@@ -1949,7 +2031,8 @@ impl Mesh {
     /// worker, spawn it with [`crate::World::spawn_prepared`]).
     pub fn prepare(mut self) -> PreparedMesh {
         let built = self.build();
-        let (albedo, maps) = (self.albedo.take(), self.maps.take());
+        let (mut albedo, mut maps) = (self.albedo.take(), self.maps.take());
+        pack_maps(&mut albedo, maps.as_mut());
         // On the preparation worker, before the renderer needs either alpha test.
         if let Some(map) = &albedo {
             map.rgba.texel_alpha();

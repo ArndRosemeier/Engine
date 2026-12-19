@@ -969,7 +969,8 @@ const HEX_CELLS_PER_TILE: f32 = 3.464_101_6;
 /// A set's mean normal map texel (rgba, 0..1) and mean occlusion and
 /// roughness (sampled).
 fn mean_maps(t: &TextureLayer) -> [f32; 6] {
-    let px = (t.normal.len() / 4).min(t.orm.len() / 4);
+    let (normal, orm) = (t.normal.texels(), t.orm.texels());
+    let px = (normal.len() / 4).min(orm.len() / 4);
     if px == 0 {
         return [0.5, 0.5, 1.0, 1.0, 1.0, 0.8];
     }
@@ -978,10 +979,10 @@ fn mean_maps(t: &TextureLayer) -> [f32; 6] {
     let mut n = 0.0f64;
     for i in (0..px).step_by(step) {
         for (c, v) in sum.iter_mut().take(4).enumerate() {
-            *v += t.normal[i * 4 + c] as f64;
+            *v += normal[i * 4 + c] as f64;
         }
-        sum[4] += t.orm[i * 4] as f64;
-        sum[5] += t.orm[i * 4 + 1] as f64;
+        sum[4] += orm[i * 4] as f64;
+        sum[5] += orm[i * 4 + 1] as f64;
         n += 255.0;
     }
     sum.map(|v| (v / n) as f32)
@@ -990,7 +991,8 @@ fn mean_maps(t: &TextureLayer) -> [f32; 6] {
 /// The mean linear luma of a texture set's albedo (sampled), which the
 /// strata keep as the bed colour's brightness.
 fn mean_luma(t: &TextureLayer) -> f32 {
-    let px = t.albedo.len() / 4;
+    let albedo = t.albedo.texels();
+    let px = albedo.len() / 4;
     if px == 0 {
         return 0.2;
     }
@@ -1005,7 +1007,7 @@ fn mean_luma(t: &TextureLayer) -> f32 {
     let step = (px / 4096).max(1);
     let (mut sum, mut n) = (0.0, 0);
     for i in (0..px).step_by(step) {
-        let a = &t.albedo[i * 4..i * 4 + 3];
+        let a = &albedo[i * 4..i * 4 + 3];
         sum += 0.2126 * lin(a[0]) + 0.7152 * lin(a[1]) + 0.0722 * lin(a[2]);
         n += 1;
     }

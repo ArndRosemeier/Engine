@@ -1524,7 +1524,7 @@ impl Renderer {
                 &self.queue,
                 cpu.width,
                 cpu.height,
-                &cpu.rgba,
+                &cpu.rgba.texels(),
                 !live,
             );
             self.gpu_textures.insert(*id, gpu);
