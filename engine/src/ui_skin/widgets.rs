@@ -834,18 +834,24 @@ impl<'a> SkinUi<'a> {
     /// A small pointer standing out from a portrait's rim at `rim`, `deg`
     /// clockwise from straight up: where the target lies from the viewer.
     fn toward_pip(&self, xf: Xf, c: Pos2, rim: f32, deg: f32) {
-        let tip = paint::polar(c, rim + 11.0, deg);
+        let tip = paint::polar(c, rim + 15.0, deg);
         let base = paint::polar(c, rim, deg);
-        let side = paint::polar(Pos2::ZERO, 6.5, deg + 90.0).to_vec2();
+        let side = paint::polar(Pos2::ZERO, 8.0, deg + 90.0).to_vec2();
         let arrow = [tip, base + side, base - side];
-        let shadow = arrow.map(|p| p + vec2(0.6, 0.9));
-        let lit = self.skin.rgba("frost");
-        self.glow(xf, paint::polar(c, rim + 5.0, deg), 3.0, 13.0, lit, 0.45);
-        self.polygon(xf, &shadow, black(1.0), 0.55);
-        self.polygon(xf, &arrow, lit, 1.0);
+        let shadow = arrow.map(|p| p + vec2(0.8, 1.2));
+        self.glow(
+            xf,
+            paint::polar(c, rim + 6.0, deg),
+            4.0,
+            18.0,
+            self.skin.rgba("warm"),
+            0.55,
+        );
+        self.polygon(xf, &shadow, black(1.0), 0.6);
+        self.polygon(xf, &arrow, self.skin.rgba("brass_hi"), 1.0);
         let mut edge = arrow.to_vec();
         edge.push(tip);
-        self.line(xf, &edge, 1.2, self.skin.rgba("brass"), 1.0);
+        self.line(xf, &edge, 1.6, black(1.0), 0.75);
     }
 
     /// Buffs in a row from `at`, `spacing` apart: little moons breathing a
