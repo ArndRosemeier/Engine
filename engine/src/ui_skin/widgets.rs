@@ -88,9 +88,15 @@ pub struct Target<'a> {
     pub cast: Option<(&'a str, f32)>,
     /// Who it is attacking.
     pub target_of_target: Option<&'a str>,
-    /// Where the astrolabe's arm points (degrees from straight up): one
-    /// angle per target in the list, so tabbing swings it.
-    pub arm_deg: f32,
+    /// The astrolabe over the frame, its arm pointing this many degrees
+    /// from straight up (one angle per target in the list, so tabbing
+    /// swings it); `None` draws the frame without it.
+    pub astrolabe: Option<f32>,
+    /// Where the target is from the one looking at it, in degrees
+    /// clockwise from straight ahead (0 ahead, 90 to the right, 180
+    /// behind): a small pointer on the portrait's rim shows which way to
+    /// turn. `None` (or a dead target) draws none.
+    pub toward_deg: Option<f32>,
     pub dead: bool,
 }
 
@@ -564,115 +570,26 @@ impl<'a> SkinUi<'a> {
         ));
     }
 
-    /// The target frame: an astrolabe of moon-glass with a swinging arm,
-    /// the target's portrait, name, health and what it casts.
+    /// The target frame: the target's portrait, name, health and what it
+    /// casts, with a pointer on the portrait's rim towards it and, if asked
+    /// for, an astrolabe of moon-glass with a swinging arm over it.
     pub fn target(&self, id: impl Hash, at: Pos2, t: &Target) -> Hit {
         let id = Id::new(("skin-target", Id::new(id)));
-        let m = self.skin.motion.clone();
         let xf = Xf::translate(at.x, at.y);
         let px = self.px(xf);
-        let tilt = 0.42;
+        // Without the astrolabe the frame takes clicks only where it draws.
+        let top = if t.astrolabe.is_some() { -100.0 } else { -20.0 };
         let hit = self
             .hit(
                 id,
                 xf,
-                Rect::from_min_max(pos2(-240.0, -100.0), pos2(240.0, 120.0)),
+                Rect::from_min_max(pos2(-250.0, top), pos2(240.0, 120.0)),
                 |_| true,
             )
             .0;
-
-        // The glass half-ring, tilted like an astrolabe seen from below.
-        let mut g = paint::band(Pos2::ZERO, 210.0, 230.0, -90.0, 90.0, px * 1.8);
-        for p in &mut g.pts {
-            p.y *= tilt;
+        if let Some(arm_deg) = t.astrolabe {
+            self.astrolabe(id, xf, arm_deg);
         }
-        let bb = Rect::from_min_max(pos2(-230.0, -230.0 * tilt), pos2(230.0, 0.0));
-        self.fill(xf, &g, "glass_band", bb, 1.0, 0.2);
-        if self.skin.shape.star_chart > 0 {
-            // A faint night glass under the chart, so its stars read on a bright sky.
-            let mut inner = paint::band(Pos2::ZERO, 2.0, 210.0, -90.0, 90.0, px * 1.8);
-            for p in &mut inner.pts {
-                p.y *= tilt;
-            }
-            self.fill_color(xf, &inner, self.skin.rgba("night"), 0.3);
-            self.star_chart(xf, 208.0, tilt);
-        }
-        let rim: Vec<Pos2> = (-90..=90)
-            .step_by(2)
-            .map(|a| {
-                let a = (a as f32).to_radians();
-                pos2(a.sin() * 230.0, -a.cos() * 230.0 * tilt)
-            })
-            .collect();
-        self.line(xf, &rim, 2.0, self.skin.rgba("brass"), 1.0);
-        let rim_in: Vec<Pos2> = rim
-            .iter()
-            .map(|p| pos2(p.x * 210.0 / 230.0, p.y * 210.0 / 230.0))
-            .collect();
-        self.line(xf, &rim_in, 1.0, self.skin.rgba("brass_lo"), 0.9);
-        for i in 0..=24 {
-            let a = (-90.0 + i as f32 * 7.5_f32).to_radians();
-            let l = if i % 4 == 0 { 206.0 } else { 214.0 };
-            let p0 = pos2(a.sin() * 222.0, -a.cos() * 222.0 * tilt);
-            let p1 = pos2(a.sin() * l, -a.cos() * l * tilt);
-            self.line(xf, &[p0, p1], 1.0, self.skin.rgba("brass_hi"), 0.6);
-        }
-        // The arm swings to the target, then idles like a pendulum.
-        let swing = self.glide(id.with("arm"), t.arm_deg, m.target_swing);
-        let pend = m.pendulum_deg * self.wave(m.pendulum, 0.0);
-        let arm = xf.then(Xf::rotate_deg(swing + pend));
-        self.line(
-            arm,
-            &[pos2(0.0, 0.0), pos2(0.0, -92.0)],
-            3.0,
-            black(1.0),
-            0.3,
-        );
-        self.line(
-            arm,
-            &[pos2(0.0, 0.0), pos2(0.0, -92.0)],
-            2.0,
-            self.skin.rgba("brass_hi"),
-            1.0,
-        );
-        self.glow(
-            arm,
-            pos2(0.0, -92.0),
-            2.0,
-            12.0,
-            self.skin.rgba("frost"),
-            0.3,
-        );
-        self.fill_color(
-            arm,
-            &paint::disc(pos2(0.0, -92.0), 5.0, px),
-            self.skin.rgba("frost"),
-            1.0,
-        );
-        self.ring_line(
-            arm,
-            pos2(0.0, -92.0),
-            5.0,
-            1.0,
-            self.skin.rgba("brass"),
-            1.0,
-        );
-        self.fill(
-            xf,
-            &paint::disc(Pos2::ZERO, 9.0, px),
-            "brass",
-            Rect::from_center_size(Pos2::ZERO, Vec2::splat(18.0)),
-            1.0,
-            0.0,
-        );
-        self.fill(
-            xf,
-            &paint::disc(Pos2::ZERO, 9.0, px),
-            "shine",
-            Rect::from_center_size(Pos2::ZERO, Vec2::splat(18.0)),
-            1.0,
-            0.0,
-        );
 
         // Portrait.
         let pc = pos2(-196.0, 34.0);
@@ -705,6 +622,9 @@ impl<'a> SkinUi<'a> {
         );
         self.ring_mat(xf, pc, 36.5, 3.0, "brass", 1.0);
         self.filigree(xf, pc, 36.5, 6, false);
+        if let Some(deg) = t.toward_deg.filter(|_| !t.dead) {
+            self.toward_pip(xf, pc, 47.0, deg);
+        }
 
         // Name, health, cast.
         let st = self.skin.text_style("target_name");
@@ -809,6 +729,129 @@ impl<'a> SkinUi<'a> {
             );
         }
         hit
+    }
+
+    /// The tilted glass half-ring over the target frame, its star chart and
+    /// the arm that swings to `arm_deg`, then idles like a pendulum.
+    fn astrolabe(&self, id: Id, xf: Xf, arm_deg: f32) {
+        let m = self.skin.motion.clone();
+        let px = self.px(xf);
+        let tilt = 0.42;
+        // The glass half-ring, tilted like an astrolabe seen from below.
+        let mut g = paint::band(Pos2::ZERO, 210.0, 230.0, -90.0, 90.0, px * 1.8);
+        for p in &mut g.pts {
+            p.y *= tilt;
+        }
+        let bb = Rect::from_min_max(pos2(-230.0, -230.0 * tilt), pos2(230.0, 0.0));
+        self.fill(xf, &g, "glass_band", bb, 1.0, 0.2);
+        if self.skin.shape.star_chart > 0 {
+            // A faint night glass under the chart, so its stars read on a bright sky.
+            let mut inner = paint::band(Pos2::ZERO, 2.0, 210.0, -90.0, 90.0, px * 1.8);
+            for p in &mut inner.pts {
+                p.y *= tilt;
+            }
+            self.fill_color(xf, &inner, self.skin.rgba("night"), 0.3);
+            self.star_chart(xf, 208.0, tilt);
+        }
+        let rim: Vec<Pos2> = (-90..=90)
+            .step_by(2)
+            .map(|a| {
+                let a = (a as f32).to_radians();
+                pos2(a.sin() * 230.0, -a.cos() * 230.0 * tilt)
+            })
+            .collect();
+        self.line(xf, &rim, 2.0, self.skin.rgba("brass"), 1.0);
+        let rim_in: Vec<Pos2> = rim
+            .iter()
+            .map(|p| pos2(p.x * 210.0 / 230.0, p.y * 210.0 / 230.0))
+            .collect();
+        self.line(xf, &rim_in, 1.0, self.skin.rgba("brass_lo"), 0.9);
+        for i in 0..=24 {
+            let a = (-90.0 + i as f32 * 7.5_f32).to_radians();
+            let l = if i % 4 == 0 { 206.0 } else { 214.0 };
+            let p0 = pos2(a.sin() * 222.0, -a.cos() * 222.0 * tilt);
+            let p1 = pos2(a.sin() * l, -a.cos() * l * tilt);
+            self.line(xf, &[p0, p1], 1.0, self.skin.rgba("brass_hi"), 0.6);
+        }
+        // The arm swings to the target, then idles like a pendulum.
+        let swing = self.glide(id.with("arm"), arm_deg, m.target_swing);
+        let pend = m.pendulum_deg * self.wave(m.pendulum, 0.0);
+        let arm = xf.then(Xf::rotate_deg(swing + pend));
+        self.line(
+            arm,
+            &[pos2(0.0, 0.0), pos2(0.0, -92.0)],
+            3.0,
+            black(1.0),
+            0.3,
+        );
+        self.line(
+            arm,
+            &[pos2(0.0, 0.0), pos2(0.0, -92.0)],
+            2.0,
+            self.skin.rgba("brass_hi"),
+            1.0,
+        );
+        self.glow(
+            arm,
+            pos2(0.0, -92.0),
+            2.0,
+            12.0,
+            self.skin.rgba("frost"),
+            0.3,
+        );
+        self.fill_color(
+            arm,
+            &paint::disc(pos2(0.0, -92.0), 5.0, px),
+            self.skin.rgba("frost"),
+            1.0,
+        );
+        self.ring_line(
+            arm,
+            pos2(0.0, -92.0),
+            5.0,
+            1.0,
+            self.skin.rgba("brass"),
+            1.0,
+        );
+        self.fill(
+            xf,
+            &paint::disc(Pos2::ZERO, 9.0, px),
+            "brass",
+            Rect::from_center_size(Pos2::ZERO, Vec2::splat(18.0)),
+            1.0,
+            0.0,
+        );
+        self.fill(
+            xf,
+            &paint::disc(Pos2::ZERO, 9.0, px),
+            "shine",
+            Rect::from_center_size(Pos2::ZERO, Vec2::splat(18.0)),
+            1.0,
+            0.0,
+        );
+    }
+
+    /// A small pointer standing out from a portrait's rim at `rim`, `deg`
+    /// clockwise from straight up: where the target lies from the viewer.
+    fn toward_pip(&self, xf: Xf, c: Pos2, rim: f32, deg: f32) {
+        let tip = paint::polar(c, rim + 15.0, deg);
+        let base = paint::polar(c, rim, deg);
+        let side = paint::polar(Pos2::ZERO, 8.0, deg + 90.0).to_vec2();
+        let arrow = [tip, base + side, base - side];
+        let shadow = arrow.map(|p| p + vec2(0.8, 1.2));
+        self.glow(
+            xf,
+            paint::polar(c, rim + 6.0, deg),
+            4.0,
+            18.0,
+            self.skin.rgba("warm"),
+            0.55,
+        );
+        self.polygon(xf, &shadow, black(1.0), 0.6);
+        self.polygon(xf, &arrow, self.skin.rgba("brass_hi"), 1.0);
+        let mut edge = arrow.to_vec();
+        edge.push(tip);
+        self.line(xf, &edge, 1.6, black(1.0), 0.75);
     }
 
     /// Buffs in a row from `at`, `spacing` apart: little moons breathing a

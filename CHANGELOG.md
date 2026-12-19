@@ -9,7 +9,7 @@ Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
 ## 0.441 (2026-12-19)
 
-- Pull-up clips can follow the path of a pull-up (Climb::mantle_shares)
+- Target frame: a small pointer on the portrait's rim shows which way the target lies (Target::toward_deg); the astrolabe over it is optional (Target::astrolabe)
 
 ## 0.440 (2026-12-19)
 
