@@ -61,6 +61,11 @@ impl UploadSlice {
         }
     }
 
+    /// Whether [`Self::admit`] may say no.
+    pub(super) fn may_stop(&self) -> bool {
+        self.clock.is_some()
+    }
+
     pub(super) fn admit(&mut self) -> bool {
         let first = !std::mem::replace(&mut self.started, true);
         first || self.clock.is_none_or(|(t, limit)| t.elapsed() < limit)
@@ -71,6 +76,7 @@ impl Renderer {
     /// Take the world's changes for the frame `vw` was taken for.
     pub fn sync_world(&mut self, world: &mut World, vw: &View) {
         self.sync_scene(world, vw, UploadSlice::new(None));
+        self.shadow.surfaces.sync(&self.queue);
     }
 
     pub(crate) fn sync_covered(&mut self, world: &mut World, vw: &View) -> bool {
@@ -78,6 +84,7 @@ impl Renderer {
         let mut slice = UploadSlice::new(budget);
         slice.covered = true;
         let done = self.sync_scene(world, vw, slice);
+        self.shadow.surfaces.sync(&self.queue);
         if !done {
             // No world draw on a partial frame. Submit the staged writes
             // now so staging buffers do not accumulate behind the screen.
@@ -179,7 +186,7 @@ impl Renderer {
                             origin: wgpu::Origin3d::ZERO,
                             aspect: wgpu::TextureAspect::All,
                         },
-                        &cpu.rgba,
+                        &cpu.rgba.texels(),
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some(cpu.width * 4),
@@ -2176,8 +2183,8 @@ fn mesh_group(world: &World, id: EntityId, entity: &Entity, middle: Option<glam:
     if size.x > PLACE_CELL_M || size.z > PLACE_CELL_M {
         return SHARED_GROUP;
     }
-    if world.lod_level_may_park(id) {
-        return detail_group((lo + hi) * 0.5);
+    if let Some(distance) = world.lod_level_may_park(id) {
+        return detail_group((lo + hi) * 0.5, distance);
     }
     place_group((lo + hi) * 0.5)
 }

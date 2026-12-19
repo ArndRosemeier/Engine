@@ -433,10 +433,10 @@ impl App {
                     let vram = r.vram();
                     let (n_buf, buf, n_tex, tex, blocks) = r.hal_memory();
                     eprintln!(
-                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} (used {}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks{}",
+                        "gpu memory: meshes {} MiB ({n_meshes}; geometry {} ({}), instances {}, cull {}, mega {}), textures {} MiB ({n_textures}), characters {} MiB + maps {} MiB ({n_people_maps}){}; all: buffers {} MiB ({n_buf}), textures {} MiB ({n_tex}), {blocks} memory blocks{}",
                         meshes >> 20,
                         geometry >> 20,
-                        r.geometry_used() >> 20,
+                        crate::render::room_report(&r.geometry_room()),
                         instances >> 20,
                         cull >> 20,
                         mega >> 20,

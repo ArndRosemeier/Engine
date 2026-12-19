@@ -79,7 +79,7 @@ pub struct SkinSurface {
 }
 
 /// Forecast a new model before even its worker starts. Texture sharing,
-/// compression and repeated morph rows make this a conservative estimate.
+/// compression and morph entries of no effect make this a conservative estimate.
 pub fn estimate_skin_bytes(model: &AnimatedModel) -> (u64, u32, usize) {
     let mut bytes = 0;
     let mut largest = 0;
@@ -94,15 +94,10 @@ pub fn estimate_skin_bytes(model: &AnimatedModel) -> (u64, u32, usize) {
         };
     for m in &model.meshes {
         vertices += m.positions.len();
-        let rows = m
-            .morphs
-            .iter()
-            .map(|t| t.vertices.len())
-            .sum::<usize>()
-            .min(m.positions.len());
+        let moves: usize = m.morphs.iter().map(|t| t.vertices.len()).sum();
         bytes += (m.positions.len() * stride
             + m.indices.len() * 8
-            + rows * model.morph_targets.len() * 16) as u64;
+            + moves * size_of::<super::MorphEntry>()) as u64;
         for map in [&m.albedo, &m.maps.normal, &m.maps.orm, &m.maps.emissive]
             .into_iter()
             .flatten()
@@ -124,7 +119,7 @@ impl SkinPrep {
                 let mut levels = std::mem::take(&mut self.lods[i]);
                 levels.swap_remove(tier.level.min(levels.len()) - 1)
             } else {
-                m.indices.clone()
+                m.indices.to_vec()
             };
             self.surfaces.push(SkinSurface {
                 indices,
@@ -133,13 +128,13 @@ impl SkinPrep {
             });
         }
         if tier.level > 0 {
-            self.compact(model.morph_targets.len());
+            self.compact();
         }
     }
 
     /// Keep every attribute of the selected vertices together, including
     /// their per-vertex cloth binds and sparse rows of facial morph data.
-    fn compact(&mut self, targets: usize) {
+    fn compact(&mut self) {
         let sources = std::mem::take(&mut self.source_vertices);
         let binds = std::mem::take(&mut self.cloth_binds);
         let table = std::mem::take(&mut self.morph_table);
@@ -155,10 +150,10 @@ impl SkinPrep {
                     self.static_vertices[i].push(old[v]);
                     let mut source = sources[offset + v];
                     if source.morph != NO_MORPH {
-                        let start = source.morph as usize * targets;
-                        source.morph = (self.morph_table.len() / targets) as u32;
-                        self.morph_table
-                            .extend_from_slice(&table[start..start + targets]);
+                        let start = source.morph as usize;
+                        let end = start + super::morph_entries_left(&table[start]);
+                        source.morph = self.morph_table.len() as u32;
+                        self.morph_table.extend_from_slice(&table[start..=end]);
                     }
                     self.source_vertices.push(source);
                     if !binds.is_empty() {
@@ -179,15 +174,15 @@ mod tests {
         let mut model = crate::anim::tests::morph_model(
             vec![crate::anim::MeshMorph {
                 target: 0,
-                vertices: vec![0, 2],
-                positions: vec![Vec3::X, Vec3::Y],
-                normals: vec![],
+                vertices: vec![0, 2].into(),
+                positions: vec![Vec3::X, Vec3::Y].into(),
+                normals: vec![].into(),
             }],
             &["blink"],
         );
         model.meshes.push(model.meshes[0].clone());
         model.meshes[0].indices.clear();
-        model.meshes[1].indices = vec![2, 1, 2];
+        model.meshes[1].indices = vec![2, 1, 2].into();
         let full = SkinPrep::of(&model, SkinTier { level: 0, cap: 512 });
         let small = SkinPrep::of(&model, SkinTier { level: 1, cap: 512 });
         assert_eq!(small.source_vertices.len(), 2);

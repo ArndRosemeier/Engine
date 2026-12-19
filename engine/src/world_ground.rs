@@ -585,14 +585,14 @@ impl World {
         to_measure.sort_unstable();
         to_measure.dedup();
         let measured: Vec<(EntityId, (Vec3, f32))> = if to_measure.len() >= 8 {
-            let (entities, parked) = (&self.entities, &self.parked_meshes);
+            let (entities, copies) = (&self.entities, &self.level_copies);
             crate::parallel::frame_map(&to_measure, |o| {
-                // A parked level's mesh is in the store (see world_lod_residency).
-                parked
-                    .get(o)
-                    .map(|m| &**m)
-                    .or_else(|| entities.get(o).map(|e| &e.mesh))
-                    .map(|m| (*o, sphere(m)))
+                // A level that may park has its mesh in its copy.
+                copies
+                    .get(*o)
+                    .map(|c| c.sphere())
+                    .or_else(|| entities.get(o).map(|e| sphere(&e.mesh)))
+                    .map(|s| (*o, s))
             })
             .into_iter()
             .flatten()
@@ -600,7 +600,11 @@ impl World {
         } else {
             to_measure
                 .iter()
-                .filter_map(|o| self.resident_or_parked_mesh(*o).map(|m| (*o, sphere(m))))
+                .filter_map(|o| {
+                    let copy = self.level_copies.get(*o).map(|c| c.sphere());
+                    copy.or_else(|| self.entities.get(o).map(|e| sphere(&e.mesh)))
+                        .map(|s| (*o, s))
+                })
                 .collect()
         };
         self.ground.spheres.extend(measured);
@@ -711,15 +715,13 @@ impl World {
             to_build.sort_unstable();
             to_build.dedup();
             let built: Vec<(EntityId, Option<Arc<GroundMesh>>)> = {
-                let (entities, parked) = (&self.entities, &self.parked_meshes);
+                let (entities, copies) = (&self.entities, &self.level_copies);
                 crate::parallel::frame_map(&to_build, |o| {
-                    let g = parked
-                        .get(o)
-                        .map(|m| &**m)
-                        .or_else(|| entities.get(o).map(|e| &e.mesh))
-                        .and_then(GroundMesh::build)
-                        .map(Arc::new);
-                    (*o, g)
+                    let g = match copies.get(*o) {
+                        Some(copy) => copy.ground(),
+                        None => entities.get(o).and_then(|e| GroundMesh::build(&e.mesh)),
+                    };
+                    (*o, g.map(Arc::new))
                 })
             };
             self.ground.meshes.extend(built);
@@ -855,6 +857,14 @@ mod tests {
 
     /// Feet only look at the LOD sets near them, yet a set spread over a
     /// whole land still offers every place it has, near or far.
+    /// Ground meshes keep their corners to half a millimetre.
+    fn assert_stands_at(ground: Option<f32>, y: f32) {
+        assert!(
+            ground.is_some_and(|g| (g - y).abs() <= 0.000_5),
+            "{ground:?} is not {y}"
+        );
+    }
+
     #[test]
     fn feet_skip_far_lod_sets_and_still_stand_on_wide_ones() {
         let mut world = World::default();
@@ -877,11 +887,8 @@ mod tests {
             )
             .unwrap();
         let far_mesh = world.lods[&far].levels[0].0;
-        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
-        assert_eq!(
-            world.ground_below(Vec3::new(500.5, 1.0, 0.5), 2.0),
-            Some(0.3)
-        );
+        assert_stands_at(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), 0.3);
+        assert_stands_at(world.ground_below(Vec3::new(500.5, 1.0, 0.5), 2.0), 0.3);
         assert!(
             !world.ground.meshes.contains_key(&far_mesh),
             "the far set's ground was made though no foot came near it"
@@ -918,7 +925,7 @@ mod tests {
         let set = world
             .spawn_lod_at(vec![LodLevel::new(slab(0.3), 50.0)], &places)
             .unwrap();
-        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
+        assert_stands_at(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), 0.3);
         let top = world
             .ground_below(Vec3::new(180.5, 2.0, 180.5), 2.0)
             .unwrap();
@@ -933,7 +940,7 @@ mod tests {
             .collect();
         world.set_lod_places(set, &moved).unwrap();
         assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), None);
-        assert_eq!(world.ground_below(Vec3::new(5.5, 1.0, 0.5), 2.0), Some(0.3));
+        assert_stands_at(world.ground_below(Vec3::new(5.5, 1.0, 0.5), 2.0), 0.3);
     }
 
     /// Reproduce the streaming path. Every slice used to evict the grid

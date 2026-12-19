@@ -547,8 +547,8 @@ mod tests {
                 .map(|_| JointChannels {
                     translation: None,
                     rotation: Some(QuatTrack {
-                        times: vec![0.0, 1.0],
-                        values: vec![Quat::IDENTITY, Quat::from_rotation_y(angle)],
+                        times: vec![0.0, 1.0].into(),
+                        values: vec![Quat::IDENTITY, Quat::from_rotation_y(angle)].into(),
                     }),
                     scale: None,
                 })
@@ -563,19 +563,19 @@ mod tests {
                 root_transforms: vec![Mat4::IDENTITY; n],
             },
             meshes: vec![SkinMesh {
-                positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-                normals: vec![Vec3::Z; 3],
-                colors: vec![Vec4::ONE; 3],
-                uvs: vec![[0.0, 0.0]; 3],
-                joints: vec![[0; 4]; 3],
-                weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
-                indices: vec![0, 1, 2],
+                positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y].into(),
+                normals: vec![Vec3::Z; 3].into(),
+                colors: vec![Vec4::ONE; 3].into(),
+                uvs: vec![[0.0, 0.0]; 3].into(),
+                joints: vec![[0; 4]; 3].into(),
+                weights: vec![[1.0, 0.0, 0.0, 0.0]; 3].into(),
+                indices: vec![0, 1, 2].into(),
                 double_sided: false,
                 albedo: None,
                 maps: Default::default(),
                 morphs: Vec::new(),
                 material: String::new(),
-                push: vec![],
+                push: Default::default(),
             }],
             // "run" turns every joint to +1 rad by 1 s, "swing" to -1 rad.
             clips: vec![spin("run", 1.0), spin("swing", -1.0)],
@@ -724,7 +724,7 @@ mod tests {
         slow.duration = 2.0;
         for c in &mut slow.channels {
             if let Some(r) = c.rotation.as_mut() {
-                r.times = vec![0.0, 2.0];
+                r.times = vec![0.0, 2.0].into();
             }
         }
         model.clips.push(slow);

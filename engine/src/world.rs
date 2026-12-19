@@ -79,6 +79,8 @@ mod world_hierarchy;
 pub(crate) mod world_labels;
 #[path = "world_lamps.rs"]
 mod world_lamps;
+#[path = "world_level_copies.rs"]
+mod world_level_copies;
 #[path = "world_lighting.rs"]
 mod world_lighting;
 #[path = "world_loading.rs"]
@@ -1384,7 +1386,7 @@ pub struct World {
     pub(crate) lod_members: HashMap<EntityId, (LodId, usize)>,
     /// Meshes of LOD levels taken off the graphics card while the camera is
     /// far (see `World::set_lod_detail_unload`), by their level entity.
-    pub(crate) parked_meshes: HashMap<EntityId, std::sync::Arc<crate::mesh::BuiltMesh>>,
+    pub(crate) level_copies: world_level_copies::LevelCopies,
     /// Parked meshes being packed for the card on a background thread,
     /// ahead of coming back.
     pub(crate) packing: crate::parallel::Beside<EntityId, crate::render::gpu_mesh::PackedMesh>,
@@ -1394,6 +1396,10 @@ pub struct World {
     pub(crate) remeshed: Vec<(EntityId, Option<crate::render::gpu_mesh::PackedMesh>)>,
     /// Ticks until the next residency pass.
     pub(crate) residency_wait: u32,
+    /// A level near an eye is still being packed for its return (set by the
+    /// residency pass).
+    pub(crate) levels_coming: bool,
+    pub(crate) residency_seen: world_lod_residency::Seen,
     /// Pictures the game asked to capture after the next drawn frame.
     screenshot_queue: Vec<crate::screenshot::Screenshot>,
     /// Background screenshots written (or failed) since the game last looked.
@@ -1455,6 +1461,7 @@ pub struct World {
     occlusion_stats: OcclusionStats,
     tone_map: ToneMap,
     grass: f32,
+    // Feed it frames only via World::watching_tuner.
     auto_tune: Option<crate::quality::AutoTune>,
     /// How many times the world was reset ([`World::reset`]); the renderer
     /// drops the old scene's GPU copies when it changes.
@@ -1627,10 +1634,12 @@ impl Default for World {
             hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
             lod_members: HashMap::new(),
-            parked_meshes: HashMap::new(),
+            level_copies: world_level_copies::LevelCopies::new(),
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
             residency_wait: 0,
+            levels_coming: false,
+            residency_seen: Default::default(),
             screenshot_queue: Vec::new(),
             screenshots_written: Vec::new(),
             close_request: None,

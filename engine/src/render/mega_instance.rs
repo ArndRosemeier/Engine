@@ -127,6 +127,12 @@ pub(crate) struct MegaPool {
     live: u64,
 }
 
+/// Instances a pool of `capacity` grows to: small pools double, big ones
+/// (tens of megabytes, and there are two buffers of them) add a quarter.
+fn grown(capacity: u64) -> u64 {
+    capacity + (capacity / 4).max(capacity.min(1 << 16))
+}
+
 impl MegaPool {
     pub fn new(initial_capacity: u32, max_capacity: u32) -> Self {
         let max_capacity = u64::from(max_capacity.max(1));
@@ -159,7 +165,7 @@ impl MegaPool {
     /// Allocate or resize `id`'s contiguous slice to hold at least `capacity`
     /// instances. Reuses the existing slice in place when its capacity already
     /// matches `capacity`. When the free space is too broken up, the backing
-    /// buffers grow (amortized doubling) or, where doubling would pass the
+    /// buffers grow ([`grown`]) or, where growing would pass the
     /// device limit, every slice is repacked tightly. `None` (and nothing
     /// changed) when all slices together cannot fit under the limit.
     pub fn allocate_or_resize(
@@ -184,10 +190,8 @@ impl MegaPool {
         let (range, change) = match self.alloc.alloc(wanted) {
             Some(r) => (r, PoolChange::Fits),
             None if self.alloc.capacity + wanted <= self.max_capacity => {
-                let new_cap = (self.alloc.capacity * 2)
+                let new_cap = grown(self.alloc.capacity)
                     .max(self.alloc.capacity + wanted)
-                    .checked_next_power_of_two()
-                    .expect("mega instance pool capacity overflow")
                     .min(self.max_capacity);
                 self.alloc.grow(new_cap);
                 let r = self
@@ -197,9 +201,7 @@ impl MegaPool {
                 (r, PoolChange::Grow(to_u32(new_cap)))
             }
             None => {
-                let new_cap = (others + wanted)
-                    .checked_next_power_of_two()
-                    .expect("mega instance pool capacity overflow")
+                let new_cap = grown(others + wanted)
                     .max(self.alloc.capacity)
                     .min(self.max_capacity);
                 let moves = self.repack(new_cap);
@@ -1995,6 +1997,11 @@ mod tests {
         assert_eq!(pool.len(), 1);
         assert_eq!(pool.slice(EntityId::test(5)), None);
         assert_eq!(pool.slice(EntityId::test(4)), Some(d));
+    }
+
+    #[test]
+    fn big_pools_grow_by_a_quarter() {
+        assert_eq!([64, 1 << 16, 1 << 19].map(grown), [128, 1 << 17, 655_360]);
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod decals;
 pub(crate) mod frustum;
 mod fx_lines_gpu;
 mod fx_volumes_gpu;
-mod geometry;
+pub(crate) mod geometry;
 mod gi;
 #[cfg(all(not(target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod gpu_checkpoints;
@@ -33,7 +33,6 @@ mod occlusion;
 mod particle_sort;
 mod particles_gpu;
 mod pipeline;
-pub(crate) mod surface_palette;
 pub(crate) use ground_paint::SWARD_GONE_AT;
 pub(crate) use particles_gpu::PARTICLE_SPACE_LIMIT;
 pub(crate) use pipeline::{lit_shader_source, CUSTOM_CODE_MARK};
@@ -51,12 +50,34 @@ mod skinned;
 mod sky_pipeline;
 mod ssao;
 mod stencil;
+pub(crate) mod stored_mesh;
+pub(crate) mod surface_rows;
 pub(crate) mod taa;
 mod terrain_pipeline;
 mod terrain_shadow;
 pub(crate) mod texcomp;
 mod uploads;
 mod voxel_terrain;
+
+/// How full the geometry pages are, for the memory report: per kind of group
+/// the used and held MiB.
+pub(crate) fn room_report(rooms: &[geometry::PageRoom; 3]) -> String {
+    let mib = |b: u64| b >> 20;
+    ["shared", "by place", "close-ups"]
+        .iter()
+        .zip(rooms)
+        .map(|(name, r)| {
+            format!(
+                "{name} {}/{} in {} pages of {} groups",
+                mib(r.used),
+                mib(r.held),
+                r.pages,
+                r.groups
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// The `top` largest groups of live buffers and textures by label, for the
 /// `gpu memory` log line: "tex shadow-map 256 MiB (1), buf mesh-arena ...".

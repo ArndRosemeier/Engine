@@ -27,36 +27,96 @@ pub(crate) struct GroundMesh {
     nz: usize,
     /// `refs[starts[c]..starts[c + 1]]` are the faces over cell `c`.
     starts: Vec<u32>,
-    refs: Vec<u32>,
-    tris: Vec<[Vec3; 3]>,
+    refs: Refs,
+    /// The faces' corners, counted in `step` from `base`: half the size of
+    /// floats (a town's walkable meshes are hundreds). Read through `face`.
+    corners: Vec<[[u16; 3]; 3]>,
+    /// On whole steps, and a step is a power of two: corners on round
+    /// numbers come back as they were, and no mesh of 60 m is off by more
+    /// than half a millimetre. Faces that meet still meet.
+    base: Vec3,
+    step: Vec3,
+}
+
+/// Face numbers, in two bytes where the mesh has few enough faces.
+#[derive(Debug)]
+enum Refs {
+    Short(Vec<u16>),
+    Long(Vec<u32>),
+}
+
+impl Refs {
+    fn new(refs: Vec<u32>, faces: usize) -> Self {
+        if faces <= 1 << 16 {
+            Self::Short(refs.into_iter().map(|r| r as u16).collect())
+        } else {
+            Self::Long(refs)
+        }
+    }
+
+    fn at(&self, i: usize) -> usize {
+        match self {
+            Self::Short(r) => r[i] as usize,
+            Self::Long(r) => r[i] as usize,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Short(r) => r.capacity() * 2,
+            Self::Long(r) => r.capacity() * 4,
+        }
+    }
+}
+
+/// The corners of `tris` as whole steps from a base: (base, step, corners).
+fn pack_corners(tris: &[[Vec3; 3]]) -> (Vec3, Vec3, Vec<[[u16; 3]; 3]>) {
+    let points = || tris.iter().flatten();
+    let lo = points().fold(Vec3::INFINITY, |a, p| a.min(*p));
+    let hi = points().fold(Vec3::NEG_INFINITY, |a, p| a.max(*p));
+    // Two steps to spare: one for the base's rounding, one for a corner's.
+    // Each axis its own: a wide, flat land keeps its heights fine.
+    let finest = ((hi - lo) / 65_533.0).max(Vec3::splat(1.0 / 65_536.0));
+    let step = Vec3::from_array(finest.to_array().map(|f| f.log2().ceil().exp2()));
+    let base = (lo / step).floor() * step;
+    let corner = |p: Vec3| ((p - base) / step).round().to_array().map(|v| v as u16);
+    (base, step, tris.iter().map(|t| t.map(corner)).collect())
 }
 
 impl GroundMesh {
     /// Bytes held.
     pub(crate) fn bytes(&self) -> usize {
-        self.starts.capacity() * 4 + self.refs.capacity() * 4 + self.tris.capacity() * 36
+        self.starts.capacity() * 4 + self.refs.bytes() + self.corners.capacity() * 18
     }
 
     /// The upward faces of `mesh`; `None` if it has none.
     pub(crate) fn build(mesh: &BuiltMesh) -> Option<Self> {
+        Self::of(&mesh.positions, &mesh.indices)
+    }
+
+    /// As [`Self::build`], from a mesh's points and triangles.
+    pub(crate) fn of(positions: &[Vec3], indices: &[u32]) -> Option<Self> {
         let mut tris = Vec::new();
-        for ix in mesh.indices.chunks_exact(3) {
-            let Some(t) = ix
-                .iter()
-                .map(|&i| mesh.positions.get(i as usize).copied())
-                .collect::<Option<Vec<Vec3>>>()
-            else {
+        for ix in indices.chunks_exact(3) {
+            let at = |k: usize| positions.get(ix[k] as usize).copied();
+            let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) else {
                 continue;
             };
+            let t = [a, b, c];
             let n = (t[1] - t[0]).cross(t[2] - t[0]);
             let len = n.length();
             if len.is_nan() || len <= 1e-12 || n.y < UP * len {
                 continue;
             }
-            tris.push([t[0], t[1], t[2]]);
+            tris.push(t);
         }
         if tris.is_empty() {
             return None;
+        }
+        // The grid is laid over the corners as they will be read.
+        let (base, step, corners) = pack_corners(&tris);
+        for (t, c) in tris.iter_mut().zip(&corners) {
+            *t = unpack(c, base, step);
         }
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for t in &tris {
@@ -118,9 +178,15 @@ impl GroundMesh {
             nx,
             nz,
             starts,
-            refs,
-            tris,
+            refs: Refs::new(refs, tris.len()),
+            corners,
+            base,
+            step,
         })
+    }
+
+    fn face(&self, k: usize) -> [Vec3; 3] {
+        unpack(&self.corners[k], self.base, self.step)
     }
 
     /// The highest face over (x, z) whose height there lies in `lo..=hi`.
@@ -132,8 +198,8 @@ impl GroundMesh {
         }
         let c = cz as usize * self.nx + cx as usize;
         let mut best: Option<f32> = None;
-        for &k in &self.refs[self.starts[c] as usize..self.starts[c + 1] as usize] {
-            let Some(y) = height_on(&self.tris[k as usize], x, z) else {
+        for i in self.starts[c] as usize..self.starts[c + 1] as usize {
+            let Some(y) = height_on(&self.face(self.refs.at(i)), x, z) else {
                 continue;
             };
             if y >= lo && y <= hi && best.is_none_or(|b| y > b) {
@@ -142,6 +208,10 @@ impl GroundMesh {
         }
         best
     }
+}
+
+fn unpack(corners: &[[u16; 3]; 3], base: Vec3, step: Vec3) -> [Vec3; 3] {
+    corners.map(|c| base + Vec3::from_array(c.map(f32::from)) * step)
 }
 
 /// Height of triangle `t` over (x, z), if (x, z) lies on it (edges
@@ -207,6 +277,34 @@ mod tests {
     use super::*;
     use crate::color::rgb;
     use crate::mesh::Mesh;
+
+    #[test]
+    fn short_corners_keep_round_numbers_and_stay_within_half_a_millimetre() {
+        let face = |o: Vec3| {
+            [
+                o,
+                o + Vec3::new(0.0, 0.25, 7.5),
+                o + Vec3::new(9.5, 1.0, 0.0),
+            ]
+        };
+        let odd = Vec3::new(20.123_457, 3.333_3, -25.987_6);
+        let tris = [face(Vec3::new(-30.0, 2.5, -30.0)), face(odd)];
+        let (base, step, corners) = pack_corners(&tris);
+        assert_eq!(unpack(&corners[0], base, step), tris[0]);
+        for (a, b) in unpack(&corners[1], base, step).iter().zip(&tris[1]) {
+            assert!((*a - *b).abs().max_element() <= 0.000_5, "{a} {b}");
+        }
+        // A land kilometres wide keeps its heights as fine.
+        let wide = [[
+            Vec3::ZERO,
+            Vec3::new(0.0, 12.345_6, 4096.0),
+            Vec3::new(4096.0, 0.3, 0.0),
+        ]];
+        let (base, step, corners) = pack_corners(&wide);
+        for (a, b) in unpack(&corners[0], base, step).iter().zip(&wide[0]) {
+            assert!((a.y - b.y).abs() <= 0.000_5, "{a} {b}");
+        }
+    }
 
     #[test]
     fn finds_the_top_of_a_box_and_skips_its_walls() {

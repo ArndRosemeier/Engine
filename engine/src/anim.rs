@@ -4,8 +4,9 @@ use crate::error::{EngineError, EngineResult};
 use crate::limits::EngineLimits;
 use crate::mesh::{AlbedoMap, MaterialMaps};
 use crate::model::{apply_alpha_mode, image_to_albedo, material_maps, morph_deltas};
+use crate::shared::Shared;
 use glam::{Mat4, Quat, Vec3, Vec4};
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -49,13 +50,13 @@ impl Skeleton {
 
 #[derive(Clone, Debug)]
 pub struct SkinMesh {
-    pub positions: Vec<Vec3>,
-    pub normals: Vec<Vec3>,
-    pub colors: Vec<Vec4>,
-    pub uvs: Vec<[f32; 2]>,
-    pub joints: Vec<[u16; 4]>,
-    pub weights: Vec<[f32; 4]>,
-    pub indices: Vec<u32>,
+    pub positions: Shared<Vec3>,
+    pub normals: Shared<Vec3>,
+    pub colors: Shared<Vec4>,
+    pub uvs: Shared<[f32; 2]>,
+    pub joints: Shared<[u16; 4]>,
+    pub weights: Shared<[f32; 4]>,
+    pub indices: Shared<u32>,
     /// From glTF material `doubleSided`.
     pub double_sided: bool,
     /// Per-primitive `baseColorTexture`, if the glTF has one.
@@ -74,7 +75,7 @@ pub struct SkinMesh {
     /// stays beyond the limbs and the layers under it (outer layers
     /// further). Empty for a mesh that is not loose cloth. Set by dressing
     /// ([`crate::dress`]).
-    pub push: Vec<[f32; 2]>,
+    pub push: Shared<[f32; 2]>,
 }
 
 impl SkinMesh {
@@ -83,6 +84,7 @@ impl SkinMesh {
     /// normals. Use while loading an asset, before sharing it with the world.
     pub fn limit_texture_size(&mut self, max_side: u32) {
         crate::render::material::limit_maps(&mut self.albedo, &mut self.maps, max_side);
+        crate::mesh::pack_maps(&mut self.albedo, Some(&mut self.maps));
     }
 
     /// The mesh's normals with the unusable ones repaired: a vertex whose
@@ -97,7 +99,7 @@ impl SkinMesh {
         if self.normals.len() == count && !self.normals.iter().any(bad) {
             return std::borrow::Cow::Borrowed(&self.normals);
         }
-        let mut out = self.normals.clone();
+        let mut out = self.normals.to_vec();
         out.resize(count, Vec3::ZERO);
         let mut face = vec![Vec3::ZERO; count];
         for tri in self.indices.chunks_exact(3) {
@@ -139,23 +141,34 @@ pub struct MeshMorph {
     /// Index into [`AnimatedModel::morph_targets`].
     pub target: usize,
     /// The vertices it moves (indices into the mesh's vertex arrays).
-    pub vertices: Vec<u32>,
+    pub vertices: Shared<u32>,
     /// Position offset of each of those vertices.
-    pub positions: Vec<Vec3>,
+    pub positions: Shared<Vec3>,
     /// Normal offset of each (empty: normals stay).
-    pub normals: Vec<Vec3>,
+    pub normals: Shared<Vec3>,
+}
+
+impl MeshMorph {
+    /// Puts its lists in a temporary file until somebody needs them
+    /// ([`Shared::put_away`]): a face's shapes are tens of megabytes, read
+    /// when its model goes to the card and never again.
+    pub fn put_away(&mut self) {
+        self.vertices.put_away();
+        self.positions.put_away();
+        self.normals.put_away();
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Vec3Track {
-    pub times: Vec<f32>,
-    pub values: Vec<Vec3>,
+    pub times: Shared<f32>,
+    pub values: Shared<Vec3>,
 }
 
 #[derive(Clone, Debug)]
 pub struct QuatTrack {
-    pub times: Vec<f32>,
-    pub values: Vec<Quat>,
+    pub times: Shared<f32>,
+    pub values: Shared<Quat>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -170,7 +183,7 @@ pub struct AnimationClip {
     pub name: String,
     pub duration: f32,
     /// Per skeleton joint index.
-    pub channels: Vec<JointChannels>,
+    pub channels: Shared<JointChannels>,
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +366,22 @@ impl AnimatedModel {
         }
     }
 
+    /// Keeps what is only read when the model goes to the card out of the
+    /// way: its maps compressed (see [`crate::mesh::MapBytes::pack`]), its
+    /// colours, texture coordinates and morphs put away. Call it, off the main thread, on a finished
+    /// model with new maps (a baked skin, a tinted garment) or changed
+    /// morphs. Loading a model and `limit_texture_size` do their part too.
+    pub fn pack(&mut self) {
+        for mesh in &mut self.meshes {
+            crate::mesh::pack_maps(&mut mesh.albedo, Some(&mut mesh.maps));
+            mesh.colors.put_away();
+            mesh.uvs.put_away();
+            for morph in &mut mesh.morphs {
+                morph.put_away();
+            }
+        }
+    }
+
     /// Adds the skinned meshes of `part` (a garment, a piece of armour, a
     /// cloak made for this skeleton) to this model, bound to this model's
     /// joints by name; returns how many meshes it added. `part` must be
@@ -415,7 +444,8 @@ impl AnimatedModel {
         let mut added = 0;
         for mesh in &part.meshes {
             let mut m = mesh.clone();
-            for (js, ws) in m.joints.iter_mut().zip(&m.weights) {
+            let mut joints = mesh.joints.to_vec();
+            for (js, ws) in joints.iter_mut().zip(&mesh.weights) {
                 for k in 0..4 {
                     if ws[k] <= 0.0 {
                         js[k] = 0;
@@ -432,6 +462,10 @@ impl AnimatedModel {
                         }
                     }
                 }
+            }
+            // (A part on its own skeleton keeps its list: every wearer shares it.)
+            if mesh.joints != joints {
+                m.joints = joints.into();
             }
             for morph in &mut m.morphs {
                 morph.target = targets.get(morph.target).copied().unwrap_or(morph.target);
@@ -2552,14 +2586,17 @@ fn load_animated_document(
                 morphs.retain(|m| !m.vertices.is_empty());
             }
 
+            for m in &mut morphs {
+                m.put_away();
+            }
             meshes.push(SkinMesh {
-                positions: out_pos,
-                normals: out_nrm,
-                colors: out_col,
-                uvs,
-                joints,
-                weights,
-                indices,
+                positions: out_pos.into(),
+                normals: out_nrm.into(),
+                colors: out_col.into(),
+                uvs: uvs.into(),
+                joints: joints.into(),
+                weights: weights.into(),
+                indices: indices.into(),
                 double_sided: primitive.material().double_sided(),
                 albedo,
                 maps: material_maps(&primitive.material(), images)?,
@@ -2573,7 +2610,7 @@ fn load_animated_document(
                     .or(mesh.name())
                     .unwrap_or_default()
                     .to_string(),
-                push: vec![],
+                push: Default::default(),
             });
         }
     }
@@ -2585,6 +2622,7 @@ fn load_animated_document(
     }
 
     let mut clips = Vec::new();
+    let mut times: HashMap<usize, Shared<f32>> = HashMap::new();
     for animation in document.animations() {
         let name = animation
             .name()
@@ -2599,10 +2637,17 @@ fn load_animated_document(
                 continue;
             };
             let reader = channel.reader(|buffer| Some(buffers[buffer.index()].0.as_slice()));
-            let inputs: Vec<f32> = reader
-                .read_inputs()
-                .ok_or_else(|| EngineError::Model(format!("clip '{name}' missing sampler inputs")))?
-                .collect();
+            // The joints of a clip mostly name one list of key times: it is
+            // read once and shared.
+            let inputs = match times.entry(channel.sampler().input().index()) {
+                Entry::Occupied(had) => had.get().clone(),
+                Entry::Vacant(new) => {
+                    let read = reader.read_inputs().ok_or_else(|| {
+                        EngineError::Model(format!("clip '{name}' missing sampler inputs"))
+                    })?;
+                    new.insert(read.collect()).clone()
+                }
+            };
             if let Some(&t) = inputs.last() {
                 duration = duration.max(t);
             }
@@ -2628,7 +2673,7 @@ fn load_animated_document(
                     }
                     channels[joint_i].translation = Some(Vec3Track {
                         times: inputs,
-                        values: outputs,
+                        values: outputs.into(),
                     });
                 }
                 gltf::animation::Property::Rotation => {
@@ -2697,7 +2742,7 @@ fn load_animated_document(
                     }
                     channels[joint_i].rotation = Some(QuatTrack {
                         times: inputs,
-                        values: outputs,
+                        values: outputs.into(),
                     });
                 }
                 gltf::animation::Property::Scale => {
@@ -2720,7 +2765,7 @@ fn load_animated_document(
                     }
                     channels[joint_i].scale = Some(Vec3Track {
                         times: inputs,
-                        values: outputs,
+                        values: outputs.into(),
                     });
                 }
                 gltf::animation::Property::MorphTargetWeights => {}
@@ -2730,7 +2775,7 @@ fn load_animated_document(
         clips.push(AnimationClip {
             name,
             duration: duration.max(0.001),
-            channels,
+            channels: channels.into(),
         });
     }
 
@@ -2796,6 +2841,7 @@ fn validate_morphs(model: &AnimatedModel) -> EngineResult<()> {
                 return bad("needs one position (and normal) offset per vertex");
             }
             if m.vertices
+                .read()
                 .iter()
                 .any(|&v| v as usize >= mesh.positions.len())
             {
@@ -2997,7 +3043,7 @@ pub(crate) mod tests {
         ));
         // A fourth vertex in no face, and two in the face without a normal.
         mesh.positions.push(Vec3::ONE);
-        mesh.normals = vec![Vec3::ZERO, Vec3::splat(f32::NAN), Vec3::X, Vec3::ZERO];
+        mesh.normals = vec![Vec3::ZERO, Vec3::splat(f32::NAN), Vec3::X, Vec3::ZERO].into();
         assert_eq!(mesh.unusable_normals(), 3);
         let sound = mesh.sound_normals();
         assert_eq!(sound.len(), 4);
@@ -3018,19 +3064,19 @@ pub(crate) mod tests {
                 root_transforms: vec![Mat4::IDENTITY],
             },
             meshes: vec![SkinMesh {
-                positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
-                normals: vec![Vec3::Z; 3],
-                colors: vec![Vec4::ONE; 3],
-                uvs: vec![[0.0, 0.0]; 3],
-                joints: vec![[0; 4]; 3],
-                weights: vec![[1.0, 0.0, 0.0, 0.0]; 3],
-                indices: vec![0, 1, 2],
+                positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y].into(),
+                normals: vec![Vec3::Z; 3].into(),
+                colors: vec![Vec4::ONE; 3].into(),
+                uvs: vec![[0.0, 0.0]; 3].into(),
+                joints: vec![[0; 4]; 3].into(),
+                weights: vec![[1.0, 0.0, 0.0, 0.0]; 3].into(),
+                indices: vec![0, 1, 2].into(),
                 double_sided: false,
                 albedo: None,
                 maps: Default::default(),
                 morphs,
                 material: String::new(),
-                push: vec![],
+                push: Default::default(),
             }],
             clips: Vec::new(),
             bind_local: vec![(Vec3::ZERO, Quat::IDENTITY, Vec3::ONE)],
@@ -3044,9 +3090,9 @@ pub(crate) mod tests {
     fn morph_weights_start_at_zero_and_are_validated() {
         let blink = MeshMorph {
             target: 1,
-            vertices: vec![2],
-            positions: vec![Vec3::new(0.0, -0.01, 0.0)],
-            normals: vec![],
+            vertices: vec![2].into(),
+            positions: vec![Vec3::new(0.0, -0.01, 0.0)].into(),
+            normals: vec![].into(),
         };
         let mut a = Animator::new(Arc::new(morph_model(
             vec![blink.clone()],
@@ -3061,7 +3107,7 @@ pub(crate) mod tests {
         // A morph naming a missing target, or a missing vertex, is refused.
         assert!(Animator::new(Arc::new(morph_model(vec![blink.clone()], &["smile"]))).is_err());
         let far = MeshMorph {
-            vertices: vec![3],
+            vertices: vec![3].into(),
             ..blink.clone()
         };
         assert!(Animator::new(Arc::new(morph_model(vec![far], &["smile", "blink"]))).is_err());
@@ -3085,7 +3131,7 @@ pub(crate) mod tests {
         body.clips.push(AnimationClip {
             name: "idle".into(),
             duration: 2.0,
-            channels: vec![JointChannels::default(), JointChannels::default()],
+            channels: vec![JointChannels::default(), JointChannels::default()].into(),
         });
         let mut garment = morph_model(Vec::new(), &[]);
         garment.skeleton.joint_names = vec!["arm".into(), "root".into()];
@@ -3097,7 +3143,7 @@ pub(crate) mod tests {
         garment.skeleton.joint_node_indices = vec![0, 1];
         garment.skeleton.root_transforms = vec![Mat4::IDENTITY; 2];
         // Vertex 0 on the garment's joint 0 (its `arm`), the rest on `root`.
-        garment.meshes[0].joints = vec![[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
+        garment.meshes[0].joints = vec![[0, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0]].into();
         (body, garment)
     }
 
@@ -3228,7 +3274,7 @@ pub(crate) mod tests {
         // First primitive: vertices 0..3, the target moves vertex 1.
         let a = &model.meshes[0].morphs;
         assert_eq!(a.len(), 1);
-        assert_eq!((a[0].target, a[0].vertices.clone()), (0, vec![1]));
+        assert_eq!((a[0].target, a[0].vertices.to_vec()), (0, vec![1]));
         assert_eq!(a[0].positions, vec![Vec3::new(0.0, 0.5, 0.0)]);
         // Second primitive keeps vertices 3..6 as 0..3: old vertex 4 is now 1.
         let b = &model.meshes[1].morphs;
@@ -3416,36 +3462,40 @@ pub(crate) mod tests {
             channels: vec![
                 JointChannels {
                     translation: Some(Vec3Track {
-                        times: vec![0.0, 0.3, 1.0],
+                        times: vec![0.0, 0.3, 1.0].into(),
                         values: vec![
                             Vec3::ZERO,
                             Vec3::new(0.2, 0.1, 0.0),
                             Vec3::new(0.0, 0.0, 0.4),
-                        ],
+                        ]
+                        .into(),
                     }),
                     rotation: Some(QuatTrack {
-                        times: vec![0.0, 0.5, 1.0],
-                        values: vec![Quat::IDENTITY, Quat::from_rotation_y(angle), Quat::IDENTITY],
+                        times: vec![0.0, 0.5, 1.0].into(),
+                        values: vec![Quat::IDENTITY, Quat::from_rotation_y(angle), Quat::IDENTITY]
+                            .into(),
                     }),
                     scale: None,
                 },
                 JointChannels {
                     translation: Some(Vec3Track {
-                        times: vec![0.0, 1.0],
-                        values: vec![Vec3::Y, Vec3::new(0.0, 1.2, 0.1)],
+                        times: vec![0.0, 1.0].into(),
+                        values: vec![Vec3::Y, Vec3::new(0.0, 1.2, 0.1)].into(),
                     }),
                     rotation: Some(QuatTrack {
-                        times: vec![0.0, 0.25, 0.75, 1.0],
+                        times: vec![0.0, 0.25, 0.75, 1.0].into(),
                         values: vec![
                             Quat::IDENTITY,
                             Quat::from_rotation_x(angle * 0.5),
                             Quat::from_rotation_x(-angle * 0.5),
                             Quat::IDENTITY,
-                        ],
+                        ]
+                        .into(),
                     }),
                     scale: None,
                 },
-            ],
+            ]
+            .into(),
         };
         let model = Arc::new(AnimatedModel {
             meshes: Vec::new(),

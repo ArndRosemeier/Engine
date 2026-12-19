@@ -2449,19 +2449,19 @@ mod tests {
     fn hanging_strip_model() -> (AnimatedModel, Vec<Layered>) {
         // Backing body plane at z = 0, normal +Z.
         let mut body = SkinMesh {
-            positions: vec![],
-            normals: vec![],
-            colors: vec![],
-            uvs: vec![],
-            joints: vec![],
-            weights: vec![],
-            indices: vec![],
+            positions: vec![].into(),
+            normals: vec![].into(),
+            colors: vec![].into(),
+            uvs: vec![].into(),
+            joints: vec![].into(),
+            weights: vec![].into(),
+            indices: vec![].into(),
             double_sided: false,
             albedo: None,
             maps: MaterialMaps::default(),
             morphs: vec![],
             material: "skin".into(),
-            push: vec![],
+            push: Default::default(),
         };
         let (cols, rows) = (6usize, 8usize);
         for r in 0..=rows {
@@ -2489,7 +2489,7 @@ mod tests {
         // Cloth strip at z = 0.04 (top row r=0 pinned free=0, lower rows free=1).
         let mut cloth = body.clone();
         cloth.material = "cloth".into();
-        cloth.push = Vec::with_capacity(cloth.positions.len());
+        cloth.push = Vec::with_capacity(cloth.positions.len()).into();
         for r in 0..=rows {
             for c in 0..=cols {
                 let idx = r * (cols + 1) + c;
@@ -2515,16 +2515,18 @@ mod tests {
                     JointChannels::default(),
                     JointChannels {
                         rotation: Some(QuatTrack {
-                            times: vec![0.0, 0.5, 1.0],
+                            times: vec![0.0, 0.5, 1.0].into(),
                             values: vec![
                                 Quat::IDENTITY,
                                 Quat::from_rotation_x(-35f32.to_radians()),
                                 Quat::IDENTITY,
-                            ],
+                            ]
+                            .into(),
                         }),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
             }],
             bind_local: vec![
                 (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),
@@ -2657,19 +2659,19 @@ mod tests {
 
     fn cylindrical_skirt_model(cols: usize, rows: usize) -> (AnimatedModel, Vec<Layered>) {
         let mut body = SkinMesh {
-            positions: vec![],
-            normals: vec![],
-            colors: vec![],
-            uvs: vec![],
-            joints: vec![],
-            weights: vec![],
-            indices: vec![],
+            positions: vec![].into(),
+            normals: vec![].into(),
+            colors: vec![].into(),
+            uvs: vec![].into(),
+            joints: vec![].into(),
+            weights: vec![].into(),
+            indices: vec![].into(),
             double_sided: false,
             albedo: None,
             maps: MaterialMaps::default(),
             morphs: vec![],
             material: "skin".into(),
-            push: vec![],
+            push: Default::default(),
         };
         for r in 0..=rows {
             for c in 0..=cols {
@@ -2695,7 +2697,7 @@ mod tests {
         }
         let mut skirt = body.clone();
         skirt.material = "skirt".into();
-        skirt.push = Vec::with_capacity(skirt.positions.len());
+        skirt.push = Vec::with_capacity(skirt.positions.len()).into();
         for r in 0..=rows {
             for c in 0..=cols {
                 let idx = r * (cols + 1) + c;
@@ -2779,16 +2781,18 @@ mod tests {
                     JointChannels::default(),
                     JointChannels {
                         rotation: Some(QuatTrack {
-                            times: vec![0.0, 0.5, 1.0],
+                            times: vec![0.0, 0.5, 1.0].into(),
                             values: vec![
                                 Quat::IDENTITY,
                                 Quat::from_rotation_x(-30f32.to_radians()),
                                 Quat::IDENTITY,
-                            ],
+                            ]
+                            .into(),
                         }),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
             }],
             bind_local: vec![
                 (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),

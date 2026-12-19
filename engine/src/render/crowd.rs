@@ -309,6 +309,7 @@ fn vs_shadow(v: VsIn) -> @builtin(position) vec4<f32> {
 /// The baked clips of one model: rows of `joints * 3` texels per frame.
 pub(crate) struct Bake {
     pub width: u32,
+    /// Empty once they are on the card (a town's crowds held 150 MB here).
     pub rows: Vec<[f32; 4]>,
     /// First row and frame count of idle and walk.
     pub clips: Vec<(u32, u32)>,
@@ -505,6 +506,11 @@ pub(crate) struct CrowdGpu {
     preps: crate::parallel::Beside<CrowdKey, CrowdPrep>,
     scratch: Vec<CrowdInstanceRaw>,
     motion_scratch: Vec<CrowdMotionRaw>,
+}
+
+/// The baked bones as half floats.
+fn half_rows(rows: &[[f32; 4]]) -> Vec<[u16; 4]> {
+    rows.iter().map(|r| crate::mesh::half4(*r)).collect()
 }
 
 impl CrowdGpu {
@@ -768,7 +774,7 @@ impl CrowdGpu {
                     continue;
                 }
                 let CrowdPrep {
-                    bake,
+                    mut bake,
                     vertices,
                     bounds,
                 } = self.preps.take(&key).expect("ready");
@@ -785,13 +791,16 @@ impl CrowdGpu {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba32Float,
+                        // Half floats: crowds are bodies a few metres across
+                        // (a millimetre off at the hand), seen from afar.
+                        format: wgpu::TextureFormat::Rgba16Float,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
                     },
                     wgpu::util::TextureDataOrder::LayerMajor,
-                    bytemuck::cast_slice(&bake.rows),
+                    bytemuck::cast_slice(&half_rows(&bake.rows)),
                 );
+                bake.rows = Vec::new();
                 let anim_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("crowd-anim"),
                     layout: &self.anim_layout,

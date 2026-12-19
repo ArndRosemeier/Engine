@@ -175,16 +175,24 @@ and `prepare()` them there, then hand them over with
 distant city's skyline, say) come in without a hitch, and cross-fade between
 levels and out at the last distance like any LOD set.
 
-**Close-ups off the graphics card while nobody is near:** a big one-off model
-whose close-up level is heavy (a town's buildings: tens of thousands of
-vertices each, drawn within 140 m) can let that level leave the card while
-the camera is far: `world.set_lod_detail_unload(id, true)?`. Every level but
-the last goes off past 2.5 times its distance and comes back from 2 times it,
-packed on a background thread first, so a walk away from a big town gives its
-video memory back. The mesh stays in the world (feet still stand on it); until
-a level is back its instances draw with the next level. Town pieces
-(`settlement::draw`) have it on; `world.lod_parked()` counts what is off the
-card, and the game's `gpu memory` log line shows it.
+**Models off the graphics card while nobody is near:** the levels of a LOD
+set can leave the card while the camera is far from every instance:
+`world.set_lod_detail_unload(id, true)?`. A level goes off 1.65 times its
+distance away (at most 160 m past it) and comes back at 1.4 times it (at
+most 100 m before it), packed on a background thread first, so a walk away
+from a big town gives its video memory back. The last level leaves too if it
+ends somewhere and has a thousand vertices or more. The mesh stays in the
+world (feet still stand on it); until a level is back its instances draw
+with the next one, and the last level, for which nothing stands in, is back
+in the very frame that needs it (after a jump, or when the set gets new
+places). Behind a loading screen with an upload budget,
+`world.loading_uploads_pending()` waits for the close-ups too. A set whose
+places are taken away stays on the card for some ten seconds. In a world that lets go of its meshes after the upload
+(`world.set_cpu_meshes(CpuMeshes::Release)`) it is on by itself for every set
+of a thousand vertices or more that gets places, so a dungeon kilometres
+away costs the card nothing; `set_lod_detail_unload(id, false)` keeps one
+there. `world.lod_parked()` counts what is off the card, and the game's
+`gpu memory` log line shows it.
 
 **Lights that switch with the hour:** put emissive surfaces on a glow channel
 (`SurfaceMaterial { emission: 1.2, ..SurfaceMaterial::DEFAULT }.on_glow_channel(3)`)
@@ -2295,8 +2303,8 @@ over a few frames. Worth it at 4K, where the GPU time per pixel dominates.
 With `set_target_fps` the scale moves by itself: frames that run slow step it
 down (to `set_min_render_scale`, default 0.67) before anything else is
 traded, and room to spare steps it back up, one step at a time and only
-where the frame rate would still hold. The scale set here is the most it
-draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
+where the frame rate would still hold. Frames behind a loading screen don't
+count. The scale set here is the most it draws at. The hitch log's `gpu_draw` line shows `render_scale=`.
 
 #### Adaptive memory and texture resolution
 
@@ -2309,7 +2317,7 @@ These are estimates. Driver allocations, compression, sharing and in-flight work
 can change the actual cost.
 
 - Houses and other sets with `set_lod_detail_unload` keep less unused detail
-  in memory as pressure rises. The last level stays available throughout.
+  in memory as pressure rises.
 - From `Tight` onwards, streamed terrain can halve the cell count on each axis
   of outer tiles (quadtree levels 2 and higher). The old tile covers the area
   until its replacement arrives. Nearby voxels and collision stay unchanged.
@@ -2526,20 +2534,35 @@ bundles and shadow views that baked its buffers in are recorded anew, so
 its memory really leaves; `gpu_pages_live_mib` in the census counts the
 pages still alive anywhere and should match `gpu_geometry_mib`.
 
-Mesh memory is kept small on its own: vertices lie on the GPU in 60 bytes
-(normals as 16-bit fractions, colours as half floats; positions, texture
-coordinates and the per-card wind, random and seed values at full
-precision). The rest of a vertex's surface (roughness, noise scale,
-orientation, profile, cover and overlay), which is the same over whole
-parts of a mesh, lies once in a table of surfaces shared by every mesh,
-and the vertex holds its 4-byte number there. A mesh kept in memory for
-coming back to the card holds no spare room, and a point's surface takes
-4 bytes there too. The shared vertex pages hold the meshes of
+Mesh memory is kept small on its own: vertices lie on the GPU in 48 bytes
+(normals as 16-bit fractions, colours as half floats, positions and texture
+coordinates at full precision). A vertex's surface (roughness, strata,
+noise, coverage) is a row in one table that all meshes share, 64 bytes for
+each different surface; a whole town needs a few thousand. The table has
+room for 65,536 different surfaces at once, so don't give every point of a
+mesh a surface of its own. The shared vertex pages hold the meshes of
 one square kilometre each (meshes drawn in many places share their own),
 so when a game despawns a town its pages go back to the device with it
 (a town's LOD sets count as one place too). Buffers and textures are cut
 from blocks of at most 64 MiB, so freed memory goes back to the driver
 instead of keeping a half-used 512 MiB block.
+
+In RAM, a texture map that is finished is kept compressed and once for
+each content (`MapBytes::pack`; `Mesh::prepare`, `limit_texture_size` and
+`AnimatedModel::pack` do it), detailed LOD levels that may leave
+the card are kept compressed for their return, and the lists of an
+`AnimatedModel` are shared by its clones until one is changed
+(`engine::shared::Shared`). So load a model file once and clone it: a clone
+costs next to nothing.
+
+What is only read when a model goes to the card waits in a temporary file
+instead of RAM: the compressed maps, the compressed LOD levels, and a
+character's morphs, colours and texture coordinates (`AnimatedModel::pack`,
+`Shared::put_away`). The system keeps the file in its spare memory as long
+as there is any, and it is gone with the program, crash or not. Reading such
+a list like a `Vec` brings it back to stay; `Shared::read` only looks at it.
+A program that cannot make the file (or `ENGINE_SPILL=0`) keeps the
+compressed copies in RAM.
 
 Finer knobs: `set_shadows`, `set_grass_scale`, `set_ambient_occlusion`, `set_global_illumination`,
 `set_bloom`, `set_tone_map`, `set_haze`, `set_lod_bias`, `set_view_distance`.
@@ -2846,6 +2869,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_GPU_CHECKPOINTS=0` | No GPU checkpoints (NVIDIA Vulkan `VK_NV_device_diagnostic_checkpoints`, on by default where the driver has them): with them a driver reset names the pass the GPU hung in |
 | `ENGINE_NO_DIALOGS=1` | No message box when the engine has to stop (GPU driver reset, a worker thread panicked): for test loops. The crash report (`World::set_crash_reports`, `crash-<time>.txt` in the folder the game runs from by default) is still written |
 | `ENGINE_DXC_DIR=<folder>` | Folder with Microsoft's `dxcompiler.dll` and `dxil.dll`: needed to run on DirectX 12 (`WGPU_BACKEND=dx12`); without it a DirectX 12 start stops with an error naming this. Vulkan needs nothing |
+| `ENGINE_SPILL=0` | Keep the compressed copies of maps, meshes and morphs in RAM instead of a temporary file |
 | `ENGINE_SCREENSHOT=out.png` | Save frame `ENGINE_SCREENSHOT_FRAME` (default 3) to a PNG and exit |
 | `ENGINE_SCREENSHOT_WAIT=1` | Wait for `world.mark_ready()` before counting screenshot frames |
 | `ENGINE_MSAA=4` | 4x MSAA on top of TAA (default 1 while TAA is on: TAA smooths edges and costs 10-15% less at 4K; 4 when `ENGINE_TAA=0`) |
