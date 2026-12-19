@@ -7,6 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.429 (2026-12-19)
+
+- Worlds need far less memory: a mesh point takes 48 bytes on the card instead of 88 and names its surface in a table, maps are packed in RAM, and copies of meshes and maps that are seldom read lie in a temporary file (`ENGINE_SPILL=0` keeps them in RAM). A big town takes about 8 GB instead of 25, and 4 GB on the card instead of 9.
+- In worlds that let go of their meshes, every big LOD set leaves the card when nothing draws it and is back before it is seen (`World::set_lod_detail_unload` still decides for a set).
+- Models share their lists between copies: the lists in `SkinMesh`, `MeshMorph`, `Vec3Track`, `QuatTrack` and `AnimationClip::channels` are now `Shared<T>` instead of `Vec<T>`. Reading is the same; a list you build goes in with `.into()`.
+- Frames behind a loading screen no longer count for `set_target_fps`: games began with short detail distances, and without GI and AO after a long loading.
+
 ## 0.428 (2026-12-19)
 
 - Meshes take about 40 % less video memory: a vertex is 60 bytes instead of 96 (its surface sits once in a shared table of surfaces, the picture stays exactly the same). Mesh copies kept in RAM give back unused room, glTF models of many parts load without copying everything per part, and sounds are kept at half the size (16-bit).
