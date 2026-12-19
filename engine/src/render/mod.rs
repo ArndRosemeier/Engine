@@ -59,6 +59,28 @@ pub(crate) mod texcomp;
 mod uploads;
 mod voxel_terrain;
 
+/// How full the geometry pages are, for the memory report: per kind of group
+/// the used and held MiB of vertices and of indices.
+pub(crate) fn room_report(rooms: &[geometry::PageRoom; 3]) -> String {
+    let mib = |b: u64| b >> 20;
+    ["shared", "by place", "close-ups"]
+        .iter()
+        .zip(rooms)
+        .map(|(name, r)| {
+            format!(
+                "{name} {}/{} + {}/{} in {} pages of {} groups",
+                mib(r.used[0]),
+                mib(r.held[0]),
+                mib(r.used[1]),
+                mib(r.held[1]),
+                r.pages,
+                r.groups
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The `top` largest groups of live buffers and textures by label, for the
 /// `gpu memory` log line: "tex shadow-map 256 MiB (1), buf mesh-arena ...".
 pub(crate) fn live_by_name(top: usize) -> String {

@@ -444,12 +444,6 @@ impl Renderer {
     /// The mesh memory of [`Self::mesh_and_texture_bytes`] by part (bytes):
     /// vertex and index pages, instance pages, the GPU cull's buffers, the
     /// mega-instance pool.
-    /// Bytes of the geometry pages that meshes use (see `mesh_parts`'s
-    /// first part for all the pages hold).
-    pub fn geometry_used(&self) -> u64 {
-        self.arenas.geometry.used_bytes()
-    }
-
     pub fn mesh_parts(&self) -> [u64; 4] {
         [
             self.arenas.geometry.reserved_bytes(),
@@ -459,6 +453,11 @@ impl Renderer {
                 .as_ref()
                 .map_or(0, |m| m.reserved_bytes()),
         ]
+    }
+
+    /// How full the geometry pages are, by kind of group.
+    pub fn geometry_room(&self) -> [super::geometry::PageRoom; 3] {
+        self.arenas.geometry.room()
     }
 
     /// What the driver says this program uses and may use (see
