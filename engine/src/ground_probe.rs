@@ -35,7 +35,7 @@ pub(crate) struct GroundMesh {
     /// numbers come back as they were, and no mesh of 60 m is off by more
     /// than half a millimetre. Faces that meet still meet.
     base: Vec3,
-    step: f32,
+    step: Vec3,
 }
 
 /// Face numbers, in two bytes where the mesh has few enough faces.
@@ -70,13 +70,14 @@ impl Refs {
 }
 
 /// The corners of `tris` as whole steps from a base: (base, step, corners).
-fn pack_corners(tris: &[[Vec3; 3]]) -> (Vec3, f32, Vec<[[u16; 3]; 3]>) {
+fn pack_corners(tris: &[[Vec3; 3]]) -> (Vec3, Vec3, Vec<[[u16; 3]; 3]>) {
     let points = || tris.iter().flatten();
     let lo = points().fold(Vec3::INFINITY, |a, p| a.min(*p));
     let hi = points().fold(Vec3::NEG_INFINITY, |a, p| a.max(*p));
     // Two steps to spare: one for the base's rounding, one for a corner's.
-    let finest = ((hi - lo).max_element() / 65_533.0).max(1.0 / 65_536.0);
-    let step = finest.log2().ceil().exp2();
+    // Each axis its own: a wide, flat land keeps its heights fine.
+    let finest = ((hi - lo) / 65_533.0).max(Vec3::splat(1.0 / 65_536.0));
+    let step = Vec3::from_array(finest.to_array().map(|f| f.log2().ceil().exp2()));
     let base = (lo / step).floor() * step;
     let corner = |p: Vec3| ((p - base) / step).round().to_array().map(|v| v as u16);
     (base, step, tris.iter().map(|t| t.map(corner)).collect())
@@ -209,7 +210,7 @@ impl GroundMesh {
     }
 }
 
-fn unpack(corners: &[[u16; 3]; 3], base: Vec3, step: f32) -> [Vec3; 3] {
+fn unpack(corners: &[[u16; 3]; 3], base: Vec3, step: Vec3) -> [Vec3; 3] {
     corners.map(|c| base + Vec3::from_array(c.map(f32::from)) * step)
 }
 
@@ -292,6 +293,16 @@ mod tests {
         assert_eq!(unpack(&corners[0], base, step), tris[0]);
         for (a, b) in unpack(&corners[1], base, step).iter().zip(&tris[1]) {
             assert!((*a - *b).abs().max_element() <= 0.000_5, "{a} {b}");
+        }
+        // A land kilometres wide keeps its heights as fine.
+        let wide = [[
+            Vec3::ZERO,
+            Vec3::new(0.0, 12.345_6, 4096.0),
+            Vec3::new(4096.0, 0.3, 0.0),
+        ]];
+        let (base, step, corners) = pack_corners(&wide);
+        for (a, b) in unpack(&corners[0], base, step).iter().zip(&wide[0]) {
+            assert!((a.y - b.y).abs() <= 0.000_5, "{a} {b}");
         }
     }
 

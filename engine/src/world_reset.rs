@@ -205,6 +205,7 @@ impl World {
             packing: _,
             remeshed: _,
             residency_wait: _,
+            levels_coming: _,
             residency_seen: _,
             screenshot_queue,
             screenshots_written,

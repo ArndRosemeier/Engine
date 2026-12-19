@@ -54,9 +54,11 @@ impl World {
         }
     }
 
-    /// The preceding covered frame yielded before publishing the scene.
+    /// The preceding covered frame yielded before publishing the scene, or
+    /// close-up meshes are still on their way back to the card after the
+    /// camera was put elsewhere (with an upload budget set).
     pub fn loading_uploads_pending(&self) -> bool {
-        self.loading.uploads_pending
+        self.loading.uploads_pending || (self.loading.upload_budget.is_some() && self.levels_coming)
     }
 
     pub(crate) fn finish_loading_uploads(&mut self, complete: bool) {

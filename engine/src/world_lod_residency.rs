@@ -16,7 +16,8 @@
 //! nothing has to be built again; it is packed for the card on a background
 //! thread before it comes back, so the main thread only copies it. Until a
 //! level is back its instances draw with the next coarser level (after a
-//! teleport, say). The copies themselves are in `world_level_copies.rs`.
+//! teleport, say). The last level, which nothing could stand in for, is
+//! back in the frame that needs it (`World::fill_holes`). The copies themselves are in `world_level_copies.rs`.
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
@@ -26,9 +27,10 @@ use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
 
 /// A level leaves the card once every instance is this many times the
-/// level's distance away (but no more than [`PARK_BEYOND_M`] past it). (Every metre of it counts: in a big town the
-/// close-ups between 1.65 and 2.5 times were half of the graphics memory,
-/// for nothing that is drawn.)
+/// level's distance away (but no more than [`PARK_BEYOND_M`] past it).
+/// (Every metre of it counts: in a big town the close-ups between 1.65
+/// and 2.5 times were half of the graphics memory, for nothing that is
+/// drawn.)
 pub const PARK_AT: f32 = 1.65;
 /// A parked level comes back once some instance is within this many times
 /// the level's distance. For a town's houses, drawn to 140 m, that leaves
@@ -42,6 +44,11 @@ pub const BRING_BACK_BEFORE_M: f32 = 100.0;
 /// Vertices that are worth the way off the card and back: the world lets
 /// sets with fewer alone, and so a set's last level with fewer.
 const WORTH_LEAVING: usize = 1000;
+/// Passes a set has no place in the world before it leaves the card (some
+/// ten seconds): a game may take a thing's places away and give them back.
+const EMPTY_PASSES: u32 = 150;
+/// An eye that moved this far since the last pass was put elsewhere.
+const JUMP_M: f32 = 20.0;
 /// Ticks between residency passes.
 const PASS_EVERY: u32 = 4;
 /// Vertices brought back per pass: packed already, each is a copy on the
@@ -57,6 +64,12 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// Whether an eye is somewhere else altogether than at the last pass.
+    fn jumped(&self, eyes: &[Vec3]) -> bool {
+        self.eyes.len() != eyes.len()
+            || (self.eyes.iter().zip(eyes)).any(|(a, b)| a.distance(*b) > JUMP_M)
+    }
+
     /// How far an eye has moved since the last call; infinitely far when
     /// anything else that decides about a level has changed.
     fn moved(&mut self, eyes: &[Vec3], pressure: [Pressure; 2], bias: f32) -> f32 {
@@ -165,18 +178,7 @@ impl World {
         if !set.unload_undecided || set.liked || set.places.is_empty() {
             return;
         }
-        let own = |(e, _): &(EntityId, f32)| {
-            self.entities
-                .get(e)
-                .is_some_and(|e| e.instance_of.is_none())
-        };
-        let on = set.levels.iter().all(own)
-            && set
-                .levels
-                .iter()
-                .map(|(e, _)| self.level_size(*e).0)
-                .sum::<usize>()
-                >= WORTH_LEAVING;
+        let on = self.worth_leaving(set);
         if let Some(set) = self.lods.get_mut(&id) {
             set.unload_undecided = false;
             set.detail_unload = on;
@@ -184,19 +186,40 @@ impl World {
         }
     }
 
+    /// Whether the set's own meshes are big enough for the way off the card.
+    fn worth_leaving(&self, set: &crate::lod::LodSet) -> bool {
+        let own = |(e, _): &(EntityId, f32)| {
+            (self.entities.get(e)).is_some_and(|e| e.instance_of.is_none())
+        };
+        let sizes = set.levels.iter().map(|(e, _)| self.level_size(*e).0);
+        set.levels.iter().all(own) && sizes.sum::<usize>() >= WORTH_LEAVING
+    }
+
     /// How far entity `id` is drawn if it is a level its set may park (its
     /// mesh then goes in pages of its own, so parking frees whole pages).
+    /// So may those of a set that has no places yet but will leave once it
+    /// has ([`Self::let_lod_leave`]): its copies are made at the upload.
     pub(crate) fn lod_level_may_park(&self, id: EntityId) -> Option<f32> {
         let (lod, k) = self.lod_members.get(&id)?;
-        let set = self.lods.get(lod).filter(|s| s.detail_unload)?;
+        let will = |s: &crate::lod::LodSet| {
+            s.unload_undecided
+                && !s.liked
+                && self.cpu_meshes() == super::CpuMeshes::Release
+                && self.worth_leaving(s)
+        };
+        let set = (self.lods.get(lod)).filter(|s| s.detail_unload || will(s))?;
         self.level_may_park(set, *k).then_some(set.levels[*k].1)
     }
 
     /// Whether level `k` of an unloading set leaves the card when far.
     fn level_may_park(&self, set: &crate::lod::LodSet, k: usize) -> bool {
         let (e, end) = set.levels[k];
+        // Without a copy a released mesh cannot come back.
+        let kept = self.level_copies.get(e).is_some()
+            || (self.entities.get(&e)).is_some_and(|e| e.released.is_none());
         // (A level that is parked already is one that may.)
         end.is_finite()
+            && kept
             && (k + 1 < set.levels.len()
                 || self.level_copies.is_parked(e)
                 || self.level_size(e).0 >= WORTH_LEAVING)
@@ -217,7 +240,8 @@ impl World {
     /// Every few ticks: park the levels far from every eye, bring back
     /// those that are near again (nearest first, a budget a pass).
     pub(super) fn tick_lod_residency(&mut self) {
-        if self.residency_wait > 0 {
+        let eyes = self.lod_eyes();
+        if self.residency_wait > 0 && !self.residency_seen.jumped(&eyes) {
             self.residency_wait -= 1;
             return;
         }
@@ -228,7 +252,7 @@ impl World {
         // Packing that nobody waits for any more (parked meshes despawned).
         let copies = &self.level_copies;
         self.packing.retain(|e| copies.is_parked(*e));
-        let eyes = self.lod_eyes();
+        self.levels_coming = false;
         // Only sets a level of which can be due: the world has thousands.
         // (A level's own forecast lies between these two.)
         let pressure = [0, 64 << 20].map(|bytes| self.memory_budget.forecast(bytes));
@@ -247,10 +271,38 @@ impl World {
             .map(|id| (self.lod_set_distance(id, &eyes), id))
             .collect();
         order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1 .0.cmp(&b.1 .0)));
+        self.fill_holes(&order);
         let mut budget = self.return_budget();
         for (_, id) in order {
             self.residency_pass_on(id, &eyes, &mut budget);
         }
+    }
+
+    /// Nothing stands in for a set's last level, so one that is off the
+    /// card where it is drawn (after a jump, or when the set got new places)
+    /// is back in this very frame: packed on the frame's threads, whatever
+    /// the budget. `near`: sets and their distance.
+    fn fill_holes(&mut self, near: &[(f32, LodId)]) {
+        let due: Vec<(EntityId, LodId)> = near
+            .iter()
+            .filter_map(|(d, id)| {
+                let (e, end) = *self.lods.get(id)?.levels.last()?;
+                (self.level_copies.is_parked(e) && *d < end * self.lod_bias).then_some((e, *id))
+            })
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let copies: Vec<_> = due
+            .iter()
+            .filter_map(|(e, _)| Some((*e, self.level_copies.get(*e)?.clone())))
+            .collect();
+        let packed = crate::parallel::frame_map_vec(copies, |(e, copy)| (e, copy.packed()));
+        for (e, packed) in packed {
+            self.bring_back(e, Some(packed));
+        }
+        let sets: Vec<LodId> = due.into_iter().map(|(_, id)| id).collect();
+        self.after_residency_change(&sets);
     }
 
     /// Vertices brought back per pass. Behind a loading screen (a teleport)
@@ -286,6 +338,12 @@ impl World {
             return false;
         };
         if !set.detail_unload {
+            return false;
+        }
+        if set.bounds.is_none() && set.empty_passes < EMPTY_PASSES {
+            if let Some(set) = self.lods.get_mut(&id) {
+                set.empty_passes += 1;
+            }
             return false;
         }
         let d = self.lod_set_distance(id, eyes);
@@ -338,6 +396,7 @@ impl World {
                 continue;
             };
             if !self.packing.ready(e, move || copy.packed()) {
+                self.levels_coming = true;
                 continue;
             }
             let n = self.level_size(e).0;
@@ -449,7 +508,7 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use super::{BRING_BACK_BEFORE_M, WORTH_LEAVING};
+    use super::{BRING_BACK_BEFORE_M, EMPTY_PASSES, PASS_EVERY, WORTH_LEAVING};
     use crate::prelude::*;
 
     fn house(world: &mut World, at: f32) -> LodId {
@@ -564,6 +623,60 @@ mod tests {
             walk_to(&mut world, 3000.0 - 500.0 - BRING_BACK_BEFORE_M + 20.0);
             std::thread::yield_now();
         }
+    }
+
+    /// Guards against things that are missing after a jump: nothing stands
+    /// in for a set's last level, so it is there in the frame it is drawn.
+    #[test]
+    fn a_last_level_is_back_in_the_very_frame_that_needs_it() {
+        let mut world = World::new();
+        world.set_cpu_meshes(CpuMeshes::Release);
+        world.look_at_up(Vec3::Y, Vec3::X, Vec3::Y);
+        let mut rock = Mesh::new();
+        for k in 0..3 {
+            let ball = Shape::ball(Vec3::X * k as f32, 2.0, rgb(120, 110, 100));
+            rock.append_translated(&ball.unwrap(), Vec3::ZERO).unwrap();
+        }
+        let far = [Place::new(3000.0, 0.0, 0.0)];
+        // Uploaded and let go of before it has a place anywhere.
+        let id = world
+            .spawn_lod_prepared(vec![(rock.prepare(), 500.0)])
+            .unwrap();
+        let e = world.lod_levels(id).unwrap()[0];
+        assert!(world.level_size(e).0 >= WORTH_LEAVING);
+        world.release_uploaded(|_| true);
+        world.set_lod_places(id, &far).unwrap();
+        world.tick_lods();
+        assert!(world.level_copies.is_parked(e), "it can leave even so");
+        // The camera is put beside it.
+        let look = |world: &mut World, x: f32| {
+            world.look_at_up(
+                Vec3::new(x, 1.0, 0.0),
+                Vec3::new(x + 9.0, 1.0, 0.0),
+                Vec3::Y,
+            );
+            world.tick_lods();
+        };
+        look(&mut world, 2900.0);
+        assert!(!world.level_copies.is_parked(e), "a hole after a jump");
+        look(&mut world, 0.0);
+        assert!(world.level_copies.is_parked(e));
+        // Or it is put beside the camera.
+        let here = [Place::new(5.0, 0.0, 0.0)];
+        world.set_lod_places(id, &here).unwrap();
+        world.tick_lods();
+        assert!(!world.level_copies.is_parked(e), "a hole after a move");
+        // Places taken away for a moment send it nowhere; for good, they do.
+        world.set_lod_places(id, &[]).unwrap();
+        let passes = |world: &mut World, n: u32| {
+            for _ in 0..n * (PASS_EVERY + 1) {
+                world.tick_lods();
+            }
+        };
+        passes(&mut world, EMPTY_PASSES / 2);
+        assert!(!world.level_copies.is_parked(e));
+        passes(&mut world, EMPTY_PASSES);
+        assert!(world.level_copies.is_parked(e));
     }
 
     #[test]

@@ -92,6 +92,7 @@ impl World {
                 detail_unload: false,
                 unload_undecided: true,
                 residency_rest: 0.0,
+                empty_passes: 0,
                 parked: 0,
                 liked: false,
             },
@@ -193,6 +194,10 @@ impl World {
         set.assigned_for = None;
         set.assigned_zone = None;
         set.update_bounds();
+        // Its last level may be needed at once (see `World::fill_holes`).
+        if set.parked >> (set.levels.len() - 1).min(63) & 1 != 0 {
+            self.residency_wait = 0;
+        }
         if let Some(&(e0, _)) = set.levels.first() {
             self.ground.mark_dirty(e0);
         }

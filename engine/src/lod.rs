@@ -125,6 +125,9 @@ pub(crate) struct LodSet {
     /// come back (metres; 0: look at it in the next pass). Mutate only via
     /// the residency pass and [`Self::update_bounds`].
     pub residency_rest: f32,
+    /// Residency passes since it has no places (counted as far as needed).
+    /// Mutate only via the residency pass and [`Self::update_bounds`].
+    pub empty_passes: u32,
     /// Levels whose mesh is off the graphics card now (bit per level).
     /// Mutate only via World::mark_parked.
     pub parked: u64,
@@ -159,6 +162,7 @@ impl LodSet {
     /// Recompute [`Self::bounds`] after the places changed.
     pub fn update_bounds(&mut self) {
         self.residency_rest = 0.0;
+        self.empty_passes = 0;
         if self.places.is_empty() {
             self.bounds = None;
             return;
