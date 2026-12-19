@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.426 (2026-12-18)
+
+- A part of the world can have an exposed rock of its own (GroundLayers::with_exposed_rock_within), and under the land exposed rock stays the land's own rock only where the land's paint is that rock: a cave under a meadow keeps the cave rock
+
 ## 0.425 (2026-12-18)
 
 - Where a cliff's face stands out, a generator is told the ground and the face apart (WorldGenerator::density_on_face), so rock it measures from the ground no longer climbs over the wall's rim

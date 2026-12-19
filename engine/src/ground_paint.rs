@@ -41,6 +41,18 @@ pub use engine_procgen::MAX_GROUND_LAYERS;
 /// How many sets a paint map keeps per cell: the heaviest there.
 pub const CELL_LAYERS: usize = 4;
 
+/// The most parts of the world that can have an exposed rock of their own
+/// ([`GroundLayers::with_exposed_rock_within`]).
+pub const MAX_ROCK_AREAS: usize = 8;
+
+/// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RockArea {
+    pub layer: usize,
+    pub min: Vec2,
+    pub max: Vec2,
+}
+
 /// How many GPU biome scatter rules one [`GroundLayers`] can hold at once.
 pub const MAX_SCATTER_RULES: usize = 16;
 
@@ -69,6 +81,9 @@ pub struct GroundLayers {
     under_land: Option<UnderLand>,
     /// Mutate only via GroundLayers::with_exposed_rock.
     exposed_rock: Option<usize>,
+    /// Parts of the world with an exposed rock of their own
+    /// ([`GroundLayers::with_exposed_rock_within`]).
+    rock_areas: Vec<RockArea>,
     /// Layers that are rock in themselves ([`GroundLayers::with_rock_of_the_land`]).
     rock_of_the_land: [bool; MAX_GROUND_LAYERS],
     /// How damp the rock under the land is, 0..1 ([`GroundLayers::with_damp_under_land`]).
@@ -564,6 +579,7 @@ impl GroundLayers {
             means,
             under_land: None,
             exposed_rock: None,
+            rock_areas: Vec::new(),
             rock_of_the_land: [false; MAX_GROUND_LAYERS],
             under_land_damp: 0.0,
             scatter: Vec::new(),
@@ -690,12 +706,47 @@ impl GroundLayers {
         self.exposed_rock
     }
 
+    /// Give the exposed voxel surfaces of one part of the world a rock of
+    /// its own: inside the rectangle `min..max` (x and z, metres) they
+    /// take `layer`, not the world's one exposed rock
+    /// ([`Self::with_exposed_rock`]). A land of white chalk cliffs in the
+    /// west and red sandstone fins in the east needs both, and a face or
+    /// an overhang can only show one of them. Up to [`MAX_ROCK_AREAS`];
+    /// where two overlap, the first given wins.
+    pub fn with_exposed_rock_within(
+        mut self,
+        layer: usize,
+        min: Vec2,
+        max: Vec2,
+    ) -> EngineResult<Self> {
+        let sound = min.is_finite() && max.is_finite() && min.cmplt(max).all();
+        if layer >= self.layers.len() || !sound || self.rock_areas.len() >= MAX_ROCK_AREAS {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: exposed rock layer {layer} of {} within {min}..{max} (area {} of {MAX_ROCK_AREAS})",
+                self.layers.len(),
+                self.rock_areas.len() + 1
+            )));
+        }
+        self.rock_areas.push(RockArea { layer, min, max });
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// The parts of the world with an exposed rock of their own.
+    pub fn rock_areas(&self) -> &[RockArea] {
+        &self.rock_areas
+    }
+
     /// Say that a layer is the land's own rock (a chalk cliff, a basalt
     /// wall): a tunnel or a cave through ground painted with it shows that
     /// rock on its walls and roof, not the one rock the world has for
     /// under the land ([`Self::with_under_land`]). So a tunnel through a
     /// white cliff is white inside, and the same world's caves under
-    /// grass and fields keep their cave rock.
+    /// grass and fields keep their cave rock: rock that a density raised
+    /// or a cave laid bare ([`Self::with_exposed_rock`]) stays this rock
+    /// under the land only by the share of the land's own paint there
+    /// that is rock of the land. (A cave under a meadow is no part of the
+    /// cliffs, although the exposed rock is the cliffs' layer.)
     pub fn with_rock_of_the_land(mut self, layer: usize) -> EngineResult<Self> {
         if layer >= self.layers.len() {
             return Err(EngineError::InvalidValue(format!(
@@ -1194,6 +1245,31 @@ mod tests {
         assert_ne!(rock.rev(), base.rev());
         assert_eq!(rock.exposed_rock(), Some(0));
         assert_eq!(rock.under_land(), base.under_land());
+    }
+
+    #[test]
+    fn a_part_of_the_world_takes_an_exposed_rock_of_its_own() {
+        let base = GroundLayers::new(vec![dummy_set(), dummy_set()])
+            .unwrap()
+            .with_exposed_rock(0)
+            .unwrap();
+        let (min, max) = (Vec2::new(10.0, -5.0), Vec2::new(40.0, 20.0));
+        // An unknown layer, a rectangle turned inside out and one that is no number are refused.
+        assert!(base.clone().with_exposed_rock_within(2, min, max).is_err());
+        assert!(base.clone().with_exposed_rock_within(1, max, min).is_err());
+        assert!(base
+            .clone()
+            .with_exposed_rock_within(1, min, Vec2::NAN)
+            .is_err());
+        let both = base.clone().with_exposed_rock_within(1, min, max).unwrap();
+        assert_ne!(both.rev(), base.rev());
+        assert_eq!(both.exposed_rock(), Some(0));
+        assert_eq!(both.rock_areas(), [RockArea { layer: 1, min, max }]);
+        // No more than the shader has room for.
+        let full = (1..MAX_ROCK_AREAS)
+            .try_fold(both, |l, _| l.with_exposed_rock_within(1, min, max))
+            .unwrap();
+        assert!(full.with_exposed_rock_within(1, min, max).is_err());
     }
 
     #[test]

@@ -74,6 +74,11 @@ The shader leaves base paint off these surfaces. Set
 surfaces such as fresh edits. The optional underground layers still
 take precedence inside caves. The palette index is checked by
 `exposed_rock_uses_a_checked_layer_and_keeps_cave_layers`.
+`GroundLayers::with_exposed_rock_within` names another layer for the
+exposed surfaces inside a rectangle of the world (up to eight; the first
+that holds a point wins, the world's layer takes the rest). The shader
+picks it per pixel (`gp_exposed_layer`); the rectangles are checked by
+`a_part_of_the_world_takes_an_exposed_rock_of_its_own`.
 
 ## Structural masonry
 

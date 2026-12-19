@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS};
+use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS, MAX_ROCK_AREAS};
 
 /// Per-layer numbers travel four to a vec4.
 const QUADS: usize = MAX_GROUND_LAYERS / 4;
@@ -60,6 +60,10 @@ struct ParamsUniform {
     /// Per layer: mean occlusion, mean roughness, 1 for the land's own
     /// rock (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: [[f32; 4]; MAX_GROUND_LAYERS],
+    /// Parts of the world with an exposed rock of their own: min x, min z,
+    /// max x, max z; and each one's layer + 1 (0: no more).
+    rock_areas: [[f32; 4]; MAX_ROCK_AREAS],
+    rock_area_layer: [[f32; 4]; MAX_ROCK_AREAS / 4],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -79,7 +83,9 @@ pub(crate) struct Sward<'a> {
 /// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| format!("const GP_LAYERS = {MAX_GROUND_LAYERS};\n{GROUND_PAINT_WGSL}"))
+    SOURCE.get_or_init(|| format!(
+            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\n{GROUND_PAINT_WGSL}"
+        ))
 }
 
 const GROUND_PAINT_WGSL: &str = r#"
@@ -130,6 +136,10 @@ struct GroundPaint {
     // Per layer: mean occlusion, mean roughness, 1 for the land's own rock
     // (kept under the land), laying (0 hex, 1 upright, 2 plain).
     mean_orm: array<vec4<f32>, GP_LAYERS>,
+    // Parts of the world with an exposed rock of their own: min x, min z,
+    // max x, max z; and each one's layer + 1 (0: no more).
+    rock_areas: array<vec4<f32>, GP_ROCK_AREAS>,
+    rock_area_layer: array<vec4<f32>, GP_ROCK_AREAS / 4>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -728,6 +738,10 @@ impl GroundPaintGpu {
             if let Some(l) = painted {
                 p.info[0] = l.len().min(MAX_GROUND_LAYERS) as f32;
                 p.info[3] = l.exposed_rock().map_or(0., |i| (i + 1) as f32);
+                for (i, a) in l.rock_areas().iter().enumerate() {
+                    p.rock_areas[i] = [a.min.x, a.min.y, a.max.x, a.max.y];
+                    p.rock_area_layer[i / 4][i % 4] = (a.layer + 1) as f32;
+                }
                 for (i, t) in l.layers().iter().enumerate() {
                     p.inv_tile[i / 4][i % 4] = 1.0 / t.tile_metres.max(0.01);
                     p.normal_scale[i / 4][i % 4] = t.normal_scale;
