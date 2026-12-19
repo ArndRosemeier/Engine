@@ -367,6 +367,13 @@ impl Bc7Encoder {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("bc7-encode"),
         });
+        // One pass for all levels: the driver keeps half a megabyte of RAM for
+        // every pass of a submit, for good (a game's ground has 858 levels).
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("bc7-encode"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipeline);
         for &(level, layer, lw, lh, bx, by, row_blocks, first) in &plan {
             let params: [u32; 8] = [bx, by, lw, lh, row_blocks, first, 0, 0];
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -403,14 +410,10 @@ impl Bc7Encoder {
                     },
                 ],
             });
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("bc7-encode"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(bx.div_ceil(8), by.div_ceil(8), 1);
         }
+        drop(pass);
         for &(level, layer, _, _, bx, by, row_blocks, first) in &plan {
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
