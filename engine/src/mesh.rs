@@ -57,6 +57,8 @@ pub(crate) struct MapData {
     twin: std::sync::OnceLock<Option<std::sync::Arc<MapData>>>,
     hash: std::sync::OnceLock<u64>,
     alpha: std::sync::OnceLock<TexelAlpha>,
+    /// Unpacked ahead of an upload (see [`WarmMaps`]).
+    warm: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 impl MapData {
@@ -187,6 +189,25 @@ impl MapBytes {
         self.0.texels()
     }
 
+    /// Unpacks a packed map ahead for the one [`Self::take_texels`] that
+    /// follows (call it on another thread than that). Mutate `warm` only
+    /// here and there; [`WarmMaps`] clears what nobody took.
+    fn warm(&self) {
+        if self.0.packed.is_some() && self.0.bytes.get().is_none() {
+            let texels = self.0.texels().into_owned();
+            *self.0.warm.lock().unwrap_or_else(|e| e.into_inner()) = Some(texels);
+        }
+    }
+
+    fn cool(&self) -> Option<Vec<u8>> {
+        (self.0.warm.lock().unwrap_or_else(|e| e.into_inner())).take()
+    }
+
+    /// [`Self::texels`] for the upload: those unpacked ahead if there are.
+    pub(crate) fn take_texels(&self) -> std::borrow::Cow<'_, [u8]> {
+        self.cool().map_or_else(|| self.texels(), Into::into)
+    }
+
     #[cfg(test)]
     pub(crate) fn data(&self) -> &std::sync::Arc<MapData> {
         &self.0
@@ -224,6 +245,24 @@ impl MapBytes {
     /// other), not only equal ones?
     pub fn shares(&self, other: &MapBytes) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Maps unpacked ahead on the frame's threads, for the uploads that follow.
+pub(crate) struct WarmMaps(Vec<MapBytes>);
+
+impl WarmMaps {
+    pub(crate) fn of(maps: Vec<MapBytes>) -> Self {
+        crate::parallel::frame_map(&maps, MapBytes::warm);
+        Self(maps)
+    }
+}
+
+impl Drop for WarmMaps {
+    fn drop(&mut self) {
+        for map in &self.0 {
+            map.cool();
+        }
     }
 }
 
@@ -2802,6 +2841,21 @@ impl InstanceRaw {
             15 => Uint32,
         ],
     };
+}
+
+#[test]
+fn a_map_unpacked_ahead_is_taken_once_and_never_kept() {
+    let raw: MapBytes = (0..64 * 1024u32).map(|i| (i / 900) as u8).collect();
+    let mut map = raw.clone();
+    map.pack();
+    let held = |m: &MapBytes| m.0.warm.lock().unwrap().is_some();
+    let warm = WarmMaps::of(vec![map.clone(), raw.clone()]);
+    assert!(held(&map) && !held(&raw));
+    assert!(map.take_texels() == raw.texels() && !held(&map));
+    assert!(map.take_texels() == raw.texels(), "also without");
+    map.warm();
+    drop(warm);
+    assert!(!held(&map), "nobody took it");
 }
 
 #[test]

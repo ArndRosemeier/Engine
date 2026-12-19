@@ -61,6 +61,11 @@ impl UploadSlice {
         }
     }
 
+    /// Whether [`Self::admit`] may say no.
+    pub(super) fn may_stop(&self) -> bool {
+        self.clock.is_some()
+    }
+
     pub(super) fn admit(&mut self) -> bool {
         let first = !std::mem::replace(&mut self.started, true);
         first || self.clock.is_none_or(|(t, limit)| t.elapsed() < limit)

@@ -1396,6 +1396,7 @@ pub struct World {
     pub(crate) remeshed: Vec<(EntityId, Option<crate::render::gpu_mesh::PackedMesh>)>,
     /// Ticks until the next residency pass.
     pub(crate) residency_wait: u32,
+    pub(crate) residency_seen: world_lod_residency::Seen,
     /// Pictures the game asked to capture after the next drawn frame.
     screenshot_queue: Vec<crate::screenshot::Screenshot>,
     /// Background screenshots written (or failed) since the game last looked.
@@ -1633,6 +1634,7 @@ impl Default for World {
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
             residency_wait: 0,
+            residency_seen: Default::default(),
             screenshot_queue: Vec::new(),
             screenshots_written: Vec::new(),
             close_request: None,

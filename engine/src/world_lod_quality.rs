@@ -91,6 +91,7 @@ impl World {
                 assigned_zone: None,
                 detail_unload: false,
                 unload_undecided: true,
+                residency_rest: 0.0,
                 parked: 0,
                 liked: false,
             },

@@ -12,7 +12,7 @@ use crate::mesh::BuiltMesh;
 use crate::render::gpu_mesh::PackedMesh;
 use crate::render::stored_mesh::StoredMesh;
 use glam::Vec3;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Meshes being stored at one time: each holds its mesh twice meanwhile.
@@ -70,8 +70,10 @@ impl LevelCopy {
 pub(crate) struct LevelCopies {
     copies: HashMap<EntityId, LevelCopy>,
     parked: HashSet<EntityId>,
-    /// Released levels whose copy is still whole.
-    to_store: HashSet<EntityId>,
+    /// Released levels whose copy is still whole, the first first.
+    to_store: BTreeSet<EntityId>,
+    /// Those of them being packed now.
+    on_the_way: Vec<EntityId>,
     storing: crate::parallel::Beside<EntityId, Option<StoredMesh>>,
 }
 
@@ -80,7 +82,8 @@ impl LevelCopies {
         Self {
             copies: HashMap::new(),
             parked: HashSet::new(),
-            to_store: HashSet::new(),
+            to_store: BTreeSet::new(),
+            on_the_way: Vec::new(),
             storing: crate::parallel::Beside::new(),
         }
     }
@@ -130,34 +133,37 @@ impl LevelCopies {
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.copies.remove(&id);
         self.parked.remove(&id);
-        if self.to_store.remove(&id) {
+        self.to_store.remove(&id);
+        if self.on_the_way.contains(&id) {
+            self.on_the_way.retain(|k| *k != id);
             self.storing.retain(|k| *k != id);
         }
     }
 
     /// Whether a pass over the copies has anything to store.
     pub(crate) fn storing(&self) -> bool {
-        !self.to_store.is_empty()
+        !(self.to_store.is_empty() && self.on_the_way.is_empty())
     }
 
     /// Stores whole copies small, a few at a time on background threads.
     pub(crate) fn store_some(&mut self) {
-        let mut some: Vec<EntityId> = self.to_store.iter().copied().collect();
-        // Those on their way first, then in the order they came.
-        some.sort_unstable_by_key(|id| (!self.storing.contains(id), *id));
-        some.truncate(STORING_AT_ONCE);
-        for id in some {
+        while self.on_the_way.len() < STORING_AT_ONCE {
+            let Some(next) = self.to_store.pop_first() else {
+                break;
+            };
+            self.on_the_way.push(next);
+        }
+        for id in std::mem::take(&mut self.on_the_way) {
             let Some(LevelCopy::Whole(mesh)) = self.copies.get(&id).cloned() else {
-                self.to_store.remove(&id);
                 continue;
             };
             if !self
                 .storing
                 .ready(id, move || StoredMesh::of(PackedMesh::new(&mesh)))
             {
+                self.on_the_way.push(id);
                 continue;
             }
-            self.to_store.remove(&id);
             if let Some(Some(small)) = self.storing.take(&id) {
                 self.copies.insert(id, LevelCopy::Stored(Arc::new(small)));
             }

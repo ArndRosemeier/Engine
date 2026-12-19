@@ -121,6 +121,10 @@ pub(crate) struct LodSet {
     /// Nobody has decided `detail_unload` yet: the world may turn it on
     /// (`World::let_lod_leave`).
     pub unload_undecided: bool,
+    /// How far an eye may move before a level of it can be due to park or
+    /// come back (metres; 0: look at it in the next pass). Mutate only via
+    /// the residency pass and [`Self::update_bounds`].
+    pub residency_rest: f32,
     /// Levels whose mesh is off the graphics card now (bit per level).
     /// Mutate only via World::mark_parked.
     pub parked: u64,
@@ -154,6 +158,7 @@ impl LodSet {
 
     /// Recompute [`Self::bounds`] after the places changed.
     pub fn update_bounds(&mut self) {
+        self.residency_rest = 0.0;
         if self.places.is_empty() {
             self.bounds = None;
             return;

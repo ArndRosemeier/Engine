@@ -350,7 +350,7 @@ pub fn upload_map(
             0,
             map.width,
             map.height,
-            &map.rgba.texels(),
+            &map.rgba.take_texels(),
         );
         cost::add(cost::Part::Write, began);
         let t = std::time::Instant::now();

@@ -21,6 +21,7 @@
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
 use crate::lod::LodId;
+use crate::memory_budget::Pressure;
 use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
 
@@ -48,6 +49,31 @@ const PASS_EVERY: u32 = 4;
 /// changes something).
 const BRING_BACK_VERTICES: usize = 250_000;
 
+/// What the residency pass last decided by. Mutate only via [`Seen::moved`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Seen {
+    eyes: Vec<Vec3>,
+    settings: Option<([Pressure; 2], f32)>,
+}
+
+impl Seen {
+    /// How far an eye has moved since the last call; infinitely far when
+    /// anything else that decides about a level has changed.
+    fn moved(&mut self, eyes: &[Vec3], pressure: [Pressure; 2], bias: f32) -> f32 {
+        let settings = Some((pressure, bias));
+        let same = self.settings == settings && self.eyes.len() == eyes.len();
+        let moved = match same {
+            true => (self.eyes.iter().zip(eyes))
+                .map(|(a, b)| a.distance(*b))
+                .fold(0.0, f32::max),
+            false => f32::INFINITY,
+        };
+        self.eyes = eyes.to_vec();
+        self.settings = settings;
+        moved
+    }
+}
+
 impl World {
     /// Let the levels of LOD set `id` leave the graphics card while the
     /// camera is far from every instance, and come back as it nears (the
@@ -70,6 +96,7 @@ impl World {
     pub fn set_lod_detail_unload(&mut self, id: LodId, on: bool) -> EngineResult<()> {
         let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         set.unload_undecided = false;
+        set.residency_rest = 0.0;
         if on {
             if set.liked {
                 return Ok(());
@@ -262,19 +289,22 @@ impl World {
         if self.level_copies.storing() {
             self.level_copies.store_some();
         }
-        let ids: Vec<LodId> = self
-            .lods
-            .iter()
-            .filter(|(_, s)| s.detail_unload)
-            .map(|(id, _)| *id)
-            .collect();
-        if ids.is_empty() {
-            return;
-        }
         // Packing that nobody waits for any more (parked meshes despawned).
         let copies = &self.level_copies;
         self.packing.retain(|e| copies.is_parked(*e));
         let eyes = self.lod_eyes();
+        // Only sets a level of which can be due: the world has thousands.
+        // (A level's own forecast lies between these two.)
+        let pressure = [0, 64 << 20].map(|bytes| self.memory_budget.forecast(bytes));
+        let moved = (self.residency_seen).moved(&eyes, pressure, self.lod_bias);
+        let mut ids = Vec::new();
+        for (id, set) in self.lods.iter_mut().filter(|(_, s)| s.detail_unload) {
+            set.residency_rest -= moved;
+            // (A NaN, from an eye nowhere, is looked at too.)
+            if set.residency_rest.is_nan() || set.residency_rest <= 0.0 {
+                ids.push(*id);
+            }
+        }
         // Nearest sets first, so the budget goes where it is needed soonest.
         let mut order: Vec<(f32, LodId)> = ids
             .into_iter()
@@ -326,13 +356,13 @@ impl World {
         let bias = self.lod_bias;
         let mut park = Vec::new();
         let mut back = Vec::new();
+        let mut rest = f32::INFINITY;
         for (k, (e, end)) in set.levels.iter().enumerate() {
             if !self.level_may_park(set, k) {
                 continue;
             }
             let end = end * bias;
             let parked = self.level_copies.is_parked(*e);
-            use crate::memory_budget::Pressure;
             let (vertices, indices) = self.level_size(*e);
             let bytes = vertices as u64 * 48 + indices as u64 * 4;
             let (park_at, back_at) = match self.memory_budget.forecast(bytes) {
@@ -343,11 +373,20 @@ impl World {
                 Pressure::Over => (1.3, 1.1),
             };
             let past = |times: f32, most: f32| end + (end * (times - 1.0)).min(most);
-            if !parked && d > past(park_at, PARK_BEYOND_M) {
-                park.push(*e);
-            } else if parked && d < past(back_at, BRING_BACK_BEFORE_M) {
-                back.push((*e, bytes));
+            let left = match parked {
+                false => past(park_at, PARK_BEYOND_M) - d,
+                true => d - past(back_at, BRING_BACK_BEFORE_M),
+            };
+            rest = rest.min(left.max(0.0));
+            if left < 0.0 {
+                match parked {
+                    false => park.push(*e),
+                    true => back.push((*e, bytes)),
+                }
             }
+        }
+        if let Some(set) = self.lods.get_mut(&id) {
+            set.residency_rest = rest;
         }
         let mut changed = false;
         for e in park {

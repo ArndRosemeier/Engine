@@ -3,6 +3,10 @@
 //! Part of `impl Renderer`, split from `render/mod.rs` by topic.
 
 use super::*;
+use crate::mesh::{MapBytes, WarmMaps};
+
+/// Materials made in one go from maps unpacked side by side.
+const WARM_MATERIALS: usize = 8;
 
 pub(super) fn casts_from_mesh(
     world: &World,
@@ -1468,6 +1472,23 @@ impl Renderer {
         done
     }
 
+    /// The maps of the materials still to be made for `tids`.
+    fn maps_to_upload(&self, world: &World, tids: &[TextureId]) -> Vec<MapBytes> {
+        let unmade = |tid: &&TextureId| !self.gpu_mesh_albedo.contains_key(tid);
+        let mut out = Vec::new();
+        for &tid in tids.iter().filter(unmade).collect::<HashSet<_>>() {
+            // (Without a set the plain copy on the card serves.)
+            let Some(maps) = world.surface_maps(tid) else {
+                continue;
+            };
+            let rest = [&maps.normal, &maps.orm, &maps.emissive];
+            let rest = rest.into_iter().flatten();
+            let all = rest.chain(world.textures().get(&tid));
+            out.extend(all.map(|m| m.rgba.clone()));
+        }
+        out
+    }
+
     fn textures_and_materials(
         &mut self,
         world: &World,
@@ -1546,7 +1567,17 @@ impl Renderer {
         } else {
             world.fresh_albedos().filter(unmade).collect()
         };
-        for tid in wanted {
+        // In play a frame's maps are unpacked side by side, a few materials
+        // at a time (behind a loading screen a frame may stop at any one).
+        let mut warm = None;
+        for (i, &tid) in wanted.iter().enumerate() {
+            if i % WARM_MATERIALS == 0 && !slice.may_stop() {
+                drop(warm.take());
+                let next = &wanted[i..wanted.len().min(i + WARM_MATERIALS)];
+                let t = std::time::Instant::now();
+                warm = Some(WarmMaps::of(self.maps_to_upload(world, next)));
+                cost.maps_ms += MaterialsCost::ms(t);
+            }
             if self.gpu_mesh_albedo.contains_key(&tid) {
                 continue;
             }
