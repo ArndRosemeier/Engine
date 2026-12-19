@@ -376,7 +376,11 @@ impl GiVolume {
             vertex: wgpu::VertexState {
                 module: &voxel_shader,
                 entry_point: Some("vs_voxel"),
-                buffers: &[GpuVertex::LAYOUT, InstanceRaw::LAYOUT],
+                buffers: &[
+                    GpuVertex::LAYOUT,
+                    InstanceRaw::LAYOUT,
+                    GpuVertex::EXTRA_LAYOUT,
+                ],
                 compilation_options: Default::default(),
             },
             fragment: Some(wgpu::FragmentState {

@@ -2736,8 +2736,9 @@ pub(crate) struct Vertex {
     pub element: u32,
 }
 
-/// A [`Vertex`] as it lies in the GPU's vertex buffers: 48 bytes instead of
-/// 132. Its surface is a row of the table all meshes share
+/// A [`Vertex`] packed for the GPU: 48 bytes instead of 132. On the card
+/// it is split: [`CardVertex`] (36 bytes) for every point, [`CardExtra`]
+/// only for meshes that need it. Its surface is a row of the table all meshes share
 /// ([`crate::render::surface_rows`]), named by `surface`; the vertex
 /// shaders read it there. Kept at full precision: position, texture
 /// coordinates and, in the row, the noise scale and seed (a tiny error
@@ -2819,13 +2820,67 @@ impl Vertex {
         let [i, j] = two(self.surface3);
         let [k, l] = two(self.surface4);
         let [m, n] = two(self.surface5);
-        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, 0, 0])
+        // The glow channel belongs to the surface: a point that only glows
+        // needs no extras (see `GpuVertex::extra`).
+        let glow = self.element >> ELEMENT_BITS;
+        crate::render::surface_rows::SurfaceRow([a, b, c, d, e, f, g, h, i, j, k, l, m, n, glow, 0])
     }
 }
 
+/// What a point holds on the card for every mesh: 36 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct CardVertex {
+    pub position: [f32; 3],
+    pub normal: [i16; 3],
+    pub surface: u16,
+    pub color: [u16; 4],
+    pub uv: [f32; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<CardVertex>() == 36);
+
+/// What only some points need, kept apart on the card (12 bytes): the
+/// plants' `vary` and the breakable element. Meshes without either share
+/// one buffer of zeros for it (`render::geometry`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct CardExtra {
+    pub vary: [u16; 4],
+    pub element: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<CardExtra>() == 12);
+
 impl GpuVertex {
+    /// The card's part of every point.
+    pub fn card(&self) -> CardVertex {
+        CardVertex {
+            position: self.position,
+            normal: self.normal,
+            surface: self.surface,
+            color: self.color,
+            uv: self.uv,
+        }
+    }
+
+    /// The part only some points need. The glow channel is not in it: it is
+    /// in the point's surface row.
+    pub fn extra(&self) -> CardExtra {
+        CardExtra {
+            vary: self.vary,
+            element: self.element & ELEMENT_MASK,
+        }
+    }
+
+    /// Whether the point needs [`CardExtra`] at all.
+    pub fn needs_extra(&self) -> bool {
+        self.extra() != CardExtra::default()
+    }
+
+    /// Buffer slot 0: [`CardVertex`].
     pub const LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<GpuVertex>() as wgpu::BufferAddress,
+        array_stride: std::mem::size_of::<CardVertex>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &[
             vertex_attr(0, 0, wgpu::VertexFormat::Float32x3),
@@ -2834,8 +2889,16 @@ impl GpuVertex {
             vertex_attr(4, 18, wgpu::VertexFormat::Uint16),
             vertex_attr(2, 20, wgpu::VertexFormat::Float16x4),
             vertex_attr(3, 28, wgpu::VertexFormat::Float32x2),
-            vertex_attr(5, 36, wgpu::VertexFormat::Float16x4),
-            vertex_attr(14, 44, wgpu::VertexFormat::Uint32),
+        ],
+    };
+
+    /// Buffer slot 2: [`CardExtra`], read at the same point index.
+    pub const EXTRA_LAYOUT: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<CardExtra>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &[
+            vertex_attr(5, 0, wgpu::VertexFormat::Float16x4),
+            vertex_attr(14, 8, wgpu::VertexFormat::Uint32),
         ],
     };
 }
@@ -3119,6 +3182,34 @@ mod shadow_lod_tests {
 #[cfg(test)]
 mod gpu_vertex_tests {
     use super::*;
+
+    #[test]
+    fn only_plants_and_breakable_parts_carry_extras_and_glow_rides_in_the_row() {
+        let stone = Vertex {
+            position: [1.0, 2.0, 3.0],
+            normal: [0.0, 1.0, 0.0],
+            color: [1.0; 4],
+            uv: [0.5, 0.5],
+            surface: [0.7, 0.1, 4.5, 3.7],
+            surface2: [0.3, 9.0, 0.5, 0.4],
+            surface3: [0.0, 1.0, 0.0, 1.0],
+            surface4: [0.1, 0.9, 0.2, 2.0],
+            surface5: [0.25, 0.8, 0.6, 0.0],
+            element: 3 << ELEMENT_BITS,
+        };
+        assert!(!stone.to_gpu(0).needs_extra());
+        assert_eq!(stone.surface_row().0[14], 3);
+        let broken = Vertex {
+            element: 5 | (3 << ELEMENT_BITS),
+            ..stone
+        };
+        assert_eq!(broken.to_gpu(0).extra().element, 5);
+        let plant = Vertex {
+            surface3: [0.0, 1.0, 0.0, 9.0],
+            ..stone
+        };
+        assert!(plant.to_gpu(0).needs_extra());
+    }
 
     #[test]
     fn packed_vertices_keep_what_the_shaders_read() {

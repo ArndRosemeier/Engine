@@ -874,6 +874,7 @@ const HIZ_BINDINGS: &str = r#"
 pub(crate) struct MegaBatchGpuHandles {
     pub albedo: Option<wgpu::BindGroup>,
     pub vertex: wgpu::Buffer,
+    pub extras: wgpu::Buffer,
     pub index: wgpu::Buffer,
     pub index_format: wgpu::IndexFormat,
 }
@@ -1473,6 +1474,7 @@ impl MegaInstances {
                         },
                         pipe,
                         vertex: handles.vertex,
+                        extras: handles.extras,
                         index: handles.index,
                         index_format: handles.index_format,
                         instances: self.dst_buf.clone(),

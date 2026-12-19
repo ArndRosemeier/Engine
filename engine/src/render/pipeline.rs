@@ -1213,7 +1213,8 @@ fn vs_main(v: VsIn) -> VsOut {
     let model = instance_model(v.r0, v.r1, v.r2);
     return scene_vertex(SceneVertex(v.position, v.normal, v.color, v.uv,
         model[0], model[1], model[2], model[3], v.tint, row.surface, surface2, surface3,
-        half4(row.surface34.zw), half4(row.surface5.xy), v.element, material));
+        half4(row.surface34.zw), half4(row.surface5.xy),
+        v.element | (row.surface5.z << 28u), material));
 }
 
 // The height field always faces up, exposed stone never has a negative
@@ -3480,8 +3481,11 @@ impl SceneUniformSlots {
     }
 }
 
-pub(super) const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 2] =
-    [GpuVertex::LAYOUT, InstanceRaw::LAYOUT];
+pub(super) const MESH_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = [
+    GpuVertex::LAYOUT,
+    InstanceRaw::LAYOUT,
+    GpuVertex::EXTRA_LAYOUT,
+];
 
 pub struct Pipelines {
     pub opaque: wgpu::RenderPipeline,

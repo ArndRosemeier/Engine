@@ -179,6 +179,7 @@ pub struct ShadowKey {
     pub cutout: bool,
     pub albedo: Option<wgpu::BindGroup>,
     pub vertex: wgpu::Buffer,
+    pub extras: wgpu::Buffer,
     pub index: wgpu::Buffer,
     pub index_format: wgpu::IndexFormat,
     pub instances: wgpu::Buffer,

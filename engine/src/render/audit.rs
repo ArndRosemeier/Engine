@@ -384,11 +384,11 @@ impl Renderer {
                 let gpu = &self.gpu_meshes[id];
                 let e = world.entity(*id).expect("filtered above");
                 let vbytes =
-                    (e.mesh.vertex_count() * std::mem::size_of::<crate::mesh::GpuVertex>()) as u64;
+                    (e.mesh.vertex_count() * std::mem::size_of::<crate::mesh::CardVertex>()) as u64;
                 let isize = index_bytes(gpu.index_format);
                 let ibytes = e.mesh.indices.len() as u64 * isize;
                 // The mesh's own ranges of the shared arena pages.
-                let stride = std::mem::size_of::<crate::mesh::GpuVertex>() as u64;
+                let stride = std::mem::size_of::<crate::mesh::CardVertex>() as u64;
                 let geo = &gpu.geometry;
                 let (voff, ioff) = (
                     geo.base_vertex as u64 * stride,
@@ -405,7 +405,11 @@ impl Renderer {
             let data = read_back(&self.device, &self.queue, &bufs);
             for (k, id) in chunk.iter().enumerate() {
                 let e = world.entity(*id).expect("filtered above");
-                let verts = super::gpu_mesh::PackedMesh::new(&e.mesh).vertices;
+                let verts: Vec<crate::mesh::CardVertex> = super::gpu_mesh::PackedMesh::new(&e.mesh)
+                    .vertices
+                    .iter()
+                    .map(crate::mesh::GpuVertex::card)
+                    .collect();
                 let vcpu: &[u8] = bytemuck::cast_slice(&verts);
                 let gpu = &self.gpu_meshes[id];
                 let isize = index_bytes(gpu.index_format) as usize;
@@ -422,7 +426,7 @@ impl Renderer {
                     out.push(format!("{}: could not read back", name(*id)));
                     continue;
                 }
-                let stride = std::mem::size_of::<crate::mesh::GpuVertex>();
+                let stride = std::mem::size_of::<crate::mesh::CardVertex>();
                 if let Some((at, count)) = diff(vg, vcpu) {
                     out.push(format!(
                         "{}: VERTICES differ on the GPU: {count} bytes, first at vertex {} byte {} (of {} vertices)",

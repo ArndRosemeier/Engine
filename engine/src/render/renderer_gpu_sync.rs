@@ -294,6 +294,7 @@ impl Renderer {
                 solid_depth,
                 bind: bind.clone(),
                 vertex: gpu.vertex_buf.clone(),
+                extras: gpu.extras_buf.clone(),
                 index: gpu.index_buf.clone(),
                 index_format: gpu.index_format,
                 instances: gpu.instance_buf.clone(),
@@ -736,6 +737,7 @@ impl Renderer {
                 cutout: albedo.is_some(),
                 albedo: albedo.cloned(),
                 vertex: gpu.vertex_buf.clone(),
+                extras: gpu.extras_buf.clone(),
                 index: gpu.index_buf.clone(),
                 index_format: gpu.index_format,
                 instances: gpu.instance_buf.clone(),
@@ -983,6 +985,7 @@ impl Renderer {
                     .expect("terrain opaque index count exceeds u32");
                 bundle.set_bind_group(1, &material.bind_group, &[]);
                 bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
+                bundle.set_vertex_buffer(2, gpu.extras_buf.slice(..));
                 bundle.set_vertex_buffer(1, gpu.instance_slice());
                 bundle.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
                 bundle.draw_indexed(
@@ -1184,6 +1187,7 @@ impl Renderer {
                 mega_instance::MegaBatchGpuHandles {
                     albedo: Some(albedo.clone()),
                     vertex: gpu.vertex_buf.clone(),
+                    extras: gpu.extras_buf.clone(),
                     index: gpu.index_buf.clone(),
                     index_format: gpu.index_format,
                 }
