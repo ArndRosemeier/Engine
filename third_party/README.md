@@ -28,3 +28,15 @@ texture by label with its size (`src/live_report.rs`; registered where
 `device/resource.rs` creates them, removed in their `Drop` in
 `src/resource.rs`). Engine's `gpu memory` log line prints the largest groups,
 so a game can see what holds its video memory.
+
+## gpu-alloc-0.6.2
+
+The memory allocator under wgpu-hal's Vulkan backend, 0.6.2 from crates.io
+with one change: a lasting buffer or texture of 256 KiB or more is cut at its
+own size from a free list when rounding it up to a power of two (what the
+buddy allocator does) would cost more than a sixteenth. A texture with its
+mip levels is 4/3 of a power of two, so it took half as much again; in
+Solvane's Valenport the rounding cost 1.2 of 5.0 GB of graphics memory, and
+Windows counts that memory against the program's RAM too. Look for "Engine
+patch" in `src/allocator.rs`. Games that patch wgpu to Engine's copy should
+patch `gpu-alloc` the same way; without it they only use more memory.

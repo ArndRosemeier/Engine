@@ -507,6 +507,11 @@ pub(crate) struct CrowdGpu {
     motion_scratch: Vec<CrowdMotionRaw>,
 }
 
+/// The baked bones as half floats.
+fn half_rows(rows: &[[f32; 4]]) -> Vec<[u16; 4]> {
+    rows.iter().map(|r| crate::mesh::half4(*r)).collect()
+}
+
 impl CrowdGpu {
     /// After `World::reset`: no crowd of the old scene is drawn again (they
     /// are keyed by index and model address, which new ones may reuse).
@@ -785,12 +790,14 @@ impl CrowdGpu {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: wgpu::TextureFormat::Rgba32Float,
+                        // Half floats: crowds are bodies a few metres across
+                        // (a millimetre off at the hand), seen from afar.
+                        format: wgpu::TextureFormat::Rgba16Float,
                         usage: wgpu::TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
                     },
                     wgpu::util::TextureDataOrder::LayerMajor,
-                    bytemuck::cast_slice(&bake.rows),
+                    bytemuck::cast_slice(&half_rows(&bake.rows)),
                 );
                 let anim_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("crowd-anim"),

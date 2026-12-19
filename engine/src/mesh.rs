@@ -186,6 +186,7 @@ impl MapBytes {
         self.0.texels()
     }
 
+    #[cfg(test)]
     pub(crate) fn data(&self) -> &std::sync::Arc<MapData> {
         &self.0
     }
@@ -2622,8 +2623,18 @@ pub(crate) struct GpuVertex {
 
 const _: () = assert!(std::mem::size_of::<GpuVertex>() == 48);
 
-fn half4(v: [f32; 4]) -> [u16; 4] {
+pub(crate) fn half4(v: [f32; 4]) -> [u16; 4] {
     v.map(|x| half::f16::from_f32(x).to_bits())
+}
+
+/// A tuft's random number on the face of the die the shader throws with it
+/// (`veg_tuft_normal`: 0 to 1023), so half precision never turns it over to
+/// the next face and the tuft to another light.
+fn on_tuft_die(tuft: f32) -> f32 {
+    match (0.0..=1.0).contains(&tuft) {
+        true => (tuft * 1023.0 + 0.5).floor() / 1023.0,
+        false => tuft,
+    }
 }
 
 fn snorm16(x: f32) -> i16 {
@@ -2636,7 +2647,8 @@ impl Vertex {
     /// of its [`Self::surface_row`].
     pub fn to_gpu(self, surface: u16) -> GpuVertex {
         let vary = if self.varies() {
-            half4(self.surface2)
+            let [wind, tuft, occlusion, kind] = self.surface2;
+            half4([wind, on_tuft_die(tuft), occlusion, kind])
         } else {
             [0; 4]
         };
@@ -2934,6 +2946,13 @@ mod gpu_vertex_tests {
         // Profiles and whole numbers come back exactly.
         assert_eq!(back(halves(&row[8..]))[3], 9.0);
         assert_eq!(back(halves(&row[10..]))[3], 2.375);
+        // Every face of the tufts' die comes back as itself.
+        let face = |tuft: f32| (tuft * 1023.0 + 0.5).floor();
+        for i in 0..=4096 {
+            let surface2 = [0.3, i as f32 / 4096.0, 0.5, 0.0];
+            let tuft = back(Vertex { surface2, ..v }.to_gpu(0).vary)[1];
+            assert_eq!(face(tuft), face(surface2[1]));
+        }
         // Stone keeps its noise scale and seed exactly, in the row.
         let stone = Vertex {
             surface3: [0.0, 1.0, 0.0, 3.0],

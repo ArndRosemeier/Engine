@@ -702,8 +702,8 @@ mod tests {
             }
             (diff_e / sig_e.max(1e-12)).sqrt() as f32
         };
-        let close_hf = hf_ratio(&close_a.0.exact());
-        let dist_hf = hf_ratio(&distant.0.exact());
+        let close_hf = hf_ratio(close_a.0.exact());
+        let dist_hf = hf_ratio(distant.0.exact());
         assert!(
             close_hf > dist_hf * 2.0,
             "close strike should have much brighter opening than distant rumble: close={close_hf:.4} distant={dist_hf:.4}"

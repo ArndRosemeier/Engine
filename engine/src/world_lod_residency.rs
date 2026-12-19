@@ -22,11 +22,14 @@ use crate::render::gpu_mesh::PackedMesh;
 use glam::Vec3;
 
 /// A level leaves the card once every instance is this many times the
-/// level's distance away.
-pub const PARK_AT: f32 = 2.5;
+/// level's distance away. (Every metre of it counts: in a big town the
+/// close-ups between 1.65 and 2.5 times were half of the graphics memory,
+/// for nothing that is drawn.)
+pub const PARK_AT: f32 = 1.65;
 /// A parked level comes back once some instance is within this many times
-/// the level's distance.
-pub const BRING_BACK_AT: f32 = 2.0;
+/// the level's distance. For a town's houses, drawn to 140 m, that leaves
+/// 55 m: four seconds at a gallop.
+pub const BRING_BACK_AT: f32 = 1.4;
 /// Ticks between residency passes.
 const PASS_EVERY: u32 = 4;
 /// Vertices brought back per pass: packed already, each is a copy on the
@@ -47,7 +50,7 @@ impl World {
     /// # fn demo(world: &mut World, house: Vec<(PreparedMesh, f32)>) -> EngineResult<()> {
     /// let id = world.spawn_lod_prepared(house)?; // close-up to 140 m, far to 3 km
     /// world.set_lod_places(id, &[Place::new(800.0, 0.0, 0.0)])?;
-    /// world.set_lod_detail_unload(id, true)?; // close-up off the card past 350 m
+    /// world.set_lod_detail_unload(id, true)?; // close-up off the card past 231 m
     /// # Ok(()) }
     /// ```
     pub fn set_lod_detail_unload(&mut self, id: LodId, on: bool) -> EngineResult<()> {
@@ -212,9 +215,9 @@ impl World {
             let bytes = vertices as u64 * 48 + indices as u64 * 4;
             let (park_at, back_at) = match self.memory_budget.forecast(bytes) {
                 Pressure::Normal => (PARK_AT, BRING_BACK_AT),
-                Pressure::Guarded => (2.0, 1.65),
-                Pressure::Tight => (1.65, 1.4),
-                Pressure::Critical => (1.45, 1.2),
+                Pressure::Guarded => (1.55, 1.3),
+                Pressure::Tight => (1.45, 1.2),
+                Pressure::Critical => (1.4, 1.15),
                 Pressure::Over => (1.3, 1.1),
             };
             if !parked && d > end * park_at {
@@ -490,9 +493,9 @@ mod tests {
         let near_levels = world.lod_levels(near_house).unwrap();
         assert_eq!(world.entity(near_levels[0]).unwrap().instances.len(), 1);
 
-        // Walk to 150 m of the far house: within 2x its 100 m, it comes back.
+        // Walk to 130 m of the far house: within BRING_BACK_AT times its 100 m.
         world.look_at_up(
-            Vec3::new(850.0, 2.0, 0.0),
+            Vec3::new(870.0, 2.0, 0.0),
             Vec3::new(1000.0, 2.0, 0.0),
             Vec3::Y,
         );
