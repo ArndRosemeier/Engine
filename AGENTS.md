@@ -388,7 +388,7 @@ shader looks see the next section.
 | Put a mesh's surfaces on the card | `PackedMesh::new` → `surface_rows::lease`; the vertex names its row, the lease keeps it | `rows_are_shared_counted_and_reused_and_the_card_gets_what_changed`, `packed_vertices_keep_what_the_shaders_read` |
 | Keep what a close LOD level needs to come back to the card | `LevelCopies` (`world_level_copies.rs`), compressed by `StoredMesh` | `released_meshes_spare_the_levels_that_come_back`, `a_stored_mesh_comes_back_bit_for_bit_and_takes_less` |
 | Keep something that is seldom read out of RAM | `Shared::put_away` and `Shared::read` for a list, `Spilled::keep` (`spill.rs`) inside the engine | `a_list_put_away_reads_the_same_and_comes_back_to_stay`, `spilled_bytes_come_back_and_take_no_memory` |
-| Take what nothing draws off the card | `World::let_lod_leave` and `World::set_lod_detail_unload` → the residency pass (`world_lod_residency.rs`) | `a_world_that_releases_meshes_lets_every_big_far_set_leave` |
+| Take what nothing draws off the card | `World::let_lod_leave` and `World::set_lod_detail_unload` → the residency pass (`world_lod_residency.rs`) | `a_world_that_releases_meshes_lets_every_big_far_set_leave`, `a_last_level_is_back_in_the_very_frame_that_needs_it` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
 ### Query the ground at a particular level
