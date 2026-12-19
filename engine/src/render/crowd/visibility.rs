@@ -200,7 +200,7 @@ impl CrowdDraw {
         for (i, mesh) in self.meshes.iter().enumerate() {
             pass.set_bind_group(2, &mesh.albedo_bind, &[]);
             pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
-            pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
             if let Some(c) = compact {
                 pass.draw_indexed_indirect(&c.args, 44 + 20 * i as u64);
             } else {

@@ -392,7 +392,7 @@ impl<'r> OpaqueDraw<'r> {
             }
             _ => bundle.set_vertex_buffer(1, g.instance_slice()),
         }
-        bundle.set_index_buffer(g.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        bundle.set_index_buffer(g.index_buf.slice(..), g.index_format);
         match indirect {
             Some((args, offset)) => bundle.draw_indexed_indirect(args, offset),
             None => bundle.draw_indexed(
@@ -411,6 +411,7 @@ struct OpaqueKey {
     albedo: wgpu::BindGroup,
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
+    index_format: wgpu::IndexFormat,
     /// Where the mesh starts in the arena pages: first index, base vertex,
     /// first instance and instance room.
     offsets: (u32, i32, u32, usize),
@@ -428,6 +429,7 @@ impl OpaqueKey {
         self.albedo == *d.albedo
             && self.vertex == g.vertex_buf
             && self.index == g.index_buf
+            && self.index_format == g.index_format
             && self.offsets
                 == (
                     g.first_index,
@@ -453,6 +455,7 @@ impl OpaqueKey {
             albedo: d.albedo.clone(),
             vertex: g.vertex_buf.clone(),
             index: g.index_buf.clone(),
+            index_format: g.index_format,
             offsets: (
                 g.first_index,
                 g.base_vertex,
@@ -535,6 +538,7 @@ struct MultiGroup {
     pipe: MultiPipe,
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
+    index_format: wgpu::IndexFormat,
     instances: wgpu::Buffer,
     /// Where its arguments are.
     source: GroupArgs,
@@ -597,7 +601,7 @@ impl MultiDraw {
         let mut bound_albedo: Option<&wgpu::BindGroup> = None;
         let mut bound_vertex: Option<&wgpu::Buffer> = None;
         let mut bound_instances: Option<&wgpu::Buffer> = None;
-        let mut bound_index: Option<&wgpu::Buffer> = None;
+        let mut bound_index: Option<(&wgpu::Buffer, wgpu::IndexFormat)> = None;
         for g in &self.groups {
             let args = match g.source {
                 GroupArgs::Own => self.args.as_ref(),
@@ -642,9 +646,9 @@ impl MultiDraw {
                 pass.set_vertex_buffer(1, g.instances.slice(..));
                 bound_instances = Some(&g.instances);
             }
-            if bound_index != Some(&g.index) {
-                pass.set_index_buffer(g.index.slice(..), wgpu::IndexFormat::Uint32);
-                bound_index = Some(&g.index);
+            if bound_index != Some((&g.index, g.index_format)) {
+                pass.set_index_buffer(g.index.slice(..), g.index_format);
+                bound_index = Some((&g.index, g.index_format));
             }
             match (g.draw_count, self.draw_counts.as_ref()) {
                 (Some(at), Some(counts)) => {
@@ -864,6 +868,7 @@ struct ShadowMultiGroup {
     albedo: Option<wgpu::BindGroup>,
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
+    index_format: wgpu::IndexFormat,
     instances: wgpu::Buffer,
     offset: u64,
     count: u32,
@@ -906,8 +911,8 @@ impl ShadowMulti {
             if bound.is_none_or(|b| b.instances != g.instances) {
                 pass.set_vertex_buffer(1, g.instances.slice(..));
             }
-            if bound.is_none_or(|b| b.index != g.index) {
-                pass.set_index_buffer(g.index.slice(..), wgpu::IndexFormat::Uint32);
+            if bound.is_none_or(|b| b.index != g.index || b.index_format != g.index_format) {
+                pass.set_index_buffer(g.index.slice(..), g.index_format);
             }
             pass.multi_draw_indexed_indirect(&self.args, g.offset, g.count);
             bound = Some(g);
@@ -1525,7 +1530,7 @@ fn encode_shadow_bundle_draw<'a>(
     far: bool,
 ) {
     bundle.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
-    bundle.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+    bundle.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     match submit {
         MeshSubmit::Compacted => {
             let target = cull_target(gpu);
@@ -1564,7 +1569,7 @@ fn submit_batch_draw(
         return;
     }
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
-    pass.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+    pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     for range in &batch.active_ranges {
         pass.set_vertex_buffer(1, gpu.instance_slice_from(range.start as usize));
         pass.draw_indexed(
@@ -1583,7 +1588,7 @@ fn submit_mesh_draw(
     indirect_draws: &mut u32,
 ) {
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
-    pass.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+    pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     match submit {
         MeshSubmit::Compacted => {
             let target = cull_target(gpu);
@@ -1613,7 +1618,7 @@ fn submit_occluded_draw(
 ) {
     pass.set_vertex_buffer(0, gpu.vertex_buf.slice(..));
     pass.set_vertex_buffer(1, gpu.instance_slice());
-    pass.set_index_buffer(gpu.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+    pass.set_index_buffer(gpu.index_buf.slice(..), gpu.index_format);
     pass.draw_indexed_indirect(args, occlusion::OcclusionFrame::offset(slot, range_offset));
 }
 
@@ -1669,6 +1674,7 @@ fn scene_groups<'a>(
             pipe,
             vertex: g.key.vertex.clone(),
             index: g.key.index.clone(),
+            index_format: g.key.index_format,
             instances: g.key.instances.clone(),
             source: GroupArgs::Occlusion,
             offset: frame.region_offset(region, g.start),
@@ -1761,8 +1767,8 @@ fn draw_shadow_scene(
         if bound.is_none_or(|b| b.instances != k.instances) {
             pass.set_vertex_buffer(1, k.instances.slice(..));
         }
-        if bound.is_none_or(|b| b.index != k.index) {
-            pass.set_index_buffer(k.index.slice(..), wgpu::IndexFormat::Uint32);
+        if bound.is_none_or(|b| b.index != k.index || b.index_format != k.index_format) {
+            pass.set_index_buffer(k.index.slice(..), k.index_format);
         }
         let (args, count) = scene.offsets(view, g, i);
         pass.multi_draw_indexed_indirect_count(&scene.args, args, &scene.counts, count, g.len);

@@ -385,16 +385,20 @@ impl Renderer {
                 let e = world.entity(*id).expect("filtered above");
                 let vbytes =
                     (e.mesh.vertex_count() * std::mem::size_of::<crate::mesh::GpuVertex>()) as u64;
-                let ibytes = (e.mesh.indices.len() * 4) as u64;
+                let isize = index_bytes(gpu.index_format);
+                let ibytes = e.mesh.indices.len() as u64 * isize;
                 // The mesh's own ranges of the shared arena pages.
                 let stride = std::mem::size_of::<crate::mesh::GpuVertex>() as u64;
                 let geo = &gpu.geometry;
                 let (voff, ioff) = (
                     geo.base_vertex as u64 * stride,
-                    u64::from(geo.first_index) * 4,
+                    u64::from(geo.first_index) * isize,
                 );
                 let vbytes = vbytes.min(u64::from(geo.vertex_count) * stride);
-                let ibytes = ibytes.min(u64::from(geo.index_count) * 4);
+                // (16-bit indices are read in whole fours, as the card copies.)
+                let ibytes = ibytes
+                    .min(u64::from(geo.index_count) * isize)
+                    .next_multiple_of(4);
                 bufs.push((&gpu.vertex_buf, voff, vbytes));
                 bufs.push((&gpu.index_buf, ioff, ibytes));
             }
@@ -403,8 +407,15 @@ impl Renderer {
                 let e = world.entity(*id).expect("filtered above");
                 let verts = super::gpu_mesh::PackedMesh::new(&e.mesh).vertices;
                 let vcpu: &[u8] = bytemuck::cast_slice(&verts);
-                let icpu: &[u8] = bytemuck::cast_slice(&e.mesh.indices);
+                let gpu = &self.gpu_meshes[id];
+                let isize = index_bytes(gpu.index_format) as usize;
+                let short: Vec<u16> = e.mesh.indices.iter().map(|&i| i as u16).collect();
+                let icpu: &[u8] = match gpu.index_format {
+                    wgpu::IndexFormat::Uint16 => bytemuck::cast_slice(&short),
+                    wgpu::IndexFormat::Uint32 => bytemuck::cast_slice(&e.mesh.indices),
+                };
                 let (vg, ig) = (&data[2 * k], &data[2 * k + 1]);
+                let ig = &ig[..ig.len().min(icpu.len())];
                 bytes += (vg.len() + ig.len()) as u64;
                 compared += 1;
                 if vg.is_empty() || ig.is_empty() {
@@ -425,7 +436,7 @@ impl Renderer {
                     out.push(format!(
                         "{}: INDICES differ on the GPU: {count} bytes, first at index {} (of {})",
                         name(*id),
-                        at / 4,
+                        at / isize,
                         e.mesh.indices.len()
                     ));
                 }
@@ -466,5 +477,13 @@ pub(crate) fn audit_note(line: &str) {
         .open(path)
     {
         let _ = writeln!(f, "{line}");
+    }
+}
+
+/// Bytes of one index in `format`.
+fn index_bytes(format: wgpu::IndexFormat) -> u64 {
+    match format {
+        wgpu::IndexFormat::Uint16 => 2,
+        wgpu::IndexFormat::Uint32 => 4,
     }
 }

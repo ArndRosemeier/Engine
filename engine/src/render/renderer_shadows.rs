@@ -119,6 +119,7 @@ impl Renderer {
             wgpu::Buffer,
             wgpu::Buffer,
             wgpu::Buffer,
+            wgpu::IndexFormat,
         );
         // wgpu handles hash by their id, which never changes.
         #[allow(clippy::mutable_key_type)]
@@ -146,6 +147,7 @@ impl Renderer {
                     g.vertex_buf.clone(),
                     g.index_buf.clone(),
                     g.instance_buf.clone(),
+                    g.index_format,
                 );
                 let at = *index.entry(key.clone()).or_insert_with(|| {
                     keys.push(key);
@@ -164,12 +166,15 @@ impl Renderer {
         let stride = std::mem::size_of::<DrawIndexedArgs>() as u64;
         let mut args: Vec<DrawIndexedArgs> = Vec::new();
         let mut groups = Vec::new();
-        for ((cutout, albedo, vertex, index, instances), list) in keys.into_iter().zip(lists) {
+        for ((cutout, albedo, vertex, index, instances, index_format), list) in
+            keys.into_iter().zip(lists)
+        {
             groups.push(ShadowMultiGroup {
                 cutout,
                 albedo,
                 vertex,
                 index,
+                index_format,
                 instances,
                 offset: args.len() as u64 * stride,
                 count: list.len() as u32,
@@ -811,7 +816,7 @@ impl Renderer {
                             pass.set_vertex_buffer(2, mesh.vertex_buf.slice(..));
                             pass.set_bind_group(1, &mesh.albedo_bind, &[]);
                         }
-                        pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
                         pass.draw_indexed(mesh.level(level), 0, 0..1);
                     }
                 }

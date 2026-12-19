@@ -1206,6 +1206,9 @@ pub struct GpuSkinnedMesh {
     /// [`SkinnedVertex`] for baked crowd meshes (`crowd.rs`).
     pub vertex_buf: wgpu::Buffer,
     pub index_buf: wgpu::Buffer,
+    /// 16-bit for a submesh of up to 65,536 points (its indices count from
+    /// its own first point), else 32-bit.
+    pub index_format: wgpu::IndexFormat,
     pub index_count: u32,
     /// First vertex of this submesh inside the model's packed deformed buffer.
     pub vertex_offset: u32,
@@ -1334,16 +1337,26 @@ impl GpuSkinnedMesh {
         // A mesh dressing hid whole (hose under boots and a tunic) has no
         // triangles left; a buffer of size 0 cannot be bound, so it keeps
         // one index it never draws.
-        let none = [0u32];
+        if indices.is_empty() {
+            indices.push(0);
+        }
+        let short = indices.iter().all(|&i| i <= u32::from(u16::MAX));
+        let short_indices: Vec<u16> = match short {
+            true => indices.iter().map(|&i| i as u16).collect(),
+            false => Vec::new(),
+        };
         let index_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("skinned-indices"),
-            contents: bytemuck::cast_slice(if indices.is_empty() {
-                &none[..]
-            } else {
-                &indices
-            }),
+            contents: match short {
+                true => bytemuck::cast_slice(&short_indices),
+                false => bytemuck::cast_slice(&indices),
+            },
             usage: wgpu::BufferUsages::INDEX,
         });
+        let index_format = match short {
+            true => wgpu::IndexFormat::Uint16,
+            false => wgpu::IndexFormat::Uint32,
+        };
         let fringe = !solid && material.1.look.strands > 0.;
         let (material, maps) = GpuMaterial::shared(
             device,
@@ -1358,6 +1371,7 @@ impl GpuSkinnedMesh {
         Self {
             vertex_buf,
             index_buf,
+            index_format,
             index_count: base.len() as u32,
             vertex_offset,
             vertex_count,
@@ -1950,7 +1964,7 @@ impl GpuSkinnedEntity {
         pass.set_bind_group(1, &mesh.albedo_bind, &[]);
         pass.set_vertex_buffer(0, self.deformed_cur_slice(mesh));
         pass.set_vertex_buffer(1, mesh.vertex_buf.slice(..));
-        pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
         if let Some((buf, offset)) = args {
             pass.draw_indexed_indirect(buf, offset);
         } else {

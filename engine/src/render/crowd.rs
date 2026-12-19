@@ -996,7 +996,7 @@ impl CrowdGpu {
             let range = start..start + d.shadow[cascade];
             for mesh in &d.meshes {
                 pass.set_vertex_buffer(0, mesh.vertex_buf.slice(..));
-                pass.set_index_buffer(mesh.index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(mesh.index_buf.slice(..), mesh.index_format);
                 pass.draw_indexed(0..mesh.index_count, 0, range.clone());
             }
         }
