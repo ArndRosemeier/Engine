@@ -888,7 +888,7 @@ impl Renderer {
             if anim.space() != space || sc.not_drawn(id) || self.veiled.contains(&id) {
                 continue;
             }
-            let Some(gpu) = self.gpu_skinned.get(&id) else {
+            let Some(gpu) = self.gpu_skinned.get(&id).filter(|g| g.is_posed()) else {
                 continue;
             };
             let b = gpu.bounds;
@@ -923,7 +923,7 @@ impl Renderer {
             if anim.space() != space || sc.not_drawn(*id) || self.veiled.contains(id) {
                 continue;
             }
-            let Some(gpu) = self.gpu_skinned.get(id) else {
+            let Some(gpu) = self.posed_skin(id) else {
                 continue;
             };
             // The same test as the world pass, which only tests this depth.
