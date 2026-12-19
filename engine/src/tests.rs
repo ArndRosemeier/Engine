@@ -4394,6 +4394,18 @@ mod characters_and_joints {
         );
     }
 
+    /// A pull-up rises first, then moves over the edge, and ends at both.
+    #[test]
+    #[ignore = "full"]
+    fn a_pull_up_rises_before_it_moves_over() {
+        assert_eq!(Climb::mantle_shares(0.0), (0.0, 0.0));
+        assert_eq!(Climb::mantle_shares(1.0), (1.0, 1.0));
+        let (rise, over) = Climb::mantle_shares(0.6);
+        assert!((rise - 1.0).abs() < 1e-6 && over.abs() < 1e-6);
+        let (rise, over) = Climb::mantle_shares(0.3);
+        assert!(rise > 0.3 && rise < 1.0 && over == 0.0);
+    }
+
     /// Climbing: walked into a wall, a climber takes hold, climbs it and
     /// pulls itself up onto the top; a box lower than its head it pulls
     /// itself straight onto; on a tall wall it climbs back down and stands.

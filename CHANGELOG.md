@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.441 (2026-12-19)
+
+- Pull-up clips can follow the path of a pull-up (Climb::mantle_shares)
+
 ## 0.440 (2026-12-19)
 
 - Grass colour follows the slope of the land just like the blades, keeping isolated green triangles off rocky cliffs.

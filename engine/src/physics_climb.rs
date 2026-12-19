@@ -46,6 +46,17 @@ impl Default for Climb {
 }
 
 impl Climb {
+    /// How far a pull-up has come `t` of the way through (0..1 of
+    /// `mantle_s`): the share of its rise done, and the share of its way
+    /// over the edge. It rises first, then moves over. A clip played over
+    /// a pull-up takes its own travel out along these shares, so the
+    /// character's move and the clip's add up to the clip's path.
+    pub fn mantle_shares(t: f32) -> (f32, f32) {
+        let rise = ease(t / RISE_SHARE);
+        let over = ease((t - RISE_SHARE) / (1.0 - RISE_SHARE));
+        (rise, over)
+    }
+
     pub(super) fn validate(&self) -> bool {
         let pos = |v: f32| v.is_finite() && v > 0.0;
         (self.min_steep_deg.is_finite() && (30.0..=90.0).contains(&self.min_steep_deg))
@@ -248,8 +259,7 @@ impl Physics {
         let (feet, hold, grounded, velocity) = match hold {
             Hold::Mantle { from, to, t } => {
                 let t = (t + h / climb.mantle_s).min(1.0);
-                let rise = ease(t / RISE_SHARE);
-                let over = ease((t - RISE_SHARE) / (1.0 - RISE_SHARE));
+                let (rise, over) = Climb::mantle_shares(t);
                 let xz = from.lerp(to, over);
                 let p = Vec3::new(xz.x, from.y + (to.y - from.y) * rise, xz.z);
                 let done = t >= 1.0;
