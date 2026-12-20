@@ -755,6 +755,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Large waterfalls with moving curtains, foam and mist | `examples/waterfall` |
 | Road signposts in the style of the people who live nearby: lettered boards with place names and distances that point down the real roads, ten looks (human, halfling, orc, goblin, drakeborn, elf, sylvan, dwarf, giantkin, umbral) (`settlement::signpost`, `SignStyle::preset`) | `examples/signposts` |
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
+| World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 
@@ -789,6 +790,25 @@ let spiral = Fx::from_json(r#"{"layers":[
    "orbit":{"axis":"up","radius":[0.55,0.2],"advance":1,"turns":0.8,"wake":0.1}}
 ]}"#, std::path::Path::new(".")).unwrap();
 assert_eq!(spiral.layers.len(), 1);
+```
+
+### Lettering fixed to a surface
+
+Use `Inscription` from the prelude. Build once on the scenery worker.
+Place the meshes facing +Z with +Y up, the same way as other props.
+Keep text in the game data. Use the existing signpost builder for roads.
+
+```rust
+use engine::prelude::*;
+fn exhibit(title: &str, body: &str) -> EngineResult<(Mesh, Mesh)> {
+    let gold = rgb(242, 192, 98);
+    let name = Inscription::new(SignFont::Noble, 4.0, 0.48)
+        .curved(12.0).raised(title, 0.045, gold)?;
+    let page = Inscription::new(SignFont::Calligraphy, 1.4, 0.9)
+        .curved(12.0).paragraph()
+        .painted(body, rgb(43, 26, 17), rgb(247, 215, 164))?;
+    Ok((name, page))
+}
 ```
 
 ### Sizing textures before upload

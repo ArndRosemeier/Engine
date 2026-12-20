@@ -76,6 +76,7 @@ members = [
     "examples/waterfall",
     "examples/signposts",
     "examples/screen_view",
+    "examples/inscriptions",
 ]
 default-members = ["engine"]
 

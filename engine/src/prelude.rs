@@ -53,6 +53,7 @@ pub use crate::lamps::{Lamp, LampId, LampShape};
 pub use crate::landform::{CliffFace, MesaSample, Mesas};
 pub use crate::landscape::Landscape;
 pub use crate::lens::{DepthOfField, MotionBlur};
+pub use crate::lettering::{Inscription, SignFont};
 pub use crate::limits::EngineLimits;
 pub use crate::living_lights::{
     Drifter, GlowCeiling, LivingId, LivingLights, LivingLook, LivingStats, PreparedCeiling,
