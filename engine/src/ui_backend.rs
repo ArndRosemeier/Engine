@@ -159,7 +159,7 @@ impl UiBackend {
             None,
             None,
         );
-        let renderer = EguiRenderer::new(device, surface_format, None, 1, false);
+        let renderer = crate::ui_shader::renderer(device, surface_format);
         let tessellator = Tessellator::start(ctx.clone())
             .map_err(|e| {
                 eprintln!("[engine] the UI is tessellated on the main thread: {e}");

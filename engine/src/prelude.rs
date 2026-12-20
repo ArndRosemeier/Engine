@@ -150,4 +150,5 @@ pub use crate::world::{
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::zfight::{ZFightCheck, ZFightReport};
 pub use crate::Engine;
+pub use crate::UiShader;
 pub use glam::{Mat4, Quat, Vec2, Vec3};

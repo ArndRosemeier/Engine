@@ -563,6 +563,28 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 `roughness`, `metallic` and `emission`. The full list is on
 `engine::custom_material::MATERIAL_API`.
 
+## An animated rectangle on a loading screen
+
+Use the same `UiShader` on any egui painter. Keep its clone for the next screen.
+The output is linear RGB and straight alpha. Pass time explicitly.
+
+```rust,no_run
+use engine::{egui, prelude::*};
+fn show(world: &mut World) -> EngineResult<()> {
+    let light = UiShader::new(r#"
+        fn shade(uv: vec2<f32>, p: array<vec4<f32>,8>) -> vec4<f32> {
+            return vec4<f32>(uv, 0.5 + 0.5 * sin(p[0].x), p[0].y);
+        }
+    "#)?;
+    world.show_loading(LoadingScreen::new(move |ui, frame| {
+        let mut p = [[0.; 4]; 8];
+        p[0] = [frame.time, frame.alpha, 0., 0.];
+        light.paint(&ui.ctx().layer_painter(egui::LayerId::background()), ui.ctx().screen_rect(), p);
+    }));
+    Ok(())
+}
+```
+
 ## Rules that save you a debugging session
 
 1. **Spawn in `if frame.first`, not every frame.** Spawning in the frame

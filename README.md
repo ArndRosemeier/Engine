@@ -2105,6 +2105,15 @@ tiles drawn on it; `ui.map_pin(at, MapPin::You(deg), alpha)` (also `Friend`,
 is a brass arrowhead for the dial's ring, pointing at something beyond a
 minimap's rim. Solvane's world map and minimap are built from these.
 
+**Procedural UI.** Use `UiShader::new(code)?` for a WGSL effect in an egui
+rectangle. Define `fn shade(uv: vec2<f32>, p: array<vec4<f32>,8>) -> vec4<f32>`
+returning linear RGB and straight alpha. The first UV is the top left,
+the last the bottom right. The shader gets eight vectors per draw. Use
+`shader.paint(&painter, rect, params)` in any layer, including the independent
+loading screen. Create it once and clone it to reuse the pipeline through
+the handover. Pass the frame time in a parameter for continuous motion.
+Keep the shader self-contained, with no resources or entry points of its own.
+
 **A loading screen that never stutters:** `world.show_loading(LoadingScreen::new(paint).skin(&skin))`
 hands the window to a thread of its own, which paints `paint(&UiFrame, &LoadingFrame)`
 (egui, `ui.skin(f.skin, f.time)` included) and presents it at the display's
