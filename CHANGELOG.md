@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.443 (2026-12-20)
+
+- Rock cut open under the sky wears the cave rock where no exposed rock is set (a ravine dug into the land no longer shows a plain, untextured colour)
+
 ## 0.442 (2026-12-19)
 
 - Pull-up clips can follow the path of a pull-up (Climb::mantle_shares)
