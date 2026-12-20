@@ -37,7 +37,7 @@ pub use menu::{ButtonKind, FieldHit};
 pub use menu_bar::{MenuBarHit, MenuBarLayout, MenuIcon};
 pub use pages::{Book, InkMark, InkWords, ItemHit, Orrery, SlotView};
 pub use paint::Xf;
-pub use skin::{Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
+pub use skin::{unknown_names, Motion, ShapeKnobs, UiSkin, MOON_GLASS_JSON};
 pub use textures::BUILT_IN as BUILT_IN_TEXTURES;
 pub use ui::{Hit, SkinUi};
 pub use widgets::{
