@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.445 (2026-12-20)
+
+- Characters in a screen view (a dialog's window onto a scene) are drawn and at full detail: the view is culled to its rectangle, its eye counts for skin detail, and the doorway view distance leaves it alone
+
 ## 0.444 (2026-12-20)
 
 - Screen views: a window in a dialog onto a scene of its own (World::set_screen_view), spell effects drawn in named spaces (FxPlay::in_space), and skinned windows with a clear pane (Window::pane)

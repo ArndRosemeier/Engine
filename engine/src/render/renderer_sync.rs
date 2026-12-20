@@ -514,7 +514,13 @@ impl Renderer {
         let camera = vw.scene_camera();
         let pixel_scale = 2. * (camera.fov_y_degrees().to_radians() * 0.5).tan()
             / self.config.height.max(1) as f32;
-        let views = world.far_views();
+        let mut views = world.far_views();
+        // A screen view looks at its space from an eye of its own, through
+        // a rectangle as fine as the screen: its characters are measured
+        // from that eye too.
+        if let Some(view) = world.screen_view() {
+            views.push((view.eye, view.space));
+        }
         let mut demand = HashMap::new();
         let mut incoming = 0u64;
         for (_, anim) in &animated {

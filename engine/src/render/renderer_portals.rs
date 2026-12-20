@@ -310,12 +310,24 @@ impl Renderer {
     /// rectangle the opening `src` covers on the screen of `render_cam`
     /// (both share the screen). The whole frustum when the opening is not
     /// all in front of the camera.
-    fn through_frustum(&self, render_cam: &Camera, virt: &Camera, src: EntityId) -> Frustum {
+    /// A screen view's opening covers its rectangle, whatever its mesh's
+    /// bounds say (the mesh hangs at the near plane, where a sphere round it
+    /// reaches behind the camera).
+    fn through_frustum(
+        &self,
+        vw: &View,
+        render_cam: &Camera,
+        virt: &Camera,
+        src: EntityId,
+    ) -> Frustum {
         let aspect = self
             .view_aspect
             .unwrap_or(self.config.width as f32 / self.config.height.max(1) as f32);
         let vp_virt = virt.view_projection(aspect);
         let whole = Frustum::from_view_projection(vp_virt);
+        if let Some(view) = vw.screen_view().filter(|v| v.opening == src) {
+            return Frustum::from_view_projection(rect_matrix(share_rect(view.rect)) * vp_virt);
+        }
         let Some(b) = self.gpu_meshes.get(&src).and_then(|g| g.bounds) else {
             return whole;
         };
@@ -348,7 +360,7 @@ impl Renderer {
                 continue;
             }
             let virt = crate::portal::teleport_camera(camera, p.src_transform, p.dst_transform);
-            views.push(self.through_frustum(camera, &virt, p.src));
+            views.push(self.through_frustum(vw, camera, &virt, p.src));
         }
         views
     }
@@ -415,7 +427,7 @@ impl Renderer {
         // when the pass draws; culling with it dropped whole yards at
         // doorways), narrowed to the opening's rectangle on the screen.
         // Drawing the whole space unculled cost a big city 4x its frame.
-        self.frustum = self.through_frustum(render_cam, &virt, visible.src);
+        self.frustum = self.through_frustum(vw, render_cam, &virt, visible.src);
         self.collect_draws(sc, visible.dest_space, true, false, false);
 
         // The way back from this view and this level's later doorways.
@@ -515,6 +527,10 @@ impl Renderer {
         let Some(reach) = vw.portal_view_distance() else {
             return 1.0;
         };
+        // A screen view is a window of the UI, not a doorway one walks to.
+        if level == 0 && vw.screen_view().is_some_and(|v| v.opening == src) {
+            return 1.0;
+        }
         let plane = sc.portal_plane(src).expect("portal surface has a plane");
         let from = match (level, vw.portal_view_from()) {
             (0, Some(p)) => p,
@@ -587,7 +603,7 @@ impl Renderer {
             };
             let render_cam = portal_render_camera(&at.camera, src_plane);
             let virt = portal_view_camera(&render_cam, &visible, src_plane);
-            let frustum = self.through_frustum(&render_cam, &virt, visible.src);
+            let frustum = self.through_frustum(vw, &render_cam, &virt, visible.src);
             out.push((visible.dest_space, frustum));
             let next = DoorwaySight {
                 camera: virt,
@@ -809,6 +825,18 @@ fn screen_rect(vp: glam::Mat4, b: Bounds) -> Option<[f32; 4]> {
     (r[2] > r[0] && r[3] > r[1]).then_some(r)
 }
 
+/// A rectangle in shares of the window (x, y from the top left, width,
+/// height) as an NDC rectangle (x0, y0, x1, y1).
+fn share_rect(r: [f32; 4]) -> [f32; 4] {
+    let [x, y, w, h] = r;
+    [
+        2.0 * x - 1.0,
+        1.0 - 2.0 * (y + h),
+        2.0 * (x + w) - 1.0,
+        1.0 - 2.0 * y,
+    ]
+}
+
 /// Maps the NDC rectangle `r` onto the whole screen (applied after a
 /// view-projection: its frustum is the rectangle's).
 fn rect_matrix(r: [f32; 4]) -> glam::Mat4 {
@@ -825,6 +853,31 @@ fn rect_matrix(r: [f32; 4]) -> glam::Mat4 {
 #[cfg(test)]
 mod through_tests {
     use super::*;
+
+    /// A screen view's rectangle (shares of the window from the top left)
+    /// narrows its view to the same part of the screen: a character in the
+    /// middle of a dialog's pane is seen, one off to the side is not.
+    #[test]
+    fn a_screen_view_is_culled_to_its_rectangle() {
+        assert_eq!(share_rect([0.0, 0.0, 1.0, 1.0]), [-1.0, -1.0, 1.0, 1.0]);
+        assert_eq!(share_rect([0.0, 0.0, 0.5, 0.5]), [-1.0, 0.0, 0.0, 1.0]);
+        let cam = Camera::look_at((0.0, 1.6, -10.0), (0.0, 1.6, 0.0));
+        let vp = cam.view_projection(16.0 / 9.0);
+        // The right half of the window, as the dojo's pane in a dialog.
+        let f = Frustum::from_view_projection(rect_matrix(share_rect([0.5, 0.1, 0.4, 0.8])) * vp);
+        let at = |x: f32| Bounds {
+            centre: glam::Vec3::new(x, 1.6, 0.0),
+            radius: 0.5,
+        };
+        let on_screen_x = |x: f32| vp.project_point3(glam::Vec3::new(x, 1.6, 0.0)).x;
+        let (right, left) = if on_screen_x(4.0) > 0.0 {
+            (4.0, -4.0)
+        } else {
+            (-4.0, 4.0)
+        };
+        assert!(f.intersects(at(right)));
+        assert!(!f.intersects(at(left)));
+    }
 
     #[test]
     fn a_doorway_view_is_culled_to_the_doorway() {
