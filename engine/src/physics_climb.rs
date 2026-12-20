@@ -238,6 +238,7 @@ impl Physics {
             c.state.head_under = false;
             c.state.climbing = matches!(hold, Hold::Wall { .. });
             c.state.mantling = matches!(hold, Hold::Mantle { .. });
+            c.support = None;
             c.state.grounded = false;
             c.state.wall_normal = match hold {
                 Hold::Wall { normal } => normal,

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.448 (2026-12-20)
+
+- Walkers ride moving platforms through turns, starts and stops. A jump takes the platform’s velocity once, and a blocked passenger stops the deck.
+
 ## 0.447 (2026-12-20)
 
 - Write on objects in the world with Inscription. Fit raised metal letters or painted passages to flat and curved surfaces, using the same ten typefaces as road signs.

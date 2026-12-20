@@ -12,6 +12,8 @@ use rapier3d::parry::shape::Capsule;
 
 #[path = "physics_climb.rs"]
 mod climb;
+#[path = "physics_platform.rs"]
+mod platform;
 pub use climb::Climb;
 use climb::Hold;
 
@@ -340,6 +342,7 @@ pub(super) struct CharacterTracked {
     spec: Character,
     /// What the game asked for: speed along the ground, and a jump to start.
     walk: Vec3,
+    support: Option<platform::Support>,
     jump: Option<f32>,
     /// Motion apart from walking: falling, jumping, drifting.
     fall: Vec3,
@@ -404,6 +407,7 @@ impl Physics {
                 collider,
                 spec: *spec,
                 walk: Vec3::ZERO,
+                support: None,
                 jump: None,
                 fall: Vec3::ZERO,
                 up: Vec3::Y,
@@ -552,6 +556,8 @@ impl Physics {
             return;
         }
         c.written = feet;
+        c.support = None;
+        c.state.grounded = false;
         c.prev = feet;
         c.cur = feet;
         c.fall = Vec3::ZERO;
@@ -575,6 +581,7 @@ impl Physics {
         water_level: Option<WaterLevelFn>,
         splashes: &mut Vec<super::Splash>,
     ) {
+        let has_platforms = self.moving_bodies.len() != self.dynamic_bodies.len();
         for id in self.character_ids() {
             if self.characters[&id].hold.is_some() && self.step_holding(id, h) {
                 continue;
@@ -645,7 +652,8 @@ impl Physics {
             }
             if let Some(speed) = c.jump {
                 // A jump replaces the motion along up and keeps the rest.
-                fall += up * (speed - fall.dot(up));
+                fall += up * (speed - fall.dot(up))
+                    + self.character_platform(id).map_or(Vec3::ZERO, |(_, v)| v);
             }
             // Standing: no push into the ground (snapping keeps the feet on
             // it going downhill). Otherwise the pull. A pull away from the
@@ -669,6 +677,21 @@ impl Physics {
             };
             let walk = c.walk - up * c.walk.dot(up);
             let desired = walk * h + fall * h;
+            let near_platform = has_platforms && self.near_platform(c, desired);
+            // Rapier applies the previous kinematic velocity as friction on
+            // slides. We transport supported feet explicitly after walking.
+            // At exactly the controller's skin a horizontal sweep can
+            // repeatedly hit the floor at time zero. Give the walking
+            // sweep 1 mm clearance across deck/landing seams, then let
+            // the normal downward snap take up the gap. This never
+            // removes the floor or changes the actual capsule.
+            let clearance =
+                if near_platform && standing && walk != Vec3::ZERO && spec.snap_to_ground > 0. {
+                    0.001_f32.min(spec.snap_to_ground)
+                } else {
+                    0.
+                };
+            let friction_dt = if c.support.is_some() { 0. } else { h };
             let (own, jumping) = (c.collider, c.jump.is_some());
             // The flat floor is a box too big for exact shape casts: the
             // character walks on a smaller copy of it instead.
@@ -683,16 +706,25 @@ impl Physics {
                 // Leave the ground instead of snapping back to it.
                 ctl.snap_to_ground = None;
             }
-            let moved = {
+            let mut moved = {
                 let filter = QueryFilter::default()
                     .exclude_sensors()
                     .exclude_collider(own)
                     .predicate(&not_floor);
                 let queries = self.world.query_pipeline_with_filter(filter);
-                ctl.move_shape(h, &queries, &shape, &pose(center, rot), desired, |hit| {
-                    hits.push(hit)
-                })
+                ctl.move_shape(
+                    friction_dt,
+                    &queries,
+                    &shape,
+                    &pose(center + up * clearance, rot),
+                    desired,
+                    |hit| hits.push(hit),
+                )
             };
+            if clearance > 0. && moved.grounded {
+                // Undo only the clearance consumed by a downward snap.
+                moved.translation += up * (-moved.translation.dot(up)).clamp(0., clearance);
+            }
             // Shove the dynamic bodies it walked into.
             if !hits.is_empty() {
                 let filter = QueryFilter::default()
@@ -719,51 +751,41 @@ impl Physics {
                     fall += n * into;
                 }
             }
-            let mut on_ground = moved.grounded;
-            if !on_ground && !jumping && !drifting && !swimming && fall.dot(up) <= 0.0 {
-                // Resting on an edge of a mesh (the ridge between two
-                // faces), the controller stops a skin above it without
-                // calling it ground: ask what is right under the feet.
+            // One walkable-floor probe for mesh edges, landing after a
+            // climb and identifying a support under the new foot position.
+            let can_land = !jumping && !drifting && !swimming && fall.dot(up) <= 0.;
+            let loose = self.characters[&id].loose;
+            let floor = if (can_land && (!moved.grounded || near_platform))
+                || (loose && moved.grounded)
+            {
                 let filter = QueryFilter::default()
                     .exclude_sensors()
                     .exclude_collider(own)
                     .predicate(&not_floor);
-                let under = self.world.cast_shape(
-                    &pose(center + moved.translation, rot),
-                    -up,
-                    &shape,
-                    ShapeCastOptions::with_max_time_of_impact(SKIN + GROUND_PROBE),
-                    filter,
-                );
-                on_ground = under.is_some_and(|(_, hit)| {
-                    hit.normal1.dot(up) >= spec.max_slope_deg.to_radians().cos()
-                });
-            }
-            let grounded = on_ground && !drifting && !swimming;
+                self.world
+                    .cast_shape(
+                        &pose(center + moved.translation, rot),
+                        -up,
+                        &shape,
+                        ShapeCastOptions::with_max_time_of_impact(SKIN + GROUND_PROBE),
+                        filter,
+                    )
+                    .filter(|(_, hit)| hit.normal1.dot(up) >= spec.max_slope_deg.to_radians().cos())
+                    .map(|(handle, _)| handle)
+            } else {
+                None
+            };
+            let grounded =
+                (moved.grounded || (can_land && floor.is_some())) && !drifting && !swimming;
+            let support = if near_platform && can_land && !lifting {
+                floor.and_then(|handle| self.support(handle))
+            } else {
+                None
+            };
             if grounded && fall.dot(up) <= 0.0 {
                 fall = Vec3::ZERO;
             }
-            // Off a wall: down only on ground it could stand on, or afloat
-            // (a steep face it slides down is no landing).
-            let loose = self.characters[&id].loose
-                && !swimming
-                && !(grounded && {
-                    let filter = QueryFilter::default()
-                        .exclude_sensors()
-                        .exclude_collider(own)
-                        .predicate(&not_floor);
-                    self.world
-                        .cast_shape(
-                            &pose(center + moved.translation, rot),
-                            -up,
-                            &shape,
-                            ShapeCastOptions::with_max_time_of_impact(SKIN + GROUND_PROBE),
-                            filter,
-                        )
-                        .is_some_and(|(_, hit)| {
-                            hit.normal1.dot(up) >= spec.max_slope_deg.to_radians().cos()
-                        })
-                });
+            let loose = loose && !swimming && !(grounded && floor.is_some());
             let feet = self.characters[&id].cur + moved.translation;
             let water_depth = level.map_or(0.0, |l| (l - feet.y).max(0.0));
             let head_under = spec
@@ -772,6 +794,7 @@ impl Physics {
                 .is_some_and(|(w, l)| feet.y + w.eye_height < l);
             let c = self.characters.get_mut(&id).expect("character");
             c.jump = None;
+            c.support = support;
             c.fall = fall;
             c.loose = loose;
             c.up = up;
@@ -794,6 +817,9 @@ impl Physics {
                 b.set_next_kinematic_position(pose(spec.center(feet, up), rot));
             }
             self.try_grab(id, h, &walls);
+        }
+        if has_platforms {
+            self.carry_riders(h);
         }
     }
 
@@ -826,3 +852,7 @@ impl Physics {
 fn not_a_character() -> EngineError {
     EngineError::InvalidValue("not a character: call add_character first".into())
 }
+
+#[cfg(test)]
+#[path = "physics_platform_tests.rs"]
+mod platforms;
