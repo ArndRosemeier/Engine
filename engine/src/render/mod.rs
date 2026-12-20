@@ -117,6 +117,7 @@ mod renderer_gpu_sync;
 mod renderer_opaque;
 mod renderer_portals;
 mod renderer_reset;
+mod renderer_screen_view;
 mod renderer_setup;
 mod renderer_shadows;
 mod renderer_space;
@@ -1413,6 +1414,11 @@ pub struct Renderer {
     /// skinned, but drawn in no pass but their body looks.
     veiled: HashSet<EntityId>,
     fx_lines: fx_lines_gpu::FxLinesGpu,
+    /// The screen view's own volumes and lines (`renderer_screen_view.rs`).
+    screen_view_fx: Option<renderer_screen_view::ScreenViewFx>,
+    /// The camera and clip plane the screen view's far side was drawn with
+    /// this frame: its effects must meet that depth exactly.
+    screen_view_drawn: Option<(Camera, Option<(glam::Vec3, glam::Vec3)>)>,
     pub(crate) cpu_spans: crate::cpu_trace::Spans,
     ribbons: RibbonGpu,
     postprocess: Postprocess,

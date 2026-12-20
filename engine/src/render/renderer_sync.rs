@@ -124,7 +124,6 @@ impl Renderer {
             }
         }
         self.ribbons.sync(&self.queue, world.ribbon_frame());
-        self.fx_lines.sync(world.fx_lines().visible());
         self.veiled.clear();
         self.veiled.extend(
             world
@@ -133,11 +132,7 @@ impl Renderer {
                 .map(|fx| fx.entity)
                 .filter(|e| world.body_fx().veils(*e)),
         );
-        self.fx_volumes.sync(
-            world.fx_volumes().visible().map(|(id, v)| (id.raw(), *v)),
-            vw.time(),
-        );
-        self.fx_volumes.sync_liquids(world.fx_liquids().visible());
+        self.sync_fx_volumes_and_lines(world, vw);
         // ENGINE_LOCAL_FOG=0 hides every local fog (a debug switch).
         if crate::lens::env_switch("ENGINE_LOCAL_FOG") == Some(false) {
             self.fx_volumes.sync_fog(std::iter::empty());

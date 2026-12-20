@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.444 (2026-12-20)
+
+- Screen views: a window in a dialog onto a scene of its own (World::set_screen_view), spell effects drawn in named spaces (FxPlay::in_space), and skinned windows with a clear pane (Window::pane)
+
 ## 0.443 (2026-12-20)
 
 - Rock cut open under the sky wears the cave rock where no exposed rock is set (a ravine dug into the land no longer shows a plain, untextured colour)

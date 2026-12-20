@@ -1649,19 +1649,51 @@ impl<'a> SkinUi<'a> {
         edge: &str,
         alpha: f32,
     ) {
+        self.panel_in_with(xf, rect, radii, material, edge, alpha, None);
+    }
+
+    /// [`Self::panel_in`]; with a `pane`, the glass (and its shadow) is laid
+    /// round it in four pieces that meet without a seam, and a brass rim
+    /// goes round the clear pane.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn panel_in_with(
+        &self,
+        xf: Xf,
+        rect: Rect,
+        radii: [f32; 4],
+        material: &str,
+        edge: &str,
+        alpha: f32,
+        pane: Option<Rect>,
+    ) {
         let px = self.px(xf);
-        // A soft shadow below.
-        for i in 1..=5 {
-            let e = i as f32 * 5.0;
-            let g = paint::round_rect(
-                rect.expand(e).translate(vec2(0.0, e * 0.8)),
-                paint::corners(radii.map(|r| r + e)),
-                px,
-            );
-            self.fill_color(xf, &g, black(1.0), 0.07 * alpha);
+        let pieces = match pane {
+            Some(p) => around(rect, p, radii),
+            None => vec![(rect, radii)],
+        };
+        // A soft shadow below (none under a pane: the view stays bright).
+        if pane.is_none() {
+            for i in 1..=5 {
+                let e = i as f32 * 5.0;
+                let g = paint::round_rect(
+                    rect.expand(e).translate(vec2(0.0, e * 0.8)),
+                    paint::corners(radii.map(|r| r + e)),
+                    px,
+                );
+                self.fill_color(xf, &g, black(1.0), 0.07 * alpha);
+            }
         }
-        let g = paint::round_rect(rect, paint::corners(radii), px);
-        self.fill(xf, &g, material, rect, alpha, (rect.min.x * 0.017).fract());
+        // Pieces round a pane meet edge to edge: no soft edge there, or the
+        // seam would show (the brass lines cover the outer edges).
+        let soft = if pane.is_some() { px * 0.02 } else { px };
+        for (part, r) in pieces {
+            let g = paint::round_rect(part, paint::corners(r), soft);
+            self.fill(xf, &g, material, rect, alpha, (rect.min.x * 0.017).fract());
+        }
+        if let Some(p) = pane {
+            let rim = rr_outline(p.expand(1.0), [3.0; 4]);
+            self.line(xf, &rim, 2.0, self.skin.rgba(edge), alpha);
+        }
         let outline = rr_outline(rect, radii);
         self.line(xf, &outline, 1.0, self.skin.rgba(edge), alpha);
         let inner = rr_outline(rect.shrink(1.5), radii.map(|r| (r - 1.5).max(0.0)));
@@ -1866,6 +1898,39 @@ impl<'a> SkinUi<'a> {
 }
 
 /// The outline of a rounded rectangle, closed.
+/// `rect` without `hole`, as up to four pieces with their corner radii (the
+/// outer corners keep `radii`: top-left, top-right, bottom-right,
+/// bottom-left). The pieces share their edges exactly.
+pub(crate) fn around(rect: Rect, hole: Rect, radii: [f32; 4]) -> Vec<(Rect, [f32; 4])> {
+    let h = hole.intersect(rect);
+    if h.width() <= 0.0 || h.height() <= 0.0 {
+        return vec![(rect, radii)];
+    }
+    let [tl, tr, br, bl] = radii;
+    let pieces = [
+        (
+            Rect::from_min_max(rect.min, pos2(rect.max.x, h.min.y)),
+            [tl, tr, 0.0, 0.0],
+        ),
+        (
+            Rect::from_min_max(pos2(rect.min.x, h.max.y), rect.max),
+            [0.0, 0.0, br, bl],
+        ),
+        (
+            Rect::from_min_max(pos2(rect.min.x, h.min.y), pos2(h.min.x, h.max.y)),
+            [0.0; 4],
+        ),
+        (
+            Rect::from_min_max(pos2(h.max.x, h.min.y), pos2(rect.max.x, h.max.y)),
+            [0.0; 4],
+        ),
+    ];
+    pieces
+        .into_iter()
+        .filter(|(r, _)| r.width() > 0.0 && r.height() > 0.0)
+        .collect()
+}
+
 pub(crate) fn rr_outline(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
     let half = rect.width().min(rect.height()) * 0.5;
     let r = radii.map(|v| v.clamp(0.0, half));
@@ -1887,4 +1952,31 @@ pub(crate) fn rr_outline(rect: Rect, radii: [f32; 4]) -> Vec<Pos2> {
     }
     pts.push(pts[0]);
     pts
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::around;
+    use egui::{pos2, Rect};
+
+    #[test]
+    #[ignore = "full"]
+    fn a_pane_leaves_four_pieces_that_cover_the_rest_exactly() {
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 80.0));
+        let hole = Rect::from_min_max(pos2(40.0, 10.0), pos2(90.0, 70.0));
+        let parts = around(rect, hole, [12.0; 4]);
+        assert_eq!(parts.len(), 4);
+        let area: f32 = parts.iter().map(|(r, _)| r.area()).sum();
+        assert!((area - (rect.area() - hole.area())).abs() < 1e-3);
+        for (r, _) in &parts {
+            assert!(r.intersect(hole).area() <= 0.0, "{r:?} covers the pane");
+        }
+        assert_eq!(
+            parts[0].1,
+            [12.0, 12.0, 0.0, 0.0],
+            "the top keeps its corners"
+        );
+        let outside = Rect::from_min_max(pos2(200.0, 0.0), pos2(210.0, 5.0));
+        assert_eq!(around(rect, outside, [3.0; 4]), vec![(rect, [3.0; 4])]);
+    }
 }

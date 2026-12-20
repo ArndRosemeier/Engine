@@ -263,6 +263,9 @@ jobs:
       - name: "signposts (Signposts in the style of the people nearby, lettered with r)"
         run: python3 tools/verify.py signposts --frames 600 --width 640 --height 360
 
+      - name: "screen_view (A window in a dialog onto a small scene of its own: a figure)"
+        run: python3 tools/verify.py screen_view --frames 600 --width 640 --height 360
+
       - name: Keep the reports and screenshots
         if: always()
         uses: actions/upload-artifact@v4

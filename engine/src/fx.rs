@@ -33,6 +33,7 @@ use crate::lamps::{Lamp, LampId};
 use crate::particles::{
     EmitterId, ParticleBlend, ParticleEmitter, ParticleShape, ParticleSilhouette, SizeOverLife,
 };
+use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult, EntityId, Place, World};
 use glam::Vec3;
 use serde::Deserialize;
@@ -752,6 +753,10 @@ pub struct FxPlay {
     /// Height of the bodies (chest = 0.6 of it), metres.
     pub height: f32,
     pub seed: u32,
+    /// The space it plays in (default: the outdoor space): its meshes,
+    /// particles, volumes and lines live there and show only in views of
+    /// it, such as a [`crate::world::ScreenView`] of a scene of its own.
+    pub space: SpaceId,
 }
 
 impl FxPlay {
@@ -763,6 +768,7 @@ impl FxPlay {
             power: 1.0,
             height: 1.8,
             seed: 1,
+            space: SpaceId::DEFAULT,
         }
     }
     /// On one body only (a buff, a self heal): caster and target are the same.
@@ -777,6 +783,7 @@ impl FxPlay {
             power: 1.0,
             height: 1.8,
             seed: 1,
+            space: SpaceId::DEFAULT,
         }
     }
     pub fn cast_time(mut self, s: f32) -> Self {
@@ -793,6 +800,11 @@ impl FxPlay {
     }
     pub fn seed(mut self, s: u32) -> Self {
         self.seed = s;
+        self
+    }
+    /// Play in `space` (see [`FxPlay::space`]).
+    pub fn in_space(mut self, space: SpaceId) -> Self {
+        self.space = space;
         self
     }
 }
@@ -911,6 +923,10 @@ impl World {
     /// Start an effect. Its layers spawn, move and end by themselves; the
     /// handle stops it early (an interrupted cast) or ends its status look.
     pub fn play_fx(&mut self, fx: &Fx, play: FxPlay) -> EngineResult<FxHandle> {
+        // The space must exist (a name made with `World::space`).
+        let outdoors = self.spawning_in();
+        self.in_space(play.space)?;
+        self.in_space(outdoors)?;
         if !(play.power.is_finite() && play.power > 0.0 && play.height > 0.0) {
             return Err(EngineError::InvalidValue(format!(
                 "play_fx: power and height must be above 0, got {} and {}",
@@ -1036,10 +1052,15 @@ impl World {
 
     pub(crate) fn tick_fx(&mut self, dt: f32) {
         let mut playing = std::mem::take(&mut self.fx_player.playing);
+        let outdoors = self.spawning_in();
         for p in &mut playing {
             p.time += dt;
+            // Meshes a layer makes go into the effect's space (checked when
+            // the effect was started).
+            let _ = self.in_space(p.play.space);
             self.step_fx(p);
         }
+        let _ = self.in_space(outdoors);
         playing.retain(|p| !p.live.iter().all(|l| matches!(l, Live::Done)));
         // Effects started during the step land behind the old ones.
         playing.append(&mut self.fx_player.playing);
@@ -1197,6 +1218,7 @@ impl World {
                     age: p.time - start,
                     travelled,
                     ending: p.time > end,
+                    space: p.play.space,
                     body: match layer.at {
                         FxAnchor::Caster | FxAnchor::CasterHand | FxAnchor::CasterFeet => {
                             p.play.from.entity()
@@ -1250,7 +1272,7 @@ impl World {
                 let vol = volume_of(v, &s);
                 match *live {
                     Live::None => {
-                        if let Ok(id) = self.fx_volumes_mut().spawn(vol) {
+                        if let Ok(id) = self.fx_volumes_mut().spawn_in(s.space, vol) {
                             *live = Live::Volume(id);
                         } else {
                             *live = Live::Done;
@@ -1266,7 +1288,7 @@ impl World {
             }
             FxWhat::Particles(pl) => match *live {
                 Live::None => {
-                    let e = emitter_of(pl, &s);
+                    let e = emitter_of(pl, &s).in_space(s.space);
                     if pl.burst > 0 {
                         let _ = self.particles_mut().burst(e);
                         if pl.rate <= 0.0 {
@@ -1351,7 +1373,7 @@ impl World {
                 if ids.is_empty() {
                     let new: Vec<_> = lines
                         .into_iter()
-                        .filter_map(|l| self.fx_lines_mut().spawn(l).ok())
+                        .filter_map(|l| self.fx_lines_mut().spawn_in(s.space, l).ok())
                         .collect();
                     *live = Live::Lines(new);
                 } else {
@@ -1515,6 +1537,8 @@ struct LayerState {
     ending: bool,
     /// The body the anchor is on (caster or target), if it is an entity.
     body: Option<EntityId>,
+    /// The space the effect plays in.
+    space: SpaceId,
     /// The flight: hand to target chest.
     from: Vec3,
     to: Vec3,
@@ -1746,7 +1770,7 @@ mod tests {
             .play_fx(&fx, FxPlay::points(Vec3::ZERO, Vec3::Y).cast_time(2.))
             .unwrap();
         world.tick_fx(1.);
-        let (_, v) = world.fx_volumes().visible().next().unwrap();
+        let (_, v) = world.fx_volumes().visible(|_| true).next().unwrap();
         assert!((v.radius - 0.4).abs() < 1e-5);
         assert!((v.center + v.axis * v.half_length).distance(Vec3::new(0., 1., 0.5)) < 1e-5);
         assert!((v.center - v.axis * v.half_length).distance(Vec3::X) < 1e-5);
@@ -1756,7 +1780,7 @@ mod tests {
         assert!(
             world
                 .fx_volumes()
-                .visible()
+                .visible(|_| true)
                 .next()
                 .unwrap()
                 .1
@@ -1805,7 +1829,9 @@ mod tests {
         let volumes = world.fx_volumes();
         assert_eq!(volumes.len(), 2);
         for expected in [0.0, 0.16] {
-            assert!(volumes.visible().any(|(_, v)| v.flow_scale_m == expected));
+            assert!(volumes
+                .visible(|_| true)
+                .any(|(_, v)| v.flow_scale_m == expected));
         }
     }
 
@@ -1837,7 +1863,9 @@ mod tests {
             Vec3::new(1.0, 5.75, 2.0),
             Vec3::new(2.0, 5.95, 3.0),
         ] {
-            assert!(volumes.visible().any(|(_, v)| v.center.distance(at) < 1e-5));
+            assert!(volumes
+                .visible(|_| true)
+                .any(|(_, v)| v.center.distance(at) < 1e-5));
         }
     }
 
@@ -1882,6 +1910,7 @@ mod tests {
             travelled: 0.0,
             ending: false,
             body: None,
+            space: SpaceId::DEFAULT,
             from: Vec3::ZERO,
             to: Vec3::Z,
             age: 0.0,

@@ -84,6 +84,7 @@ impl Renderer {
             sc,
             vw,
         );
+        let drew_view = self.encode_screen_view(sc, vw, &mut encoder);
         self.diagnose(sc);
         self.mark_gpu(&mut encoder, Mark::SceneDone);
         self.cpu_spans.mark("render.world", &mut t);
@@ -159,7 +160,7 @@ impl Renderer {
                 camera.projection_matrix(aspect),
                 camera.eye(),
             );
-            if drew_veils || drew_volumes || drew_lines {
+            if drew_veils || drew_volumes || drew_lines || drew_view {
                 self.taa.mark_reactive_dirty();
             }
             self.particles.encode_draw(
@@ -1009,6 +1010,7 @@ impl Renderer {
         let mut t = std::time::Instant::now();
         self.next_scene_uniform_slot = 0;
         self.portal_grass_used = false;
+        self.screen_view_drawn = None;
         let scene_camera = vw.scene_camera();
         let ao = vw.ambient_occlusion();
         self.ao_active = ao.is_some();

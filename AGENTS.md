@@ -732,6 +732,7 @@ and `params`; return `color` (alpha used with `.see_through()`), `normal`,
 | Monumental trees with permanent terrace anchors | `examples/great_tree` |
 | Large waterfalls with moving curtains, foam and mist | `examples/waterfall` |
 | Road signposts in the style of the people who live nearby: lettered boards with place names and distances that point down the real roads, ten looks (human, halfling, orc, goblin, drakeborn, elf, sylvan, dwarf, giantkin, umbral) (`settlement::signpost`, `SignStyle::preset`) | `examples/signposts` |
+| A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

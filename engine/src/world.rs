@@ -100,10 +100,13 @@ mod world_sim;
 #[path = "world_sky.rs"]
 mod world_sky;
 pub use world_sky::{RainBreach, RainBreachId};
+#[path = "world_screen_view.rs"]
+mod world_screen_view;
 #[path = "world_solids.rs"]
 mod world_solids;
 #[path = "world_spaces.rs"]
 mod world_spaces;
+pub use world_screen_view::ScreenView;
 #[path = "world_spawn.rs"]
 mod world_spawn;
 #[path = "world_terrain.rs"]
@@ -1433,6 +1436,8 @@ pub struct World {
     travel_gate: Option<EntityId>,
     /// Places the game asked to be ready to be seen from (see `set_far_views`).
     far_views: Vec<Vec3>,
+    /// The view into a space in a rectangle of the screen (see `set_screen_view`).
+    screen_view: Option<world_screen_view::Glued>,
     particles: ParticleWorld,
     /// Text rising from points (`float_text`).
     float_texts: Vec<crate::labels::FloatText>,
@@ -1659,6 +1664,7 @@ impl Default for World {
             travel_prev: None,
             travel_gate: None,
             far_views: Vec::new(),
+            screen_view: None,
             particles: ParticleWorld::default(),
             float_texts: Vec::new(),
             custom_materials: Default::default(),

@@ -250,6 +250,33 @@ pub(crate) fn stencil_decr_depth_stencil() -> DepthStencilState {
     }
 }
 
+/// Unmark a screen view's doorway in the stencil and keep the far side's
+/// depth (`World::set_screen_view`: its effects are drawn against it, and
+/// the opening's depth is put back after them).
+pub(crate) fn stencil_decr_keep_depth_depth_stencil() -> DepthStencilState {
+    DepthStencilState {
+        depth_write_enabled: false,
+        ..stencil_decr_depth_stencil()
+    }
+}
+
+/// Write an opening's depth over whatever is there, stencil untouched (a
+/// screen view's doorway after its effects are drawn).
+pub(crate) fn opening_depth_back_depth_stencil() -> DepthStencilState {
+    DepthStencilState {
+        format: depth_format(),
+        depth_write_enabled: true,
+        depth_compare: CompareFunction::Always,
+        stencil: gate(StencilState {
+            front: face_always_keep(),
+            back: face_always_keep(),
+            read_mask: 0xff,
+            write_mask: 0x00,
+        }),
+        bias: Default::default(),
+    }
+}
+
 /// Clear depth inside a portal mask (reversed-Z far plane).
 pub(crate) fn depth_clear_depth_stencil() -> DepthStencilState {
     DepthStencilState {

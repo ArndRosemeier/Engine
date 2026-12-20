@@ -164,6 +164,15 @@ impl SkinUi<'_> {
         self.fill(Xf::IDENTITY, &g, "dim", r, alpha, 0.0);
     }
 
+    /// [`Self::dim`], leaving `pane` clear (a screen view in a modal window).
+    pub fn dim_around(&self, pane: Rect, alpha: f32) {
+        let r = Rect::from_min_size(Pos2::ZERO, self.size).expand(4.0);
+        for (part, _) in super::widgets::around(r, pane, [0.0; 4]) {
+            let g = paint::round_rect(part, paint::corners([0.0; 4]), self.px(Xf::IDENTITY));
+            self.fill(Xf::IDENTITY, &g, "dim", r, alpha, 0.0);
+        }
+    }
+
     /// The equipment orrery: a glass band between two brass rings, roman
     /// numerals on the outer one. `id` remembers when it opened.
     pub fn orrery(&self, id: impl Hash, center: Pos2, inner: f32, outer: f32) -> Orrery {

@@ -386,7 +386,12 @@ impl World {
         let live = self.live_space;
         let pull = self.far_view_pull_m();
         let from = self.portal_view_from.unwrap_or(eye);
+        let screen = self.screen_view_portal();
         for portal in &self.portals {
+            // A screen view's doorway hangs at the camera: nothing to stream.
+            if Some(portal.id()) == screen {
+                continue;
+            }
             let (Some(a), Some(b)) = (
                 self.entities.get(&portal.a()),
                 self.entities.get(&portal.b()),

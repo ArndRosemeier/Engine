@@ -784,8 +784,12 @@ impl App {
         if let Some(v) = self.verify.as_mut() {
             v.set_window(size.width, size.height);
         }
-        self.world
-            .update_room_visibility(size.width as f32 / size.height.max(1) as f32);
+        let aspect = size.width as f32 / size.height.max(1) as f32;
+        self.world.update_room_visibility(aspect);
+        // A screen view's doorway follows this frame's camera.
+        if let Err(e) = self.world.glue_screen_view(aspect) {
+            eprintln!("engine: screen view: {e}");
+        }
         // The frame's camera and settings, taken once: the renderer
         // takes the world's changes and draws with these.
         let vw = self.world.view();

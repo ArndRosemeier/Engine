@@ -24,6 +24,7 @@
 //! world.fx_liquids_mut().remove(id);
 //! # Ok(()) }
 //! ```
+use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
@@ -250,12 +251,19 @@ pub struct FxLiquidId(u64);
 /// The world's liquid bodies (`World::fx_liquids_mut`).
 #[derive(Debug, Default)]
 pub struct FxLiquids {
-    items: Vec<(FxLiquidId, FxLiquid)>,
+    items: Vec<(FxLiquidId, FxLiquid, SpaceId)>,
     next: u64,
 }
 
 impl FxLiquids {
     pub fn spawn(&mut self, liquid: FxLiquid) -> EngineResult<FxLiquidId> {
+        self.spawn_in(SpaceId::DEFAULT, liquid)
+    }
+
+    /// [`Self::spawn`] in `space`: drawn only in views of that space (the
+    /// outdoor space's views draw every other space's too, unless a
+    /// [`crate::world::ScreenView`] shows it).
+    pub fn spawn_in(&mut self, space: SpaceId, liquid: FxLiquid) -> EngineResult<FxLiquidId> {
         liquid.validate()?;
         if self.items.len() >= MAX_FX_LIQUIDS {
             return Err(EngineError::ResourceLimit(format!(
@@ -264,7 +272,7 @@ impl FxLiquids {
         }
         self.next += 1;
         let id = FxLiquidId(self.next);
-        self.items.push((id, liquid));
+        self.items.push((id, liquid, space));
         Ok(id)
     }
 
@@ -273,17 +281,20 @@ impl FxLiquids {
     pub fn get_mut(&mut self, id: FxLiquidId) -> Option<&mut FxLiquid> {
         self.items
             .iter_mut()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| v)
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
 
     pub fn get(&self, id: FxLiquidId) -> Option<&FxLiquid> {
-        self.items.iter().find(|(i, _)| *i == id).map(|(_, v)| v)
+        self.items
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
 
     pub fn remove(&mut self, id: FxLiquidId) -> bool {
         let before = self.items.len();
-        self.items.retain(|(i, _)| *i != id);
+        self.items.retain(|(i, _, _)| *i != id);
         before != self.items.len()
     }
 
@@ -300,10 +311,15 @@ impl FxLiquids {
     }
 
     /// Every body that is valid and visible, for the renderer.
-    pub(crate) fn visible(&self) -> impl Iterator<Item = &FxLiquid> {
+    /// Those in a space `show` accepts.
+    pub(crate) fn visible(
+        &self,
+        show: impl Fn(SpaceId) -> bool,
+    ) -> impl Iterator<Item = &FxLiquid> {
         self.items
             .iter()
-            .map(|(_, v)| v)
+            .filter(move |(_, _, s)| show(*s))
+            .map(|(_, v, _)| v)
             .filter(|v| v.opacity > 0.0 && v.validate().is_ok())
     }
 }
@@ -322,7 +338,7 @@ mod tests {
         assert!(lo.y < 0.5 && hi.y > 1.5);
         // A broken value hides the body instead of reaching the GPU.
         fx.get_mut(a).unwrap().blobs[0].ra = f32::NAN;
-        assert_eq!(fx.visible().count(), 0);
+        assert_eq!(fx.visible(|_| true).count(), 0);
         assert!(fx.remove(a));
         assert!(!fx.remove(a));
         assert!(fx.spawn(FxLiquid::water()).is_err(), "no blobs");

@@ -407,6 +407,9 @@ impl Renderer {
         let virt = portal_view_camera(render_cam, &visible, src_plane);
         let dest_clip = portal_destination_clip(render_cam, &visible, src_plane);
         let dest_env = sc.space_draws_environment(visible.dest_space);
+        if level == 0 && vw.screen_view().is_some_and(|v| v.opening == visible.src) {
+            self.screen_view_drawn = Some((virt.clone(), dest_clip));
+        }
         // Cull destination draws to what can be seen through the opening:
         // the virtual camera's normal frustum (oblique clipping is applied
         // when the pass draws; culling with it dropped whole yards at
@@ -445,7 +448,21 @@ impl Renderer {
             level == 0 && self.gpu_scene.is_some(),
             level == 0 && self.mega_active,
         );
-        self.draw_portal_stencil_decr(pass, visible.src, level + 1, restore_uniform_slot);
+        if level == 0 && vw.screen_view().is_some_and(|v| v.opening == visible.src) {
+            // A screen view keeps its far side's depth: its effects are
+            // drawn against it after this pass, and then the opening's
+            // depth goes back (`renderer_screen_view.rs`).
+            pass.set_pipeline(&self.portal.stencil_decr_keep_depth);
+            pass.set_bind_group(
+                0,
+                self.pipelines.scene_bind_group(restore_uniform_slot),
+                &[],
+            );
+            pass.set_stencil_reference(u32::from(level + 1));
+            self.draw_portal_mesh(pass, visible.src);
+        } else {
+            self.draw_portal_stencil_decr(pass, visible.src, level + 1, restore_uniform_slot);
+        }
         true
     }
 

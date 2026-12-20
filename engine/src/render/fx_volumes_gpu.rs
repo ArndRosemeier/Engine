@@ -207,6 +207,9 @@ pub struct FxVolumeGpu {
     body_layout: wgpu::BindGroupLayout,
     body_params: wgpu::Buffer,
     body_bind: Option<wgpu::BindGroup>,
+    /// Draw only inside this rectangle of the target (x, y, w, h pixels):
+    /// a screen view's.
+    pub(crate) scissor: Option<[u32; 4]>,
 }
 
 impl FxVolumeGpu {
@@ -398,6 +401,7 @@ impl FxVolumeGpu {
             body_layout,
             body_params,
             body_bind: None,
+            scissor: None,
         }
     }
 
@@ -623,6 +627,9 @@ impl FxVolumeGpu {
             occlusion_query_set: None,
             timestamp_writes: None,
         });
+        if let Some([x, y, w, h]) = self.scissor {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, bind, &[]);
         if !self.shimmer.is_empty() {
@@ -736,6 +743,9 @@ impl FxVolumeGpu {
             occlusion_query_set: None,
             timestamp_writes: None,
         });
+        if let Some([x, y, w, h]) = self.scissor {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_pipeline(&self.body_pipeline);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, bind, &[]);

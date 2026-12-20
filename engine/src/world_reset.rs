@@ -226,6 +226,7 @@ impl World {
             travel_prev: _,
             travel_gate: _,
             far_views: _,
+            screen_view: _,
             particles,
             float_texts: _,
             custom_materials: _,

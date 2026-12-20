@@ -548,7 +548,20 @@ impl SkinUi<'_> {
 
     /// A titled pane: glass, a brass edge, the title on a rule at the top.
     pub fn titled_panel(&self, rect: Rect, title: &str) {
-        self.panel_in(Xf::IDENTITY, rect, [12.0; 4], "glass_dark", "brass", 0.96);
+        self.titled_panel_in(rect, title, None);
+    }
+
+    /// [`Self::titled_panel`] with a clear `pane` (see `Window::pane`).
+    pub(crate) fn titled_panel_in(&self, rect: Rect, title: &str, pane: Option<Rect>) {
+        self.panel_in_with(
+            Xf::IDENTITY,
+            rect,
+            [12.0; 4],
+            "glass_dark",
+            "brass",
+            0.96,
+            pane,
+        );
         if !title.is_empty() {
             let t = self.text(
                 Xf::IDENTITY,
