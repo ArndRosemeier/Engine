@@ -90,6 +90,7 @@ pub mod lamps;
 pub mod landform;
 pub mod landscape;
 pub mod lens;
+pub mod lettering;
 pub mod limits;
 pub mod living_lights;
 pub mod loading_screen;

@@ -1328,6 +1328,33 @@ storey (`route`, in straight legs round the furniture). The pose names are in
 `examples/village` (`VILLAGE_PEOPLE=1`, `VILLAGE_HOUR`; with
 `VILLAGE_VIEW=inn VILLAGE_HOUR=20` the inn of an evening).
 
+### Lettering in the world
+
+Use `Inscription` for text on buildings, objects, plaques and open books.
+It produces an ordinary mesh centred on the origin, upright along +Y and
+readable from +Z. Position it in metres. The camera, lights, shadows and
+nearby objects all affect it like other scenery. Prepare it on a worker
+when the text changes and reuse the mesh for as long as it stays the same.
+
+* `raised` fits a short title into a box and extrudes the font outlines
+  towards +Z. One mesh holds all the letters, including their backs and
+  the inside edges of holes. Set its surface to metal, stone or a glowing
+  finish. Use a short draw distance for fine ornament.
+* `painted` fits ink on an opaque background. A flat page is one quad,
+  with a baked albedo map at most 512 pixels on its long side. Use
+  `paragraph()` for left-aligned prose with automatic wrapping. Split a
+  dense page when capitals would fall below ten texels. Leave a small
+  physical gap over any backing to avoid flicker.
+* Add `curved(radius)` to either. Width follows the arc in metres,
+  positive radius for inside walls and negative for outside walls.
+  `panel` makes a matching blank surface with UVs for a frame or painting.
+  See `examples/inscriptions` for a gallery and a reading view.
+
+The ten bundled `SignFont` faces share their font cache and kerning with
+road signs. Layout keeps explicit line breaks and normalises horizontal
+whitespace. Use left-to-right text with precomposed accents. Missing
+glyphs return an error. Complex script shaping is outside this API.
+
 **Signposts (road signs of the people nearby):** a post with one lettered
 board per way, each pointing down its road and carrying the place's name
 and how far it is: `settlement::signpost::signpost(&style, &arms, seed)`
@@ -2912,6 +2939,7 @@ cargo run --release -p <name>
 | `waterfall` | Three GPU-animated waterfalls with spray and plunge pools |
 | `signposts` | Signposts in the style of the people nearby, lettered with real names and distances |
 | `screen_view` | A window in a dialog onto a small scene of its own: a figure casting on a training post, drawn from its own camera while the world goes on behind |
+| `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

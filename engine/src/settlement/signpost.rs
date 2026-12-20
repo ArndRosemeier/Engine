@@ -35,31 +35,7 @@ use crate::Color;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-/// The lettering's face.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SignFont {
-    /// Roman capitals, cut deep (Cinzel, bold).
-    Roman,
-    /// Round, cheerful sign-painter's hand (Elsie).
-    Friendly,
-    /// A flowing pen hand (Fondamento).
-    Calligraphy,
-    /// Heavy, grown-looking pen strokes (Almendra, bold).
-    Organic,
-    /// Angular, rune-like capitals (Metamorphous).
-    Runic,
-    /// Rough blackletter (Pirata One).
-    Blackletter,
-    /// Stencilled capitals (Stardos Stencil, bold).
-    Stencil,
-    /// Ornate engraved capitals (Cinzel Decorative, bold).
-    Noble,
-    /// Blocky, hammered letters (Germania One).
-    Block,
-    /// Fine engraved small capitals (Marcellus SC).
-    Engraved,
-}
+pub use crate::lettering::SignFont;
 
 /// How the letters are made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

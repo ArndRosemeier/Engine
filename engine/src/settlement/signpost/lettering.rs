@@ -3,115 +3,19 @@
 //! paint, worn edges and the lettering, carved, painted, burnt, inlaid or
 //! glowing, as albedo, normal, occlusion-roughness-metal and emission maps.
 
-use super::{Finish, SignFont, SignStyle};
+use super::{Finish, SignStyle};
 use crate::error::{EngineError, EngineResult};
+use crate::lettering::typeface::{draw, font, scale_for_cap, width};
 use crate::mesh::{AlbedoMap, MaterialMaps};
 use crate::settlement::building::Rgb;
 use crate::texgen::TextureLayer;
-use ab_glyph::{Font, FontVec, PxScale, ScaleFont, VariableFont};
-use std::sync::OnceLock;
+use ab_glyph::PxScale;
 
 /// Texels per metre of board face: letters stay crisp at arm's length.
 pub(super) const TEXELS_PER_M: f32 = 420.0;
 /// Empty texels round each board's strip, so mip levels never bleed one
 /// board into the next.
 const PAD: usize = 4;
-
-/// One font as loaded, with the weight a variable font is set to.
-fn font(f: SignFont) -> &'static FontVec {
-    macro_rules! slot {
-        ($file:literal, $weight:expr) => {{
-            static S: OnceLock<FontVec> = OnceLock::new();
-            S.get_or_init(|| {
-                let bytes = include_bytes!(concat!("../../../assets/fonts/", $file));
-                let mut v = FontVec::try_from_vec(bytes.to_vec()).expect("a bundled font");
-                if let Some(w) = $weight {
-                    v.set_variation(b"wght", w);
-                }
-                v
-            })
-        }};
-    }
-    match f {
-        SignFont::Roman => slot!("Cinzel.ttf", Some(700.0f32)),
-        SignFont::Friendly => slot!("Elsie-Regular.ttf", None::<f32>),
-        SignFont::Calligraphy => slot!("Fondamento-Regular.ttf", None::<f32>),
-        SignFont::Organic => slot!("Almendra-Bold.ttf", None::<f32>),
-        SignFont::Runic => slot!("Metamorphous-Regular.ttf", None::<f32>),
-        SignFont::Blackletter => slot!("PirataOne-Regular.ttf", None::<f32>),
-        SignFont::Stencil => slot!("StardosStencil-Bold.ttf", None::<f32>),
-        SignFont::Noble => slot!("CinzelDecorative-Bold.ttf", None::<f32>),
-        SignFont::Block => slot!("GermaniaOne-Regular.ttf", None::<f32>),
-        SignFont::Engraved => slot!("MarcellusSC-Regular.ttf", None::<f32>),
-    }
-}
-
-/// The size (px scale) that makes the font's capital H `cap_px` tall.
-fn scale_for_cap(f: &FontVec, cap_px: f32) -> PxScale {
-    let probe = PxScale::from(100.0);
-    let id = f.glyph_id('H');
-    let g = id.with_scale(probe);
-    let cap = f
-        .outline_glyph(g)
-        .map(|o| o.px_bounds().height())
-        .filter(|h| *h > 1.0)
-        .unwrap_or(70.0);
-    PxScale::from(100.0 * cap_px / cap)
-}
-
-/// How wide a line is, in pixels, at `scale`.
-fn width(f: &FontVec, text: &str, scale: PxScale) -> f32 {
-    let s = f.as_scaled(scale);
-    let mut w = 0.0;
-    let mut prev = None;
-    for ch in text.chars() {
-        let id = s.glyph_id(ch);
-        if let Some(p) = prev {
-            w += s.kern(p, id);
-        }
-        w += s.h_advance(id);
-        prev = Some(id);
-    }
-    w
-}
-
-/// Draws a line's coverage (max-combined) into `cov` (`w` x `h`), its left
-/// edge at `x0` and its baseline at `base`, in pixels.
-#[allow(clippy::too_many_arguments)]
-fn draw(
-    f: &FontVec,
-    text: &str,
-    scale: PxScale,
-    x0: f32,
-    base: f32,
-    cov: &mut [f32],
-    w: usize,
-    h: usize,
-) {
-    let s = f.as_scaled(scale);
-    let mut x = x0;
-    let mut prev = None;
-    for ch in text.chars() {
-        let id = s.glyph_id(ch);
-        if let Some(p) = prev {
-            x += s.kern(p, id);
-        }
-        let g = id.with_scale_and_position(scale, ab_glyph::point(x, base));
-        if let Some(o) = f.outline_glyph(g) {
-            let b = o.px_bounds();
-            o.draw(|gx, gy, c| {
-                let px = b.min.x as i32 + gx as i32;
-                let py = b.min.y as i32 + gy as i32;
-                if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
-                    let i = py as usize * w + px as usize;
-                    cov[i] = cov[i].max(c.min(1.0));
-                }
-            });
-        }
-        x += s.h_advance(id);
-        prev = Some(id);
-    }
-}
 
 /// One arm's two lines of lettering, measured for a board.
 pub(super) struct Wording {
