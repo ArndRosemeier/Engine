@@ -208,6 +208,9 @@ impl Verify {
         }
         let allowed = crate::env::text(crate::rebuilds::ALLOW).unwrap_or_default();
         problems.extend(self.rebuilds.problems(&allowed));
+        for name in crate::ui_skin::unknown_names() {
+            problems.push(format!("ui skin: unknown {name}"));
+        }
         let image = match (&self.reference, screenshot) {
             (Some(reference), Some(shot)) => {
                 let diff = compare_images(reference, shot)?;

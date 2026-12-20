@@ -160,6 +160,8 @@
     "title": {"font": "title", "size": 24, "color": "brass_hi"},
     "body": {"font": "body", "size": 14, "color": "text_body"},
     "quiet": {"font": "body", "size": 13, "color": "text_quiet"},
+    "good": {"font": "body", "size": 13, "color": "good"},
+    "bad": {"font": "body", "size": 13, "color": "bad"},
     "log": {"font": "body", "size": 13, "color": "text_body"},
     "tip_title": {"font": "title", "size": 16, "color": "brass_hi"},
     "tip": {"font": "body", "size": 14, "color": "text"},

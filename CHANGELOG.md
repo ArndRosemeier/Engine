@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.449 (2026-12-20)
+
+- A colour, material or text style that a UI skin lacks shows (magenta), is named once on stderr and fails a verify run, no longer drawn white or not at all. The built-in skin gets good and bad text styles.
+
 ## 0.448 (2026-12-20)
 
 - Walkers ride moving platforms through turns, starts and stops. A jump takes the platform’s velocity once, and a blocked passenger stops the deck.

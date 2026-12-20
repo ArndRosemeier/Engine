@@ -409,24 +409,77 @@ impl UiSkin {
         super::paint::to_color32(self.rgba(name), 1.0)
     }
 
+    /// A colour by palette name or `#rrggbb`. A name the skin lacks is
+    /// [reported](unknown_names) and drawn magenta.
     pub(crate) fn rgba(&self, name: &str) -> Rgbaf {
-        parse_color(name, &self.palette).unwrap_or([1.0, 0.0, 1.0, 1.0])
-    }
-
-    pub(crate) fn material(&self, name: &str) -> &[Layer] {
-        self.materials.get(name).map(Vec::as_slice).unwrap_or(&[])
-    }
-
-    pub(crate) fn text_style(&self, name: &str) -> TextStyle {
-        self.text.get(name).cloned().unwrap_or(TextStyle {
-            family: "body".into(),
-            size: 14.0,
-            color: [1.0; 4],
-            outline: None,
-            outline_width: 0.0,
-            shadow: None,
+        parse_color(name, &self.palette).unwrap_or_else(|| {
+            self.unknown("colour", name);
+            MISSING
         })
     }
+
+    /// A material's layers. A name the skin lacks is [reported](unknown_names)
+    /// and draws nothing.
+    pub(crate) fn material(&self, name: &str) -> &[Layer] {
+        match self.materials.get(name) {
+            Some(layers) => layers,
+            None => {
+                self.unknown("material", name);
+                &[]
+            }
+        }
+    }
+
+    /// A text style. A name the skin lacks is [reported](unknown_names) and
+    /// drawn in magenta body text, never in a colour that could pass for a
+    /// real one (a white fallback vanished on parchment).
+    pub(crate) fn text_style(&self, name: &str) -> TextStyle {
+        self.text.get(name).cloned().unwrap_or_else(|| {
+            self.unknown("text style", name);
+            TextStyle {
+                family: "body".into(),
+                size: 14.0,
+                color: MISSING,
+                outline: None,
+                outline_width: 0.0,
+                shadow: None,
+            }
+        })
+    }
+
+    /// Whether the skin has a text style of this name (its own or the
+    /// built-in skin's), for a game's test of the names it draws with.
+    pub fn has_text_style(&self, name: &str) -> bool {
+        self.text.contains_key(name)
+    }
+
+    /// Whether the skin has a material of this name.
+    pub fn has_material(&self, name: &str) -> bool {
+        self.materials.contains_key(name)
+    }
+
+    fn unknown(&self, kind: &str, name: &str) {
+        let entry = format!("{kind} {name:?} (skin {:?})", self.name);
+        let mut seen = UNKNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.insert(entry.clone()) {
+            eprintln!("ui skin: unknown {entry}");
+        }
+    }
+}
+
+/// What a name the skin lacks is drawn in: magenta, so it shows.
+const MISSING: Rgbaf = [1.0, 0.0, 1.0, 1.0];
+
+/// Names asked of a skin that it does not have, once each: printed on stderr
+/// when first asked, and a problem of every verify run (`verify::Verify::finish`).
+static UNKNOWN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Every colour, material and text style asked of a skin that it lacks, so far
+/// in this program ("text style \"ink\" (skin \"solvane\")").
+pub fn unknown_names() -> Vec<String> {
+    let seen = UNKNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.iter().cloned().collect()
 }
 
 /// `#rrggbb` or `#rrggbbaa`.
@@ -506,5 +559,26 @@ mod tests {
             Some(128.0)
         );
         assert_eq!(parse_color("nothing", &p), None);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_name_the_skin_lacks_shows_and_is_reported() {
+        let skin = UiSkin::moon_glass();
+        assert!(skin.has_text_style("ink_body") && !skin.has_text_style("ink_quiet"));
+        assert_eq!(skin.text_style("ink_quiet").color, MISSING);
+        assert!(skin.material("no_such_material").is_empty());
+        assert_eq!(skin.rgba("no_such_colour"), MISSING);
+        let names = unknown_names();
+        for kind in [
+            "text style \"ink_quiet\"",
+            "material \"no_such_material\"",
+            "colour \"no_such_colour\"",
+        ] {
+            assert!(
+                names.iter().any(|n| n.starts_with(kind)),
+                "{kind} in {names:?}"
+            );
+        }
     }
 }
