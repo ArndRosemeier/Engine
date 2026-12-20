@@ -479,8 +479,11 @@ Caves and dug passages under the land wear their own rock, not the paint of the 
 (its grass, its fields): `.with_under_land(UnderLand { walls: 6, floors: 7 })?` puts layer 6 on
 the walls and roofs and layer 7 on the floors wherever the voxel ground lies more than about
 4 m under the land's top (fully from 8 m; it needs a streamed world with caves, which knows the
-land's top). Give the walls layer strata for bedded rock. In the open and on cliffs the paint
-map rules as before. Both layers, alone with nothing over them to hide a repeat, are laid down
+land's top). Rock laid open under the open sky wears them too where the world sets no exposed
+rock there (`with_exposed_rock`, `with_exposed_rock_within`): a ravine cut deep into the ground,
+a hole dug in a meadow, rock a density raises over the land. Without them that rock shows only a
+plain colour. Give the walls layer strata for bedded rock. On the natural ground, in the open and
+on cliffs, the paint map rules as before. Both layers, alone with nothing over them to hide a repeat, are laid down
 by hex tiling: each hex cell takes the texture at its own random place (and on floors its own
 turn; the beds of walls and roofs keep their direction), and the cells blend at their edges where the relief is higher, so
 no grid of tiles shows. It costs three samples of each map instead of one, only there.

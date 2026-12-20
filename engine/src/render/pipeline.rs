@@ -3168,7 +3168,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // Painted ground: texture sets where the generator's paint maps say,
     // their edges wandering a little so no map cell shows as a line.
     var wt: GpWeights;
+    // How far under the land (`ul`), and how much of the surface wears the
+    // cave rock (`cave`): under the land, and also rock laid open in the
+    // open air (a ravine cut deep into the ground, rock raised over it)
+    // where no exposed rock is set for this part of the world. Without it
+    // that rock shows only its plain colour, like a texture never loaded.
     var ul = 0.0;
+    var cave = 0.0;
     var paint_total = 0.0;
     if gp.info.x > 0.5 {
         // Both offsets from one three-channel noise: half the fetches.
@@ -3207,11 +3213,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         // Under the land (a cave, a dug passage) the rock's own layers
         // take over from the land's paint above: walls and floors.
-        // Dug rock (carved by the game or by digging) takes these too:
+        // Dug rock (carved by the game or by digging) takes these too,
+        // under the open sky as well where no exposed rock is set here:
         // without them it shows only the bare rock colour.
         if gp.under_land.z > 0.5 {
             ul = under_land(p, n0);
-            if ul > 0.0 {
+            cave = select(ul, max(ul, dug), rock_layer < 0);
+            if cave > 0.0 {
                 // The land's own rock stays what it is: a tunnel through
                 // a chalk cliff is chalk inside. The rest gives way, and
                 // so does the exposed rock where the land's paint is not
@@ -3223,9 +3231,9 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                         stays = select(1.0, mix(1.0, land_rock, dug), wt.id[k] == rock_layer);
                     }
                     own += wt.w[k] * stays;
-                    wt.w[k] *= 1.0 - ul * (1.0 - stays);
+                    wt.w[k] *= 1.0 - cave * (1.0 - stays);
                 }
-                let take = ul * clamp(1.0 - own, 0.0, 1.0);
+                let take = cave * clamp(1.0 - own, 0.0, 1.0);
                 let floor_k = smoothstep(0.5, 0.8, up);
                 gp_add(&wt, i32(gp.under_land.x), take * (1.0 - floor_k));
                 gp_add(&wt, i32(gp.under_land.y), take * floor_k);
@@ -3240,7 +3248,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // out: mixing by 1 would throw them away.
     var paint_k = 0.0;
     if paint_total > 0.004 {
-        let bare_rock = select(dug * (1.0 - ul), 0.0, rock_layer >= 0);
+        let bare_rock = select(dug * (1.0 - cave), 0.0, rock_layer >= 0);
         paint_k = min(paint_total, 1.0) * (1.0 - bare_rock) * (1.0 - snow_w);
     }
     let natural_shows = paint_k < 1.0;

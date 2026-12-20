@@ -119,8 +119,13 @@ pub enum Tiling {
 /// floors there wear these two layers, whatever the paint map says for the
 /// land above (its grass, its fields, its road). The walls take `walls`
 /// (laid round the face, so a bedded set keeps its beds level), the floors
-/// `floors`; between the two they blend by how steep the surface is. In
-/// the open, and on a cliff, the paint map rules as before.
+/// `floors`; between the two they blend by how steep the surface is.
+/// Rock laid open under the open sky (a ravine cut deep into the ground, a
+/// hole dug, rock a density raises) wears them as well where no exposed
+/// rock is set there ([`GroundLayers::with_exposed_rock`],
+/// [`GroundLayers::with_exposed_rock_within`]); otherwise it would show
+/// only a plain colour. On the natural ground in the open, and on a cliff,
+/// the paint map rules as before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnderLand {
     /// The layer on the walls and roofs.
