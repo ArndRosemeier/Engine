@@ -370,6 +370,22 @@ impl World {
         self.physics.character_state(id)
     }
 
+    /// The kinematic body carrying this walker in the last physics step.
+    /// Static ground, airborne characters and removed supports return None.
+    pub fn character_platform(&self, id: EntityId) -> Option<EntityId> {
+        self.physics
+            .character_platform(id)
+            .map(|(platform, _)| platform)
+    }
+
+    /// Velocity contributed by the platform at this character's feet, or
+    /// zero off a platform. Subtract it from the world velocity for gait.
+    pub fn character_platform_velocity(&self, id: EntityId) -> Vec3 {
+        self.physics
+            .character_platform(id)
+            .map_or(Vec3::ZERO, |(_, v)| v)
+    }
+
     // ---- Triggers and shape queries ----
 
     /// Give an entity (a mesh, a pivot, anything with a place) an invisible

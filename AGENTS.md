@@ -179,7 +179,11 @@ The everyday calls, so you don't have to search the source. All are in
   `cast_sphere_ignoring(.., player)`.
 - **Bodies**: `Body::fixed()` (walls, floors), `Body::dynamic()` (physics
   moves it), `Body::kinematic()` (you move it with `set_place`; it pushes
-  dynamic bodies and blocks characters). The collider defaults to the
+  dynamic bodies and carries walkers standing on it). Use
+  `world.character_platform(id)` for the current support. Supply walking speed
+  relative to the deck. A jump inherits its last velocity once. A wall or low
+  ceiling in a passenger's path holds the deck back, so drive the next target
+  from actual progress. The collider defaults to the
   mesh's convex hull; `.shape(BodyShape::Box(half_extents))`, `Ball(r)`,
   `Capsule { half_height, radius }`, `BoundingBox` or `Mesh` (exact
   triangles, fixed and kinematic only) choose another.
@@ -373,6 +377,7 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Spread first uploads under a loading screen | World::set_loading_upload_budget, World::loading_uploads_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
 | Register a shader program | World::add_material | Exact source, valid code and finite values |

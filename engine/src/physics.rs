@@ -169,6 +169,10 @@ impl Body {
     }
 
     /// A body you move by hand that shoves dynamic bodies aside.
+    /// Walkers on top ride with it. Walking is relative to the deck and
+    /// jumping inherits the last velocity at the feet. A passenger swept
+    /// into a wall or ceiling blocks the move for the rest of the frame.
+    /// See [`crate::world::World::character_platform`].
     pub fn kinematic() -> Self {
         Self {
             kind: BodyKind::Kinematic,
@@ -1151,6 +1155,10 @@ impl Physics {
         while self.accumulator >= h && steps < self.settings.max_steps_per_frame {
             self.accumulator -= h;
             steps += 1;
+        }
+        let mut paths = self.platform_motion(steps);
+        for step in 1..=steps {
+            self.advance_platforms(&mut paths, step as f32 / steps as f32);
             self.clock += h;
             self.update_ground(around);
             self.update_solids(around);
