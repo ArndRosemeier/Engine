@@ -286,7 +286,7 @@ fn run(
     // the font atlas twice).
     skin.install_fonts(&ctx);
     let textures = Rc::new(RefCell::new(HashMap::new()));
-    let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
+    let mut renderer = crate::ui_shader::renderer(&device, format);
     let mut free_next: Vec<egui::TextureId> = Vec::new();
     let started = Instant::now();
     let mut last_shown: Option<Instant> = None;

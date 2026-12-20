@@ -140,6 +140,8 @@ pub mod walls;
 pub mod stream;
 pub mod tree;
 pub mod ui;
+mod ui_shader;
+pub use ui_shader::UiShader;
 pub mod ui_skin;
 pub mod vegetation;
 pub mod version;

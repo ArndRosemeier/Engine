@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.446 (2026-12-20)
+
+- Use one GPU shader for animated UI and independent loading screens, including the handover back to play.
+
 ## 0.445 (2026-12-20)
 
 - Characters in a screen view (a dialog's window onto a scene) are drawn and at full detail: the view is culled to its rectangle, its eye counts for skin detail, and the doorway view distance leaves it alone
