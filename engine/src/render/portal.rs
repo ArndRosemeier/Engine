@@ -2,8 +2,9 @@
 
 use super::pipeline::scene_shader_prefix;
 use super::stencil::{
-    depth_clear_depth_stencil, portal_depth_write_depth_stencil, stand_in_depth_stencil,
-    stencil_decr_depth_stencil, stencil_incr_depth_stencil,
+    depth_clear_depth_stencil, opening_depth_back_depth_stencil, portal_depth_write_depth_stencil,
+    stand_in_depth_stencil, stencil_decr_depth_stencil, stencil_decr_keep_depth_depth_stencil,
+    stencil_incr_depth_stencil,
 };
 use crate::mesh::{GpuVertex, InstanceRaw};
 
@@ -12,6 +13,11 @@ pub struct PortalGpu {
     pub depth_write: wgpu::RenderPipeline,
     pub stencil_incr: wgpu::RenderPipeline,
     pub stencil_decr: wgpu::RenderPipeline,
+    /// [`Self::stencil_decr`] keeping the far side's depth (a screen view).
+    pub stencil_decr_keep_depth: wgpu::RenderPipeline,
+    /// The opening's depth written back, nothing else (a screen view, after
+    /// its effects).
+    pub depth_back: wgpu::RenderPipeline,
     pub depth_clear: wgpu::RenderPipeline,
     /// The opening's own colour where its far side is not drawn.
     pub stand_in: wgpu::RenderPipeline,
@@ -173,6 +179,24 @@ impl PortalGpu {
                 stencil_decr_depth_stencil(),
                 wgpu::ColorWrites::empty(),
                 "portal-stencil-decr",
+            ),
+            stencil_decr_keep_depth: mesh_pipeline(
+                device,
+                &layout,
+                &mesh_vertex,
+                format,
+                stencil_decr_keep_depth_depth_stencil(),
+                wgpu::ColorWrites::empty(),
+                "portal-stencil-decr-keep-depth",
+            ),
+            depth_back: mesh_pipeline(
+                device,
+                &layout,
+                &mesh_vertex,
+                format,
+                opening_depth_back_depth_stencil(),
+                wgpu::ColorWrites::empty(),
+                "portal-depth-back",
             ),
             stand_in: mesh_pipeline_with(
                 device,

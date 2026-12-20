@@ -1,0 +1,280 @@
+{
+  "passed": true,
+  "status": "passed",
+  "problems": [],
+  "program": "screen view",
+  "engine": "0.442",
+  "gpu": "llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan)",
+  "frames": 230,
+  "sim_seconds": 3.8333304,
+  "wall_seconds": 59.216799296,
+  "loading_seconds": null,
+  "wall_seconds_after_loading": null,
+  "window": [
+    1280,
+    720
+  ],
+  "screenshot": "1/screenshot.png",
+  "image": null,
+  "checks": {
+    "the post shows inside the window": {
+      "ok": true,
+      "runs": 229,
+      "failures": 0,
+      "first_failure_frame": null
+    },
+    "the screen view has its camera": {
+      "ok": true,
+      "runs": 230,
+      "failures": 0,
+      "first_failure_frame": null
+    }
+  },
+  "values": {
+    "casts": 1,
+    "effects_seen_at": 3.8333303928375244,
+    "swings": 1
+  },
+  "settings": {
+    "width": 1280,
+    "height": 720,
+    "fullscreen": false,
+    "vsync": false,
+    "render_thread": true,
+    "quality": "high",
+    "taa": true,
+    "msaa": null,
+    "tone_map": "agx",
+    "render_scale": 1.0,
+    "target_fps": null,
+    "min_render_scale": 0.67,
+    "view_distance": null,
+    "vram_budget_mib": null,
+    "audio": true,
+    "fixed_dt": null,
+    "whats_new_button": true
+  },
+  "env_overrides": [
+    "ENGINE_VERIFY=1",
+    "ENGINE_VERIFY_FRAMES=230"
+  ],
+  "memory": {
+    "gpu_all_texture_mib": 190,
+    "gpu_allocated_mib": 0,
+    "gpu_batches": 0,
+    "gpu_buffer_mib": 91,
+    "gpu_character_map_mib": 3,
+    "gpu_character_maps": 12,
+    "gpu_character_mib": 5,
+    "gpu_compact_models": 1,
+    "gpu_custom_materials": 0,
+    "gpu_geometry_mib": 10,
+    "gpu_geometry_pages": 5,
+    "gpu_ground_layer_mib": 0,
+    "gpu_instance_mib": 3,
+    "gpu_materials": 0,
+    "gpu_memory_blocks": 30,
+    "gpu_mesh_mib": 13,
+    "gpu_meshes": 16,
+    "gpu_pages_live_mib": 0,
+    "gpu_skinned": 2,
+    "gpu_skinned_models": 1,
+    "gpu_table_slots": 0,
+    "gpu_texture_mib": 0,
+    "gpu_textures": 0,
+    "vram_budget_mib": 16087,
+    "vram_used_mib": 2208
+  },
+  "rebuilds": {
+    "batch layout": {
+      "frames": 1,
+      "of_last_60": 0
+    },
+    "draw sources": {
+      "frames": 1,
+      "of_last_60": 0
+    },
+    "full sync": {
+      "frames": 1,
+      "of_last_60": 0
+    },
+    "mesh rows": {
+      "frames": 1,
+      "of_last_60": 0
+    },
+    "shadow sources": {
+      "frames": 1,
+      "of_last_60": 0
+    }
+  },
+  "drawn_beside": 0,
+  "world": {
+    "entities": 16,
+    "animated": 2,
+    "lamps": 3,
+    "bodies": 0,
+    "bodies_awake": 0,
+    "triggers": 0,
+    "joints": 0,
+    "characters": 0,
+    "labels_on_screen": 0,
+    "float_texts": 0,
+    "components": {},
+    "camera_eye": [
+      8.7479725,
+      5.944272,
+      12.450991
+    ],
+    "camera_target": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "first_entities": [
+      {
+        "id": 1,
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 2,
+        "position": [
+          0.0,
+          1.2,
+          9.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 3,
+        "position": [
+          6.361427,
+          1.2,
+          6.366494
+        ],
+        "instances": 0
+      },
+      {
+        "id": 4,
+        "position": [
+          8.999997,
+          1.2,
+          0.0071664685
+        ],
+        "instances": 0
+      },
+      {
+        "id": 5,
+        "position": [
+          6.371558,
+          1.2,
+          -6.3563547
+        ],
+        "instances": 0
+      },
+      {
+        "id": 6,
+        "position": [
+          0.0143329315,
+          1.2,
+          -8.999989
+        ],
+        "instances": 0
+      },
+      {
+        "id": 7,
+        "position": [
+          -6.35128,
+          1.2,
+          -6.3766165
+        ],
+        "instances": 0
+      },
+      {
+        "id": 8,
+        "position": [
+          -8.999974,
+          1.2,
+          -0.021500459
+        ],
+        "instances": 0
+      },
+      {
+        "id": 9,
+        "position": [
+          -6.381671,
+          1.2,
+          6.3462014
+        ],
+        "instances": 0
+      },
+      {
+        "id": 10,
+        "position": [
+          3000.0,
+          -0.1,
+          0.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 11,
+        "position": [
+          3000.0,
+          3.0,
+          6.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 12,
+        "position": [
+          2994.0,
+          3.0,
+          0.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 13,
+        "position": [
+          3006.0,
+          3.0,
+          0.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 14,
+        "position": [
+          3000.0,
+          0.85,
+          2.0
+        ],
+        "instances": 0
+      },
+      {
+        "id": 17,
+        "position": [
+          8.652137,
+          5.8318048,
+          12.048969
+        ],
+        "instances": 0
+      },
+      {
+        "id": 18,
+        "position": [
+          2996.9858,
+          2.3217716,
+          -5.122032
+        ],
+        "instances": 0
+      }
+    ]
+  }
+}

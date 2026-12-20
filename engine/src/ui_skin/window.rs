@@ -23,6 +23,7 @@
 //! input order.
 
 use super::pages::Book;
+use super::paint::Xf;
 use super::ui::{Hit, SkinUi};
 use super::widgets::Glyph;
 use egui::{vec2, Id, Rect};
@@ -57,6 +58,10 @@ pub struct Window<'a> {
     pub modal: bool,
     /// How far the floor reaches beyond `rect` (frame glow, book edges).
     pub margin: f32,
+    /// A clear pane inside `rect` (design units) where the scene shows
+    /// through: a screen view (`World::set_screen_view`). The modal dim and
+    /// the window's glass leave it open; a brass rim goes round it.
+    pub pane: Option<Rect>,
 }
 
 impl<'a> Window<'a> {
@@ -73,6 +78,7 @@ impl<'a> Window<'a> {
             escape: true,
             modal: false,
             margin,
+            pane: None,
         }
     }
     /// A titled glass panel.
@@ -90,6 +96,11 @@ impl<'a> Window<'a> {
     /// No frame: the caller draws it.
     pub fn bare(id: impl Hash, rect: Rect) -> Self {
         Self::new(id, rect, WindowLook::Bare)
+    }
+    /// Leave `pane` (design units, inside the window) clear: see [`Window::pane`].
+    pub fn pane(mut self, pane: Rect) -> Self {
+        self.pane = Some(pane);
+        self
     }
     pub fn modal(mut self) -> Self {
         self.modal = true;
@@ -131,15 +142,20 @@ impl SkinUi<'_> {
     /// Shows a window (see the `window` module). Call it before its content.
     pub fn window(&self, w: Window<'_>) -> WindowOut {
         if w.modal {
-            self.dim(0.55);
+            match w.pane {
+                Some(pane) => self.dim_around(pane, 0.55),
+                None => self.dim(0.55),
+            }
             let all = Rect::from_min_size(egui::Pos2::ZERO, self.size()).expand(8.0);
             self.floor(w.id.with("modal"), all);
         }
         self.floor(w.id, w.rect.expand(w.margin));
         let mut book = None;
         match w.look {
-            WindowLook::Titled(t) => self.titled_panel(w.rect, t),
-            WindowLook::Glass(r) => self.glass_panel(w.rect, r),
+            WindowLook::Titled(t) => self.titled_panel_in(w.rect, t, w.pane),
+            WindowLook::Glass(r) => {
+                self.panel_in_with(Xf::IDENTITY, w.rect, r, "glass", "brass", 1.0, w.pane)
+            }
             WindowLook::Book { spread } => book = Some(self.book(w.id, w.rect, spread)),
             WindowLook::Bare => {}
         }

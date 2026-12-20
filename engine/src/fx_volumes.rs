@@ -21,6 +21,7 @@
 //! world.fx_volumes_mut().remove(core);
 //! # Ok(()) }
 //! ```
+use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
@@ -325,12 +326,19 @@ impl FxVolumeId {
 /// The world's volumetric effects (`World::fx_volumes_mut`).
 #[derive(Debug, Default)]
 pub struct FxVolumes {
-    items: Vec<(FxVolumeId, FxVolume)>,
+    items: Vec<(FxVolumeId, FxVolume, SpaceId)>,
     next: u64,
 }
 
 impl FxVolumes {
     pub fn spawn(&mut self, volume: FxVolume) -> EngineResult<FxVolumeId> {
+        self.spawn_in(SpaceId::DEFAULT, volume)
+    }
+
+    /// [`Self::spawn`] in `space`: drawn only in views of that space (the
+    /// outdoor space's views draw every other space's too, unless a
+    /// [`crate::world::ScreenView`] shows it).
+    pub fn spawn_in(&mut self, space: SpaceId, volume: FxVolume) -> EngineResult<FxVolumeId> {
         volume.validate()?;
         if self.items.len() >= MAX_FX_VOLUMES {
             return Err(EngineError::ResourceLimit(format!(
@@ -339,15 +347,15 @@ impl FxVolumes {
         }
         self.next += 1;
         let id = FxVolumeId(self.next);
-        self.items.push((id, volume));
+        self.items.push((id, volume, space));
         Ok(id)
     }
 
     /// Replace a volume's settings (checked; an unknown id is an error).
     pub fn set(&mut self, id: FxVolumeId, volume: FxVolume) -> EngineResult<()> {
         volume.validate()?;
-        match self.items.iter_mut().find(|(i, _)| *i == id) {
-            Some((_, v)) => {
+        match self.items.iter_mut().find(|(i, _, _)| *i == id) {
+            Some((_, v, _)) => {
                 *v = volume;
                 Ok(())
             }
@@ -362,17 +370,20 @@ impl FxVolumes {
     pub fn get_mut(&mut self, id: FxVolumeId) -> Option<&mut FxVolume> {
         self.items
             .iter_mut()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| v)
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
 
     pub fn get(&self, id: FxVolumeId) -> Option<&FxVolume> {
-        self.items.iter().find(|(i, _)| *i == id).map(|(_, v)| v)
+        self.items
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
 
     pub fn remove(&mut self, id: FxVolumeId) -> bool {
         let before = self.items.len();
-        self.items.retain(|(i, _)| *i != id);
+        self.items.retain(|(i, _, _)| *i != id);
         before != self.items.len()
     }
 
@@ -389,10 +400,15 @@ impl FxVolumes {
     }
 
     /// Every volume that is valid and visible, for the renderer.
-    pub(crate) fn visible(&self) -> impl Iterator<Item = (FxVolumeId, &FxVolume)> {
+    /// Those in a space `show` accepts.
+    pub(crate) fn visible(
+        &self,
+        show: impl Fn(SpaceId) -> bool,
+    ) -> impl Iterator<Item = (FxVolumeId, &FxVolume)> {
         self.items
             .iter()
-            .map(|(i, v)| (*i, v))
+            .filter(move |(_, _, s)| show(*s))
+            .map(|(i, v, _)| (*i, v))
             .filter(|(_, v)| v.opacity > 0.0 && v.validate().is_ok())
     }
 }
@@ -417,7 +433,7 @@ mod tests {
         assert_eq!(fx.get(a).unwrap().radius, 0.8);
         // A broken value hides the volume instead of reaching the GPU.
         fx.get_mut(b).unwrap().radius = f32::NAN;
-        assert_eq!(fx.visible().count(), 1);
+        assert_eq!(fx.visible(|_| true).count(), 1);
         assert!(fx.remove(a));
         assert!(!fx.remove(a));
         assert!(fx.set(a, FxVolume::fire(Vec3::ZERO, 1.0)).is_err());

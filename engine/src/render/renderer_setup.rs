@@ -724,6 +724,8 @@ impl Renderer {
             fx_volumes,
             veiled: HashSet::new(),
             fx_lines,
+            screen_view_fx: None,
+            screen_view_drawn: None,
             particles,
             cpu_spans: crate::cpu_trace::Spans::default(),
             ribbons,
@@ -826,6 +828,7 @@ impl Renderer {
         self.particles.set_depth(&self.device, &self.depth_texture);
         self.fx_volumes.set_depth(&self.depth_texture);
         self.fx_lines.set_depth(&self.depth_texture);
+        self.screen_view_fx_depth();
         self.occlusion.resize(&self.device, &self.depth_texture);
         self.ssao.resize(&self.device, &self.depth_texture, sw, sh);
         self.shadow

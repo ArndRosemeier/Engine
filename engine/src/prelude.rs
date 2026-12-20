@@ -144,8 +144,8 @@ pub use crate::world::WaterLevel;
 pub use crate::world::WorldScan;
 pub use crate::world::{
     AmbientOcclusion, BloomSettings, CpuMeshes, EntityId, EyeAdaptation, Frame, GlobalIllumination,
-    Haze, InstanceSubmit, Light, RainBreach, RainBreachId, ShadowSettings, Sky, ToneMap,
-    TorchLight, Weathering, World,
+    Haze, InstanceSubmit, Light, RainBreach, RainBreachId, ScreenView, ShadowSettings, Sky,
+    ToneMap, TorchLight, Weathering, World,
 };
 pub use crate::world::{NavAgent, NavSettings, NavStats, NavStatus};
 pub use crate::zfight::{ZFightCheck, ZFightReport};

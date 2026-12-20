@@ -16,6 +16,7 @@
 //! world.fx_lines_mut().remove(id);
 //! # Ok(()) }
 //! ```
+use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult};
 use glam::Vec3;
 
@@ -111,16 +112,23 @@ pub struct FxLineId(u64);
 /// The world's glowing lines (`World::fx_lines_mut`).
 #[derive(Debug, Default)]
 pub struct FxLines {
-    items: Vec<(FxLineId, FxLine)>,
+    items: Vec<(FxLineId, FxLine, SpaceId)>,
     next: u64,
 }
 
 impl FxLines {
     pub fn spawn(&mut self, line: FxLine) -> EngineResult<FxLineId> {
+        self.spawn_in(SpaceId::DEFAULT, line)
+    }
+
+    /// [`Self::spawn`] in `space`: drawn only in views of that space (the
+    /// outdoor space's views draw every other space's too, unless a
+    /// [`crate::world::ScreenView`] shows it).
+    pub fn spawn_in(&mut self, space: SpaceId, line: FxLine) -> EngineResult<FxLineId> {
         line.validate()?;
         self.next += 1;
         let id = FxLineId(self.next);
-        self.items.push((id, line));
+        self.items.push((id, line, space));
         Ok(id)
     }
     /// Change a line in place (points, colour, fade). Checked when drawn:
@@ -128,15 +136,18 @@ impl FxLines {
     pub fn get_mut(&mut self, id: FxLineId) -> Option<&mut FxLine> {
         self.items
             .iter_mut()
-            .find(|(i, _)| *i == id)
-            .map(|(_, v)| v)
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
     pub fn get(&self, id: FxLineId) -> Option<&FxLine> {
-        self.items.iter().find(|(i, _)| *i == id).map(|(_, v)| v)
+        self.items
+            .iter()
+            .find(|(i, _, _)| *i == id)
+            .map(|(_, v, _)| v)
     }
     pub fn remove(&mut self, id: FxLineId) -> bool {
         let before = self.items.len();
-        self.items.retain(|(i, _)| *i != id);
+        self.items.retain(|(i, _, _)| *i != id);
         before != self.items.len()
     }
     pub fn clear(&mut self) {
@@ -148,10 +159,12 @@ impl FxLines {
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
-    pub(crate) fn visible(&self) -> impl Iterator<Item = &FxLine> {
+    /// Those in a space `show` accepts.
+    pub(crate) fn visible(&self, show: impl Fn(SpaceId) -> bool) -> impl Iterator<Item = &FxLine> {
         self.items
             .iter()
-            .map(|(_, v)| v)
+            .filter(move |(_, _, s)| show(*s))
+            .map(|(_, v, _)| v)
             .filter(|v| v.opacity > 0.0 && v.glow > 0.0 && v.validate().is_ok())
     }
 }

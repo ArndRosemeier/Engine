@@ -386,7 +386,33 @@ through an opening, see-through sprites keep the previous frame's
 far-to-near order, and particle soft edges are off (the depth test is hard).
 `occlusion_stats().doorway_particle_views` counts views that drew a pocket's
 particles. See `examples/rift_planes` (`RIFT_PLANE=flame|astral`). Not yet
-through an opening: FX lines and FX volumes.
+through an opening in the world: FX lines and FX volumes (a screen view
+draws them, see below).
+
+**A window in a dialog onto a scene of its own** (a training ground beside
+an ability's text, a character on a plinth): build the scene in a named
+space and call, every frame the window shows,
+`world.set_screen_view(Some(ScreenView { space, rect, eye, target }))?`.
+`rect` is `[x, y, w, h]` in shares of the window (top left 0, 0), the same
+rectangle the dialog draws its frame round; `eye` and `target` place the
+view's camera in the space, and the target sits in the middle of the
+rectangle. The engine glues a view-only doorway to the camera, just in
+front of it, sized to the rectangle, so the scene is drawn from its own
+camera while the world goes on behind (and in front of nothing: the window
+covers what it overlaps, like a panel). `set_screen_view(None)` closes it.
+Everything that draws through doorways draws in it (meshes, animated
+bodies, custom materials, particles with `in_space`), and so do spell
+effects: play them with `FxPlay::in_space(space)` and their volumes, lines,
+sigils and body looks are drawn with the view's camera, cut to the
+rectangle and hidden by the scene's own walls. Labels and numbers over the
+scene: `world.screen_view_point(at, width, height)` projects a point of the
+space onto the screen (`None` behind its eye; a point outside the rectangle is
+the game's to clip).
+`world.screen_view_camera()` is the camera it was drawn with. One screen
+view at a time. A skinned dialog round it:
+`ui.window(Window::titled(id, rect, title).modal().pane(view_rect))` (design
+units) lays its glass and the modal dim round the pane and a brass rim on
+its edge, so the view shows clear. See `examples/screen_view`.
 
 GI, shadows, physics and navigation see the streamed ground like any other.
 `world.prepare_stream(10.0)` on the first frame waits until the ground under
@@ -2873,6 +2899,7 @@ cargo run --release -p <name>
 | `great_tree` | Walk or fly through a city of crystal terraces and bridges |
 | `waterfall` | Three GPU-animated waterfalls with spray and plunge pools |
 | `signposts` | Signposts in the style of the people nearby, lettered with real names and distances |
+| `screen_view` | A window in a dialog onto a small scene of its own: a figure casting on a training post, drawn from its own camera while the world goes on behind |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.

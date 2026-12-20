@@ -39,6 +39,9 @@ pub struct FxLinesGpu {
     depth_view: wgpu::TextureView,
     bind: Option<wgpu::BindGroup>,
     rows: Vec<SegmentRaw>,
+    /// Draw only inside this rectangle of the target (x, y, w, h pixels):
+    /// a screen view's.
+    pub(crate) scissor: Option<[u32; 4]>,
 }
 
 impl FxLinesGpu {
@@ -161,6 +164,7 @@ impl FxLinesGpu {
             }),
             bind: None,
             rows: Vec::new(),
+            scissor: None,
         }
     }
 
@@ -188,6 +192,11 @@ impl FxLinesGpu {
                 });
             }
         }
+    }
+
+    /// Whether any line is to be drawn this frame.
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -265,6 +274,9 @@ impl FxLinesGpu {
             occlusion_query_set: None,
             timestamp_writes: None,
         });
+        if let Some([x, y, w, h]) = self.scissor {
+            pass.set_scissor_rect(x, y, w, h);
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(1, self.bind.as_ref().expect("bind made"), &[]);

@@ -57,11 +57,24 @@ impl Flash {
     }
 }
 
+/// A screen view as one frame draws it (`World::set_screen_view`).
+#[derive(Clone, Debug)]
+pub(crate) struct ScreenViewFrame {
+    /// The space shown.
+    pub space: SpaceId,
+    /// Its rectangle in shares of the window.
+    pub rect: [f32; 4],
+    /// The glued opening in the live space.
+    pub opening: crate::world::EntityId,
+}
+
 /// One frame's camera and settings (see the module's text).
 #[derive(Clone, Debug)]
 pub(crate) struct View {
     camera: Camera,
     scene_camera: Camera,
+    /// The screen view, once glued this frame.
+    screen_view: Option<ScreenViewFrame>,
     light: Light,
     time: f32,
     living_in: SpaceId,
@@ -137,6 +150,7 @@ impl World {
         View {
             camera: self.camera().clone(),
             scene_camera: self.main_scene_camera(),
+            screen_view: self.screen_view_frame(),
             light: self.light().clone(),
             time: self.time(),
             living_in: self.living_in(),
@@ -291,6 +305,11 @@ impl View {
     /// when the eye stands in a portal.
     pub(crate) fn scene_camera(&self) -> &Camera {
         &self.scene_camera
+    }
+
+    /// The screen view this frame.
+    pub(crate) fn screen_view(&self) -> Option<&ScreenViewFrame> {
+        self.screen_view.as_ref()
     }
 
     pub(crate) fn light(&self) -> &Light {
