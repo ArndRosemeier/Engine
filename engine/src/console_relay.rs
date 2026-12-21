@@ -22,7 +22,7 @@ use std::time::Duration;
 pub(crate) const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 
 /// Room in the pipe, so output written while the console is held is kept.
-#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 const PIPE_BYTES: u32 = 1 << 20;
 
 /// stdout and stderr routed past the console (see the module docs).

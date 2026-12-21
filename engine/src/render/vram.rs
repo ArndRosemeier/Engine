@@ -8,8 +8,11 @@
 //! the engine holds; these numbers say what the driver sees, so a game can
 //! tell when it nears the edge.
 //!
-//! Vulkan only (`VK_EXT_memory_budget`, which NVIDIA, AMD, Intel and Mesa
-//! drivers have); `None` on other backends or drivers without it.
+//! Vulkan (`VK_EXT_memory_budget`, which NVIDIA, AMD, Intel and Mesa
+//! drivers have) and Metal (the device's allocated size against its
+//! recommended working set; on Apple silicon the card shares the system's
+//! memory, so that budget is a share of all of it); `None` on other
+//! backends or drivers without it.
 
 /// Device-local memory, in bytes, summed over the card's own heaps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,7 +68,25 @@ pub fn query(device: &wgpu::Device) -> Option<VramBudget> {
     }
 }
 
-#[cfg(any(target_arch = "wasm32", target_vendor = "apple"))]
+/// Metal: what the device has allocated against the working set Metal
+/// recommends for it.
+#[cfg(all(not(target_arch = "wasm32"), target_vendor = "apple"))]
+pub fn query(device: &wgpu::Device) -> Option<VramBudget> {
+    use wgpu::hal::api::Metal;
+    // SAFETY: only reads two counters of the device; nothing is created or kept.
+    unsafe {
+        device.as_hal::<Metal, _, _>(|hal| {
+            let raw = hal?.raw_device().lock();
+            let budget = raw.recommended_max_working_set_size();
+            (budget > 0).then(|| VramBudget {
+                used: raw.current_allocated_size(),
+                budget,
+            })
+        })
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn query(_device: &wgpu::Device) -> Option<VramBudget> {
     None
 }
