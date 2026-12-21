@@ -388,6 +388,7 @@ shader looks see the next section.
 | Handle window close in the game | World::set_handle_close and World::take_close_requested | window_close_is_immediate_unless_the_game_handles_it |
 | Keep a high rock opening visible to the horizon | `WorldGenerator::density` plus `solid_above` | `distant_arch_preserves_the_window_across_tile_levels` |
 | Show another rock on the exposed faces of a part of the world | `GroundLayers::with_exposed_rock` for the world, `with_exposed_rock_within` for the part | `a_part_of_the_world_takes_an_exposed_rock_of_its_own` |
+| Line one underground room in its own stone | `GroundLayers::with_under_land_within` and `under_land_at` | `under_land_boxes_select_by_height_and_last_match` |
 | Find floors and ceilings in generated land | `WorldGenerator::height_with` and `TerrainColumn::surfaces` | `old_generators_and_callers_keep_their_height`, `bridge_floor_and_roof_share_one_column_with_water` |
 | Share a model's lists between its copies (points, key times) | `shared::Shared`: clone it, writing copies it first | `copies_share_until_one_is_written` |
 | Keep a map's texels small in RAM | `MapBytes::pack` when the map is finished, `MapBytes::texels` to read it without unpacking it for good | `packed_maps_read_the_same_take_less_and_are_shared_by_content` |
@@ -454,6 +455,26 @@ impl WorldGenerator for Forest {
 let oak = tree_model(TreeSpecies::Oak, 0).unwrap();
 let land = Forest(oak.far_foliage().unwrap());
 assert!(land.far_foliage(0., 0., 10., 1.).is_none());
+```
+
+### Masonry underground
+
+Give the lined room its own texture layers. Use world coordinates including
+height. The last matching box wins, so a small room can override a whole complex.
+
+```rust
+use engine::prelude::*;
+# fn lining(layers: GroundLayers) -> EngineResult<GroundLayers> {
+let room = UnderLand { walls: 2, floors: 3 };
+let layers = layers
+    .with_under_land(UnderLand { walls: 0, floors: 1 })?
+    .with_tiling(room.walls, Tiling::Plain)?
+    .with_tiling(room.floors, Tiling::Plain)?
+    .with_under_land_within(room, Vec3::new(-8., -16., -8.), Vec3::new(8., -4., 8.))?;
+assert_eq!(layers.under_land_at(Vec3::new(0., -10., 0.)), Some(room));
+assert_eq!(layers.under_land_at(Vec3::new(0., -20., 0.)), layers.under_land());
+# Ok(layers)
+# }
 ```
 
 ### Rock above ground

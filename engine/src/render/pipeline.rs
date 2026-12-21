@@ -2579,6 +2579,22 @@ fn gp_exposed_layer(xz: vec2<f32>) -> i32 {
     return i32(gp.info.w) - 1;
 }
 
+// Wall and floor indices and a presence flag. Boxes are in priority order.
+// Only called for cave surfaces, before sampling the selected layers.
+fn gp_under_at(p: vec3<f32>) -> vec3<f32> {
+    for (var k = 0; k < GP_UNDER_AREAS * 2; k += 2) {
+        let lo = gp.under_areas[k];
+        if lo.w == 0.0 { break; }
+        let hi = gp.under_areas[k + 1];
+        if all(p >= lo.xyz) && all(p <= hi.xyz) {
+            return vec3<f32>(lo.w - 1.0, hi.w - 1.0, 1.0);
+        }
+    }
+    return gp.under_land.xyz;
+}
+
+// Only the default cave pair forces hex cells. Other layers keep their
+// own tiling so a wall of masonry can have continuous courses.
 fn gp_under_layer(i: i32) -> bool {
     return gp.under_land.z > 0.5 && (i == i32(gp.under_land.x) || i == i32(gp.under_land.y));
 }
@@ -3268,9 +3284,17 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // Dug rock (carved by the game or by digging) takes these too,
         // under the open sky as well where no exposed rock is set here:
         // without them it shows only the bare rock colour.
-        if gp.under_land.z > 0.5 {
+        let local_caves = gp.under_areas[0].w > 0.0;
+        if gp.under_land.z > 0.5 || local_caves {
             ul = under_land(p, n0);
             cave = select(ul, max(ul, dug), rock_layer < 0);
+            var under = gp.under_land.xyz;
+            if local_caves && cave > 0.0 {
+                under = gp_under_at(p);
+                // A world may only have local caves, with no default.
+                ul *= under.z;
+                cave *= under.z;
+            }
             if cave > 0.0 {
                 // The land's own rock stays what it is: a tunnel through
                 // a chalk cliff is chalk inside. The rest gives way, and
@@ -3287,8 +3311,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 }
                 let take = cave * clamp(1.0 - own, 0.0, 1.0);
                 let floor_k = smoothstep(0.5, 0.8, up);
-                gp_add(&wt, i32(gp.under_land.x), take * (1.0 - floor_k));
-                gp_add(&wt, i32(gp.under_land.y), take * floor_k);
+                gp_add(&wt, i32(under.x), take * (1.0 - floor_k));
+                gp_add(&wt, i32(under.y), take * floor_k);
             }
         }
         for (var k = 0; k < wt.n; k++) {

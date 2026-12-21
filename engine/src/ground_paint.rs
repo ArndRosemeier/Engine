@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub use engine_procgen::GroundLayerMask;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 use crate::error::{EngineError, EngineResult};
 use crate::texgen::TextureLayer;
@@ -44,6 +44,10 @@ pub const CELL_LAYERS: usize = 4;
 /// The most parts of the world that can have an exposed rock of their own
 /// ([`GroundLayers::with_exposed_rock_within`]).
 pub const MAX_ROCK_AREAS: usize = 8;
+
+/// Number of boxes that can give caves their own walls and floors
+/// ([`GroundLayers::with_under_land_within`]).
+pub const MAX_UNDER_AREAS: usize = 16;
 
 /// A part of the world whose exposed rock is `layer`: `min..max` in x and z.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +88,7 @@ pub struct GroundLayers {
     means: [[f32; 6]; MAX_GROUND_LAYERS],
     scatter: Vec<ScatterRule>,
     under_land: Option<UnderLand>,
+    under_areas: Vec<UnderArea>,
     /// Mutate only via GroundLayers::with_exposed_rock.
     exposed_rock: Option<usize>,
     /// Parts of the world with an exposed rock of their own
@@ -137,6 +142,13 @@ pub struct UnderLand {
     pub walls: usize,
     /// The layer on the floors.
     pub floors: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnderArea {
+    pub min: Vec3,
+    pub max: Vec3,
+    pub layers: UnderLand,
 }
 
 /// Loose stones lying on a layer near the camera: pebbles, grit and fist
@@ -644,6 +656,7 @@ impl GroundLayers {
             tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
             means,
             under_land: None,
+            under_areas: Vec::new(),
             exposed_rock: None,
             rock_areas: Vec::new(),
             rock_of_the_land: [false; MAX_GROUND_LAYERS],
@@ -891,9 +904,7 @@ impl GroundLayers {
         &self.rock_of_the_land
     }
 
-    /// The rock under the land: cave walls and floors wear these layers
-    /// ([`UnderLand`]) instead of the paint map's.
-    pub fn with_under_land(mut self, under: UnderLand) -> EngineResult<Self> {
+    fn check_under_land(&self, under: UnderLand) -> EngineResult<()> {
         let n = self.layers.len();
         if under.walls >= n || under.floors >= n {
             return Err(EngineError::InvalidValue(format!(
@@ -901,6 +912,13 @@ impl GroundLayers {
                 under.walls, under.floors
             )));
         }
+        Ok(())
+    }
+
+    /// The rock under the land: cave walls and floors wear these layers
+    /// ([`UnderLand`]) instead of the paint map's.
+    pub fn with_under_land(mut self, under: UnderLand) -> EngineResult<Self> {
+        self.check_under_land(under)?;
         self.under_land = Some(under);
         self.rev = next_layers_rev();
         Ok(self)
@@ -909,6 +927,46 @@ impl GroundLayers {
     /// The rock under the land, if set ([`Self::with_under_land`]).
     pub fn under_land(&self) -> Option<UnderLand> {
         self.under_land
+    }
+
+    /// Choose wall and floor layers for cave surfaces in a world-space box
+    /// (metres, both ends included). The last matching box wins, then
+    /// [`Self::under_land`] applies elsewhere. Up to [`MAX_UNDER_AREAS`] boxes.
+    /// Use separate layers with [`Tiling::Plain`] for masonry in courses.
+    pub fn with_under_land_within(
+        mut self,
+        under: UnderLand,
+        min: Vec3,
+        max: Vec3,
+    ) -> EngineResult<Self> {
+        self.check_under_land(under)?;
+        let sound = min.is_finite() && max.is_finite() && min.cmplt(max).all();
+        if !sound || self.under_areas.len() >= MAX_UNDER_AREAS {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: cave box {min}..{max} (area {} of {MAX_UNDER_AREAS})",
+                self.under_areas.len() + 1
+            )));
+        }
+        self.under_areas.push(UnderArea {
+            min,
+            max,
+            layers: under,
+        });
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Which layers a cave would use here. This does not test for a cave.
+    pub fn under_land_at(&self, point: Vec3) -> Option<UnderLand> {
+        self.under_areas()
+            .find(|a| point.cmpge(a.min).all() && point.cmple(a.max).all())
+            .map(|a| a.layers)
+            .or(self.under_land)
+    }
+
+    /// Visit in priority order, just as the voxel shader does.
+    pub(crate) fn under_areas(&self) -> impl Iterator<Item = &UnderArea> {
+        self.under_areas.iter().rev()
     }
 
     /// Damp caves: the rock under the land ([`Self::with_under_land`]) is wet in
@@ -1430,6 +1488,60 @@ mod tests {
         assert_ne!(chalk.rev(), base.rev());
         assert!(chalk.rock_of_the_land()[1] && !chalk.rock_of_the_land()[0]);
         assert_eq!(chalk.under_land(), base.under_land());
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn under_land_boxes_select_by_height_and_last_match() {
+        let cave = UnderLand {
+            walls: 0,
+            floors: 1,
+        };
+        let hall = UnderLand {
+            walls: 2,
+            floors: 3,
+        };
+        let well = UnderLand {
+            walls: 2,
+            floors: 1,
+        };
+        let min = Vec3::new(-8., -16., -8.);
+        let max = Vec3::new(8., -2., 8.);
+        let base = GroundLayers::new((0..4).map(|_| dummy_set()).collect()).unwrap();
+        let local = base.clone().with_under_land_within(hall, min, max).unwrap();
+        assert_ne!(base.rev(), local.rev());
+        assert_eq!(local.under_land_at(Vec3::ZERO), None);
+        assert_eq!(local.under_land_at(min), Some(hall));
+        assert_eq!(local.under_land_at(max), Some(hall));
+        let both = local
+            .with_under_land(cave)
+            .unwrap()
+            .with_under_land_within(well, -Vec3::splat(4.), Vec3::splat(4.))
+            .unwrap();
+        assert_eq!(both.under_land_at(-Vec3::Y * 3.), Some(well));
+        assert_eq!(both.under_land_at(-Vec3::Y * 5.), Some(hall));
+        assert_eq!(both.under_land_at(-Vec3::Y * 17.), Some(cave));
+        assert_eq!(both.under_land_at(min - Vec3::Z), Some(cave));
+
+        for bad in [min, max + Vec3::X, Vec3::NAN, Vec3::NEG_INFINITY] {
+            assert!(base.clone().with_under_land_within(hall, bad, min).is_err());
+        }
+        assert!(base
+            .clone()
+            .with_under_land_within(hall, min, Vec3::INFINITY)
+            .is_err());
+        assert!(base
+            .clone()
+            .with_under_land_within(UnderLand { walls: 4, ..hall }, min, max)
+            .is_err());
+        assert!(base
+            .clone()
+            .with_under_land_within(UnderLand { floors: 4, ..hall }, min, max)
+            .is_err());
+        let full = (0..MAX_UNDER_AREAS)
+            .try_fold(base, |l, _| l.with_under_land_within(hall, min, max))
+            .unwrap();
+        assert!(full.with_under_land_within(hall, min, max).is_err());
     }
 
     #[test]
