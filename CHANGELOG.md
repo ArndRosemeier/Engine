@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.451 (2026-12-21)
+
+- Builds for Apple silicon Macs: no compile error there, and the Metal memory budget is read (World::memory_pressure works on a Mac)
+
 ## 0.450 (2026-12-21)
 
 - Lava rock: a painted ground layer can glow with molten rock in its cracks, the heat crawling downhill and breathing (GroundLayers::with_glow, Glow::lava)
