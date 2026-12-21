@@ -2939,19 +2939,29 @@ fn draw_entrance(o: &mut Out, b: &TownBuilding, l: &Look) {
 }
 
 fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bool) {
-    let (hu, hv, l) = (b.hu, b.hv, &s.look);
-    let plinth_down = b.floor_y - b.ground_y + 0.3;
-    o.cube(
-        -hu - 0.06,
-        hu + 0.06,
-        -plinth_down,
-        if o.open { 0.0 } else { plinth_top(b) },
-        -hv - 0.06,
-        hv + 0.06,
-        BuildingMat::Rubble,
-        l.stone,
-        false,
-    );
+    let (hu, l) = (b.hu, &s.look);
+    let opening = b.ground_opening().filter(|_| o.open);
+    // The foundation's underside becomes visible from a cellar. Match the
+    // bottom of the collision slab and draw the underside around the well.
+    let plinth_down = if opening.is_some() {
+        (b.floor_y - b.ground_y + 0.5).max(1.0 - super::interior::FLOOR)
+    } else {
+        b.floor_y - b.ground_y + 0.3
+    };
+    let top = if o.open { 0.0 } else { plinth_top(b) };
+    super::interior::plinth_parts(b, 0.06, opening, |a0, a1, b0, b1| {
+        o.cube(
+            a0,
+            a1,
+            -plinth_down,
+            top,
+            b0,
+            b1,
+            BuildingMat::Rubble,
+            l.stone,
+            opening.is_some(),
+        );
+    });
     if detail {
         draw_entrance(o, b, l);
     }
@@ -4766,6 +4776,7 @@ mod tests {
             cover,
             pitch: f("pitch"),
             floor_y: f("floorY"),
+            floor_opening: None,
             ground_y: f("groundY"),
             door_ground_y: f("doorGroundY"),
             door_landing: v["doorLanding"].as_f64(),

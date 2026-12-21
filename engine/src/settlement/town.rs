@@ -1003,6 +1003,10 @@ pub struct TownBuilding {
     pub pitch: f64,
     /// Ground floor level.
     pub floor_y: f64,
+    /// Optional opening through a walk-in building's floor and foundation.
+    /// Local `[a_min, a_max, b_min, b_max]` in metres, along and away from the street.
+    /// Set before planning. See [`TownBuilding::ground_opening`] for supported sites.
+    pub floor_opening: Option<[f64; 4]>,
     /// Lowest ground under the footprint.
     pub ground_y: f64,
     /// The ground before the door, where its steps start.
@@ -3029,6 +3033,7 @@ pub fn make_building(
         cover,
         pitch,
         floor_y: hi + 0.15,
+        floor_opening: None,
         ground_y: lo,
         door_ground_y: (site.height)(dx, dz),
         door_landing: None,

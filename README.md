@@ -867,6 +867,24 @@ appends the walls, floors, stairs, furniture, landing and approach to your
 collision boxes in the building's world frame. This works even for buildings
 a town would keep closed. These modules live under `engine::settlement`.
 
+#### A passage under a building
+
+Set `TownBuilding::floor_opening` before planning the interior or preparing
+the town. Supply `Some([a_min, a_max, b_min, b_max])` in metres from the
+footprint centre. The first axis runs along the street front and the second
+points into the building. Choose a clear rectangle inside the walls, away
+from the door, chimney and fixed fittings. Check `building.ground_opening()`
+for the accepted bounds. Straight framed buildings support this cut.
+Temples, ruins, burrows, curved buildings and invalid rectangles keep their
+original floors.
+
+The planner reserves a ground-floor well. The open shell, interior, walking
+routes and solid boxes leave it clear through the foundation. The game
+provides the terrain opening, stairs and any moving cover. Leave the field
+as `None` for an uncut floor.
+
+#### Ruins
+
 A building left to ruin: set `style.ruin = Some(Ruin { decay, fall })` before
 planning. `decay` (0..1) wears the inside: plaster fallen to the stone, boards
 gone from the floors, litter of plaster, slates, laths and leaves, dirtier
