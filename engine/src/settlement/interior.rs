@@ -23,10 +23,32 @@ use super::building::{
     Out, Rgb, V3, WALL_THICK,
 };
 use super::rng::Rng;
-use super::town::{BuildingKind, Ruin, TownBuilding, WallKind};
+use super::town::{BuildingForm, BuildingKind, Ruin, TownBuilding, WallKind};
 
 mod joinery;
 mod ruin;
+
+impl TownBuilding {
+    /// The opening used when drawing and planning this building as walk-in.
+    /// Only straight framed buildings with an intact floor are supported.
+    /// Invalid bounds, wall cuts, temples, burrows and ruins leave the floor intact.
+    /// Choose a clear spot away from the doorway, chimney and fixed fittings.
+    pub fn ground_opening(&self) -> Option<[f64; 4]> {
+        let [a0, a1, b0, b1] = self.floor_opening?;
+        let (a, b) = (self.hu - WALL, self.hv - WALL);
+        (self.form == BuildingForm::Framed
+            && self.kind != BuildingKind::Temple
+            && self.style.bow_m == 0.
+            && self.style.ruin.is_none()
+            && a0 > -a
+            && a1 < a
+            && a1 - a0 > 1e-3
+            && b0 > -b
+            && b1 < b
+            && b1 - b0 > 1e-3)
+            .then_some([a0, a1, b0, b1])
+    }
+}
 
 /// What a fixture inside is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +249,7 @@ pub struct InteriorBox {
 
 const WALL: f64 = WALL_THICK;
 /// A storey's floor stands this far over its walls' foot, its ceiling this far under their top.
-const FLOOR: f64 = 0.05;
+pub(super) const FLOOR: f64 = 0.05;
 const CEILING: f64 = 0.17;
 const STAIR_W: f64 = 1.3;
 /// The walkway between a taproom's tables and what stands next to them (m).
@@ -1675,6 +1697,17 @@ pub fn plan_interior(b: &TownBuilding, use_as: InteriorUse) -> InteriorPlan {
             }
             if let Some(u) = &up {
                 p.well(u, cb);
+            } else if k == 0 {
+                if let Some([a0, a1, b0, b1]) = b.ground_opening() {
+                    p.push(
+                        InteriorFixtureKind::Well,
+                        (a0 + a1) * 0.5,
+                        (b0 + b1) * 0.5 - cb,
+                        a1 - a0,
+                        b1 - b0,
+                        0.,
+                    );
+                }
             }
             p.chimney(&s, b, k, cb);
             let mut stair: Option<Flight> = None;
@@ -1910,6 +1943,30 @@ fn rect_minus(r: Rect, holes: &[Rect]) -> Vec<Rect> {
     }
     out.retain(|q| q.a1 - q.a0 > 1e-3 && q.b1 - q.b0 > 1e-3);
     out
+}
+
+/// Render and collision plinths have different outer margins, but the
+/// passage through both must line up with the well in the floor.
+pub(super) fn plinth_parts(
+    b: &TownBuilding,
+    margin: f64,
+    opening: Option<[f64; 4]>,
+    mut emit: impl FnMut(f64, f64, f64, f64),
+) {
+    let (a, depth) = (b.hu + margin, b.hv + margin);
+    if let Some([a0, a1, b0, b1]) = opening {
+        let footprint = Rect {
+            a0: -a,
+            a1: a,
+            b0: -depth,
+            b1: depth,
+        };
+        for part in rect_minus(footprint, &[Rect { a0, a1, b0, b1 }]) {
+            emit(part.a0, part.a1, part.b0, part.b1);
+        }
+    } else {
+        emit(-a, a, -depth, depth);
+    }
 }
 
 /// The holes in a storey's floor: a stair's well, or where a fallen roof broke it.
@@ -4466,7 +4523,7 @@ fn herbs(
 
 /// Straw strewn over an inn's floor: thin stalks lying every which way,
 /// thicker by the walls.
-fn straw(o: &mut Out, st: &InteriorStorey, seed: u32) {
+fn straw(o: &mut Out, st: &InteriorStorey, seed: u32, holes: &[Rect]) {
     let mut r = Rng::new(seed ^ 0x57a3);
     let area = (st.a1 - st.a0) * (st.b1 - st.b0);
     let n = (area * 14.0) as usize;
@@ -4493,6 +4550,15 @@ fn straw(o: &mut Out, st: &InteriorStorey, seed: u32) {
         let (wa, wb) = (-t.sin() * 0.009, t.cos() * 0.009);
         let y = 0.004 + r.range(0.0, 0.006);
         let c = shade_rgb([232, 204, 128], r.range(0.8, 1.1));
+        // A stalk cannot lie on empty air. Consume its random values first
+        // to keep the dressing outside the opening in the same places.
+        let (ra, rb) = (da.abs() + wa.abs(), db.abs() + wb.abs());
+        if holes
+            .iter()
+            .any(|q| a + ra > q.a0 && a - ra < q.a1 && b + rb > q.b0 && b - rb < q.b1)
+        {
+            continue;
+        }
         let p = [
             [a - da - wa, y, b - db - wb],
             [a + da - wa, y, b + db - wb],
@@ -4658,7 +4724,8 @@ pub fn interior_mesh(
             b1: st.b1,
         };
         let flags = k == 0 && plan.stone_floor;
-        for q in rect_minus(room, &well_rects(plan, k)) {
+        let wells = well_rects(plan, k);
+        for q in rect_minus(room, &wells) {
             if flags {
                 grid_quad(&mut o, q, 0.0, true, BuildingMat::Flags, STONE);
             } else {
@@ -4744,7 +4811,16 @@ pub fn interior_mesh(
                 true,
             );
         }
-        for w in &up {
+        // The ground floorboards sit FLOOR above the plinth. Close that
+        // short reveal too, so the passage has no slit around its rim.
+        let rim = wells
+            .iter()
+            .filter(|_| k == 0 && b.ground_opening().is_some());
+        for (w, h, top) in up
+            .iter()
+            .map(|w| (w, h, top))
+            .chain(rim.map(|w| (w, -FLOOR, 0.)))
+        {
             let d = |o: &mut Out, p: [V3; 4], n: V3| {
                 o.quad(
                     p,
@@ -4834,7 +4910,12 @@ pub fn interior_mesh(
             draw_fixture(&mut o, f, h, b.seed, dress);
         }
         if dress && k == 0 && b.kind == BuildingKind::Inn {
-            straw(&mut o, st, b.seed);
+            let holes = if b.ground_opening().is_some() {
+                wells.as_slice()
+            } else {
+                &[]
+            };
+            straw(&mut o, st, b.seed, holes);
         }
         // A lintel over each doorway between two walls in line.
         let walls: Vec<&InteriorFixture> = plan

@@ -397,6 +397,23 @@ shader looks see the next section.
 | Take what nothing draws off the card | `World::let_lod_leave` and `World::set_lod_detail_unload` → the residency pass (`world_lod_residency.rs`) | `a_world_that_releases_meshes_lets_every_big_far_set_leave`, `a_last_level_is_back_in_the_very_frame_that_needs_it` |
 | Build stone rooms and stairs | Architecture constructors | arch_sight_and_motion_share_the_cut and private solids doctest |
 
+### A passage under a walk-in building
+
+Choose a clear rectangle in the local frame of a straight framed building
+before planning the interior. Use this same building for the open shell and
+the same plan for interior meshes and collision. The game cuts its terrain
+and adds any hatch or stair.
+
+```rust
+use engine::settlement::{interior::{plan_interior, InteriorPlan, InteriorUse}, town::TownBuilding};
+
+fn cellar(building: &mut TownBuilding) -> Option<InteriorPlan> {
+    building.floor_opening = Some([0.5, 2.0, -2.0, -1.0]);
+    building.ground_opening()?;
+    Some(plan_interior(building, InteriorUse::Own))
+}
+```
+
 ### Query the ground at a particular level
 
 ```rust

@@ -307,7 +307,9 @@ pub fn append_open_building_solids(b: &TownBuilding, plan: &InteriorPlan, out: &
     let below = plan.storeys[0].y - 1.0;
     let ground = b.ground_y - b.floor_y - 0.5;
     if below > ground {
-        push(-b.hu, b.hu, ground, below, -b.hv, b.hv);
+        super::interior::plinth_parts(b, 0., b.ground_opening(), |a0, a1, b0, b1| {
+            push(a0, a1, ground, below, b0, b1);
+        });
     }
     for q in interior_solids(plan) {
         push(q.a0, q.a1, q.y0, q.y1, q.b0, q.b1);
@@ -399,6 +401,69 @@ mod tests {
         let lx = dx * c - dz * s;
         let lz = dx * s + dz * c;
         lx.abs() <= bx.half[0] && dy.abs() <= bx.half[1] && lz.abs() <= bx.half[2]
+    }
+
+    #[test]
+    fn ground_opening_cuts_both_floor_and_plinth_in_the_building_frame() {
+        use crate::settlement::building::{open_building_mesh, BuildingMesh};
+        use crate::settlement::interior::{interior_mesh, InteriorFloor};
+        use crate::settlement::rng::Rng;
+        use crate::settlement::town::{make_building, BuildingKind};
+        let site = TownSite::new(7, 0., 0., 1., &|_, _| 0.);
+        // Turn a quarter turn so that local (a, b) is world (-b, a).
+        let mut b = make_building(
+            0,
+            BuildingKind::Barn,
+            20.,
+            -8.,
+            0.,
+            1.,
+            -1.,
+            0.,
+            4.,
+            4.,
+            false,
+            false,
+            false,
+            1,
+            &site,
+            &mut Rng::new(3),
+        );
+        b.floors = 1;
+        b.ground_y = b.floor_y - 2.;
+        let origin = [b.cx, b.floor_y, b.cz];
+        let normal = plan_interior(&b, InteriorUse::Own);
+        b.floor_opening = Some([-5., 1., 0., 1.]);
+        assert_eq!(b.ground_opening(), None, "a cut through a wall is invalid");
+        assert_eq!(normal, plan_interior(&b, InteriorUse::Own));
+
+        b.floor_opening = Some([0.5, 2., -2., -1.]);
+        let plan = plan_interior(&b, InteriorUse::Own);
+        let mut boxes = vec![];
+        append_open_building_solids(&b, &plan, &mut boxes);
+        let free = InteriorFloor::new(&plan, 0);
+        let floor = interior_mesh(&plan, &b, origin, false);
+        let plinth = open_building_mesh(&b, origin, true, false);
+        for (a, solid) in [(0., true), (1.25, false), (2.5, true)] {
+            let at = |y| [b.cx + 1.5, b.floor_y + y, b.cz + a];
+            assert_eq!(free.free(a, -1.5), solid);
+            for y in [-0.25, -1.5] {
+                assert_eq!(boxes.iter().any(|q| inside(q, at(y))), solid);
+            }
+            // Horizontal quads have axis-aligned bounds after this rotation.
+            // A whole slab spanning the opening fails even if no vertex is in it.
+            let covers = |m: &BuildingMesh, y: f64| {
+                m.index.as_chunks::<3>().0.iter().any(|tri| {
+                    let p = tri.map(|i| m.position[i as usize]);
+                    p.iter().all(|v| (v[1] - y as f32).abs() < 1e-4)
+                        && [(0, 1.5), (2, a as f32)].iter().all(|&(axis, x)| {
+                            p.iter().any(|v| v[axis] <= x) && p.iter().any(|v| v[axis] >= x)
+                        })
+                })
+            };
+            assert_eq!(covers(&floor, plan.storeys[0].y), solid);
+            assert_eq!(covers(&plinth, 0.), solid);
+        }
     }
 
     #[test]

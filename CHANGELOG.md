@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.453 (2026-12-21)
+
+- Open a passage through a walk-in building’s ground floor and foundation. The visible opening, collision and interior routes use the same local rectangle.
+
 ## 0.452 (2026-12-21)
 
 - Wrapped UI text in a colour of its own, and its height measured before drawing (long item names in loot windows)
