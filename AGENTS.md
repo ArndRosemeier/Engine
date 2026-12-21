@@ -750,6 +750,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | A result built on a background thread and picked up later without a hitch (`parallel::Job`, `parallel::spawn_background`) | `engine/src/parallel.rs` |
 | Reading a debug switch the engine's way: one meaning of on/off, typos stop the run (`env::flag`, `env::number`, `env::verify_run`) | README "Environment variables" |
 | Gorges, road cuts and cliffs whose walls stand in rock beds and jointed blocks, not smooth (`WorldGenerator::cliff_face`, `CliffFace`) | `examples/cliff_faces` |
+| Lava rock: molten rock glowing in the cracks of a painted ground layer, the heat crawling downhill and breathing (`GroundLayers::with_glow`, `Glow::lava`) | README "Huge streamed worlds" (painted ground), `examples/cliff_faces` (`CLIFF_GLOW=1`) |
 | Doorways whose far side is drawn only up close, a coloured opening farther away (`World::set_portal_view_distance`, `Mesh::opening_colour`) | README "Doorways drawn only up close", `examples/portal_world` (`PORTAL_WORLD_VIEW_M=10`) |
 | A rift at a caster that shows a pocket world of another plane: a small animated space behind a torn opening (Mesh::rift_opening, named spaces, view-only portals; shader materials and particles draw through it) | `examples/rift_planes` |
 | Wonders under the ground: glow-jellies and wisps that carry their own light, glow-worm ceilings (`LivingLights`, `Swarm`, `GlowCeiling`); glowing branching veins over any rock, broken geodes, crystal clusters (`grow_veins`, `vein_material`, `geode`, `crystal_cluster`) | `examples/glow_cave` |

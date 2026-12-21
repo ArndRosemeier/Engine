@@ -53,6 +53,9 @@ pub struct RockArea {
     pub max: Vec2,
 }
 
+/// How many different glows ([`Glow`]) one [`GroundLayers`] can hold.
+pub const MAX_GLOWS: usize = 4;
+
 /// How many GPU biome scatter rules one [`GroundLayers`] can hold at once.
 pub const MAX_SCATTER_RULES: usize = 16;
 
@@ -73,6 +76,8 @@ pub struct GroundLayers {
     /// The mean linear luma of each strata layer's albedo.
     strata_luma: [f32; MAX_GROUND_LAYERS],
     stones: [Option<Stones>; MAX_GROUND_LAYERS],
+    /// Per layer: molten rock glowing in its cracks ([`GroundLayers::with_glow`]).
+    glows: [Option<Glow>; MAX_GROUND_LAYERS],
     tiling: [Tiling; MAX_GROUND_LAYERS],
     /// Each set's mean normal map texel (rgba, relief in a) and mean
     /// occlusion and roughness: what the far ground shows in their place.
@@ -158,6 +163,59 @@ impl Stones {
             size,
             color,
         }
+    }
+}
+
+/// Molten rock glowing in the cracks of a layer: lava rock on a volcano's
+/// flanks, a cooling flow, embers in a burnt floor ([`GroundLayers::with_glow`]).
+/// A network of cracks in world space (it holds on any face, cliffs and
+/// overhangs too) carries the glow in veins over part of the layer, and
+/// the heat crawls slowly downhill through them and breathes, so the rock
+/// looks alive. The glow is emission: it shows by day and lights up the
+/// night, bloom included. From afar the cracks give way to their mean glow,
+/// so they never shimmer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow {
+    /// The colour of the hottest rock (sRGB).
+    pub color: crate::color::Color,
+    /// How bright it is at its brightest, in emission (linear; bloom starts
+    /// to show round 1, a clear glow is 3 to 5).
+    pub strength: f32,
+    /// How far apart the cracks are, metres (cells of the crack network).
+    pub spacing_m: f32,
+    /// How much of the layer has glowing veins, 0..1 (the rest is cold crust).
+    pub cover: f32,
+    /// How fast the heat crawls downhill through the cracks, metres a second.
+    pub crawl: f32,
+    /// How many times a second the glow breathes (0: steady).
+    pub pulse_hz: f32,
+}
+
+impl Glow {
+    /// Orange lava light in some of the cracks of rock split about 2 m
+    /// apart, over a third of the layer, crawling slowly and breathing once
+    /// every few seconds: rock that is still warm, not a lake of fire.
+    pub fn lava() -> Self {
+        Self {
+            color: crate::color::Color::rgb(255, 92, 22),
+            strength: 2.2,
+            spacing_m: 2.2,
+            cover: 0.35,
+            crawl: 0.12,
+            pulse_hz: 0.18,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.strength.is_finite()
+            && (0.0..=50.0).contains(&self.strength)
+            && self.spacing_m.is_finite()
+            && (0.1..=50.0).contains(&self.spacing_m)
+            && (0.0..=1.0).contains(&self.cover)
+            && self.crawl.is_finite()
+            && (0.0..=10.0).contains(&self.crawl)
+            && self.pulse_hz.is_finite()
+            && (0.0..=5.0).contains(&self.pulse_hz)
     }
 }
 
@@ -582,6 +640,7 @@ impl GroundLayers {
             strata: [None; MAX_GROUND_LAYERS],
             strata_luma: [0.0; MAX_GROUND_LAYERS],
             stones: [None; MAX_GROUND_LAYERS],
+            glows: [None; MAX_GROUND_LAYERS],
             tiling: [Tiling::Hex; MAX_GROUND_LAYERS],
             means,
             under_land: None,
@@ -693,6 +752,41 @@ impl GroundLayers {
         self.stones[layer] = Some(stones);
         self.rev = next_layers_rev();
         Ok(self)
+    }
+
+    /// Molten rock glows in the cracks of layer `layer` ([`Glow`]). Up to
+    /// [`MAX_GLOWS`] different glows in one set of layers; layers may share one.
+    pub fn with_glow(mut self, layer: usize, glow: Glow) -> EngineResult<Self> {
+        let mut kinds: Vec<Glow> = vec![];
+        for g in self
+            .glows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != layer)
+            .filter_map(|(_, g)| *g)
+        {
+            if !kinds.contains(&g) {
+                kinds.push(g);
+            }
+        }
+        if !kinds.contains(&glow) {
+            kinds.push(glow);
+        }
+        if layer >= self.layers.len() || !glow.valid() || kinds.len() > MAX_GLOWS {
+            return Err(EngineError::InvalidValue(format!(
+                "ground layers: glow on layer {layer} of {} (strength 0..50, spacing_m 0.1..50, \
+                 cover 0..1, crawl 0..10, pulse_hz 0..5; at most {MAX_GLOWS} different glows): {glow:?}",
+                self.layers.len()
+            )));
+        }
+        self.glows[layer] = Some(glow);
+        self.rev = next_layers_rev();
+        Ok(self)
+    }
+
+    /// Per layer: the glow in its cracks ([`Self::with_glow`]).
+    pub fn glows(&self) -> &[Option<Glow>; MAX_GROUND_LAYERS] {
+        &self.glows
     }
 
     /// Give exposed voxel surfaces (including rock above the base and

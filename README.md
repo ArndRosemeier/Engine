@@ -529,6 +529,16 @@ painted ones: `.with_stones(0, Stones::new(0.5, 0.4, rgb(184, 112, 74)))?` (amou
 much smaller; their colour). They are made on the GPU round the camera like the grass
 blades (out to about 18 m, fading out), cost no memory, gather in drifts and take the
 mix of the sets under them, and need the terrain's grass on.
+A layer can glow with molten rock in its cracks: lava rock on a volcano's flanks, a cooling
+flow, still-warm rock in a burnt land: `.with_glow(0, Glow::lava())?`. Some of the cracks of
+a wandering crack network in world space (it holds on cliffs and overhangs too) glow in
+broken runs over part of the layer, the heat crawls slowly downhill through them and the
+glow breathes; the crust beside a hot crack is scorched darker. `Glow` sets the colour
+(sRGB), `strength` (emission at the brightest; 2 to 3 reads as warm rock by day and glows at
+night), `spacing_m` (how far apart the cracks are), `cover` (how much of the layer has hot
+veins, 0..1), `crawl` (m/s) and `pulse_hz`. From afar the cracks give way to their mean glow,
+so they never shimmer. Up to four different glows in one set of layers
+(`examples/cliff_faces`, `CLIFF_GLOW=1 CLIFF_HOUR=19.2`).
 For richer biome ground clutter — pebbles, fallen twigs, curled leaves, woodland
 mushrooms, arched ferns, waterside reeds and fen tussocks (a moss cushion under a tuft of
 sedge, `ScatterKind::Tussock`) — add up to 16 GPU scatter rules
