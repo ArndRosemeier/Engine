@@ -817,6 +817,38 @@ impl<'a> SkinUi<'a> {
         line_height: f32,
     ) -> f32 {
         let sx = self.to_screen(xf);
+        let galley = self.wrapped_galley(xf, width, text, st, word_alpha, line_height);
+        let h = galley.size().y / sx.s.max(1e-4);
+        let pos = sx.apply(top_left);
+        let mut t = TextShape::new(pos, galley, Color32::WHITE);
+        t.angle = sx.angle();
+        self.painter.add(Shape::Text(t));
+        h
+    }
+
+    /// The height [`Self::wrapped`] would use, without drawing (local units).
+    pub(crate) fn wrapped_height(
+        &self,
+        width: f32,
+        text: &str,
+        st: &TextStyle,
+        line_height: f32,
+    ) -> f32 {
+        let sx = self.to_screen(Xf::IDENTITY);
+        let galley = self.wrapped_galley(Xf::IDENTITY, width, text, st, |_| 1.0, line_height);
+        galley.size().y / sx.s.max(1e-4)
+    }
+
+    fn wrapped_galley(
+        &self,
+        xf: Xf,
+        width: f32,
+        text: &str,
+        st: &TextStyle,
+        word_alpha: impl Fn(usize) -> f32,
+        line_height: f32,
+    ) -> std::sync::Arc<egui::Galley> {
+        let sx = self.to_screen(xf);
         let font = self.font(st, xf);
         let mut job = LayoutJob::default();
         job.wrap.max_width = width * sx.s;
@@ -835,13 +867,7 @@ impl<'a> SkinUi<'a> {
             };
             job.append(&w, 0.0, fmt);
         }
-        let galley = self.painter.layout_job(job);
-        let h = galley.size().y / sx.s.max(1e-4);
-        let pos = sx.apply(top_left);
-        let mut t = TextShape::new(pos, galley, Color32::WHITE);
-        t.angle = sx.angle();
-        self.painter.add(Shape::Text(t));
-        h
+        self.painter.layout_job(job)
     }
 
     /// Wrapped text in sections of their own colour (`(text, color)`, joined

@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.452 (2026-12-21)
+
+- Wrapped UI text in a colour of its own, and its height measured before drawing (long item names in loot windows)
+
 ## 0.451 (2026-12-21)
 
 - Builds for Apple silicon Macs: no compile error there, and the Metal memory budget is read (World::memory_pressure works on a Mac)

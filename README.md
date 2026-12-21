@@ -2027,7 +2027,7 @@ boost, the bottom one turns down for a drain; returns a hit for a tooltip),
 `ui.round_button(..)` (glyphs: `Bag`, `Close`, `Swords`, an image or text),
 `ui.round_toggle(.., on)` (the same button, lit with a warm breathing halo
 and a bright ring while `on`: auto-attack, a stance), `ui.log(..)`, `ui.tooltip(..)` (unfolds like a leaf),
-`ui.toast(..)`, `ui.notice(at, title, detail, age, life)` (a glass pane with a title and a line, fading in and out: "Screenshot saved"; draw it on `ui.above()`, which paints over everything else of the skin this frame), `ui.menu_bar(id, &MenuBarLayout::fit(n, left, right, y,
+`ui.toast(..)`, `ui.paragraph(at, width, text, style)` and `ui.paragraph_colored(.., color)` (wrapped text; each returns the height used, and `ui.paragraph_height(width, text, style)` measures it first, to size a row or a panel before drawing: a long item name over two lines), `ui.notice(at, title, detail, age, life)` (a glass pane with a title and a line, fading in and out: "Screenshot saved"; draw it on `ui.above()`, which paints over everything else of the skin this frame), `ui.menu_bar(id, &MenuBarLayout::fit(n, left, right, y,
 radius), &[MenuIcon { glyph, name, key, open }])` (a slim brass rail with one
 small glass button per game window hanging from it, its key under it and
 "Name (Key)" in a tooltip, the open window's button lit; returns the clicked

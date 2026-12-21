@@ -135,6 +135,31 @@ impl SkinUi<'_> {
         self.wrapped(Xf::IDENTITY, top_left, width, text, &st, |_| 1.0, 1.35)
     }
 
+    /// Like [`Self::paragraph`] in a colour of your own (a rare item's name
+    /// over two lines); returns the height used. The colour's alpha fades
+    /// the whole text.
+    pub fn paragraph_colored(
+        &self,
+        top_left: Pos2,
+        width: f32,
+        text: &str,
+        style: &str,
+        color: Color32,
+    ) -> f32 {
+        let mut st = self.skin.text_style(style);
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        st.color = rgbaf(Color32::from_rgb(r, g, b));
+        let alpha = a as f32 / 255.0;
+        self.wrapped(Xf::IDENTITY, top_left, width, text, &st, |_| alpha, 1.35)
+    }
+
+    /// The height [`Self::paragraph`] or [`Self::paragraph_colored`] would
+    /// use, without drawing: to size a row or a panel before drawing it.
+    pub fn paragraph_height(&self, width: f32, text: &str, style: &str) -> f32 {
+        let st = self.skin.text_style(style);
+        self.wrapped_height(width, text, &st, 1.35)
+    }
+
     /// A picture cover-fit to `rect` (a splash screen, a backdrop).
     pub fn picture(&self, rect: Rect, image: &str, alpha: f32) {
         let xf = Xf::IDENTITY;
@@ -859,6 +884,37 @@ fn smooth(points: &[Pos2], steps: usize) -> Vec<Pos2> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "full"]
+    fn a_measured_paragraph_is_as_tall_as_the_drawn_one_and_wraps() {
+        use crate::ui::UiFrame;
+        use crate::ui_skin::UiSkin;
+        use egui::{vec2, Color32, Context, Pos2, RawInput, Rect};
+        let frame = UiFrame::new(Context::default(), Default::default());
+        let skin = UiSkin::moon_glass();
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let text = "Ley-Woven Frontier Iron Breastplate of the Raven";
+        let mut heights = vec![];
+        let _ = frame.ctx().clone().run(raw, |_| {
+            let ui = frame.skin(&skin, 0.0);
+            let one = ui.paragraph_height(2000.0, text, "body");
+            let narrow = ui.paragraph_height(150.0, text, "body");
+            let drawn = ui.paragraph_colored(Pos2::ZERO, 150.0, text, "body", Color32::GOLD);
+            heights = vec![one, narrow, drawn];
+        });
+        let [one, narrow, drawn] = heights[..] else {
+            panic!("no frame ran")
+        };
+        assert!(narrow > one * 1.8, "{narrow} wraps a {one} line");
+        assert!(
+            (narrow - drawn).abs() < 0.01,
+            "measured {narrow}, drawn {drawn}"
+        );
+    }
+
     #[test]
     #[ignore = "full"]
     fn smooth_curve_passes_through_points() {
