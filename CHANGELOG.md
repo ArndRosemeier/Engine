@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.450 (2026-12-21)
+
+- Lava rock: a painted ground layer can glow with molten rock in its cracks, the heat crawling downhill and breathing (GroundLayers::with_glow, Glow::lava)
+
 ## 0.449 (2026-12-20)
 
 - A colour, material or text style that a UI skin lacks shows (magenta), is named once on stderr and fails a verify run, no longer drawn white or not at all. The built-in skin gets good and bad text styles.

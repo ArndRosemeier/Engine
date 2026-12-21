@@ -5830,6 +5830,56 @@ fn ground_layer_joints_are_checked() {
 }
 
 #[test]
+#[ignore = "full"]
+fn ground_layer_glows_are_checked_and_shared() {
+    use crate::ground_paint::{Glow, GroundLayers, MAX_GLOWS};
+    let set = || crate::texgen::TextureLayer {
+        size: 4,
+        tile_metres: 2.0,
+        albedo: vec![255; 64].into(),
+        normal: vec![128; 64].into(),
+        orm: vec![200; 64].into(),
+        normal_scale: 1.0,
+    };
+    let l = GroundLayers::new((0..6).map(|_| set()).collect()).unwrap();
+    assert!(l.clone().with_glow(6, Glow::lava()).is_err());
+    let bad = Glow {
+        cover: 1.5,
+        ..Glow::lava()
+    };
+    assert!(l.clone().with_glow(0, bad).is_err());
+    // Layers may share a glow; only so many different ones.
+    let mut l = l
+        .with_glow(0, Glow::lava())
+        .unwrap()
+        .with_glow(1, Glow::lava())
+        .unwrap();
+    for k in 1..MAX_GLOWS {
+        l = l
+            .with_glow(
+                k + 1,
+                Glow {
+                    strength: k as f32 + 0.5,
+                    ..Glow::lava()
+                },
+            )
+            .unwrap();
+    }
+    assert!(l
+        .clone()
+        .with_glow(
+            5,
+            Glow {
+                strength: 9.0,
+                ..Glow::lava()
+            }
+        )
+        .is_err());
+    assert_eq!(l.glows()[1], Some(Glow::lava()));
+    assert_eq!(l.glows()[5], None);
+}
+
+#[test]
 fn growth_ages_a_mesh_and_refuses_nonsense() {
     use crate::mesh::Growth;
     let mut mesh = Mesh::new();

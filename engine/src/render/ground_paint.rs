@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::ground_paint::{GroundLayers, PaintMap, MAX_GROUND_LAYERS, MAX_ROCK_AREAS};
+use crate::ground_paint::{GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS};
 
 /// Per-layer numbers travel four to a vec4.
 const QUADS: usize = MAX_GROUND_LAYERS / 4;
@@ -67,6 +67,14 @@ struct ParamsUniform {
     /// Per layer: the layer + 1 that grows on it where it is exposed rock
     /// facing up under the open sky (0: none).
     rock_cap: [[f32; 4]; QUADS],
+    /// Per layer: its glow + 1 in `glows` (0: none).
+    glow_of: [[f32; 4]; QUADS],
+    /// Each glow ([`crate::ground_paint::Glow`]): colour (linear) times
+    /// strength and the crack spacing (m); then crawl (m/s), cover, pulse
+    /// (Hz) and 0.
+    glows: [[f32; 4]; MAX_GLOWS * 2],
+    /// x: how many glows (0: none).
+    glow_info: [f32; 4],
 }
 
 /// The seed of the sward's colour noise, shared by the blades and the
@@ -87,7 +95,7 @@ pub(crate) struct Sward<'a> {
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
-            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\n{GROUND_PAINT_WGSL}"
+            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
         ))
 }
 
@@ -146,6 +154,13 @@ struct GroundPaint {
     // Per layer: the layer + 1 that grows on it where it is exposed rock
     // facing up under the open sky (0: none).
     rock_cap: array<vec4<f32>, GP_LAYERS / 4>,
+    // Per layer: its glow + 1 (0: none).
+    glow_of: array<vec4<f32>, GP_LAYERS / 4>,
+    // Each glow: colour (linear) times strength, crack spacing (m); then
+    // crawl (m/s), cover, pulse (Hz), 0.
+    glows: array<vec4<f32>, GP_GLOWS * 2>,
+    // x: how many glows (0: none).
+    glow_info: vec4<f32>,
 };
 
 fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
@@ -777,6 +792,30 @@ impl GroundPaintGpu {
                         p.info[2] = 1.0;
                     }
                 }
+                let mut kinds: Vec<crate::ground_paint::Glow> = vec![];
+                for (i, g) in l.glows().iter().enumerate() {
+                    let Some(g) = g else { continue };
+                    let k = match kinds.iter().position(|o| o == g) {
+                        Some(k) => k,
+                        None => {
+                            kinds.push(*g);
+                            kinds.len() - 1
+                        }
+                    };
+                    if k >= MAX_GLOWS {
+                        continue; // GroundLayers::with_glow refuses more
+                    }
+                    p.glow_of[i / 4][i % 4] = (k + 1) as f32;
+                    let c = g.color;
+                    p.glows[k * 2] = [
+                        c.r * g.strength,
+                        c.g * g.strength,
+                        c.b * g.strength,
+                        g.spacing_m,
+                    ];
+                    p.glows[k * 2 + 1] = [g.crawl, g.cover, g.pulse_hz, 0.0];
+                }
+                p.glow_info[0] = kinds.len().min(MAX_GLOWS) as f32;
                 for (i, st) in l.stones().iter().enumerate() {
                     if let Some(st) = st {
                         p.stones[i] = [st.color.r, st.color.g, st.color.b, st.amount];

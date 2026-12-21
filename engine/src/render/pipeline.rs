@@ -3089,6 +3089,58 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     return out;
 }
 
+// Molten rock in a layer's cracks (crate::ground_paint::Glow, glow `gi`):
+// a network of cracks in world space (the edges of jittered 3D cells, so it
+// holds on any face), glowing in veins over part of the layer; the heat
+// crawls downhill through them and breathes. Returns the emission (linear,
+// rgb) and how much of the pixel is hot crack (a): the crust beside it is
+// darker. A crack is never thinner than about a pixel, and as it widens
+// with distance its glow is spread over the width, so from afar the cracks
+// give way to their mean glow instead of shimmering.
+fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
+    let a = gp.glows[gi * 2];
+    let b = gp.glows[gi * 2 + 1];
+    // The cracks wander, as rock splits, instead of running straight
+    // from corner to corner.
+    let q = p / a.w + (value3v(p / (a.w * 1.3) + vec3<f32>(5.3, 1.1, 8.9)) - 0.5) * 0.9;
+    let c = floor(q);
+    var f1 = 9.0;
+    var f2 = 9.0;
+    for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1; y++) {
+            for (var z = -1; z <= 1; z++) {
+                let cell = c + vec3<f32>(f32(x), f32(y), f32(z));
+                let d = length(cell + hash33(cell) - q);
+                if d < f1 {
+                    f2 = f1;
+                    f1 = d;
+                } else if d < f2 {
+                    f2 = d;
+                }
+            }
+        }
+    }
+    // Crack width in cells: a few centimetres, at least about a pixel.
+    let thin = 0.045;
+    let width = max(thin, foot / a.w * 1.5);
+    let edge = f2 - f1;
+    let crack = (1.0 - smoothstep(0.0, width, edge)) * (thin / width);
+    // A soft rim of heat round the crack, and the veins that are hot at all.
+    let rim = (1.0 - smoothstep(0.0, width * 6.0, edge)) * (thin / width);
+    let vein_at = value3(p / (a.w * 7.0) + vec3<f32>(3.1, 7.7, 1.3));
+    let cover = b.y;
+    // Hot veins over part of the layer, and in them only some of the
+    // cracks, in broken runs: never a glowing net over the whole face.
+    let runs = smoothstep(0.42, 0.62, value3(p / (a.w * 1.1) + vec3<f32>(9.2, 4.4, 2.6)));
+    let veins = smoothstep(1.0 - cover - 0.12, 1.0 - cover + 0.12, vein_at) * runs;
+    // Heat crawling downhill: the noise slides down as time goes on.
+    let flow = value3(p / (a.w * 2.2) + vec3<f32>(0.0, u.time * b.x / (a.w * 2.2), 0.0));
+    let breath = 0.78 + 0.22 * sin(u.time * b.z * 6.2831853 + flow * 5.0);
+    let heat = veins * (0.25 + 1.1 * flow * flow) * breath;
+    let glow = a.rgb * (crack + 0.08 * rim) * heat;
+    return vec4<f32>(glow, clamp(crack * 1.5, 0.0, 1.0) * veins);
+}
+
 // Voxel terrain: grass on flat ground, earth on moderate slopes, layered rock
 // on steep faces, overhangs and cave walls. Everything is sampled in world
 // space, so crater sides and tunnels never show stretched texture.
@@ -3241,6 +3293,29 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
         for (var k = 0; k < wt.n; k++) {
             paint_total += wt.w[k];
+        }
+    }
+    // Molten rock in the cracks of glowing layers (GroundLayers::with_glow):
+    // the glow of the layer that covers most here, by how much of the
+    // ground its glowing layers cover.
+    var glow_gi = -1;
+    var glow_k = 0.0;
+    if gp.glow_info.x > 0.5 && gp.info.x > 0.5 {
+        var best = 0.0;
+        for (var k = 0; k < wt.n; k++) {
+            let g = i32(gp.glow_of[wt.id[k] / 4][wt.id[k] % 4]) - 1;
+            if g >= 0 && wt.w[k] > best {
+                best = wt.w[k];
+                glow_gi = g;
+            }
+        }
+        if glow_gi >= 0 {
+            for (var k = 0; k < wt.n; k++) {
+                if i32(gp.glow_of[wt.id[k] / 4][wt.id[k] % 4]) - 1 == glow_gi {
+                    glow_k += wt.w[k];
+                }
+            }
+            glow_k = smoothstep(0.25, 0.75, min(glow_k, 1.0)) * (1.0 - snow_w);
         }
     }
     // How much of the natural ground the paint covers. Where it covers all
@@ -3460,12 +3535,20 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         roughness = mix(roughness, 0.94, in.uv.x * facing);
     }
 
+    var glow = vec3<f32>(0.0);
+    if glow_k > 0.0 {
+        let g = gp_glow(glow_gi, p, foot);
+        // The crust is scorched dark beside the hot cracks.
+        base *= 1.0 - 0.7 * g.a * glow_k;
+        glow = g.rgb * glow_k;
+    }
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
     let vis = sun_visibility(p, n0, u.eye);
     let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
-        + base * torch_light(p, n);
+        + base * torch_light(p, n)
+        + glow;
     return vec4<f32>(hdr_safe(haze(lit, p)), 1.0);
 }
 "#;

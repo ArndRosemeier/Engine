@@ -3,14 +3,18 @@
 //! A generator that returns a [`CliffFace`] from `cliff_face` gets its
 //! steep ground pushed out in rock courses near the camera, instead of a
 //! smooth heightmap wall. `CLIFF_FACES=0` shows the plain walls to compare;
-//! `CLIFF_VIEW=up` looks up a wall, `far` from further back.
+//! `CLIFF_VIEW=up` looks up a wall, `far` from further back. `CLIFF_GLOW=1`
+//! paints the walls with basalt whose cracks glow with lava
+//! ([`Glow`], `GroundLayers::with_glow`); `CLIFF_HOUR=19.5` sets the hour.
 use engine::prelude::*;
+use engine::rng::smoothstep;
 use engine::stream::{StreamSettings, WorldGenerator, WorldStream};
 
 /// A winding gorge 16 m wide cut 30 m into a plateau.
 struct Gorge {
     noise: Noise,
     faces: bool,
+    painted: bool,
 }
 
 impl Gorge {
@@ -27,6 +31,19 @@ impl WorldGenerator for Gorge {
         30.0 * wall + self.noise.fbm2(x * 0.01, z * 0.01, 4, 2.0, 0.5) * 3.0
     }
 
+    /// With `CLIFF_GLOW`: basalt on the walls (layer 0), scree on the floor
+    /// and the plateau (layer 1).
+    fn paint(&self, x: f32, z: f32) -> [f32; engine::ground_paint::MAX_GROUND_LAYERS] {
+        let mut w = [0.0; engine::ground_paint::MAX_GROUND_LAYERS];
+        if self.painted {
+            let d = (x - self.centre(z)).abs();
+            let wall = smoothstep(7.0, 10.0, d) * (1.0 - smoothstep(19.0, 22.0, d));
+            w[0] = wall;
+            w[1] = 1.0 - wall;
+        }
+        w
+    }
+
     fn cliff_face(&self, _x: f32, _z: f32) -> Option<CliffFace> {
         self.faces.then(|| CliffFace::new(1.0).seed(7))
     }
@@ -35,9 +52,15 @@ impl WorldGenerator for Gorge {
 fn main() -> EngineResult<()> {
     let faces = std::env::var("CLIFF_FACES").map_or(true, |v| v != "0");
     let view = std::env::var("CLIFF_VIEW").unwrap_or_default();
+    let glow = std::env::var("CLIFF_GLOW").is_ok_and(|v| v != "0");
+    let hour: f32 = std::env::var("CLIFF_HOUR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15.5);
     let gorge = Gorge {
         noise: Noise::new(11),
         faces,
+        painted: glow,
     };
     let settings = Settings::default()
         .window(1280, 720)
@@ -47,10 +70,11 @@ fn main() -> EngineResult<()> {
     let mut back = Vec3::ZERO;
     Engine::run_with_settings("cliff faces", settings, move |world, frame| {
         if frame.first {
-            world.set_physical_sky(Some(PhysicalSky::at_hour(15.5)));
+            world.set_physical_sky(Some(PhysicalSky::at_hour(hour)));
             let generator = Gorge {
                 noise: gorge.noise.clone(),
                 faces: gorge.faces,
+                painted: gorge.painted,
             };
             let x = generator.centre(0.0);
             eye = Vec3::new(x, generator.height(x, 0.0) + 1.7, 0.0);
@@ -60,9 +84,19 @@ fn main() -> EngineResult<()> {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(1.0);
+            let layers = if glow {
+                let basalt = (*texture_layer(NaturalLayer::Basalt)).clone();
+                let scree = (*texture_layer(NaturalLayer::Scree)).clone();
+                Some(GroundLayers::new(vec![basalt, scree])?.with_glow(0, Glow::lava())?)
+            } else {
+                None
+            };
             world.set_stream(Some(
-                WorldStream::new(generator, StreamSettings::default())
-                    .with_terrain(move |t| t.with_detail_distance(detail).expect("detail")),
+                WorldStream::new(generator, StreamSettings::default()).with_terrain(move |t| {
+                    t.with_detail_distance(detail)
+                        .expect("detail")
+                        .with_ground_layers(layers.clone())
+                }),
             ))?;
             world.prepare_stream(60.0);
         }
@@ -73,6 +107,7 @@ fn main() -> EngineResult<()> {
         };
         world.look_first_person(at, yaw, pitch);
         world.report("cliff_faces", u32::from(faces));
+        world.report("glow", u32::from(glow));
         Ok(())
     })
 }
