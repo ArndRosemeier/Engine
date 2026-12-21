@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use wgpu::util::DeviceExt;
 
-use crate::ground_paint::{GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS};
+use crate::ground_paint::{
+    GroundLayers, PaintMap, MAX_GLOWS, MAX_GROUND_LAYERS, MAX_ROCK_AREAS, MAX_UNDER_AREAS,
+};
 
 /// Per-layer numbers travel four to a vec4.
 const QUADS: usize = MAX_GROUND_LAYERS / 4;
@@ -52,6 +54,9 @@ struct ParamsUniform {
     /// The rock under the land (crate::ground_paint::UnderLand): walls
     /// layer, floors layer, 1 when set, and how damp it is (0..1).
     under_land: [f32; 4],
+    /// Two rows per box, highest priority first. XYZ are world bounds,
+    /// W is wall then floor layer + 1 (zero ends the list).
+    under_areas: [[f32; 4]; MAX_UNDER_AREAS * 2],
     /// The hex lattice ([`crate::ground_paint::Tiling`]): x lattice steps
     /// per metre, y 1 when any layer is laid in hex cells.
     lattice: [f32; 4],
@@ -77,6 +82,23 @@ struct ParamsUniform {
     glow_info: [f32; 4],
 }
 
+impl ParamsUniform {
+    fn set_under_land(&mut self, layers: &GroundLayers) {
+        if let Some(u) = layers.under_land() {
+            self.under_land = [u.walls as f32, u.floors as f32, 1.0, 0.0];
+        }
+        self.under_land[3] = layers.under_land_damp();
+        for (pair, area) in self
+            .under_areas
+            .chunks_exact_mut(2)
+            .zip(layers.under_areas())
+        {
+            pair[0] = area.min.extend((area.layers.walls + 1) as f32).to_array();
+            pair[1] = area.max.extend((area.layers.floors + 1) as f32).to_array();
+        }
+    }
+}
+
 /// The seed of the sward's colour noise, shared by the blades and the
 /// ground beyond them.
 pub(crate) const SWARD_SEED: u32 = 0x51A7_0D5E;
@@ -95,7 +117,7 @@ pub(crate) struct Sward<'a> {
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
-            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
+            "const GP_LAYERS = {MAX_GROUND_LAYERS};\nconst GP_ROCK_AREAS = {MAX_ROCK_AREAS};\nconst GP_UNDER_AREAS = {MAX_UNDER_AREAS};\nconst GP_GLOWS = {MAX_GLOWS};\n{GROUND_PAINT_WGSL}"
         ))
 }
 
@@ -138,6 +160,7 @@ struct GroundPaint {
     stone_size: array<vec4<f32>, GP_LAYERS / 4>,
     // The rock under the land: walls layer, floors layer, z 1 when set.
     under_land: vec4<f32>,
+    under_areas: array<vec4<f32>, GP_UNDER_AREAS * 2>,
     // The hex lattice: x lattice steps per metre, y 1 when any layer is
     // laid in hex cells.
     lattice: vec4<f32>,
@@ -822,9 +845,7 @@ impl GroundPaintGpu {
                         p.stone_size[i / 4][i % 4] = st.size;
                     }
                 }
-                if let Some(u) = l.under_land() {
-                    p.under_land = [u.walls as f32, u.floors as f32, 1.0, l.under_land_damp()];
-                }
+                p.set_under_land(l);
                 p.lattice[0] = 1.0 / l.hex_cell_metres().max(0.01);
                 for (i, (m, t)) in l.means().iter().zip(l.tiling()).enumerate() {
                     let laying = match t {
@@ -965,6 +986,39 @@ mod tests {
         assert_eq!(span as usize, std::mem::size_of::<ParamsUniform>());
         assert!(span <= wgpu::Limits::default().max_uniform_buffer_binding_size);
         assert!(MAX_GROUND_LAYERS <= wgpu::Limits::default().max_texture_array_layers as usize);
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn under_land_boxes_pack_in_shader_order_with_zero_terminator() {
+        use crate::ground_paint::UnderLand;
+        use glam::Vec3;
+        let cave = UnderLand {
+            walls: 1,
+            floors: 2,
+        };
+        let brick = UnderLand {
+            walls: 0,
+            floors: 3,
+        };
+        let layers = GroundLayers::new((0..4).map(|_| dummy_layer()).collect())
+            .unwrap()
+            .with_under_land(cave)
+            .unwrap()
+            .with_damp_under_land(0.6)
+            .unwrap()
+            .with_under_land_within(cave, Vec3::splat(-5.), Vec3::splat(5.))
+            .unwrap()
+            .with_under_land_within(brick, Vec3::new(-1., -2., -3.), Vec3::new(1., 2., 3.))
+            .unwrap();
+        let mut p = ParamsUniform::zeroed();
+        p.set_under_land(&layers);
+        assert_eq!(p.under_land, [1., 2., 1., 0.6]);
+        assert_eq!(p.under_areas[0], [-1., -2., -3., 1.]);
+        assert_eq!(p.under_areas[1], [1., 2., 3., 4.]);
+        assert_eq!(p.under_areas[2], [-5., -5., -5., 2.]);
+        assert_eq!(p.under_areas[3], [5., 5., 5., 3.]);
+        assert_eq!(p.under_areas[4], [0.; 4]);
     }
 
     fn dummy_layer() -> crate::texgen::TextureLayer {

@@ -585,6 +585,21 @@ fn biome_layers(turf: TextureLayer, forest: TextureLayer, shore: TextureLayer) -
 Coordinates stay plain metres (fine for worlds tens of kilometres across). See
 `examples/open_world` (`ENGINE_OPEN_WORLD_SCATTER=1`).
 
+**Cave walls and floors by location**
+
+To line a passage in dressed stone, call
+`.with_under_land_within(UnderLand { walls: 8, floors: 9 }, min, max)?`
+on the painted ground layers. Give both layers `Tiling::Plain` to keep the courses
+and paving aligned. Use separate layers from the global `with_under_land` pair,
+which always uses hex cells. The usual cave coverage, wall-to-floor blend,
+local bedrock and dampness still apply.
+
+`min` and `max` are opposite corners of a box in world metres (`Vec3`, inclusive).
+Use up to 16 boxes. At each surface point the last matching box wins, so a cellar
+can have different stone from the cavern below it. Outside the boxes the global
+cave layers apply if set. `layers.under_land_at(point)` reports the selected pair
+independently of whether the ground has been carved there.
+
 **Mesas and buttes** (`engine::landform::Mesas`): flat tops, sheer cliffs and talus aprons,
 the profile a noise heightmap never makes. Pure maths for a generator's `height`:
 `Mesas::new(seed).scale(500.0).cover(0.4).height(48.0).tiers(2).cliff(0.62, 5.0).talus(32.0)`,
