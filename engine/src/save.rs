@@ -221,6 +221,7 @@ impl World {
                 std::iter::once(r.raw())
                     .chain(self.prefab_instances[r].parts.iter().map(|p| p.raw()))
             })
+            .filter(|id| self.matrix_of(EntityId::from_raw(*id)).is_some())
             .collect();
         let mut prefab_lamps: HashSet<LampId> = HashSet::default();
         let mut things = Vec::new();
@@ -398,7 +399,8 @@ impl World {
         let blob = &payload[8 + json_len..];
         let file: SaveFile = serde_json::from_slice(json).map_err(bad)?;
         let slice = |(at, len): (u64, u64)| -> EngineResult<&[u8]> {
-            blob.get(at as usize..(at + len) as usize)
+            at.checked_add(len)
+                .and_then(|end| blob.get(at as usize..end as usize))
                 .ok_or_else(|| bad("damaged (data out of range)"))
         };
 
@@ -501,16 +503,18 @@ impl World {
                     }
                     (_, None) => self.write_matrix(id, m)?,
                 }
-                if let Some((clip, time, looping)) = &saved.clip {
+                let played = saved.clip.as_ref().filter(|(clip, ..)| !clip.is_empty());
+                if let Some((clip, time, looping)) = played {
                     if let Some(e) = self.animated.get_mut(&id) {
-                        let played = if *looping {
+                        if *looping {
                             e.animator.play(clip)
                         } else {
                             e.animator.play_once(clip)
-                        };
-                        if played.is_ok() {
-                            e.animator.seek(*time);
                         }
+                        .map_err(|e| {
+                            bad(format!("prefab {:?} plays clip {clip:?}: {e}", t.prefab))
+                        })?;
+                        e.animator.seek(*time);
                     }
                 }
             }
@@ -552,14 +556,14 @@ impl World {
             let id = self.add_lamp(lamp)?;
             lamp_ids.insert(s.id, id);
             if let Some((entity, bone, offset, local)) = &s.on {
-                let Some(entity) = entities.get(entity).copied() else {
-                    continue;
-                };
+                let entity = *entities
+                    .get(entity)
+                    .ok_or_else(|| bad("damaged (a lamp rides on nothing)"))?;
                 let bone = match bone {
-                    Some(name) => match self.bone_index(entity, name) {
-                        Ok(b) => Some(b),
-                        Err(_) => continue,
-                    },
+                    Some(name) => Some(
+                        self.bone_index(entity, name)
+                            .map_err(|e| bad(format!("a lamp hangs on bone {name:?}: {e}")))?,
+                    ),
                     None => None,
                 };
                 self.hierarchy.lamps.insert(

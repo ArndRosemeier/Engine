@@ -27,7 +27,7 @@
 //! ```
 use crate::audio::{PlaySound, Sound, SoundId};
 use crate::body_fx::BodyFx;
-use crate::decals::{Decal, DecalId, DecalKind};
+use crate::decals::{Decal, DecalKind};
 use crate::fx_volumes::{FxLook, FxVolume, FxVolumeId};
 use crate::lamps::{Lamp, LampId};
 use crate::particles::{
@@ -37,6 +37,7 @@ use crate::portal::SpaceId;
 use crate::{Color, EngineError, EngineResult, EntityId, Place, World};
 use glam::Vec3;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -834,6 +835,17 @@ struct Playing {
     live: Vec<Live>,
     /// Hand to target at launch (the projectile flies this line).
     flight: Option<(Vec3, Vec3)>,
+    /// Where the caster and the target are, or were when they left the world.
+    from_at: EndAt,
+    to_at: EndAt,
+}
+
+/// The places on one end of an effect that layers hang on.
+#[derive(Clone, Copy, Debug)]
+struct EndAt {
+    chest: Vec3,
+    hand: Vec3,
+    feet: Vec3,
 }
 
 /// The playing effects (inside `World`).
@@ -842,6 +854,8 @@ pub struct FxPlayer {
     playing: Vec<Playing>,
     next: u64,
     cache: Vec<(usize, Arc<Fx>)>,
+    /// Why layers could not be shown, each reason once.
+    lost: BTreeSet<String>,
 }
 
 impl std::fmt::Debug for FxPlayer {
@@ -858,6 +872,26 @@ impl FxPlayer {
     }
     pub fn is_playing(&self, h: FxHandle) -> bool {
         self.playing.iter().any(|p| p.handle == h)
+    }
+    /// Why layers of effects could not be shown (a full list of lamps or
+    /// volumes, a value out of range), each reason once. A verify run fails
+    /// when there is one.
+    pub fn lost_layers(&self) -> impl Iterator<Item = &str> {
+        self.lost.iter().map(String::as_str)
+    }
+    /// The result of making a part of a layer. A failure is told once.
+    fn made<T>(&mut self, fx: &str, made: EngineResult<T>) -> Option<T> {
+        match made {
+            Ok(made) => Some(made),
+            Err(e) => {
+                let why = format!("effect {fx:?} lost a layer: {e}");
+                if !self.lost.contains(&why) {
+                    eprintln!("[engine] {why}");
+                    self.lost.insert(why);
+                }
+                None
+            }
+        }
     }
     fn shared(&mut self, fx: &Fx) -> Arc<Fx> {
         // Effects are usually played many times: share one copy per file.
@@ -926,11 +960,7 @@ impl World {
                 play.power, play.height
             )));
         }
-        for end in [play.from, play.to] {
-            if let FxEnd::Entity(e) = end {
-                self.world_transform(e)?;
-            }
-        }
+        let (from_at, to_at) = self.fx_ends(&play)?;
         if self.fx_player.playing.len() >= MAX_PLAYING_FX {
             return Err(EngineError::ResourceLimit(format!(
                 "at most {MAX_PLAYING_FX} effects at once"
@@ -950,6 +980,8 @@ impl World {
             stopped: None,
             live: (0..n).map(|_| Live::None).collect(),
             flight: None,
+            from_at,
+            to_at,
         });
         Ok(handle)
     }
@@ -1010,36 +1042,72 @@ impl World {
         Some(((lo + hi) * 0.5, hi.y))
     }
 
-    fn fx_point(&self, end: FxEnd, height: f32, part: u8, toward: Vec3) -> Vec3 {
+    /// The feet and the chest of one end now. An error when it has left the
+    /// world.
+    fn fx_body_at(&self, end: FxEnd, height: f32) -> EngineResult<(Vec3, Vec3)> {
+        let e = match end {
+            FxEnd::Point(p) => return Ok((p - Vec3::Y * height * 0.6, p)),
+            FxEnd::Entity(e) => e,
+        };
+        let feet = self.world_transform(e)?.w_axis.truncate();
+        let chest = match self.fx_body(e) {
+            // A little below the joints' middle: the chest of a person, the
+            // barrel of a beast.
+            Some((mid, _top)) => Vec3::new(mid.x, feet.y + (mid.y - feet.y).max(0.2) * 0.95, mid.z),
+            None => feet + Vec3::Y * height * 0.6,
+        };
+        Ok((feet, chest))
+    }
+
+    fn fx_hand(&self, end: FxEnd, height: f32, feet: Vec3, toward: Vec3) -> Vec3 {
         match end {
-            FxEnd::Point(p) => match part {
-                2 => p - Vec3::Y * height * 0.6,
-                _ => p,
-            },
-            FxEnd::Entity(e) => {
-                let feet = self
-                    .world_transform(e)
-                    .map(|m| m.w_axis.truncate())
-                    .unwrap_or(Vec3::ZERO);
-                match part {
-                    0 => match self.fx_body(e) {
-                        // A little below the joints' middle: the chest of
-                        // a person, the barrel of a beast.
-                        Some((mid, _top)) => {
-                            Vec3::new(mid.x, feet.y + (mid.y - feet.y).max(0.2) * 0.95, mid.z)
-                        }
-                        None => feet + Vec3::Y * height * 0.6,
-                    },
-                    1 => HAND_JOINTS
-                        .iter()
-                        .find_map(|j| self.joint_position(e, j))
-                        .unwrap_or_else(|| {
-                            let f = Vec3::new(toward.x, 0.0, toward.z).normalize_or(Vec3::Z);
-                            feet + Vec3::Y * height * 0.62 + f * 0.45
-                        }),
-                    _ => feet,
-                }
-            }
+            FxEnd::Point(p) => p,
+            FxEnd::Entity(e) => HAND_JOINTS
+                .iter()
+                .find_map(|j| self.joint_position(e, j))
+                .unwrap_or_else(|| {
+                    let f = Vec3::new(toward.x, 0.0, toward.z).normalize_or(Vec3::Z);
+                    feet + Vec3::Y * height * 0.62 + f * 0.45
+                }),
+        }
+    }
+
+    /// Both ends of an effect as they stand before it starts.
+    fn fx_ends(&self, play: &FxPlay) -> EngineResult<(EndAt, EndAt)> {
+        let (feet, chest) = self.fx_body_at(play.from, play.height)?;
+        let (to_feet, to_chest) = self.fx_body_at(play.to, play.height)?;
+        let hand = self.fx_hand(play.from, play.height, feet, to_chest - chest);
+        let to = EndAt {
+            chest: to_chest,
+            hand: to_chest,
+            feet: to_feet,
+        };
+        Ok((EndAt { chest, hand, feet }, to))
+    }
+
+    /// Follows both ends. One that left the world (despawned, streamed out)
+    /// stays where it was last: the bolt still lands there, and what hung on
+    /// it ends, as if the game had stopped the effect.
+    fn follow_ends(&self, p: &mut Playing) {
+        let h = p.play.height;
+        let to = self.fx_body_at(p.play.to, h).ok();
+        let from = if p.play.from == p.play.to {
+            to
+        } else {
+            self.fx_body_at(p.play.from, h).ok()
+        };
+        if let Some((feet, chest)) = to {
+            (p.to_at.feet, p.to_at.chest) = (feet, chest);
+        }
+        if let Some((feet, chest)) = from {
+            let hand = self.fx_hand(p.play.from, h, feet, p.to_at.chest - chest);
+            p.from_at = EndAt { chest, hand, feet };
+        }
+        // Without its caster a cast fizzles; a bolt on its way flies on.
+        let fizzles = from.is_none() && p.time < p.launch;
+        let bare = to.is_none() && p.impact.is_some();
+        if (fizzles || bare) && p.stopped.is_none() {
+            p.stopped = Some(p.time);
         }
     }
 
@@ -1061,15 +1129,10 @@ impl World {
     }
 
     fn step_fx(&mut self, p: &mut Playing) {
+        self.follow_ends(p);
         let h = p.play.height;
-        let target_chest = self.fx_point(p.play.to, h, 0, Vec3::Z);
-        let caster_chest = if p.play.from == p.play.to {
-            target_chest
-        } else {
-            self.fx_point(p.play.from, h, 0, Vec3::Z)
-        };
-        let dir = target_chest - caster_chest;
-        let hand = self.fx_point(p.play.from, h, 1, dir);
+        let (target_chest, caster_chest) = (p.to_at.chest, p.from_at.chest);
+        let hand = p.from_at.hand;
         // The cast ends: fix the flight and the impact time.
         if p.impact.is_none() && p.time >= p.launch && p.stopped.is_none() {
             let travel = p.fx.travel_time(hand.distance(target_chest));
@@ -1159,10 +1222,10 @@ impl World {
             let base = match layer.at {
                 FxAnchor::Caster => caster_chest,
                 FxAnchor::CasterHand => hand,
-                FxAnchor::CasterFeet => self.fx_point(p.play.from, h, 2, dir),
+                FxAnchor::CasterFeet => p.from_at.feet,
                 FxAnchor::Target => target_chest,
-                FxAnchor::TargetFeet => self.fx_point(p.play.to, h, 2, dir),
-                FxAnchor::TargetTop => self.fx_point(p.play.to, h, 2, dir) + Vec3::Y * h,
+                FxAnchor::TargetFeet => p.to_at.feet,
+                FxAnchor::TargetTop => p.to_at.feet + Vec3::Y * h,
                 FxAnchor::Projectile => {
                     let (a, b) = flight;
                     let (l, i) = (p.launch, p.impact.unwrap_or(p.launch));
@@ -1171,8 +1234,8 @@ impl World {
                     } else {
                         1.0
                     };
-                    // A live target: the bolt homes in on where it is now.
-                    a.lerp(target_chest, t) * 0.5 + a.lerp(b, t) * 0.5
+                    // A live target: the bolt homes in, and lands on it.
+                    a.lerp(b.lerp(target_chest, t), t)
                 }
                 FxAnchor::Between => (flight.0 + flight.1) * 0.5,
             };
@@ -1193,6 +1256,7 @@ impl World {
             };
             let seed = p.play.seed.wrapping_mul(31).wrapping_add(i as u32 * 7919);
             self.drive_layer(
+                &fx.name,
                 &mut p.live[i],
                 layer,
                 LayerState {
@@ -1259,17 +1323,17 @@ impl World {
         }
     }
 
-    fn drive_layer(&mut self, live: &mut Live, layer: &FxLayer, s: LayerState) {
+    fn drive_layer(&mut self, name: &str, live: &mut Live, layer: &FxLayer, s: LayerState) {
         match &layer.what {
             FxWhat::Volume(v) => {
                 let vol = volume_of(v, &s);
                 match *live {
                     Live::None => {
-                        if let Ok(id) = self.fx_volumes_mut().spawn_in(s.space, vol) {
-                            *live = Live::Volume(id);
-                        } else {
-                            *live = Live::Done;
-                        }
+                        let made = self.fx_volumes_mut().spawn_in(s.space, vol);
+                        *live = self
+                            .fx_player
+                            .made(name, made)
+                            .map_or(Live::Done, Live::Volume);
                     }
                     Live::Volume(id) => {
                         if let Some(slot) = self.fx_volumes_mut().get_mut(id) {
@@ -1283,7 +1347,8 @@ impl World {
                 Live::None => {
                     let e = emitter_of(pl, &s).in_space(s.space);
                     if pl.burst > 0 {
-                        let _ = self.particles_mut().burst(e);
+                        let made = self.particles_mut().burst(e);
+                        self.fx_player.made(name, made);
                         if pl.rate <= 0.0 {
                             *live = Live::Done;
                             return;
@@ -1291,10 +1356,11 @@ impl World {
                     }
                     if pl.rate > 0.0 {
                         let e = e.with_mode(crate::particles::ParticleMode::Continuous);
-                        *live = match self.particles_mut().start(e) {
-                            Ok(id) => Live::Emitter(id),
-                            Err(_) => Live::Done,
-                        };
+                        let made = self.particles_mut().start(e);
+                        *live = self
+                            .fx_player
+                            .made(name, made)
+                            .map_or(Live::Done, Live::Emitter);
                     } else {
                         *live = Live::Done;
                     }
@@ -1316,13 +1382,15 @@ impl World {
                     .flicker(l.flicker.clamp(0.0, 1.0));
                 match *live {
                     Live::None => {
-                        *live = match self.add_lamp(lamp) {
-                            Ok(id) => Live::Lamp(id),
-                            Err(_) => Live::Done,
-                        }
+                        let made = self.add_lamp(lamp);
+                        *live = self
+                            .fx_player
+                            .made(name, made)
+                            .map_or(Live::Done, Live::Lamp);
                     }
                     Live::Lamp(id) => {
-                        let _ = self.set_lamp(id, lamp);
+                        let set = self.set_lamp(id, lamp);
+                        self.fx_player.made(name, set);
                     }
                     _ => {}
                 }
@@ -1366,7 +1434,10 @@ impl World {
                 if ids.is_empty() {
                     let new: Vec<_> = lines
                         .into_iter()
-                        .filter_map(|l| self.fx_lines_mut().spawn_in(s.space, l).ok())
+                        .filter_map(|l| {
+                            let made = self.fx_lines_mut().spawn_in(s.space, l);
+                            self.fx_player.made(name, made)
+                        })
                         .collect();
                     *live = Live::Lines(new);
                 } else {
@@ -1378,7 +1449,7 @@ impl World {
                     *live = Live::Lines(ids);
                 }
             }
-            FxWhat::Roots(r) => self.drive_roots(live, r, &s),
+            FxWhat::Roots(r) => self.drive_roots(name, live, r, &s),
             FxWhat::Body(b) => {
                 let Some(entity) = s.body else {
                     *live = Live::Done;
@@ -1400,10 +1471,11 @@ impl World {
                 fx.glow = b.glow.unwrap_or(fx.glow) * s.bright;
                 match *live {
                     Live::None => {
-                        *live = match self.body_fx_mut().spawn(fx) {
-                            Ok(id) => Live::Body(id),
-                            Err(_) => Live::Done,
-                        }
+                        let made = self.body_fx_mut().spawn(fx);
+                        *live = self
+                            .fx_player
+                            .made(name, made)
+                            .map_or(Live::Done, Live::Body);
                     }
                     Live::Body(id) => {
                         if let Some(slot) = self.body_fx_mut().get_mut(id) {
@@ -1435,7 +1507,8 @@ impl World {
                         .angle(angle)
                         .lifetime(d.lasts)
                         .fade(0.05, 1.0f32.min(d.lasts * 0.5));
-                    let _: Option<DecalId> = self.spawn_decal(decal).ok();
+                    let made = self.spawn_decal(decal);
+                    self.fx_player.made(name, made);
                     *live = Live::Done;
                 }
             }
@@ -1444,7 +1517,7 @@ impl World {
 }
 
 impl World {
-    fn drive_roots(&mut self, live: &mut Live, r: &FxRootsLayer, s: &LayerState) {
+    fn drive_roots(&mut self, name: &str, live: &mut Live, r: &FxRootsLayer, s: &LayerState) {
         // The body's height and girth, from its joints when it has them.
         let (tall, girth) = match s.body.and_then(|e| self.fx_body(e)) {
             Some((_mid, top)) => {
@@ -1471,7 +1544,8 @@ impl World {
                     color: r.color.0,
                     seed: s.seed.wrapping_add(i * 7919),
                 };
-                let Ok(mesh) = crate::fx_roots::root_mesh(&spec) else {
+                let made = crate::fx_roots::root_mesh(&spec);
+                let Some(mesh) = self.fx_player.made(name, made) else {
                     continue;
                 };
                 let base = spec.base();
@@ -1924,6 +1998,83 @@ mod tests {
         assert!(Fx::from_json(&typo, Path::new(".")).is_err());
         let bad_colour = BOLT.replace("#ff8a3c", "#ff8a3");
         assert!(Fx::from_json(&bad_colour, Path::new(".")).is_err());
+    }
+
+    /// A bolt at 10 m/s that a light marks, and a glow left on the target.
+    const MARKED: &str = r##"{"name":"marked","speed":10,"layers":[
+        {"phase":"travel","at":"projectile","kind":"light","color":"#ffffff","intensity":[4,4],"range":5},
+        {"phase":"status","at":"target","kind":"volume","look":"glow","radius":[0.1,0.1]}]}"##;
+
+    fn cast_at(world: &mut World, x: f32) -> (EntityId, FxHandle) {
+        let fx = Fx::from_json(MARKED, Path::new(".")).unwrap();
+        let mob = world.spawn(crate::Shape::box_at(Vec3::Y, Vec3::ONE, Color::WHITE).unwrap());
+        world.set_place(mob, Place::new(x, 0., 10.)).unwrap();
+        let play = FxPlay {
+            to: FxEnd::Entity(mob),
+            ..FxPlay::points(Vec3::ZERO, Vec3::Z)
+        };
+        let h = world.play_fx(&fx, play).unwrap();
+        (mob, h)
+    }
+
+    #[test]
+    fn a_bolt_lands_where_its_target_was_last_and_leaves_nothing() {
+        let mut world = World::new();
+        let (mob, h) = cast_at(&mut world, 30.);
+        world.tick_fx(0.5);
+        world.despawn(mob);
+        let mut last = Vec3::ZERO;
+        for _ in 0..60 {
+            world.tick_fx(0.05);
+            if let Some((_, lamp, _)) = world.lamps().next() {
+                last = lamp.position;
+            }
+        }
+        assert!(last.distance(Vec3::new(30., 1.08, 10.)) < 1., "{last}");
+        for _ in 0..40 {
+            world.tick_fx(0.05);
+        }
+        assert!(!world.fx_player().is_playing(h), "its glow ends too");
+        assert_eq!(world.fx_volumes().len(), 0);
+    }
+
+    #[test]
+    fn a_bolt_lands_on_a_target_that_ran() {
+        let mut world = World::new();
+        let (mob, _) = cast_at(&mut world, 0.);
+        let mut last = Vec3::ZERO;
+        for step in 0..40 {
+            world
+                .set_place(mob, Place::new(step.min(19) as f32 * 0.3, 0., 10.))
+                .unwrap();
+            world.tick_fx(0.05);
+            if let Some((_, lamp, _)) = world.lamps().next() {
+                last = lamp.position;
+            }
+        }
+        assert!((last.x - 5.7).abs() < 0.6, "it flew to {last}");
+    }
+
+    #[test]
+    fn a_layer_that_finds_no_room_says_so_once() {
+        let mut world = World::new();
+        while world
+            .fx_volumes_mut()
+            .spawn(FxVolume::fire(Vec3::ZERO, 0.1))
+            .is_ok()
+        {}
+        for _ in 0..2 {
+            cast_at(&mut world, 0.);
+        }
+        for _ in 0..40 {
+            world.tick_fx(0.05);
+        }
+        let lost: Vec<_> = world.fx_player().lost_layers().collect();
+        assert_eq!(lost.len(), 1);
+        assert!(
+            lost[0].contains("marked") && lost[0].contains("256"),
+            "{lost:?}"
+        );
     }
 
     #[test]
