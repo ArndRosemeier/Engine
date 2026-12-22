@@ -1098,7 +1098,8 @@ impl HouseRoom {
             point(0., h, -extra),
             Vec3::new(b.hu as f32, h as f32, (b.hv + extra) as f32),
         )
-        .rotated(glam::Quat::from_rotation_y(-b.angle as f32));
+        .rotated(glam::Quat::from_rotation_y(-b.angle as f32))
+        .walled();
         Self { room, openings }
     }
 }

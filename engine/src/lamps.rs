@@ -15,6 +15,7 @@
 
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
+use crate::rooms::Room;
 use crate::world::EntityId;
 use glam::Vec3;
 
@@ -73,6 +74,9 @@ pub struct Lamp {
     pub shadow_ignore: Option<EntityId>,
     /// Light its carrier evenly ([`Lamp::even_on_carrier`]).
     pub even_on_carrier: bool,
+    /// The room whose walls hold this lamp's light, looked up for the frame
+    /// from [`crate::world::World::set_lamp_room`] ([`Room::walled`]).
+    pub(crate) walls: Option<Room>,
 }
 
 impl Lamp {
@@ -88,6 +92,7 @@ impl Lamp {
             flicker: 0.0,
             shadow_ignore: None,
             even_on_carrier: false,
+            walls: None,
         }
     }
 

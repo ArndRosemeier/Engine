@@ -1120,6 +1120,13 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
         }
         FixtureKind::Woodpile if o.dress && detail => {
             log_stack(o, f.id as u32);
+            // Posts under the little roof, a hand taller at the back.
+            for (a, top) in [(-0.37, 1.24), (0.42, 1.0)] {
+                for b in [-0.86, 0.86] {
+                    let (a, b) = ([a - 0.03, a + 0.03], [b - 0.03, b + 0.03]);
+                    o.cube(a[0], a[1], -0.2, top, b[0], b[1], M::Oak, TIMBER, false);
+                }
+            }
             lean(o, -0.4, 0.45, 1.25, 1.0, -0.9, 0.9, M::Shingle, TIMBER);
         }
         FixtureKind::Woodpile => {

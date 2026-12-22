@@ -55,6 +55,8 @@ pub struct Room {
     pub center: Vec3,
     pub half: Vec3,
     pub rotation: Quat,
+    /// Whether its walls hold lamplight ([`Room::walled`]).
+    pub walled: bool,
 }
 
 impl Room {
@@ -63,7 +65,21 @@ impl Room {
             center: center.into(),
             half: half.into(),
             rotation: Quat::IDENTITY,
+            walled: false,
         }
+    }
+
+    /// Its walls hold the light of the lamps in it ([`World::set_lamp_room`]):
+    /// while such a lamp casts no shadows, it lights nothing beyond the box.
+    /// For a house, whose fire would otherwise shine through the wall onto
+    /// the street. The box must reach the outside of the walls and stand
+    /// upright (only its turn about Y counts). Leave it off for a room that
+    /// opens wide onto the next.
+    ///
+    /// [`World::set_lamp_room`]: crate::world::World::set_lamp_room
+    pub fn walled(mut self) -> Self {
+        self.walled = true;
+        self
     }
 
     pub fn rotated(mut self, rotation: Quat) -> Self {
