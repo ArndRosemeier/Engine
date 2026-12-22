@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.472 (2026-12-22)
+
+- Lamps cost less: a finer grid lists for each spot the lamps that reach it, and lamps held by a house's walls are not looked at from the street
+- Bounce light leaves out the probes that hardly count, and ground of one kind reads its paint map as one cell
+- ENGINE_GPU_TRIALS times each piece of the surface shading (with ENGINE_GPU_PROFILE_EVERY)
+
 ## 0.471 (2026-12-22)
 
 - Lamps in a house no longer shine through its walls, a trace of moss stays a trace on floors, lichen darkens with its stone, and woodpile roofs stand on posts
