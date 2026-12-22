@@ -113,7 +113,8 @@ pub(crate) struct Sward<'a> {
     pub outer: f32,
 }
 
-/// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it.
+/// [`ParamsUniform`] in WGSL, for the voxel ground and the grass on it. It goes
+/// into a shader that has the land's noise already (`land_wgsl`).
 pub(crate) fn ground_paint_wgsl() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| format!(
@@ -186,28 +187,6 @@ struct GroundPaint {
     glow_info: vec4<f32>,
 };
 
-fn sw_hash(ix: i32, iy: i32, seed: u32) -> f32 {
-    var n = u32(ix) * 1597334677u + u32(iy) * 3812015801u + seed * 2747636419u;
-    n = n ^ (n >> 16u);
-    n = n * 2246822519u;
-    n = n ^ (n >> 13u);
-    return f32(n >> 8u) / 16777215.0;
-}
-
-fn sw_noise(p: vec2<f32>, seed: u32) -> f32 {
-    let i = floor(p);
-    let f = p - i;
-    let u = f * f * (3.0 - 2.0 * f);
-    let ix = i32(i.x);
-    let iy = i32(i.y);
-    let a = sw_hash(ix, iy, seed);
-    let b = sw_hash(ix + 1, iy, seed);
-    let c = sw_hash(ix, iy + 1, seed);
-    let d = sw_hash(ix + 1, iy + 1, seed);
-    let v = a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-    return v * 2.0 - 1.0;
-}
-
 // The blades and their colour on the ground follow the same slope.
 // Pass the smooth terrain normal, never a face or normal-map normal.
 fn sward_slope(ground_n: vec3<f32>) -> f32 {
@@ -219,25 +198,25 @@ fn sward_slope(ground_n: vec3<f32>) -> f32 {
 // it one by one; the ground beyond them wears it, so the grass does not end
 // in a line.
 fn sward_green(at: vec2<f32>, cover: f32, leafy: f32, dry: vec3<f32>, seed: u32) -> vec3<f32> {
-    let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
+    let broad = value_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
     let green = mix(vec3<f32>(0.12, 0.29, 0.075), vec3<f32>(0.25, 0.38, 0.12), broad);
     return mix(dry, green, smoothstep(0.0, 1.0, cover) * leafy);
 }
 
 // Straw gold of ripe grain at xz, paler towards the ears (t 0..1).
 fn sward_straw(at: vec2<f32>, t: f32, seed: u32) -> vec3<f32> {
-    let broad = sw_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
+    let broad = value_noise(at * 0.11, seed ^ 0x7171u) * 0.5 + 0.5;
     return mix(vec3<f32>(0.50, 0.33, 0.10), vec3<f32>(0.72, 0.52, 0.20), broad) * mix(0.85, 1.25, t);
 }
 
 // Broad light and dark patches in the sward (-1..1), as the blades show them.
 fn sward_patches(at: vec2<f32>, seed: u32) -> f32 {
-    return sw_noise(at * 0.05, seed ^ 0x5151u);
+    return value_noise(at * 0.05, seed ^ 0x5151u);
 }
 
 // Drier clumps of grass in the sward (0..1), as the blades show them.
 fn sward_clump(at: vec2<f32>, seed: u32) -> f32 {
-    return smoothstep(0.55, 0.9, sw_noise(at * 0.11, seed ^ 0x9191u) * 0.5 + 0.5);
+    return smoothstep(0.55, 0.9, value_noise(at * 0.11, seed ^ 0x9191u) * 0.5 + 0.5);
 }
 
 // The sets present at a point (at most 8), from the paint maps' cells,
@@ -974,7 +953,12 @@ mod tests {
 
     #[test]
     fn ground_uniform_matches_shader_and_fits_scene_limits() {
-        let module = naga::front::wgsl::parse_str(ground_paint_wgsl()).unwrap();
+        let module = naga::front::wgsl::parse_str(&format!(
+            "{}{}",
+            super::super::land_wgsl::land_wgsl!(),
+            ground_paint_wgsl()
+        ))
+        .unwrap();
         let (_, ty) = module
             .types
             .iter()

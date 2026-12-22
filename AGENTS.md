@@ -378,6 +378,7 @@ shader looks see the next section.
 | Task | Use | Guard |
 | --- | --- | --- |
 | Keep one copy of something no type can guard | a `Seam` in the crate's `build.rs` → `engine_seams::guard`; a copy outside its home stops the build | `a_copy_is_found_however_it_is_spelled` |
+| Read the shape or the noise of the generated land in a shader (the ground, its shadow, its grass) | `render::land_wgsl` (`land_field`, `land_lake`, `value_noise`, `fbm2`); its CPU twin is `proc_terrain::sample_field` | the build itself: `engine_seams::guard_shaders` reads raw strings and `.wgsl` files; `gpu_horizon_matches_cpu_march` |
 | Measure a distance over the ground, the heading along a step, the place ahead of someone, or turn a thing's own points by its heading | `engine::flat::{dist, yaw_to, yaw_of, yaw_along_x, toward, ahead, Turn, Frame}` (takes `[x, y, z]`, `[x, z]`, `(x, z)`, `Vec3` and `Vec2`, mixed too) | `engine_seams::{FLAT_DISTANCE, HEADING, TOWARD, TURNED}`: writing it out stops the build |
 | Ease, turn the short way, read or convert a colour, hash a name | `engine::ease`, `engine::angle`, `engine::srgb::Srgb`, `engine::rng::name_hash` (in `engine_procgen`, so a crate without graphics has them too) | `engine_seams::MATHS` in every crate's `build.rs` |
 | Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |

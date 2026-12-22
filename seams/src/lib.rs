@@ -24,11 +24,15 @@
 //! `3.0_f32`, `0xAB_CD` or `0xabcd` make no difference, comments and strings
 //! (WGSL in them too) are not looked at, and `_` stands for any one token.
 //!
+//! What shaders share is guarded by [`guard_shaders`] the same way: its seams
+//! are WGSL, looked for in `.wgsl` files and in raw strings (`r#"…"#`) only.
+//!
 //! Where a second place is right, say why on the line or in the comment
 //! just above it: `// seam-ok: <why>`.
 
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// One thing with one home.
@@ -38,7 +42,7 @@ pub struct Seam<'a> {
     pub what: &'a str,
     /// What to use instead, with its path.
     pub instead: &'a str,
-    /// How a copy reads in Rust. Any one of them is a copy.
+    /// How a copy reads in Rust, or in WGSL for [`guard_shaders`]. Any one of them is a copy.
     pub code: &'a [&'a str],
     /// The files it lives in, from `src/` ("rng.rs", "render/gpu_kit.rs"). A
     /// name ending in `/` is a whole folder.
@@ -213,6 +217,16 @@ impl fmt::Display for Copy {
 /// For a `build.rs`: stops the build when the crate's `src/` holds a copy of
 /// a seam outside its home.
 pub fn guard(seams: &[Seam]) {
+    report(seams, copies);
+}
+
+/// The same for shader code: stops the build when WGSL in the crate's `src`
+/// (a `.wgsl` file or a raw string) holds a copy of one of `seams`.
+pub fn guard_shaders(seams: &[Seam]) {
+    report(seams, shader_copies);
+}
+
+fn report(seams: &[Seam], copies: fn(&Path, &[Seam]) -> std::io::Result<Vec<Copy>>) {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=src");
     let src = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join("src");
@@ -232,6 +246,56 @@ pub fn guard(seams: &[Seam]) {
 /// When a source cannot be read, or a seam's code holds no token.
 pub fn copies(src: &Path, seams: &[Seam]) -> std::io::Result<Vec<Copy>> {
     let rules = rules(seams)?;
+    let mut found = vec![];
+    for (file, text) in sources(src, &["rs"])? {
+        scan(&file, &text, &rules, &mut found);
+    }
+    Ok(found)
+}
+
+/// Every copy in the shader code under `src`, by file and line.
+///
+/// # Errors
+/// As [`copies`].
+pub fn shader_copies(src: &Path, seams: &[Seam]) -> std::io::Result<Vec<Copy>> {
+    let rules = rules(seams)?;
+    let mut found = vec![];
+    for (file, text) in sources(src, &["rs", "wgsl"])? {
+        if file.extension().is_some_and(|e| e == "rs") {
+            scan(&file, &raw_strings(&text), &rules, &mut found);
+        } else {
+            scan(&file, &text, &rules, &mut found);
+        }
+    }
+    Ok(found)
+}
+
+/// `text` with everything but the insides of its raw strings blanked out, so
+/// that lines keep their numbers.
+fn raw_strings(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let blank = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c == '\n' { '\n' } else { ' ' })
+            .collect()
+    };
+    let mut done = 0;
+    for t in tokens(text).0 {
+        let raw = &text[t.span.clone()];
+        if t.text != "\"\"" || !raw.starts_with('r') {
+            continue;
+        }
+        out.push_str(&blank(&text[done..t.span.start]));
+        // The marks round it and quotes inside would read as strings again.
+        out.push_str(&raw.replacen('r', " ", 1).replace(['"', '#'], " "));
+        done = t.span.end;
+    }
+    out.push_str(&blank(&text[done..]));
+    out
+}
+
+/// The files under `src` that end in one of `kinds`, in order, with their text.
+fn sources(src: &Path, kinds: &[&str]) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut files = vec![];
     let mut dirs = vec![src.to_path_buf()];
     while let Some(dir) = dirs.pop() {
@@ -239,19 +303,22 @@ pub fn copies(src: &Path, seams: &[Seam]) -> std::io::Result<Vec<Copy>> {
             let path = entry?.path();
             if path.is_dir() {
                 dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "rs") {
+            } else if path
+                .extension()
+                .is_some_and(|e| kinds.iter().any(|k| e == *k))
+            {
                 files.push(path);
             }
         }
     }
     files.sort();
-    let mut found = vec![];
-    for path in files {
-        let file = path.strip_prefix(src).unwrap_or(&path);
-        let text = std::fs::read_to_string(&path)?;
-        scan(file, &text, &rules, &mut found);
-    }
-    Ok(found)
+    files
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path)?;
+            Ok((path.strip_prefix(src).unwrap_or(&path).to_path_buf(), text))
+        })
+        .collect()
 }
 
 /// A seam with its code cut into tokens.
@@ -323,6 +390,7 @@ fn scan(file: &Path, text: &str, rules: &[Rule], found: &mut Vec<Copy>) {
 struct Token<'a> {
     text: Cow<'a, str>,
     line: usize,
+    span: Range<usize>,
 }
 
 /// The code's tokens, and the lines a `seam-ok:` comment excuses: its own
@@ -384,6 +452,7 @@ fn tokens(text: &str) -> (Vec<Token<'_>>, Vec<usize>) {
                 _ => raw.into(),
             },
             line,
+            span: start..i,
         });
         line += newlines(&b[start..i]);
     }
@@ -563,6 +632,21 @@ mod tests {
         }
         assert_eq!(lines("a.rs", &format!("let q = '\"'; {copy}")), [1]);
         assert_eq!(lines("a.rs", &format!("fn f<'a>() {{ {copy} }}")), [1]);
+    }
+
+    #[test]
+    fn shader_code_is_read_in_raw_strings_only() {
+        let copy = "t * t * (3.0 - 2.0 * t)";
+        let shader = |text: &str| lines("a.rs", &raw_strings(text));
+        assert_eq!(
+            shader(&format!(
+                "{copy};\n// {copy}\nr#\"\nfn f() {{ {copy} }}\n\"#"
+            )),
+            [4]
+        );
+        assert!(shader(&format!("\"{copy}\"")).is_empty());
+        let excused = format!("r#\"\n// seam-ok: its own curve\n{copy}\n\"#");
+        assert!(shader(&excused).is_empty());
     }
 
     #[test]

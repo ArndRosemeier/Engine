@@ -229,76 +229,27 @@ pub(crate) use shadow_uniforms_wgsl;
 
 pub const SHADOW_UNIFORMS_WGSL: &str = shadow_uniforms_wgsl!();
 
+/// The land's ground from its formula, for a shader with `shadow` bound.
 macro_rules! terrain_formula_wgsl {
     () => {
-        r#"
-fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
-    var n = u32(ix) * 1597334677u + u32(iy) * 3812015801u + seed * 2747636419u;
-    n = n ^ (n >> 16u);
-    n = n * 2246822519u;
-    n = n ^ (n >> 13u);
-    return f32(n >> 8u) / 16777215.0;
-}
-
-fn value_noise(p: vec2<f32>, seed: u32) -> f32 {
-    let i = floor(p);
-    let f = p - i;
-    let u = f * f * (3.0 - 2.0 * f);
-    let ix = i32(i.x);
-    let iy = i32(i.y);
-    let a = hash21(ix, iy, seed);
-    let b = hash21(ix + 1, iy, seed);
-    let c = hash21(ix, iy + 1, seed);
-    let d = hash21(ix + 1, iy + 1, seed);
-    let v = a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-    return v * 2.0 - 1.0;
-}
-
-fn fbm2(p0: vec2<f32>, seed: u32, octaves: u32, lacunarity: f32, gain: f32) -> f32 {
-    var p = p0;
-    var amp = 1.0;
-    var sum = 0.0;
-    var norm = 0.0;
-    for (var o = 0u; o < octaves; o++) {
-        sum += amp * value_noise(p, seed);
-        norm += amp;
-        amp *= gain;
-        p *= lacunarity;
-    }
-    if norm > 0.0 {
-        return sum / norm;
-    }
-    return 0.0;
-}
-
-const WATER_CLEARANCE: f32 = 0.02;
-
+        concat!(
+            $crate::render::land_wgsl::land_wgsl!(),
+            r#"
 fn formula_ground(xz: vec2<f32>) -> f32 {
-    let n = fbm2(xz * shadow.hill_scale, shadow.seed, 5u, 2.1, 0.5);
-    let h_raw = shadow.base_height + shadow.hill_height * n;
-    let lake = fbm2(
-        xz * shadow.lake_scale + vec2(17.0, 9.0),
-        shadow.seed ^ 0xC0FFEEu,
-        3u,
-        2.0,
-        0.55,
+    let land = LandRules(
+        shadow.seed,
+        shadow.base_height,
+        shadow.hill_height,
+        shadow.hill_scale,
+        shadow.lake_scale,
+        shadow.lake_threshold,
+        shadow.water_level,
     );
-    let lake_t = lake * 0.5 + 0.5;
-    let span = max(1.0 - shadow.lake_threshold, 1e-3);
-    let basin = clamp((lake_t - shadow.lake_threshold) / span, 0.0, 1.0);
-    let floor_h = max(h_raw, shadow.water_level);
-    let carved = floor_h - basin * 3.5;
-    let near_shore = floor_h <= shadow.water_level + 1.5;
-    let in_basin = basin > 0.25 && near_shore;
-    var ground = floor_h;
-    if in_basin {
-        let water_top = shadow.water_level;
-        ground = min(carved, water_top - WATER_CLEARANCE - 0.001);
-    }
-    return ground;
+    return land_field(xz, land).ground;
 }
 
 "#
+        )
     };
 }
 pub(crate) use terrain_formula_wgsl;
