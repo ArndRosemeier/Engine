@@ -551,7 +551,8 @@ mushrooms, arched ferns, waterside reeds and fen tussocks (a moss cushion under 
 sedge, `ScatterKind::Tussock`) — add up to 16 GPU scatter rules
 (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`). Each rule matches one or
 more painted layers (`on_layer`, `on_layers`, `layer_mask`, `min_layer_weight`), slopes,
-altitude bands and organic patch clumping; instances are anchored to integer world cells,
+altitude bands and organic patch clumping, and stays inside a rectangle of the world if you
+give one (`within`, for a plant of one region whose ground others share); instances are anchored to integer world cells,
 frustum-culled and compacted in compute, drawn with indirect indexed draws (zero CPU
 instances, zero `discard` for Early-Z, zero GPU cost when no rules are configured), and
 scale smoothly to zero before `reach`:
