@@ -26,8 +26,8 @@ pub enum CpuMeshes {
     /// Drop the copy after the upload. The entity draws as before and feet
     /// still stand on it (levels of a LOD set that unloads its detail keep
     /// a compressed one, which they come back from), but [`World::shatter`] and [`World::add_body`]
-    /// refuse it, and the z-fighting finder and GPU byte check skip it
-    /// (copies are kept while the `ENGINE_ZFIGHT` watcher runs). Keep the ones you will need with [`World::keep_cpu_mesh`]
+    /// refuse it, and the z-fighting and floating finders and the GPU byte check skip it
+    /// (copies are kept while the `ENGINE_ZFIGHT` or `ENGINE_FLOATING` watcher runs). Keep the ones you will need with [`World::keep_cpu_mesh`]
     /// (or shatter them before the next frame is drawn). Saves about as
     /// much RAM as the meshes take on the graphics card.
     Release,
@@ -184,14 +184,14 @@ impl World {
 
     /// Whether `id`'s mesh leaves its entity as soon as the card has it.
     pub(crate) fn will_release(&self, id: EntityId) -> bool {
-        self.cpu_meshes.pending.contains(&id) && !self.zfight_watching()
+        self.cpu_meshes.pending.contains(&id) && !self.scan_watching()
     }
 
     /// Called by the renderer after a sync: drop the CPU copies of pending
     /// entities that `uploaded` says are on the GPU. What feet stand on is
     /// worked out first (on worker threads), so foot IK keeps working.
     pub(crate) fn release_uploaded(&mut self, uploaded: impl Fn(EntityId) -> bool) {
-        if self.cpu_meshes.pending.is_empty() || self.zfight_watching() {
+        if self.cpu_meshes.pending.is_empty() || self.scan_watching() {
             return;
         }
         let ready: Vec<EntityId> = self

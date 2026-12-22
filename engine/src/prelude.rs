@@ -32,6 +32,7 @@ pub use crate::debris::Shatter;
 pub use crate::decals::{Decal, DecalId, DecalKind, MAX_DECALS};
 pub use crate::dress::{clipping, DressStyle, Dresser, Garment, Layered};
 pub use crate::error::{EngineError, EngineResult};
+pub use crate::floating::{FloatCheck, FloatReport};
 pub use crate::fluid::{Fluid, FluidSettings};
 pub use crate::fly::FlyCamera;
 pub use crate::fx::{Fx, FxEnd, FxHandle, FxPlay};

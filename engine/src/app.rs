@@ -199,6 +199,7 @@ impl App {
                 world.set_verifying(verify.is_some());
                 world.apply_startup_settings(&settings)?;
                 world.watch_z_fighting_from_env();
+                world.watch_floating_from_env();
                 // A debug override: log hitches without a change to the game.
                 if let Some(path) = crate::env::path("ENGINE_HITCH_LOG") {
                     world.set_hitch_log(Some(path));
@@ -747,6 +748,7 @@ impl App {
             timed!(self, "tick.sky", self.world.tick_sky());
             timed!(self, "tick.grading", self.world.tick_grading(dt));
             timed!(self, "tick.zfight_watch", self.world.tick_zfight_watch(dt));
+            timed!(self, "tick.float_watch", self.world.tick_float_watch(dt));
             timed!(self, "tick.audio", self.world.tick_audio(dt));
         }
         let anim_ms = elapsed_ms(anim_t);
