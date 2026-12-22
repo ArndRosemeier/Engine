@@ -1283,33 +1283,23 @@ fn fs_stone(in: GrassOut) -> @location(0) vec4<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn wgsl_hash21(ix: i32, iy: i32, seed: u32) -> f32 {
-        let mut n = (ix as u32)
-            .wrapping_mul(1597334677)
-            .wrapping_add((iy as u32).wrapping_mul(3812015801))
-            .wrapping_add(seed.wrapping_mul(2747636419));
-        n ^= n >> 16;
-        n = n.wrapping_mul(2246822519);
-        n ^= n >> 13;
-        (n >> 8) as f32 / 16777215.0
-    }
+    use crate::proc_terrain::hash21;
 
     fn cpu_stone_corner(c: u32, cx: i32, cy: i32, k: u32) -> Vec3 {
         if c == 6 {
             return Vec3::new(
-                0.35 * (wgsl_hash21(cx, cy, k ^ 0x71) - 0.5),
+                0.35 * (hash21(cx, cy, k ^ 0x71) - 0.5),
                 0.8,
-                0.35 * (wgsl_hash21(cx, cy, k ^ 0x72) - 0.5),
+                0.35 * (hash21(cx, cy, k ^ 0x72) - 0.5),
             );
         }
         if c == 7 {
             return Vec3::new(0.0, -0.4, 0.0);
         }
-        let a = (c as f32 + 0.7 * (wgsl_hash21(cx, cy, k ^ (0x80 + c)) - 0.5))
-            * std::f32::consts::FRAC_PI_3;
-        let reach = 0.65 + 0.55 * wgsl_hash21(cx, cy, k ^ (0x90 + c));
-        let lift = 0.15 + 0.35 * wgsl_hash21(cx, cy, k ^ (0xA0 + c));
+        let a =
+            (c as f32 + 0.7 * (hash21(cx, cy, k ^ (0x80 + c)) - 0.5)) * std::f32::consts::FRAC_PI_3;
+        let reach = 0.65 + 0.55 * hash21(cx, cy, k ^ (0x90 + c));
+        let lift = 0.15 + 0.35 * hash21(cx, cy, k ^ (0xA0 + c));
         Vec3::new(a.cos() * reach, lift, a.sin() * reach)
     }
 
@@ -1322,7 +1312,7 @@ mod tests {
             let cx = seed as i32 * 7 - 500;
             let cy = seed as i32 * -13 + 300;
             let k = seed ^ 0x5701;
-            let flat_y = 0.45 + 0.5 * wgsl_hash21(cx, cy, k ^ 0x67);
+            let flat_y = 0.45 + 0.5 * hash21(cx, cy, k ^ 0x67);
             let pts: [Vec3; 8] = std::array::from_fn(|c| {
                 let p = cpu_stone_corner(c as u32, cx, cy, k);
                 Vec3::new(p.x, p.y * flat_y, p.z)

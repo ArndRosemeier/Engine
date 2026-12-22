@@ -3538,8 +3538,8 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                 // The blades' own light (wrapped, lit through) over the ground's,
                 // and the dark floor of the sward under them.
                 // Tufts and the grain of the sward, where a pixel is small enough.
-                let tufts = sw_noise(p.xz * 0.7, sw_seed ^ 0x7E57u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.7))
-                    + 0.6 * sw_noise(p.xz * 2.3, sw_seed ^ 0x3A11u) * (1.0 - smoothstep(0.2, 0.6, foot * 2.3));
+                let tufts = value_noise(p.xz * 0.7, sw_seed ^ 0x7E57u) * (1.0 - smoothstep(0.2, 0.6, foot * 0.7))
+                    + 0.6 * value_noise(p.xz * 2.3, sw_seed ^ 0x3A11u) * (1.0 - smoothstep(0.2, 0.6, foot * 2.3));
                 sward *= mix(SWARD_FLOOR, SWARD_MATCH, band) * (0.85 + 0.2 * broad + 0.1 * fine) * (1.0 + 0.16 * tufts)
                     * mix(vec3<f32>(1.0), SWARD_SUN, band);
                 let amount = mix(SWARD_FLOOR_AMOUNT, 1.0, band) * gp.sward_band.z * (1.0 - gone);
