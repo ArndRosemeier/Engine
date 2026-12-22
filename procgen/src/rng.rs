@@ -41,6 +41,16 @@ pub fn xorshift64(state: &mut u64) -> u64 {
     *state
 }
 
+/// One xorshift32 step (13, 17, 5): advances `state` and returns it. The
+/// state must not be 0.
+#[inline]
+pub fn xorshift32(state: &mut u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state
+}
+
 /// The top 24 bits of `bits` as a number in `0..1`.
 #[inline]
 pub fn unit_of_u64(bits: u64) -> f32 {

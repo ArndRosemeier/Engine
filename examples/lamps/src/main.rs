@@ -16,6 +16,7 @@
 //! air around them, shadows included. The walker's own body does not block
 //! the lantern it carries (`Lamp::carried_by`), which lights it evenly
 //! (`Lamp::even_on_carrier`); `walker` follows it.
+use engine::flat;
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -362,7 +363,7 @@ fn main() -> EngineResult<()> {
         let feet = Vec3::new(x, gy(x, z), z);
         let heading = Vec3::new(-angle.sin(), 0.0, angle.cos());
         if let Some(id) = walker {
-            let yaw = heading.x.atan2(heading.z).to_degrees();
+            let yaw = flat::yaw_of(heading);
             world.set_place(id, Place::new(feet.x, feet.y, feet.z).yaw_deg(yaw)?)?;
             if follow_walker {
                 // Behind and above, where its body's shadow would fall.

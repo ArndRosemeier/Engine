@@ -35,6 +35,7 @@ use super::interior::{
 };
 use super::rng::{derive_seed, hash32, hash_combine, hash_to_float, Part};
 use super::town::{BuildingForm, BuildingKind, FixtureKind, StreetKind, TownBuilding, TownPlan};
+use crate::flat;
 use std::collections::{BinaryHeap, HashMap};
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
@@ -428,7 +429,7 @@ impl Ways {
             let first = w.nodes.len() as u32;
             for seg in ring.windows(2) {
                 let (a, b) = (seg[0], seg[1]);
-                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let len = flat::dist(b, a);
                 let n = (len / WAY_STEP).ceil().max(1.0) as usize;
                 for i in 0..n {
                     let t = i as f64 / n as f64;
@@ -481,7 +482,7 @@ impl Ways {
 
     fn link(&mut self, a: u32, b: u32) {
         let (pa, pb) = (self.nodes[a as usize], self.nodes[b as usize]);
-        let d = (pa[0] - pb[0]).hypot(pa[1] - pb[1]);
+        let d = flat::dist(pa, pb);
         self.edges[a as usize].push((b, d));
         self.edges[b as usize].push((a, d));
     }
@@ -494,7 +495,7 @@ impl Ways {
             for dz in -k..=k {
                 for &i in self.grid.get(&(cx + dx, cz + dz)).into_iter().flatten() {
                     let q = self.nodes[i as usize];
-                    if (q[0] - p[0]).hypot(q[1] - p[1]) <= r {
+                    if flat::dist(q, p) <= r {
                         out.push(i);
                     }
                 }
@@ -509,7 +510,7 @@ impl Ways {
         while r < 2000.0 {
             let best = (self.near(p, r).into_iter()).min_by(|&a, &b| {
                 let (qa, qb) = (self.nodes[a as usize], self.nodes[b as usize]);
-                ((qa[0] - p[0]).hypot(qa[1] - p[1])).total_cmp(&(qb[0] - p[0]).hypot(qb[1] - p[1]))
+                (flat::dist(qa, p)).total_cmp(&flat::dist(qb, p))
             });
             if best.is_some() {
                 return best;
@@ -532,7 +533,7 @@ impl Ways {
     /// A walk from `a` to `b` along the streets: onto the nearest street,
     /// the shortest way, off to `b`. Straight when the streets are no shorter.
     pub fn route(&self, a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
-        let straight = (a[0] - b[0]).hypot(a[1] - b[1]);
+        let straight = flat::dist(a, b);
         let (Some(s), Some(t)) = (self.closest(a), self.closest(b)) else {
             return vec![a, b];
         };
@@ -617,9 +618,7 @@ fn simplify(pts: &[[f64; 2]]) -> Vec<[f64; 2]> {
 
 /// Length of a polyline.
 pub fn path_len(p: &[[f64; 2]]) -> f64 {
-    p.windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-        .sum()
+    p.windows(2).map(|w| flat::dist(w[1], w[0])).sum()
 }
 
 /// The point `d` metres along a polyline, and the way it heads there (radians, atan2(z, x)).
@@ -839,11 +838,7 @@ impl Room {
             .filter(|f| matches!(f.kind, F::Table | F::RoundTable))
             .map(|f| (f.a, f.b))
             .collect();
-        tables.sort_by(|p, q| {
-            (p.0 - fire[0])
-                .hypot(p.1 - fire[1])
-                .total_cmp(&(q.0 - fire[0]).hypot(q.1 - fire[1]))
-        });
+        tables.sort_by(|p, q| flat::dist(*p, fire).total_cmp(&flat::dist(*q, fire)));
         let table_of = |a: f64, bb: f64| {
             (0..tables.len()).min_by(|&i, &j| {
                 (tables[i].0 - a)
@@ -1141,10 +1136,7 @@ impl TownLife {
         let (ra, rb) = (room_of(a), room_of(b));
         let join = |out: &mut Vec<[f64; 2]>, more: Vec<[f64; 2]>| {
             for p in more {
-                if out
-                    .last()
-                    .is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > 1e-6)
-                {
+                if out.last().is_none_or(|q| flat::dist(p, q) > 1e-6) {
                     out.push(p);
                 }
             }
@@ -1865,10 +1857,7 @@ fn round(poly: &[f64], a: [f64; 2], b: [f64; 2]) -> Vec<[f64; 2]> {
         .collect();
     let nearest = |q: [f64; 2]| {
         (0..n)
-            .min_by(|&i, &j| {
-                ((out[i][0] - q[0]).hypot(out[i][1] - q[1]))
-                    .total_cmp(&(out[j][0] - q[0]).hypot(out[j][1] - q[1]))
-            })
+            .min_by(|&i, &j| (flat::dist(out[i], q)).total_cmp(&flat::dist(out[j], q)))
             .unwrap()
     };
     let (s, e) = (nearest(a), nearest(b));
@@ -1919,7 +1908,7 @@ mod tests {
             .expect("the town has an inn")
             .id;
         assert!(life.open().any(|b| b == inn), "the inn stands open");
-        let walk_h = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) / 1.3 / 60.0;
+        let walk_h = |a: [f64; 2], b: [f64; 2]| flat::dist(a, b) / 1.3 / 60.0;
         let mut most = 0;
         for day in 0..4 {
             let days: Vec<Vec<Stint>> = (life.residents.iter())
@@ -1935,7 +1924,7 @@ mod tests {
                     assert!(a.inside.is_some_and(|b| life.open().any(|o| o == b)));
                     for (j, b) in &seen {
                         assert!(
-                            i == j || (a.x - b.x).hypot(a.z - b.z) > 0.3,
+                            i == j || flat::dist([a.x, a.z], [b.x, b.z]) > 0.3,
                             "day {day} {hour}: {i} and {j} share a place"
                         );
                     }
@@ -2013,7 +2002,7 @@ mod tests {
             let len = path_len(&way.points);
             // From the foot of the flight in: the way's last stretch.
             let foot = (way.points.iter())
-                .position(|p| (p[0] - turns[1][0]).hypot(p[1] - turns[1][1]) < 1e-9)
+                .position(|p| flat::dist(p, turns[1]) < 1e-9)
                 .expect("the way in passes the foot of the flight");
             let from_foot = path_len(&way.points[foot..]);
             assert!(way.tail_m > from_foot, "the turns are walked exactly");
@@ -2036,7 +2025,7 @@ mod tests {
             let out = life.walk_spots(&indoors, &market);
             let at = |t: [f64; 2]| {
                 (out.points.iter())
-                    .position(|p| (p[0] - t[0]).hypot(p[1] - t[1]) < 1e-9)
+                    .position(|p| flat::dist(p, t) < 1e-9)
                     .expect("the way out passes every turn")
             };
             assert!(at(turns[2]) < at(turns[1]) && at(turns[1]) < at(turns[0]));
@@ -2067,7 +2056,7 @@ mod tests {
     fn days_are_the_same_every_time_and_cover_the_clock() {
         let plan = town();
         let life = TownLife::new(&plan, 1, 1.0);
-        let walk = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) / 1.3 / 180.0;
+        let walk = |a: [f64; 2], b: [f64; 2]| flat::dist(a, b) / 1.3 / 180.0;
         for r in &life.residents {
             let d = life.day(r, 3, &walk);
             assert_eq!(d, life.day(r, 3, &walk));
@@ -2099,7 +2088,7 @@ mod tests {
     fn print_a_day() {
         let plan = town();
         let life = TownLife::new(&plan, 1, 1.0);
-        let walk = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) * 1.4 / 1.3 / 180.0;
+        let walk = |a: [f64; 2], b: [f64; 2]| flat::dist(a, b) * 1.4 / 1.3 / 180.0;
         let mut jobs: std::collections::BTreeMap<&str, usize> = Default::default();
         for r in &life.residents {
             *jobs.entry(r.job.key()).or_default() += 1;
@@ -2148,7 +2137,7 @@ mod tests {
         let p = life.walk([a[0], a[1]], [b[0], b[1]]);
         assert_eq!(p[0], [a[0], a[1]]);
         assert_eq!(*p.last().unwrap(), [b[0], b[1]]);
-        assert!(path_len(&p) >= (a[0] - b[0]).hypot(a[1] - b[1]) - 1e-6);
+        assert!(path_len(&p) >= flat::dist([a[0], a[1]], [b[0], b[1]]) - 1e-6);
         let (mid, _) = along(&p, path_len(&p) / 2.0);
         assert!(mid[0].is_finite() && mid[1].is_finite());
     }

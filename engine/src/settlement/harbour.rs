@@ -8,6 +8,7 @@
 use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::{ensure_ccw, Poly};
 use super::town::GroundFn;
+use crate::flat;
 use glam::DVec2;
 
 mod deck;
@@ -175,7 +176,7 @@ pub fn plan_harbour(
     let mut runs: Vec<Vec<LinePt>> = Vec::new();
     for p in line {
         let joins = runs.last().and_then(|run| run.last()).is_some_and(|last| {
-            p.t - last.t <= STEP + 1e-6 && (p.x - last.x).hypot(p.z - last.z) < STEP * 2.5
+            p.t - last.t <= STEP + 1e-6 && flat::dist([p.x, p.z], [last.x, last.z]) < STEP * 2.5
         });
         if joins {
             runs.last_mut().unwrap().push(p);
@@ -1089,7 +1090,7 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
             BuildingMat::Flags,
             MOLE_TOP,
         );
-        let parapet = (p(i + 1).0 - light[0]).hypot(p(i + 1).1 - light[1]) > LIGHT_BASE + 0.5;
+        let parapet = flat::dist(p(i + 1), light) > LIGHT_BASE + 0.5;
         let hi = if parapet { yt + PARAPET_HEIGHT } else { yt };
         // Both faces, battered: wider at the bed. Dry stone above the tide, wet below.
         for (s, top) in [(1.0, yt), (-1.0, hi)] {

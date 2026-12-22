@@ -433,11 +433,9 @@ mod tests {
                 .collect();
             let forward: Vec<u32> = (0..count).collect();
             let mut scrambled = forward.clone();
-            let mut x = 0x9e37_79b9u32;
+            let mut state = 0x9e37_79b9u32;
             for i in (1..scrambled.len()).rev() {
-                x ^= x << 13;
-                x ^= x >> 17;
-                x ^= x << 5;
+                let x = crate::rng::xorshift32(&mut state);
                 scrambled.swap(i, x as usize % (i + 1));
             }
             let a = run(count, &forward, &positions);

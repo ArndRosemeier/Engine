@@ -10,6 +10,7 @@
 //! ([`CampPiece`](super::camp::CampPiece)), so a camp and a fortress of the
 //! same people look alike.
 
+use crate::flat;
 use std::f64::consts::{PI, TAU};
 
 use super::building::{wobble, BuildingMat as M, BuildingMesh, Frame, HouseShape, Out, Rgb, V3};
@@ -764,7 +765,7 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
                 } else {
                     (CampThing::Banner, 0.2)
                 };
-                let inside = (x - plan.centre[0]).hypot(z - plan.centre[1]) < plan.radius * 1.02;
+                let inside = flat::dist([x, z], plan.centre) < plan.radius * 1.02;
                 if inside && free(x, z, room, &fp) {
                     // Racks and barrels stand along the street; the rest face it.
                     let yaw = uz.atan2(ux)
@@ -800,8 +801,7 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
                     }
                     let off = st.width / 2.0 + r.range(0.3, 4.5);
                     let (x, z) = (ax + ux * s - uz * off * side, az + uz * s + ux * off * side);
-                    let inside =
-                        (x - plan.centre[0]).hypot(z - plan.centre[1]) < plan.radius * 1.02;
+                    let inside = flat::dist([x, z], plan.centre) < plan.radius * 1.02;
                     let in_building = buildings.iter().any(|b| {
                         (b.cx - x).hypot(b.cz - z) < b.hu.hypot(b.hv) + 1.5
                             && (point_in_poly(&b.poly, x, z) || dist_to_poly(&b.poly, x, z) < 0.3)
@@ -1289,7 +1289,7 @@ mod tests {
         assert!(fp.litter.iter().any(|l| l.scrub));
         assert!(fp.pieces.iter().any(|p| p.kind == CampThing::Totem));
         let l = &fp.litter[0];
-        let take = |x: f64, z: f64| (x - l.x).hypot(z - l.z) < 0.01;
+        let take = |x: f64, z: f64| flat::dist([x, z], [l.x, l.z]) < 0.01;
         let near = fortress_mesh(&plan, fp, &flat, [l.x, 0.0, l.z], true, &take);
         assert!(
             near.triangle_count() > 20,

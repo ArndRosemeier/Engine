@@ -47,6 +47,7 @@ mod cats;
 mod herds;
 mod people;
 
+use engine::flat;
 use engine::ground_paint::MAX_GROUND_LAYERS;
 use engine::prelude::*;
 use engine::settlement::camp::{
@@ -166,7 +167,7 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
     // Resample about every 1.5 m so the ribbon follows the ground.
     let mut q: Vec<[f64; 2]> = Vec::new();
     for w in p.windows(2) {
-        let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let l = flat::dist(w[1], w[0]);
         let k = (l / 1.5).ceil().max(1.0) as usize;
         for t in 0..k {
             let f = t as f64 / k as f64;
@@ -185,7 +186,7 @@ fn ribbon(pts: &[f64], width: f64, closed: bool, mesh: &mut Mesh) -> EngineResul
         let l = dx.hypot(dz).max(1e-6);
         let (nx, nz) = (-dz / l * width / 2.0, dx / l * width / 2.0);
         if i > 0 {
-            along += (q[i][0] - q[i - 1][0]).hypot(q[i][1] - q[i - 1][1]);
+            along += flat::dist(q[i], q[i - 1]);
         }
         // The ruts wander a little from side to side.
         let sway = 0.08 * (along / 7.0).sin();
@@ -487,7 +488,7 @@ fn bivouac(
                 let worn =
                     plan.trodden
                         .iter()
-                        .map(|t| 1.0 - ((x - t[0]).hypot(z - t[1]) - t[2] + 1.5) / 1.5)
+                        .map(|t| 1.0 - (flat::dist([x, z], [t[0], t[1]]) - t[2] + 1.5) / 1.5)
                         .fold(0.0f64, |a, b| a.max(b.clamp(0.0, 1.0))) as f32;
                 let mix = |a: f32, b: f32| (a + (b - a) * worn) as u8;
                 meadow.set_point_color(
@@ -865,7 +866,7 @@ fn main() -> EngineResult<()> {
                                 ),
                             )
                             .density(0.009)
-                            .yaw(b.vx.atan2(b.vz).to_degrees() as f32),
+                            .yaw(flat::yaw_of([b.vx, b.vz]) as f32),
                         )?;
                         // A lamp in every lantern hung from the beams.
                         for (k, l) in interior_lamps(&inside) {
@@ -1526,11 +1527,7 @@ fn main() -> EngineResult<()> {
             let _ = all;
         }
         let d = (scene.at - scene.eye).normalize();
-        world.look_first_person(
-            scene.eye,
-            d.x.atan2(d.z).to_degrees(),
-            d.y.asin().to_degrees(),
-        );
+        world.look_first_person(scene.eye, flat::yaw_of(d), d.y.asin().to_degrees());
         Ok(())
     })
 }

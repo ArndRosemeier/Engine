@@ -71,6 +71,43 @@ pub const TURN: Seam = Seam {
     home: &[],
 };
 
+/// The distance of two places on the map written out.
+pub const FLAT_DISTANCE: Seam = Seam {
+    what: "a distance over the ground",
+    instead: "engine::flat::dist (takes [x, y, z], [x, z], Vec3 and Vec2)",
+    code: &["[0]).hypot(", ".x).hypot("],
+    home: &[],
+};
+
+/// The heading along a step over the ground written out.
+pub const HEADING: Seam = Seam {
+    what: "the heading along a direction",
+    instead: "engine::flat::{yaw_of, yaw_to}",
+    code: &[
+        ".x.atan2(_.z).to_degrees()",
+        "[2]).to_degrees()",
+        ".z).to_degrees()",
+    ],
+    home: &[],
+};
+
+/// Points turned by a heading written out.
+pub const TURNED: Seam = Seam {
+    what: "turning points by a heading",
+    instead: "engine::flat::{Turn, Frame}",
+    code: &[
+        "* c - _ * s, _ * s + _ * c",
+        "* c + _ * s, -_ * s + _ * c",
+        "* c + _ * s, _ - _ * s + _ * c",
+        "* cos - _ * sin, _ * sin + _ * cos",
+        "* cos + _ * sin, -_ * sin + _ * cos",
+        "* cos + _ * sin, _ - _ * sin + _ * cos",
+        "* c - _[1] * s,",
+        "* c + _[1] * s,",
+    ],
+    home: &[],
+};
+
 /// The sRGB transfer curve written out.
 pub const SRGB: Seam = Seam {
     what: "the sRGB curve",
@@ -95,18 +132,28 @@ pub const NAME_HASH: Seam = Seam {
     home: &[],
 };
 
-/// splitmix64's scrambler written out.
+/// splitmix64's scrambler or an xorshift step written out.
 pub const SCRAMBLE: Seam = Seam {
     what: "a random number generator",
-    instead: "engine::rng::{SplitMix64, mix64}",
-    code: &["0x94D0_49BB_1331_11EB"],
+    instead: "engine::rng::{SplitMix64, mix64, xorshift64, xorshift32}",
+    code: &["0x94D0_49BB_1331_11EB", "<< 13;"],
     home: &[],
 };
 
 /// The small maths every crate on the engine would otherwise write again.
 /// It lives in `engine_procgen`, which draws nothing, so a server or a rules
 /// crate can use it too.
-pub const MATHS: &[Seam] = &[EASE, TURN, SRGB, HEX, NAME_HASH, SCRAMBLE];
+pub const MATHS: &[Seam] = &[
+    EASE,
+    TURN,
+    FLAT_DISTANCE,
+    HEADING,
+    TURNED,
+    SRGB,
+    HEX,
+    NAME_HASH,
+    SCRAMBLE,
+];
 
 /// A copy found outside its home.
 #[derive(Clone, Debug, PartialEq, Eq)]

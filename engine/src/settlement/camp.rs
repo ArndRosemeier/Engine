@@ -19,6 +19,7 @@
 mod bivouac;
 pub use bivouac::{plan_bivouac, BivouacSite};
 
+use crate::flat;
 use std::f64::consts::{PI, TAU};
 
 use super::building::{normalise, wobble, BuildingMat as M, BuildingMesh, Frame, Out, Rgb, V3};
@@ -270,7 +271,7 @@ impl CampPlan {
             let mut carry = 0.0;
             for w in self.ring.windows(2) {
                 let (a, b) = (w[0], w[1]);
-                let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                let len = flat::dist(b, a);
                 let mut d = carry;
                 while d < len {
                     let (x, z) = (
@@ -279,7 +280,7 @@ impl CampPlan {
                     );
                     if gates
                         .iter()
-                        .all(|g| (x - g[0]).hypot(z - g[1]) > GATE_HALF + 0.2)
+                        .all(|g| flat::dist([x, z], g) > GATE_HALF + 0.2)
                     {
                         post(x, 0.0, z, 0.4, 3.5);
                     }
@@ -1186,7 +1187,7 @@ fn palisade(o: &mut Out, plan: &CampPlan, height: GroundFn, detail: bool) {
     let mut marks = vec![0.0];
     for i in 0..n {
         let (a, b) = (plan.ring[i], plan.ring[i + 1]);
-        len += (b[0] - a[0]).hypot(b[1] - a[1]);
+        len += flat::dist(b, a);
         marks.push(len);
     }
     let point_at = |s: f64| -> [f64; 2] {
@@ -1200,7 +1201,7 @@ fn palisade(o: &mut Out, plan: &CampPlan, height: GroundFn, detail: bool) {
         [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
     };
     let gates: Vec<[f64; 2]> = plan.gates.iter().map(|&g| plan.ring_at(g)).collect();
-    let in_gate = |p: [f64; 2], w: f64| gates.iter().any(|g| (p[0] - g[0]).hypot(p[1] - g[1]) < w);
+    let in_gate = |p: [f64; 2], w: f64| gates.iter().any(|g| flat::dist(p, g) < w);
     let step = 0.3;
     let count = (len / step) as usize;
     let sides = if detail { 6 } else { 4 };
@@ -2069,7 +2070,7 @@ mod tests {
             );
             for (i, a) in plan.tents.iter().enumerate() {
                 for b in &plan.tents[i + 1..] {
-                    let d = (a.x - b.x).hypot(a.z - b.z);
+                    let d = flat::dist([a.x, a.z], [b.x, b.z]);
                     assert!(
                         d > a.half_w.min(a.half_l) + b.half_w.min(b.half_l),
                         "seed {seed}: tents overlap"

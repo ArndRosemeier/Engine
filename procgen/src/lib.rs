@@ -3,6 +3,7 @@
 
 pub mod angle;
 pub mod ease;
+pub mod flat;
 pub mod great_tree;
 mod real;
 pub mod rng;

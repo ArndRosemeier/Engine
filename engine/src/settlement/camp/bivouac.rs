@@ -653,6 +653,7 @@ pub(super) fn spears(o: &mut Out, x: f64, y: f64, z: f64, seed: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flat;
     use crate::settlement::camp::camp_mesh;
 
     /// A bivouac has what its people need: a fire, a bed for two under each
@@ -717,7 +718,7 @@ mod tests {
                 for (i, a) in people.iter().enumerate() {
                     for b in &people[i + 1..] {
                         assert!(
-                            (a.x - b.x).hypot(a.z - b.z) > 0.7,
+                            flat::dist([a.x, a.z], [b.x, b.z]) > 0.7,
                             "{what}: {:?} and {:?} spots on each other",
                             a.kind,
                             b.kind
@@ -727,7 +728,7 @@ mod tests {
                 for (i, a) in plan.tents.iter().enumerate() {
                     for b in &plan.tents[i + 1..] {
                         assert!(
-                            (a.x - b.x).hypot(a.z - b.z) > a.half_w.min(b.half_w) * 1.6,
+                            flat::dist([a.x, a.z], [b.x, b.z]) > a.half_w.min(b.half_w) * 1.6,
                             "{what}: lean-tos overlap"
                         );
                     }
@@ -735,7 +736,7 @@ mod tests {
                 // Nobody sits, sleeps or stands inside something solid.
                 for s in &plan.spots {
                     for b in plan.solids() {
-                        let d = (s.x - b.foot[0]).hypot(s.z - b.foot[2]);
+                        let d = flat::dist([s.x, s.z], b.foot);
                         assert!(
                             d > b.radius + 0.2,
                             "{what}: a {:?} spot {d:.2} m from a solid of radius {}",

@@ -4,6 +4,7 @@ mod grove;
 mod light;
 mod river;
 mod valley;
+use engine::flat;
 use engine_canopy::{city, crossing};
 
 use engine::{architecture::FloorIndex, parallel::Job, prelude::*};
@@ -37,7 +38,7 @@ fn camera(view: &str, bridge: crossing::Crossing) -> FlyCamera {
         _ => (Vec3::new(-15., 65., -59.), Vec3::new(21., 68., 72.)),
     };
     let d = (target - eye).normalize();
-    FlyCamera::new(eye, d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees()).with_speed(18.)
+    FlyCamera::new(eye, flat::yaw_of(d), d.y.asin().to_degrees()).with_speed(18.)
 }
 
 fn walk(world: &mut World, cam: &mut FlyCamera, frame: &Frame, floor: &FloorIndex) {

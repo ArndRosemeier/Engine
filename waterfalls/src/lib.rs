@@ -5,6 +5,7 @@ mod geometry;
 mod join;
 mod spray;
 
+use engine::flat;
 use engine::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
@@ -88,8 +89,7 @@ impl Waterfall {
 
     pub fn prepare(self) -> EngineResult<PreparedFall> {
         let s = self.checked()?;
-        let place = Place::at(s.lip.x, s.lip.y, s.lip.z)?
-            .yaw_deg(s.direction.x.atan2(s.direction.y).to_degrees())?;
+        let place = Place::at(s.lip.x, s.lip.y, s.lip.z)?.yaw_deg(flat::yaw_of(s.direction))?;
         let extent = s.width.max(s.drop_m).max(s.duration() * s.speed);
         let levels = vec![
             (geometry::build(s, false)?.prepare(), extent * 2.5 + 70.),

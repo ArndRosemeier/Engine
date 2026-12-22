@@ -5,6 +5,7 @@
 use super::*;
 use crate::anim_eyes::{EyeReport, Eyes};
 use crate::anim_ik::{Aim, Hand, HandIk, LookAt};
+use crate::flat;
 
 impl World {
     /// Spawn a skinned model with clip playback.
@@ -633,7 +634,7 @@ impl World {
                 .and_then(|e| e.animator.ik.as_mut())
                 .and_then(|ik| ik.patch_cache.as_mut())
                 .is_some_and(|(cached_root, rev, _)| {
-                    (root.x - cached_root.x).hypot(root.z - cached_root.z) <= PATCH_PAD_XZ - 0.1
+                    flat::dist(root, *cached_root) <= PATCH_PAD_XZ - 0.1
                         && (root.y - cached_root.y).abs() <= PATCH_PAD_Y
                         && self
                             .ground

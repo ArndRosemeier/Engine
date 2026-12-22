@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.456 (2026-12-22)
+
+- Distances over the ground and headings have one home, engine::flat, which takes feet, map points and vectors alike, and turns points by a heading; writing them out by hand, or a random number step, stops the build
+
 ## 0.455 (2026-12-22)
 
 - Colours, easing curves, short turns and name hashes have one home, and a second copy stops the build with what to use instead (engine_seams)
