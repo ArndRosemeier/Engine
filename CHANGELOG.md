@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.462 (2026-12-22)
+
+- Ten faults a random world test found: riders no longer fly off, physics repeats from run to run, a refused body keeps the old one
+
 ## 0.461 (2026-12-22)
 
 - Loading and streaming take less time with the same picture: smaller texture sizes are made two to three times faster, dressing a character looks at fewer triangles, echo rays and town planning ask for less, and lookup tables use a quicker hasher (`fast_map`, now the only one the workspace accepts).
