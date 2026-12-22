@@ -112,6 +112,12 @@ impl World {
             .is_none_or(|&r| self.room_visible(r))
     }
 
+    /// The room whose walls hold this lamp's light ([`Room::walled`]).
+    pub(crate) fn lamp_walls(&self, lamp: crate::lamps::LampId) -> Option<Room> {
+        let room = self.rooms.room(*self.rooms.lamps.get(&lamp)?)?;
+        room.walled.then_some(*room)
+    }
+
     /// Put an entity in the room its origin is in (or none).
     pub fn set_room_by_position(&mut self, id: EntityId) -> EngineResult<Option<RoomId>> {
         let m = self.matrix_of(id).ok_or(EngineError::UnknownEntity)?;

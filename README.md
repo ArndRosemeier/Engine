@@ -1011,6 +1011,9 @@ handles in `SpawnedTown`. Its doors start open so games can add moving leaves.
 For large static landmarks, `mesh.spatial_parts(48., 0.1)` returns a local
 offset, a centred mesh and a small-detail flag for each part. Prepare
 the parts on a worker and transform the offset by the original placement.
+Make the room of a house `Room::new(..).walled()`, reaching to the outside of its
+walls: a lamp in it that casts no shadows then lights nothing beyond them, so
+the hearth does not shine through the wall onto the street.
 
 **Reflections:** glossy surfaces (chrome, glass, wet streets, polished
 floors) reflect what is around them. Screen-space reflections are on by
