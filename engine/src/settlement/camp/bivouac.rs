@@ -460,32 +460,7 @@ pub(super) fn totem(o: &mut Out, x: f64, y: f64, z: f64, yaw: f64, seed: u32, de
     }
     // Skulls up the front, the biggest on top with horns.
     let skull = |o: &mut Out, c: V3, k: f64, horns: bool| {
-        o.ball(c, [0.12 * k, 0.13 * k, 0.14 * k], 4, M::Plaster, BONE);
-        let snout = add(c, at(0.0, -0.07 * k, 0.0, yaw, 0.0, 0.12 * k));
-        o.ball(
-            snout,
-            [0.075 * k, 0.06 * k, 0.1 * k],
-            3,
-            M::Plaster,
-            shade(BONE, 0.9),
-        );
-        // Eye sockets.
-        for s in [-1.0, 1.0] {
-            o.ball(
-                add(c, at(0.0, 0.02 * k, 0.0, yaw, s * 0.05 * k, 0.115 * k)),
-                [0.03 * k, 0.03 * k, 0.02 * k],
-                3,
-                M::Rock,
-                [40, 34, 30],
-            );
-        }
-        if horns {
-            for s in [-1.0, 1.0] {
-                let root = add(c, at(0.0, 0.07 * k, 0.0, yaw, s * 0.09 * k, 0.0));
-                let tip = add(c, at(0.0, 0.42 * k, 0.0, yaw, s * 0.34 * k, 0.05 * k));
-                spike(o, root, tip, 0.035 * k, 5, M::Plaster, shade(BONE, 0.8));
-            }
-        }
+        super::super::pieces::skull(o, c, yaw, k, horns, BONE);
     };
     skull(o, add(top, [0.0, 0.1, 0.0]), 1.35, true);
     for (k, t) in [0.42, 0.64].into_iter().enumerate() {

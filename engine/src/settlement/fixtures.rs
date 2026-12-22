@@ -120,6 +120,7 @@ pub fn fixture_clear(
 // ---------------------------------------------------------------- meshes
 
 use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V2, V3};
+use super::pieces;
 use super::rng::Rng;
 
 const TIMBER: Rgb = [128, 100, 78];
@@ -1038,6 +1039,9 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                 o.cube(-0.1, 0.0, 0.78, 0.92, 0.2, 0.3, M::Oak, LIGHT_WOOD, false);
                 o.cube(0.05, 0.15, 0.78, 0.9, -0.35, -0.25, M::Slate, IRON, false);
             }
+        }
+        FixtureKind::Barrel if o.dress && detail => {
+            pieces::barrel(o, [0.0; 3], [0.0, 0.9, 0.0], 0.31, f.id as u32, TIMBER);
         }
         FixtureKind::Barrel => {
             prism(o, 0.0, 0.0, 0.3, 0.0, 0.9, sides, M::Oak, TIMBER, true);

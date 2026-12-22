@@ -10,7 +10,9 @@
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
 //! market; `yard` looks into a back yard (hens, woodpile, fences); `home`
 //! stands before a home's front door; `graves` at the feet of a grave by the
-//! temple; `aerial`
+//! temple, `barrel` before a barrel, `skull` and `litter` before a skull on
+//! its stake and a patch of litter in a war town (`VILLAGE_NTH` picks another
+//! than the first); `aerial`
 //! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
@@ -586,6 +588,30 @@ fn bivouac(
     Ok(())
 }
 
+/// Where a small thing of the view's kind stands (x, z) and which way to look
+/// at it (radians): `VILLAGE_NTH` picks another than the first.
+fn small_thing(plan: &TownPlan, view: &str) -> Option<[f64; 3]> {
+    let nth = std::env::var("VILLAGE_NTH").map_or(0, |v| v.parse().unwrap_or(0));
+    let fixture = |kind: FixtureKind| {
+        let mut all = plan.fixtures.iter().filter(move |f| f.kind == kind);
+        all.nth(nth).map(|f| [f.x, f.z, f.yaw])
+    };
+    let war = plan.fortress.as_ref();
+    match view {
+        "graves" => fixture(FixtureKind::Grave),
+        "barrel" => fixture(FixtureKind::Barrel),
+        "skull" => war?
+            .pieces
+            .iter()
+            .filter(|p| p.kind == CampThing::Skull)
+            .nth(nth)
+            // It looks along its yaw: stand before it.
+            .map(|p| [p.x, p.z, -p.yaw - std::f64::consts::FRAC_PI_2]),
+        "litter" => war?.litter.get(nth).map(|l| [l.x, l.z, 0.6]),
+        _ => None,
+    }
+}
+
 fn main() -> EngineResult<()> {
     let view = std::env::var("VILLAGE_VIEW").unwrap_or_else(|_| "street".into());
     let seed: u32 = std::env::var("VILLAGE_SEED")
@@ -1151,14 +1177,11 @@ fn main() -> EngineResult<()> {
                     );
                     scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
                     scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
-                } else if let (true, Some(f)) = (
-                    view == "graves",
-                    (plan.fixtures.iter()).find(|f| f.kind == FixtureKind::Grave),
-                ) {
-                    // The burial ground, from the feet of its first grave.
-                    let (ex, ez) = (f.x - f.yaw.cos() * 4.0, f.z - f.yaw.sin() * 4.0);
+                } else if let Some([x, z, yaw]) = small_thing(&plan, &view) {
+                    // From close by, on the side it looks at.
+                    let (ex, ez) = (x - yaw.cos() * 3.2, z - yaw.sin() * 3.2);
                     scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
-                    scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 0.3, f.z as f32);
+                    scene.at = Vec3::new(x as f32, height(x, z) as f32 + 0.6, z as f32);
                 } else if view == "home" {
                     // In front of a home's door: a hill home in a halfling village.
                     // In a coastal town: the first house with an arcade.
