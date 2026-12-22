@@ -2302,6 +2302,15 @@ check.run().assert_clean(); // panics with what hangs, where, and how far from t
 Bodies within 2 cm hold each other (`Options::touch`), and a body within
 6 cm of the ground stands on it (`Options::ground`); see `engine::floating`.
 
+**Finding faces seen from behind:** solid things are drawn from the front
+only, so a wall without a back or a roof without a ceiling is not there for
+someone who walks round it. `world.eyes_round(feet, 1.6, 25.0, 48, seed)`
+walks from a person's feet, round corners and through open doors, and
+`world.find_seen_from_behind(&scan, &eyes, &Options::default())` lists what
+each line of sight from those eyes meets first from behind: where, how much
+of the view it fills, and the eye that sees it best (for a picture). In a
+test, with no window: `engine::behind::find` over `zfight::triangles`.
+
 ### Sound
 
 Sounds are placed in the world: they come from their direction, get

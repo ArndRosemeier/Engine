@@ -1,6 +1,7 @@
 //! What lies inside something solid, where nobody can look: for the finders
 //! of faults ([`crate::zfight`]), which would otherwise list faces pressed
-//! against a floor or built into a wall.
+//! against a floor or built into a wall. The same tree tells what a line of
+//! sight meets first ([`crate::behind`]).
 
 use crate::zfight::Tri;
 use glam::{DVec3, Vec3};
@@ -20,18 +21,32 @@ enum Kind {
     Halves { left: Box<Node>, right: Box<Node> },
 }
 
+/// A triangle's corners, and its place in the list it came from.
+type Face = ([Vec3; 3], u32);
+
+/// What a line of sight meets first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Met {
+    /// How far along the line (m, for a direction of length 1).
+    pub distance: f32,
+    /// Index of the triangle in the list the tree was made from.
+    pub tri: usize,
+    /// The line comes from behind the face.
+    pub back: bool,
+}
+
 /// The triangles of a scene, ready to ask whether a place is inside a solid.
 pub(crate) struct Solids {
     origin: DVec3,
-    tris: Vec<[Vec3; 3]>,
+    tris: Vec<Face>,
     root: Option<Node>,
 }
 
 impl Solids {
     pub fn new(tris: &[Tri]) -> Self {
         let origin = tris.first().map_or(DVec3::ZERO, |t| t.p[0]);
-        let mut tris: Vec<[Vec3; 3]> = (tris.iter())
-            .map(|t| t.p.map(|p| (p - origin).as_vec3()))
+        let mut tris: Vec<Face> = (tris.iter().zip(0..))
+            .map(|(t, k)| (t.p.map(|p| (p - origin).as_vec3()), k))
             .collect();
         let root = (!tris.is_empty()).then(|| build(&mut tris, 0));
         Self { origin, tris, root }
@@ -60,56 +75,101 @@ impl Solids {
 
     /// How many more shapes a line leaves than it enters.
     fn leaves(&self, from: Vec3, dir: Vec3) -> i32 {
-        let Some(root) = &self.root else { return 0 };
-        let inv = dir.recip();
         let mut count = 0;
+        self.along(from, dir, f32::INFINITY, |_, _, back| {
+            count += if back { 1 } else { -1 };
+            f32::INFINITY
+        });
+        count
+    }
+
+    /// The first face a line of sight from `at` meets within `reach` metres.
+    /// Of two faces back to back in one place it is the one facing `at`,
+    /// which is the one drawn.
+    pub fn first(&self, at: DVec3, dir: Vec3, reach: f32) -> Option<Met> {
+        /// Two sides of one sheet are no farther apart than this (m).
+        const SHEET: f32 = 0.002;
+        let mut best: Option<Met> = None;
+        self.along(
+            (at - self.origin).as_vec3(),
+            dir,
+            reach,
+            |distance, tri, back| {
+                let nearer = best.is_none_or(|b| match (b.back, back) {
+                    (true, false) => distance <= b.distance + SHEET,
+                    (false, true) => distance < b.distance - SHEET,
+                    _ => distance < b.distance,
+                });
+                if nearer {
+                    best = Some(Met {
+                        distance,
+                        tri: tri as usize,
+                        back,
+                    });
+                }
+                best.map_or(reach, |b| b.distance + SHEET)
+            },
+        );
+        best
+    }
+
+    /// Calls `met` with every triangle a line passes within `reach`: how far
+    /// along, which one, and whether through its back. `met` says how far to
+    /// look from then on.
+    fn along(
+        &self,
+        from: Vec3,
+        dir: Vec3,
+        mut reach: f32,
+        mut met: impl FnMut(f32, u32, bool) -> f32,
+    ) {
+        let Some(root) = &self.root else { return };
+        let inv = dir.recip();
         let mut open = vec![root];
         while let Some(node) = open.pop() {
             let (a, b) = ((node.lo - from) * inv, (node.hi - from) * inv);
-            if a.max(b).min_element() < a.min(b).max_element().max(0.0) {
+            let enter = a.min(b).max_element().max(0.0);
+            if a.max(b).min_element() < enter || enter > reach {
                 continue;
             }
             match &node.kind {
                 Kind::Halves { left, right } => open.extend([&**left, &**right]),
                 Kind::Leaf { start, end } => {
-                    for t in &self.tris[*start as usize..*end as usize] {
-                        count += crossing(from, dir, t);
+                    for (t, k) in &self.tris[*start as usize..*end as usize] {
+                        if let Some((far, back)) = crossing(from, dir, t) {
+                            if far <= reach {
+                                reach = met(far, *k, back);
+                            }
+                        }
                     }
                 }
             }
         }
-        count
     }
 }
 
-/// 1 where the line passes through the back of a triangle (it comes out of a
-/// shape), -1 through its front, 0 where it misses.
-fn crossing(from: Vec3, dir: Vec3, [a, b, c]: &[Vec3; 3]) -> i32 {
+/// How far along a line passes through a triangle, and whether through its
+/// back (it comes out of a shape); `None` where it misses.
+fn crossing(from: Vec3, dir: Vec3, [a, b, c]: &[Vec3; 3]) -> Option<(f32, bool)> {
     let (ab, ac) = (*b - *a, *c - *a);
     let p = dir.cross(ac);
     let det = ab.dot(p);
     if det.abs() < 1e-12 {
-        return 0;
+        return None;
     }
     let s = from - *a;
     let u = s.dot(p) / det;
     let q = s.cross(ab);
     let v = dir.dot(q) / det;
     let t = ac.dot(q) / det;
-    if u < 0.0 || v < 0.0 || u + v > 1.0 || t <= 0.0 {
-        return 0;
-    }
-    if det > 0.0 {
-        -1
-    } else {
-        1
-    }
+    let hit = u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0;
+    hit.then_some((t, det < 0.0))
 }
 
-fn build(tris: &mut [[Vec3; 3]], start: usize) -> Node {
+fn build(tris: &mut [Face], start: usize) -> Node {
     let (lo, hi) = tris
         .iter()
-        .flatten()
+        .flat_map(|(t, _)| t)
         .fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
             (lo.min(*p), hi.max(*p))
         });
@@ -129,7 +189,7 @@ fn build(tris: &mut [[Vec3; 3]], start: usize) -> Node {
         .max_by(|a, b| size[*a].total_cmp(&size[*b]))
         .unwrap_or(0);
     let half = tris.len() / 2;
-    let middle = |t: &[Vec3; 3]| t[0][axis] + t[1][axis] + t[2][axis];
+    let middle = |(t, _): &Face| t[0][axis] + t[1][axis] + t[2][axis];
     tris.select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
     let (l, r) = tris.split_at_mut(half);
     let (left, right) = if half > 4096 {

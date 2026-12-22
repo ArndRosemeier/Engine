@@ -103,6 +103,8 @@ mod world_sim;
 #[path = "world_sky.rs"]
 mod world_sky;
 pub use world_sky::{RainBreach, RainBreachId};
+#[path = "world_behind.rs"]
+mod world_behind;
 #[path = "world_floating.rs"]
 mod world_floating;
 #[path = "world_scan.rs"]
