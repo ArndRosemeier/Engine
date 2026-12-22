@@ -57,7 +57,14 @@ pub struct Room {
     pub rotation: Quat,
     /// Whether its walls hold lamplight ([`Room::walled`]).
     pub walled: bool,
+    /// Whether nothing shows behind its box ([`Room::roomier_than_it_looks`]).
+    pub hides: bool,
 }
+
+/// How far outside its box a point still counts as in the room (m). Someone
+/// who stands on the floor has their origin exactly on the box's face, and
+/// rounding puts them on either side of it.
+const AT_THE_FACE: f32 = 0.01;
 
 impl Room {
     pub fn new(center: impl Into<Vec3>, half: impl Into<Vec3>) -> Self {
@@ -66,6 +73,7 @@ impl Room {
             half: half.into(),
             rotation: Quat::IDENTITY,
             walled: false,
+            hides: true,
         }
     }
 
@@ -82,15 +90,24 @@ impl Room {
         self
     }
 
+    /// Its box is bigger than what one sees of it, so it hides nothing
+    /// behind it. For a house open to its pitched roof: a box up to the ridge
+    /// holds a camera under the rafters, but its upper corners stand in the
+    /// open air beside the roof.
+    pub fn roomier_than_it_looks(mut self) -> Self {
+        self.hides = false;
+        self
+    }
+
     pub fn rotated(mut self, rotation: Quat) -> Self {
         self.rotation = rotation.normalize();
         self
     }
 
-    /// Is `p` inside the box?
+    /// Is `p` inside the box? A point on its face is.
     pub fn contains(&self, p: Vec3) -> bool {
         let l = self.rotation.inverse() * (p - self.center);
-        l.abs().cmple(self.half).all()
+        l.abs().cmple(self.half + Vec3::splat(AT_THE_FACE)).all()
     }
 
     pub fn volume(&self) -> f32 {
@@ -508,6 +525,9 @@ impl Occluders {
         ];
         for (i, r) in rooms.rooms.iter().enumerate() {
             let Some((room, _)) = r else { continue };
+            if !room.hides {
+                continue;
+            }
             let owner = rooms.owner_of(i);
             let mut pts = [(Vec2::ZERO, 0.0f32); 8];
             let mut ok = true;
@@ -715,6 +735,41 @@ mod tests {
             "a back window faces away"
         );
         let _ = back;
+    }
+
+    /// A room up to the ridge of a pitched roof holds the eye under the
+    /// rafters without hiding the house seen past the slope.
+    #[test]
+    fn a_room_under_a_pitched_roof_hides_nothing_behind_it() {
+        let gable = Room::new((0.0, 2.0, 0.0), (4.0, 2.0, 3.0));
+        for (room, shows) in [(gable, false), (gable.roomier_than_it_looks(), true)] {
+            let mut r = Rooms::new();
+            let near = r.add_room(room, Some(1));
+            let far = r.add_room(Room::new((0.0, 1.5, 12.0), (4.0, 1.5, 3.0)), Some(2));
+            r.add_opening(
+                Opening::rect(far, None, Vec3::new(0.0, 1.0, 9.0), Vec3::Z, 1.5, 1.2),
+                true,
+                None,
+            )
+            .unwrap();
+            let cam = Camera::look_at((0.0, 1.6, -12.0), (0.0, 1.6, 12.0));
+            let seen = r.visibility(cam.eye(), vp(&cam));
+            assert_eq!(seen[far.0 as usize], shows);
+            assert_eq!(r.room_at(Vec3::new(0.0, 3.9, 0.0)), Some(near));
+        }
+    }
+
+    /// Feet exactly on a floor, at any height and turn, far from the origin.
+    #[test]
+    fn someone_standing_on_the_floor_is_in_the_room() {
+        for i in 0..200 {
+            let t = i as f32;
+            let floor = Vec3::new(3000.0 + t * 7.31, 80.0 + t * 0.377, -5000.0 + t * 3.17);
+            let room = Room::new(floor + Vec3::Y * 1.27, (2.05, 1.27, 1.6))
+                .rotated(Quat::from_rotation_y(t * 0.13));
+            assert!(room.contains(floor), "at {floor}");
+            assert!(!room.contains(floor - Vec3::Y * 0.05));
+        }
     }
 
     #[test]

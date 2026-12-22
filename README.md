@@ -1014,7 +1014,11 @@ offset, a centred mesh and a small-detail flag for each part. Prepare
 the parts on a worker and transform the offset by the original placement.
 Make the room of a house `Room::new(..).walled()`, reaching to the outside of its
 walls: a lamp in it that casts no shadows then lights nothing beyond them, so
-the hearth does not shine through the wall onto the street.
+the hearth does not shine through the wall onto the street. A house open to
+its pitched roof takes a box up to the ridge and `.roomier_than_it_looks()`:
+the camera under the rafters is then in the room, and the box's empty upper
+corners hide nothing behind them. Give a room only the openings one can really
+look through: a window with a solid wall behind its panes is none.
 
 **Reflections:** glossy surfaces (chrome, glass, wet streets, polished
 floors) reflect what is around them. Screen-space reflections are on by
