@@ -2250,6 +2250,31 @@ Fix an overlap by lifting the face a centimetre or cutting the hidden one away.
 Faces closer than 4 mm count (`Options::gap`); see `engine::zfight` and
 `examples/zfight`.
 
+**Finding things that hang in the air:** run any app with
+`ENGINE_FLOATING=1` (or a radius in metres, `all` for everything) and
+whatever touches neither the ground nor anything that stands on it is
+marked with a cyan post and listed in the console: a stone beside its
+wall, a lamp off its bracket, a rock over a dip. A mesh that stands once is
+looked at piece by piece, so one loose plank in a big building shows; a
+copy of an instanced model counts as one thing. In code:
+`world.show_floating()`, or `world.find_floating()` for a `FloatReport`
+without posts. The ground is the height field and the voxel terrain; a
+game with ground of its own passes it in `FloatScan::ground`. Say what is
+up there on purpose with `world.set_airborne(id, true)` (a bird, a hovering
+stone; the engine's critters are). Shining
+things (flames, runes) are listed apart and never make a report unclean.
+In a test, with no window:
+
+```rust
+let mut check = FloatCheck::on_level(0.0); // the ground is y = 0
+check.add("cart", &cart_mesh, Place::default());
+check.add("lantern", &lantern_mesh, Place::new(0.4, 1.2, 0.0));
+check.run().assert_clean(); // panics with what hangs, where, and how far from the nearest thing
+```
+
+Bodies within 2 cm hold each other (`Options::touch`), and a body within
+6 cm of the ground stands on it (`Options::ground`); see `engine::floating`.
+
 ### Sound
 
 Sounds are placed in the world: they come from their direction, get
@@ -3062,6 +3087,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_PIPELINE_CACHE=0` | Do not keep a pipeline cache on disk (`ENGINE_PIPELINE_CACHE_DIR=<dir>` moves it) |
 | `ENGINE_WHATS_NEW=1` | Keep the "What's new" button in screenshot runs (`open` also opens the list) |
 | `ENGINE_ZFIGHT=1` | Find z-fighting around the camera (250 m; a number sets the radius, `all` scans everything), mark it with magenta posts and print where it is |
+| `ENGINE_FLOATING=1` | Find things that hang in the air around the camera (100 m; a number sets the radius, `all` scans everything), mark them with cyan posts and print where they are |
 
 The examples add their own (listed at the top of each `main.rs`).
 

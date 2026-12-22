@@ -1138,6 +1138,7 @@ impl Critters {
             // Wings and birds are not ground: feet never stand on them, and
             // their flight every frame must not make feet look again.
             world.set_walkable(id, false);
+            world.set_airborne(id, true)?;
             Ok(id)
         };
         let frame_angle = |f: usize| if f == FOLDED { 1.45 } else { beat_angle(f) };

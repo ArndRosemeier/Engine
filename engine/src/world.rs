@@ -100,6 +100,10 @@ mod world_sim;
 #[path = "world_sky.rs"]
 mod world_sky;
 pub use world_sky::{RainBreach, RainBreachId};
+#[path = "world_floating.rs"]
+mod world_floating;
+#[path = "world_scan.rs"]
+mod world_scan;
 #[path = "world_screen_view.rs"]
 mod world_screen_view;
 #[path = "world_solids.rs"]
@@ -116,6 +120,7 @@ pub(crate) mod world_verify;
 #[path = "world_zfight.rs"]
 mod world_zfight;
 pub use nav::{NavAgent, NavSettings, NavStats, NavStatus};
+pub use world_floating::FloatScan;
 pub use world_zfight::{WorldScan, MAX_Z_FIGHTING_MARKS};
 
 /// Opaque handle to a spawned entity. Saves can hold it; after loading,
@@ -1352,6 +1357,7 @@ pub struct World {
     unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
     zfight: world_zfight::ZFightState,
+    floating: world_floating::FloatState,
     /// [`Self::check`] and [`Self::report`] results for verify runs.
     verify: world_verify::VerifyLog,
     /// Game data on entities: see [`World::insert`].
@@ -1621,6 +1627,7 @@ impl Default for World {
             unseen: Default::default(),
             unseen_rev: 0,
             zfight: Default::default(),
+            floating: Default::default(),
             verify: Default::default(),
             components: Default::default(),
             settings: Default::default(),
