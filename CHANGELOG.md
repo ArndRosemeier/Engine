@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.465 (2026-12-22)
+
+- Spells keep their places: an effect whose target or caster leaves the world stays where they were last (it used to jump to the middle of the world) and its status look ends; a bolt lands on a target that ran (it used to land half way)
+- No more swallowed errors: a layer of an effect that cannot be shown is told once and fails a verify run (`fx_player().lost_layers()`); a save whose character lost a clip or a bone is refused with its name
+
 ## 0.464 (2026-12-22)
 
 - The shape of the generated land is written once in the shaders: the ground, its shadow and its grass had a copy each. A new copy stops the build, because the guard now reads shader code too.

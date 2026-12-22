@@ -2681,6 +2681,56 @@ mod save_load {
     }
 
     #[test]
+    #[ignore = "full"]
+    fn a_save_whose_character_lost_a_clip_or_a_bone_is_refused() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../examples/model_viewer/assets/character.glb"
+        );
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples");
+        let model = crate::AnimatedModel::load_with(
+            path,
+            examples,
+            &crate::limits::EngineLimits::default(),
+        )
+        .unwrap();
+        let with = |model: &crate::AnimatedModel| {
+            let mut world = World::default();
+            let mut p = Prefab::new("hero");
+            p.model(
+                "body",
+                std::sync::Arc::new(model.clone()),
+                Place::default(),
+                None,
+            );
+            world.register_prefab(p).unwrap();
+            world
+        };
+        let mut world = with(&model);
+        let hero = world.spawn_named("hero", Place::default()).unwrap();
+        let bone = model.skeleton.joint_names[1].clone();
+        let lamp = world
+            .add_lamp(Lamp::point(Vec3::ZERO, Color::WHITE, 1.0, 2.0))
+            .unwrap();
+        world
+            .attach_lamp_to_bone(lamp, hero.part("body").unwrap(), &bone, Vec3::ZERO)
+            .unwrap();
+        let bytes = world.save_to_bytes(&0).unwrap();
+        with(&model).load_from_bytes(&bytes).unwrap();
+
+        let mut other = model.clone();
+        other.skeleton.joint_names[1] = "another".into();
+        let e = with(&other).load_from_bytes(&bytes).unwrap_err();
+        assert!(e.to_string().contains(&bone), "{e}");
+        let mut other = model.clone();
+        for clip in &mut other.clips {
+            clip.name = format!("{} 2", clip.name);
+        }
+        let e = with(&other).load_from_bytes(&bytes).unwrap_err();
+        assert!(e.to_string().contains("clip"), "{e}");
+    }
+
+    #[test]
     fn parts_destroyed_before_saving_stay_destroyed() {
         let mut world = fresh();
         let a = world
