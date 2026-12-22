@@ -1,10 +1,10 @@
 //! Prepare voxel ground before contact. Only Physics::update_ground inserts
 //! colliders, in the same order and on the same step as without prefetch.
 use super::{ground_mesh, ColliderBuilder, Tile};
+use crate::fast_map::{HashMap, HashSet};
 use crate::parallel::{frame_map_vec, Beside};
 use crate::volume::{CollisionRegion, Volume};
 use glam::IVec3;
-use std::collections::{HashMap, HashSet};
 
 type Built = Option<ColliderBuilder>;
 
@@ -116,7 +116,7 @@ fn prepared_ground_is_reused_and_an_edit_wins() {
     v.generate_chunks(&[key], |p| 4.5 - p.y);
     let mut ahead = GroundAhead::new();
     for edit in [false, true] {
-        ahead.prepare(&v, HashSet::from([key]), &HashMap::new());
+        ahead.prepare(&v, HashSet::from_iter([key]), &HashMap::default());
         let start = std::time::Instant::now();
         while !ahead.tiles.poll(&key) {
             assert!(start.elapsed().as_secs() < 5);

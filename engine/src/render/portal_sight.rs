@@ -11,8 +11,8 @@
 //! or two later; one that leaves the view or was not asked about counts as
 //! seen. `ENGINE_PORTAL_OCCLUSION=0` draws every far side, to compare.
 
+use crate::fast_map::HashMap;
 use crate::world::EntityId;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -89,7 +89,7 @@ impl PortalSight {
             writing: None,
             pending: None,
             asked: Vec::new(),
-            hidden: HashMap::new(),
+            hidden: HashMap::default(),
         }
     }
 

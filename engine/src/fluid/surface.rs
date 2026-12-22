@@ -5,10 +5,10 @@
 use super::sim::Sim;
 use crate::color::Color;
 use crate::error::EngineResult;
+use crate::fast_map::HashMap;
 use crate::marching_cubes::{triangulate_cell, CornerValues};
 use crate::mesh::{Mesh, PointId};
 use glam::{IVec3, UVec3, Vec3};
-use std::collections::HashMap;
 
 /// Density of a full cell (particles per cell); the surface sits at half.
 const FULL: f32 = 8.0;
@@ -169,7 +169,7 @@ pub(super) fn build(sim: &Sim, color: Color) -> EngineResult<Mesh> {
             }
         }
     }
-    let mut points: HashMap<IVec3, PointId> = HashMap::new();
+    let mut points: HashMap<IVec3, PointId> = HashMap::default();
     let key = |p: Vec3| (p * (1024.0 / h)).round().as_ivec3();
     for z in 0..n.z as i32 {
         for y in 0..n.y as i32 {

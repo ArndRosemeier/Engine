@@ -27,9 +27,10 @@
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use serde::{de::DeserializeOwned, Serialize};
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 type ToJson<T> = fn(&T) -> Result<serde_json::Value, serde_json::Error>;
 type FromJson<T> = fn(serde_json::Value) -> Result<T, serde_json::Error>;

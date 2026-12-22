@@ -5,8 +5,8 @@ use super::{
     pipeline::{lit_shader_source, MESH_BUFFERS},
     pipeline_cache, HDR_FORMAT,
 };
+use crate::fast_map::HashMap;
 use crate::{custom_material::CustomMaterialId, world::World};
-use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 /// Mutate only via Materials::sync. The renderer owns the device and layouts.

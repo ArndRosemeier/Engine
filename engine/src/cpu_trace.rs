@@ -2,7 +2,7 @@
 //! frame went (game update, each world tick, renderer sync and drawing),
 //! as average and worst milliseconds per frame, biggest first.
 
-use std::collections::HashMap;
+use crate::fast_map::HashMap;
 
 #[derive(Default)]
 pub(crate) struct CpuTrace {

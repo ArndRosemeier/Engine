@@ -1,11 +1,11 @@
 //! Gameplay-agnostic, lifecycle-owned procedural visual effects.
+use crate::fast_map::HashMap;
 use crate::{
     Color, EmitterId, EngineError, EngineResult, EntityId, Mesh, ParticleBlend, ParticleEmitter,
     ParticleForce, ParticleMode, ParticleShape, ParticleSilhouette, Place, RibbonId, RibbonProfile,
     RibbonStyle, SizeOverLife, SurfaceMaterial, World,
 };
 use glam::Vec3;
-use std::collections::HashMap;
 
 const MAX_ACTIVE_EFFECTS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -237,7 +237,7 @@ impl VfxSystem {
     pub fn new() -> Self {
         Self {
             next_handle: 1,
-            active: HashMap::new(),
+            active: HashMap::default(),
             paused: false,
         }
     }

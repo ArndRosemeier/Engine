@@ -17,10 +17,10 @@
 //! [`LoadingFrame`] with the time, the progress and the fade.
 
 use crate::color::Color;
+use crate::fast_map::HashMap;
 use crate::ui::UiFrame;
 use crate::ui_skin::UiSkin;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -285,7 +285,7 @@ fn run(
     // The skin's fonts from the first frame on (setting them later builds
     // the font atlas twice).
     skin.install_fonts(&ctx);
-    let textures = Rc::new(RefCell::new(HashMap::new()));
+    let textures = Rc::new(RefCell::new(HashMap::default()));
     let mut renderer = crate::ui_shader::renderer(&device, format);
     let mut free_next: Vec<egui::TextureId> = Vec::new();
     let started = Instant::now();

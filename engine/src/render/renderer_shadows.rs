@@ -124,7 +124,7 @@ impl Renderer {
         );
         // wgpu handles hash by their id, which never changes.
         #[allow(clippy::mutable_key_type)]
-        let mut index: HashMap<Key, usize> = HashMap::new();
+        let mut index: HashMap<Key, usize> = HashMap::default();
         let mut keys: Vec<Key> = Vec::new();
         let mut lists: Vec<Vec<DrawIndexedArgs>> = Vec::new();
         let mut rest: Vec<ShadowDraw> = Vec::new();
@@ -509,7 +509,7 @@ impl Renderer {
         let mut bundle_slots = slots.clone();
         let mut bundle_selections: Vec<ShadowCullSelection> = Vec::new();
         bundle_selections.append(&mut selections);
-        let mut static_compact: HashMap<usize, Vec<EntityId>> = HashMap::new();
+        let mut static_compact: HashMap<usize, Vec<EntityId>> = HashMap::default();
         for (i, fixed) in statics {
             bundle_slots.push(STATIC_SHADOW_SLOT + slots[i]);
             static_compact.insert(i, fixed.compact_batches.clone());

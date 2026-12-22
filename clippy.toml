@@ -1,0 +1,5 @@
+# One home for hash maps: engine/src/fast_map.rs says why.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "use engine::fast_map::HashMap (a quick hasher)" },
+    { path = "std::collections::HashSet", reason = "use engine::fast_map::HashSet (a quick hasher)" },
+]

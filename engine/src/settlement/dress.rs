@@ -178,7 +178,7 @@ fn yard_boundary(spans: &mut [YardSpan]) -> &[YardSpan] {
 /// crossing near a new one.
 #[derive(Default)]
 struct SpanGrid {
-    cells: std::collections::HashMap<(i64, i64), Vec<[f64; 4]>>,
+    cells: crate::fast_map::HashMap<(i64, i64), Vec<[f64; 4]>>,
 }
 
 impl SpanGrid {

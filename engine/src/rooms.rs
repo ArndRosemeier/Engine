@@ -218,8 +218,8 @@ pub(crate) struct Rooms {
     /// Rooms seen last frame (by index).
     pub visible: Vec<bool>,
     pub outside_hidden: bool,
-    pub exterior: std::collections::HashSet<crate::world::EntityId>,
-    pub lamps: std::collections::HashMap<crate::lamps::LampId, RoomId>,
+    pub exterior: crate::fast_map::HashSet<crate::world::EntityId>,
+    pub lamps: crate::fast_map::HashMap<crate::lamps::LampId, RoomId>,
     pub enabled: bool,
     pub computed: bool,
     /// Monotonic revision bumped whenever room visibility, room culling

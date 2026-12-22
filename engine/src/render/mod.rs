@@ -125,6 +125,7 @@ mod renderer_sync;
 
 use crate::camera::Camera;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::InstanceRaw;
 use crate::portal::{
     oblique_view_projection, portal_destination_clip, portal_render_camera, portal_view_camera,
@@ -153,7 +154,6 @@ use skinned::{
     create_skinned_pipelines, GpuSkinnedEntity, GpuSkinnedMesh, GpuSkinnedModel, SkinnedPipelines,
 };
 use sky_pipeline::{create_sky_pipelines, SkyPipelines, SkyUniforms};
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use terrain_pipeline::{
     build_terrain_material, create_terrain_pipelines, upload_texture, GpuTerrainMaterial,
@@ -747,7 +747,7 @@ impl MainCullSelection {
     fn none() -> Self {
         Self {
             ids: Vec::new(),
-            compacted: HashSet::new(),
+            compacted: HashSet::default(),
             occlusion: None,
             pack: None,
         }

@@ -439,7 +439,7 @@ fn icosphere(levels: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
         [9, 8, 1],
     ];
     for _ in 0..levels {
-        let mut mid = std::collections::HashMap::new();
+        let mut mid = crate::fast_map::HashMap::default();
         let mut midpoint = |a: u32, b: u32, verts: &mut Vec<Vec3>| {
             let key = (a.min(b), a.max(b));
             *mid.entry(key).or_insert_with(|| {

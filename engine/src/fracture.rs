@@ -6,9 +6,9 @@
 //! with a darker "inside" colour rather than hollow shells. Works on any
 //! closed mesh; open meshes still split, just without caps.
 
+use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, SurfaceMaterial};
 use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
-use std::collections::HashMap;
 
 /// One piece of a fractured mesh, centred on its own centroid.
 #[derive(Clone, Debug)]
@@ -142,7 +142,7 @@ fn key(p: Vec3) -> [i64; 3] {
 /// Join cut segments into closed loops.
 fn loops(segments: &[[Vec3; 2]]) -> Vec<Vec<Vec3>> {
     let mut points: Vec<Vec3> = Vec::new();
-    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut ids: HashMap<[i64; 3], usize> = HashMap::default();
     let mut id = |p: Vec3, points: &mut Vec<Vec3>| {
         *ids.entry(key(p)).or_insert_with(|| {
             points.push(p);

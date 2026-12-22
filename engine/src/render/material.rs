@@ -2,10 +2,10 @@
 //! occlusion-roughness-metallic and emissive maps, with a small uniform of
 //! factors. One bind group per set, shared by the static and skinned shaders.
 
+use crate::fast_map::HashMap;
 use crate::mesh::{AlbedoMap, MaterialMaps};
 use crate::render::gpu_kit as kit;
 use bytemuck::{Pod, Zeroable};
-use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use wgpu::util::DeviceExt;
 
@@ -429,75 +429,76 @@ const COLOR_MIP_ALPHA_KEEP: f32 = 0.45;
 const LIMIT_COVERAGE_CUTOFF: u8 = 77;
 
 fn next_mip(w: u32, h: u32, src: &[u8], kind: MapKind) -> (u32, u32, Vec<u8>) {
-    static TO_LINEAR: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
-    let to_lin = TO_LINEAR.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as u8)));
+    /// Each byte as light (sRGB) and as a share of 255.
+    static OF_BYTE: std::sync::OnceLock<([f32; 256], [f32; 256])> = std::sync::OnceLock::new();
+    let (light, share) = OF_BYTE.get_or_init(|| {
+        (
+            std::array::from_fn(|i| srgb_to_linear(i as u8)),
+            std::array::from_fn(|i| i as f32 / 255.0),
+        )
+    });
     let (w, h) = (w as usize, h as usize);
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let texels = &src.as_chunks::<4>().0[..w * h];
     let mut out = vec![0u8; nw * nh * 4];
-    for y in 0..nh {
-        for x in 0..nw {
-            let o = (y * nw + x) * 4;
-            if kind == MapKind::Color {
-                let mut rgb_w = [0.0f32; 3];
-                let mut rgb_raw = [0.0f32; 3];
-                let mut a_sum = 0.0f32;
-                let mut a_max = 0.0f32;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let sx = (x * 2 + dx).min(w - 1);
-                    let sy = (y * 2 + dy).min(h - 1);
-                    let i = (sy * w + sx) * 4;
-                    let a = src[i + 3] as f32 / 255.0;
-                    a_sum += a;
-                    a_max = a_max.max(a);
-                    for c in 0..3 {
-                        let lin = to_lin[src[i + c] as usize];
-                        rgb_w[c] += lin * a;
-                        rgb_raw[c] += lin;
+    for (y, line) in out.chunks_exact_mut(nw * 4).enumerate() {
+        let row = |y: usize| &texels[y.min(h - 1) * w..][..w];
+        let (top, low) = (row(y * 2), row(y * 2 + 1));
+        for (x, texel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (left, right) = (x * 2, (x * 2 + 1).min(w - 1));
+            let four = [top[left], top[right], low[left], low[right]];
+            *texel = match kind {
+                MapKind::Color => mixed_color(&four, light, share),
+                MapKind::Data | MapKind::Normal => {
+                    let mut mean = [0.0f32; 4];
+                    for t in four {
+                        for c in 0..4 {
+                            mean[c] += share[t[c] as usize];
+                        }
                     }
-                }
-                for c in 0..3 {
-                    let lin = if a_sum > 1e-5 {
-                        rgb_w[c] / a_sum
+                    let [x, y, z, w] = mean.map(|sum| sum / 4.0);
+                    let xyz = if kind == MapKind::Normal {
+                        let n = glam::Vec3::new(x, y, z) * 2.0 - glam::Vec3::ONE;
+                        let n = n.try_normalize().unwrap_or(glam::Vec3::Z);
+                        n.to_array().map(|v| v * 0.5 + 0.5)
                     } else {
-                        rgb_raw[c] * 0.25
+                        [x, y, z]
                     };
-                    out[o + c] = linear_to_srgb(lin);
+                    [xyz[0], xyz[1], xyz[2], w].map(|v| (v * 255.0 + 0.5) as u8)
                 }
-                let avg_a = a_sum * 0.25;
-                let cov_a = avg_a + ((avg_a * a_max).sqrt() - avg_a) * COLOR_MIP_ALPHA_KEEP;
-                out[o + 3] = (cov_a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                continue;
-            }
-            let mut acc = [0.0f32; 4];
-            let mut count = 0.0;
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let sx = (x * 2 + dx).min(w - 1);
-                let sy = (y * 2 + dy).min(h - 1);
-                let i = (sy * w + sx) * 4;
-                for c in 0..4 {
-                    acc[c] += src[i + c] as f32 / 255.0;
-                }
-                count += 1.0;
-            }
-            match kind {
-                MapKind::Color => unreachable!(),
-                MapKind::Data => {
-                    for c in 0..3 {
-                        out[o + c] = (acc[c] / count * 255.0 + 0.5) as u8;
-                    }
-                }
-                MapKind::Normal => {
-                    let n = glam::Vec3::new(acc[0], acc[1], acc[2]) / count * 2.0 - glam::Vec3::ONE;
-                    let n = n.try_normalize().unwrap_or(glam::Vec3::Z);
-                    for c in 0..3 {
-                        out[o + c] = ((n[c] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
-                    }
-                }
-            }
-            out[o + 3] = (acc[3] / count * 255.0 + 0.5) as u8;
+            };
         }
     }
     (nw as u32, nh as u32, out)
+}
+
+/// Four texels of a colour map as one: the light of each counts by its
+/// opacity. `light` and `share` are what each byte stands for.
+fn mixed_color(four: &[[u8; 4]; 4], light: &[f32; 256], share: &[f32; 256]) -> [u8; 4] {
+    let mut rgb_w = [0.0f32; 3];
+    let mut rgb_raw = [0.0f32; 3];
+    let mut a_sum = 0.0f32;
+    let mut a_max = 0.0f32;
+    for t in four {
+        let a = share[t[3] as usize];
+        a_sum += a;
+        a_max = a_max.max(a);
+        for c in 0..3 {
+            let lin = light[t[c] as usize];
+            rgb_w[c] += lin * a;
+            rgb_raw[c] += lin;
+        }
+    }
+    let [r, g, b] = std::array::from_fn(|c| {
+        linear_to_srgb(if a_sum > 1e-5 {
+            rgb_w[c] / a_sum
+        } else {
+            rgb_raw[c] * 0.25
+        })
+    });
+    let avg_a = a_sum * 0.25;
+    let cov_a = avg_a + ((avg_a * a_max).sqrt() - avg_a) * COLOR_MIP_ALPHA_KEEP;
+    [r, g, b, (cov_a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
 }
 
 /// Coverage fraction of texels with alpha `>= 0.3` when a map has mixed alpha

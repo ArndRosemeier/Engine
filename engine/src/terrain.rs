@@ -1,13 +1,14 @@
 //! Infinite heightfield terrain (hills + lakes). No caves — use [`crate::volume`] for those.
 
 use crate::color::{rgb, rgba, Color};
+use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::proc::Noise;
 use crate::surface::WATER_CLEARANCE;
 use crate::world::World;
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
@@ -291,8 +292,8 @@ impl TerrainStream {
             // Keep workers busy without flooding the GPU upload path.
             max_jobs_per_frame: 6,
             max_uploads_per_frame: 2,
-            loaded: HashMap::new(),
-            inflight: HashSet::new(),
+            loaded: HashMap::default(),
+            inflight: HashSet::default(),
             ready_queue: VecDeque::new(),
             tx,
             rx,
@@ -329,7 +330,7 @@ impl TerrainStream {
         let center = self.terrain.chunk_key_for(focus.x, focus.z);
         let center_key = (center.x, center.z);
         let r = self.radius;
-        let mut desired = HashSet::new();
+        let mut desired = HashSet::default();
         for dz in -r..=r {
             for dx in -r..=r {
                 desired.insert((center.x + dx, center.z + dz));

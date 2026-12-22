@@ -23,13 +23,13 @@
 //! [`World::add_body`]: crate::world::World::add_body
 
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
 use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld as RapierWorld, QueryFilter, Ray,
     RigidBodyBuilder, RigidBodyHandle, TriMeshFlags,
 };
-use std::collections::{HashMap, HashSet};
 
 /// Water: 1000 kg per cubic metre. Densities in this module are relative to it.
 const WATER_KG_M3: f32 = 1000.0;
@@ -630,9 +630,9 @@ impl Physics {
         Self {
             world,
             settings,
-            bodies: HashMap::new(),
+            bodies: HashMap::default(),
             sinking: Vec::new(),
-            tiles: HashMap::new(),
+            tiles: HashMap::default(),
             ahead: physics_ground::GroundAhead::new(),
             source: GroundSource::None,
             plane: None,
@@ -640,16 +640,16 @@ impl Physics {
             clock: 0.0,
             accumulator: 0.0,
             impacts: Vec::new(),
-            statics: HashMap::new(),
-            ragdolls: HashMap::new(),
+            statics: HashMap::default(),
+            ragdolls: HashMap::default(),
             alpha: 1.0,
-            triggers: HashMap::new(),
+            triggers: HashMap::default(),
             trigger_events: Vec::new(),
-            joints: HashMap::new(),
+            joints: HashMap::default(),
             next_joint: 0,
-            characters: HashMap::new(),
+            characters: HashMap::default(),
             field: None,
-            solid_colliders: HashMap::new(),
+            solid_colliders: HashMap::default(),
             body_ids: Vec::new(),
             moving_bodies: Vec::new(),
             dynamic_bodies: Vec::new(),
@@ -1717,8 +1717,8 @@ impl Physics {
     /// Tile keys overlapping each dynamic body's reach for the next step.
     fn needed_tiles(&self, tile_m: f32, three_d: bool) -> (HashSet<IVec3>, HashSet<IVec3>) {
         let h = 1.0 / self.settings.steps_per_second;
-        let mut out = HashSet::new();
-        let mut near = HashSet::new();
+        let mut out = HashSet::default();
+        let mut near = HashSet::default();
         let ragdoll_parts = self.ragdoll_handles();
         let characters = self.character_handles();
         let handles = self
@@ -2084,7 +2084,7 @@ impl PhysicsWorld {
     pub fn new() -> Self {
         Self {
             inner: Physics::new(),
-            transforms: HashMap::new(),
+            transforms: HashMap::default(),
             next: 1,
             heights: None,
             voxels: None,
@@ -2566,7 +2566,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 4.0, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 4.0, &mut tf);
         let y = tf[&id].w_axis.y;
         assert!((y - 0.5).abs() < 0.03, "rest height {y}");
@@ -2576,7 +2576,7 @@ mod tests {
     #[test]
     fn boxes_stack_instead_of_passing_through_each_other() {
         let mut p = Physics::new();
-        let mut tf = HashMap::new();
+        let mut tf = HashMap::default();
         for i in 0..3 {
             let id = EntityId::test(10 + i);
             let m = Mat4::from_translation(Vec3::new(0.0, 0.6 + i as f32 * 1.1, 0.0));
@@ -2596,7 +2596,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.5, &mut tf);
         tf.insert(id, Mat4::from_translation(Vec3::new(10.0, 3.0, 0.0)));
         run(&mut p, 2.0, &mut tf);
@@ -2614,7 +2614,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.3, &mut tf);
         let mass = p.mass(id).unwrap();
         assert!(
@@ -2643,7 +2643,7 @@ mod tests {
         )
         .unwrap();
         let mut gone = false;
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         for _ in 0..400 {
             let r = p.tick(1.0 / 120.0, &none(), |id| tf.get(&id).copied());
             for (id, m) in r.moved {
@@ -2662,7 +2662,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.1, &mut tf);
         let hit = p
             .cast_ray(Vec3::new(0.0, 5.0, 0.0), -Vec3::Y, 10.0)

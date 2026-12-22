@@ -187,7 +187,7 @@ pub struct LensGpu {
     /// Cached depth-only view of the scene depth texture (cleared on resize).
     depth_view: Option<wgpu::TextureView>,
     /// Cached bind groups keyed by [`LensSource`] (cleared on resize).
-    binds: std::collections::HashMap<LensSource, wgpu::BindGroup>,
+    binds: crate::fast_map::HashMap<LensSource, wgpu::BindGroup>,
     /// Generation bumped whenever `spare` textures are recreated or dropped.
     generation: u64,
     /// Last frame's unjittered view-projection, for the camera's blur.
@@ -288,7 +288,7 @@ impl LensGpu {
             spare: [None, None],
             spare_size: (0, 0),
             depth_view: None,
-            binds: std::collections::HashMap::new(),
+            binds: crate::fast_map::HashMap::default(),
             generation: 0,
             prev_vp: None,
         }
@@ -418,7 +418,7 @@ impl LensGpu {
             let _ = self.ensure_spare(device, 1, w, h);
         }
 
-        let ensure_bind = |binds: &mut std::collections::HashMap<LensSource, wgpu::BindGroup>,
+        let ensure_bind = |binds: &mut crate::fast_map::HashMap<LensSource, wgpu::BindGroup>,
                            key: LensSource,
                            view: &wgpu::TextureView,
                            layout: &wgpu::BindGroupLayout,

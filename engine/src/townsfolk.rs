@@ -33,12 +33,12 @@
 use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::place::Place;
 use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife, Way};
 use crate::settlement::rng::{hash32, hash_to_float};
 use crate::world::{EntityId, World};
 use glam::Vec3;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A way people look and move: a dressed model with its clips.

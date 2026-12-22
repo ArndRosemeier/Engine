@@ -9,7 +9,7 @@
 //! [`ActorBody::player`] collides by default. Every other actor starts with
 //! collision off and opts in with [`ActorBody::with_collides`].
 
-use std::collections::{HashMap, HashSet};
+use crate::fast_map::{HashMap, HashSet};
 
 use crate::error::{EngineError, EngineResult};
 use crate::portal::SpaceId;
@@ -462,7 +462,7 @@ impl CollisionWorld {
     }
 
     fn nearby(&self, space: SpaceId, pos: GlobalXZ, radius: f64) -> Vec<StaticCollider> {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut out = Vec::new();
         for cell in aabb_cells((
             pos.x - radius,

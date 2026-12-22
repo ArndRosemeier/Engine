@@ -1,13 +1,13 @@
 //! Flatten each distinct glyph once per inscription, retaining counters
 //! (e.g. the two holes in B). Caps and walls use the same cleaned contours.
 use super::{layout, typeface, Inscription};
+use crate::fast_map::HashMap;
 use crate::{mesh::Mesh, Color, EngineError, EngineResult};
 use ab_glyph::{Font, Outline, OutlineCurve, Point};
 use clipper2_rust::{
     triangulate_64, union_subjects_64, FillRule, Paths64, Point64, TriangulateResult,
 };
 use glam::Vec2;
-use std::collections::HashMap;
 
 const GRID: f32 = 32.;
 
@@ -97,14 +97,14 @@ impl Die {
             Ok::<_, EngineError>(id)
         };
         // Build indexed pairs first so fronts, backs and returns meet exactly.
-        let mut pairs = HashMap::new();
+        let mut pairs = HashMap::default();
         for p in self
             .sides
             .iter()
             .flatten()
             .chain(self.caps.iter().flatten())
         {
-            if let std::collections::hash_map::Entry::Vacant(slot) = pairs.entry((p.x, p.y)) {
+            if let crate::fast_map::Entry::Vacant(slot) = pairs.entry((p.x, p.y)) {
                 slot.insert((vertex(*p, 0.)?, vertex(*p, depth)?));
             }
         }
@@ -135,9 +135,9 @@ pub(super) fn build(
     let f = typeface::font(area.font);
     let line = layout::fit(area, text, f)?;
     let mut mesh = Mesh::new();
-    let mut dies = HashMap::new();
+    let mut dies = HashMap::default();
     for (id, base) in line.glyphs {
-        if let std::collections::hash_map::Entry::Vacant(slot) = dies.entry(id.0) {
+        if let crate::fast_map::Entry::Vacant(slot) = dies.entry(id.0) {
             slot.insert(Die::new(f.outline(id).unwrap(), f.height_unscaled())?);
         }
         dies[&id.0].emit(&mut mesh, area, base, line.scale, depth, colour)?;

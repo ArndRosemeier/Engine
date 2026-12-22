@@ -4,8 +4,8 @@
 
 use super::ui::SkinUi;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions};
-use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct SkinState {
@@ -19,7 +19,7 @@ pub(crate) struct SkinState {
     pub prev: f32,
     pub drag: Option<Drag>,
     pub drop_done: bool,
-    pub warned: std::collections::HashSet<String>,
+    pub warned: crate::fast_map::HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -95,7 +95,7 @@ enum ImageSlot {
 
 /// Decoded images by path. Mutate only via SkinState::image and UiSkin::forget_decoded.
 pub(crate) type DecodedImages =
-    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, ImageRead>>>;
+    std::sync::Arc<std::sync::Mutex<crate::fast_map::HashMap<String, ImageRead>>>;
 
 /// An image file read and shrunk to its smaller copies, largest first:
 /// everything that takes time, done before the textures are made.

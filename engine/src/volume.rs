@@ -1,12 +1,12 @@
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::limits::EngineLimits;
 use crate::marching_cubes::{triangulate_cell, CornerValues};
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::{ensure_finite, ensure_finite3};
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Sample material: surface uncovered or built by an edit (bare earth/rock).
@@ -54,6 +54,29 @@ fn collision_overlap_samples_each_missing_corner_once() {
     let base = key.as_vec3() * CHUNK_SIZE as f32;
     v.ensure_bounds(base - Vec3::ONE, base + Vec3::splat(33.0));
     assert_eq!(mesh, v.collision_region(key).triangles());
+}
+
+#[test]
+fn a_ray_through_unloaded_air_asks_the_source_once_a_corner() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    struct Hill(AtomicUsize);
+    impl VolumeSource for Hill {
+        fn density(&self, p: Vec3) -> f32 {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            p.x * 0.3 - 4.0 - p.y
+        }
+    }
+    let source = Arc::new(Hill(AtomicUsize::new(0)));
+    let v = Volume::new(1.0).with_source(source.clone());
+    let hit = v.raycast(Vec3::new(0.0, 5.2, 0.4), Vec3::X, 60.0).unwrap();
+    assert!((hit.x - 9.2 / 0.3).abs() < 0.01, "{hit}");
+    // Eight corners for each of the 31 cells crossed, though the ray takes
+    // two steps in each and eight more to find the surface.
+    let reads = source.0.load(Ordering::Relaxed);
+    assert!(reads <= 8 * 32, "{reads} source reads");
 }
 
 #[derive(Clone, Debug)]
@@ -283,7 +306,7 @@ impl Volume {
         }
         Ok(Self {
             voxel_size,
-            chunks: HashMap::new(),
+            chunks: HashMap::default(),
             rev: 1,
             removed_rev: 0,
             removed_log: std::collections::VecDeque::new(),
@@ -768,7 +791,7 @@ impl Volume {
         // Weld on a grid far finer than a voxel: neighbouring cells compute the
         // same edge vertex with tiny float differences.
         let quant = 1024.0 / self.voxel_size;
-        let mut index: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        let mut index: HashMap<(i32, i32, i32), u32> = HashMap::default();
         let base = chunk_key * CHUNK_SIZE;
         let inside = 0..CHUNK_SIZE;
         // Adjacent overlap cells ask for the same corner up to eight times.
@@ -1110,15 +1133,32 @@ impl Volume {
 
     /// Trilinear density at a world position.
     pub fn sample(&self, p: Vec3) -> f32 {
+        self.sample_near(p, &mut None)
+    }
+
+    /// [`Self::sample`] for a walk of points close together: `cell` keeps
+    /// the last point's corners. Where nothing is loaded each corner asks
+    /// the source, whose ground may cost microseconds.
+    fn sample_near(&self, p: Vec3, cell: &mut Option<(IVec3, [f32; 8])>) -> f32 {
         let g = p / self.voxel_size;
         let base = g.floor();
         let f = g - base;
         let b = base.as_ivec3();
-        let c = |x: i32, y: i32, z: i32| self.corner(b + IVec3::new(x, y, z));
-        let x00 = c(0, 0, 0) + (c(1, 0, 0) - c(0, 0, 0)) * f.x;
-        let x10 = c(0, 1, 0) + (c(1, 1, 0) - c(0, 1, 0)) * f.x;
-        let x01 = c(0, 0, 1) + (c(1, 0, 1) - c(0, 0, 1)) * f.x;
-        let x11 = c(0, 1, 1) + (c(1, 1, 1) - c(0, 1, 1)) * f.x;
+        let c = match cell {
+            Some((at, c)) if *at == b => *c,
+            _ => {
+                let c = std::array::from_fn(|i| {
+                    let i = i as i32;
+                    self.corner(b + IVec3::new(i & 1, i >> 1 & 1, i >> 2))
+                });
+                *cell = Some((b, c));
+                c
+            }
+        };
+        let x00 = c[0] + (c[1] - c[0]) * f.x;
+        let x10 = c[2] + (c[3] - c[2]) * f.x;
+        let x01 = c[4] + (c[5] - c[4]) * f.x;
+        let x11 = c[6] + (c[7] - c[6]) * f.x;
         let y0 = x00 + (x10 - x00) * f.y;
         let y1 = x01 + (x11 - x01) * f.y;
         y0 + (y1 - y0) * f.z
@@ -1133,20 +1173,21 @@ impl Volume {
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Vec3> {
         let dir = dir.try_normalize()?;
         let step = self.voxel_size * 0.5;
+        let mut cell = None;
         let mut t = 0.0;
         let mut prev_t = 0.0;
-        if self.sample(origin) > 0.0 {
+        if self.sample_near(origin, &mut cell) > 0.0 {
             return Some(origin);
         }
         while t < max_dist {
             t = (t + step).min(max_dist);
-            let d = self.sample(origin + dir * t);
+            let d = self.sample_near(origin + dir * t, &mut cell);
             if d > 0.0 {
                 // Refine between the last empty and the first solid sample.
                 let (mut a, mut b) = (prev_t, t);
                 for _ in 0..8 {
                     let m = (a + b) * 0.5;
-                    if self.sample(origin + dir * m) > 0.0 {
+                    if self.sample_near(origin + dir * m, &mut cell) > 0.0 {
                         b = m;
                     } else {
                         a = m;
@@ -1406,7 +1447,7 @@ impl ChunkStreamer {
             radius_chunks,
             lod_near: 2.0,
             lod_far: 4.0,
-            loaded: HashSet::new(),
+            loaded: HashSet::default(),
         }
     }
 

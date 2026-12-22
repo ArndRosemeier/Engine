@@ -512,7 +512,7 @@ impl World {
             return;
         };
         // Everything not falling stays hidden in the falling mesh.
-        let set: std::collections::HashSet<u32> = elements.iter().map(|e| e.0).collect();
+        let set: crate::fast_map::HashSet<u32> = elements.iter().map(|e| e.0).collect();
         for i in 0..plan.len() as u32 {
             if !set.contains(&i) {
                 self.element_states.set(base + i, true);

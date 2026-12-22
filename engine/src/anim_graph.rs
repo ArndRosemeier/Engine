@@ -20,8 +20,9 @@
 use crate::anim::{AnimatedModel, Animator};
 use crate::anim_layers::LayerPlay;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::world::EntityId;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// One state: which clip plays, looping or once, and how fast.
@@ -634,8 +635,8 @@ impl AnimGraphRun {
         let mut run = Self {
             graph: Arc::new(graph),
             state,
-            values: HashMap::new(),
-            flags: HashMap::new(),
+            values: HashMap::default(),
+            flags: HashMap::default(),
             triggers: BTreeSet::new(),
             known,
             last_time: 0.0,

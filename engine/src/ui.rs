@@ -1,8 +1,8 @@
 //! Immediate-mode UI (egui) for modals, buttons, labels, and images.
 
+use crate::fast_map::HashMap;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, Vec2};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 pub use egui;
@@ -29,7 +29,10 @@ impl std::fmt::Debug for UiFrame {
 
 impl Default for UiFrame {
     fn default() -> Self {
-        Self::new(Context::default(), Rc::new(RefCell::new(HashMap::new())))
+        Self::new(
+            Context::default(),
+            Rc::new(RefCell::new(HashMap::default())),
+        )
     }
 }
 

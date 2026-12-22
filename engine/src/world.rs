@@ -5,6 +5,7 @@ use crate::collision::{ActorBody, ActorMove, CollisionWorld};
 use crate::color::Color;
 use crate::contact::ContactSnapshot;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::input::Input;
 use crate::limits::EngineLimits;
 use crate::lod::{LodId, LodLevel, LodSet};
@@ -25,7 +26,6 @@ use crate::texture::{
 };
 use crate::ui::UiFrame;
 use glam::{IVec3, Mat4, Vec2, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1282,7 +1282,7 @@ pub struct World {
     eye_adaptation_stops: f32,
     /// Custom materials the renderer has compiled and draws with (see
     /// [`World::materials_ready`]).
-    materials_compiled: std::collections::HashSet<crate::custom_material::CustomMaterialId>,
+    materials_compiled: crate::fast_map::HashSet<crate::custom_material::CustomMaterialId>,
     global_illumination: Option<GlobalIllumination>,
     /// Smooth destructible terrain, meshed by the renderer on the GPU.
     voxel_terrain: Option<crate::voxel_terrain::VoxelTerrain>,
@@ -1347,7 +1347,7 @@ pub struct World {
     ssr: Option<crate::reflections::ScreenSpaceReflections>,
     entity_rooms: HashMap<EntityId, crate::rooms::RoomId>,
     /// Entities drawn in no pass ([`World::set_unseen`]).
-    unseen: std::collections::HashSet<EntityId>,
+    unseen: crate::fast_map::HashSet<EntityId>,
     /// Bumped when `unseen` changes, so cached draw lists notice.
     unseen_rev: u64,
     /// Z-fighting markers and the `ENGINE_ZFIGHT` watcher.
@@ -1481,24 +1481,24 @@ impl Default for World {
             clear_color: Color::rgb(133, 184, 235),
             limits: EngineLimits::default(),
             next_id: 1,
-            entities: HashMap::new(),
+            entities: HashMap::default(),
             order: Vec::new(),
             order_stale: 0,
             render_epoch: 1,
-            animated: HashMap::new(),
+            animated: HashMap::default(),
             animated_order: Vec::new(),
-            chunk_entities: HashMap::new(),
+            chunk_entities: HashMap::default(),
             render_origin: RenderOrigin::default(),
-            anchored_entities: HashMap::new(),
-            anchored_chunks: HashMap::new(),
+            anchored_entities: HashMap::default(),
+            anchored_chunks: HashMap::default(),
             proc_terrain: None,
             height_field: None,
-            textures: HashMap::new(),
-            surface_maps: HashMap::new(),
-            materials: HashMap::new(),
+            textures: HashMap::default(),
+            surface_maps: HashMap::default(),
+            materials: HashMap::default(),
             next_texture_id: 1,
             next_material_id: 1,
-            water_materials: HashMap::new(),
+            water_materials: HashMap::default(),
             resource_epoch: 1,
             reupload: (0, 0),
             gpu_check: 0,
@@ -1508,7 +1508,7 @@ impl Default for World {
             instance_epoch: 1,
             touched: Vec::new(),
             spawned: Vec::new(),
-            fresh: HashSet::new(),
+            fresh: HashSet::default(),
             despawned: Vec::new(),
             scene_epoch: 1,
             render_bump_site: None,
@@ -1553,20 +1553,20 @@ impl Default for World {
             wind: 0.5,
             season: 0.0,
             glow: [[-1.0, 0.0, 0.0, 1.0]; crate::mesh::GLOW_CHANNELS],
-            texture_by_content: HashMap::new(),
-            auto_textures: HashSet::new(),
+            texture_by_content: HashMap::default(),
+            auto_textures: HashSet::default(),
             memory_budget: Default::default(),
             gpu_census: Default::default(),
             texture_sweep: false,
             texture_updates: Vec::new(),
-            live_textures: HashSet::new(),
+            live_textures: HashSet::default(),
             torch: None,
             lamps: std::collections::BTreeMap::new(),
             next_lamp: 1,
             lamp_shadow_budget: 4,
             hierarchy: Default::default(),
-            prefabs: HashMap::new(),
-            prefab_instances: HashMap::new(),
+            prefabs: HashMap::default(),
+            prefab_instances: HashMap::default(),
             nav: Default::default(),
             shadows: Some(ShadowSettings::default()),
             shadow_cascade_refresh: DEFAULT_SHADOW_CASCADE_REFRESH,
@@ -1601,12 +1601,12 @@ impl Default for World {
             wake_s: 0.0,
             physics: crate::physics::Physics::new(),
             solids: crate::solids::Solids::default(),
-            collider_box_solids: HashMap::new(),
+            collider_box_solids: HashMap::default(),
             sim_clock: None,
             sim_tick: 0,
             sim_alpha: 1.0,
-            sim_poses: HashMap::new(),
-            buildings: HashMap::new(),
+            sim_poses: HashMap::default(),
+            buildings: HashMap::default(),
             element_states: Default::default(),
             falling: Vec::new(),
             rubble: Default::default(),
@@ -1617,7 +1617,7 @@ impl Default for World {
             grading: Default::default(),
             crowds: Vec::new(),
             ssr: Some(Default::default()),
-            entity_rooms: HashMap::new(),
+            entity_rooms: HashMap::default(),
             unseen: Default::default(),
             unseen_rev: 0,
             zfight: Default::default(),
@@ -1627,7 +1627,7 @@ impl Default for World {
             env_overrides: Vec::new(),
             ground: Default::default(),
             cpu_meshes: Default::default(),
-            entity_names: HashMap::new(),
+            entity_names: HashMap::default(),
             vsync: true,
             whats_new_button: true,
             game_changelog: None,
@@ -1638,7 +1638,7 @@ impl Default for World {
             crash_reports: Some(PathBuf::from(".")),
             hitch_ms: 33.0,
             step_spans: crate::cpu_trace::Spans::default(),
-            lod_members: HashMap::new(),
+            lod_members: HashMap::default(),
             level_copies: world_level_copies::LevelCopies::new(),
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
@@ -1651,11 +1651,11 @@ impl Default for World {
             exit_requested: false,
             ready: false,
             collision: CollisionWorld::new(),
-            space_by_name: HashMap::new(),
+            space_by_name: HashMap::default(),
             next_space_id: 1,
             spawn_space: SpaceId::DEFAULT,
             live_space: SpaceId::DEFAULT,
-            environment_spaces: HashSet::new(),
+            environment_spaces: HashSet::default(),
             portals: Vec::new(),
             next_portal_id: 1,
             portal_recursion: 3,

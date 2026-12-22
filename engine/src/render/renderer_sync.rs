@@ -521,7 +521,7 @@ impl Renderer {
         if let Some(view) = world.screen_view() {
             views.push((view.eye, view.space));
         }
-        let mut demand = HashMap::new();
+        let mut demand = HashMap::default();
         let mut incoming = 0u64;
         for (_, anim) in &animated {
             let model = anim.animator.model();
@@ -554,7 +554,7 @@ impl Renderer {
             .retain(|k, _| demand.contains_key(k));
         self.skinned_reach.retain(|k, _| demand.contains_key(k));
         let forecast = world.memory_budget.forecast(incoming);
-        let mut targets = HashMap::new();
+        let mut targets = HashMap::default();
         for (key, (pixel, largest, vertices)) in demand {
             let old = self.gpu_skinned_meshes.get(&key).map(|m| m.tier);
             let tier = skinned::SkinTier::choose(
@@ -675,7 +675,7 @@ impl Renderer {
         // Jobs for characters that need cloth simulation this frame:
         // (animated_idx, ClothEntry, needs_initial_follow)
         let mut cloth_jobs: Vec<(usize, ClothEntry, bool)> = Vec::new();
-        let mut cloth_resets: HashSet<usize> = HashSet::new();
+        let mut cloth_resets: HashSet<usize> = HashSet::default();
         for (i, (id, anim)) in animated.iter().enumerate() {
             let model = anim.animator.model();
             let Some(rig) = &model.cloth else {
@@ -1171,7 +1171,7 @@ impl Renderer {
             return true;
         }
         let gpu_batches = vw.instance_submit() == InstanceSubmit::GpuIndirect;
-        let mut changed = HashMap::<EntityId, Vec<EntityId>>::new();
+        let mut changed = HashMap::<EntityId, Vec<EntityId>>::default();
         let mut owners = Vec::new();
         for id in spawned.iter().copied().chain(remeshed.iter().map(|r| r.0)) {
             let Ok(entity) = world.entity(id) else {
@@ -1214,8 +1214,8 @@ impl Renderer {
         self.scene_gen += 1;
         owners.sort_unstable();
         owners.dedup();
-        let mut gone = HashSet::new();
-        let mut retired = HashSet::new();
+        let mut gone = HashSet::default();
+        let mut retired = HashSet::default();
         for departure in despawned {
             let id = departure.id;
             self.moved_at.remove(&id);
@@ -1407,7 +1407,7 @@ impl Renderer {
     fn check_sources_uncounted(&mut self, world: &World, vw: &View) {
         if vw.instance_submit() == InstanceSubmit::GpuIndirect {
             // Each batch holds its entities' current places.
-            let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::new();
+            let mut want: HashMap<EntityId, Vec<(EntityId, u64, usize)>> = HashMap::default();
             for (id, e) in world.entities() {
                 if e.instanced {
                     want.entry(e.instance_of.unwrap_or(id)).or_default().push((
@@ -1935,7 +1935,7 @@ impl Renderer {
         self.gpu_stats
             .rebuilds
             .note(crate::rebuilds::Table::BatchSlots);
-        let mut builds: HashMap<EntityId, BatchBuild> = HashMap::new();
+        let mut builds: HashMap<EntityId, BatchBuild> = HashMap::default();
         for source in &self.gpu_batch_source_scratch {
             builds
                 .entry(source.prototype)
@@ -1971,7 +1971,7 @@ impl Renderer {
     /// that is a full sync). False when one has no batch yet: then
     /// [`Self::sync_gpu_instance_batches`] must run.
     fn sync_touched_batches(&mut self, world: &World, prototypes: &[EntityId]) -> bool {
-        let mut builds: HashMap<EntityId, BatchBuild> = HashMap::new();
+        let mut builds: HashMap<EntityId, BatchBuild> = HashMap::default();
         for prototype in prototypes {
             let Some(batch) = self.gpu_instance_batches.get(prototype) else {
                 return false;

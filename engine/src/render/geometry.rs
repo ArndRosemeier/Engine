@@ -501,7 +501,7 @@ impl GeometryArena {
     pub fn room(&self) -> [PageRoom; 3] {
         let pages = self.pages.lock().expect("geometry arena lock poisoned");
         let mut rooms = [PageRoom::default(); 3];
-        let mut groups = std::collections::HashSet::new();
+        let mut groups = crate::fast_map::HashSet::default();
         for p in pages.pages.iter().flatten() {
             let kind = match p.group {
                 SHARED_GROUP | SPARE_GROUP => 0,

@@ -414,14 +414,14 @@ fn tuft(m: &mut Mesh, t: &Tuft, l: &Ledge, far: bool) -> EngineResult<()> {
 struct TopFaces {
     tris: Vec<[Vec3; 3]>,
     cell: f32,
-    grid: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    grid: crate::fast_map::HashMap<(i32, i32), Vec<u32>>,
 }
 
 impl TopFaces {
     fn new(mesh: &Mesh) -> Self {
         let cell = 0.25;
         let mut tris = vec![];
-        let mut grid: std::collections::HashMap<(i32, i32), Vec<u32>> = Default::default();
+        let mut grid: crate::fast_map::HashMap<(i32, i32), Vec<u32>> = Default::default();
         for [a, b, c] in mesh.triangles() {
             let n = (b - a).cross(c - a);
             if n.length_squared() < 1e-12 || n.normalize().y < 0.5 {

@@ -27,13 +27,13 @@ use crate::body_fx::BodyFx;
 use crate::crowd::CrowdFrame;
 use crate::decals::DecalImage;
 use crate::error::EngineResult;
+use crate::fast_map::HashSet;
 use crate::lamps::{BodySphere, Lamp, LampId};
 use crate::portal::{Doorways, PortalPlane, SpaceId, VisiblePortal};
 use crate::reflections::ReflectionProbe;
 use crate::view::View;
 use crate::world::{DecalDraw, EntityId, World};
 use glam::{Mat4, Vec3};
-use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Decals farther than this from the camera are not drawn (the reach of
@@ -249,7 +249,7 @@ impl FrameLists {
             world.hidden_into(&mut hidden.unseen, &mut hidden.in_hidden_rooms);
             hidden.made_for = made_for;
         } else if crate::render::scene_check() {
-            let (mut unseen, mut in_hidden_rooms) = (HashSet::new(), HashSet::new());
+            let (mut unseen, mut in_hidden_rooms) = (HashSet::default(), HashSet::default());
             world.hidden_into(&mut unseen, &mut in_hidden_rooms);
             assert!(
                 unseen == self.hidden.unseen && in_hidden_rooms == self.hidden.in_hidden_rooms,

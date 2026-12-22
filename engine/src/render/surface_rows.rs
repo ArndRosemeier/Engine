@@ -15,7 +15,7 @@
 //!
 //! [`GpuVertex::vary`]: crate::mesh::GpuVertex
 
-use std::collections::HashMap;
+use crate::fast_map::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Rows the table on the card has room for: 4 MB, every number a vertex's 16

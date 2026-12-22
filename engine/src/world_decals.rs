@@ -3,8 +3,8 @@
 use super::{EntityId, World};
 use crate::decals::{custom_image, Decal, DecalId, DecalImage, DecalKind, MAX_DECALS};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use glam::{Mat3, Mat4, Quat, Vec3};
-use std::collections::HashMap;
 
 /// What a decal box hangs on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +118,7 @@ impl World {
         }
         self.purge_decals();
         let world_box = box_matrix(&decal);
-        let mut poses = HashMap::new();
+        let mut poses = HashMap::default();
         let anchor = match decal.attach {
             None => Anchor::World,
             Some(id) => match self.animated.get(&id) {
@@ -263,7 +263,7 @@ impl World {
     /// Add this frame's decals within `reach` of `eye` to `out`, oldest first.
     pub(crate) fn decal_draws_into(&self, eye: Vec3, reach: f32, out: &mut Vec<DecalDraw>) {
         let now = self.time();
-        let mut poses = HashMap::new();
+        let mut poses = HashMap::default();
         for e in &self.decals.entries {
             let Some(opacity) = e.decal.opacity_at(now - e.born) else {
                 continue;

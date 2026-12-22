@@ -23,8 +23,8 @@
 //! frame, so a HUD part that comes or goes cannot move another widget's
 //! input (that was the cause of clicks that sometimes did nothing).
 
+use crate::fast_map::HashSet;
 use egui::{Context, Event, Id, PointerButton, Pos2, Vec2};
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// How far (screen points) a press may move before it is a drag, not a click.

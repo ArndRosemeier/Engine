@@ -66,6 +66,7 @@ pub mod decals;
 pub mod dress;
 pub mod env;
 pub mod error;
+pub mod fast_map;
 pub mod fluid;
 pub mod fly;
 pub mod fracture;

@@ -193,8 +193,8 @@ impl World {
     /// into. They hold until [`Self::draw_vis_rev`] changes.
     pub(crate) fn hidden_into(
         &self,
-        unseen: &mut std::collections::HashSet<EntityId>,
-        in_hidden_rooms: &mut std::collections::HashSet<EntityId>,
+        unseen: &mut crate::fast_map::HashSet<EntityId>,
+        in_hidden_rooms: &mut crate::fast_map::HashSet<EntityId>,
     ) {
         unseen.clear();
         unseen.extend(self.unseen.iter().copied());

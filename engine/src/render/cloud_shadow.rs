@@ -131,7 +131,8 @@ const NIGHT_SHADOWS: f32 = 0.3;
 
 /// `ENGINE_CLOUD_SHADOWS=0` turns cloud shadows off (before/after shots).
 fn disabled_by_env() -> bool {
-    !crate::env::flag("ENGINE_CLOUD_SHADOWS", true)
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| !crate::env::flag("ENGINE_CLOUD_SHADOWS", true))
 }
 
 /// The cloud shadow map for a camera at `eye`, or None when nothing casts

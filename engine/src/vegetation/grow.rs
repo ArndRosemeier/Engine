@@ -1136,7 +1136,7 @@ pub(super) fn icosahedron() -> (Vec<Vec3>, [[u32; 3]; 20]) {
 /// Unit icosphere (one subdivision): vertices and triangles.
 fn icosphere() -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let (mut v, faces) = icosahedron();
-    let mut mid = std::collections::HashMap::new();
+    let mut mid = crate::fast_map::HashMap::default();
     let mut out = Vec::new();
     let mut m = |a: u32, b: u32, v: &mut Vec<Vec3>| -> u32 {
         *mid.entry((a.min(b), a.max(b))).or_insert_with(|| {
