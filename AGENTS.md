@@ -916,7 +916,8 @@ let _current = (world.memory_pressure(), world.texture_mip_drop());
   30 minutes.
 - **A fast test finishes in 100 ms or less** (Arnd, 2026-12-11; this rule
   comes before the 2 minute budget). Engine's essential tests keep their
-  stricter 10 ms. Slow suites (full tests, Windows tests, verify runs) run
+  stricter 10 ms. A really important test may be longer for a good reason
+  (Arnd, 2026-12-22), written as `// Over budget: <reason>`. Slow suites (full tests, Windows tests, verify runs) run
   only when Arnd starts or approves them (a bug hunt): ask him first, unless
   it runs in an agent's cloud within 30 minutes (see "Merge when the work is
   ready").

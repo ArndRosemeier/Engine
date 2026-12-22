@@ -3040,7 +3040,9 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
             0.007 * (b.id % 3) as f64
         } else {
             0.0
-        };
+        }
+        // A wing that runs back steeply brings all depths closer together.
+        + if b.style.bow_m > 0.0 { 0.02 } else { 0.0 };
     super::interior::plinth_parts(b, margin, opening, |a0, a1, b0, b1| {
         o.cube(
             a0,

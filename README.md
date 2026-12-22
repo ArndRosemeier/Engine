@@ -2256,6 +2256,8 @@ report.assert_clean(); // panics with the worst spots
 ```
 
 Fix an overlap by lifting the face a centimetre or cutting the hidden one away.
+Faces inside closed shapes (built into a wall, pressed against a floor) are
+left out, since nobody sees them; `Options::buried` lists them too.
 Faces closer than 4 mm count (`Options::gap`); see `engine::zfight` and
 `examples/zfight`.
 After changing how a town, a camp or a room is
@@ -3153,6 +3155,9 @@ python tools/check.py                       # the check before every merge (belo
 python tools/test.py                        # essential tests, every build
 python tools/test.py --full                 # every test and the doc examples, on demand
 ENGINE_GPU_TESTS=1 python tools/test.py --full   # also the GPU checks
+# A random world (bodies, joints, spells, crowds, ragdolls, doorways) must stay finite,
+# repeat exactly and leave nothing behind; more of them, starting at any seed:
+ENGINE_FUZZ_SEEDS=200 ENGINE_FUZZ_FIRST=0 cargo test -p engine --lib a_random_world -- --ignored
 cargo clippy --workspace --all-targets
 ```
 

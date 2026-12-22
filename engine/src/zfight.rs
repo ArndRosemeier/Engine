@@ -35,11 +35,13 @@
 //! Clashes between faces that look different (another colour, texture or
 //! material) are visible flicker. Clashes between faces that look the same
 //! are only doubled geometry: invisible, but wasted, so they are reported
-//! apart ([`Clash::same_look`]) and do not make a report unclean.
+//! apart ([`Clash::same_look`]) and do not make a report unclean. Clashes
+//! inside something solid are left out ([`Options::buried`]).
 //!
 //! Fix overlaps in the geometry (lift a face a centimetre off the surface,
 //! or cut the hidden one away), not by loosening the check.
 
+use crate::buried::Solids;
 use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
@@ -96,6 +98,10 @@ pub struct Options {
     /// the bottoms of things standing on the ground, which nobody sees. Off
     /// by default; see [`Options::ground_at`].
     pub hidden_below: f64,
+    /// List faces buried inside closed shapes too: pressed against a floor,
+    /// built into a wall. Nobody sees them flicker, so they are left out by
+    /// default.
+    pub buried: bool,
 }
 
 impl Default for Options {
@@ -104,6 +110,7 @@ impl Default for Options {
             gap: 0.004,
             min_area: 1e-3,
             hidden_below: f64::NEG_INFINITY,
+            buried: false,
         }
     }
 }
@@ -215,7 +222,7 @@ pub fn find(tris: &[Tri], opt: &Options) -> Vec<Clash> {
         }
     }
     let prepared: Vec<Prepared> = prepared.into_iter().map(|(_, p)| p).collect();
-    let mut out: Vec<Clash> = runs
+    let found: Vec<(Clash, Vec<DVec3>)> = runs
         .into_par_iter()
         .flat_map_iter(|run| {
             let mut out = Vec::new();
@@ -223,13 +230,30 @@ pub fn find(tris: &[Tri], opt: &Options) -> Vec<Clash> {
             out
         })
         .collect();
+    let mut out: Vec<Clash> = if opt.buried || found.iter().all(|(c, _)| c.same_look) {
+        found.into_iter().map(|(c, _)| c).collect()
+    } else {
+        let solids = Solids::new(tris);
+        let seen = |(c, points): (Clash, Vec<DVec3>)| {
+            let hidden = !c.same_look
+                && (points.iter())
+                    .all(|p| solids.bury(*p + c.normal * (opt.gap + 0.001), c.normal));
+            (!hidden).then_some(c)
+        };
+        found.into_par_iter().filter_map(seen).collect()
+    };
     out.sort_by(|a, b| b.area.total_cmp(&a.area).then(a.tris.cmp(&b.tris)));
     out
 }
 
 /// Pairs within one run of nearly coplanar triangles, found through a grid
-/// in the plane.
-fn clashes_in_run(tris: &[Tri], run: &[Prepared], opt: &Options, out: &mut Vec<Clash>) {
+/// in the plane, each with places spread over the overlap.
+fn clashes_in_run(
+    tris: &[Tri],
+    run: &[Prepared],
+    opt: &Options,
+    out: &mut Vec<(Clash, Vec<DVec3>)>,
+) {
     let n = run[0].n;
     let u = n.any_orthonormal_vector();
     let v = n.cross(u);
@@ -287,8 +311,11 @@ fn clashes_in_run(tris: &[Tri], run: &[Prepared], opt: &Options, out: &mut Vec<C
                     continue;
                 }
                 let d = n.dot(ta.p[0] - o);
-                out.push(Clash {
-                    at: o + u * centre.x + v * centre.y + n * d,
+                let place = |p: DVec2| o + u * p.x + v * p.y + n * d;
+                let near_corners = poly.iter().map(|p| place(centre.lerp(*p, 0.85)));
+                let places = near_corners.chain([place(centre)]).collect();
+                let clash = Clash {
+                    at: place(centre),
                     normal: n,
                     area,
                     gap,
@@ -296,7 +323,8 @@ fn clashes_in_run(tris: &[Tri], run: &[Prepared], opt: &Options, out: &mut Vec<C
                     sources: [ta.source, tb.source],
                     tris: [run[a].index, run[b].index],
                     same_look: ta.color == tb.color && ta.surface == tb.surface,
-                });
+                };
+                out.push((clash, places));
             }
         }
     }
@@ -501,6 +529,11 @@ impl ZFightCheck {
         self.tris.len()
     }
 
+    /// One of them: [`Clash::tris`] says which two overlap.
+    pub fn triangle(&self, index: usize) -> &Tri {
+        &self.tris[index]
+    }
+
     fn source(&mut self, name: impl Into<String>) -> u32 {
         self.sources.push(name.into());
         (self.sources.len() - 1) as u32
@@ -690,6 +723,39 @@ mod tests {
         }
         t.extend(down);
         assert!(find(&t, &Options::default()).is_empty());
+    }
+
+    #[test]
+    fn faces_built_into_a_wall_do_not_count() {
+        use crate::color::rgb;
+        use crate::mesh::Shape;
+        let block = |x: f32, y: f32, w: f32, h: f32, d: f32, c| {
+            Shape::box_at((x, y, 0.0), (w, h, d), c).unwrap()
+        };
+        let (grey, red) = (rgb(120, 120, 120), rgb(160, 40, 30));
+        // A pier and a pilaster on one floor: their feet share a plane. Two
+        // bars let into the wall share their ends in it.
+        let floor = block(0.0, -0.5, 9.0, 1.0, 9.0, grey);
+        let pier = block(0.0, 1.0, 1.0, 2.0, 1.0, rgb(200, 190, 170));
+        let (thick, thin) = (
+            block(1.2, 1.0, 2.0, 0.2, 0.2, red),
+            block(1.2, 1.0, 2.0, 0.1, 0.1, grey),
+        );
+        let check = ZFightCheck::new().with("pier", &pier).with("thick", &thick);
+        let check = check
+            .with("pilaster", &block(0.0, 0.8, 0.5, 1.6, 1.2, red))
+            .with("thin", &thin);
+        let open = check.clone().run();
+        let downs = |r: &ZFightReport| r.fighting().filter(|c| c.normal.y < -0.9).count();
+        let left = |r: &ZFightReport| r.fighting().filter(|c| c.normal.x < -0.9).count();
+        let right = |r: &ZFightReport| r.fighting().filter(|c| c.normal.x > 0.9).count();
+        assert!(
+            downs(&open) > 0,
+            "without a floor one sees the feet from below"
+        );
+        assert_eq!(left(&open), 0, "these ends are inside the pier");
+        assert!(right(&open) > 0, "these stand in the open");
+        assert_eq!(downs(&check.with("floor", &floor).run()), 0);
     }
 
     #[test]
