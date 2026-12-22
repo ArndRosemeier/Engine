@@ -30,7 +30,7 @@ pub const AIR_LAMPS: usize = 4;
 const FACE_FOV_DEG: f32 = 96.0;
 const SHADOW_NEAR: f32 = 0.05;
 
-/// One lamp as the shaders read it (64 bytes).
+/// One lamp as the shaders read it (96 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuLamp {
@@ -42,8 +42,24 @@ pub struct GpuLamp {
     pub dir_cos: [f32; 4],
     /// x cosine of the inner cone, y 1 for a spotlight, z the radius of
     /// the sphere round the carrier a point lamp lights evenly (0: none;
-    /// its centre is then in `dir_cos.xyz`), w unused.
+    /// its centre is then in `dir_cos.xyz`), w 1 when walls hold its light.
     pub extra: [f32; 4],
+    /// Those walls ([`crate::rooms::Room::walled`]): xyz the middle of the
+    /// box, w the cosine of its turn about Y.
+    pub walls: [f32; 4],
+    /// xyz half its size, w the sine of its turn.
+    pub walls_half: [f32; 4],
+}
+
+/// The box that holds a lamp's light, as the shaders read it. A lamp with
+/// shadows (`layer` 0 or more) needs none: its shadows are the walls, and
+/// let the light out through the door.
+fn walls_of(lamp: &Lamp, layer: f32) -> Option<([f32; 4], [f32; 4])> {
+    let room = lamp.walls.filter(|_| layer < 0.0)?;
+    let along = room.rotation * Vec3::X;
+    let turn = Vec3::new(along.x, 0.0, along.z).normalize_or(Vec3::X);
+    let (c, h) = (room.center, room.half);
+    Some(([c.x, c.y, c.z, turn.x], [h.x, h.y, h.z, -turn.z]))
 }
 
 /// Everything the renderer uploads for lamps this frame.
@@ -228,7 +244,7 @@ pub fn build_frame(
             }
         }
         let c = lamp.color.to_vec3() * *intensity;
-        let (dir_cos, extra) = match lamp.shape {
+        let (dir_cos, mut extra) = match lamp.shape {
             // A point lamp has no direction: its slots carry the sphere
             // round the body it lights evenly.
             LampShape::Point => match carrier {
@@ -249,6 +265,8 @@ pub fn build_frame(
                 )
             }
         };
+        let (walls, walls_half) = walls_of(lamp, layer).unwrap_or_default();
+        extra[3] = f32::from(walls_half[0] > 0.0);
         frame.lamps.push(GpuLamp {
             pos_range: [
                 lamp.position.x,
@@ -259,6 +277,8 @@ pub fn build_frame(
             color: [c.x, c.y, c.z, layer],
             dir_cos,
             extra,
+            walls,
+            walls_half,
         });
     }
 
@@ -346,6 +366,8 @@ struct GpuLamp {
     color: vec4<f32>,
     dir_cos: vec4<f32>,
     extra: vec4<f32>,
+    walls: vec4<f32>,
+    walls_half: vec4<f32>,
 };
 
 const LAMP_GRID: vec3<i32> = vec3<i32>(32, 16, 32);
@@ -434,6 +456,18 @@ struct LampFalloff {
     dist: f32,
 };
 
+// What the walls round a lamp let through to `p`: 1 inside them, fading to
+// 0 within LAMP_WALL_M beyond (Room::walled).
+const LAMP_WALL_M: f32 = 0.25;
+fn lamp_walls(lamp: GpuLamp, p: vec3<f32>) -> f32 {
+    let d = p - lamp.walls.xyz;
+    let c = lamp.walls.w;
+    let s = lamp.walls_half.w;
+    let q = vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    let out = max(abs(q) - lamp.walls_half.xyz, vec3<f32>(0.0));
+    return saturate(1.0 - length(out) / LAMP_WALL_M);
+}
+
 // How one lamp reaches `p`: direction to the lamp, strength, and distance.
 // Inverse square, softened near the bulb, windowed to zero at range, narrowed
 // by a spot's cone. `soft` (m²) softens it further for things with a size: a
@@ -452,6 +486,9 @@ fn lamp_falloff_dist(lamp: GpuLamp, p: vec3<f32>, soft: f32) -> LampFalloff {
     var a = window / (d2 + 0.25 + soft);
     if lamp.extra.y > 0.5 {
         a *= smoothstep(lamp.dir_cos.w, lamp.extra.x, dot(-l, lamp.dir_cos.xyz));
+    }
+    if lamp.extra.w > 0.5 {
+        a *= lamp_walls(lamp, p);
     }
     return LampFalloff(l, a, dist);
 }
@@ -864,6 +901,7 @@ mod tests {
         );
     }
     use crate::color::Color;
+    use crate::rooms::Room;
 
     fn read_cell(frame: &LampFrame, p: Vec3) -> Vec<u32> {
         let c = frame
@@ -880,6 +918,34 @@ mod tests {
         let head = frame.cells[c];
         let (off, n) = ((head >> 8) as usize, (head & 255) as usize);
         frame.cells[off..off + n].to_vec()
+    }
+
+    #[test]
+    fn walls_hold_a_lamp_that_casts_no_shadow() {
+        let turn = 0.7f32;
+        let room = Room::new(Vec3::new(4.0, 1.5, 2.0), Vec3::new(5.0, 1.5, 3.0))
+            .rotated(glam::Quat::from_rotation_y(turn))
+            .walled();
+        let mut lamp = Lamp::point(room.center, Color::WHITE, 5.0, 9.0);
+        lamp.walls = Some(room);
+        let lamps = [(1, lamp), (2, lamp.shadows(true))];
+        let f = build_frame(bare(lamps), Vec3::ZERO, 0.0, 4, None, |_, _| true);
+        for l in &f.lamps {
+            // Shadows do the walls' work, and let light out of the door.
+            assert_eq!(l.extra[3], f32::from(l.color[3] < 0.0));
+        }
+        // The shader's sum, on corners just inside and just outside.
+        let l = f.lamps.iter().find(|l| l.extra[3] > 0.5).unwrap();
+        let (c, s) = (l.walls[3], l.walls_half[3]);
+        for (at, inside) in [(0.98, true), (1.02, false)] {
+            for (x, z) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+                let p = room.center + room.rotation * (room.half * Vec3::new(x, 0.5, z) * at);
+                let d = p - Vec3::from_slice(&l.walls[..3]);
+                let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+                let held = q.abs().cmple(Vec3::from_slice(&l.walls_half[..3])).all();
+                assert_eq!((held, room.contains(p)), (inside, inside));
+            }
+        }
     }
 
     #[test]

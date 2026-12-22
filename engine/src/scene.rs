@@ -208,6 +208,7 @@ impl FrameLists {
                 .map(|(id, lamp, _)| {
                     let mut lamp = *lamp;
                     lamp.shadow_ignore = lamp.shadow_ignore.or_else(|| world.lamp_carrier(id));
+                    lamp.walls = world.lamp_walls(id);
                     let carrier = lamp
                         .shadow_ignore
                         .filter(|_| lamp.even_on_carrier)

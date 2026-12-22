@@ -1847,6 +1847,9 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
         let amount = g.y * (0.45 + 0.55 * patchy);
         // Far off the rosettes are smaller than a pixel: show their mean.
         let far = smoothstep(0.012, 0.04, foot);
+        // Soot and rain darken the crusts with their stone: at full
+        // brightness they look like confetti on a dark wall.
+        let kin = mix(0.32, 1.0, smoothstep(0.02, 0.2, dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722))));
         var cover = 0.0;
         var tint = vec3<f32>(0.0);
         if far < 1.0 {
@@ -1859,13 +1862,13 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
             if s.x > 0.0 {
                 // Mottled crust: grainy, a little darker in its folds.
                 let mottle = fbm3_lod(world_p * 45.0, 0.5, foot * 45.0);
-                tint = lichen_colour(s.z) * (0.75 + 0.3 * mottle) * (1.0 + 0.2 * s.y);
+                tint = lichen_colour(s.z) * kin * (0.75 + 0.3 * mottle) * (1.0 + 0.2 * s.y);
                 cover = s.x * (0.45 + 0.3 * saturate(mottle));
             }
         }
         // Far off: blotches of crust, not an even wash.
         let mean = amount * 0.5 * smoothstep(0.25, 0.75, value3(world_p * 1.6 + vec3<f32>(1.0, 4.0, 2.0)));
-        let mean_tint = vec3<f32>(0.50, 0.44, 0.27);
+        let mean_tint = vec3<f32>(0.50, 0.44, 0.27) * kin;
         rgb = mix(mix(rgb, tint, cover), mix(rgb, mean_tint, mean), far);
         o.roughness = mix(o.roughness, 0.95, max(cover, mean) * (1.0 - far * 0.5));
     }
@@ -1879,7 +1882,10 @@ fn grow_surface(surf: MaterialOut, world_p: vec3<f32>, geo_n: vec3<f32>, height:
         // Tops grow moss in cushions and drifts, not as an even green lid.
         let drift = smoothstep(0.25, 0.7, value3(world_p * 3.1 + vec3<f32>(2.0, 5.0, 8.0)) * 0.6 + patches * 0.4);
         let reach = up * 0.85 * (0.55 + 0.45 * drift) + joint * select(0.0, 0.3, mat.has_normal > 0.5) * patches + patches * 0.55;
-        let moss = smoothstep(0.95 - 0.55 * g.x, 1.12 - 0.55 * g.x, reach * away);
+        // A level floor reaches far whatever the amount: a trace of moss
+        // (below 0.2) must stay a trace there, not a carpet.
+        let trace = 0.5 * (1.0 - smoothstep(0.0, 0.2, g.x));
+        let moss = smoothstep(0.95 - 0.55 * g.x, 1.12 - 0.55 * g.x, reach * away - trace);
         if moss > 0.0 {
             // Cushions: a fine lumpy texture, fading to its mean far off.
             let fine = fbm3_lod(world_p * 28.0, 0.55, foot * 28.0);
