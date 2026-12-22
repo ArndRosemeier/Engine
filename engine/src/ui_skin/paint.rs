@@ -104,6 +104,16 @@ pub struct Geom {
 }
 
 impl Geom {
+    /// Empty, with room for a grid of `rows` by `cols` points.
+    fn for_grid(rows: usize, cols: usize) -> Geom {
+        let quads = rows.saturating_sub(1) * cols.saturating_sub(1);
+        Geom {
+            pts: Vec::with_capacity(rows * cols),
+            cov: Vec::with_capacity(rows * cols),
+            idx: Vec::with_capacity(quads * 6),
+        }
+    }
+
     fn grid(&mut self, rows: usize, cols: usize, base: u32) {
         for r in 0..rows.saturating_sub(1) {
             for c in 0..cols.saturating_sub(1) {
@@ -119,7 +129,6 @@ impl Geom {
     /// Rings of (radius, coverage) between two angles. `fa` feathers the
     /// cut ends (degrees); pass 0 for a full circle.
     pub fn polar(c: Pos2, rings: &[(f32, f32)], a0: f32, a1: f32, fa: f32, px: f32) -> Geom {
-        let mut g = Geom::default();
         let span = (a1 - a0).abs();
         let rmax = rings.iter().map(|r| r.0).fold(0.0_f32, f32::max);
         // About one segment per 2.5 physical pixels of the outer edge.
@@ -147,9 +156,12 @@ impl Geom {
                 c.1 *= k;
             }
         }
+        let mut g = Geom::for_grid(cols.len(), rings.len());
         for &(a, ca) in &cols {
+            let (sin, cos) = a.to_radians().sin_cos();
             for &(r, cr) in rings {
-                g.pts.push(polar(c, r.max(0.0), a));
+                let r = r.max(0.0);
+                g.pts.push(pos2(c.x + r * sin, c.y - r * cos));
                 g.cov.push(ca * cr);
             }
         }
@@ -169,9 +181,8 @@ impl Geom {
         inner_cols: usize,
         px: f32,
     ) -> Geom {
-        let mut g = Geom::default();
         if y1 <= y0 {
-            return g;
+            return Geom::default();
         }
         let f = px;
         let h = y1 - y0;
@@ -191,6 +202,7 @@ impl Geom {
         }
         ys.push((y1 + f * 0.5, 0.0));
         let cols = inner_cols.max(1) + 3; // fade, edge, inner.., edge, fade
+        let mut g = Geom::for_grid(ys.len(), cols);
         let eps = (h * 0.01).max(1e-3);
         for &(y, cy) in &ys {
             let yc = y.clamp(y0, y1);
@@ -416,18 +428,31 @@ impl Paint {
         }
     }
 
+    /// The colour at a place in the box (0..1 each way).
+    #[cfg(test)]
     fn color_at(&self, u: Vec2) -> Rgbaf {
-        let t = match self.grad {
-            Grad::Flat => 0.0,
-            Grad::Linear(a) => {
-                let (s, c) = a.to_radians().sin_cos();
-                let d = (u.x - 0.5) * c + (u.y - 0.5) * s;
-                let reach = 0.5 * (c.abs() + s.abs());
-                0.5 + d / reach.max(1e-4) * 0.5
-            }
-            Grad::Radial([cx, cy, r]) => ((u - vec2(cx, cy)).length() / r.max(1e-4)).min(1.0),
+        self.shade()(u)
+    }
+
+    /// Like [`Self::color_at`] for many places: what depends on the paint
+    /// alone is worked out once.
+    fn shade(&self) -> impl Fn(Vec2) -> Rgbaf + '_ {
+        let (s, c) = match self.grad {
+            Grad::Linear(a) => a.to_radians().sin_cos(),
+            _ => (0.0, 1.0),
         };
-        sample(&self.stops, t)
+        let reach = 0.5 * (c.abs() + s.abs());
+        move |u| {
+            let t = match self.grad {
+                Grad::Flat => 0.0,
+                Grad::Linear(_) => {
+                    let d = (u.x - 0.5) * c + (u.y - 0.5) * s;
+                    0.5 + d / reach.max(1e-4) * 0.5
+                }
+                Grad::Radial([cx, cy, r]) => ((u - vec2(cx, cy)).length() / r.max(1e-4)).min(1.0),
+            };
+            sample(&self.stops, t)
+        }
     }
 }
 
@@ -490,9 +515,23 @@ pub fn mesh(
     let mut m = Mesh::with_texture(tex);
     m.vertices.reserve(geom.pts.len());
     let a = alpha * paint.opacity;
+    // One colour all over: only the coverage makes a difference, and most
+    // neighbours share it.
+    let one =
+        (paint.grad == Grad::Flat || paint.stops.len() < 2).then(|| sample(&paint.stops, 0.0));
+    let shade = paint.shade();
+    let mut last = (f32::NAN, Color32::TRANSPARENT);
     for (p, &cov) in geom.pts.iter().zip(&geom.cov) {
         let u = (*p - bbox.min) / size;
-        let color = to_color32(paint.color_at(u), a * cov);
+        let color = match one {
+            Some(c) => {
+                if last.0 != cov {
+                    last = (cov, to_color32(c, a * cov));
+                }
+                last.1
+            }
+            None => to_color32(shade(u), a * cov),
+        };
         let uv = if tile < 0.0 {
             WHITE_UV
         } else if tile == 0.0 {
@@ -533,6 +572,7 @@ pub fn image_mesh(
         (1.0, image_aspect / box_aspect)
     };
     let mut m = Mesh::with_texture(tex);
+    m.vertices.reserve(geom.pts.len());
     for (p, &cov) in geom.pts.iter().zip(&geom.cov) {
         let u = (*p - bbox.min) / size;
         let uv = pos2(0.5 + (u.x - 0.5) * sx, 0.5 + (u.y - 0.5) * sy);
@@ -600,6 +640,38 @@ mod tests {
         };
         assert!(d.color_at(vec2(0.0, 0.0))[0] > 0.99);
         assert!(d.color_at(vec2(1.0, 1.0))[2] > 0.99);
+    }
+
+    /// Every shape asks once for the memory it needs, and a shape of one
+    /// colour gets the colours of a gradient between two equal ones.
+    #[test]
+    #[ignore = "full"]
+    fn shapes_take_their_memory_once_and_keep_their_colours() {
+        let px = 0.7;
+        let box_ = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 40.0));
+        for g in [
+            disc(Pos2::ZERO, 30.0, px),
+            band(Pos2::ZERO, 10.0, 20.0, -20.0, 40.0, px),
+            glow(Pos2::ZERO, 5.0, 20.0, px),
+            round_rect(box_, corners([4.0, 16.0, 4.0, 4.0]), px),
+        ] {
+            assert_eq!(
+                (g.pts.capacity(), g.cov.capacity(), g.idx.capacity()),
+                (g.pts.len(), g.cov.len(), g.idx.len())
+            );
+            let c = [0.9, 0.4, 0.2, 0.8];
+            let flat = Paint::flat(c);
+            let graded = Paint {
+                grad: Grad::Linear(30.0),
+                stops: vec![(0.0, c), (1.0, c)],
+                ..flat.clone()
+            };
+            let colours = |p: &Paint| match mesh(&g, p, box_, Xf::IDENTITY, Vec2::ZERO, 0.7) {
+                Some(Shape::Mesh(m)) => m.vertices.iter().map(|v| v.color).collect::<Vec<_>>(),
+                other => panic!("no mesh: {other:?}"),
+            };
+            assert_eq!(colours(&flat), colours(&graded));
+        }
     }
 
     #[test]

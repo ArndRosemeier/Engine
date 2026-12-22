@@ -78,25 +78,7 @@ impl World {
     fn add_lod_set(&mut self, ids: Vec<(EntityId, f32)>) -> LodId {
         let id = LodId(self.next_lod);
         self.next_lod += 1;
-        self.lods.insert(
-            id,
-            LodSet {
-                levels: ids,
-                places: Vec::new(),
-                stream_limit: f32::INFINITY,
-                assigned_for: None,
-                assigned_views: Vec::new(),
-                bounds: None,
-                max_scale: 0.0,
-                assigned_zone: None,
-                detail_unload: false,
-                unload_undecided: true,
-                residency_rest: 0.0,
-                empty_passes: 0,
-                parked: 0,
-                liked: false,
-            },
-        );
+        self.lods.insert(id, LodSet::new(ids));
         self.remember_lod_levels(id);
         id
     }
@@ -191,8 +173,7 @@ impl World {
         }
         let set = self.lods.get_mut(&id).ok_or(EngineError::UnknownEntity)?;
         set.places = crate::lod::instances_from(places);
-        set.assigned_for = None;
-        set.assigned_zone = None;
+        set.forget_levels();
         set.update_bounds();
         // Its last level may be needed at once (see `World::fill_holes`).
         if set.parked >> (set.levels.len() - 1).min(63) & 1 != 0 {
@@ -262,8 +243,7 @@ impl World {
             return;
         }
         set.places = vec![crate::place::MeshInstance::from_matrix(m)];
-        set.assigned_for = None;
-        set.assigned_zone = None;
+        set.forget_levels();
         set.update_bounds();
         if let Some(&(e0, _)) = set.levels.first() {
             self.ground.mark_dirty(e0);
@@ -578,8 +558,7 @@ impl World {
         }
         self.lod_fade = fraction;
         for set in self.lods.values_mut() {
-            set.assigned_for = None;
-            set.assigned_zone = None;
+            set.forget_levels();
         }
         Ok(())
     }
@@ -592,60 +571,14 @@ impl World {
             return;
         }
         self.tick_lod_residency();
-        let eye = self.camera.eye();
         // Open portals lend eyes too: what is seen through them keeps its
         // detail (see World::far_views).
-        let mut eyes = vec![eye];
-        eyes.extend(self.far_views().into_iter().map(|(p, _)| p));
+        let eyes = self.lod_eyes();
         let (bias, fade) = (self.lod_bias, self.lod_fade);
-        let mut stale_sets: Vec<&mut LodSet> = Vec::new();
-        for set in self.lods.values_mut() {
-            // Far sets need a proportionally longer move to change visibly
-            // (a metre at a kilometre moves a fade by a fraction of a percent).
-            let near = set.bounds.map_or(0.0, |(c, r)| {
-                eyes.iter()
-                    .map(|e| (c.distance(*e) - r).max(0.0))
-                    .fold(f32::INFINITY, f32::min)
-            });
-            let threshold = set.move_threshold(bias, fade).max(near * 0.01);
-            let views_changed = set.assigned_views.len() != eyes.len() - 1;
-            let stale = match set.assigned_for {
-                None => true,
-                Some((at, b)) => {
-                    b != bias
-                        || at.distance(eye) >= threshold
-                        || views_changed
-                        || set
-                            .assigned_views
-                            .iter()
-                            .zip(&eyes[1..])
-                            .any(|(a, e)| a.distance(*e) >= threshold)
-                }
-            };
-            if !stale {
-                continue;
-            }
-            if views_changed {
-                set.assigned_zone = None;
-            }
-            // Wholly within the same pair of thresholds as last time: no
-            // instance can have changed level (one eye only).
-            let zone = if eyes.len() == 1 {
-                set.zone(eye, bias, fade)
-            } else {
-                None
-            };
-            if zone.is_some()
-                && zone == set.assigned_zone
-                && set.assigned_for.is_some_and(|(_, b)| b == bias)
-            {
-                continue;
-            }
-            set.assigned_zone = zone;
-            set.assigned_for = Some((eye, bias));
-            set.assigned_views = eyes[1..].to_vec();
-            stale_sets.push(set);
-        }
+        let moved = self.lods_seen.moved(&eyes, bias);
+        let stale_sets: Vec<&mut LodSet> = (self.lods.values_mut())
+            .filter_map(|set| set.due(&eyes, moved, bias, fade).then_some(set))
+            .collect();
         let assign_set = |set: &&mut LodSet| {
             let ends: Vec<f32> = set.ends(bias).collect();
             let mut lists = crate::lod::assign(&set.places, &ends, &eyes, bias, fade);

@@ -95,26 +95,42 @@ fn lod_dither_keep(code: f32, frag: vec2<f32>, frame: f32) -> bool {
 }
 "#;
 
+/// Taken off every rest, for what rounding adds to a long way (metres).
+const REST_SLACK_M: f32 = 0.01;
+
+/// What a set's levels were last assigned for.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Assigned {
+    /// Camera position and bias.
+    at: Option<(Vec3, f32)>,
+    /// The far views (portal eyes).
+    views: Vec<Vec3>,
+    /// At the last assignment, every instance lay between the same two
+    /// level thresholds: their index. While that still holds the levels
+    /// cannot have changed, so far sets skip the work entirely.
+    zone: Option<usize>,
+    /// How far an eye may move before the set has to be looked at again
+    /// (metres; 0: look now). A world has thousands of sets, and nearly all
+    /// of them rest.
+    rest: f32,
+}
+
 #[derive(Debug)]
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct LodSet {
     pub levels: Vec<(EntityId, f32)>,
     pub places: Vec<MeshInstance>,
     /// World-space limit for finite models on streamed tiles, independent
     /// of quality. Ordinary sets and always-visible models have no limit.
     pub stream_limit: f32,
-    /// Camera position and bias the levels were last assigned for.
-    pub assigned_for: Option<(Vec3, f32)>,
-    /// The far views (portal eyes) the levels were last assigned for.
-    pub assigned_views: Vec<Vec3>,
+    /// What its levels were last assigned for. Mutate only via
+    /// [`Self::due`] and [`Self::forget_levels`].
+    pub assigned: Assigned,
     /// Sphere around every instance position (centre, radius).
     pub bounds: Option<(Vec3, f32)>,
     /// The largest scale of any instance (with [`Self::bounds`], how far
     /// the meshes can reach), set with the bounds.
     pub max_scale: f32,
-    /// At the last assignment, every instance lay between the same two
-    /// level thresholds: their index. While that still holds the levels
-    /// cannot have changed, so far sets skip the work entirely.
-    pub assigned_zone: Option<usize>,
     /// Its detailed levels leave the graphics card while the camera is far
     /// from every instance (see `World::set_lod_detail_unload`).
     pub detail_unload: bool,
@@ -136,6 +152,24 @@ pub(crate) struct LodSet {
 }
 
 impl LodSet {
+    /// A set of these levels (entity and end distance) with no places yet.
+    pub fn new(levels: Vec<(EntityId, f32)>) -> Self {
+        Self {
+            levels,
+            places: Vec::new(),
+            stream_limit: f32::INFINITY,
+            assigned: Assigned::default(),
+            bounds: None,
+            max_scale: 0.0,
+            detail_unload: false,
+            unload_undecided: true,
+            residency_rest: 0.0,
+            empty_passes: 0,
+            parked: 0,
+            liked: false,
+        }
+    }
+
     pub fn validate_levels(levels: &[LodLevel]) -> EngineResult<()> {
         Self::validate_distances(levels.iter().map(|l| l.max_distance))
     }
@@ -192,7 +226,9 @@ impl LodSet {
                     .max(m.z_axis.truncate().length())
             })
             .fold(0.0, f32::max);
-        self.assigned_zone = None;
+        // (The assignment stays, but where the eye may go has changed.)
+        self.assigned.zone = None;
+        self.assigned.rest = 0.0;
     }
 
     /// Keep the fade inside the populated radius even at Ultra. Return
@@ -216,24 +252,91 @@ impl LodSet {
         })
     }
 
-    /// A zone where every instance keeps the same level and opacity.
+    /// Its levels have to be assigned again, whatever the camera does.
+    pub fn forget_levels(&mut self) {
+        self.assigned.at = None;
+        self.assigned.zone = None;
+        self.assigned.rest = 0.0;
+    }
+
+    /// Whether its levels have to be assigned for these eyes (the camera
+    /// first, then the far views), and books that they are. `moved` is how
+    /// far an eye went since the last call, infinitely far when an eye came
+    /// or went or the bias changed.
+    pub fn due(&mut self, eyes: &[Vec3], moved: f32, bias: f32, fade: f32) -> bool {
+        self.assigned.rest -= moved;
+        if self.assigned.rest > 0.0 {
+            return false;
+        }
+        let eye = eyes[0];
+        // Far sets need a proportionally longer move to change visibly
+        // (a metre at a kilometre moves a fade by a fraction of a percent).
+        let near = self.bounds.map_or(0.0, |(c, r)| {
+            eyes.iter()
+                .map(|e| (c.distance(*e) - r).max(0.0))
+                .fold(f32::INFINITY, f32::min)
+        });
+        let threshold = self.move_threshold(bias, fade).max(near * 0.01);
+        let views_changed = self.assigned.views.len() != eyes.len() - 1;
+        let gone = match self.assigned.at {
+            Some((at, b)) if b == bias && !views_changed => (self.assigned.views.iter())
+                .zip(&eyes[1..])
+                .map(|(a, e)| a.distance(*e))
+                .fold(at.distance(eye), f32::max),
+            _ => f32::INFINITY,
+        };
+        // The threshold itself shrinks by a hundredth of what the eye nears.
+        let free = |gone: f32| (threshold - gone) / 1.01 - REST_SLACK_M;
+        if gone < threshold {
+            self.assigned.rest = free(gone);
+            return false;
+        }
+        if views_changed {
+            self.assigned.zone = None;
+        }
+        // Wholly within the same pair of thresholds as last time: no
+        // instance can have changed level (one eye only).
+        let zone = match eyes {
+            [eye] => self.zone(*eye, bias, fade),
+            _ => None,
+        };
+        let same = zone.is_some_and(|(z, _)| Some(z) == self.assigned.zone)
+            && self.assigned.at.is_some_and(|(_, b)| b == bias);
+        let within = zone.map_or(0.0, |(_, margin)| margin - REST_SLACK_M);
+        if same {
+            self.assigned.rest = within;
+            return false;
+        }
+        self.assigned = Assigned {
+            at: Some((eye, bias)),
+            views: eyes[1..].to_vec(),
+            zone: zone.map(|(z, _)| z),
+            rest: within.max(free(0.0)),
+        };
+        true
+    }
+
+    /// A zone where every instance keeps the same level and opacity, and how
+    /// far the eye may move before it can be left (metres).
     /// A group straddling a threshold or inside a fade cannot be reused.
-    pub fn zone(&self, eye: Vec3, bias: f32, fade: f32) -> Option<usize> {
+    fn zone(&self, eye: Vec3, bias: f32, fade: f32) -> Option<(usize, f32)> {
         let (c, r) = self.bounds?;
         let d = c.distance(eye);
         let (near, far) = ((d - r).max(0.0), d + r);
         let (mut a, mut b) = (0usize, 0usize);
+        let mut margin = f32::INFINITY;
         for x in self.thresholds(bias, fade) {
             a += usize::from(x <= near);
             b += usize::from(x < far);
+            margin = margin.min(if x <= near { near - x } else { x - far });
         }
         // Each finite level contributes a pair (fade start, level end).
         // Odd zones are inside a fade, even for one isolated tree.
-        (a == b && a.is_multiple_of(2)).then_some(a)
+        (a == b && a.is_multiple_of(2)).then_some((a, margin))
     }
 
     /// Smallest camera move that can change an assignment noticeably.
-    pub fn move_threshold(&self, bias: f32, fade: f32) -> f32 {
+    fn move_threshold(&self, bias: f32, fade: f32) -> f32 {
         let shortest = self
             .levels
             .iter()
@@ -307,6 +410,61 @@ mod tests {
 
     fn at(x: f32) -> MeshInstance {
         MeshInstance::from_matrix(Mat4::from_translation(Vec3::new(x, 0.0, 0.0)))
+    }
+
+    /// Resting sets are assigned in the very frames they would be if every
+    /// set were looked at in every frame, wherever the eyes go.
+    #[test]
+    #[ignore = "full"]
+    fn a_resting_set_wakes_in_the_frame_it_is_due() {
+        let mut rng = crate::rng::SplitMix64::new(7);
+        let mut unit = move || rng.unit();
+        let (mut due, mut looks, mut frames) = (0u32, 0u32, 0u32);
+        for n in 0..60 {
+            let wide = [0.0, 3.0, 60.0][n % 3];
+            let ends = [15.0 + 60.0 * unit(), 90.0 + 300.0 * unit(), 700.0];
+            let mut set = LodSet::new(ends.iter().map(|d| (EntityId::from_raw(1), *d)).collect());
+            set.places = (0..if wide > 0.0 { 4 } else { 1 })
+                .map(|_| at(800.0 * unit() + wide * unit()))
+                .collect();
+            set.update_bounds();
+            let mut looked_at = set.clone();
+            let mut eyes = vec![Vec3::new(400.0, 2.0, 0.0)];
+            let (mut bias, fade) = (1.0, 0.1);
+            for f in 0..1500 {
+                let before = (eyes.clone(), bias);
+                let step = [0.0, 0.05, 0.3, 4.0][(f / 100) % 4];
+                eyes[0] += Vec3::new(unit() - 0.3, 0.0, unit() - 0.5) * step;
+                match f {
+                    400 => eyes.push(Vec3::new(700.0, 2.0, 30.0)),
+                    700 => drop(eyes.pop()),
+                    900 => bias = 0.8,
+                    1200 => eyes[0].x = 100.0,
+                    _ => {}
+                }
+                let moved = match before.0.len() == eyes.len() && before.1 == bias && f > 0 {
+                    true => (before.0.iter().zip(&eyes))
+                        .map(|(a, b)| a.distance(*b))
+                        .fold(0.0, f32::max),
+                    false => f32::INFINITY,
+                };
+                looked_at.assigned.rest = 0.0;
+                let want = looked_at.due(&eyes, 0.0, bias, fade);
+                looks += u32::from(set.assigned.rest - moved <= 0.0);
+                assert_eq!(
+                    set.due(&eyes, moved, bias, fade),
+                    want,
+                    "set {n}, frame {f}"
+                );
+                assert_eq!(set.assigned.at, looked_at.assigned.at);
+                due += u32::from(want);
+                frames += 1;
+            }
+        }
+        assert!(
+            due > 100 && looks < frames / 2,
+            "{due} due, {looks} of {frames} looked at"
+        );
     }
 
     #[test]
