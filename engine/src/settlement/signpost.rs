@@ -296,20 +296,24 @@ const PRESETS: &str = include_str!("signpost/presets.json");
 impl SignStyle {
     /// A built-in style by name ([`SignStyle::preset_names`]).
     pub fn preset(name: &str) -> EngineResult<SignStyle> {
-        let all: Vec<SignStyle> = serde_json::from_str(PRESETS)
-            .map_err(|e| EngineError::InvalidValue(format!("signpost presets: {e}")))?;
-        all.into_iter().find(|s| s.name == name).ok_or_else(|| {
-            EngineError::InvalidValue(format!(
+        let mut all = Self::presets();
+        match all.iter().position(|s| s.name == name) {
+            Some(i) => Ok(all.swap_remove(i)),
+            None => Err(EngineError::InvalidValue(format!(
                 "unknown signpost style '{name}' (built in: {})",
                 Self::preset_names().join(", ")
-            ))
-        })
+            ))),
+        }
+    }
+
+    /// The file is built in and every style in it is read by a test.
+    fn presets() -> Vec<SignStyle> {
+        serde_json::from_str(PRESETS).expect("the built-in signpost styles read")
     }
 
     /// The built-in styles' names.
     pub fn preset_names() -> Vec<String> {
-        let all: Vec<SignStyle> = serde_json::from_str(PRESETS).unwrap_or_default();
-        all.into_iter().map(|s| s.name).collect()
+        Self::presets().into_iter().map(|s| s.name).collect()
     }
 
     /// Checks the numbers.
