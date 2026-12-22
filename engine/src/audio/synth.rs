@@ -18,12 +18,7 @@ impl Rng {
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
     fn next_u32(&mut self) -> u32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x >> 32) as u32
+        (crate::rng::xorshift64(&mut self.0) >> 32) as u32
     }
     /// Uniform in -1..1.
     fn white(&mut self) -> f32 {

@@ -4,8 +4,11 @@
 pub mod angle;
 pub mod ease;
 pub mod great_tree;
+mod real;
 pub mod rng;
 pub mod srgb;
+
+pub use real::Real;
 
 /// One bit per texture set for rules that select painted ground layers.
 pub type GroundLayerMask = u128;

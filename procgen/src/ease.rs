@@ -3,32 +3,7 @@
 //! A hand-written `t * t * (3.0 - 2.0 * t)` anywhere else stops the build
 //! (`engine_seams::EASE`).
 
-/// `f32` or `f64`.
-pub trait Real:
-    Copy + std::ops::Sub<Output = Self> + std::ops::Mul<Output = Self> + std::ops::Div<Output = Self>
-{
-    #[doc(hidden)]
-    const TWO: Self;
-    #[doc(hidden)]
-    const THREE: Self;
-    #[doc(hidden)]
-    fn unit(self) -> Self;
-}
-
-macro_rules! real {
-    ($t:ty) => {
-        impl Real for $t {
-            const TWO: Self = 2.0;
-            const THREE: Self = 3.0;
-            #[inline]
-            fn unit(self) -> Self {
-                self.clamp(0.0, 1.0)
-            }
-        }
-    };
-}
-real!(f32);
-real!(f64);
+use crate::Real;
 
 /// The S from 0 to 1 of a `t` that is within 0..1 already.
 #[inline]

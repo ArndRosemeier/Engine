@@ -4,7 +4,7 @@
 //! -358). A `rem_euclid(360.0) - 180.0` of one's own anywhere else stops the
 //! build (`engine_seams::TURN`).
 
-use std::f64::consts::{PI, TAU};
+use crate::Real;
 
 /// `deg` as the same heading in -180..180.
 #[inline]
@@ -21,8 +21,8 @@ pub fn turn_deg(from: f32, to: f32) -> f32 {
 
 /// `rad` as the same angle in -π..π.
 #[inline]
-pub fn wrap_rad(rad: f64) -> f64 {
-    (rad + PI).rem_euclid(TAU) - PI
+pub fn wrap_rad<T: Real>(rad: T) -> T {
+    (rad + T::PI).wrapped(T::TWO * T::PI) - T::PI
 }
 
 #[cfg(test)]
@@ -35,6 +35,7 @@ mod tests {
         assert_eq!(turn_deg(1.0, 359.0), -2.0);
         assert_eq!(turn_deg(-90.0, 630.0), 0.0);
         assert_eq!(wrap_deg(180.0), -180.0);
+        use std::f64::consts::PI;
         assert!((wrap_rad(1.5 * PI) + 0.5 * PI).abs() < 1e-12);
     }
 }

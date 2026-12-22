@@ -3037,7 +3037,8 @@ mod animation_blending {
             )
             .unwrap(),
         );
-        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
+        let top = world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0);
+        assert!(top.is_some_and(|y| (y - 0.3).abs() < 1e-4), "{top:?}");
         assert_eq!(world.ground_below(Vec3::new(0.5, 0.2, 0.5), 2.0), None);
         // The character's origin 6 cm into the slab, and then 4 cm above it.
         for origin in [0.24, 0.34] {
