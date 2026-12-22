@@ -417,7 +417,8 @@ pub fn masonry_arch(size: Vec3, m: &Masonry, seed: u32) -> EngineResult<Mesh> {
     }
     let core = hd - m.depth.min(hd * 0.9);
     add_core_arch(&mut mesh, hw, h, core, outer)?;
-    add_core_fill(&mut mesh, hw, h, core, (outer + ring * 0.15).min(h))?;
+    // Its ends lie behind the stones' own, never in one plane with them.
+    add_core_fill(&mut mesh, hw - 0.05, h, core, (outer + ring * 0.15).min(h))?;
     finish(&mut mesh, seed);
     Ok(mesh)
 }

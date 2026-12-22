@@ -195,7 +195,9 @@ pub(crate) fn band_courses(o: &mut Out, s: &HouseShape, band: Rgb) {
                     }
                     let p = |s: f64, d: f64| (w.a0 + ua * s + na * d, w.b0 + ub * s + nb * d);
                     let (x0, z0) = p(r0, -0.08);
-                    let (x1, z1) = p(r1, 0.05);
+                    // Between the window frames (3.5 cm) and the plinth's face (6 cm,
+                    // more on a bent wing).
+                    let (x1, z1) = p(r1, 0.054);
                     o.cube(
                         x0.min(x1),
                         x0.max(x1),

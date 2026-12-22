@@ -287,7 +287,8 @@ impl Crest {
             [170, 80, 54]
         };
         if span > 0.16 {
-            for x in [w.a0, w.a1 - span] {
+            // Past the side walls' planes.
+            for x in [w.a0 - 0.014, w.a1 + 0.014 - span] {
                 o.cube(
                     x,
                     x + span,
@@ -306,7 +307,8 @@ impl Crest {
                         v,
                         v + 0.12,
                         z - 0.14,
-                        z + 0.02,
+                        // Deeper than the stones, also where a wing bends away.
+                        z + 0.035,
                         BuildingMat::Ashlar,
                         stone,
                         true,

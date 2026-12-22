@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.462 (2026-12-22)
+
+- The z-fighting finder leaves out faces buried inside stone or built into a wall; houses with bent wings, banded walls and arches lost their last flickering seams
+
 ## 0.461 (2026-12-22)
 
 - Loading and streaming take less time with the same picture: smaller texture sizes are made two to three times faster, dressing a character looks at fewer triangles, echo rays and town planning ask for less, and lookup tables use a quicker hasher (`fast_map`, now the only one the workspace accepts).
