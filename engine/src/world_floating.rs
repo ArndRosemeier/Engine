@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 /// What [`World::find_floating_with`] looks at.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct FloatScan<'a> {
     /// Which meshes: radius, centre, triangle budget, instanced ones too.
     pub world: WorldScan,
@@ -29,16 +29,6 @@ impl std::fmt::Debug for FloatScan<'_> {
             .field("options", &self.options)
             .field("own_ground", &self.ground.is_some())
             .finish()
-    }
-}
-
-impl Default for FloatScan<'_> {
-    fn default() -> Self {
-        Self {
-            world: WorldScan::default(),
-            options: Options::default(),
-            ground: None,
-        }
     }
 }
 
