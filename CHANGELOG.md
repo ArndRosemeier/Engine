@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.470 (2026-12-22)
+
+- Evened garment edges stay on the cloth's own surface, so a cuff no longer sinks into the glove under it
+
 ## 0.469 (2026-12-22)
 
 - Fewer hitches when a place comes near: a town brings at most one new picture a frame, a new crowd's pictures go up within the frame's upload budget, and a material's shader code is checked once a run, so loading can check it ahead (CustomMaterial::check, WaterfallMaterial::check_ahead)
