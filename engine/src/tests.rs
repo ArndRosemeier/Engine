@@ -3413,6 +3413,31 @@ mod navigation {
 
     #[test]
     #[ignore = "full"]
+    fn an_agent_on_a_horse_rides_along_and_walks_on_when_let_go() {
+        let mut world = flat();
+        build(&mut world);
+        let thing = || Mesh::box_at(Vec3::ZERO, Vec3::splat(0.4), rgb(200, 50, 50)).unwrap();
+        let (horse, rider) = (world.spawn(thing()), world.spawn(thing()));
+        world.set_place(horse, Place::new(-3.0, 0.0, 2.0)).unwrap();
+        world.set_place(rider, Place::new(-3.0, 0.0, 0.0)).unwrap();
+        world.add_nav_agent(rider, NavAgent::new(2.0)).unwrap();
+        let goal = Vec3::new(3.0, 0.0, 0.5);
+        world.set_nav_goal(rider, Some(goal)).unwrap();
+        world.attach(rider, horse, Place::new(0.0, 0.1, 0.0)).unwrap();
+        for _ in 0..60 {
+            world.tick_nav(1.0 / 60.0);
+        }
+        let at = |w: &World| w.world_transform(rider).unwrap().w_axis.truncate();
+        assert_eq!(at(&world), Vec3::new(-3.0, 0.1, 2.0));
+        world.detach(rider).unwrap();
+        for _ in 0..60 * 10 {
+            world.tick_nav(1.0 / 60.0);
+        }
+        assert!((at(&world) - goal).length() < 0.6, "{}", at(&world));
+    }
+
+    #[test]
+    #[ignore = "full"]
     fn agents_walk_to_their_goal_around_walls_and_each_other() {
         let mut world = flat();
         block(
@@ -3776,6 +3801,15 @@ mod gameplay_physics {
     }
 
     #[test]
+    fn a_refused_body_leaves_the_one_before_it() {
+        let mut world = World::new();
+        let b = ball(&mut world, Vec3::new(0.0, 5.0, 0.0), Body::dynamic());
+        let bad = Body::dynamic().shape(BodyShape::Ball(-1.0));
+        assert!(world.add_body(b, bad).is_err());
+        assert_eq!(world.body_count().0, 1);
+    }
+
+    #[test]
     fn a_despawned_body_leaves_and_a_moved_trigger_finds_bodies() {
         let mut world = World::new();
         let b = ball(&mut world, Vec3::new(5.0, 0.5, 0.0), Body::fixed());
@@ -4055,6 +4089,11 @@ mod characters_and_joints {
         // From inside the player, a plain cast hits the player at once.
         let hit = world.cast_sphere(head, Vec3::NEG_Z, 0.3, 6.0).unwrap();
         assert!(hit.distance < 0.1, "{hit:?}");
+        // A ray from outside names the player it hits, as a sphere does.
+        let hit = world
+            .cast_ray(head + Vec3::Z * 3.0, Vec3::NEG_Z, 6.0)
+            .unwrap();
+        assert_eq!(hit.entity, Some(p));
         assert!(world
             .cast_sphere_ignoring(head, Vec3::NEG_Z, 0.3, 6.0, p)
             .is_none());

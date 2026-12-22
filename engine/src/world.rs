@@ -59,6 +59,9 @@ pub(crate) use world_decals::DecalDraw;
 pub mod world_effects;
 #[path = "world_grading.rs"]
 mod world_grading;
+#[cfg(test)]
+#[path = "world_fuzz.rs"]
+mod world_fuzz;
 #[path = "world_ground.rs"]
 mod world_ground;
 pub use world_cpu_mesh::CpuMeshes;
@@ -178,7 +181,7 @@ impl Default for Light {
     }
 }
 
-/// A light carried by the viewer ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a lantern, a torch, headlamp.
+/// A light carried by the viewer — a lantern, a torch, headlamp.
 ///
 /// Shaded as a point light at the camera eye with a smooth inverse-square-ish
 /// falloff, so nearby surfaces brighten and the glow dies out over
@@ -935,7 +938,7 @@ impl Haze {
 
     /// Reciprocal metres for the shader, from the visibility distance.
     ///
-    /// `1 - exp(-(dÃƒâ€šÃ‚Â·k)Ãƒâ€šÃ‚Â²)` reaches 0.98 at `d = visibility`, which is where a
+    /// `1 - exp(-(d·k)²)` reaches 0.98 at `d = visibility`, which is where a
     /// surface stops being distinguishable from the sky behind it.
     pub fn density(&self) -> f32 {
         1.978 / self.visibility_m.max(1.0)
@@ -979,7 +982,7 @@ pub struct Entity {
     /// with no instances draws once at `transform`.
     pub(crate) instanced: bool,
     pub(crate) material: Option<SurfaceMaterialRef>,
-    /// Optional baked albedo sampled with mesh UVs. `None` uses a white 1ÃƒÆ’Ã¢â‚¬â€1.
+    /// Optional baked albedo sampled with mesh UVs. `None` uses a white 1×1.
     /// Mutate only via World::replace_albedo after spawn.
     pub(crate) albedo: Option<TextureId>,
     /// Bumped when transform or instance list changes. The renderer skips

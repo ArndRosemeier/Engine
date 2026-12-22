@@ -189,11 +189,14 @@ impl World {
             return;
         }
         let (tick, alpha) = (self.sim_tick, self.sim_alpha);
-        let poses: Vec<(EntityId, Mat4)> = self
+        let mut poses: Vec<(EntityId, Mat4)> = self
             .sim_poses
             .iter()
             .map(|(id, p)| (*id, p.at(tick, alpha)))
             .collect();
+        // The same order every run: a child moved before or after its parent
+        // ends in the same place but for the last digits.
+        poses.sort_unstable_by_key(|(id, _)| id.raw());
         for (id, m) in poses {
             if self.set_matrix(id, m).is_err() {
                 self.sim_poses.remove(&id);

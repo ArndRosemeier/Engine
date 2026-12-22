@@ -3133,6 +3133,9 @@ python tools/check.py                       # the check before every merge (belo
 python tools/test.py                        # essential tests, every build
 python tools/test.py --full                 # every test and the doc examples, on demand
 ENGINE_GPU_TESTS=1 python tools/test.py --full   # also the GPU checks
+# A random world (bodies, joints, spells, crowds, ragdolls, doorways) must stay finite,
+# repeat exactly and leave nothing behind; more of them, starting at any seed:
+ENGINE_FUZZ_SEEDS=200 ENGINE_FUZZ_FIRST=0 cargo test -p engine --lib a_random_world -- --ignored
 cargo clippy --workspace --all-targets
 ```
 

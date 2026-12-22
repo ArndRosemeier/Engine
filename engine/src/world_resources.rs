@@ -35,7 +35,7 @@ impl World {
     /// Like [`set_chunk`] but accepts a pre-built mesh (for background generation).
     pub fn set_chunk_built(&mut self, key: IVec3, built: BuiltMesh) -> EntityId {
         if let Some(&id) = self.chunk_entities.get(&key) {
-            // Remesh requires a new GPU upload ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â swap entity id so renderer rebuilds.
+            // Remesh requires a new GPU upload — swap entity id so renderer rebuilds.
             self.despawn(id);
             self.chunk_entities.remove(&key);
         }
