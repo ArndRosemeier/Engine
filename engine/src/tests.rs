@@ -3423,7 +3423,9 @@ mod navigation {
         world.add_nav_agent(rider, NavAgent::new(2.0)).unwrap();
         let goal = Vec3::new(3.0, 0.0, 0.5);
         world.set_nav_goal(rider, Some(goal)).unwrap();
-        world.attach(rider, horse, Place::new(0.0, 0.1, 0.0)).unwrap();
+        world
+            .attach(rider, horse, Place::new(0.0, 0.1, 0.0))
+            .unwrap();
         for _ in 0..60 {
             world.tick_nav(1.0 / 60.0);
         }

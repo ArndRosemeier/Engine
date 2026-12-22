@@ -57,11 +57,11 @@ mod world_decals;
 pub(crate) use world_decals::DecalDraw;
 #[path = "world_effects.rs"]
 pub mod world_effects;
-#[path = "world_grading.rs"]
-mod world_grading;
 #[cfg(test)]
 #[path = "world_fuzz.rs"]
 mod world_fuzz;
+#[path = "world_grading.rs"]
+mod world_grading;
 #[path = "world_ground.rs"]
 mod world_ground;
 pub use world_cpu_mesh::CpuMeshes;

@@ -157,10 +157,12 @@ impl Physics {
                 Vec3::ZERO
             }
         };
-        for (id, t) in self.bodies.iter_mut() {
-            if t.kind != BodyKind::Dynamic {
+        // By id, not as the maps have them: the ones it wakes are solved in
+        // the order they woke.
+        for id in &self.dynamic_bodies {
+            let Some(t) = self.bodies.get_mut(id) else {
                 continue;
-            }
+            };
             let Some(b) = self.world.bodies.get_mut(t.handle) else {
                 continue;
             };
@@ -175,7 +177,12 @@ impl Physics {
             t.field_accel = a;
             b.add_force(a * mass, false);
         }
-        for (owner, r) in self.ragdolls.iter_mut() {
+        let mut owners: Vec<EntityId> = self.ragdolls.keys().copied().collect();
+        owners.sort_unstable_by_key(|id| id.raw());
+        for owner in owners {
+            let Some(r) = self.ragdolls.get_mut(&owner) else {
+                continue;
+            };
             for p in r.parts_mut() {
                 let Some(b) = self.world.bodies.get_mut(p.handle()) else {
                     continue;

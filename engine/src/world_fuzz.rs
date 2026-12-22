@@ -126,7 +126,9 @@ impl Fuzz {
         let p = self.point(6.0);
         let yaw = self.within(-720.0, 720.0);
         let scale = [1.0, 1.0, 0.3, 2.5][self.below(4)];
-        Place::new(p.x, p.y, p.z).with_yaw_deg(yaw).with_scale(scale)
+        Place::new(p.x, p.y, p.z)
+            .with_yaw_deg(yaw)
+            .with_scale(scale)
     }
 
     /// Something of the world, now and then something that is long gone.
@@ -201,7 +203,10 @@ impl Fuzz {
             }
             5 if self.animated.len() < 4 => {
                 let place = self.place().with_scale(1.0);
-                let id = self.world.spawn_animated_shared(person_model(), place).unwrap();
+                let id = self
+                    .world
+                    .spawn_animated_shared(person_model(), place)
+                    .unwrap();
                 self.say(format!("person {id}"));
                 self.ids.push(id);
                 self.animated.push(id);
@@ -368,7 +373,7 @@ impl Fuzz {
         let person = self.person();
         let clips: Vec<&str> = ["idle", "walk", "run", "no such clip"].to_vec();
         let clip = clips[self.below(clips.len())];
-        match self.below(24) {
+        match self.below(25) {
             0..=1 => {
                 if let Some(p) = person {
                     let ok = match self.below(3) {
@@ -515,6 +520,17 @@ impl Fuzz {
                     let ok = self.world.set_sim_place(id, place).is_ok();
                     self.say(format!("sim place {id} {ok}"));
                 }
+            }
+            23 => {
+                // Everything falls towards a point, or straight down again.
+                let to = self.point(4.0);
+                let pull = move |p: &crate::physics::FieldProbe| {
+                    (to - p.position).normalize_or_zero() * 6.0
+                };
+                let on = self.below(3) > 0;
+                self.world
+                    .set_gravity_field(on.then(|| Arc::new(pull) as crate::physics::SharedField));
+                self.say(format!("pull {on}"));
             }
             22 => {
                 if let Some(id) = id {

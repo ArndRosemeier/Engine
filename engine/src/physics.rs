@@ -782,7 +782,9 @@ impl Physics {
                 format!("{h:?} of {}: {p:?} {v} {}", b.user_data, b.is_sleeping())
             })
             .chain((self.world.colliders.iter()).map(|(h, c)| format!("{h:?} {:?}", c.parent())))
-            .chain((self.world.impulse_joints.iter()).map(|(h, j)| format!("{h:?} {:?}", j.body1())))
+            .chain(
+                (self.world.impulse_joints.iter()).map(|(h, j)| format!("{h:?} {:?}", j.body1())),
+            )
             .collect()
     }
 
