@@ -1403,6 +1403,10 @@ pub struct World {
     /// last looked (with the packed mesh of those coming back): it uploads
     /// them afresh.
     pub(crate) remeshed: Vec<(EntityId, Option<crate::render::gpu_mesh::PackedMesh>)>,
+    /// Meshes of new entities already packed for the card on the worker that
+    /// made them: the next sync uploads these instead of packing them itself.
+    /// (A mesh never changes once it is spawned, so neither can these.)
+    pub(crate) packed_ahead: HashMap<EntityId, crate::render::gpu_mesh::PackedMesh>,
     /// Ticks until the next residency pass.
     pub(crate) residency_wait: u32,
     /// A level near an eye is still being packed for its return (set by the
@@ -1649,6 +1653,7 @@ impl Default for World {
             level_copies: world_level_copies::LevelCopies::new(),
             packing: crate::parallel::Beside::new(),
             remeshed: Vec::new(),
+            packed_ahead: HashMap::default(),
             residency_wait: 0,
             levels_coming: false,
             residency_seen: Default::default(),

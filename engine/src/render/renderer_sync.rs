@@ -100,6 +100,7 @@ impl Renderer {
         self.rebuild_if_asked(world);
         self.apply_present_mode(vw.vsync());
         self.frame_no += 1;
+        self.prepacked.extend(world.packed_ahead.drain());
         // Under a loading screen, and in verify runs (the same frames every
         // time), everything that is ready goes up at once.
         let steady = crate::verify::steady_frames() && !super::uploads::kept_in_verify();
@@ -1008,11 +1009,13 @@ impl Renderer {
             if group.is_empty() {
                 return true;
             }
+            let ahead = &self.prepacked;
             let packed = crate::parallel::frame_map(&group, |&(id, mesh)| {
-                (id, super::gpu_mesh::PackedMesh::new(mesh))
+                let missing = !ahead.contains_key(&id);
+                (id, missing.then(|| super::gpu_mesh::PackedMesh::new(mesh)))
             });
             for (id, mesh) in packed {
-                self.prepacked.insert(id, mesh);
+                self.prepacked.extend(mesh.map(|m| (id, m)));
                 self.sync_entity_mesh(world, id, world.entity(id).expect("live owner"));
             }
         }

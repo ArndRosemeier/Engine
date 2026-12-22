@@ -409,6 +409,8 @@ pub struct Tile {
 
 struct TileMesh {
     built: BuiltMesh,
+    /// The same, packed for the card here on the worker.
+    packed: crate::render::gpu_mesh::PackedMesh,
     albedo: (
         Option<crate::mesh::AlbedoMap>,
         Option<crate::mesh::MaterialMaps>,
@@ -499,6 +501,7 @@ impl Tile {
         let built = mesh.build();
         let solid = solid.then(|| crate::physics::SolidMesh::of_built(&built, place.to_matrix()));
         self.meshes.push(TileMesh {
+            packed: crate::render::gpu_mesh::PackedMesh::new(&built),
             built,
             albedo,
             place,
@@ -2157,7 +2160,7 @@ impl WorldStream {
             }
         }
         for m in tile.meshes {
-            match world.spawn_prebuilt(m.built, m.albedo, m.place) {
+            match world.spawn_prebuilt(m.built, m.packed, m.albedo, m.place) {
                 Ok(id) => {
                     let body = m.solid.map(|solid| {
                         let shape = crate::physics::BodyShape::Solid(solid?);
@@ -3365,6 +3368,32 @@ mod tests {
             !fresh.voxel_terrain().unwrap().is_solid(probe),
             "the hole came back from the save"
         );
+    }
+
+    /// The main thread only puts a tile's meshes in: their vertices are
+    /// packed for the card and their triangles sorted on the worker.
+    #[test]
+    fn a_tiles_meshes_come_ready_for_the_card_and_to_walk_on() {
+        let mut world = World::new();
+        let gen = TestWorld {
+            model: None,
+            water: false,
+        };
+        let mut stream = WorldStream::new(gen, small());
+        let mut tile = Tile::new(IVec2::ZERO, 64.0);
+        let rock = Shape::ball((0.0, 0.0, 0.0), 1.0, rgb(120, 110, 100)).unwrap();
+        tile.spawn_solid(rock.clone(), Place::new(3.0, 0.0, 3.0).with_scale(2.0));
+        tile.spawn(rock, Place::new(9.0, 0.0, 3.0));
+        let made = stream.install_tile(&mut world, tile);
+        assert!(stream.errors.is_empty(), "{:?}", stream.errors);
+        assert_eq!(made.entities.len(), 2);
+        for id in &made.entities {
+            assert!(world.packed_ahead.contains_key(id));
+        }
+        assert!(world.has_body(made.entities[0]) && !world.has_body(made.entities[1]));
+        // One that goes before it was drawn leaves nothing behind.
+        world.despawn(made.entities[0]);
+        assert_eq!(world.packed_ahead.len(), 1);
     }
 
     #[test]
