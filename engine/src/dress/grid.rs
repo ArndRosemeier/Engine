@@ -233,6 +233,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_stray_point_makes_the_cubes_bigger_not_the_grid() {
         let grid = CubeGrid::of_points(0.02, &[Vec3::ZERO, Vec3::splat(5000.0)]);
         assert!(grid.starts.len() as i64 <= MOST_CUBES + 1);

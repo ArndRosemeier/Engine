@@ -3715,6 +3715,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full"]
     fn a_survey_repeats_and_tells_other_land_apart() {
         struct Slope(f32);
         impl WorldGenerator for Slope {
