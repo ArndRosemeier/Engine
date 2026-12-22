@@ -245,9 +245,11 @@ speed. The march runs per sky pixel at full resolution, so lower it for 4K
 on smaller GPUs.
 
 **Clouds that cover the sun:** volumetric clouds shade the land under them.
-Each frame a 1024-texel map, 16 km across, holds how much sunlight gets
-through the cloud shell (marched from the same shapes the sky draws), and
-every lit surface looks itself up in it along the sun's ray: cloud shadows
+A 1024-texel map, 16 km across, holds how much sunlight gets through the
+cloud shell (marched from the same shapes the sky draws). The wind carries
+the map along with the clouds, so it is drawn anew an eighth a frame, and
+only when the camera, the sun or the weather has moved on. Every lit surface
+looks itself up in it along the sun's ray: cloud shadows
 drift over the hills with the wind, the sun's light and the shadows it casts
 go soft and faint under thin cloud and vanish under thick, the hazy air lies
 dark in a cloud's shadow (so looking towards a sun behind broken cloud, rays
