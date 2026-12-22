@@ -9,7 +9,8 @@
 //!
 //! `VILLAGE_VIEW=street` (default) stands in a street looking at the
 //! market; `yard` looks into a back yard (hens, woodpile, fences); `home`
-//! stands before a home's front door; `aerial`
+//! stands before a home's front door; `graves` at the feet of a grave by the
+//! temple; `aerial`
 //! looks over the whole village. `VILLAGE_EYE` and `VILLAGE_AT` ("x,y,z")
 //! set any camera. `VILLAGE_SEED` and `VILLAGE_SIZE` (0 waystation .. 4
 //! capital) plan another; `VILLAGE_HOUR` sets the time of day (15.5 by
@@ -1150,6 +1151,14 @@ fn main() -> EngineResult<()> {
                     );
                     scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.7, ez as f32);
                     scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 1.2, f.z as f32);
+                } else if let (true, Some(f)) = (
+                    view == "graves",
+                    (plan.fixtures.iter()).find(|f| f.kind == FixtureKind::Grave),
+                ) {
+                    // The burial ground, from the feet of its first grave.
+                    let (ex, ez) = (f.x - f.yaw.cos() * 4.0, f.z - f.yaw.sin() * 4.0);
+                    scene.eye = Vec3::new(ex as f32, height(ex, ez) as f32 + 1.6, ez as f32);
+                    scene.at = Vec3::new(f.x as f32, height(f.x, f.z) as f32 + 0.3, f.z as f32);
                 } else if view == "home" {
                     // In front of a home's door: a hill home in a halfling village.
                     // In a coastal town: the first house with an arcade.

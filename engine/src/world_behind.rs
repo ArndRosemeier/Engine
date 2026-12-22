@@ -53,6 +53,7 @@ impl World {
     /// ground) that one can walk to from `feet` without going farther than
     /// `radius`: a walk in short straight steps past everything solid, round
     /// corners and through open doors. The same `seed` gives the same walk.
+    /// `feet` may be the player's own: the walk leaves the body it starts in.
     pub fn eyes_round(
         &self,
         feet: Vec3,
@@ -67,6 +68,8 @@ impl World {
         let mut rng = SplitMix64::new(seed);
         let mut unit = || rng.unit();
         let mut eyes = vec![feet + Vec3::Y * tall];
+        // Whoever stands there: a cast from inside a body ends at once.
+        let own = (self.cast_sphere(eyes[0], Vec3::X, HEAD, 0.01)).and_then(|h| h.entity);
         for _ in 0..count * 6 {
             if eyes.len() >= count {
                 break;
@@ -75,14 +78,14 @@ impl World {
             let (s, c) = (unit() * std::f32::consts::TAU).sin_cos();
             let way = Vec3::new(s, 0.0, c);
             let want = 1.5 + unit() * (STEP - 1.5);
-            let free =
-                (self.cast_sphere(from, way, HEAD, want)).map_or(want, |h| h.distance - 0.05);
+            let free = (self.cast_sphere_ignoring(from, way, HEAD, want, own))
+                .map_or(want, |h| h.distance - 0.05);
             let to = from + way * free;
             if free < 1.0 || to.distance(feet) > radius {
                 continue;
             }
             // Ground within a storey below, and no eye there yet.
-            let Some(floor) = self.cast_ray(to, Vec3::NEG_Y, tall + 3.0) else {
+            let Some(floor) = self.cast_ray_ignoring(to, Vec3::NEG_Y, tall + 3.0, own) else {
                 continue;
             };
             let eye = floor.point + Vec3::Y * tall;
@@ -99,7 +102,7 @@ mod tests {
     use super::*;
     use crate::color::rgb;
     use crate::mesh::{Mesh, Shape};
-    use crate::physics::{Body, BodyShape};
+    use crate::physics::{Body, BodyShape, Character};
     use crate::place::Place;
 
     #[test]
@@ -131,6 +134,15 @@ mod tests {
         assert!(front.found.is_empty(), "{:?}", front.found);
         let eyes = world.eyes_round(feet, 1.6, 12., 24, 7);
         assert!(eyes.len() > 12, "{} eyes", eyes.len());
+        // The same from the feet of a player who stands there.
+        let player =
+            world.spawn(Shape::box_at((0., 0.9, 0.), (0.6, 1.8, 0.6), rgb(220, 160, 100)).unwrap());
+        world.set_place(player, Place::new(0., 0., 9.)).unwrap();
+        world.add_character(player, Character::default()).unwrap();
+        world.tick_physics(1. / 60.); // a new body is met from the next step on
+        let eyes = world.eyes_round(feet, 1.6, 12., 24, 7);
+        assert!(eyes.len() > 12, "{} eyes from a player's feet", eyes.len());
+        world.despawn(player);
         let all = world.find_seen_from_behind(&scan, &eyes, &opt);
         assert!(!all.found.is_empty() && all.found.iter().all(|b| b.eye.z < 5.));
     }

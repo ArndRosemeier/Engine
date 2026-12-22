@@ -2267,6 +2267,22 @@ fn inner_wall(
                     m,
                     c,
                 );
+                // Its back, for who looks in from the street: the pane is
+                // no hindrance there, and a bar without a back is a sliver.
+                if eb >= d {
+                    o.quad(
+                        [
+                            qq(sa, ta, eb),
+                            qq(sb, ta, eb),
+                            qq(sb, tb, eb),
+                            qq(sa, tb, eb),
+                        ],
+                        n.map(|v| -v),
+                        uv(sa, sb, ta, tb),
+                        m,
+                        c,
+                    );
+                }
             };
             let (fw, fd) = (0.07, 0.05);
             bar(q.s0, q.s0 + fw, q.t0, q.t1, d - fd, d, TIMBER);
