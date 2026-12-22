@@ -1265,6 +1265,12 @@ impl PreparedMesh {
         self.built.indices.len() / 3
     }
 
+    /// The triangles themselves, for a check that looks at finished pieces
+    /// ([`crate::zfight::ZFightCheck::add_built`]).
+    pub fn built(&self) -> &BuiltMesh {
+        &self.built
+    }
+
     /// Vertices, as built: what a spawn uploads.
     pub fn vertex_count(&self) -> usize {
         self.built.positions.len()
