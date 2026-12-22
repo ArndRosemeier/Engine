@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.454.0"
+version = "0.456.0"
 dependencies = [
  "ab_glyph",
  "ash",
@@ -793,6 +793,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "engine_procgen",
+ "engine_seams",
  "flate2",
  "glam 0.33.12",
  "gltf",
@@ -822,20 +823,28 @@ name = "engine_canopy"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "engine_seams",
 ]
 
 [[package]]
 name = "engine_procgen"
 version = "0.1.0"
 dependencies = [
+ "engine_seams",
  "glam 0.33.12",
+ "serde",
 ]
+
+[[package]]
+name = "engine_seams"
+version = "0.1.0"
 
 [[package]]
 name = "engine_waterfalls"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "engine_seams",
 ]
 
 [[package]]

@@ -6,6 +6,7 @@
 //! `LOCAL_FOG_VIEW=mist` (default), `hall` or `night` picks the view;
 //! `ENGINE_LOCAL_FOG=0` hides every local fog to compare. Space toggles
 //! the fog, Up/Down make it thicker or thinner.
+use engine::flat;
 use engine::prelude::*;
 
 /// The middle of the hollow the mist lies in; the camera stands at its
@@ -22,7 +23,7 @@ enum View {
 /// The sun's compass direction as a yaw (0 faces +Z, 90 faces +X).
 fn sun_yaw(sky: &PhysicalSky) -> f32 {
     let sun = sky.sun();
-    sun.x.atan2(sun.z).to_degrees()
+    flat::yaw_of(sun)
 }
 
 /// A point `ahead` metres toward `yaw` and `side` metres to its right, at

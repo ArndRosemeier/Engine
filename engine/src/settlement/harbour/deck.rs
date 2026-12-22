@@ -6,6 +6,7 @@ use super::super::{
     solids::SolidBox,
 };
 use super::*;
+use crate::flat;
 
 const RUN: f64 = 8.;
 const END: f64 = 14.;
@@ -161,7 +162,7 @@ impl HarbourPlan {
                 mid.y,
             ],
             half: [WIDTH / 2., thickness / 2., length / 2.],
-            yaw_deg: dir.x.atan2(dir.y).to_degrees(),
+            yaw_deg: flat::yaw_of(dir),
             pitch_deg: rise.atan2(RUN).to_degrees(),
         });
         slab(
@@ -251,7 +252,7 @@ fn slab(out: &mut Vec<SolidBox>, a: DVec2, b: DVec2, width: f64, lo: f64, hi: f6
     out.push(SolidBox {
         center: [centre.x, (hi + lo) / 2., centre.y],
         half: [width / 2., (hi - lo) / 2., d.length() / 2.],
-        yaw_deg: d.x.atan2(d.y).to_degrees(),
+        yaw_deg: flat::yaw_of(d),
         pitch_deg: 0.,
     });
 }
@@ -335,13 +336,10 @@ mod tests {
 
     fn contains(boxes: &[SolidBox], x: f64, y: f64, z: f64) -> bool {
         boxes.iter().any(|b| {
-            let (s, c) = b.yaw_deg.to_radians().sin_cos();
             let (t, d) = b.pitch_deg.to_radians().sin_cos();
-            let dx = x - b.center[0];
             let dy = y - b.center[1];
-            let dz = z - b.center[2];
-            let along = dx * s + dz * c;
-            (dx * c - dz * s).abs() <= b.half[0] + 1e-6
+            let [across, along] = flat::Frame::new(b.center, b.yaw_deg).to_own([x, z]);
+            across.abs() <= b.half[0] + 1e-6
                 && (dy * d - along * t).abs() <= b.half[1] + 1e-6
                 && (dy * t + along * d).abs() <= b.half[2] + 1e-6
         })

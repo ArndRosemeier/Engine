@@ -289,7 +289,7 @@ impl MusicTrack {
                 } else {
                     0.0
                 };
-                t * t * (3.0 - 2.0 * t) * l.volume.max(0.0)
+                crate::ease::s_curve(t) * l.volume.max(0.0)
             })
             .collect()
     }
@@ -831,8 +831,7 @@ fn voice_target(
     let dir = if dist > 1e-3 { d / dist } else { l.forward };
     // Inverse-distance roll-off past `near`, faded to silence at `range`.
     let mut gain = p.near / (p.near + (dist - p.near).max(0.0));
-    let edge = ((p.range - dist) / (p.range * 0.25)).clamp(0.0, 1.0);
-    gain *= edge * edge * (3.0 - 2.0 * edge);
+    gain *= crate::ease::ease((p.range - dist) / (p.range * 0.25));
     // Direction: equal-power pan, a little blended to the middle so close
     // sounds are not stuck in one ear.
     let closeness = (dist / p.near.max(0.5)).min(1.0);
@@ -923,6 +922,7 @@ impl AudioOutput {
         }
         let (mixer, connected) = scene.mixer_handle();
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        // seam-ok: owns the sound device for the whole run
         let thread = std::thread::Builder::new()
             .name("engine-audio".into())
             .spawn(move || {

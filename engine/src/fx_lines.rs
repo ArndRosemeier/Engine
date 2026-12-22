@@ -259,12 +259,7 @@ pub mod shapes {
         let (x, y) = basis(d);
         let len = d.length();
         let mut h = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
-        let mut rnd = move || {
-            h ^= h << 13;
-            h ^= h >> 17;
-            h ^= h << 5;
-            (h as f32 / u32::MAX as f32) * 2.0 - 1.0
-        };
+        let mut rnd = move || (crate::rng::xorshift32(&mut h) as f32 / u32::MAX as f32) * 2.0 - 1.0;
         let coarse: Vec<Vec3> = (0..=n)
             .map(|i| {
                 let t = i as f32 / n as f32;

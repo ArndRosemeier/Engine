@@ -2,6 +2,8 @@
 //! repeated closing vertex. Counter-clockwise (positive signed area with x
 //! right and z up) is the canonical winding.
 
+use crate::flat;
+
 /// A polygon or polyline as a flat list of (x, z).
 pub type Poly = Vec<f64>;
 
@@ -519,7 +521,7 @@ pub fn resample(pts: &[f64], spacing: f64) -> Poly {
     let count = ((l / spacing).round() as usize).max(1);
     let mut out = Vec::new();
     let (mut seg, mut seg_start) = (0usize, 0.0);
-    let mut seg_len = (pts[2] - pts[0]).hypot(pts[3] - pts[1]);
+    let mut seg_len = flat::dist([pts[2], pts[3]], [pts[0], pts[1]]);
     let n = n_of(pts);
     for k in 0..=count {
         let d = (k as f64 / count as f64) * l;

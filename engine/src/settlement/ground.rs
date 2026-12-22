@@ -22,6 +22,7 @@
 //!   foundation. Draw the town with that same height
 //!   ([`super::draw::spawn_town`]), so fixtures and steps sit on it.
 
+use crate::ease::{s_curve, smoothstep};
 use std::collections::HashMap;
 
 use super::farmland::CropKind;
@@ -248,11 +249,6 @@ fn poly_box(p: &[f64], grow: f64) -> ([f64; 2], [f64; 2]) {
     )
 }
 
-fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 fn hash(i: i64, j: i64, seed: u32) -> f64 {
     let mut h = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (j as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
@@ -268,7 +264,7 @@ fn noise(x: f64, z: f64, f: f64, seed: u32) -> f64 {
     let (x, z) = (x * f, z * f);
     let (i, j) = (x.floor(), z.floor());
     let (tx, tz) = (x - i, z - j);
-    let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
+    let (sx, sz) = (s_curve(tx), s_curve(tz));
     let (i, j) = (i as i64, j as i64);
     let a = hash(i, j, seed);
     let b = hash(i + 1, j, seed);

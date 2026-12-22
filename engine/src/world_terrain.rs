@@ -322,12 +322,8 @@ impl World {
         let prev_space = self.spawn_space;
         self.spawn_space = space;
         let mut rng = settings.seed.wrapping_mul(2_654_435_761) | 1;
-        let mut rand = move || {
-            rng ^= rng << 13;
-            rng ^= rng >> 17;
-            rng ^= rng << 5;
-            (rng >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
-        };
+        let mut rand =
+            move || crate::rng::unit_of_u32(crate::rng::xorshift32(&mut rng)) * 2.0 - 1.0;
         let reach = fragments
             .iter()
             .map(|f| f.centroid.distance(impact))

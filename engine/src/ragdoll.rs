@@ -830,8 +830,7 @@ fn down_keys() -> [(f32, Key); 6] {
 }
 
 pub(crate) fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a).max(1e-6)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+    crate::ease::ease((x - a) / (b - a).max(1e-6))
 }
 
 fn euler_limb(e: Vec3) -> Quat {

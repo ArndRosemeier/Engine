@@ -10,6 +10,7 @@
 //! floor, drawn by the same water pass as a lake.
 //!
 //! `GLOW_VIEW=wide` (default), `jellies`, `veins`, `wisps` or `ceiling`.
+use engine::flat;
 use engine::prelude::*;
 
 /// The cave: an ellipsoid dome, 11 m across and 6.5 m high, a little lumpy.
@@ -274,7 +275,7 @@ fn main() -> EngineResult<()> {
             _ => (Vec3::new(7.0, 1.7, 5.5), Vec3::new(-2.0, 2.2, -2.0)),
         };
         let d = look - eye;
-        let yaw = d.x.atan2(d.z).to_degrees();
+        let yaw = flat::yaw_of(d);
         let pitch = (d.y / d.length()).asin().to_degrees();
         world.look_first_person(eye, yaw, pitch);
 

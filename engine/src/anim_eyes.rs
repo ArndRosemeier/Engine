@@ -432,10 +432,7 @@ impl EyeState {
         let d = self.settings.blink_s;
         let (close, hold) = (d * 0.3, d * 0.08);
         let open = d - close - hold;
-        let s = |x: f32| {
-            let x = x.clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
-        };
+        let s = crate::ease::ease::<f32>;
         if t < close {
             s(t / close)
         } else if t < close + hold {
@@ -909,6 +906,7 @@ fn fit_sphere(points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flat;
 
     #[test]
     #[ignore = "full"]
@@ -1044,7 +1042,7 @@ mod tests {
         a.write_pose(&mut scratch, &mut out);
         let l = model.skeleton.joint_index("eye_l").unwrap();
         let look = scratch.global[l].transform_vector3(Vec3::Z).normalize();
-        let yaw = look.x.atan2(look.z).to_degrees();
+        let yaw = flat::yaw_of(look);
         assert!((yaw - 35.0).abs() < 1.0, "turned to the yaw limit: {yaw}");
     }
 

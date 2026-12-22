@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.454.0" # Mutate only via tools/bump_version.py
+version = "0.456.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -39,6 +39,9 @@ gpu-alloc = "0.6.2"
 naga = { version = "25.0.1", features = ["wgsl-in"] }
 winit = { workspace = true }
 meshopt = { workspace = true }
+
+[build-dependencies]
+engine_seams = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

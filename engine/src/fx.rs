@@ -89,17 +89,10 @@ impl<'de> Deserialize<'de> for FxColor {
         }
         match Raw::deserialize(d)? {
             Raw::Bytes([r, g, b]) => Ok(FxColor(Color::rgb(r, g, b))),
-            Raw::Hex(s) => {
-                let h = s.trim_start_matches('#');
-                let ok = h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit());
-                if !ok {
-                    return Err(serde::de::Error::custom(format!(
-                        "colour {s:?} is not #rrggbb"
-                    )));
-                }
-                let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
-                Ok(FxColor(Color::rgb(v(0), v(2), v(4))))
-            }
+            Raw::Hex(s) => s
+                .parse::<crate::srgb::Srgb>()
+                .map(|c| FxColor(c.into()))
+                .map_err(serde::de::Error::custom),
         }
     }
 }

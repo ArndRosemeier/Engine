@@ -1625,8 +1625,7 @@ impl Animator {
                 &mut s.mix,
                 &mut s.rot,
             );
-            let w = (f.elapsed / f.duration.max(1e-6)).clamp(0.0, 1.0);
-            let w = w * w * (3.0 - 2.0 * w);
+            let w = crate::ease::ease(f.elapsed / f.duration.max(1e-6));
             for (cur, old) in s.locals.iter_mut().zip(&s.other) {
                 cur.0 = old.0.lerp(cur.0, w);
                 cur.1 = old.1.slerp(cur.1, w);

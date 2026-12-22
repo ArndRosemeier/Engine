@@ -288,7 +288,7 @@ pub fn glow(c: Pos2, r0: f32, r1: f32, px: f32) -> Geom {
     for i in 0..=8 {
         let t = i as f32 / 8.0;
         let fall = 1.0 - t;
-        rings.push((r0 + (r1 - r0) * t, fall * fall * (3.0 - 2.0 * fall)));
+        rings.push((r0 + (r1 - r0) * t, crate::ease::s_curve(fall)));
     }
     Geom::polar(c, &rings, 0.0, 360.0, 0.0, px)
 }

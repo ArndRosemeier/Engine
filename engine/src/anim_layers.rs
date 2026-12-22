@@ -16,6 +16,7 @@
 //! and before foot IK, so planted feet stay planted.
 
 use crate::anim::{sample_locals, Animator, Skeleton};
+use crate::ease::ease as smooth;
 use crate::error::{EngineError, EngineResult};
 use glam::{Quat, Vec3};
 
@@ -283,11 +284,6 @@ pub(crate) struct ActiveLayer {
     /// Weight of the joints outside the mask (0 = they keep the pose under
     /// the layer, 1 = the whole body plays it), see `AnimGraph::overlay`.
     pub rest: f32,
-}
-
-fn smooth(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
 }
 
 impl ActiveLayer {

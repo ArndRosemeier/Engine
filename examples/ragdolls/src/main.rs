@@ -7,6 +7,7 @@
 //! - K: knocked-down people stay down (on/off). G: everyone lying gets up.
 //!
 //! `ENGINE_RAGDOLLS_DEMO=1` knocks people over by itself.
+use engine::flat;
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -64,7 +65,7 @@ fn stroll(world: &mut World, w: &mut Walker, dt: f32) -> EngineResult<()> {
     let (_, rot, pos) = t.to_scale_rotation_translation();
     // Pick the heading up from wherever it stood up.
     let f = rot * Vec3::Z;
-    w.yaw = f.x.atan2(f.z).to_degrees();
+    w.yaw = flat::yaw_of(f);
     if !w.walking {
         world.set_locomotion(w.id, Locomotion::Idle)?;
         return Ok(());
@@ -73,8 +74,8 @@ fn stroll(world: &mut World, w: &mut Walker, dt: f32) -> EngineResult<()> {
     let mut turn = w.turn;
     if out.length() > 11.0 {
         let home = (-out).normalize();
-        let want = home.x.atan2(home.z).to_degrees();
-        let diff = (want - w.yaw + 540.0).rem_euclid(360.0) - 180.0;
+        let want = flat::yaw_of(home);
+        let diff = engine::angle::turn_deg(w.yaw, want);
         turn = diff.signum() * 60.0;
     }
     w.yaw += turn * dt;

@@ -1181,14 +1181,7 @@ fn mean_luma(t: &TextureLayer) -> f32 {
     if px == 0 {
         return 0.2;
     }
-    let lin = |c: u8| {
-        let v = c as f32 / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
+    let lin = crate::color::srgb_to_linear;
     let step = (px / 4096).max(1);
     let (mut sum, mut n) = (0.0, 0);
     for i in (0..px).step_by(step) {

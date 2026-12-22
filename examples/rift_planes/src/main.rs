@@ -14,6 +14,7 @@
 //!
 //! Every 4 seconds the caster casts again, alternating the Veil of Flame and
 //! the Astral Shard. `RIFT_PLANE=flame|astral` holds one plane open.
+use engine::flat;
 use engine::prelude::*;
 
 /// A dome seen from inside: smoke-dark with a glow rising from below,
@@ -313,7 +314,7 @@ fn build_astral(world: &mut World) -> EngineResult<Pocket> {
         }
         let mid = (a + b) * 0.5;
         let dir = b - a;
-        let yaw = dir.x.atan2(dir.z).to_degrees() - 90.0;
+        let yaw = flat::yaw_of(dir) - 90.0;
         let pitch = (dir.y / dir.length()).asin().to_degrees();
         let beam = world.place_in(
             space,
@@ -514,7 +515,7 @@ fn main() -> EngineResult<()> {
         // The rift turns to face the camera (yaw only); its far end stays put,
         // so the pocket is always seen from the front.
         let to_eye = eye - rift_at;
-        let face = to_eye.x.atan2(to_eye.z).to_degrees();
+        let face = flat::yaw_of(to_eye);
         let s = open.max(0.001);
         let y = if open > 0.0 { rift_at.y } else { -50.0 };
         world.set_place(

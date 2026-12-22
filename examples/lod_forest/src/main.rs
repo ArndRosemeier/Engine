@@ -6,6 +6,7 @@
 //!
 //! `ENGINE_LOD=off` draws every tree at full detail for comparison;
 //! `ENGINE_LOD_BIAS=0.5` halves every LOD distance.
+use engine::flat;
 use engine::prelude::*;
 
 /// Six individuals of five species, so the forest does not look cloned.
@@ -64,7 +65,7 @@ fn main() -> EngineResult<()> {
         let a = t * 0.05;
         let eye = Vec3::new(a.cos() * 250.0, 45.0, a.sin() * 250.0);
         let ahead = Vec3::new((a + 0.2).cos() * 250.0, 9.0, (a + 0.2).sin() * 250.0) - eye;
-        world.look_first_person(eye, ahead.x.atan2(ahead.z).to_degrees(), -10.0);
+        world.look_first_person(eye, flat::yaw_of(ahead), -10.0);
         Ok(())
     })
 }

@@ -13,6 +13,7 @@
 //! the water colour, `ENGINE_WATER_BODY=1` starts as the swimming body and
 //! `ENGINE_WATER_CRATE=x,y,z` drops a crate there on the third frame.
 use engine::advanced::Volume;
+use engine::flat;
 use engine::prelude::*;
 use engine::water::{SwimState, Swimmer, WaterBackend, WaterLook};
 use glam::{Vec2, Vec3};
@@ -74,7 +75,7 @@ fn view(noise: &Noise, name: &str) -> (Vec3, f32, f32) {
                 })
                 .unwrap_or(30.0);
             let p = LAKE + dir * (r - 6.0);
-            let yaw = dir.x.atan2(dir.y).to_degrees();
+            let yaw = flat::yaw_of(dir);
             (Vec3::new(p.x, LAKE_LEVEL - 1.2, p.y), yaw, -22.0)
         }
         "river" => (above(40.0, 4.0, 14.0), 40.0, -25.0),

@@ -7,6 +7,7 @@
 use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::point_in_poly;
 use super::town::{dist_to_line, dist_to_poly, FixtureKind, TownPlan};
+use crate::flat;
 
 /// A colour a little lighter or darker (`w` in -1..1).
 fn shade(c: Rgb, w: f64) -> Rgb {
@@ -144,7 +145,7 @@ fn yard_boundary(spans: &mut [YardSpan]) -> &[YardSpan] {
     if spans.is_empty() {
         return spans;
     }
-    let joins = |a: &YardSpan, b: &YardSpan| (a.0[2] - b.0[0]).hypot(a.0[3] - b.0[1]) < 0.001;
+    let joins = |a: &YardSpan, b: &YardSpan| flat::dist([a.0[2], a.0[3]], [b.0[0], b.0[1]]) < 0.001;
     // A cut on the far side of the polygon can leave a single run
     // straddling vertex zero. Start just after a gap.
     if let Some(i) = spans.windows(2).position(|w| !joins(&w[0], &w[1])) {

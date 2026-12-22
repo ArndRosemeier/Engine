@@ -22,6 +22,8 @@ mod ledge;
 pub(crate) mod rng;
 mod species;
 
+use crate::ease::smoothstep as smooth;
+use crate::srgb::to_linear as linear;
 pub use hedge::{hedge_model, Hedge, HedgeModel, HedgeStyle};
 pub use ivy::{Ivy, IvyGrowth, IvyModel};
 pub use ledge::{Ledge, LedgeGrowth, LedgeModel};
@@ -564,11 +566,6 @@ fn wood_roughness(color: [f32; 3]) -> f32 {
     0.92 + 0.06 * (1.0 - smooth(0.12, 0.35, lum))
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 /// A tree stump of `species`: its bark, flared at the foot, 0.35 to 0.9 m
 /// high, cut a little aslant with the growth rings showing. `variant`
 /// picks one of many. Place it on the ground like a tree; it is low enough
@@ -678,14 +675,6 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
         trunk_radius: g.near.trunk_radius,
         crown_radius: g.near.crown_radius,
     })
-}
-
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 fn surface(

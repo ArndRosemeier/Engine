@@ -11,6 +11,7 @@
 //! `ENGINE_PREFABS_VIEW=yard|mill|walker` picks a starting view,
 //! `ENGINE_SKY_HOUR` the time (default 18.0, early evening),
 //! `ENGINE_PREFABS_DROP=1` drops a few carts right away.
+use engine::flat;
 use engine::prelude::*;
 use glam::Vec3;
 use std::sync::Arc;
@@ -233,7 +234,7 @@ fn main() -> EngineResult<()> {
             d.angle += d.speed * frame.dt;
             let p = d.center + Vec3::new(d.angle.cos(), 0.0, d.angle.sin()) * d.radius;
             let heading = Vec3::new(-d.angle.sin(), 0.0, d.angle.cos()) * d.speed.signum();
-            let yaw = heading.x.atan2(heading.z).to_degrees();
+            let yaw = flat::yaw_of(heading);
             world.set_place(
                 d.cart.root,
                 Place::new(p.x, gy(p.x, p.z), p.z).with_yaw_deg(yaw),

@@ -12,6 +12,7 @@
 //! the walker flushes it) or `close` (low by a flower patch, butterflies up
 //! close). `ENGINE_CRITTERS=0.5` halves every count,
 //! `0` turns small life off.
+use engine::flat;
 use engine::prelude::*;
 
 fn setting(name: &str) -> Option<String> {
@@ -181,7 +182,7 @@ fn main() -> EngineResult<()> {
                 }) {
                     let dir = (flock - walker_at).with_y(0.0).normalize_or(Vec3::Z);
                     walker_at = flock - dir * 18.0;
-                    walker_yaw = dir.x.atan2(dir.z).to_degrees();
+                    walker_yaw = flat::yaw_of(dir);
                     // Watch from behind the walker, off to the open side.
                     let side = Vec3::new(-dir.z, 0.0, dir.x) * 6.0;
                     let back = flock - dir * 24.0;
@@ -203,7 +204,7 @@ fn main() -> EngineResult<()> {
                 if let Some(goal) = goal {
                     let to = (goal - walker_at).with_y(0.0);
                     if to.length() > 0.5 {
-                        let want = to.x.atan2(to.z).to_degrees();
+                        let want = flat::yaw_of(to);
                         let turn = ((want - walker_yaw + 540.0) % 360.0) - 180.0;
                         walker_yaw += turn.clamp(-60.0 * frame.dt, 60.0 * frame.dt);
                     }

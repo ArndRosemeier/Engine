@@ -188,6 +188,7 @@ impl<T: Send + 'static, J: Send + 'static, R: Send + 'static> Seat<T, J, R> {
     ) -> Self {
         let (jobs, todo) = std::sync::mpsc::channel::<(Box<T>, J)>();
         let (finished, done) = std::sync::mpsc::channel();
+        // seam-ok: the drawing thread itself, at the frame's priority
         let spawned = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {

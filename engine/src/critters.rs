@@ -39,6 +39,7 @@
 
 use crate::color::{rgb, Color};
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::mesh::Mesh;
 use crate::particles::{
     EmitterId, ParticleBlend, ParticleEmitter, ParticleForce, ParticleShape, ParticleSilhouette,
@@ -1828,7 +1829,7 @@ impl Critters {
                             if !roofs.roofed(world, to + Vec3::Y * BIRD_EYE_M) {
                                 b.pos = to;
                                 if step.length_squared() > 1e-6 {
-                                    b.yaw = step.x.atan2(step.z).to_degrees();
+                                    b.yaw = flat::yaw_of(step);
                                 }
                             }
                             b.hop = rng.range(0.3, 1.8);
@@ -1917,7 +1918,7 @@ impl Critters {
                         }
                         let hv = b.vel.with_y(0.0);
                         if hv.length_squared() > 0.01 {
-                            b.yaw = hv.x.atan2(hv.z).to_degrees();
+                            b.yaw = flat::yaw_of(hv);
                         }
                         b.pitch = (-b.vel.y)
                             .atan2(hv.length().max(0.5))
@@ -1976,7 +1977,7 @@ impl Critters {
             };
             let hv = f.vel.with_y(0.0);
             let yaw = if hv.length_squared() > 1e-4 {
-                hv.x.atan2(hv.z).to_degrees()
+                flat::yaw_of(hv)
             } else {
                 f.phase.to_degrees() * 0.05
             };

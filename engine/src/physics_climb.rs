@@ -5,6 +5,7 @@
 //! Part of `physics_character`, split out by topic.
 
 use super::*;
+use crate::ease::ease;
 use rapier3d::prelude::QueryFilterFlags;
 
 /// How a character climbs ([`Character::climbs`]). Walk into a steep face
@@ -84,11 +85,6 @@ const HOLD_GAP: f32 = 0.06;
 const HANDS_UP: f32 = 1.25;
 /// The share of a pull-up spent rising (the rest moves over the edge).
 const RISE_SHARE: f32 = 0.6;
-
-fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
 
 impl Physics {
     /// A ray for climbing: what stays put (fixed bodies, the ground,

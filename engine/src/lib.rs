@@ -118,7 +118,7 @@ pub mod ragdoll;
 pub mod rebuilds;
 pub mod reflections;
 pub mod ribbons;
-pub use engine_procgen::rng;
+pub use engine_procgen::{angle, ease, flat, rng, srgb};
 pub mod rocks;
 pub mod rooms;
 pub mod scatter;

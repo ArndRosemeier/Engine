@@ -16,6 +16,7 @@ use super::interior::{
 };
 use super::town::{BuildingForm, FixtureKind, TownBuilding, TownPlan};
 use super::town_wall::{stretch_stands, TownWall};
+use crate::flat;
 
 /// A box in the world: its middle, half its size along its own axes, and
 /// its yaw (degrees, Engine's: 0 faces +Z, 90 faces +X).
@@ -99,7 +100,7 @@ pub fn town_solids(plan: &TownPlan, interiors: bool) -> Vec<SolidBox> {
             TownProp::Fence { posts, .. } => {
                 for w in posts.chunks_exact(3).collect::<Vec<_>>().windows(2) {
                     let (a, b) = ([w[0][0], w[0][1], w[0][2]], [w[1][0], w[1][1], w[1][2]]);
-                    if (b[0] - a[0]).hypot(b[2] - a[2]) <= RAIL_SPAN {
+                    if flat::dist(b, a) <= RAIL_SPAN {
                         out.extend(span_box(a, b, 1.15, 0.08));
                     }
                 }
@@ -165,7 +166,7 @@ fn span_box(a: [f64; 3], b: [f64; 3], top: f64, half_thick: f64) -> Option<Solid
         center: [(a[0] + b[0]) / 2.0, (y0 + y1) / 2.0, (a[2] + b[2]) / 2.0],
         // Its own Z runs along the fence.
         half: [half_thick, (y1 - y0) / 2.0, len / 2.0 + half_thick],
-        yaw_deg: dx.atan2(dz).to_degrees(),
+        yaw_deg: flat::yaw_of([dx, dz]),
         pitch_deg: 0.0,
     })
 }
@@ -185,7 +186,7 @@ fn ground_near(plan: &TownPlan, x: f64, z: f64) -> f64 {
 /// The yaw that turns a box's local +Z onto the building's v axis (its
 /// local X then lies along u: a box is the same either way round).
 fn yaw_of(b: &TownBuilding) -> f64 {
-    b.vx.atan2(b.vz).to_degrees()
+    flat::yaw_of([b.vx, b.vz])
 }
 
 fn closed_box(b: &TownBuilding, out: &mut Vec<SolidBox>) {
@@ -271,7 +272,7 @@ fn entrance_boxes(b: &TownBuilding, out: &mut Vec<SolidBox>) {
                 b.cz + uz * mu + b.vz * mv,
             ],
             half: [r.half, t / 2.0, len / 2.0],
-            yaw_deg: wx.atan2(wz).to_degrees(),
+            yaw_deg: flat::yaw_of([wx, wz]),
             pitch_deg: dy.atan2(run).to_degrees(),
         });
     }
@@ -391,15 +392,8 @@ mod tests {
     use crate::settlement::town::{plan_town, TownSite};
 
     fn inside(bx: &SolidBox, p: [f64; 3]) -> bool {
-        let (s, c) = bx.yaw_deg.to_radians().sin_cos();
-        let (dx, dy, dz) = (
-            p[0] - bx.center[0],
-            p[1] - bx.center[1],
-            p[2] - bx.center[2],
-        );
-        // Local X = (cos, -sin), local Z = (sin, cos) in (x, z).
-        let lx = dx * c - dz * s;
-        let lz = dx * s + dz * c;
+        let dy = p[1] - bx.center[1];
+        let [lx, lz] = flat::Frame::new(bx.center, bx.yaw_deg).to_own(p);
         lx.abs() <= bx.half[0] && dy.abs() <= bx.half[1] && lz.abs() <= bx.half[2]
     }
 
@@ -575,13 +569,8 @@ mod tests {
         assert!(straight.way.is_empty());
         // Tilted boxes: `inside` above reads upright ones only.
         let within = |bx: &SolidBox, p: [f64; 3]| {
-            let (s, c) = bx.yaw_deg.to_radians().sin_cos();
-            let (dx, dy, dz) = (
-                p[0] - bx.center[0],
-                p[1] - bx.center[1],
-                p[2] - bx.center[2],
-            );
-            let (lx, lz) = (dx * c - dz * s, dx * s + dz * c);
+            let dy = p[1] - bx.center[1];
+            let [lx, lz] = flat::Frame::new(bx.center, bx.yaw_deg).to_own(p);
             let (ps, pc) = bx.pitch_deg.to_radians().sin_cos();
             let (y, z) = (dy * pc - lz * ps, lz * pc + dy * ps);
             lx.abs() <= bx.half[0] && y.abs() <= bx.half[1] && z.abs() <= bx.half[2]
@@ -787,7 +776,7 @@ mod tests {
             );
             if w.gates
                 .iter()
-                .all(|g| (x - g.x).hypot(z - g.z) > g.half + w.tower_half + 2.0)
+                .all(|g| flat::dist([x, z], [g.x, g.z]) > g.half + w.tower_half + 2.0)
             {
                 assert!(
                     hit([x, w.ring_y[i] + 1.0, z]),

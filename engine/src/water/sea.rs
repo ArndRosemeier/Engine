@@ -74,8 +74,7 @@ impl Sea {
 
     /// How far the swell has built up at sea time `t`, 0..1.
     pub fn ramp(&self, t: f32) -> f32 {
-        let r = (t / self.ramp_seconds.max(1e-3)).clamp(0.0, 1.0);
-        r * r * (3.0 - 2.0 * r)
+        crate::ease::ease(t / self.ramp_seconds.max(1e-3))
     }
 
     /// Surface of the incoming swell above `level` at `p` and time `t`, for
