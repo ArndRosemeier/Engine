@@ -21,7 +21,7 @@ use std::f64::consts::PI;
 
 use super::building::{
     house_shape, shade_rgb, BuildingMat, BuildingMesh, ChimneyWall, Frame, HouseShape, HouseStorey,
-    Out, Rgb, V3, WALL_THICK,
+    Out, Rgb, PROUD, V3, WALL_THICK,
 };
 use super::rng::Rng;
 use super::town::{BuildingForm, BuildingKind, Ruin, TownBuilding, WallKind};
@@ -1905,6 +1905,13 @@ const WARES: [Rgb; 5] = [
     [200, 170, 110],
 ];
 
+/// [`rect_minus`] for timbers: without the slivers a hole leaves beside it.
+fn timber_minus(r: Rect, holes: &[Rect]) -> Vec<Rect> {
+    let mut out = rect_minus(r, holes);
+    out.retain(|q| q.a1 - q.a0 > 0.03 && q.b1 - q.b0 > 0.03);
+    out
+}
+
 /// A rectangle less some holes in it, as rectangles.
 fn rect_minus(r: Rect, holes: &[Rect]) -> Vec<Rect> {
     let mut out = vec![r];
@@ -2018,6 +2025,7 @@ fn splits(a: f64, b: f64, step: f64, cuts: &[f64]) -> Vec<f64> {
 }
 
 /// A horizontal rectangle at height y as quads of about a metre.
+#[cfg_attr(test, track_caller)]
 fn grid_quad(o: &mut Out, q: Rect, y: f64, up: bool, m: BuildingMat, c: Rgb) {
     let a = splits(q.a0, q.a1, 1.2, &[]);
     let b = splits(q.b0, q.b1, 1.2, &[]);
@@ -2389,15 +2397,33 @@ fn breast_half(f: &InteriorFixture) -> [f64; 2] {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn bx(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, m: BuildingMat, c: Rgb) {
     o.cube(a0, a1, y0, y1, b0, b1, m, c, false);
 }
 
-/// A fixture drawn from its storey's floor up (`ceiling`: the ceiling over it).
+/// [`bx`] that ends at the ceiling: no top.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
+fn bx_to_ceiling(
+    o: &mut Out,
+    a0: f64,
+    a1: f64,
+    y0: f64,
+    y1: f64,
+    b0: f64,
+    b1: f64,
+    m: BuildingMat,
+    c: Rgb,
+) {
+    o.cube_to_ceiling(a0, a1, y0, y1, b0, b1, m, c, false);
+}
+
 /// A turned shape round the upright axis at (a, b): rings of (radius, height
 /// over `y`) from the foot up, smooth-shaded, open at both ends unless the
 /// first or last radius is 0.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn lathe(
     o: &mut Out,
     a: f64,
@@ -2571,6 +2597,7 @@ fn ware(o: &mut Out, w: Ware, a: f64, b: f64, y: f64, c: Rgb) {
 /// A board of planks along its long side, with thin dark gaps between and
 /// each plank a little lighter or darker; `y0..y1` is its thickness.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn planks(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, seed: u32, c: Rgb) {
     let along = a1 - a0 >= b1 - b0;
     let span = if along { b1 - b0 } else { a1 - a0 };
@@ -2734,14 +2761,15 @@ fn chair(o: &mut Out, f: &InteriorFixture, face: [f64; 2], seed: u32) {
             DARK,
         );
     }
+    // (The rail caps the uprights, a little wider than they are.)
     put(
         o,
-        -hw,
-        hw,
+        -hw - 0.01,
+        hw + 0.01,
         f.h - 0.06,
-        f.h,
-        -hw,
-        -hw + 0.08,
+        f.h + 0.01,
+        -hw - 0.01,
+        -hw + 0.09,
         BuildingMat::Oak,
         DARK,
     );
@@ -3167,7 +3195,7 @@ fn fireplace(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress: b
         -open,
         open,
         slab,
-        h,
+        h - 0.3,
         deep - 0.18,
         deep,
         BuildingMat::Rubble,
@@ -3570,14 +3598,14 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 BuildingMat::Oak,
                 TIMBER,
             );
-            bx(
-                o,
-                f.a - r * 0.7,
-                f.a + r * 0.7,
-                f.h - 0.01,
-                f.h,
-                f.b - r * 0.7,
-                f.b + r * 0.7,
+            // Its head, a little inside the staves' rim.
+            o.tube(
+                [f.a, f.h - 0.02, f.b],
+                [f.a, f.h + 0.012, f.b],
+                r * 0.8,
+                8,
+                0.0,
+                seed,
                 BuildingMat::Oak,
                 DARK,
             );
@@ -3605,19 +3633,20 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                     [f.a, f.b + t]
                 }
             };
+            // The uprights stand a finger proud of the boards housed in them.
             for t in [-len / 2.0 + 0.03, len / 2.0 - 0.03] {
                 let [pa, pb] = at(t);
                 let (ea, eb) = if along {
-                    (0.03, f.d / 2.0)
+                    (0.03 + PROUD, f.d / 2.0 + PROUD)
                 } else {
-                    (f.w / 2.0, 0.03)
+                    (f.w / 2.0 + PROUD, 0.03 + PROUD)
                 };
                 bx(
                     o,
                     pa - ea,
                     pa + ea,
                     0.0,
-                    f.h,
+                    f.h + PROUD,
                     pb - eb,
                     pb + eb,
                     BuildingMat::Oak,
@@ -3636,6 +3665,9 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 while t < len / 2.0 - 0.12 {
                     let ww = 0.1 + 0.08 * (wob(100 + k * 31 + i) + 1.0);
                     let hh = 0.12 + 0.12 * (wob(200 + k * 31 + i) + 1.0);
+                    if t + ww > len / 2.0 - 0.08 {
+                        break; // it would stand in the upright
+                    }
                     let [pa, pb] = at(t + ww / 2.0);
                     let c = WARES[((wob(300 + k * 31 + i) + 1.0) * 2.49) as usize % 5];
                     let (ea, eb) = if along {
@@ -3706,7 +3738,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
             }
         }
         K::Flue => {
-            bx(o, a0, a1, 0.0, ceiling, b0, b1, BuildingMat::Rubble, SOOT);
+            bx_to_ceiling(o, a0, a1, 0.0, ceiling, b0, b1, BuildingMat::Rubble, SOOT);
         }
         K::Rail => {
             let along = f.w > f.d;
@@ -3816,7 +3848,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                 f.a - 0.05,
                 f.a + 0.05,
                 0.0,
-                0.06,
+                0.052,
                 f.b - r * 0.6,
                 f.b + r * 0.6,
                 BuildingMat::Oak,
@@ -3857,7 +3889,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
         K::Partition => {
             // Plaster between oak posts, on an oak sill, a rail at door height.
             let along = f.w >= f.d;
-            bx(
+            bx_to_ceiling(
                 o,
                 a0 + 0.01,
                 a1 - 0.01,
@@ -3884,9 +3916,10 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
             let len = if along { f.w } else { f.d };
             let n = ((len / 1.4).round() as usize).max(1);
             for i in 0..=n {
-                let x = -len / 2.0 + 0.07 + (len - 0.14) * i as f64 / n as f64;
+                // (The end posts stand proud of the sill's and the rail's ends.)
+                let x = -len / 2.0 + 0.065 + (len - 0.13) * i as f64 / n as f64;
                 if along {
-                    bx(
+                    bx_to_ceiling(
                         o,
                         f.a + x - 0.07,
                         f.a + x + 0.07,
@@ -3898,7 +3931,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
                         TIMBER,
                     );
                 } else {
-                    bx(
+                    bx_to_ceiling(
                         o,
                         a0 - 0.005,
                         a1 + 0.005,
@@ -3915,7 +3948,7 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
         K::Forge | K::Oven => {
             bx(o, a0, a1, 0.0, f.h, b0, b1, BuildingMat::Rubble, SOOT);
             let [wa, wb] = breast_half(f);
-            bx(
+            bx_to_ceiling(
                 o,
                 f.a - wa,
                 f.a + wa,
@@ -4651,10 +4684,10 @@ fn temple_hangings(o: &mut Out, plan: &InteriorPlan, st: &InteriorStorey, seed: 
                 let a = s * 0.52;
                 o.quad(
                     [
-                        [a - 0.04, y + 0.001, b0],
-                        [a + 0.04, y + 0.001, b0],
-                        [a + 0.04, y + 0.001, b1],
-                        [a - 0.04, y + 0.001, b1],
+                        [a - 0.04, y + 0.008, b0],
+                        [a + 0.04, y + 0.008, b0],
+                        [a + 0.04, y + 0.008, b1],
+                        [a - 0.04, y + 0.008, b1],
                     ],
                     [0.0, 1.0, 0.0],
                     uv,
@@ -4758,6 +4791,7 @@ pub fn interior_mesh(
                 _ => vec![],
             })
             .collect();
+        // (Their ends in the walls, past what stands against those.)
         let mut a0 = st.a0 + 0.6;
         while a0 < st.a1 - 0.3 {
             let a = if stacks.iter().any(|x| ((x - a0).abs() - 0.09).abs() < 0.01) {
@@ -4765,16 +4799,16 @@ pub fn interior_mesh(
             } else {
                 a0
             };
-            for q in rect_minus(
+            for q in timber_minus(
                 Rect {
                     a0: a - 0.09,
                     a1: a + 0.09,
-                    b0: st.b0,
-                    b1: st.b1,
+                    b0: st.b0 - PROUD,
+                    b1: st.b1 + PROUD,
                 },
                 &up,
             ) {
-                o.cube(
+                o.cube_to_ceiling(
                     q.a0,
                     q.a1,
                     h - 0.2,
@@ -4788,16 +4822,16 @@ pub fn interior_mesh(
             }
             a0 += 0.75;
         }
-        for q in rect_minus(
+        for q in timber_minus(
             Rect {
-                a0: st.a0,
-                a1: st.a1,
+                a0: st.a0 - PROUD,
+                a1: st.a1 + PROUD,
                 b0: (st.b0 + st.b1) / 2.0 - 0.15,
                 b1: (st.b0 + st.b1) / 2.0 + 0.15,
             },
             &up,
         ) {
-            o.cube(
+            o.cube_to_ceiling(
                 q.a0,
                 q.a1,
                 h - BEAM_DROP,
@@ -4931,7 +4965,7 @@ pub fn interior_mesh(
                     let (g0, g1) = (l.a + l.w / 2.0, r.a - r.w / 2.0);
                     if g1 - g0 > 0.5 && g1 - g0 < 2.6 {
                         let (b0, b1) = (p.b - p.d / 2.0, p.b + p.d / 2.0);
-                        bx(
+                        bx_to_ceiling(
                             &mut o,
                             g0,
                             g1,
@@ -4959,7 +4993,7 @@ pub fn interior_mesh(
                     let (g0, g1) = (l.b + l.d / 2.0, r.b - r.d / 2.0);
                     if g1 - g0 > 0.5 && g1 - g0 < 2.6 {
                         let (a0, a1) = (p.a - p.w / 2.0, p.a + p.w / 2.0);
-                        bx(
+                        bx_to_ceiling(
                             &mut o,
                             a0 + 0.01,
                             a1 - 0.01,

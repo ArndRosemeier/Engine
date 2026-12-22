@@ -7,12 +7,13 @@
 //! back into its entity after.
 
 use super::{EntityId, World};
+use crate::fast_map::{HashMap, HashSet};
 use crate::ground_probe::GroundMesh;
 use crate::mesh::BuiltMesh;
 use crate::render::gpu_mesh::PackedMesh;
 use crate::render::stored_mesh::StoredMesh;
 use glam::Vec3;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Meshes being stored at one time: each holds its mesh twice meanwhile.
@@ -80,8 +81,8 @@ pub(crate) struct LevelCopies {
 impl LevelCopies {
     pub(crate) fn new() -> Self {
         Self {
-            copies: HashMap::new(),
-            parked: HashSet::new(),
+            copies: HashMap::default(),
+            parked: HashSet::default(),
             to_store: BTreeSet::new(),
             on_the_way: Vec::new(),
             storing: crate::parallel::Beside::new(),

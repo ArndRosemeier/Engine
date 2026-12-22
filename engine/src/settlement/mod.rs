@@ -14,6 +14,8 @@ pub mod draw;
 pub mod dress;
 pub mod farmland;
 pub mod fixtures;
+#[cfg(test)]
+mod flicker_tests;
 pub mod fortress;
 pub mod geom2;
 pub mod ground;

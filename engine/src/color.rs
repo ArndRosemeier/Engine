@@ -134,8 +134,55 @@ pub(crate) fn srgb_to_linear(c: u8) -> f32 {
     srgb::to_linear(c as f32 / 255.0)
 }
 
-/// The sRGB transfer curve, linear in, byte out.
+/// The sRGB transfer curve, linear in, byte out: looked up ([`ToSrgb`]),
+/// because a map being made smaller asks it three times a texel.
 pub(crate) fn linear_to_srgb(c: f32) -> u8 {
+    static TABLE: std::sync::OnceLock<Box<ToSrgb>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(ToSrgb::new).byte(c)
+}
+
+/// [`srgb_curve`] as a table that answers the same for every number.
+struct ToSrgb {
+    /// The smallest number that comes out as each byte.
+    from: [f32; 256],
+    /// The byte at the start of each of `STEPS` even steps from 0 to 1.
+    start: [u8; ToSrgb::STEPS + 1],
+}
+
+impl ToSrgb {
+    const STEPS: usize = 4096;
+
+    fn new() -> Box<Self> {
+        Box::new(ToSrgb {
+            from: std::array::from_fn(|byte| {
+                // (Neighbouring positive floats are neighbouring bit patterns.)
+                let (mut lo, mut hi) = (0, 1.0f32.to_bits());
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if usize::from(srgb_curve(f32::from_bits(mid))) >= byte {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                f32::from_bits(lo)
+            }),
+            start: std::array::from_fn(|i| srgb_curve(i as f32 / Self::STEPS as f32)),
+        })
+    }
+
+    fn byte(&self, c: f32) -> u8 {
+        let c = c.clamp(0.0, 1.0);
+        let mut byte = self.start[(c * Self::STEPS as f32) as usize];
+        while byte < 255 && c >= self.from[usize::from(byte) + 1] {
+            byte += 1;
+        }
+        byte
+    }
+}
+
+/// The curve itself.
+fn srgb_curve(c: f32) -> u8 {
     (srgb::from_linear(c.clamp(0.0, 1.0)) * 255.0).round() as u8
 }
 
@@ -147,4 +194,23 @@ pub fn rgb(r: u8, g: u8, b: u8) -> Color {
 /// Shorthand for [`Color::rgba`].
 pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::rgba(r, g, b, a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_srgb_table_answers_as_the_curve_does() {
+        // Every byte's edge and its neighbours, then all over the range.
+        let table = ToSrgb::new();
+        let edges = table.from.iter().flat_map(|e| {
+            let bits = e.to_bits();
+            [bits.saturating_sub(1), bits, bits + 1].map(f32::from_bits)
+        });
+        let spread = (0..20_000).map(|i| i as f32 / 19_999.0);
+        for c in edges.chain(spread).chain([-1.0, 2.0, f32::NAN]) {
+            assert_eq!(table.byte(c), srgb_curve(c), "{c}");
+        }
+    }
 }

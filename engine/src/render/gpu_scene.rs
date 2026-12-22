@@ -9,9 +9,9 @@
 //! of rows and goes out as one `multi_draw_indexed_indirect` per pass.
 
 use super::occlusion::CandidateMesh;
+use crate::fast_map::HashMap;
 use crate::portal::SpaceId;
 use crate::world::EntityId;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Whether the GPU scene is switched off (`ENGINE_GPU_SCENE=0`).
@@ -121,7 +121,7 @@ impl GpuScene {
     pub fn apply(&mut self, rows: Vec<SceneRow>, all: bool) -> Vec<RowWrite> {
         // wgpu handles hash by their id, which never changes.
         #[allow(clippy::mutable_key_type)]
-        let mut first: HashMap<&GroupKey, (u32, usize)> = HashMap::new();
+        let mut first: HashMap<&GroupKey, (u32, usize)> = HashMap::default();
         for (i, r) in rows.iter().enumerate() {
             let at = first.entry(&r.key).or_insert((r.order, i));
             at.0 = at.0.min(r.order);

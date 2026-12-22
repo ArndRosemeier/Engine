@@ -2,10 +2,10 @@
 //! IK reads (see [`crate::ground_probe`]).
 
 use super::{EntityId, SurfaceMaterialRef, World};
+use crate::fast_map::{HashMap, HashSet};
 use crate::ground_probe::{GroundMesh, GroundPatch, Placed};
 use crate::mesh::BuiltMesh;
 use glam::{Mat4, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Cell edge of the persistent ground spatial grid (metres).
@@ -81,7 +81,7 @@ fn place_cell(x: f32, z: f32) -> (i32, i32) {
 
 impl PlaceGrid {
     fn build(places: &[crate::place::MeshInstance], sphere: (Vec3, f32)) -> Self {
-        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::default();
         let mut reach = 0.0f32;
         for (k, inst) in places.iter().enumerate() {
             let m = &inst.transform;
@@ -116,16 +116,16 @@ impl PlaceGrid {
 impl Default for GroundState {
     fn default() -> Self {
         Self {
-            meshes: HashMap::new(),
-            spheres: HashMap::new(),
-            ignored: HashSet::new(),
-            cells: HashMap::new(),
+            meshes: HashMap::default(),
+            spheres: HashMap::default(),
+            ignored: HashSet::default(),
+            cells: HashMap::default(),
             wide: Vec::new(),
-            entries: HashMap::new(),
+            entries: HashMap::default(),
             dirty: Vec::new(),
             needs_rebuild: true,
             world_rev: 1,
-            place_grids: HashMap::new(),
+            place_grids: HashMap::default(),
             changes: std::collections::VecDeque::new(),
             changes_from: 1,
         }
@@ -643,7 +643,7 @@ impl World {
         // it covers (a town holds tens of thousands of props).
         const SQUARE: f32 = 16.0;
         let key = |x: f32, z: f32| ((x / SQUARE).floor() as i32, (z / SQUARE).floor() as i32);
-        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::default();
         let mut widest = 0.0f32;
         for (k, (at, reach)) in discs.iter().enumerate() {
             grid.entry(key(at.x, at.z)).or_default().push(k);

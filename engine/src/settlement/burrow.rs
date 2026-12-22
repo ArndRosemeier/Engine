@@ -375,7 +375,7 @@ pub(crate) fn burrow(o: &mut Out, b: &TownBuilding, detail: bool) {
         k.a - k.half,
         k.a + k.half,
         k.y0,
-        k.y1,
+        k.y1 - 0.06,
         k.b - k.half,
         k.b + k.half,
         M::Brick,
@@ -447,8 +447,13 @@ fn dressing(o: &mut Out, m: &Mound, b: &TownBuilding, ground: f64, holes: &[Hole
                 let w = wobble(k * 2 + layer, seed);
                 let len = 0.25 + 0.22 * (wobble(k * 7 + layer, seed) * 0.5 + 0.5);
                 let l = layer as f64;
-                let root = [a, top - 0.2 - 0.05 * l, m.front - 0.2 - 0.04 * l];
-                let tip = [a + 0.07 * w, top - 0.2 - len, m.front - 0.3 - 0.06 * l];
+                let odd = (k % 2) as f64 * 0.012; // no blade in its neighbour's plane
+                let root = [a, top - 0.2 - 0.05 * l, m.front - 0.2 - 0.04 * l - odd];
+                let tip = [
+                    a + 0.07 * w,
+                    top - 0.2 - len,
+                    m.front - 0.3 - 0.06 * l - odd,
+                ];
                 let c = grass[(k + layer) as usize % 3];
                 blade(o, root, tip, [1.0, 0.0, 0.0], 0.035, [0.0, 0.6, -0.8], c);
             }
@@ -475,10 +480,11 @@ fn dressing(o: &mut Out, m: &Mound, b: &TownBuilding, ground: f64, holes: &[Hole
                         std::f64::consts::TAU * (t as f64 / 9.0 + 0.1 * wobble(n * 9 + t, seed));
                     let (ca, cb) = (th.cos(), th.sin());
                     let len = 0.18 + 0.18 * (wobble(n * 3 + t, seed ^ 5) * 0.5 + 0.5);
-                    let root = [ja, h - 0.02, jb];
+                    let root = [ja + ca * 0.025, h - 0.02, jb + cb * 0.025];
                     let tip = [
                         ja + ca * 0.16 + nrm[0] * len,
-                        h + nrm[1] * len,
+                        // (Each a little higher: on the mound's steep foot they would lie in one plane.)
+                        h + nrm[1] * len + 0.012 * t as f64,
                         jb + cb * 0.16 + nrm[2] * len,
                     ];
                     blade(

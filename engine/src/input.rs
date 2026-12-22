@@ -1,8 +1,8 @@
 //! Friendly keyboard and mouse-look input for the frame callback.
 
 use crate::camera::Camera;
+use crate::fast_map::HashSet;
 use glam::{Vec2, Vec3};
-use std::collections::HashSet;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// Keys the engine tracks for gameplay (not Escape — that still quits).

@@ -518,8 +518,7 @@ impl World {
     ) -> EngineResult<()> {
         let feet = self.world_transform(entity)?.w_axis.truncate();
         let head = feet + Vec3::Y * 1.4;
-        let yaw = yaw_degrees.to_radians();
-        let want = Vec3::new(-yaw.sin(), 0.0, -yaw.cos()) * distance + Vec3::Y * (height - 1.4);
+        let want = -Camera::facing_xz(yaw_degrees) * distance + Vec3::Y * (height - 1.4);
         let length = want.length();
         let room = if length > 1e-3 {
             self.cast_sphere_ignoring(head, want, 0.3, length, entity)

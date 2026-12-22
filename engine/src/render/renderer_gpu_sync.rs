@@ -404,9 +404,9 @@ impl Renderer {
     }
 
     pub(super) fn select_main_culls(&mut self, frustum: &Frustum) -> MainCullSelection {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut ids = Vec::new();
-        let mut compacted = HashSet::new();
+        let mut compacted = HashSet::default();
         for list in [
             &self.batch_opaque,
             &self.batch_terrain,
@@ -457,9 +457,9 @@ impl Renderer {
             return None;
         }
         type Key = (u64, u32, u32);
-        let mut groups: HashMap<Key, Vec<EntityId>> = HashMap::new();
+        let mut groups: HashMap<Key, Vec<EntityId>> = HashMap::default();
         let mut order: Vec<Key> = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for &prototype in &self.batch_opaque {
             if !seen.insert(prototype) {
                 continue;
@@ -492,7 +492,7 @@ impl Renderer {
             return None;
         }
         let (args, first) = self.instance_cull.reserve_packed(&self.device, count);
-        let mut rows = HashMap::with_capacity(count);
+        let mut rows = crate::fast_map::map_with_capacity(count);
         let mut next = first;
         for key in order {
             for id in groups.remove(&key).expect("every key has its batches") {
@@ -864,7 +864,7 @@ impl Renderer {
         pack: Option<&HashMap<EntityId, u32>>,
     ) {
         // Each batch once: its args are reset once per view.
-        let mut seen = HashSet::with_capacity(ids.len());
+        let mut seen = crate::fast_map::set_with_capacity(ids.len());
         let jobs: Vec<CullJob<'_>> = ids
             .iter()
             .filter(|id| seen.insert(**id))

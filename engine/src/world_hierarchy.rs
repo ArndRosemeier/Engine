@@ -414,7 +414,7 @@ impl World {
     /// Recompute where everything below `id` is (and `id` itself when it is
     /// a child).
     pub(super) fn update_subtree(&mut self, id: EntityId) -> EngineResult<()> {
-        let mut poses: HashMap<EntityId, Vec<Mat4>> = HashMap::new();
+        let mut poses: HashMap<EntityId, Vec<Mat4>> = HashMap::default();
         for e in self.hierarchy.subtree(id) {
             self.place_child(e, &mut poses)?;
         }
@@ -469,7 +469,7 @@ impl World {
         if self.hierarchy.lamps.is_empty() {
             return;
         }
-        let mut poses = HashMap::new();
+        let mut poses = HashMap::default();
         let links: Vec<_> = self.hierarchy.lamps.iter().map(|(k, v)| (*k, *v)).collect();
         for (id, link) in links {
             let Ok(frame) = self.link_frame(link.entity, link.bone, &mut poses) else {
@@ -493,7 +493,7 @@ impl World {
         let mut any_updated = false;
         if !self.hierarchy.cached_roots.is_empty() {
             let cached = std::mem::take(&mut self.hierarchy.cached_roots);
-            let mut poses = HashMap::new();
+            let mut poses = HashMap::default();
             for entry in &cached {
                 if !entry.has_bone_link && !dirty_roots.contains(&entry.root) {
                     continue;

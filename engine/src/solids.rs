@@ -24,9 +24,9 @@
 //! colliders are always there), so one question covers a town's walls and
 //! the wood round it.
 
+use crate::fast_map::HashMap;
 use crate::place::Place;
 use glam::{IVec2, Vec2, Vec3};
-use std::collections::HashMap;
 
 /// A thing that stops a walker, as a shape only.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,7 +129,7 @@ impl Solid {
                 half,
                 yaw_deg,
             } => {
-                let (s, c) = yaw_deg.to_radians().sin_cos();
+                let [s, c] = crate::flat::toward(yaw_deg);
                 let ex = (half.x * c).abs() + (half.z * s).abs();
                 let ez = (half.x * s).abs() + (half.z * c).abs();
                 let m = Vec2::new(center.x, center.z);
@@ -169,7 +169,7 @@ impl Solid {
                 yaw_deg,
             } => {
                 // Into the box's own frame: x along its X, y along its Z.
-                let (s, co) = yaw_deg.to_radians().sin_cos();
+                let [s, co] = crate::flat::toward(yaw_deg);
                 let (ax, az) = (Vec2::new(co, -s), Vec2::new(s, co));
                 let d = c - Vec2::new(center.x, center.z);
                 let local = Vec2::new(d.dot(ax), d.dot(az));
@@ -248,7 +248,7 @@ impl StoredSolid {
                 half,
                 yaw_deg,
             } => {
-                let (s, c) = yaw_deg.to_radians().sin_cos();
+                let [s, c] = crate::flat::toward(yaw_deg);
                 let ex = (half.x * c).abs() + (half.z * s).abs();
                 let ez = (half.x * s).abs() + (half.z * c).abs();
                 let m = Vec2::new(center.x, center.z);
@@ -322,32 +322,8 @@ const CELL_M: f32 = 8.0;
 /// A solid over more cells than this is kept in one list for all.
 const MAX_CELLS: i64 = 1024;
 
-#[derive(Default)]
-struct CellHasher(u64);
-
-impl std::hash::Hasher for CellHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = self
-                .0
-                .wrapping_mul(0x517c_c1b7_2722_0a95)
-                .wrapping_add(b as u64);
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.0 = i.wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-}
-
-type CellMap = HashMap<u64, Vec<u32>, std::hash::BuildHasherDefault<CellHasher>>;
+/// The slots that touch each packed cell ([`pack_cell`]).
+type CellMap = HashMap<u64, Vec<u32>>;
 
 #[inline]
 fn pack_cell(x: i32, z: i32) -> u64 {

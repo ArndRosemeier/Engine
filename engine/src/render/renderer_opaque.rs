@@ -332,14 +332,14 @@ impl Renderer {
             instances: wgpu::Buffer,
         }
         let table = self.bindless.as_ref().map(|b| &b.table);
-        let mut index: HashMap<Key, usize> = HashMap::new();
+        let mut index: HashMap<Key, usize> = HashMap::default();
         let mut binds: Vec<GroupBinds> = Vec::new();
         let mut direct: Vec<Vec<DrawIndexedArgs>> = Vec::new();
         let mut occluded: Vec<Vec<u32>> = Vec::new();
         let mut rest: Vec<&OpaqueDraw<'_>> = Vec::new();
         // Compacted batches with a packed row: grouped like the rest, each
         // group's rows in runs (the cull packed them in this order).
-        let mut culled_index: HashMap<Key, usize> = HashMap::new();
+        let mut culled_index: HashMap<Key, usize> = HashMap::default();
         let mut culled_binds: Vec<GroupBinds> = Vec::new();
         let mut culled_rows: Vec<Vec<u32>> = Vec::new();
         for d in draws {

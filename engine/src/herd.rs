@@ -1331,8 +1331,7 @@ fn place_on_with_y(
     half_len: f32,
     ground: &dyn Fn(f32, f32) -> f32,
 ) -> (Place, f32) {
-    let (s, c) = yaw.to_radians().sin_cos();
-    let fwd = Vec2::new(s, c) * half_len;
+    let fwd = Vec2::from(crate::flat::toward(yaw)) * half_len;
     let (f, r) = (at + fwd, at - fwd);
     let (hf, hr) = (ground(f.x, f.y), ground(r.x, r.y));
     let cy = ground(at.x, at.y);

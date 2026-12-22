@@ -41,7 +41,7 @@ mod natural;
 mod paint;
 mod roof;
 
-use std::collections::HashMap;
+use crate::fast_map::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::error::{EngineError, EngineResult};
@@ -434,7 +434,7 @@ pub fn layer(layer: impl Into<Layer>) -> Arc<TextureLayer> {
     static CACHE: OnceLock<Mutex<HashMap<Layer, Slot>>> = OnceLock::new();
     let key = layer.into();
     let slot = CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
+        .get_or_init(|| Mutex::new(HashMap::default()))
         .lock()
         .expect("texgen cache")
         .entry(key)
@@ -451,12 +451,19 @@ pub fn layer(layer: impl Into<Layer>) -> Arc<TextureLayer> {
     .clone()
 }
 
-/// Start generating `layers` on a background thread and return at once;
+/// Start generating `layers` on the background threads and return at once;
 /// later [`layer`] calls pick up the results (or wait for the ones still
 /// running).
 pub fn prepare_in_background(layers: &[Layer]) {
     let todo = layers.to_vec();
-    let _ = crate::parallel::spawn_background("texgen-prepare", move || prepare(&todo));
+    let _ = crate::parallel::spawn_background("texgen-prepare", move || {
+        use rayon::prelude::*;
+        crate::parallel::on_background_threads(|| {
+            todo.par_iter().for_each(|l| {
+                layer(*l);
+            });
+        })
+    });
 }
 
 /// Generate `layers` on all cores now, so later [`layer`] calls return at

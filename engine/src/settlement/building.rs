@@ -875,7 +875,10 @@ pub fn chimney_stack(b: &TownBuilding, s: &HouseShape) -> Option<ChimneyStack> {
     let c = s.chimney?;
     let mut r = Rng::new(b.seed ^ 0xc41e);
     let half = if b.style.heavy { 0.55 } else { 0.32 };
-    let y1 = s.top + roof_rise(b, s.front, s.back) + r.range(0.7, 1.2);
+    let mut y1 = s.top + roof_rise(b, s.front, s.back) + r.range(0.7, 1.2);
+    if b.cover == RoofCover::Flat {
+        y1 += 0.65; // clear of the parapet it may stand in
+    }
     let mut y0 = f64::INFINITY;
     for da in [-half, half] {
         for db in [-half, half] {
@@ -909,6 +912,10 @@ pub struct BuildingMesh {
     pub tint: Vec<Rgb>,
     /// Triangles.
     pub index: Vec<u32>,
+    /// The line of code that drew each vertex (test builds only), so the
+    /// flicker test names what fights.
+    #[cfg(test)]
+    pub(crate) drawn_at: Vec<&'static std::panic::Location<'static>>,
 }
 
 impl BuildingMesh {
@@ -924,6 +931,8 @@ impl BuildingMesh {
         self.uv.extend_from_slice(&other.uv);
         self.mat.extend_from_slice(&other.mat);
         self.tint.extend_from_slice(&other.tint);
+        #[cfg(test)]
+        self.drawn_at.extend_from_slice(&other.drawn_at);
         self.index.extend(other.index.iter().map(|i| i + base));
     }
 }
@@ -951,6 +960,9 @@ pub(crate) fn lit_window(t: &Frame, at: V3) -> bool {
 const DOME: Rgb = [150, 200, 178];
 /// How far timber framing stands out of the plaster, m.
 const FRAME_D: f64 = 0.045;
+/// How far one thing stands out of another that ends in the same plane, m:
+/// drawn flush, the two flicker ([`crate::zfight`]).
+pub(crate) const PROUD: f64 = 0.012;
 
 /// The building's frame: local a along u, b along v, y up from the floor.
 #[derive(Clone, Copy, Debug)]
@@ -1043,15 +1055,19 @@ pub(crate) fn wobble(i: u32, seed: u32) -> f64 {
 }
 
 impl Out {
+    #[cfg_attr(test, track_caller)]
     fn vertex(&mut self, p: V3, n: [f32; 3], uv: V2, m: BuildingMat, c: Rgb) {
         self.m.position.push(f32s(p));
         self.m.normal.push(n);
         self.m.uv.push([uv[0] as f32, uv[1] as f32]);
         self.m.mat.push(m);
         self.m.tint.push(c);
+        #[cfg(test)]
+        self.m.drawn_at.push(std::panic::Location::caller());
     }
 
     /// A quad from four local corners (any winding: turned to face `n`).
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn quad(&mut self, p: [V3; 4], n: V3, uv: [V2; 4], m: BuildingMat, c: Rgb) {
         let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
         let wn = self.t.dir(n[0], n[1], n[2]);
@@ -1072,6 +1088,7 @@ impl Out {
     }
 
     /// A smooth-shaded quad: four local corners, each with its own local normal.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn quad_smooth(
         &mut self,
         p: [V3; 4],
@@ -1107,6 +1124,7 @@ impl Out {
     /// shaded, with flat ends. `lumps` (0..0.3) lets its radius wander along
     /// it, as a hand-laid roll of thatch does.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn tube(
         &mut self,
         a: V3,
@@ -1202,6 +1220,7 @@ impl Out {
 
     /// A smooth ball (an ellipsoid with radii `r`) round `c` (local): fruit,
     /// cabbages, sacks.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn ball(&mut self, at: V3, r: V3, rings: usize, m: BuildingMat, c: Rgb) {
         let rings = rings.max(3);
         let segs = rings * 2;
@@ -1238,6 +1257,7 @@ impl Out {
 
     /// A triangle that faces `face` (sets which side is drawn) but is lit as
     /// if it faced `lit`: grass blades lit like the ground they grow from.
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn tri_lit(
         &mut self,
         p: [V3; 3],
@@ -1262,6 +1282,7 @@ impl Out {
         }
     }
 
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn tri(&mut self, p: [V3; 3], n: V3, uv: [V2; 3], m: BuildingMat, c: Rgb) {
         let w = p.map(|q| self.t.point(q[0], q[1], q[2]));
         let wn = self.t.dir(n[0], n[1], n[2]);
@@ -1279,6 +1300,7 @@ impl Out {
 
     /// An axis-aligned box in local space; `bottom` false leaves the underside out.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(test, track_caller)]
     pub(crate) fn cube(
         &mut self,
         a0: f64,
@@ -1290,6 +1312,39 @@ impl Out {
         m: BuildingMat,
         c: Rgb,
         bottom: bool,
+    ) {
+        self.block([a0, a1], [y0, y1], [b0, b1], m, c, [bottom, true]);
+    }
+
+    /// A box that ends under a ceiling (`y1`): no face is drawn up there,
+    /// where nobody sees it and all that ends there would flicker.
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn cube_to_ceiling(
+        &mut self,
+        a0: f64,
+        a1: f64,
+        y0: f64,
+        y1: f64,
+        b0: f64,
+        b1: f64,
+        m: BuildingMat,
+        c: Rgb,
+        bottom: bool,
+    ) {
+        self.block([a0, a1], [y0, y1], [b0, b1], m, c, [bottom, false]);
+    }
+
+    /// The box over `a`, `y` and `b`, with its underside and its top or not.
+    #[cfg_attr(test, track_caller)]
+    fn block(
+        &mut self,
+        [a0, a1]: V2,
+        [y0, y1]: V2,
+        [b0, b1]: V2,
+        m: BuildingMat,
+        c: Rgb,
+        [bottom, top]: [bool; 2],
     ) {
         let mut faces: Vec<([V3; 4], V3)> = vec![
             (
@@ -1308,11 +1363,13 @@ impl Out {
                 [[a1, y0, b0], [a1, y0, b1], [a1, y1, b1], [a1, y1, b0]],
                 [1.0, 0.0, 0.0],
             ),
-            (
+        ];
+        if top {
+            faces.push((
                 [[a0, y1, b0], [a1, y1, b0], [a1, y1, b1], [a0, y1, b1]],
                 [0.0, 1.0, 0.0],
-            ),
-        ];
+            ));
+        }
         if bottom {
             faces.push((
                 [[a0, y0, b1], [a1, y0, b1], [a1, y0, b0], [a0, y0, b0]],
@@ -1376,6 +1433,7 @@ fn rising_damp(m: &mut BuildingMesh, ground: f64) {
 
 /// A box on a wall run: along `s0..s1`, height `t0..t1`, out from the face `d0..d1`.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn run_box(
     o: &mut Out,
     w: &Run,
@@ -1607,6 +1665,7 @@ fn plinth_top(b: &TownBuilding) -> f64 {
 
 /// A box lying on the wall face from (s0, t0) to (s1, t1), `d` thick (outwards).
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn frame_box(
     o: &mut Out,
     w: &Run,
@@ -1882,7 +1941,17 @@ fn wall(
             );
             // Shutters, folded back against the wall.
             if r.float() < l.shutters {
-                let hw = (q.s1 - q.s0) / 2.0;
+                // Half the window wide each, unless the next window's frame is nearer.
+                // (Nor past the wall's end: there the house next door has its own.)
+                let room = |s: f64, side: f64| {
+                    let end = if side < 0.0 { s } else { len - s };
+                    (opens.iter())
+                        .map(|p| if side < 0.0 { s - p.s1 } else { p.s0 - s })
+                        .filter(|&d| d > 0.0)
+                        .fold(end - fw - 0.03, |m, d| m.min(d - 2.0 * fw - 0.02))
+                };
+                let half = (q.s1 - q.s0) / 2.0;
+                let (left, right) = (half.min(room(q.s0, -1.0)), half.min(room(q.s1, 1.0)));
                 let (frame_mat, frame_tint) = match l.shutter_paint {
                     // Paint hides the grain: the smooth light surface takes the colour.
                     Some(c) => (BuildingMat::Plaster, c),
@@ -1891,7 +1960,7 @@ fn wall(
                 frame_box(
                     o,
                     &w,
-                    q.s0 - fw - hw,
+                    q.s0 - fw - left.max(0.03),
                     q.s0 - fw - 0.01,
                     t0,
                     t1,
@@ -1903,7 +1972,7 @@ fn wall(
                     o,
                     &w,
                     q.s1 + fw + 0.01,
-                    q.s1 + fw + hw,
+                    q.s1 + fw + right.max(0.03),
                     t0,
                     t1,
                     0.03,
@@ -1993,6 +2062,7 @@ fn frame_wall(
 
 /// A diagonal timber on the wall face from (s0, t0) to (s1, t1), cut to its panel.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn brace_on(o: &mut Out, w: &Run, s0: f64, t0: f64, s1: f64, t1: f64, bw: f64, d: f64, c: Rgb) {
     let (ds, dt) = (s1 - s0, t1 - t0);
     let l = ds.hypot(dt);
@@ -2138,6 +2208,7 @@ fn roof(
             true,
             b.seed,
             detail,
+            b.id,
         );
         return;
     }
@@ -2317,7 +2388,7 @@ fn roof(
                 post(o, -qq, qq, y - 0.1, y + 0.1);
             }
             // A small window high in the gable.
-            if detail && rise > 2.2 {
+            if detail && rise > 2.2 && !b.style.hoist {
                 let off = e * 0.03;
                 let (h0, h1) = (y + rise * 0.3, y + rise * 0.3 + 0.7);
                 o.quad(
@@ -2465,9 +2536,10 @@ fn roof(
                     }
                 }
             }
+            // A finger past the verges, or its ends flicker in their faces.
             ridges.push((
-                to_local(-pp - verge, y + rise, 0.0),
-                to_local(pp + verge, y + rise, 0.0),
+                to_local(-pp - verge - PROUD, y + rise, 0.0),
+                to_local(pp + verge + PROUD, y + rise, 0.0),
             ));
         } else {
             let ex = qq + eave;
@@ -2540,9 +2612,11 @@ fn roof(
                         if dot(d, d) < 0.09 {
                             continue;
                         }
-                        // Sunk so that a third shows above the slope.
-                        let a = [a[0], a[1] - 0.025, a[2]];
-                        let bb = [bb[0], bb[1] - 0.025, bb[2]];
+                        // Sunk so that a third shows above the slope, and
+                        // ending short of the verges' faces.
+                        let short = if verge < 0.1 { 0.055 } else { PROUD } / dot(d, d).sqrt();
+                        let sunk = |p: V3| [p[0], p[1] - 0.025, p[2]];
+                        let (a, bb) = (sunk(lerp(a, bb, short)), sunk(lerp(bb, a, short)));
                         roll(o, (a, bb), 0.055, 0.18, m, course_tint);
                     }
                 }
@@ -2836,7 +2910,7 @@ fn porch(b: &TownBuilding, detail: bool) -> Porch {
 }
 
 /// A seat of rule's corner towers: half their side (m).
-const TOWER_HALF: f64 = 2.1;
+const TOWER_HALF: f64 = 2.12;
 
 fn ruler_towers(b: &TownBuilding) -> [(f64, f64, f64); 2] {
     let top = b.floors as f64 * b.floor_h + 6.5;
@@ -2934,7 +3008,18 @@ fn draw_entrance(o: &mut Out, b: &TownBuilding, l: &Look) {
     let down = b.floor_y - b.ground_y + 0.3;
     let e = building_entrance(b);
     for f in e.floors.into_iter().chain(e.steps) {
-        o.cube(f.u0, f.u1, -down, f.top, f.v0, f.v1, f.mat, l.stone, false);
+        // (A finger over the street's or the quay's own paving.)
+        o.cube(
+            f.u0,
+            f.u1,
+            -down,
+            f.top + PROUD,
+            f.v0,
+            f.v1,
+            f.mat,
+            l.stone,
+            false,
+        );
     }
 }
 
@@ -2949,7 +3034,14 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
         b.floor_y - b.ground_y + 0.3
     };
     let top = if o.open { 0.0 } else { plinth_top(b) };
-    super::interior::plinth_parts(b, 0.06, opening, |a0, a1, b0, b1| {
+    // In a row, houses in one line stand a little before or behind each other.
+    let margin = 0.06
+        + if b.attached {
+            0.007 * (b.id % 3) as f64
+        } else {
+            0.0
+        };
+    super::interior::plinth_parts(b, margin, opening, |a0, a1, b0, b1| {
         o.cube(
             a0,
             a1,
@@ -3136,6 +3228,7 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
             true,
             b.seed ^ 0x7e7,
             detail,
+            b.id,
         );
     }
     let form = RoofForm {
@@ -3189,10 +3282,16 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
             l.stone,
         );
     };
+    // The vault narrows a little toward its back: the room's own reveals stand behind it.
+    let taper = |half: f64| (half - 0.04) / half;
     let mut at = w.a0;
     for q in &w.opens {
         let (c, half) = (w.a0 + (q.s0 + q.s1) / 2.0, (q.s1 - q.s0) / 2.0);
         let spring = y0 + q.t1 - half;
+        let inner = |x: f64, y: f64| {
+            let k = taper(half);
+            [c + (x - c) * k, spring + (y - spring) * k, fb + DEEP]
+        };
         // The pier before it, full height.
         if c - half > at + 1e-6 {
             face(o, at, c - half, y0, y0);
@@ -3210,12 +3309,7 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
             let (mx, my) = ((xa + xb) / 2.0 - c, (ya + yb) / 2.0 - spring);
             let ml = mx.hypot(my).max(1e-6);
             o.quad(
-                [
-                    [xa, ya, fb],
-                    [xb, yb, fb],
-                    [xb, yb, fb + DEEP],
-                    [xa, ya, fb + DEEP],
-                ],
+                [[xa, ya, fb], [xb, yb, fb], inner(xb, yb), inner(xa, ya)],
                 [-mx / ml, -my / ml, 0.0],
                 [[xa, 0.0], [xb, 0.0], [xb, DEEP], [xa, DEEP]],
                 BuildingMat::Ashlar,
@@ -3227,8 +3321,8 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
                 [
                     [x, y0, fb],
                     [x, spring, fb],
-                    [x, spring, fb + DEEP],
-                    [x, y0, fb + DEEP],
+                    inner(x, spring),
+                    [inner(x, spring)[0], y0, fb + DEEP],
                 ],
                 [nx, 0.0, 0.0],
                 [[0.0, y0], [0.0, spring], [DEEP, spring], [DEEP, y0]],
@@ -3348,10 +3442,10 @@ fn arcade(o: &mut Out, w: &HouseWall, y0: f64, y1: f64, l: &Look, detail: bool) 
         o.cube(
             w.a0 - 0.02,
             w.a1 + 0.02,
-            y1 - 0.16,
+            y1 - 0.17,
             y1,
             fb - 0.07,
-            fb,
+            fb + PROUD,
             BuildingMat::Ashlar,
             l.stone,
             true,
@@ -3486,13 +3580,19 @@ fn people_dressing(o: &mut Out, b: &TownBuilding, s: &HouseShape, l: &Look, deta
                 if st.heavy {
                     // A massive lintel block over every opening; a door gets carved posts too.
                     let k = if q.door { 0.32 } else { 0.2 };
+                    let mut top = t1 + 0.09 + k * 1.3;
+                    // Level with the band's upper course or the roof's beam ends, it rises over them.
+                    let band = super::fortress::band_top(f.y1);
+                    if top > band - 0.12 && top < band + 0.03 {
+                        top = band + 0.03;
+                    }
                     frame_box(
                         o,
                         &run,
                         s0 - k,
                         s1 + k,
                         t1 + 0.09,
-                        t1 + 0.09 + k * 1.3,
+                        top,
                         0.1,
                         BuildingMat::Basalt,
                         shade_rgb(l.stone, 0.9),
@@ -3795,7 +3895,7 @@ fn street_life(o: &mut Out, b: &TownBuilding, s: &HouseShape) {
         if free && wobble(k, seed ^ 0x9077) > 0.25 {
             let r = 0.12 + 0.07 * (wobble(k + 40, seed) * 0.5 + 0.5);
             let h = r * (1.4 + 0.5 * wobble(k + 80, seed));
-            let pb = fb - r - 0.04;
+            let pb = fb - r * 1.12 - 0.08;
             let c = TERRACOTTA[(k % 3) as usize];
             o.tube(
                 [a, foot - 0.02, pb],
@@ -4983,10 +5083,13 @@ mod tests {
             if b.floor_h > 2.9 && b.kind != BuildingKind::Temple {
                 continue;
             }
+            // Since the port some pieces moved a finger so that none is flush
+            // with another (`flicker_tests`): a millimetre a corner on average.
+            let slack = 0.05 + 0.001 * m.position.len() as f64;
             for i in 0..4 {
                 let want = case["sum"][i].as_f64().unwrap();
                 assert!(
-                    (sum[i] - want).abs() < 0.05 + want.abs() * 1e-5,
+                    (sum[i] - want).abs() < slack + want.abs() * 1e-5,
                     "{label} sum {i}: {} vs {want}",
                     sum[i]
                 );

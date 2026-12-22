@@ -1199,14 +1199,18 @@ pub(crate) fn material_look(material: &gltf::Material<'_>) -> crate::mesh::Surfa
 /// source means fully unoccluded.
 fn put_red(target: &mut AlbedoMap, source: Option<&AlbedoMap>) {
     let (w, h) = (target.width as usize, target.height as usize);
-    for y in 0..h {
-        for x in 0..w {
-            let r = source.map_or(255, |s| {
-                let sx = x * s.width as usize / w;
-                let sy = y * s.height as usize / h;
-                s.rgba[(sy * s.width as usize + sx) * 4]
-            });
-            target.rgba[(y * w + x) * 4] = r;
+    // (Asked for once: each ask checks whether the map is shared or packed.)
+    let texels = target.rgba.as_chunks_mut::<4>().0;
+    let Some(source) = source else {
+        texels.iter_mut().for_each(|t| t[0] = 255);
+        return;
+    };
+    let (sw, sh) = (source.width as usize, source.height as usize);
+    let from = source.rgba.as_chunks::<4>().0;
+    for (y, line) in texels.chunks_exact_mut(w.max(1)).enumerate() {
+        let from = &from[y * sh / h * sw..][..sw];
+        for (x, texel) in line.iter_mut().enumerate() {
+            texel[0] = from[x * sw / w][0];
         }
     }
 }

@@ -14,10 +14,11 @@
 //! things under, and [`crate::world::World::attach_to_bone`] hangs things on
 //! a character's skeleton.
 
+use crate::fast_map::HashMap;
 use crate::lamps::{Lamp, LampId, LampShape};
 use crate::world::EntityId;
 use glam::{Mat4, Vec3};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// How a child hangs on its parent.
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +60,7 @@ pub(crate) struct Hierarchy {
     pub cached_roots: Vec<CachedRoot>,
     pub roots_dirty: bool,
     /// Roots whose nodes moved outside `set_place`/`attach` since last `tick_hierarchy`.
-    pub dirty_roots: std::collections::HashSet<EntityId>,
+    pub dirty_roots: crate::fast_map::HashSet<EntityId>,
     /// Whether non-bone attached lamps may need updating on the next `tick_hierarchy`.
     pub lamps_dirty: bool,
     /// Number of lamps currently attached to a skeleton bone.

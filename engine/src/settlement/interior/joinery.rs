@@ -258,7 +258,7 @@ fn newel(o: &mut Out, at: V3, y0: f64, y1: f64) {
         at[0] - NEWEL,
         at[0] + NEWEL,
         y0,
-        y1,
+        y1 + 0.02,
         at[2] - NEWEL,
         at[2] + NEWEL,
         BuildingMat::Oak,
@@ -364,7 +364,8 @@ pub(super) fn landing_balustrade(o: &mut Out, f: &InteriorFixture, wear: f64, se
     };
     let half = len / 2.0;
     for t in [-half + NEWEL, half - NEWEL] {
-        newel(o, at(t), 0.0, f.h);
+        // Where two rails meet at a corner their caps lie one over the other.
+        newel(o, at(t), 0.0, f.h + if along { 0.0 } else { 0.015 });
     }
     let (rail_t, base_t) = (0.034, 0.03);
     let span = |o: &mut Out, y: f64, t: f64| {

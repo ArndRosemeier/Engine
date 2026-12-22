@@ -23,13 +23,13 @@
 //! [`World::add_body`]: crate::world::World::add_body
 
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::world::EntityId;
 use glam::{IVec3, Mat4, Quat, Vec2, Vec3};
 use rapier3d::prelude::{
     ColliderBuilder, ColliderHandle, PhysicsWorld as RapierWorld, QueryFilter, Ray,
-    RigidBodyBuilder, RigidBodyHandle, TriMeshFlags,
+    RigidBodyBuilder, RigidBodyHandle, SharedShape, TriMeshFlags,
 };
-use std::collections::{HashMap, HashSet};
 
 /// Water: 1000 kg per cubic metre. Densities in this module are relative to it.
 const WATER_KG_M3: f32 = 1000.0;
@@ -97,6 +97,9 @@ pub enum BodyShape {
     /// The exact triangle mesh. Only for [`BodyKind::Fixed`] and
     /// [`BodyKind::Kinematic`] bodies (walls, buildings, terrain pieces).
     Mesh,
+    /// Triangles made ready on a worker ([`SolidMesh`]): the same as
+    /// [`BodyShape::Mesh`], without its milliseconds on the main thread.
+    Solid(SolidMesh),
     /// The mesh's bounding box.
     BoundingBox,
     /// A box with these half extents.
@@ -105,6 +108,75 @@ pub enum BodyShape {
     Ball(f32),
     /// An upright capsule: half the straight part's length, and the radius.
     Capsule { half_height: f32, radius: f32 },
+}
+
+/// A mesh's exact triangles made ready to collide with. Sorting them into a
+/// search tree is the slow part of [`World::add_body`](crate::World::add_body)
+/// (milliseconds for a big mesh), and it runs on any thread:
+///
+/// ```no_run
+/// # use engine::prelude::*;
+/// # fn f(world: &mut World, wall: Mesh, place: Place) -> EngineResult<()> {
+/// // On the worker:
+/// let wall = wall.prepare();
+/// let solid = SolidMesh::new(&wall, &place)?;
+/// // On the owner's thread:
+/// let id = world.spawn_prepared(wall);
+/// world.set_place(id, place)?;
+/// world.add_body(id, Body::fixed().shape(BodyShape::Solid(solid)))?;
+/// # Ok(()) }
+/// ```
+///
+/// It is made for the scale of the place it is given; a body on an entity
+/// with another scale is an error. Copies share the triangles.
+#[derive(Clone)]
+pub struct SolidMesh {
+    scale: Vec3,
+    shape: SharedShape,
+}
+
+impl SolidMesh {
+    pub fn new(mesh: &crate::mesh::PreparedMesh, place: &crate::Place) -> EngineResult<Self> {
+        Self::of_built(&mesh.built, place.to_matrix())
+    }
+
+    /// The triangles of `mesh` for an entity that stands as `transform` says.
+    pub(crate) fn of_built(mesh: &crate::mesh::BuiltMesh, transform: Mat4) -> EngineResult<Self> {
+        let scale = split(transform).0;
+        let points = mesh.positions.iter().map(|p| *p * scale).collect();
+        let shape = triangles(points, mesh.triangle_indices())?;
+        Ok(Self { scale, shape })
+    }
+}
+
+impl PartialEq for SolidMesh {
+    fn eq(&self, other: &Self) -> bool {
+        self.scale == other.scale && std::sync::Arc::ptr_eq(&self.shape.0, &other.shape.0)
+    }
+}
+
+impl std::fmt::Debug for SolidMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SolidMesh(scale {})", self.scale)
+    }
+}
+
+/// The exact triangles as a shape, for [`BodyShape::Mesh`].
+fn triangles(points: Vec<Vec3>, tris: Vec<[u32; 3]>) -> EngineResult<SharedShape> {
+    if points.is_empty() || tris.is_empty() {
+        return Err(no_mesh());
+    }
+    SharedShape::trimesh_with_flags(
+        points.clone(),
+        tris.clone(),
+        TriMeshFlags::MERGE_DUPLICATE_VERTICES | TriMeshFlags::FIX_INTERNAL_EDGES,
+    )
+    .or_else(|_| SharedShape::trimesh(points, tris))
+    .map_err(|e| EngineError::InvalidValue(format!("body mesh: {e}")))
+}
+
+fn no_mesh() -> EngineError {
+    EngineError::InvalidValue("body shape needs a mesh with points".into())
 }
 
 /// Everything about a physics body. Start from [`Body::dynamic`],
@@ -271,7 +343,7 @@ impl Body {
             )));
         }
         match self.shape {
-            BodyShape::Mesh if self.kind == BodyKind::Dynamic => {
+            BodyShape::Mesh | BodyShape::Solid(_) if self.kind == BodyKind::Dynamic => {
                 return bad("shape Mesh only works for fixed and kinematic bodies; use Hull");
             }
             BodyShape::Box(h) if !(h.is_finite() && h.min_element() > 0.0) => {
@@ -630,9 +702,9 @@ impl Physics {
         Self {
             world,
             settings,
-            bodies: HashMap::new(),
+            bodies: HashMap::default(),
             sinking: Vec::new(),
-            tiles: HashMap::new(),
+            tiles: HashMap::default(),
             ahead: physics_ground::GroundAhead::new(),
             source: GroundSource::None,
             plane: None,
@@ -640,16 +712,16 @@ impl Physics {
             clock: 0.0,
             accumulator: 0.0,
             impacts: Vec::new(),
-            statics: HashMap::new(),
-            ragdolls: HashMap::new(),
+            statics: HashMap::default(),
+            ragdolls: HashMap::default(),
             alpha: 1.0,
-            triggers: HashMap::new(),
+            triggers: HashMap::default(),
             trigger_events: Vec::new(),
-            joints: HashMap::new(),
+            joints: HashMap::default(),
             next_joint: 0,
-            characters: HashMap::new(),
+            characters: HashMap::default(),
             field: None,
-            solid_colliders: HashMap::new(),
+            solid_colliders: HashMap::default(),
             body_ids: Vec::new(),
             moving_bodies: Vec::new(),
             dynamic_bodies: Vec::new(),
@@ -759,7 +831,11 @@ impl Physics {
                 "body entity needs a finite, non-zero scale".into(),
             ));
         }
-        let scaled: Vec<Vec3> = positions.iter().map(|p| *p * scale).collect();
+        // The exact triangles need none of what the other shapes are made of.
+        let scaled: Vec<Vec3> = match &body.shape {
+            BodyShape::Solid(_) => Vec::new(),
+            _ => positions.iter().map(|p| *p * scale).collect(),
+        };
         let (min, max) = if scaled.is_empty() {
             (Vec3::splat(-0.5), Vec3::splat(0.5))
         } else {
@@ -767,7 +843,8 @@ impl Physics {
                 (lo.min(*p), hi.max(*p))
             })
         };
-        let no_mesh = || EngineError::InvalidValue("body shape needs a mesh with points".into());
+        // Only bodies that float ask how much of them is under water.
+        let floats = body.kind == BodyKind::Dynamic;
         let (builder, probes) = match &body.shape {
             BodyShape::Hull => {
                 if scaled.len() < 4 {
@@ -780,21 +857,25 @@ impl Physics {
                         Some(ColliderBuilder::cuboid(h.x, h.y, h.z).translation((min + max) * 0.5))
                     })
                     .expect("fallback box");
-                (b, probe_points(&scaled))
+                let probes = if floats {
+                    probe_points(&scaled)
+                } else {
+                    Vec::new()
+                };
+                (b, probes)
             }
-            BodyShape::Mesh => {
-                let tris = indices();
-                if scaled.is_empty() || tris.is_empty() {
-                    return Err(no_mesh());
+            BodyShape::Mesh => (
+                ColliderBuilder::new(triangles(scaled, indices())?),
+                Vec::new(),
+            ),
+            BodyShape::Solid(solid) => {
+                if !solid.scale.abs_diff_eq(scale, 1e-4 * scale.max_element()) {
+                    return Err(EngineError::InvalidValue(format!(
+                        "SolidMesh was made for scale {}, the entity has {scale}",
+                        solid.scale
+                    )));
                 }
-                let b = ColliderBuilder::trimesh_with_flags(
-                    scaled.clone(),
-                    tris.clone(),
-                    TriMeshFlags::MERGE_DUPLICATE_VERTICES | TriMeshFlags::FIX_INTERNAL_EDGES,
-                )
-                .or_else(|_| ColliderBuilder::trimesh(scaled.clone(), tris))
-                .map_err(|e| EngineError::InvalidValue(format!("body mesh: {e}")))?;
-                (b, probe_points(&scaled))
+                (ColliderBuilder::new(solid.shape.clone()), Vec::new())
             }
             BodyShape::BoundingBox => {
                 let h = ((max - min) * 0.5).max(Vec3::splat(0.01));
@@ -850,7 +931,11 @@ impl Physics {
                 .active_events(rapier3d::prelude::ActiveEvents::COLLISION_EVENTS),
             Some(handle),
         );
-        let volume = self.world.colliders[collider].volume();
+        let volume = if floats {
+            self.world.colliders[collider].volume()
+        } else {
+            0.0
+        };
         self.bodies.insert(
             id,
             Tracked {
@@ -1739,8 +1824,8 @@ impl Physics {
     /// Tile keys overlapping each dynamic body's reach for the next step.
     fn needed_tiles(&self, tile_m: f32, three_d: bool) -> (HashSet<IVec3>, HashSet<IVec3>) {
         let h = 1.0 / self.settings.steps_per_second;
-        let mut out = HashSet::new();
-        let mut near = HashSet::new();
+        let mut out = HashSet::default();
+        let mut near = HashSet::default();
         let ragdoll_parts = self.ragdoll_handles();
         let characters = self.character_handles();
         let handles = self
@@ -2115,7 +2200,7 @@ impl PhysicsWorld {
     pub fn new() -> Self {
         Self {
             inner: Physics::new(),
-            transforms: HashMap::new(),
+            transforms: HashMap::default(),
             next: 1,
             heights: None,
             voxels: None,
@@ -2597,7 +2682,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 4.0, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 4.0, &mut tf);
         let y = tf[&id].w_axis.y;
         assert!((y - 0.5).abs() < 0.03, "rest height {y}");
@@ -2607,7 +2692,7 @@ mod tests {
     #[test]
     fn boxes_stack_instead_of_passing_through_each_other() {
         let mut p = Physics::new();
-        let mut tf = HashMap::new();
+        let mut tf = HashMap::default();
         for i in 0..3 {
             let id = EntityId::test(10 + i);
             let m = Mat4::from_translation(Vec3::new(0.0, 0.6 + i as f32 * 1.1, 0.0));
@@ -2627,7 +2712,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.5, &mut tf);
         tf.insert(id, Mat4::from_translation(Vec3::new(10.0, 3.0, 0.0)));
         run(&mut p, 2.0, &mut tf);
@@ -2645,7 +2730,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.3, &mut tf);
         let mass = p.mass(id).unwrap();
         assert!(
@@ -2674,7 +2759,7 @@ mod tests {
         )
         .unwrap();
         let mut gone = false;
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         for _ in 0..400 {
             let r = p.tick(1.0 / 120.0, &none(), |id| tf.get(&id).copied());
             for (id, m) in r.moved {
@@ -2693,7 +2778,7 @@ mod tests {
         let m = Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
         p.add(id, &cube(), m, &Body::dynamic(), None, Vec::new)
             .unwrap();
-        let mut tf = HashMap::from([(id, m)]);
+        let mut tf = HashMap::from_iter([(id, m)]);
         run(&mut p, 0.1, &mut tf);
         let hit = p
             .cast_ray(Vec3::new(0.0, 5.0, 0.0), -Vec3::Y, 10.0)
@@ -2703,6 +2788,49 @@ mod tests {
         assert!(p
             .cast_ray(Vec3::new(5.0, 5.0, 0.0), -Vec3::Y, 10.0)
             .is_none());
+    }
+
+    #[test]
+    fn triangles_made_ready_on_a_worker_are_the_mesh_itself() {
+        let mesh = crate::Shape::ball((0.0, 0.0, 0.0), 1.0, crate::rgb(90, 90, 90))
+            .unwrap()
+            .build();
+        let at = Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, 2.0, 1.5),
+            Quat::from_rotation_y(0.4),
+            Vec3::new(3.0, 1.0, -2.0),
+        );
+        let solid = SolidMesh::of_built(&mesh, at).unwrap();
+        let [plain, ready] = [BodyShape::Mesh, BodyShape::Solid(solid.clone())].map(|shape| {
+            let mut p = Physics::new();
+            let body = Body::fixed().shape(shape);
+            let tris = || mesh.triangle_indices();
+            p.add(EntityId::test(1), &mesh.positions, at, &body, None, tris)
+                .unwrap();
+            run(
+                &mut p,
+                0.1,
+                &mut HashMap::from_iter([(EntityId::test(1), at)]),
+            );
+            [-0.8f32, 0.0, 0.3, 1.2].map(|x| {
+                p.cast_ray(Vec3::new(3.0 + x, 9.0, -1.8), -Vec3::Y, 20.0)
+                    .map(|h| (h.point, h.normal))
+            })
+        });
+        assert_eq!(plain, ready);
+        assert!(plain[1].is_some());
+        // A body of another size is not silently given the wrong triangles.
+        let err = Physics::new()
+            .add(
+                EntityId::test(1),
+                &[],
+                Mat4::IDENTITY,
+                &Body::fixed().shape(BodyShape::Solid(solid)),
+                None,
+                Vec::new,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("scale"), "{err}");
     }
 
     #[test]

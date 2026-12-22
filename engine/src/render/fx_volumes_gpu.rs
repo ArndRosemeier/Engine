@@ -201,7 +201,7 @@ pub struct FxVolumeGpu {
     time: f32,
     frame: u32,
     /// Where each volume was at the last sync, to tell moving ones apart.
-    last_centres: std::collections::HashMap<u64, Vec3>,
+    last_centres: crate::fast_map::HashMap<u64, Vec3>,
     /// Body looks: a shell over a skinned mesh (see `crate::body_fx`).
     body_pipeline: wgpu::RenderPipeline,
     body_layout: wgpu::BindGroupLayout,
@@ -415,7 +415,7 @@ impl FxVolumeGpu {
     pub fn sync(&mut self, volumes: impl Iterator<Item = (u64, FxVolume)>, time: f32) {
         self.draw.clear();
         self.shimmer.clear();
-        let mut centres = std::collections::HashMap::new();
+        let mut centres = crate::fast_map::HashMap::default();
         for (id, v) in volumes {
             let mut raw = to_raw(&v);
             // Movement since the last frame, in radii: a fast volume is

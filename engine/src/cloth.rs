@@ -13,9 +13,10 @@
 
 use crate::anim::{posed_colliders_into, AnimatedModel, Collider, PosedCollider, SkinMesh};
 use crate::dress::{skin_vertex, Layered};
+use crate::fast_map::HashMap;
 use glam::{Mat4, Vec3};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 /// How the cloth behaves.
 #[derive(Clone, Copy, Debug)]
@@ -332,7 +333,7 @@ impl ClothRig {
     fn build(model: &AnimatedModel, layers: &[Layered], allow_proxy: bool) -> Self {
         let mut points: Vec<(usize, u32)> = vec![];
         let mut point_layer: Vec<f32> = vec![];
-        let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+        let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::default();
         let cell = UNDER_REACH;
         let key = |p: Vec3| {
             (
@@ -589,7 +590,7 @@ impl ClothRig {
             }
             base += cm.vertex.len() as u32;
         }
-        HashMap::new()
+        HashMap::default()
     }
 
     /// Mesh `mesh`'s vertices that the cloth moves, each with its primary slot
@@ -613,7 +614,7 @@ impl ClothRig {
             }
             base += cm.vertex.len() as u32;
         }
-        HashMap::new()
+        HashMap::default()
     }
 }
 
@@ -744,8 +745,8 @@ type SpringEdge = (u32, u32, f32);
 /// Builds deterministic sorted stretch edges and second-neighbour bend pairs
 /// from triangle connectivity `tris` and rest positions `pos`.
 fn build_edges_and_bends(tris: &[[u32; 3]], pos: &[Vec3]) -> (Vec<SpringEdge>, Vec<SpringEdge>) {
-    let mut edge_set: HashMap<(u32, u32), ()> = HashMap::new();
-    let mut tri_of_edge: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+    let mut edge_set: HashMap<(u32, u32), ()> = HashMap::default();
+    let mut tri_of_edge: HashMap<(u32, u32), Vec<u32>> = HashMap::default();
     for t in tris {
         for k in 0..3 {
             let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
@@ -806,7 +807,7 @@ fn build_proxy_cage(
 
     // Flat index buffer for meshopt.
     let mut flat_indices: Vec<u32> = Vec::with_capacity(src_tris.len() * 3);
-    let mut edge_count: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut edge_count: HashMap<(u32, u32), u32> = HashMap::default();
     for &[a, b, c] in src_tris {
         flat_indices.extend_from_slice(&[a, b, c]);
         for &(u, v) in &[(a, b), (b, c), (c, a)] {
@@ -1206,11 +1207,11 @@ fn build_proxy_cage(
 
 fn cloth_mesh(mi: usize, m: &SkinMesh, joint_pos: &[Vec3], allow_proxy: bool) -> Option<ClothMesh> {
     // One welded source vertex per 3D place (UV-seam twins share it).
-    let mut place: HashMap<(i64, i64, i64), u32> = HashMap::new();
+    let mut place: HashMap<(i64, i64, i64), u32> = HashMap::default();
     let mut src_vertex = vec![];
     let mut src_free = vec![];
     let mut src_beyond = vec![];
-    let mut src_of_vertex = HashMap::new();
+    let mut src_of_vertex = HashMap::default();
     let mut drawn = vec![false; m.positions.len()];
     for &i in &m.indices {
         drawn[i as usize] = true;
@@ -1282,7 +1283,7 @@ fn cloth_mesh(mi: usize, m: &SkinMesh, joint_pos: &[Vec3], allow_proxy: bool) ->
     };
 
     let (is_proxy, vertex, free, beyond, tris, flip, binds) = if let Some(proxy) = proxy {
-        let mut binds = HashMap::with_capacity(src_of_vertex.len());
+        let mut binds = crate::fast_map::map_with_capacity(src_of_vertex.len());
         for (v, s) in src_of_vertex {
             binds.insert(v, proxy.src_binds[s as usize]);
         }
@@ -1305,7 +1306,7 @@ fn cloth_mesh(mi: usize, m: &SkinMesh, joint_pos: &[Vec3], allow_proxy: bool) ->
             .map(|(n, &v)| n.dot(m.normals[v as usize]))
             .sum();
         let flip = agree < 0.0;
-        let mut binds = HashMap::with_capacity(src_of_vertex.len());
+        let mut binds = crate::fast_map::map_with_capacity(src_of_vertex.len());
         for (v, s) in src_of_vertex {
             binds.insert(
                 v,

@@ -802,7 +802,7 @@ fn repair_eye_mesh(mesh: &mut crate::anim::SkinMesh, iris_center: [f32; 2]) -> u
     // Split every triangle in four, twice; new points sit on the ball.
     let mut ball_of: Vec<usize> = mesh.positions.iter().map(|&p| side(p)).collect();
     for _ in 0..2 {
-        let mut mids: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let mut mids: crate::fast_map::HashMap<(u32, u32), u32> = Default::default();
         let mut indices = Vec::with_capacity(mesh.indices.len() * 4);
         for tri in mesh.indices.chunks_exact(3) {
             let mut m = [0u32; 3];

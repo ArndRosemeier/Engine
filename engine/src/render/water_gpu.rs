@@ -19,10 +19,10 @@
 
 mod visibility;
 use super::postprocess::HDR_FORMAT;
+use crate::fast_map::HashMap;
 use crate::voxel_terrain::{FarTileKey, FarTiles};
 use crate::water::{StillWater, StillWaterId, Water};
 use glam::{Mat4, Vec3};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 const WATER_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -555,9 +555,9 @@ impl WaterGpu {
             surface_pipeline,
             sea_pipeline,
             far_pipeline,
-            far: HashMap::new(),
+            far: HashMap::default(),
             still_pipeline,
-            still: HashMap::new(),
+            still: HashMap::default(),
             synced_water: 0,
             plan: None,
             ground_pipeline,

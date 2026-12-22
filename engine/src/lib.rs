@@ -67,6 +67,7 @@ pub mod decals;
 pub mod dress;
 pub mod env;
 pub mod error;
+pub mod fast_map;
 pub mod floating;
 pub mod fluid;
 pub mod fly;
@@ -236,8 +237,8 @@ pub use particles::{
 pub use physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, BuildingColliders, Character,
     CharacterState, CharacterUp, FieldBody, FieldProbe, GravityField, Impact, Joint, JointId,
-    JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField, Trigger,
-    TriggerEvent, TriggerShape,
+    JointKind, PhysicsGround, PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh,
+    Trigger, TriggerEvent, TriggerShape,
 };
 pub use place::{GlobalPlace, MeshInstance, Place};
 pub use portal::{

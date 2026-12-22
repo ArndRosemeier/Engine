@@ -1,12 +1,12 @@
 //! Skinned glTF models and clip playback.
 
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{Entry, HashMap};
 use crate::limits::EngineLimits;
 use crate::mesh::{AlbedoMap, MaterialMaps};
 use crate::model::{apply_alpha_mode, image_to_albedo, material_maps, morph_deltas};
 use crate::shared::Shared;
 use glam::{Mat4, Quat, Vec3, Vec4};
-use std::collections::{hash_map::Entry, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -2229,7 +2229,7 @@ fn load_animated_document(
         .map(|(ji, &ni)| (ni, ji))
         .collect();
 
-    let mut node_parent: HashMap<usize, usize> = HashMap::new();
+    let mut node_parent: HashMap<usize, usize> = HashMap::default();
     for node in document.nodes() {
         for child in node.children() {
             node_parent.insert(child.index(), node.index());
@@ -2621,7 +2621,7 @@ fn load_animated_document(
     }
 
     let mut clips = Vec::new();
-    let mut times: HashMap<usize, Shared<f32>> = HashMap::new();
+    let mut times: HashMap<usize, Shared<f32>> = HashMap::default();
     for animation in document.animations() {
         let name = animation
             .name()

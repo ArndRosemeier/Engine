@@ -26,11 +26,12 @@
 
 use super::{EntityId, World};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::hierarchy::LampLink;
 use crate::lamps::{Lamp, LampId, LampShape};
 use glam::{IVec3, Mat4, Vec3};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -221,7 +222,7 @@ impl World {
                     .chain(self.prefab_instances[r].parts.iter().map(|p| p.raw()))
             })
             .collect();
-        let mut prefab_lamps: HashSet<LampId> = HashSet::new();
+        let mut prefab_lamps: HashSet<LampId> = HashSet::default();
         let mut things = Vec::new();
         for root in roots {
             let made = &self.prefab_instances[&root];
@@ -432,8 +433,8 @@ impl World {
             self.remove_lamp(id);
         }
 
-        let mut entities: HashMap<u64, EntityId> = HashMap::new();
-        let mut lamp_ids: HashMap<u32, LampId> = HashMap::new();
+        let mut entities: HashMap<u64, EntityId> = HashMap::default();
+        let mut lamp_ids: HashMap<u32, LampId> = HashMap::default();
 
         // Prefab things, parents before children.
         let mut order: Vec<usize> = (0..file.things.len()).collect();

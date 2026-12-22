@@ -1,8 +1,8 @@
 //! Draws outside GpuScene whose depth can wait for the current pyramid.
 //! One upload, one dispatch. Only the main view consumes the results.
 use super::{gpu_kit as kit, occlusion, EntityId};
+use crate::fast_map::HashMap;
 use glam::Vec3;
-use std::collections::HashMap;
 use std::ops::Range;
 
 // The first five words are DrawIndexedIndirect. Row zero is a DrawIndirect

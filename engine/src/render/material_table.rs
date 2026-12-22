@@ -9,9 +9,9 @@
 //! imported material sets, exactly as the per-texture groups have them.
 
 use super::material::{GpuMaterial, MaterialParams, NeutralMaps};
+use crate::fast_map::HashMap;
 use crate::render::gpu_kit as kit;
 use crate::texture::TextureId;
-use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 /// Materials the table holds; ones past it keep their own bind group.
@@ -103,7 +103,7 @@ impl MaterialTable {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            slots: HashMap::new(),
+            slots: HashMap::default(),
             entries: Vec::new(),
             free: Vec::new(),
             binds: None,

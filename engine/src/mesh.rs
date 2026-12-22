@@ -1265,6 +1265,12 @@ impl PreparedMesh {
         self.built.indices.len() / 3
     }
 
+    /// The triangles themselves, for a check that looks at finished pieces
+    /// ([`crate::zfight::ZFightCheck::add_built`]).
+    pub fn built(&self) -> &BuiltMesh {
+        &self.built
+    }
+
     /// Vertices, as built: what a spawn uploads.
     pub fn vertex_count(&self) -> usize {
         self.built.positions.len()
@@ -2495,6 +2501,14 @@ pub(crate) fn shadow_lod(built: &BuiltMesh) -> Vec<u32> {
 }
 
 impl BuiltMesh {
+    /// The triangles as three indices each.
+    pub(crate) fn triangle_indices(&self) -> Vec<[u32; 3]> {
+        self.indices
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .collect()
+    }
+
     /// Gives back room the lists grew into but do not use. A mesh is built
     /// by pushing, so its lists end up to twice as long as they need to be;
     /// a mesh kept in the world's memory (a close-up level that leaves the

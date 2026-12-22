@@ -8,10 +8,10 @@
 
 use crate::color::Color;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::mesh::SurfaceMaterial;
 use crate::volume::Volume;
 use glam::{IVec3, Vec3};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Coarsest level of detail: one mesh covers 2^MAX_LOD chunks per axis.

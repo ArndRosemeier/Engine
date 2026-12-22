@@ -351,6 +351,7 @@ fn out_in(t: Frame) -> Out {
 /// A box turned to `angle` round (x, z): a along the angle, b across (to its
 /// left), from y0 to y1; no underside.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(test, track_caller)]
 fn turned_box(
     m: &mut BuildingMesh,
     origin: V3,
@@ -825,18 +826,23 @@ fn stone_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, de
             banner(m, origin, t, h, top - 1.3, (t.x * 10.0) as i64 as u32);
         }
     }
-    // The fighting top juts out a hand on a course of corbels.
+    // The fighting top juts out a hand on a course of corbels (closed
+    // underneath: one looks up at it from the gate).
     let k = h + 0.3;
-    turned_box(
-        m,
-        origin,
-        at,
-        (-k, k),
-        (-k, k),
-        (top - 0.6, top),
+    let mut o = out_in(turned(origin, t.x, t.z, t.angle));
+    let light = shade_rgb(c, 0.92);
+    o.cube(
+        -k,
+        k,
+        top - 0.6,
+        top,
+        -k,
+        k,
         BuildingMat::Ashlar,
-        shade_rgb(c, 0.92),
+        light,
+        true,
     );
+    m.append(&o.m);
     if detail {
         for q in 0..9 {
             let s = -h + 0.3 + (2.0 * h - 0.6) * q as f64 / 8.0;
@@ -847,8 +853,8 @@ fn stone_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, de
                     origin,
                     (t.x, t.z, a),
                     (s - 0.15, s + 0.15),
-                    (h - 0.05, h + 0.3),
-                    (top - 1.1, top - 0.6),
+                    (h - 0.05, h + 0.28),
+                    (top - 1.1, top - 0.58),
                     BuildingMat::Ashlar,
                     shade_rgb(c, 0.88),
                 );
@@ -1301,7 +1307,7 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
         -h - 0.2,
         h + 0.2,
         t.y - FOOT,
-        t.y + FOOTING,
+        t.y + FOOTING + 0.04, // over the palisade's own footing
         -h - 0.2,
         h + 0.2,
         BuildingMat::Rubble,
@@ -1314,7 +1320,7 @@ fn timber_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, d
         -ci,
         ci,
         t.y + FOOTING,
-        stage - 0.18,
+        stage - 0.2, // the corner posts carry the stage
         -ci,
         ci,
         BuildingMat::Oak,
@@ -1617,8 +1623,8 @@ fn timber_gate(m: &mut BuildingMesh, origin: V3, w: &TownWall, g: &TownGate, det
     }
     // The walkway over the road, between the towers, and its inner rail.
     o.cube(
-        -half,
-        half,
+        -half - 0.02,
+        half + 0.02,
         deck - 0.14,
         deck,
         0.0,

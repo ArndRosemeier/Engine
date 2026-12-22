@@ -1,8 +1,8 @@
 //! Headless wgpu context and compute pipelines for scalar fields.
 
+use crate::fast_map::HashMap;
 use crate::render::gpu_kit as kit;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::{mpsc, Arc, Mutex};
 
 use bytemuck::{Pod, Zeroable};
@@ -374,7 +374,7 @@ impl FieldGpuContext {
             queue,
             paint_pipeline,
             paint_layout,
-            custom_pipelines: RefCell::new(HashMap::new()),
+            custom_pipelines: RefCell::new(HashMap::default()),
             extract_pipeline,
             extract_layout,
             edge_table_buf,

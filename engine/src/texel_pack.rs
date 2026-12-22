@@ -9,8 +9,8 @@
 //!
 //! Used through [`crate::mesh::MapBytes::pack`].
 
+use crate::fast_map::HashMap;
 use crate::mesh::{MapBytes, MapData};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Smaller maps stay as they are.

@@ -2572,9 +2572,9 @@ mod tests {
         assert_eq!(bad.far_reach(), 0.0);
     }
     use crate::contact::ContactGrid;
+    use crate::fast_map::HashMap;
     use crate::space::{ChunkCoord, ChunkSpan, GlobalXZ};
     use crate::texture::{MaterialId, WaterMaterialId};
-    use std::collections::HashMap;
     use std::sync::Arc;
 
     #[test]
@@ -3020,7 +3020,7 @@ mod tests {
         heights[verts + 1] = 42.0;
         let grid = ContactGrid::new(GlobalXZ::ORIGIN, step, verts, heights).unwrap();
         let span = ChunkSpan::new(20.0).unwrap();
-        let mut grids = HashMap::new();
+        let mut grids = HashMap::default();
         grids.insert(ChunkCoord::new(0, 0), Arc::new(grid));
         let snapshot = ContactSnapshot::new(span, grids);
 

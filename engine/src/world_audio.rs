@@ -9,9 +9,9 @@ use crate::audio::scene::ListenerPose;
 use crate::audio::{
     Acoustics, AudioScene, LiveSound, MusicTrack, PlaySound, Reverb, Sound, SoundId,
 };
+use crate::fast_map::HashMap;
 use crate::rooms::RoomId;
 use glam::Vec3;
-use std::collections::HashMap;
 
 /// Bookkeeping for automatic sounds and acoustics.
 #[derive(Debug, Default)]

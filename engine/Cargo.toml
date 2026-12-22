@@ -1,6 +1,6 @@
 [package]
 name = "engine"
-version = "0.458.0" # Mutate only via tools/bump_version.py
+version = "0.461.0" # Mutate only via tools/bump_version.py
 edition.workspace = true
 license.workspace = true
 description = "Minimal procedural 3D engine (wgpu)"
@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 engine_procgen = { path = "../procgen" }
 half = "2.7"
+rustc-hash = "2.1"
 bytemuck = { workspace = true }
 clipper2-rust = { workspace = true }
 egui = { workspace = true }

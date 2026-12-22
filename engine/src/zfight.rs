@@ -40,11 +40,12 @@
 //! Fix overlaps in the geometry (lift a face a centimetre off the surface,
 //! or cut the hidden one away), not by loosening the check.
 
+use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
 use glam::{DVec2, DVec3, Mat4, Vec4};
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -252,7 +253,7 @@ fn clashes_in_run(tris: &[Tri], run: &[Prepared], opt: &Options, out: &mut Vec<C
         .collect();
     const CELL: f64 = 8.0;
     let cell = |x: f64| (x / CELL).floor() as i64;
-    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::default();
     for (k, (lo, hi)) in bounds.iter().enumerate() {
         for cx in cell(lo.x)..=cell(hi.x) {
             for cy in cell(lo.y)..=cell(hi.y) {

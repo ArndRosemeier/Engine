@@ -573,7 +573,9 @@ impl App {
             _ => fps,
         };
         // Screenshot runs hide the button unless ENGINE_WHATS_NEW asks for it.
-        let whats_new_env = crate::env::text("ENGINE_WHATS_NEW");
+        let whats_new_env = (first || self.screenshot_path.is_some())
+            .then(|| crate::env::text("ENGINE_WHATS_NEW"))
+            .flatten();
         let screenshot_run = self.screenshot_path.is_some() && whats_new_env.is_none();
         // A screenshot this frame (the run's own, or a verify shot; the
         // game may queue one too): taken while a loading screen is up, the
