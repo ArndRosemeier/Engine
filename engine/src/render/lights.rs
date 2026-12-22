@@ -51,6 +51,9 @@ pub struct GpuLamp {
     pub walls_half: [f32; 4],
 }
 
+/// How far past its walls a lamp's light fades out (`LAMP_WALL_M` in WGSL).
+const LAMP_WALL_M: f32 = 0.25;
+
 /// The box that holds a lamp's light, as the shaders read it. A lamp with
 /// shadows (`layer` 0 or more) needs none: its shadows are the walls, and
 /// let the light out through the door.
@@ -286,6 +289,26 @@ pub fn build_frame(
     frame
 }
 
+/// Whether the walls round a lamp (if any hold its light) let some of it
+/// into the cell with its lowest corner at `corner`: false only when the
+/// cell lies wholly beyond them, so a street's cells do not list the lamps
+/// of the houses beside it.
+fn walls_let_into(lamp: &GpuLamp, corner: Vec3, cell: f32) -> bool {
+    if lamp.extra[3] < 0.5 {
+        return true;
+    }
+    let (c, s) = (lamp.walls[3], lamp.walls_half[3]);
+    let d = corner + cell * 0.5 - Vec3::from_slice(&lamp.walls[..3]);
+    let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    // Half the cell as wide as it looks along the walls.
+    let turned = (c.abs() + s.abs()) * cell * 0.5;
+    let reach = Vec3::from_slice(&lamp.walls_half[..3])
+        + Vec3::new(turned, cell * 0.5, turned)
+        + LAMP_WALL_M
+        + 0.01;
+    q.abs().cmple(reach).all()
+}
+
 /// The grid of [`LampFrame::cells`]: which lamps reach each cell.
 fn cell_lists(lamps: &[GpuLamp], origins: &[Vec3; CELL_M.len()]) -> Vec<u32> {
     // Cells wholly inside the next finer box are never read.
@@ -323,7 +346,9 @@ fn cell_lists(lamps: &[GpuLamp], origins: &[Vec3; CELL_M.len()]) -> Vec<u32> {
                         }
                         let corner = g.as_vec3() * cell;
                         let nearest = at.clamp(corner, corner + cell);
-                        if nearest.distance_squared(at) <= r * r {
+                        if nearest.distance_squared(at) <= r * r
+                            && walls_let_into(lamp, origin + corner, cell)
+                        {
                             pairs.push(((level * CELLS + cell_index(g)) as u32, i as u32));
                         }
                     }
@@ -944,6 +969,19 @@ mod tests {
                 let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
                 let held = q.abs().cmple(Vec3::from_slice(&l.walls_half[..3])).all();
                 assert_eq!((held, room.contains(p)), (inside, inside));
+            }
+        }
+        // Every cell some light gets into lists the lamp, and none beyond.
+        let i = f.lamps.iter().position(|l| l.extra[3] > 0.5).unwrap() as u32;
+        for x in -40..40 {
+            for z in -40..40 {
+                let p = room.center + Vec3::new(x as f32 * 0.23, 0.2, z as f32 * 0.23);
+                let q = room.rotation.inverse() * (p - room.center);
+                let past = (q.abs() - room.half).max(Vec3::ZERO).length();
+                let lit = past < LAMP_WALL_M && p.distance(room.center) < lamp.range;
+                let listed = read_cell(&f, p).contains(&i);
+                assert!(listed || !lit, "{p} is lit");
+                assert!(!listed || past < CELL_M[0] * 1.8, "{p} is far outside");
             }
         }
     }
