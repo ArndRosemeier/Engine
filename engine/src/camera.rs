@@ -111,6 +111,7 @@ impl Camera {
         pitch_degrees: f32,
     ) -> Self {
         let target = target.into();
+        // seam-ok: an orbit's angle, from +X towards +Z, not a heading.
         let yaw = yaw_degrees.to_radians();
         let pitch = pitch_degrees.to_radians();
         let eye = target
@@ -131,8 +132,7 @@ impl Camera {
     /// `yaw_degrees` is the walker's facing (0 = +Z). Camera sits behind and above.
     pub fn follow(target: impl Into<Vec3>, yaw_degrees: f32, distance: f32, height: f32) -> Self {
         let target = target.into();
-        let yaw = yaw_degrees.to_radians();
-        let forward = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let forward = Self::facing_xz(yaw_degrees);
         let eye = target - forward * distance + Vec3::Y * height;
         let look = target + Vec3::Y * 1.4;
         Self {
@@ -160,18 +160,18 @@ impl Camera {
 
     /// Unit look direction for a yaw/pitch pair in degrees.
     pub fn direction(yaw_degrees: f32, pitch_degrees: f32) -> Vec3 {
-        let yaw = yaw_degrees.to_radians();
+        let [x, z] = crate::flat::toward(yaw_degrees);
         let pitch = pitch_degrees
             .clamp(-MAX_PITCH_DEGREES, MAX_PITCH_DEGREES)
             .to_radians();
         let flat = pitch.cos();
-        Vec3::new(yaw.sin() * flat, pitch.sin(), yaw.cos() * flat)
+        Vec3::new(x * flat, pitch.sin(), z * flat)
     }
 
     /// Unit facing vector on XZ for a yaw in degrees (0 = +Z).
     pub fn facing_xz(yaw_degrees: f32) -> Vec3 {
-        let yaw = yaw_degrees.to_radians();
-        Vec3::new(yaw.sin(), 0.0, yaw.cos())
+        let [x, z] = crate::flat::toward(yaw_degrees);
+        Vec3::new(x, 0.0, z)
     }
 
     /// Screen-right strafe vector on XZ for a yaw in degrees.
