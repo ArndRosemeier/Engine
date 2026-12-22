@@ -80,7 +80,8 @@ pub use crate::particles::{
 pub use crate::physics::{
     Body, BodyHit, BodyId, BodyImpact, BodyKind, BodyShape, Character, CharacterState, CharacterUp,
     Climb, FieldBody, FieldProbe, GravityField, Impact, Joint, JointId, JointKind, PhysicsGround,
-    PhysicsSettings, PhysicsWorld, RayHit, SharedField, Swim, Trigger, TriggerEvent, TriggerShape,
+    PhysicsSettings, PhysicsWorld, RayHit, SharedField, SolidMesh, Swim, Trigger, TriggerEvent,
+    TriggerShape,
 };
 pub use crate::place::{GlobalPlace, MeshInstance, Place};
 pub use crate::portal::{Portal, PortalId, PortalSettings, SpaceId};

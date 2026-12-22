@@ -49,7 +49,7 @@ fn tile_print(print: &mut Print, tile: &Tile) {
     }
     for m in &tile.meshes {
         floats(print, m.place.to_matrix().to_cols_array());
-        m.solid.hash(print);
+        m.solid.is_some().hash(print);
     }
     (tile.lamps.len(), tile.effects.len()).hash(print);
     for s in &tile.solids {

@@ -654,6 +654,10 @@ and `.ccd(true)` for small fast things. Then `push`, `push_at`,
 `set_place` teleports it. The ground needs nothing: voxel or height terrain
 becomes colliders around moving bodies (flat floor at y = 0 without terrain;
 `set_physics_settings` changes that and gravity). See `examples/physics`.
+A big mesh that comes into a running game should bring its triangles sorted:
+`SolidMesh::new(&prepared, &place)?` on the worker that prepared it, then
+`Body::fixed().shape(BodyShape::Solid(solid))`. Tiles do it by themselves
+(`Tile::spawn_solid`).
 
 **Gravity from a field (down differs from place to place):**
 `world.set_gravity_field(Some(Arc::new(|p: &FieldProbe| -p.position.normalize_or_zero() * 9.81)))`

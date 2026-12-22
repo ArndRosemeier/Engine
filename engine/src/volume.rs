@@ -73,10 +73,10 @@ fn a_ray_through_unloaded_air_asks_the_source_once_a_corner() {
     let v = Volume::new(1.0).with_source(source.clone());
     let hit = v.raycast(Vec3::new(0.0, 5.2, 0.4), Vec3::X, 60.0).unwrap();
     assert!((hit.x - 9.2 / 0.3).abs() < 0.01, "{hit}");
-    // Eight corners for each of the 31 cells crossed, though the ray takes
-    // two steps in each and eight more to find the surface.
+    // Eight corners for each of the 31 cells crossed and for two gone back
+    // to for the surface, though the ray takes two steps in each cell.
     let reads = source.0.load(Ordering::Relaxed);
-    assert!(reads <= 8 * 32, "{reads} source reads");
+    assert!(reads <= 8 * 33, "{reads} source reads");
 }
 
 #[derive(Clone, Debug)]

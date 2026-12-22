@@ -414,7 +414,8 @@ struct TileMesh {
         Option<crate::mesh::MaterialMaps>,
     ),
     place: Place,
-    solid: bool,
+    /// Its triangles to collide with, made ready here on the worker.
+    solid: Option<EngineResult<crate::physics::SolidMesh>>,
 }
 
 impl Tile {
@@ -495,8 +496,10 @@ impl Tile {
 
     fn push_mesh(&mut self, mesh: Mesh, place: Place, solid: bool) {
         let albedo = (mesh.albedo().cloned(), mesh.material_maps().cloned());
+        let built = mesh.build();
+        let solid = solid.then(|| crate::physics::SolidMesh::of_built(&built, place.to_matrix()));
         self.meshes.push(TileMesh {
-            built: mesh.build(),
+            built,
             albedo,
             place,
             solid,
@@ -2156,10 +2159,12 @@ impl WorldStream {
         for m in tile.meshes {
             match world.spawn_prebuilt(m.built, m.albedo, m.place) {
                 Ok(id) => {
-                    if m.solid {
-                        if let Err(e) = world.add_body(id, crate::physics::Body::fixed()) {
-                            self.errors.push(e);
-                        }
+                    let body = m.solid.map(|solid| {
+                        let shape = crate::physics::BodyShape::Solid(solid?);
+                        world.add_body(id, crate::physics::Body::fixed().shape(shape))
+                    });
+                    if let Some(Err(e)) = body {
+                        self.errors.push(e);
                     }
                     resident.entities.push(id);
                 }
