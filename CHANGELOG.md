@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.459 (2026-12-22)
+
+- Town houses, walls, camps and rooms no longer flicker: some 110 places where two faces lay in one plane are cut or set apart, and the towers' fighting tops are closed underneath
+- A full test (no_face_of_a_town_flickers) finds such faces in towns of every people and names the source lines that drew them; PreparedMesh::built reads a prepared mesh's triangles
+
 ## 0.458 (2026-12-22)
 
 - The build guard also knows the other way of writing a short turn, and offers a game the engine's own seams for threads and switches (engine_seams::PROGRAM)
