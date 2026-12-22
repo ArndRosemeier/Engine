@@ -41,23 +41,14 @@ fn cloud_remap(v: f32, lo: f32, hi: f32) -> f32 {
 
 fn cloud_shape(p: vec3<f32>, hf: f32, detail: bool, size: f32, drift: vec2<f32>,
         cover_in: f32, erode_amt: f32) -> f32 {
-    // Cumulus: flat bases, rounded towers that narrow towards the top.
-    let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
-    // The noise is 1 at most and the weather adds 0.35 at most: where even
-    // that leaves no cloud, the reads that could only say so are saved.
-    let bare = 1.0 - clamp(cover_in + 0.35, 0.0, 1.0);
-    if grad <= bare {
-        return 0.0;
-    }
     let period = size * 8.0;
     let uvw = (p + vec3<f32>(drift.x, 0.0, drift.y)) / period;
     let base = textureSampleLevel(cloud_tex, cloud_smp, uvw * vec3<f32>(1.0, 2.0, 1.0), 0.0).r;
-    if base * grad <= bare {
-        return 0.0;
-    }
     // Weather: a slow, wide pattern of more and less cloud.
     let wide = textureSampleLevel(cloud_tex, cloud_smp, uvw * 0.21 + vec3<f32>(0.37, 0.11, 0.73), 0.0).g;
     let cover = clamp(cover_in + (wide - 0.5) * 0.7, 0.0, 1.0);
+    // Cumulus: flat bases, rounded towers that narrow towards the top.
+    let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
     var d = cloud_remap(base * grad, 1.0 - cover, 1.0) * cover;
     if detail && d > 0.002 {
         let w = textureSampleLevel(cloud_tex, cloud_smp, uvw * 4.7, 0.0).gba;

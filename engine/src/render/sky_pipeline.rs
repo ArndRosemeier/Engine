@@ -587,9 +587,6 @@ const SKY_RAY_STEPS: i32 = 12;
 const SKY_RAY_AIR: f32 = 6.0;
 
 const CLOUD_EARTH_R: f32 = 6360000.0;
-// The sun reaches nothing through this much cloud: its widest octave,
-// exp(-od / 4), is below a millionth.
-const CLOUD_DARK_OD: f32 = 60.0;
 
 // Distance along `d` from the eye (at `alt` metres) to the sphere `r` metres
 // above the ground, going outwards; -1 when there is none.
@@ -667,9 +664,6 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
                     break;
                 }
                 od += cloud_density(q, qf, k < 2) * sigma_max * light_step * (1.0 + f32(k) * 0.6);
-                if od > CLOUD_DARK_OD {
-                    break;
-                }
             }
             // Multiple scattering in three octaves (Wrenninge), and the
             // powder darkening of thin, sun-facing edges.
