@@ -5,9 +5,9 @@
 use super::mixer::{Bus, LiveSound, Mixer, VoiceTarget};
 use super::reverb::Reverb;
 use super::sound::Sound;
+use crate::fast_map::HashMap;
 use crate::world::EntityId;
 use glam::Vec3;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -377,7 +377,7 @@ impl AudioScene {
         Self {
             mixer: Arc::new(Mutex::new(Mixer::new(48_000))),
             connected: Arc::new(AtomicBool::new(false)),
-            voices: HashMap::new(),
+            voices: HashMap::default(),
             pending_start: Vec::new(),
             pending_stop: Vec::new(),
             next_id: 1,

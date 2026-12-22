@@ -1,11 +1,11 @@
 //! egui-winit + egui-wgpu glue for the engine app loop.
 
+use crate::fast_map::HashMap;
 use crate::ui::UiFrame;
 use egui::{Context, FullOutput, TextureHandle, ViewportId};
 use egui_wgpu::{Renderer as EguiRenderer, ScreenDescriptor};
 use egui_winit::State as EguiWinitState;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use winit::event::WindowEvent;
 use winit::window::Window;
@@ -169,7 +169,7 @@ impl UiBackend {
         let backend = Self {
             ctx,
             state,
-            textures: Rc::new(RefCell::new(HashMap::new())),
+            textures: Rc::new(RefCell::new(HashMap::default())),
             escape_pressed: false,
             tessellator,
         };

@@ -7,11 +7,11 @@ use super::frustum::Frustum;
 use super::skinned::{GpuSkinnedMesh, SkinnedVertex};
 use crate::anim::{sample_joint_matrices, AnimatedModel, SkinMesh};
 use crate::crowd::{CrowdInstance, CrowdKind, CROWD_BAKE_FPS};
+use crate::fast_map::HashMap;
 use crate::render::gpu_kit as kit;
 use crate::scene::Scene;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use std::collections::HashMap;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -706,7 +706,7 @@ impl CrowdGpu {
             shadow,
             velocity,
             cull_pipeline: None,
-            draws: HashMap::new(),
+            draws: HashMap::default(),
             preps: crate::parallel::Beside::new(),
             scratch: Vec::new(),
             motion_scratch: Vec::new(),

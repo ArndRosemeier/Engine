@@ -25,12 +25,12 @@ use super::frustum::Frustum;
 use super::geometry::RangeAlloc;
 use super::instance_cull::{ActiveInstanceRange, INDIRECT_STRIDE, WORKGROUP};
 use super::{GroupArgs, MultiGroup, MultiPipe};
+use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::InstanceRaw;
 use crate::portal::SpaceId;
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
-use std::collections::{HashMap, HashSet};
 
 /// Initial instance slots in the unified mega-buffer (16 384 × 96 B = 1.5 MiB).
 pub(crate) const INITIAL_MEGA_INSTANCES: u32 = 16 * 1024;
@@ -138,7 +138,7 @@ impl MegaPool {
         let max_capacity = u64::from(max_capacity.max(1));
         Self {
             alloc: RangeAlloc::new(u64::from(initial_capacity.max(1)).min(max_capacity)),
-            slices: HashMap::new(),
+            slices: HashMap::default(),
             max_capacity,
             live: 0,
         }
@@ -2237,7 +2237,7 @@ mod tests {
         });
 
         // Mirror the WGSL binary search on the CPU.
-        let mut seen: HashMap<u32, u32> = HashMap::new();
+        let mut seen: HashMap<u32, u32> = HashMap::default();
         for group in 0..plan.total_groups {
             let (mut lo, mut hi) = (0usize, plan.jobs.len());
             while hi - lo > 1 {

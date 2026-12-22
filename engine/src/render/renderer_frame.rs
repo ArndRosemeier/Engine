@@ -1230,7 +1230,7 @@ impl Renderer {
                         self.mega_tally.after(encoder, &args, used);
                     }
                 }
-                let mut seen = HashSet::new();
+                let mut seen = HashSet::default();
                 let batches: Vec<EntityId> = self
                     .batch_opaque
                     .iter()

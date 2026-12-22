@@ -39,6 +39,7 @@
 
 use crate::color::{rgb, Color};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::flat;
 use crate::mesh::Mesh;
 use crate::particles::{
@@ -48,7 +49,6 @@ use crate::particles::{
 use crate::place::Place;
 use crate::world::{EntityId, World};
 use glam::Vec3;
-use std::collections::HashMap;
 
 /// What grows at a spot, as far as small life cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -987,7 +987,7 @@ impl Critters {
             settings,
             seed,
             time: 0.0,
-            cells: HashMap::new(),
+            cells: HashMap::default(),
             flutters: Vec::new(),
             free_flutters: Vec::new(),
             flocks: Vec::new(),

@@ -16,10 +16,10 @@
 use super::frustum::{Bounds, Frustum};
 use super::gpu_mesh::GpuMesh;
 use super::GpuInstanceBatch;
+use crate::fast_map::{HashMap, HashSet};
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 pub const WORKGROUP: u32 = 64;
@@ -639,11 +639,11 @@ impl InstanceCull {
             pack_scratch: Vec::new(),
             job_scratch: Vec::new(),
             reset_scratch: Vec::new(),
-            pages: HashMap::new(),
+            pages: HashMap::default(),
             pages_retired: false,
             args_buf: args_buffer(device, args_capacity),
             args_capacity,
-            args_slots: HashMap::new(),
+            args_slots: HashMap::default(),
             args_free: Vec::new(),
             args_next: 0,
             bind_gen: 0,
@@ -735,7 +735,7 @@ impl InstanceCull {
             self.bind_gen += 1;
         }
 
-        let mut used = HashSet::new();
+        let mut used = HashSet::default();
         for batch in batches.values() {
             let gpu = &batch.gpu;
             let page = gpu.instance_page();
@@ -1323,7 +1323,7 @@ mod tests {
         let runs = plan_tables(&jobs, &mut resets, &mut rows);
         assert_eq!(resets.len(), jobs.len());
         assert_eq!(runs.iter().map(|r| r.page).collect::<Vec<_>>(), vec![0, 1]);
-        let mut seen: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut seen: HashMap<(u32, u32), u32> = HashMap::default();
         for run in &runs {
             for group in 0..run.groups {
                 let row = rows[find_job(&rows, *run, group)];

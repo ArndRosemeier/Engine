@@ -7,7 +7,7 @@
 //!
 //! Horizontal obstacles (trees, walls) live in [`crate::collision`], not here.
 
-use std::collections::HashMap;
+use crate::fast_map::HashMap;
 use std::sync::Arc;
 
 use crate::error::{EngineError, EngineResult};

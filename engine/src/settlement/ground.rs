@@ -23,7 +23,7 @@
 //!   ([`super::draw::spawn_town`]), so fixtures and steps sit on it.
 
 use crate::ease::{s_curve, smoothstep};
-use std::collections::HashMap;
+use crate::fast_map::HashMap;
 
 use super::farmland::CropKind;
 use super::geom2::{dist_point_poly_edge, dist_sq_point_seg, point_in_poly, Poly};
@@ -284,9 +284,9 @@ impl TownGround {
             market: plan.market.clone(),
             pads: Vec::new(),
             spots: Vec::new(),
-            grid: HashMap::new(),
+            grid: HashMap::default(),
             fields: Vec::new(),
-            field_grid: HashMap::new(),
+            field_grid: HashMap::default(),
         };
         for f in &plan.farmland.fields {
             let id = g.fields.len() as u32;

@@ -96,10 +96,7 @@ impl World {
             points = std::borrow::Cow::Owned(all);
         }
         self.physics.add(id, &points, e.transform, &body, None, || {
-            mesh.indices
-                .chunks_exact(3)
-                .map(|t| [t[0], t[1], t[2]])
-                .collect()
+            mesh.triangle_indices()
         })
     }
 

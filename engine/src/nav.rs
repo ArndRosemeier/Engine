@@ -20,13 +20,14 @@
 use super::{EntityId, World};
 use crate::angle::wrap_deg;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::flat;
 use crate::mesh::Mesh;
 use crate::physics::PhysicsGround;
 use glam::Vec3;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 /// How [`World::build_nav`] decides what is walkable.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -645,7 +646,7 @@ impl NavGrid {
             let p = self.pos(c);
             Vec3::new(p.x - goal_pos.x, 0.0, p.z - goal_pos.z).length()
         };
-        let mut best: HashMap<u64, (f32, u64)> = HashMap::new();
+        let mut best: HashMap<u64, (f32, u64)> = HashMap::default();
         let mut heap = BinaryHeap::new();
         best.insert(key(start), (0.0, u64::MAX));
         heap.push(Reverse((h(start).to_bits(), key(start))));
@@ -1107,7 +1108,7 @@ impl World {
                 (p.z / bucket_m).floor() as i32,
             )
         };
-        let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::default();
         for (n, p) in positions.iter().enumerate() {
             buckets.entry(bucket(p.1)).or_default().push(n);
         }

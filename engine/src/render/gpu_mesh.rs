@@ -53,7 +53,7 @@ impl std::fmt::Debug for PackedMesh {
 /// The vertices as the card stores them, and the lease on their surfaces.
 fn pack_vertices(all: &[Vertex]) -> (Vec<GpuVertex>, Arc<RowLease>) {
     let mut wanted = Vec::new();
-    let mut at = std::collections::HashMap::new();
+    let mut at = crate::fast_map::HashMap::default();
     // Each vertex's place in `wanted`: mostly the one before it has too.
     let places: Vec<usize> = all
         .iter()

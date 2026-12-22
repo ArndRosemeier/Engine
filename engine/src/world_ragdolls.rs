@@ -3,13 +3,13 @@
 use super::{AnimatedEntity, EntityId, World};
 use crate::anim::PoseOverride;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use crate::physics::{LinkDesc, PartDesc};
 use crate::ragdoll::{
     get_up_parts, locals_from_parts, part_shape, smooth, Knock, RagdollEvent, RagdollSettings,
     RagdollState, Rig, Size, CHEST, END_Z_DOWN, END_Z_UP, PARENT, PARTS, PELVIS, SOFT_WEIGHTS,
 };
 use glam::{Mat4, Quat, Vec3};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Seconds the ragdoll's pose takes to blend back into the animation.

@@ -222,7 +222,7 @@ mod tests {
     /// A store where a map costs one millisecond to put up.
     #[derive(Default)]
     struct Fake {
-        there: std::collections::HashSet<u64>,
+        there: crate::fast_map::HashSet<u64>,
         uploads: u32,
     }
 

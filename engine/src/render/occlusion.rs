@@ -23,11 +23,11 @@
 
 use super::frustum::Aabb;
 use super::instance_cull::{DrawIndexedArgs, INDIRECT_STRIDE};
+use crate::fast_map::{HashMap, HashSet};
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec2, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -891,7 +891,7 @@ impl Occlusion {
             cull_bind: None,
             pyramid: None,
             ring: Vec::new(),
-            seen: HashSet::new(),
+            seen: HashSet::default(),
             pending: None,
             counts: OcclusionCounts::default(),
             scratch: Vec::new(),
@@ -1090,8 +1090,8 @@ impl Occlusion {
             self.cull_bind = None;
         }
         self.scratch.clear();
-        let mut slots = HashMap::with_capacity(candidates.len());
-        let mut first = HashSet::new();
+        let mut slots = crate::fast_map::map_with_capacity(candidates.len());
+        let mut first = HashSet::default();
         for (i, c) in candidates.iter().enumerate() {
             let id = c.id;
             self.scratch.push(Candidate::from(c));
@@ -1350,7 +1350,7 @@ impl Occlusion {
         OcclusionFrame {
             args: self.args.clone(),
             slots,
-            first: HashSet::new(),
+            first: HashSet::default(),
             capacity: u32::try_from(self.capacity).expect("candidate capacity exceeds u32"),
             draw_counts: self.compact.then(|| self.draw_counts.clone()),
         }

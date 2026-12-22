@@ -66,6 +66,7 @@
 
 use crate::ease::{ease, smoothstep as smooth};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::lamps::{Lamp, LampId};
 use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
 use crate::lod::LodId;
@@ -75,7 +76,6 @@ use crate::volume::{EditedChunk, Volume, VolumeSource, CHUNK_SIZE};
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, GroundCover, VoxelTerrain};
 use crate::world::{EntityId, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
-use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -83,9 +83,11 @@ use std::time::Instant;
 mod column;
 mod far_rock;
 mod foliage;
+mod survey;
 pub(crate) use column::crossings;
 pub use column::{HeightQuery, TerrainColumn, TerrainSurface};
 pub use foliage::FarFoliage;
+pub use survey::SurveyPart;
 
 /// Your world: its ground and what stands on it. Called on worker threads,
 /// so it must be cheap to share (`Send + Sync`) and the same input must give
@@ -407,12 +409,15 @@ pub struct Tile {
 
 struct TileMesh {
     built: BuiltMesh,
+    /// The same, packed for the card here on the worker.
+    packed: crate::render::gpu_mesh::PackedMesh,
     albedo: (
         Option<crate::mesh::AlbedoMap>,
         Option<crate::mesh::MaterialMaps>,
     ),
     place: Place,
-    solid: bool,
+    /// Its triangles to collide with, made ready here on the worker.
+    solid: Option<EngineResult<crate::physics::SolidMesh>>,
 }
 
 impl Tile {
@@ -421,7 +426,7 @@ impl Tile {
             coord,
             min: coord.as_vec2() * size,
             size,
-            models: HashMap::new(),
+            models: HashMap::default(),
             meshes: Vec::new(),
             lamps: Vec::new(),
             effects: Vec::new(),
@@ -493,8 +498,11 @@ impl Tile {
 
     fn push_mesh(&mut self, mesh: Mesh, place: Place, solid: bool) {
         let albedo = (mesh.albedo().cloned(), mesh.material_maps().cloned());
+        let built = mesh.build();
+        let solid = solid.then(|| crate::physics::SolidMesh::of_built(&built, place.to_matrix()));
         self.meshes.push(TileMesh {
-            built: mesh.build(),
+            packed: crate::render::gpu_mesh::PackedMesh::new(&built),
+            built,
             albedo,
             place,
             solid,
@@ -1208,20 +1216,20 @@ impl WorldStream {
             pool,
             tx,
             rx: std::sync::Mutex::new(rx),
-            inflight: HashSet::new(),
+            inflight: HashSet::default(),
             focus: None,
             last_focus: Vec3::splat(f32::NAN),
             views: Vec::new(),
-            blocks: HashSet::new(),
-            block_chunks: HashMap::new(),
+            blocks: HashSet::default(),
+            block_chunks: HashMap::default(),
             ready_blocks: Vec::new(),
-            edits: HashMap::new(),
+            edits: HashMap::default(),
             seen_layout: u64::MAX,
-            far_built: HashMap::new(),
+            far_built: HashMap::default(),
             coarse_horizon: false,
-            far_shown: HashSet::new(),
+            far_shown: HashSet::default(),
             far_wanted: Vec::new(),
-            tiles: HashMap::new(),
+            tiles: HashMap::default(),
             ready_tiles: Vec::new(),
             water_centre: None,
             water_pending: None,
@@ -1474,7 +1482,7 @@ impl WorldStream {
         world.step_spans.mark("stream.paint", &mut t);
         self.store_stray_edits(world);
         let t6 = Instant::now();
-        if crate::env::flag("ENGINE_STREAM_TRACE", false) && (t6 - started).as_secs_f32() > 0.003 {
+        if (t6 - started).as_secs_f32() > 0.003 && crate::env::flag("ENGINE_STREAM_TRACE", false) {
             let ms = |a: Instant, b: Instant| (b - a).as_secs_f32() * 1000.0;
             eprintln!(
                 "stream slow frame: wanted {:.2} schedule {:.2} blocks {:.2} far {:.2} tiles {:.2} unload {:.2} water, ground and paint {:.2}",
@@ -2152,12 +2160,14 @@ impl WorldStream {
             }
         }
         for m in tile.meshes {
-            match world.spawn_prebuilt(m.built, m.albedo, m.place) {
+            match world.spawn_prebuilt(m.built, m.packed, m.albedo, m.place) {
                 Ok(id) => {
-                    if m.solid {
-                        if let Err(e) = world.add_body(id, crate::physics::Body::fixed()) {
-                            self.errors.push(e);
-                        }
+                    let body = m.solid.map(|solid| {
+                        let shape = crate::physics::BodyShape::Solid(solid?);
+                        world.add_body(id, crate::physics::Body::fixed().shape(shape))
+                    });
+                    if let Some(Err(e)) = body {
+                        self.errors.push(e);
                     }
                     resident.entities.push(id);
                 }
@@ -2663,8 +2673,8 @@ mod tests {
         };
         let tree = FarTree {
             roots: vec![key],
-            leaves: HashSet::from([key]),
-            split: HashSet::new(),
+            leaves: HashSet::from_iter([key]),
+            split: HashSet::default(),
         };
         let mut world = World::default();
         world.set_voxel_terrain(Some(VoxelTerrain::new(Volume::new(1.))));
@@ -3360,6 +3370,32 @@ mod tests {
         );
     }
 
+    /// The main thread only puts a tile's meshes in: their vertices are
+    /// packed for the card and their triangles sorted on the worker.
+    #[test]
+    fn a_tiles_meshes_come_ready_for_the_card_and_to_walk_on() {
+        let mut world = World::new();
+        let gen = TestWorld {
+            model: None,
+            water: false,
+        };
+        let mut stream = WorldStream::new(gen, small());
+        let mut tile = Tile::new(IVec2::ZERO, 64.0);
+        let rock = Shape::ball((0.0, 0.0, 0.0), 1.0, rgb(120, 110, 100)).unwrap();
+        tile.spawn_solid(rock.clone(), Place::new(3.0, 0.0, 3.0).with_scale(2.0));
+        tile.spawn(rock, Place::new(9.0, 0.0, 3.0));
+        let made = stream.install_tile(&mut world, tile);
+        assert!(stream.errors.is_empty(), "{:?}", stream.errors);
+        assert_eq!(made.entities.len(), 2);
+        for id in &made.entities {
+            assert!(world.packed_ahead.contains_key(id));
+        }
+        assert!(world.has_body(made.entities[0]) && !world.has_body(made.entities[1]));
+        // One that goes before it was drawn leaves nothing behind.
+        world.despawn(made.entities[0]);
+        assert_eq!(world.packed_ahead.len(), 1);
+    }
+
     #[test]
     #[ignore = "full"]
     fn tiles_place_models_and_take_them_away() {
@@ -3705,6 +3741,34 @@ mod tests {
         );
         v.restore_edited(edit);
         assert!(!v.is_solid(Vec3::new(10.0, -1.0, 10.0)), "the edit is back");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn a_survey_repeats_and_tells_other_land_apart() {
+        struct Slope(f32);
+        impl WorldGenerator for Slope {
+            fn height(&self, x: f32, _: f32) -> f32 {
+                x * self.0
+            }
+        }
+        let settings = StreamSettings {
+            voxel_lod: 0,
+            far_cells: 4,
+            threads: 1,
+            ..StreamSettings::default()
+        };
+        let survey = |rise: f32| {
+            let parts = WorldStream::new(Slope(rise), settings.clone())
+                .survey(Vec2::splat(20.0), 1)
+                .unwrap();
+            parts.iter().map(|p| p.fingerprint).collect::<Vec<_>>()
+        };
+        assert_eq!(survey(0.1), survey(0.1));
+        for (kind, (a, b)) in survey(0.1).into_iter().zip(survey(0.2)).enumerate() {
+            // (Nothing grows on either, and neither is painted.)
+            assert_eq!(a == b, kind == 2 || kind == 3, "part {kind}");
+        }
     }
 }
 

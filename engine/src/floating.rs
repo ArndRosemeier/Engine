@@ -31,11 +31,11 @@
 //! Shining things are reported apart ([`Island::glows`]) and do not make a
 //! report unclean; the rest is for the caller to leave out by name.
 
+use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh};
 use crate::place::Place;
 use glam::{DVec3, IVec3, Mat4, Vec3};
 use rayon::prelude::*;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -260,7 +260,7 @@ fn pieces(mesh: &BuiltMesh, split: bool) -> Vec<Piece> {
     if !split {
         return vec![Piece::new(mesh, good)];
     }
-    let mut at: HashMap<IVec3, u32> = HashMap::new();
+    let mut at: HashMap<IVec3, u32> = HashMap::default();
     let mut parent: Vec<u32> = (0..mesh.positions.len() as u32).collect();
     for &i in &good {
         // A tenth of a millimetre: corners meant to be one point.
@@ -272,7 +272,7 @@ fn pieces(mesh: &BuiltMesh, split: bool) -> Vec<Piece> {
         join(&mut parent, t[0], t[1]);
         join(&mut parent, t[0], t[2]);
     }
-    let mut order: HashMap<u32, usize> = HashMap::new();
+    let mut order: HashMap<u32, usize> = HashMap::default();
     let mut lists: Vec<Vec<u32>> = Vec::new();
     for t in good.chunks_exact(3) {
         let root = root(&mut parent, t[0]);
@@ -325,7 +325,7 @@ const WIDE: i32 = 64;
 impl Shape {
     fn new(tris: Vec<Tri>, size: f32) -> Self {
         let cell = (size / 24.0).clamp(0.15, 8.0);
-        let mut grid: HashMap<IVec3, Vec<u32>> = HashMap::new();
+        let mut grid: HashMap<IVec3, Vec<u32>> = HashMap::default();
         for (k, t) in tris.iter().enumerate() {
             let (lo, hi) = tri_box(t);
             let (a, b) = (cell_of(lo, cell), cell_of(hi, cell));
@@ -616,7 +616,7 @@ struct Broad {
 
 impl Broad {
     fn new(bodies: &[Body]) -> Self {
-        let mut cells: HashMap<IVec3, Vec<u32>> = HashMap::new();
+        let mut cells: HashMap<IVec3, Vec<u32>> = HashMap::default();
         let mut wide = Vec::new();
         for (k, b) in bodies.iter().enumerate() {
             let (lo, hi) = (cell_of(b.lo, BROAD), cell_of(b.hi, BROAD));
@@ -664,7 +664,7 @@ pub(crate) fn find(
     // The pieces of each mesh once, however many copies stand about.
     type Key = (usize, bool);
     let key = |s: &Standing| -> Key { (std::ptr::from_ref(s.mesh) as usize, s.split) };
-    let mut meshes: HashMap<Key, &BuiltMesh> = HashMap::new();
+    let mut meshes: HashMap<Key, &BuiltMesh> = HashMap::default();
     for s in standing {
         meshes.insert(key(s), s.mesh);
     }

@@ -35,8 +35,9 @@ use super::interior::{
 };
 use super::rng::{derive_seed, hash32, hash_combine, hash_to_float, Part};
 use super::town::{BuildingForm, BuildingKind, FixtureKind, StreetKind, TownBuilding, TownPlan};
+use crate::fast_map::HashMap;
 use crate::flat;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 
@@ -1244,7 +1245,7 @@ impl TownLife {
                 return c.clone();
             }
         }
-        let mut inns: HashMap<usize, Vec<(f64, usize)>> = HashMap::new();
+        let mut inns: HashMap<usize, Vec<(f64, usize)>> = HashMap::default();
         let mut prayers = vec![];
         for o in &self.residents {
             if let (e, Evening::Inn { inn, bench: false }) = self.evening(o, day) {

@@ -4,10 +4,10 @@ use super::world_scan::{radius_from_env, reach, Watch};
 use super::{EntityId, World, WorldScan};
 use crate::color::rgb;
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashSet;
 use crate::floating::{self, FloatReport, Options, Standing};
 use crate::portal::SpaceId;
 use glam::Vec3;
-use std::collections::HashSet;
 use std::time::Instant;
 
 /// What [`World::find_floating_with`] looks at.

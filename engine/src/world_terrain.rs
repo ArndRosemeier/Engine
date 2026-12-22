@@ -209,6 +209,7 @@ impl World {
     pub(crate) fn spawn_prebuilt(
         &mut self,
         built: BuiltMesh,
+        packed: crate::render::gpu_mesh::PackedMesh,
         albedo: (
             Option<crate::mesh::AlbedoMap>,
             Option<crate::mesh::MaterialMaps>,
@@ -220,6 +221,7 @@ impl World {
             self.despawn(id);
             return Err(e);
         }
+        self.packed_ahead.insert(id, packed);
         Ok(id)
     }
 

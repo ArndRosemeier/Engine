@@ -27,7 +27,7 @@ impl Release {
 
 /// The current engine version, for example "0.001".
 pub fn version() -> &'static str {
-    releases().first().map_or("0.000", |r| r.version)
+    newest(CHANGELOG)
 }
 
 /// Every version, newest first.
@@ -58,31 +58,50 @@ pub fn releases_of(text: &'static str) -> Vec<Release> {
     parse(text)
 }
 
+/// The newest release of a changelog, reading no further than its entry.
+fn newest(text: &'static str) -> &'static str {
+    entries(text).next().map_or("0.000", |r| r.version)
+}
+
 fn parse(text: &'static str) -> Vec<Release> {
-    let mut out = Vec::new();
-    // Byte offsets of every "## " heading line.
-    let mut starts = Vec::new();
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        if line.starts_with("## ") {
-            starts.push(offset);
-        }
-        offset += line.len();
-    }
-    for (i, &start) in starts.iter().enumerate() {
-        let end = starts.get(i + 1).copied().unwrap_or(text.len());
-        let block = &text[start..end];
+    entries(text).collect()
+}
+
+/// The entries of a changelog, each found when it is asked for: the button
+/// names the newest version every frame, and a changelog grows without end.
+fn entries(text: &'static str) -> impl Iterator<Item = Release> {
+    let mut rest = heading_at(text, 0).map(|at| &text[at..]);
+    std::iter::from_fn(move || {
+        let block = rest?;
+        // The next heading ends this entry.
+        let block = match heading_at(block, 1) {
+            Some(end) => {
+                rest = Some(&block[end..]);
+                &block[..end]
+            }
+            None => {
+                rest = None;
+                block
+            }
+        };
         let (heading, notes) = block.split_once('\n').unwrap_or((block, ""));
         let heading = heading[3..].trim();
-        let (version, rest) = heading.split_once(' ').unwrap_or((heading, ""));
-        let date = rest.trim().trim_start_matches('(').trim_end_matches(')');
-        out.push(Release {
+        let (version, date) = heading.split_once(' ').unwrap_or((heading, ""));
+        let date = date.trim().trim_start_matches('(').trim_end_matches(')');
+        Some(Release {
             version,
             date,
             notes: notes.trim(),
-        });
+        })
+    })
+}
+
+/// Where the first heading line ("## ...") at or after byte `from` starts.
+fn heading_at(text: &str, from: usize) -> Option<usize> {
+    if from == 0 && text.starts_with("## ") {
+        return Some(0);
     }
-    out
+    text[from..].find("\n## ").map(|at| from + at + 1)
 }
 
 /// Draw the "What's new" button in the bottom right corner and, once
@@ -98,9 +117,8 @@ pub fn whats_new_ui(ctx: &egui::Context) {
 /// the game's changes first, the engine's below them, folded.
 pub fn whats_new_ui_for(ctx: &egui::Context, game: Option<(&str, &'static str)>) {
     let mut open = ctx.data(|d| d.get_temp::<bool>(open_id()).unwrap_or(false));
-    let game = game.map(|(name, text)| (name, releases_of(text)));
-    let title = match &game {
-        Some((name, rel)) => format!("{name} {}", rel.first().map_or("0.000", |r| r.version)),
+    let title = match game {
+        Some((name, text)) => format!("{name} {}", newest(text)),
         None => format!("Engine {}", version()),
     };
 
@@ -133,9 +151,9 @@ pub fn whats_new_ui_for(ctx: &egui::Context, game: Option<(&str, &'static str)>)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(460.0)
-                    .show(ui, |ui| match &game {
-                        Some((_, rel)) => {
-                            list(ui, rel);
+                    .show(ui, |ui| match game {
+                        Some((_, text)) => {
+                            list(ui, &releases_of(text));
                             ui.separator();
                             egui::CollapsingHeader::new(format!(
                                 "Engine {} (what it is built on)",

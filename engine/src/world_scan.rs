@@ -4,10 +4,11 @@
 
 use super::{Entity, EntityId, SurfaceMaterialRef, World, WorldScan};
 use crate::color::Color;
+use crate::fast_map::HashMap;
 use crate::mesh::{BuiltMesh, Mesh, SurfaceMaterial};
 use crate::portal::SpaceId;
 use glam::{Mat4, Vec3, Vec4};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -56,13 +57,13 @@ impl World {
         let centre = scan.centre.unwrap_or_else(|| self.camera.eye());
         // LOD sets: the detailed level at every place, never the coarser
         // levels (they stand in the same spot on purpose).
-        let mut lod_place: HashMap<EntityId, (crate::lod::LodId, usize)> = HashMap::new();
+        let mut lod_place: HashMap<EntityId, (crate::lod::LodId, usize)> = HashMap::default();
         for (id, set) in &self.lods {
             for (k, (e, _)) in set.levels.iter().enumerate() {
                 lod_place.insert(*e, (*id, k));
             }
         }
-        let mut prefab_of: HashMap<EntityId, &str> = HashMap::new();
+        let mut prefab_of: HashMap<EntityId, &str> = HashMap::default();
         for (root, made) in &self.prefab_instances {
             prefab_of.insert(*root, made.prefab.as_str());
             for part in &made.parts {

@@ -14,12 +14,12 @@
 
 use super::frustum::{Bounds, Frustum};
 use super::geometry::RangeAlloc;
+use crate::fast_map::{HashMap, HashSet};
 use crate::render::gpu_kit as kit;
 use crate::volume::SourceGather;
 use crate::voxel_terrain::{FarTileKey, FarTileMesh, VoxelTerrain};
 use glam::{IVec2, IVec3, Mat4, Vec3};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 const CHUNK: i32 = crate::volume::CHUNK_SIZE;
@@ -654,20 +654,20 @@ impl VoxelTerrainGpu {
             free_slots: Vec::new(),
             next_slot: 0,
             bind: None,
-            nodes: HashMap::new(),
+            nodes: HashMap::default(),
             drawn: Vec::new(),
             seen_rev: 0,
             seen_layout_rev: u64::MAX,
             occupancy: Vec::new(),
-            dirty: HashSet::new(),
-            sampling: HashMap::new(),
+            dirty: HashSet::default(),
+            sampling: HashMap::default(),
             sampled: Default::default(),
             sample_gen: 0,
             instance_key: None,
             voxel_size: 0.0,
             epoch: 0,
             present: false,
-            far: HashMap::new(),
+            far: HashMap::default(),
             seen_far_rev: u64::MAX,
             far_cover_stale: true,
             far_staging: None,
@@ -892,7 +892,7 @@ impl VoxelTerrainGpu {
             return;
         }
         self.far_cover_stale = false;
-        let mut covered: HashSet<IVec2> = HashSet::new();
+        let mut covered: HashSet<IVec2> = HashSet::default();
         for node in &self.drawn {
             let n = node.chunks();
             for dz in 0..n {
@@ -1020,7 +1020,7 @@ impl VoxelTerrainGpu {
 
     fn rebuild_occupancy(&mut self, terrain: &VoxelTerrain) {
         let levels = terrain.max_lod() as usize + 1;
-        self.occupancy = vec![HashSet::new(); levels];
+        self.occupancy = vec![HashSet::default(); levels];
         for key in terrain.volume().chunk_keys() {
             for (level, set) in self.occupancy.iter_mut().enumerate() {
                 let size = IVec3::splat(1 << level);
@@ -1260,7 +1260,7 @@ impl VoxelTerrainGpu {
         // do not depend on thread timing.
         let inline = sample_inline();
         let at_once = (rayon::current_num_threads() / 2).clamp(2, SAMPLING_MOST);
-        let mut arrived: HashMap<NodeKey, Sampled> = HashMap::new();
+        let mut arrived: HashMap<NodeKey, Sampled> = HashMap::default();
         let finished = std::mem::take(&mut *self.sampled.lock().expect("sampled regions"));
         for s in finished {
             if s.gen != self.sample_gen {
@@ -1279,7 +1279,7 @@ impl VoxelTerrainGpu {
             }
         }
         let mut prepared: Vec<Prepared> = Vec::new();
-        let mut wanted: HashSet<NodeKey> = HashSet::new();
+        let mut wanted: HashSet<NodeKey> = HashSet::default();
         let mut direct: Vec<(u8, f32, NodeKey, u32)> = Vec::new();
         for item in work {
             let (_, _, node, faces) = item;

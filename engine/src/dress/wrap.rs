@@ -10,10 +10,11 @@
 //! the knee, the inside of the elbow) instead of crossing. All of it is done
 //! once, when dressing; nothing runs per frame.
 
+use super::grid::{shell, CubeGrid};
 use super::key;
 use crate::anim::{Skeleton, SkinMesh};
+use crate::fast_map::HashMap;
 use glam::Vec3;
-use std::collections::HashMap;
 
 /// Space (metres) between a layer and the one under it.
 pub(crate) const LAYER_GAP: f32 = 0.002;
@@ -38,8 +39,8 @@ pub(crate) struct SkinSurface {
     /// Per skin point: the triangles round it and round its neighbours.
     fan: Vec<Vec<u32>>,
     /// Skin points by grid cell, fine ([`CELL`]) and coarse ([`COARSE`]).
-    fine: HashMap<(i32, i32, i32), Vec<u32>>,
-    coarse: HashMap<(i32, i32, i32), Vec<u32>>,
+    fine: CubeGrid,
+    coarse: CubeGrid,
 }
 
 impl SkinSurface {
@@ -53,8 +54,8 @@ impl SkinSurface {
             leg: vec![],
             tris: vec![],
             fan: vec![],
-            fine: HashMap::new(),
-            coarse: HashMap::new(),
+            fine: CubeGrid::of_points(CELL, &[]),
+            coarse: CubeGrid::of_points(COARSE, &[]),
         };
         for &mi in skin {
             let m = &meshes[mi];
@@ -102,10 +103,8 @@ impl SkinSurface {
                 fan
             })
             .collect();
-        for (v, &q) in s.p.iter().enumerate() {
-            s.fine.entry(key(q, CELL)).or_default().push(v as u32);
-            s.coarse.entry(key(q, COARSE)).or_default().push(v as u32);
-        }
+        s.fine = CubeGrid::of_points(CELL, &s.p);
+        s.coarse = CubeGrid::of_points(COARSE, &s.p);
         s
     }
 
@@ -118,49 +117,35 @@ impl SkinSurface {
     /// in it and distance. Found from the nearest skin point, on the
     /// triangles round it and its neighbours.
     fn closest(&self, p: Vec3, max: f32) -> Option<(u32, [f32; 3], f32)> {
-        let v = self
-            .nearest_point(&self.fine, CELL, p, 2, |_| true)
-            .or_else(|| {
-                let rings = (max / COARSE).ceil() as i32 + 1;
-                self.nearest_point(&self.coarse, COARSE, p, rings, |_| true)
-            })?;
+        let v = self.nearest_point(&self.fine, p, 2, |_| true).or_else(|| {
+            let rings = (max / COARSE).ceil() as i32 + 1;
+            self.nearest_point(&self.coarse, p, rings, |_| true)
+        })?;
         self.on_fan(v, p).filter(|e| e.2 <= max)
     }
 
     /// The skin point nearest `p` among those `ok` allows, searching `rings`
-    /// rings of `grid` (cell `cell`) round it.
+    /// rings of `grid` round it.
     fn nearest_point(
         &self,
-        grid: &HashMap<(i32, i32, i32), Vec<u32>>,
-        cell: f32,
+        grid: &CubeGrid,
         p: Vec3,
         rings: i32,
         ok: impl Fn(u32) -> bool,
     ) -> Option<u32> {
-        let c = key(p, cell);
+        let c = grid.cube(p);
         let mut best: Option<(f32, u32)> = None;
         for ring in 0..=rings {
-            for x in -ring..=ring {
-                for y in -ring..=ring {
-                    // Only the shell of this ring.
-                    let edge = x.abs() == ring || y.abs() == ring;
-                    let zs: Vec<i32> = if edge {
-                        (-ring..=ring).collect()
-                    } else {
-                        vec![-ring, ring]
-                    };
-                    for z in zs {
-                        for &v in grid.get(&(c.0 + x, c.1 + y, c.2 + z)).into_iter().flatten() {
-                            let d = self.p[v as usize].distance_squared(p);
-                            if best.is_none_or(|e| d < e.0) && ok(v) {
-                                best = Some((d, v));
-                            }
-                        }
+            for (x, y, z) in shell(ring) {
+                for &v in grid.items((c.0 + x, c.1 + y, c.2 + z)) {
+                    let d = self.p[v as usize].distance_squared(p);
+                    if best.is_none_or(|e| d < e.0) && ok(v) {
+                        best = Some((d, v));
                     }
                 }
             }
             // Everything nearer than `ring` cells has been seen.
-            if best.is_some_and(|(d, _)| d.sqrt() < ring as f32 * cell) {
+            if best.is_some_and(|(d, _)| d.sqrt() < ring as f32 * grid.cell()) {
                 break;
             }
         }
@@ -190,7 +175,7 @@ impl SkinSurface {
     /// `center`.
     fn closest_around(&self, p: Vec3, center: Vec3, radius: f32) -> Option<(u32, [f32; 3])> {
         let rings = ((p.distance(center) + radius) / CELL).ceil() as i32 + 1;
-        let v = self.nearest_point(&self.fine, CELL, p, rings, |v| {
+        let v = self.nearest_point(&self.fine, p, rings, |v| {
             self.p[v as usize].distance_squared(center) <= radius * radius
         })?;
         self.on_fan(v, p).map(|(f, b, _)| (f, b))
@@ -362,7 +347,7 @@ impl Worn {
         Worn {
             floors: vec![0.0; skin.points()],
             swing: vec![0.0; skin.points()],
-            pins: HashMap::new(),
+            pins: HashMap::default(),
         }
     }
 
@@ -374,27 +359,12 @@ impl Worn {
         let mut best: Option<(f32, u32, [f32; 3])> = None;
         let rings = (PIN_REACH / PIN_CELL).ceil() as i32;
         for ring in 0..=rings {
-            for x in -ring..=ring {
-                for y in -ring..=ring {
-                    let edge = x.abs() == ring || y.abs() == ring;
-                    let zs: &[i32] = if edge { &[] } else { &[-ring, ring] };
-                    let all: Vec<i32> = if edge {
-                        (-ring..=ring).collect()
-                    } else {
-                        vec![]
-                    };
-                    for &z in zs.iter().chain(&all) {
-                        for &(q, (tri, b)) in self
-                            .pins
-                            .get(&(c.0 + x, c.1 + y, c.2 + z))
-                            .into_iter()
-                            .flatten()
-                        {
-                            let d = q.distance_squared(p);
-                            if d <= PIN_REACH * PIN_REACH && best.is_none_or(|e| d < e.0) {
-                                best = Some((d, tri, b));
-                            }
-                        }
+            for (x, y, z) in shell(ring) {
+                let cell = self.pins.get(&(c.0 + x, c.1 + y, c.2 + z));
+                for &(q, (tri, b)) in cell.into_iter().flatten() {
+                    let d = q.distance_squared(p);
+                    if d <= PIN_REACH * PIN_REACH && best.is_none_or(|e| d < e.0) {
+                        best = Some((d, tri, b));
                     }
                 }
             }
@@ -579,23 +549,16 @@ fn leg_joints(sk: &Skeleton) -> Vec<bool> {
 /// Skin normals averaged over [`SMOOTH`] (weighted by nearness), so offsets
 /// along them do not converge in creases.
 fn smoothed_normals(p: &[Vec3], n: &[Vec3]) -> Vec<Vec3> {
-    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
-    for (i, &q) in p.iter().enumerate() {
-        cells.entry(key(q, SMOOTH)).or_default().push(i as u32);
-    }
+    let cells = CubeGrid::of_points(SMOOTH, p);
     p.iter()
         .enumerate()
         .map(|(i, &q)| {
-            let c = key(q, SMOOTH);
+            let c = cells.cube(q);
             let mut sum = Vec3::ZERO;
             for x in -1..=1 {
                 for y in -1..=1 {
                     for z in -1..=1 {
-                        for &j in cells
-                            .get(&(c.0 + x, c.1 + y, c.2 + z))
-                            .into_iter()
-                            .flatten()
-                        {
+                        for &j in cells.items((c.0 + x, c.1 + y, c.2 + z)) {
                             let d = q.distance(p[j as usize]);
                             if d < SMOOTH {
                                 let w = 1.0 - d / SMOOTH;

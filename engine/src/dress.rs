@@ -41,12 +41,15 @@
 
 use crate::anim::{sample_joint_matrices, AnimatedModel, Collider, SkinMesh};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::HashMap;
 use glam::{Mat4, Vec3};
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+mod grid;
 mod wrap;
+
+use grid::{shell, CubeGrid};
 
 /// How [`AnimatedModel::dress`] puts garments on.
 #[derive(Clone, Debug)]
@@ -299,10 +302,10 @@ impl Dresser {
             field,
             surface,
             colliders,
-            followed: HashMap::new(),
-            untorn: HashMap::new(),
-            rigid_joints: HashMap::new(),
-            pairs: HashMap::new(),
+            followed: HashMap::default(),
+            untorn: HashMap::default(),
+            rigid_joints: HashMap::default(),
+            pairs: HashMap::default(),
         })
     }
 
@@ -550,9 +553,9 @@ impl Dresser {
         }
         hold_between(&mut model, &layers);
         // Every pair of layers: what the outer one takes out of the inner one.
-        let mut covered: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
-        let mut through: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
-        let mut removed: HashMap<usize, Vec<bool>> = HashMap::new();
+        let mut covered: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
+        let mut through: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
+        let mut removed: HashMap<usize, Vec<bool>> = HashMap::default();
         for (o, (okey, olayer, omeshes)) in groups.iter().enumerate() {
             for (ikey, ilayer, imeshes) in groups[..o].iter() {
                 if ilayer >= olayer {
@@ -608,7 +611,7 @@ impl Dresser {
         // What would be left out of each inner garment, and of that what is
         // out in the open in some pose (where a leg strides out of a skirt or
         // bends out of a greave's top): that stays, or one sees through the leg.
-        let mut cut: HashMap<usize, Vec<bool>> = HashMap::new();
+        let mut cut: HashMap<usize, Vec<bool>> = HashMap::default();
         for (&mi, c) in &covered {
             let t = through.get(&mi);
             let faces = model.meshes[mi]
@@ -792,15 +795,17 @@ impl Dresser {
                     // Swinging cloth hides only what lies close under it:
                     // further off, one sees under it from the side.
                     let hidden = outer().any(|(_, o, g, om)| {
-                        g.hit(o, p - n * 1e-4, n, reach).is_some_and(|(gap, f)| {
-                            gap <= SWING_COVER || !moves(&model.meshes[*om], &o.tris[f])
-                        }) || g.hit(o, p + n * 1e-4, -n, WATCH_REACH).is_some()
+                        let near = |gap| gap <= SWING_COVER;
+                        g.hit_until(o, p - n * 1e-4, n, reach, |_| true, near)
+                            .is_some_and(|(gap, f)| {
+                                near(gap) || !moves(&model.meshes[*om], &o.tris[f])
+                            })
+                            || g.hits_any(o, p + n * 1e-4, -n, WATCH_REACH, |_| true)
                     });
                     if !hidden {
                         found.push((*mi, v, true));
                     } else if outer().any(|(_, o, g, _)| {
-                        g.hit_where(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
-                            .is_some()
+                        g.hits_any(o, p, -n, THROUGH_REACH, |f| o.face_normal(f).dot(n) > 0.2)
                     }) {
                         found.push((*mi, v, false));
                     }
@@ -1204,7 +1209,7 @@ pub fn stretch(
             for (k, (mi, list)) in edges.iter().enumerate() {
                 let m = &model.meshes[*mi];
                 let placed = cloth.get(mi);
-                let mut cache: HashMap<u32, Vec3> = HashMap::new();
+                let mut cache: HashMap<u32, Vec3> = HashMap::default();
                 let mut pos = |v: u32| {
                     *cache
                         .entry(v)
@@ -1289,7 +1294,7 @@ pub fn tears(
         let mut dw = vec![0.0f32; edges.len()];
         for (mats, caps) in poses.iter().zip(&caps) {
             let placed = caps.get(&l.mesh);
-            let mut cache: HashMap<u32, Vec3> = HashMap::new();
+            let mut cache: HashMap<u32, Vec3> = HashMap::default();
             for (e, &(a, b, rest)) in edges.iter().enumerate() {
                 let pa = *cache
                     .entry(a)
@@ -1400,7 +1405,7 @@ fn clipping_within(
     };
     // One pose: (pair index, vertex, depth) of each crossing.
     // Each inner layer's watched vertices, skinned once per pose.
-    let mut slots: HashMap<usize, (Vec<u32>, HashMap<u32, usize>)> = HashMap::new();
+    let mut slots: HashMap<usize, (Vec<u32>, HashMap<u32, usize>)> = HashMap::default();
     for (i, _, verts) in &watch {
         let (list, at) = slots.entry(*i).or_default();
         for &(v, _) in verts {
@@ -1489,7 +1494,7 @@ fn clipping_within(
                 .collect()
         })
     };
-    let mut counts: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut counts: HashMap<(usize, usize), usize> = HashMap::default();
     let mut deepest = 0.0f32;
     let mut spots: Vec<(usize, u32)> = vec![];
     for (k, v, d) in results.into_iter().flatten() {
@@ -1555,7 +1560,7 @@ fn simulated(
     let Some(rig) = model.cloth.as_ref().filter(|_| d > 0.0) else {
         return times
             .iter()
-            .map(|&t| (sample_joint_matrices(model, c, t), ClothAt::new()))
+            .map(|&t| (sample_joint_matrices(model, c, t), ClothAt::default()))
             .collect();
     };
     let dt = 1.0 / METER_STEPS;
@@ -1689,7 +1694,7 @@ fn allowed_stretch(
     on_skin: f32,
 ) -> Vec<f32> {
     let mut near = vec![];
-    let mut under: HashMap<u32, Option<u32>> = HashMap::new();
+    let mut under: HashMap<u32, Option<u32>> = HashMap::default();
     let mut at = |v: u32| -> Option<u32> {
         *under.entry(v).or_insert_with(|| {
             skin.nearest(own.positions[v as usize], 1, on_skin, &mut near);
@@ -1706,7 +1711,7 @@ fn allowed_stretch(
         .collect();
     let mut out = vec![0.0f32; edges.len()];
     for mats in poses {
-        let mut cache: HashMap<u32, Vec3> = HashMap::new();
+        let mut cache: HashMap<u32, Vec3> = HashMap::default();
         for (e, &(a, b, rest)) in edges.iter().enumerate() {
             let pa = *cache
                 .entry(a)
@@ -1779,29 +1784,14 @@ impl Posed {
 }
 
 /// Triangles binned in cubes, for short rays.
-struct TriGrid {
-    cell: f32,
-    cells: HashMap<(i32, i32, i32), Vec<u32>>,
-}
+struct TriGrid(CubeGrid);
 
 impl TriGrid {
     fn new(mesh: &Posed, ray: f32) -> Self {
-        let cell = ray.clamp(0.01, 0.03);
-        let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
-        for (f, t) in mesh.tris.iter().enumerate() {
-            let ps = t.map(|v| mesh.p[v as usize]);
-            let lo = ps[0].min(ps[1]).min(ps[2]);
-            let hi = ps[0].max(ps[1]).max(ps[2]);
-            let (a, b) = (key(lo, cell), key(hi, cell));
-            for x in a.0..=b.0 {
-                for y in a.1..=b.1 {
-                    for z in a.2..=b.2 {
-                        cells.entry((x, y, z)).or_default().push(f as u32);
-                    }
-                }
-            }
-        }
-        TriGrid { cell, cells }
+        TriGrid(CubeGrid::new(ray.clamp(0.01, 0.03), mesh.tris.len(), |f| {
+            let [a, b, c] = mesh.tris[f].map(|v| mesh.p[v as usize]);
+            (a.min(b).min(c), a.max(b).max(c))
+        }))
     }
 
     /// Nearest hit of the ray from `o` along unit `d` within `max`: distance and face.
@@ -1818,33 +1808,47 @@ impl TriGrid {
         max: f32,
         keep: impl Fn(usize) -> bool,
     ) -> Option<(f32, usize)> {
-        let e = o + d * max;
-        let (a, b) = (key(o.min(e), self.cell), key(o.max(e), self.cell));
+        self.hit_until(mesh, o, d, max, keep, |_| false)
+    }
+
+    /// Whether the ray hits a face that `keep` accepts at all.
+    fn hits_any(
+        &self,
+        mesh: &Posed,
+        o: Vec3,
+        d: Vec3,
+        max: f32,
+        keep: impl Fn(usize) -> bool,
+    ) -> bool {
+        self.hit_until(mesh, o, d, max, keep, |_| true).is_some()
+    }
+
+    /// The nearest hit on a face that `keep` accepts, or the first one found
+    /// whose distance is `enough`.
+    fn hit_until(
+        &self,
+        mesh: &Posed,
+        o: Vec3,
+        d: Vec3,
+        max: f32,
+        keep: impl Fn(usize) -> bool,
+        enough: impl Fn(f32) -> bool,
+    ) -> Option<(f32, usize)> {
         let mut best: Option<(f32, usize)> = None;
-        for x in a.0..=b.0 {
-            for y in a.1..=b.1 {
-                for z in a.2..=b.2 {
-                    let Some(list) = self.cells.get(&(x, y, z)) else {
-                        continue;
-                    };
-                    for &f in list {
-                        let [i, j, k] = mesh.tris[f as usize];
-                        let t = ray_triangle(
-                            o,
-                            d,
-                            mesh.p[i as usize],
-                            mesh.p[j as usize],
-                            mesh.p[k as usize],
-                        );
-                        if let Some(t) = t {
-                            if t <= max && best.is_none_or(|(b, _)| t < b) && keep(f as usize) {
-                                best = Some((t, f as usize));
-                            }
+        self.0.along(o, d, max, |faces| {
+            for &f in faces {
+                let [a, b, c] = mesh.tris[f as usize].map(|v| mesh.p[v as usize]);
+                if let Some(t) = ray_triangle(o, d, a, b, c) {
+                    if t <= max && best.is_none_or(|(b, _)| t < b) && keep(f as usize) {
+                        best = Some((t, f as usize));
+                        if enough(t) {
+                            return -1.0;
                         }
                     }
                 }
             }
-        }
+            best.map_or(max, |(t, _)| t)
+        });
         best
     }
 }
@@ -1883,8 +1887,7 @@ struct SkinField {
     p: Vec<Vec3>,
     n: Vec<Vec3>,
     w: Vec<[(u16, f32); 4]>,
-    cell: f32,
-    cells: HashMap<(i32, i32, i32), Vec<u32>>,
+    grid: CubeGrid,
 }
 
 impl SkinField {
@@ -1894,14 +1897,7 @@ impl SkinField {
 
     /// `every`: all vertices, also those no triangle draws (skin a cover cut away).
     fn with(meshes: &[SkinMesh], skin: &[usize], joints: usize, every: bool) -> Self {
-        let cell = 0.02;
-        let mut f = SkinField {
-            p: vec![],
-            n: vec![],
-            w: vec![],
-            cell,
-            cells: HashMap::new(),
-        };
+        let (mut ps, mut ns, mut ws) = (vec![], vec![], vec![]);
         for &mi in skin {
             let m = &meshes[mi];
             let mut used = vec![every; m.positions.len()];
@@ -1920,47 +1916,61 @@ impl SkinField {
                         *slot = (j, m.weights[v][c] / sum);
                     }
                 }
-                let k = key(m.positions[v], cell);
-                f.cells.entry(k).or_default().push(f.p.len() as u32);
-                f.p.push(m.positions[v]);
-                f.n.push(m.normals[v]);
-                f.w.push(w);
+                ps.push(m.positions[v]);
+                ns.push(m.normals[v]);
+                ws.push(w);
             }
         }
-        f
+        SkinField {
+            grid: CubeGrid::of_points(0.02, &ps),
+            p: ps,
+            n: ns,
+            w: ws,
+        }
     }
 
     /// Up to `k` skin points nearest `p`, nearest first, searched out to `max`.
     fn nearest(&self, p: Vec3, k: usize, max: f32, out: &mut Vec<(f32, u32)>) {
         out.clear();
-        let c = key(p, self.cell);
+        let c = self.grid.cube(p);
         let mut ring: i32 = 0;
         loop {
             // Points within `ring` cells are certainly all those nearer than ring*cell.
-            for x in -ring..=ring {
-                for y in -ring..=ring {
-                    for z in -ring..=ring {
-                        if x.abs().max(y.abs()).max(z.abs()) != ring {
-                            continue;
-                        }
-                        if let Some(list) = self.cells.get(&(c.0 + x, c.1 + y, c.2 + z)) {
-                            for &i in list {
-                                out.push(((self.p[i as usize] - p).length(), i));
-                            }
-                        }
-                    }
+            for (x, y, z) in shell(ring) {
+                for &i in self.grid.items((c.0 + x, c.1 + y, c.2 + z)) {
+                    out.push(((self.p[i as usize] - p).length(), i));
                 }
             }
-            let sure = ring as f32 * self.cell;
+            let sure = ring as f32 * self.grid.cell();
             let enough = out.iter().filter(|(d, _)| *d <= sure).count() >= k;
             if enough || sure > max {
                 break;
             }
             ring += 1;
         }
-        out.sort_by(|a, b| a.0.total_cmp(&b.0));
-        out.truncate(k);
+        keep_nearest(out, k);
     }
+}
+
+/// The `k` smallest of `near` in order, equal ones as they stood. (There are
+/// a few hundred for the handful wanted: sorting them all took longer than
+/// finding them.)
+fn keep_nearest(near: &mut Vec<(f32, u32)>, k: usize) {
+    let mut kept = 0;
+    for i in 0..near.len() {
+        let new = near[i];
+        if kept == k && (k == 0 || near[k - 1].0.total_cmp(&new.0).is_le()) {
+            continue;
+        }
+        let mut at = kept.min(k - 1);
+        while at > 0 && near[at - 1].0.total_cmp(&new.0).is_gt() {
+            near[at] = near[at - 1];
+            at -= 1;
+        }
+        near[at] = new;
+        kept = (kept + 1).min(k);
+    }
+    near.truncate(kept);
 }
 
 /// How close (metres) inner cloth or skin may come to an outer layer in the
@@ -1991,7 +2001,7 @@ fn untear(
     let edges = garment_edges(mesh);
     let groups = twins(mesh);
     let nbrs = neighbours(mesh, &groups);
-    let mut group_of: HashMap<u32, usize> = HashMap::new();
+    let mut group_of: HashMap<u32, usize> = HashMap::default();
     for (k, g) in groups.iter().enumerate() {
         for &v in g {
             group_of.insert(v, k);
@@ -2015,7 +2025,7 @@ fn untear(
         let list: Vec<usize> = only.map_or_else(|| (0..edges.len()).collect(), |o| o.to_vec());
         let mut out = vec![0.0f32; edges.len()];
         for mats in poses {
-            let mut cache: HashMap<u32, Vec3> = HashMap::new();
+            let mut cache: HashMap<u32, Vec3> = HashMap::default();
             for &e in &list {
                 let (a, b, rest) = edges[e];
                 let pa = *cache
@@ -2072,7 +2082,7 @@ fn untear(
         let blended: Vec<(u32, [u16; 4], [f32; 4])> = touch
             .iter()
             .map(|&v| {
-                let mut w: HashMap<u16, f32> = HashMap::new();
+                let mut w: HashMap<u16, f32> = HashMap::default();
                 let ring = std::iter::once(v).chain(nbrs[v as usize].iter().copied());
                 let mut n = 0.0;
                 for u in ring {
@@ -2120,7 +2130,7 @@ fn untear(
 /// Vertices of a mesh that share one place (a seam: same point, other uv),
 /// in groups of two or more.
 fn twins(m: &SkinMesh) -> Vec<Vec<u32>> {
-    let mut at: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
+    let mut at: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::default();
     for (v, p) in m.positions.iter().enumerate() {
         let k = (
             (p.x * 1e4).round() as i64,
@@ -2138,7 +2148,7 @@ fn twins(m: &SkinMesh) -> Vec<Vec<u32>> {
 /// a seam never opens.
 fn join_twins(mesh: &mut SkinMesh, groups: &[Vec<u32>]) {
     for g in groups {
-        let mut acc: HashMap<u16, f32> = HashMap::new();
+        let mut acc: HashMap<u16, f32> = HashMap::default();
         for &v in g {
             for c in 0..4 {
                 let x = mesh.weights[v as usize][c];
@@ -2244,7 +2254,7 @@ fn fit_colliders(body: &AnimatedModel, skin: &[usize]) -> Vec<Collider> {
             _ => j,
         })
         .collect();
-    let mut by_bone: HashMap<usize, Vec<Vec3>> = HashMap::new();
+    let mut by_bone: HashMap<usize, Vec<Vec3>> = HashMap::default();
     for &mi in skin {
         let m = &body.meshes[mi];
         let mut used = vec![false; m.positions.len()];
@@ -2379,7 +2389,7 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
             })
             .collect();
         scored.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut w: HashMap<u16, f32> = HashMap::new();
+        let mut w: HashMap<u16, f32> = HashMap::default();
         let mut total = 0.0;
         for &(_, d, i) in scored.iter().take(4) {
             let k = 1.0 / d.max(1e-4).powi(2);
@@ -2404,7 +2414,7 @@ fn follow_skin(mesh: &mut SkinMesh, skin: &SkinField, style: &DressStyle) -> Res
         ));
     }
     // 2. Weld seams (same place, other uv) so the smoothing crosses them.
-    let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::default();
     let mut weld = Vec::with_capacity(nv);
     for p in &mesh.positions {
         let k = (
@@ -2636,7 +2646,7 @@ fn hold_between(model: &mut AnimatedModel, layers: &[Layered]) {
     };
     // Every point of every layer: (layer, place, normal, fitted).
     let mut points: Vec<(f32, Vec3, Vec3, bool)> = vec![];
-    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::new();
+    let mut cells: HashMap<(i32, i32, i32), Vec<u32>> = HashMap::default();
     for l in layers {
         let m = &model.meshes[l.mesh];
         let fitted = m.push.iter().all(|p| p[0] <= 0.0);
@@ -2753,15 +2763,15 @@ fn backing(
     model: &AnimatedModel,
     layers: &[Layered],
     conflicts: &[(usize, u32, f32, Vec3)],
-) -> (FaceFlags, std::collections::HashSet<(usize, u32)>) {
-    let mut keep: HashMap<usize, Vec<bool>> = HashMap::new();
-    let mut backed = std::collections::HashSet::new();
+) -> (FaceFlags, crate::fast_map::HashSet<(usize, u32)>) {
+    let mut keep: HashMap<usize, Vec<bool>> = HashMap::default();
+    let mut backed = crate::fast_map::HashSet::default();
     if conflicts.is_empty() {
         return (keep, backed);
     }
     // (mesh, layer, vertex) of the garment points in each grid cell.
     type Cell = Vec<(usize, f32, u32)>;
-    let mut cells: HashMap<(i32, i32, i32), Cell> = HashMap::new();
+    let mut cells: HashMap<(i32, i32, i32), Cell> = HashMap::default();
     for l in layers.iter().filter(|l| l.layer > 0.0) {
         let m = &model.meshes[l.mesh];
         for (v, p) in m.positions.iter().enumerate() {
@@ -2836,8 +2846,8 @@ fn spread(
     meshes: &[SkinMesh],
     spots: &[(usize, u32)],
     watched: &[(usize, u32)],
-) -> HashMap<usize, std::collections::HashSet<u32>> {
-    let mut by_mesh: HashMap<usize, std::collections::HashSet<u32>> = HashMap::new();
+) -> HashMap<usize, crate::fast_map::HashSet<u32>> {
+    let mut by_mesh: HashMap<usize, crate::fast_map::HashSet<u32>> = HashMap::default();
     for (m, v) in spots {
         by_mesh.entry(*m).or_default().insert(*v);
     }
@@ -2864,7 +2874,7 @@ struct Openings {
 
 impl Openings {
     fn new(mesh: &Posed) -> Self {
-        let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::new();
+        let mut ids: HashMap<(i64, i64, i64), u32> = HashMap::default();
         let mut weld = Vec::with_capacity(mesh.p.len());
         let mut at = vec![];
         for p in &mesh.p {
@@ -2880,7 +2890,7 @@ impl Openings {
             });
             weld.push(id);
         }
-        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut edges: HashMap<(u32, u32), u32> = HashMap::default();
         for t in &mesh.tris {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 let (a, b) = (weld[a as usize], weld[b as usize]);
@@ -2901,7 +2911,7 @@ impl Openings {
             }
         }
         let cell = 0.04;
-        let mut cells: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::new();
+        let mut cells: HashMap<(i32, i32, i32), Vec<Vec3>> = HashMap::default();
         for q in points {
             cells.entry(key(q, cell)).or_default().push(q);
         }
@@ -2933,6 +2943,66 @@ mod tests {
     use crate::anim::{AnimationClip, JointChannels, QuatTrack, Skeleton};
     use crate::mesh::MaterialMaps;
     use glam::{Quat, Vec4};
+
+    #[test]
+    fn a_ray_finds_the_nearest_face_and_whether_there_is_any() {
+        let mut rng = crate::rng::SplitMix64::new(3);
+        let mut place = |around: Vec3, r: f32| {
+            around + Vec3::new(rng.range(-r, r), rng.range(-r, r), rng.range(-r, r))
+        };
+        let p: Vec<Vec3> = (0..80)
+            .flat_map(|_| {
+                let middle = place(Vec3::ZERO, 0.1);
+                [(); 3].map(|()| place(middle, 0.04))
+            })
+            .collect();
+        let tris: Vec<[u32; 3]> = (0..80).map(|t| [t * 3, t * 3 + 1, t * 3 + 2]).collect();
+        let mesh = Posed {
+            n: p.clone(),
+            drawn: vec![],
+            p,
+            tris,
+        };
+        let grid = TriGrid::new(&mesh, 0.03);
+        let mut hits = 0;
+        for _ in 0..200 {
+            let (o, to) = (place(Vec3::ZERO, 0.12), place(Vec3::ZERO, 0.12));
+            let (d, max) = ((to - o).normalize(), 0.15);
+            let odd = |f: usize| f % 2 == 1;
+            let far = |f: usize| {
+                let [a, b, c] = mesh.tris[f].map(|v| mesh.p[v as usize]);
+                ray_triangle(o, d, a, b, c).filter(|t| *t <= max)
+            };
+            let want = (0..80)
+                .filter(|f| odd(*f))
+                .filter_map(far)
+                .min_by(f32::total_cmp);
+            let found = grid.hit_where(&mesh, o, d, max, odd).map(|h| h.0);
+            assert_eq!(found, want);
+            assert_eq!(grid.hits_any(&mesh, o, d, max, odd), want.is_some());
+            hits += usize::from(want.is_some());
+        }
+        assert!((20..180).contains(&hits), "{hits}");
+    }
+
+    #[test]
+    fn the_nearest_are_kept_as_a_stable_sort_would() {
+        let mut rng = crate::rng::SplitMix64::new(7);
+        for n in [0usize, 1, 5, 16, 17, 300] {
+            // (Few different distances, so many are equal.)
+            let all: Vec<(f32, u32)> = (0..n as u32)
+                .map(|i| ((rng.next_u64() % 40) as f32 * 0.01, i))
+                .collect();
+            for k in [0, 1, 16] {
+                let mut sorted = all.clone();
+                sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+                sorted.truncate(k);
+                let mut kept = all.clone();
+                keep_nearest(&mut kept, k);
+                assert_eq!(kept, sorted, "{k} of {n}");
+            }
+        }
+    }
 
     #[test]
     fn crossing_at_a_cuff_does_not_spread_beyond_the_cover() {

@@ -13,11 +13,11 @@
 
 use super::frustum::{Bounds, Frustum};
 use super::instance_cull::DrawIndexedArgs;
+use crate::fast_map::HashMap;
 use crate::portal::SpaceId;
 use crate::render::gpu_kit as kit;
 use crate::world::EntityId;
 use bytemuck::{Pod, Zeroable};
-use std::collections::HashMap;
 
 /// Whether GPU shadow culling is switched off (`ENGINE_GPU_SHADOWS=0`).
 pub fn disabled_by_env() -> bool {
@@ -226,7 +226,7 @@ pub struct ShadowScene {
     /// Bounds and static classification per row, for the cache's change test.
     meta: Vec<(Bounds, StaticKind)>,
     /// Live moving and swaying rows only. Cache tests skip all rigid geometry.
-    dynamic: std::collections::HashSet<usize>,
+    dynamic: crate::fast_map::HashSet<usize>,
     gpu_rows: Vec<GpuRow>,
     pub groups: Vec<ShadowGroup>,
     capacity: usize,
@@ -302,7 +302,7 @@ impl ShadowScene {
             dynamic: Default::default(),
             stamp: None,
             ids: Vec::new(),
-            slots: HashMap::new(),
+            slots: HashMap::default(),
             meta: Vec::new(),
             gpu_rows: Vec::new(),
             groups: Vec::new(),
@@ -332,7 +332,7 @@ impl ShadowScene {
         // Plain casters first, then the cutouts; groups in the order of
         // their first caster, casters in source order.
         #[allow(clippy::mutable_key_type)]
-        let mut first: HashMap<&ShadowKey, u32> = HashMap::new();
+        let mut first: HashMap<&ShadowKey, u32> = HashMap::default();
         for r in &rows {
             let at = first.entry(&r.key).or_insert(r.order);
             *at = (*at).min(r.order);
@@ -418,7 +418,7 @@ impl ShadowScene {
             }
         }
         if kept < old.len() {
-            let now: std::collections::HashSet<EntityId> = rows.iter().map(|r| r.id).collect();
+            let now: crate::fast_map::HashSet<EntityId> = rows.iter().map(|r| r.id).collect();
             for (id, (_, (bounds, was_kind))) in &old {
                 if was_kind.is_cached() && !now.contains(id) {
                     changed.push(*bounds);

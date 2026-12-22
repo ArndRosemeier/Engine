@@ -579,7 +579,7 @@ pub fn town_pieces_with(
         for (lod, detail) in [true, false].into_iter().enumerate() {
             let mesh = super::harbour::harbour_mesh(h, height, origin, detail);
             // The same source index can belong to multiple cells and levels.
-            let mut remap = std::collections::HashMap::new();
+            let mut remap = crate::fast_map::HashMap::default();
             for tri in mesh.index.chunks_exact(3) {
                 let centre = tri
                     .iter()

@@ -1,10 +1,10 @@
 //! Sparse rock above the ordinary far terrain. A topmost height would seal
 //! the arch. Only rectangles reported by the generator get a volume scan.
 use super::{StreamSettings, WorldGenerator, MAX_CARVED};
+use crate::fast_map::HashMap;
 use crate::marching_cubes::{triangulate_cell, CornerValues};
 use crate::voxel_terrain::{FarTileKey, FarTileMesh};
 use glam::{Vec2, Vec3};
-use std::collections::HashMap;
 
 const N: usize = 16;
 // The last surface-net vertex can sit a cell inside the near block.
@@ -158,7 +158,7 @@ impl Patch {
         for (i, slice) in slices.iter_mut().enumerate().take(3) {
             fill(slice, start + i as f32 - 1.);
         }
-        let mut ids = HashMap::new();
+        let mut ids = HashMap::default();
         for row in 0..rows {
             let y = start + row as f32;
             fill(&mut slices[3], y + 2.);

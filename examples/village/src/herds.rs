@@ -9,10 +9,11 @@
 //! and the dog out, so the herds can be seen and checked without those
 //! files.
 
+use engine::fast_map::HashMap;
 use engine::prelude::*;
 use engine::settlement::livestock::{plan_livestock, HerdPlace, Stock};
 use engine::settlement::town::TownPlan;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,8 +42,8 @@ pub fn plant(
         serde_json::from_value(all.remove(set).unwrap_or_default())
             .map_err(|e| EngineError::InvalidValue(format!("animals.json {set}: {e}")))?;
     let mut herds = Herds::new();
-    let mut kinds: HashMap<Stock, Option<AnimalKind>> = HashMap::new();
-    let mut models: HashMap<String, Arc<AnimatedModel>> = HashMap::new();
+    let mut kinds: HashMap<Stock, Option<AnimalKind>> = HashMap::default();
+    let mut models: HashMap<String, Arc<AnimatedModel>> = HashMap::default();
     let mut kind_of = |herds: &mut Herds, stock: Stock| -> EngineResult<Option<AnimalKind>> {
         if let Some(k) = kinds.get(&stock) {
             return Ok(*k);

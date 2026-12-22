@@ -650,15 +650,36 @@ fn beside_in<A: Send, B>(
 /// time slice, about 30 ms on Windows, every time the ground streams.
 pub(crate) fn background_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(cores.saturating_sub(2).max(1))
-            .thread_name(|i| format!("engine-background-{i}"))
-            .start_handler(|_| lower_thread_priority())
-            .build()
-            .expect("build the background thread pool")
-    })
+    POOL.get_or_init(|| low_priority_pool("engine-background"))
+}
+
+fn low_priority_pool(name: &'static str) -> rayon::ThreadPool {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(cores.saturating_sub(2).max(1))
+        .thread_name(move |i| format!("{name}-{i}"))
+        .start_handler(|_| lower_thread_priority())
+        .build()
+        .expect("build a pool of background threads")
+}
+
+/// Runs `work` on threads of low priority and waits for its result: every
+/// `rayon` loop inside (`par_iter`, `join`) is shared out over them. A
+/// background [`Job`] that loops over all cores does it in here. On its own
+/// thread the loops would go to rayon's global pool, whose threads hold
+/// their cores against the frame's. (They are not the threads that stream
+/// the ground and the sky: seconds of loading would keep those waiting.)
+///
+/// ```
+/// use rayon::prelude::*;
+/// let squares: Vec<u32> =
+///     engine::parallel::on_background_threads(|| (0..4u32).into_par_iter().map(|i| i * i).collect());
+/// assert_eq!(squares, [0, 1, 4, 9]);
+/// ```
+pub fn on_background_threads<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| low_priority_pool("engine-loading"))
+        .install(work)
 }
 
 /// Mark the calling thread as a background worker: call it first thing in
@@ -779,7 +800,7 @@ pub(crate) fn lower_thread_priority() {
 /// (and a screenshot run) the value is made at once, so the same program
 /// gives the same frames every time.
 pub(crate) struct Beside<K, T> {
-    slots: std::collections::HashMap<K, BesideSlot<T>>,
+    slots: crate::fast_map::HashMap<K, BesideSlot<T>>,
 }
 
 impl<K, T> std::fmt::Debug for Beside<K, T> {
@@ -797,7 +818,7 @@ enum BesideSlot<T> {
 impl<K: std::hash::Hash + Eq, T: Send + 'static> Beside<K, T> {
     pub(crate) fn new() -> Self {
         Self {
-            slots: std::collections::HashMap::new(),
+            slots: crate::fast_map::HashMap::default(),
         }
     }
 
@@ -1063,7 +1084,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
             std::thread::current().id()
         });
-        let distinct: std::collections::HashSet<_> = threads.into_iter().collect();
+        let distinct: crate::fast_map::HashSet<_> = threads.into_iter().collect();
         assert!(distinct.len() > 1, "only {} thread worked", distinct.len());
         std::thread::scope(|scope| {
             for _ in 0..4 {

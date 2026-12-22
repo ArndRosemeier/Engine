@@ -10,12 +10,13 @@
 
 use crate::contact::{ContactGrid, ContactSnapshot};
 use crate::error::{EngineError, EngineResult};
+use crate::fast_map::{HashMap, HashSet};
 use crate::mesh::BuiltMesh;
 use crate::space::{
     ChunkCoord, ChunkId, ChunkLayer, ChunkLevel, ChunkSpan, GlobalPosition, GlobalXZ,
 };
 use crate::world::World;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 
@@ -140,20 +141,20 @@ impl ChunkStream {
             max_jobs_per_frame: 6,
             max_uploads_per_frame: 2,
             epoch: 1,
-            resident: HashMap::new(),
-            inflight: HashSet::new(),
+            resident: HashMap::default(),
+            inflight: HashSet::default(),
             ready: VecDeque::new(),
             tx,
             rx,
-            load: HashSet::new(),
-            keep: HashSet::new(),
+            load: HashSet::default(),
+            keep: HashSet::default(),
             stale: Vec::new(),
             missing: Vec::new(),
             upload_scratch: Vec::new(),
-            dirty: HashSet::new(),
+            dirty: HashSet::default(),
             contact_epoch: 0,
             contact_snapshot_epoch: 0,
-            contact_snapshot: ContactSnapshot::new(span, HashMap::new()),
+            contact_snapshot: ContactSnapshot::new(span, HashMap::default()),
         }
     }
 

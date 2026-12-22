@@ -898,8 +898,7 @@ fn farm_fits(
     }
     // No street through the farm (its own road runs along the front, farther off than this).
     for st in streets {
-        let (polys, bounds) = street_strokes(st);
-        if near(&polys, &bounds, fb).iter().any(|p| polys_meet(f, p)) {
+        if street_near(st, fb).iter().any(|p| polys_meet(f, p)) {
             return false;
         }
     }
@@ -1186,36 +1185,57 @@ fn haystack(x: f64, z: f64, site: &TownSite, r: &mut Rng) -> TownProp {
 
 // ---------------------------------------------------------------- helpers
 
-/// A street stroked STREET_CLEAR past its edges, in pieces with their bounds.
-fn street_strokes(st: &TownStreet) -> (Vec<Poly>, Vec<Bounds>) {
+/// The pieces of a street, stroked STREET_CLEAR past its edges, whose bounds
+/// overlap `b`. Only pieces that can reach it are stroked: this is asked for
+/// every street at every place a farm might stand.
+fn street_near(st: &TownStreet, b: Bounds) -> Vec<Poly> {
     let mut line = st.pts.clone();
     if st.closed && line.len() >= 2 {
         line.push(st.pts[0]);
         line.push(st.pts[1]);
     }
-    let polys = piece_strokes(&[line], st.width / 2.0 + STREET_CLEAR);
-    let bounds = polys.iter().map(|p| poly_bounds(p)).collect();
-    (polys, bounds)
+    let half = st.width / 2.0 + STREET_CLEAR;
+    // (A stroke with round ends keeps within `half` of its line; the rest is rounding.)
+    let reach = half + 0.1;
+    let mut out: Vec<Poly> = pieces(&line)
+        .filter(|piece| {
+            let [x0, z0, x1, z1] = poly_bounds(piece);
+            overlap([x0 - reach, z0 - reach, x1 + reach, z1 + reach], b)
+        })
+        .flat_map(|piece| stroke_piece(piece, half))
+        .collect();
+    out.retain(|p| overlap(poly_bounds(p), b));
+    out
+}
+
+/// A polyline in short pieces, each running a point into the next.
+fn pieces(line: &Poly) -> impl Iterator<Item = &[f64]> {
+    (0..line.len().saturating_sub(3))
+        .step_by(16)
+        .map(|k| &line[k..(k + 18).min(line.len())])
+}
+
+fn stroke_piece(piece: &[f64], half: f64) -> Vec<Poly> {
+    shapes_to_polys(&stroke_polylines(
+        &[piece.to_vec()],
+        half,
+        Join::Round,
+        Cap::Round,
+    ))
 }
 
 /// Polylines stroked in short pieces (each its own polygon, so `near` can
 /// pass over most of them).
 fn piece_strokes(lines: &[Poly], half: f64) -> Vec<Poly> {
-    let mut out = vec![];
-    for l in lines {
-        let mut k = 0;
-        while k + 3 < l.len() {
-            let end = (k + 18).min(l.len());
-            out.extend(shapes_to_polys(&stroke_polylines(
-                &[l[k..end].to_vec()],
-                half,
-                Join::Round,
-                Cap::Round,
-            )));
-            k += 16;
-        }
-    }
-    out
+    lines
+        .iter()
+        .flat_map(pieces)
+        .flat_map(|piece| stroke_piece(piece, half))
+        .collect()
+}
+
+fn overlap(a: Bounds, b: Bounds) -> bool {
+    a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
 }
 
 /// The polygons whose bounds overlap `b`.
@@ -1223,7 +1243,7 @@ fn near(polys: &[Poly], bounds: &[Bounds], b: Bounds) -> Vec<Poly> {
     polys
         .iter()
         .zip(bounds)
-        .filter(|(_, q)| q[0] <= b[2] && q[2] >= b[0] && q[1] <= b[3] && q[3] >= b[1])
+        .filter(|(_, q)| overlap(**q, b))
         .map(|(p, _)| p.clone())
         .collect()
 }
