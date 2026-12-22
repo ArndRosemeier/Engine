@@ -90,6 +90,7 @@ pub struct ShadowUniforms {
     /// Lamp grid origins (see `lights.rs`); `lamp_origin0.w` is the lamp count.
     pub lamp_origin0: [f32; 4],
     pub lamp_origin1: [f32; 4],
+    pub lamp_origin2: [f32; 4],
     /// One shadow-map texel of each cascade, in metres.
     pub cascade_texel: [f32; 4],
     /// The clouds' shadow map (`cloud_shadow.rs`): corner x and z on the
@@ -215,6 +216,7 @@ struct ShadowUniforms {
     rain_layer: u32,
     lamp_origin0: vec4<f32>,
     lamp_origin1: vec4<f32>,
+    lamp_origin2: vec4<f32>,
     cascade_texel: vec4<f32>,
     cloud: vec4<f32>,
     cloud2: vec4<f32>,
@@ -2332,8 +2334,10 @@ impl ShadowGpu {
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         uniforms.decal_origin = self.decals.upload(queue, sc, eye);
-        uniforms.lamp_origin0 = lamp_frame.origin0.extend(count as f32).into();
-        uniforms.lamp_origin1 = lamp_frame.origin1.extend(0.0).into();
+        let [near, mid, outer] = lamp_frame.origins;
+        uniforms.lamp_origin0 = near.extend(count as f32).into();
+        uniforms.lamp_origin1 = mid.extend(0.0).into();
+        uniforms.lamp_origin2 = outer.extend(0.0).into();
         uniforms.rain_layer = lamp_frame.rain_layer.map_or(0, |l| l + 1);
         uniforms.air_lamps = count.min(super::lights::AIR_LAMPS) as u32;
         let light = vw.light().direction.normalize_or_zero();
