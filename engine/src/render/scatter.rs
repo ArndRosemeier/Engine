@@ -237,7 +237,7 @@ impl ScatterFramePlan {
 }
 
 // ---------------------------------------------------------------------------
-// Procedural indexed meshes for all 6 ScatterKind archetypes
+// Procedural indexed meshes for all ScatterKind archetypes
 // ---------------------------------------------------------------------------
 
 struct MeshBuilder {
@@ -528,6 +528,58 @@ fn build_pebble(b: &mut MeshBuilder) {
     );
 }
 
+/// Broken stone: a slab split off along its bed, the chip that came off
+/// beside it. Every face is flat and has its own light; nothing is round.
+fn build_shard(b: &mut MeshBuilder) {
+    // Each: its middle, then its outline (x, z, how high its rim stands) and
+    // how far the top face is drawn in from that outline, corner by corner.
+    type Corner = (f32, f32, f32, f32);
+    let slab: [Corner; 6] = [
+        (0.118, 0.012, 0.030, 0.10),
+        (0.052, 0.082, 0.050, 0.26),
+        (-0.046, 0.074, 0.066, 0.14),
+        (-0.104, 0.008, 0.062, 0.32),
+        (-0.058, -0.070, 0.044, 0.12),
+        (0.064, -0.062, 0.028, 0.24),
+    ];
+    let chip: [Corner; 4] = [
+        (0.044, 0.004, 0.030, 0.35),
+        (-0.008, 0.036, 0.022, 0.15),
+        (-0.036, -0.006, 0.012, 0.20),
+        (0.010, -0.032, 0.020, 0.30),
+    ];
+    let parts: [(Vec3, &[Corner]); 2] =
+        [(Vec3::ZERO, &slab), (Vec3::new(0.088, 0.0, 0.112), &chip)];
+    for (at, outline) in parts {
+        #[cfg(test)]
+        let part_start = b.indices.len();
+        let n = outline.len();
+        let (under, over) = (-0.03, 0.4);
+        let low = |i: usize| at + Vec3::new(outline[i % n].0, under, outline[i % n].1);
+        let high = |i: usize| {
+            let (x, z, y, inset) = outline[i % n];
+            at + Vec3::new(x * (1.0 - inset), y, z * (1.0 - inset))
+        };
+        let mut face = |p: [Vec3; 3], shade: f32, light: f32| {
+            let normal = (p[1] - p[0]).cross(p[2] - p[0]);
+            let ids = p.map(|p| b.push_vert(p, normal, [shade, 0.0, light, 0.0]));
+            b.push_tri(ids[0], ids[1], ids[2]);
+        };
+        let middle = |f: &dyn Fn(usize) -> Vec3| (0..n).map(f).sum::<Vec3>() / n as f32;
+        let (top, bottom) = (middle(&high), middle(&low));
+        for i in 0..n {
+            // Old faces are darker than the ones the last frost made.
+            let shade = 0.25 + 0.6 * ((i * 7 + n) % 5) as f32 / 4.0;
+            face([low(i), high(i), low(i + 1)], shade, over);
+            face([low(i + 1), high(i), high(i + 1)], shade, 0.75);
+            face([high(i), top, high(i + 1)], 0.55, 1.0);
+            face([low(i + 1), bottom, low(i)], shade, 0.1);
+        }
+        #[cfg(test)]
+        b.closed_parts.push((part_start, b.indices.len()));
+    }
+}
+
 fn build_twig(b: &mut MeshBuilder) {
     // Main crooked fallen branch resting on ground (length ~0.48 m).
     let spine = [
@@ -794,7 +846,7 @@ fn build_tussock(b: &mut MeshBuilder) {
     }
 }
 
-/// Build the combined procedural indexed meshes for all 7 [`ScatterKind`]s.
+/// Build the combined procedural indexed meshes for all [`ScatterKind`]s.
 pub(crate) fn build_scatter_meshes() -> (
     Vec<ScatterVertex>,
     Vec<u16>,
@@ -822,6 +874,7 @@ pub(crate) fn build_scatter_meshes() -> (
             ScatterKind::Fern => build_fern(&mut b),
             ScatterKind::Reed => build_reed(&mut b),
             ScatterKind::Tussock => build_tussock(&mut b),
+            ScatterKind::Shard => build_shard(&mut b),
         }
         let base_vertex = all_verts.len() as i32;
         let first_index = all_indices.len() as u32;
@@ -979,7 +1032,8 @@ fn sc_kind_radius(kind: u32) -> f32 {
         case 3u: { return 0.18; } // Mushroom
         case 4u: { return 0.45; } // Fern
         case 5u: { return 0.95; } // Reed
-        default: { return 0.6; } // Tussock
+        case 6u: { return 0.6; } // Tussock
+        default: { return 0.17; } // Shard
     }
 }
 
@@ -1995,12 +2049,14 @@ mod tests {
             ScatterKind::Pebble,
             ScatterKind::Twig,
             ScatterKind::Mushroom,
+            ScatterKind::Shard,
         ] {
             let mut b = MeshBuilder::new();
             match kind {
                 ScatterKind::Pebble => build_pebble(&mut b),
                 ScatterKind::Twig => build_twig(&mut b),
                 ScatterKind::Mushroom => build_mushroom(&mut b),
+                ScatterKind::Shard => build_shard(&mut b),
                 _ => unreachable!(),
             }
             assert!(

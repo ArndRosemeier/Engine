@@ -372,6 +372,15 @@ fn main() -> EngineResult<()> {
                         .scale(0.8, 1.7)
                         .reach(26.0)
                         .color(rgb(154, 144, 128), rgb(96, 90, 82)),
+                    // Frost-broken stone among the worn ones.
+                    ScatterRule::new(ScatterKind::Shard)
+                        .on_layers(&[1, 2])
+                        .min_layer_weight(0.25)
+                        .density(0.5)
+                        .spacing(0.6)
+                        .scale(0.7, 1.9)
+                        .reach(26.0)
+                        .color(rgb(132, 118, 104), rgb(84, 74, 66)),
                     ScatterRule::new(ScatterKind::Twig)
                         .on_layers(&[0, 1])
                         .min_layer_weight(0.3)

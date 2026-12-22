@@ -546,7 +546,7 @@ night), `spacing_m` (how far apart the cracks are), `cover` (how much of the lay
 veins, 0..1), `crawl` (m/s) and `pulse_hz`. From afar the cracks give way to their mean glow,
 so they never shimmer. Up to four different glows in one set of layers
 (`examples/cliff_faces`, `CLIFF_GLOW=1 CLIFF_HOUR=19.2`).
-For richer biome ground clutter — pebbles, fallen twigs, curled leaves, woodland
+For richer biome ground clutter — pebbles, broken flat-faced stone (`ScatterKind::Shard`), fallen twigs, curled leaves, woodland
 mushrooms, arched ferns, waterside reeds and fen tussocks (a moss cushion under a tuft of
 sedge, `ScatterKind::Tussock`) — add up to 16 GPU scatter rules
 (`GroundLayers::with_scatter`, `ScatterRule`, `ScatterKind`). Each rule matches one or
