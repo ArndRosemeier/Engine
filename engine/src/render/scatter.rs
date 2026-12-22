@@ -504,25 +504,26 @@ impl MeshBuilder {
 }
 
 fn build_pebble(b: &mut MeshBuilder) {
-    // Organic elongated river/field pebble embedded slightly in the ground.
+    // A river stone: flat, longer than wide, a little uneven, sunk in the
+    // ground. As tall as it is wide it looks like an egg.
     let rings = [
-        (-0.015f32, 0.072f32, 0.15f32, 0.25f32, 0.0f32),
-        (0.032, 0.088, 0.55, 0.72, 0.0),
-        (0.068, 0.056, 0.85, 0.95, 0.0),
+        (-0.015f32, 0.076f32, 0.15f32, 0.25f32, 0.0f32),
+        (0.021, 0.092, 0.55, 0.72, 0.0),
+        (0.044, 0.060, 0.85, 0.95, 0.0),
     ];
     b.add_closed_lathe(
         Vec3::ZERO,
-        0.04,
-        -0.03,
+        0.05,
+        -0.04,
         &rings,
-        (-0.038, 0.0, 0.05, 0.0),
-        (0.086, 1.0, 1.0, 0.0),
+        (-0.034, 0.0, 0.05, 0.0),
+        (0.053, 1.0, 1.0, 0.0),
         8,
         |ri, s| {
             let a = s as f32 * std::f32::consts::FRAC_PI_4;
-            let elong = 1.18 * a.cos().powi(2) + 0.86 * a.sin().powi(2);
-            let facet = 1.0 + 0.09 * ((s as f32 * 2.3 + ri as f32 * 1.7).sin());
-            let dy = 0.005 * ((s as f32 * 1.9 + ri as f32).cos());
+            let elong = 1.24 * a.cos().powi(2) + 0.82 * a.sin().powi(2);
+            let facet = 1.0 + 0.13 * ((s as f32 * 2.3 + ri as f32 * 0.6).sin());
+            let dy = 0.006 * ((s as f32 * 1.9 + ri as f32).cos());
             (elong * facet, dy)
         },
     );
