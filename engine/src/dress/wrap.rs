@@ -314,8 +314,7 @@ pub(crate) fn give_way(
                     let (s, n) = skin.at(tri, b);
                     let d = (p - s).dot(n) - skin.floor(&worn.floors, tri, b);
                     let (held, loose) = skin.reach(tri, b);
-                    let own = ((d - held) / (loose - held)).clamp(0.0, 1.0);
-                    let t = own * own * (3.0 - 2.0 * own);
+                    let t = crate::ease::smoothstep(held, loose, d);
                     if ride {
                         t.max(skin.floor(&worn.swing, tri, b))
                     } else {

@@ -416,8 +416,7 @@ impl Townsfolk {
                                     (w[n - 1][1] - w[n - 2][1]).atan2(w[n - 1][0] - w[n - 2][0]);
                                 let a = plan_yaw_deg(came);
                                 let t = (since / TURN_S).clamp(0.0, 1.0) as f32;
-                                let diff = (yaw - a + 540.0).rem_euclid(360.0) - 180.0;
-                                yaw = a + diff * t;
+                                yaw = a + crate::angle::turn_deg(a, yaw) * t;
                             }
                         }
                         let pose = kind.poses.get(s.pose).map(String::as_str);

@@ -37,6 +37,7 @@ use crate::lod::LodLevel;
 use crate::mesh::Mesh;
 use crate::place::Place;
 use crate::solids::Solid;
+use crate::srgb::to_linear as lin;
 use glam::Vec3;
 use std::f32::consts::TAU;
 
@@ -277,14 +278,6 @@ const AUTUMN_FAR: [f32; 3] = [0.5, 0.32, 0.12];
 struct Body {
     xs: Vec<f32>,
     rings: Vec<Vec<Vec3>>,
-}
-
-fn lin(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 fn vertex(p: Vec3, n: Vec3, kind: f32, col: [f32; 3], wind: f32) -> VegVertex {

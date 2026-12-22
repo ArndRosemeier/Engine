@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.455 (2026-12-22)
+
+- Colours, easing curves, short turns and name hashes have one home, and a second copy stops the build with what to use instead (engine_seams)
+
 ## 0.454 (2026-12-21)
 
 - Cave walls and floors can use different materials in different rooms, even at different depths under the same hill.

@@ -72,9 +72,7 @@ impl Verify {
         let Some(dir) = crate::env::path("ENGINE_VERIFY") else {
             return Ok(None);
         };
-        let number = |name: &str| -> EngineResult<Option<String>> {
-            Ok(std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
-        };
+        let number = |name: &str| -> EngineResult<Option<String>> { Ok(crate::env::text(name)) };
         let frames = match number("ENGINE_VERIFY_FRAMES")? {
             Some(v) => v
                 .trim()

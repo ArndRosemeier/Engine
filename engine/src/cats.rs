@@ -34,6 +34,7 @@
 //! # Ok(()) }
 //! ```
 
+use crate::angle::wrap_deg as wrap180;
 use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
 use crate::error::{EngineError, EngineResult};
@@ -1431,10 +1432,6 @@ fn range((lo, hi): (f32, f32), rng: &mut u64) -> f32 {
 
 fn pick(n: usize, rng: &mut u64) -> usize {
     ((unit(rng) * n as f32) as usize).min(n.saturating_sub(1))
-}
-
-fn wrap180(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn wrap360(a: f32) -> f32 {

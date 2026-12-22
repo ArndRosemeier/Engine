@@ -1,4 +1,5 @@
 //! Gameplay-agnostic, lifecycle-owned procedural visual effects.
+use crate::ease::ease as smooth;
 use crate::{
     Color, EmitterId, EngineError, EngineResult, EntityId, Mesh, ParticleBlend, ParticleEmitter,
     ParticleForce, ParticleMode, ParticleShape, ParticleSilhouette, Place, RibbonId, RibbonProfile,
@@ -432,10 +433,6 @@ fn animate(l: &MeshLayer, t: f32) -> (Vec3, f32, f32) {
             l.yaw + t * 45.0,
         ),
     }
-}
-fn smooth(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
 }
 
 fn add_mesh(

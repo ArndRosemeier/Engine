@@ -384,8 +384,7 @@ impl Sound {
                 let dt = t - tap.delay;
                 if dt > 0.0 {
                     let e = if dt < tap.attack {
-                        let u = dt / tap.attack;
-                        u * u * (3.0 - 2.0 * u)
+                        crate::ease::s_curve(dt / tap.attack)
                     } else {
                         (-(dt - tap.attack) / tap.decay).exp()
                     };
@@ -397,8 +396,7 @@ impl Sound {
                 + 0.14 * (std::f32::consts::TAU * mod_f2 * t + mod_p2).cos();
             let dist_onset = if c < 0.95 {
                 let ramp = (0.35 * (1.0 - c)).max(0.01);
-                let u = (t / ramp).clamp(0.0, 1.0);
-                u * u * (3.0 - 2.0 * u)
+                crate::ease::ease(t / ramp)
             } else {
                 1.0
             };

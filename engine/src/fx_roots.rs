@@ -49,10 +49,7 @@ pub(crate) fn hash01(seed: u32, i: u32) -> f32 {
 fn path(s: &RootSpec, t: f32) -> Vec3 {
     // Out of the ground steeply and in towards the body, then coiling up
     // round it.
-    let inward = {
-        let u = (t / 0.45).clamp(0.0, 1.0);
-        u * u * (3.0 - 2.0 * u)
-    };
+    let inward = crate::ease::ease(t / 0.45);
     let coil = ((t - 0.25) / 0.75).clamp(0.0, 1.0).powf(1.2);
     let a = s.angle + s.wrap * coil;
     let r = s.reach + (s.hug - s.reach) * inward;

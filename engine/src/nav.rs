@@ -18,6 +18,7 @@
 //! adding or removing fixed bodies, call [`World::rebuild_nav_area`].
 
 use super::{EntityId, World};
+use crate::angle::wrap_deg;
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::Mesh;
 use crate::physics::PhysicsGround;
@@ -789,10 +790,6 @@ impl std::fmt::Debug for NavState {
             .field("stats", &self.stats)
             .finish()
     }
-}
-
-fn wrap_deg(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
 }
 
 impl World {

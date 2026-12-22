@@ -731,8 +731,7 @@ impl AnimGraphRun {
             self.overlay_held[i] = holds;
             if let Some((value, threshold)) = &o.whole_body_below {
                 let v = self.values.get(value).copied().unwrap_or(0.0);
-                let x = (v / threshold).clamp(0.0, 1.0);
-                let rest = 1.0 - x * x * (3.0 - 2.0 * x);
+                let rest = 1.0 - crate::ease::ease(v / threshold);
                 animator.set_layer_rest(&o.layer, self.overlay_clips[i], rest);
             }
         }

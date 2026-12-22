@@ -74,7 +74,7 @@ fn stroll(world: &mut World, w: &mut Walker, dt: f32) -> EngineResult<()> {
     if out.length() > 11.0 {
         let home = (-out).normalize();
         let want = home.x.atan2(home.z).to_degrees();
-        let diff = (want - w.yaw + 540.0).rem_euclid(360.0) - 180.0;
+        let diff = engine::angle::turn_deg(w.yaw, want);
         turn = diff.signum() * 60.0;
     }
     w.yaw += turn * dt;

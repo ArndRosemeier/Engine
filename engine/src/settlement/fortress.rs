@@ -426,10 +426,9 @@ impl Arena {
 
     /// Whether angle `a` (radians) is in a way in.
     pub fn in_way(&self, a: f64) -> bool {
-        self.ways.iter().any(|w| {
-            let d = (a - w + PI).rem_euclid(TAU) - PI;
-            d.abs() < self.way_half
-        })
+        self.ways
+            .iter()
+            .any(|w| crate::angle::wrap_rad(a - w).abs() < self.way_half)
     }
 }
 
@@ -604,7 +603,7 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
                     let a = (p[1] - mz).atan2(p[0] - mx);
                     let near = ways
                         .iter()
-                        .any(|w| ((a - w + PI).rem_euclid(TAU) - PI).abs() < 0.6);
+                        .any(|w| crate::angle::wrap_rad(a - w).abs() < 0.6);
                     if !near {
                         ways.push(a);
                     }

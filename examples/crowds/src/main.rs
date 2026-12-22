@@ -166,7 +166,7 @@ fn main() -> EngineResult<()> {
                     let dir = to / d;
                     p.at += dir * p.speed * frame.dt;
                     let goal_yaw = dir.x.atan2(dir.y).to_degrees();
-                    let turn = (goal_yaw - p.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                    let turn = engine::angle::turn_deg(p.yaw, goal_yaw);
                     p.yaw += turn * (frame.dt * 4.0).min(1.0);
                     speed = p.speed;
                 }

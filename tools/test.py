@@ -41,8 +41,8 @@ TOTAL_BUDGET_S = 120.0
 LINE = re.compile(r"^test (\S+) \.\.\. (\w+)(?: <([0-9.]+)s>)?")
 
 
-CRATES = ("engine", "procgen")
-PACKAGES = ["-p", "engine", "-p", "engine_procgen"]
+CRATES = ("engine", "procgen", "seams")
+PACKAGES = ["-p", "engine", "-p", "engine_procgen", "-p", "engine_seams"]
 
 
 def test_binaries() -> list[str]:
