@@ -47,9 +47,11 @@ use std::fmt;
 use std::sync::Arc;
 
 mod grid;
+mod rim;
 mod wrap;
 
 use grid::{shell, CubeGrid};
+pub use rim::even_rims;
 
 /// How [`AnimatedModel::dress`] puts garments on.
 #[derive(Clone, Debug)]
@@ -3052,7 +3054,7 @@ mod tests {
     }
 
     /// A tube of `rings` x `sides` around the Y axis from y0 to y1.
-    fn tube(
+    pub(super) fn tube(
         radius: f32,
         y0: f32,
         y1: f32,

@@ -1824,6 +1824,13 @@ garment's own weights where blending does not hold; `dress::tears(&dressed,
 &plain, &layers, clips)` counts edges stretched past what the garment's own
 weights or the skin under it stretch them, for the same kind of gate.
 
+**Even hems.** A garment modelled by cutting a body's surface along its
+triangles ends in a zigzag, and a cape or a hood then looks torn. Call
+`dress::even_rims(&mut mesh)` once per garment mesh after loading it: single
+triangles that stick out of a rim come off, the rest of the rim is laid even
+(a few millimetres to two centimetres), and the texture stays where it was on
+the cloth. Closed meshes and everything away from an opening stay as they are.
+
 **Loose cloth moves as cloth.** Weights can only say which bones a vertex
 follows, so a skirt or a hem that hangs between the legs is torn or crossed
 by a swinging thigh whatever weights it gets. Dressing therefore marks each
