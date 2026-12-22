@@ -2256,6 +2256,8 @@ report.assert_clean(); // panics with the worst spots
 ```
 
 Fix an overlap by lifting the face a centimetre or cutting the hidden one away.
+Faces inside closed shapes (built into a wall, pressed against a floor) are
+left out, since nobody sees them; `Options::buried` lists them too.
 Faces closer than 4 mm count (`Options::gap`); see `engine::zfight` and
 `examples/zfight`.
 After changing how a town, a camp or a room is
