@@ -316,6 +316,7 @@ impl World {
         self.set_fullscreen(settings.fullscreen);
         self.set_whats_new_button(settings.whats_new_button);
         self.set_vram_budget_mib(settings.vram_budget_mib)?;
+        self.set_ground_store(settings.ground_store);
         self.settings = settings.clone();
         self.env_overrides = crate::settings::Settings::env_overrides();
         Ok(())

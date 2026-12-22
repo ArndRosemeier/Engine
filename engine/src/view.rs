@@ -129,6 +129,7 @@ pub(crate) struct View {
 
     shadows: Option<ShadowSettings>,
     shadow_cache: bool,
+    ground_store: bool,
     shadow_cascade_refresh: [u32; 3],
     shadow_contact: ContactSnapshot,
     shadow_contact_epoch: u64,
@@ -205,6 +206,7 @@ impl World {
 
             shadows: self.shadows(),
             shadow_cache: self.shadow_cache(),
+            ground_store: self.ground_store(),
             shadow_cascade_refresh: self.shadow_cascade_refresh(),
             shadow_contact: self.shadow_contact().clone(),
             shadow_contact_epoch: self.shadow_contact_epoch(),
@@ -287,6 +289,7 @@ copies! {
     screen_space_reflections: Option<ScreenSpaceReflections>,
     shadows: Option<ShadowSettings>,
     shadow_cache: bool,
+    ground_store: bool,
     shadow_cascade_refresh: [u32; 3],
     shadow_contact_epoch: u64,
     lamp_shadow_budget: usize,

@@ -260,6 +260,103 @@ fn encode(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 "#;
 
+/// Two channels (a normal map's x and y) as BC5: each channel of a 4x4
+/// block between its least and greatest value, in 8 steps.
+const BC5_SHADER: &str = r#"
+struct Level {
+    blocks_x: u32,
+    blocks_y: u32,
+    width: u32,
+    height: u32,
+    row_blocks: u32,
+    first_block: u32,
+    _pad0: u32,
+    _pad1: u32,
+};
+
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> blocks: array<vec4<u32>>;
+@group(0) @binding(2) var<uniform> level: Level;
+
+fn channel(v: array<u32, 16>) -> vec2<u32> {
+    var px = v;
+    var lo = 255u;
+    var hi = 0u;
+    for (var i = 0u; i < 16u; i++) {
+        lo = min(lo, px[i]);
+        hi = max(hi, px[i]);
+    }
+    var bits = vec2<u32>(hi | (lo << 8u), 0u);
+    if (hi == lo) {
+        return bits;
+    }
+    for (var i = 0u; i < 16u; i++) {
+        // Steps down from the greatest; its code is 0, the least's is 1.
+        let q = ((hi - px[i]) * 14u + (hi - lo)) / (2u * (hi - lo));
+        var code = q + 1u;
+        if (q == 0u) {
+            code = 0u;
+        } else if (q == 7u) {
+            code = 1u;
+        }
+        let at = 16u + i * 3u;
+        if (at < 32u) {
+            bits.x |= code << at;
+            if (at > 29u) {
+                bits.y |= code >> (32u - at);
+            }
+        } else {
+            bits.y |= code << (at - 32u);
+        }
+    }
+    return bits;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn encode(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= level.blocks_x || gid.y >= level.blocks_y) {
+        return;
+    }
+    var r: array<u32, 16>;
+    var g: array<u32, 16>;
+    for (var i = 0u; i < 16u; i++) {
+        let x = (gid.x * 4u + (i & 3u)) % level.width;
+        let y = (gid.y * 4u + (i >> 2u)) % level.height;
+        let c = vec2<u32>(round(textureLoad(src, vec2<u32>(x, y), 0).rg * 255.0));
+        r[i] = c.x;
+        g[i] = c.y;
+    }
+    blocks[level.first_block + gid.y * level.row_blocks + gid.x] =
+        vec4<u32>(channel(r), channel(g));
+}
+"#;
+
+/// One size level of a picture on its way into blocks: where the level's
+/// blocks go in the buffer they are written to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BlockLevel {
+    pub width: u32,
+    pub height: u32,
+    pub first_block: u32,
+}
+
+impl BlockLevel {
+    pub fn blocks(&self) -> [u32; 2] {
+        [self.width.div_ceil(4), self.height.div_ceil(4)]
+    }
+
+    /// Blocks from one row to the next: rows start at multiples of 256
+    /// bytes, as copies into a texture need them.
+    pub fn row_blocks(&self) -> u32 {
+        self.blocks()[0].div_ceil(16) * 16
+    }
+
+    /// Blocks the level takes in the buffer.
+    pub fn len(&self) -> u32 {
+        self.row_blocks() * self.blocks()[1]
+    }
+}
+
 /// The BC7 encoder of one device.
 pub(crate) struct Bc7Encoder {
     layout: wgpu::BindGroupLayout,
@@ -274,9 +371,18 @@ pub(crate) fn wanted(features: wgpu::Features) -> bool {
 
 impl Bc7Encoder {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self::of(device, SHADER)
+    }
+
+    /// The same machinery with [`BC5_SHADER`]: two channels, for bumps.
+    pub(crate) fn bc5(device: &wgpu::Device) -> Self {
+        Self::of(device, BC5_SHADER)
+    }
+
+    fn of(device: &wgpu::Device, shader: &'static str) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bc7-encoder"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bc7-encoder-layout"),
@@ -307,6 +413,64 @@ impl Bc7Encoder {
         Self { layout, pipeline }
     }
 
+    /// What one level's encoding reads and writes, to keep and use again
+    /// ([`Bc7Encoder::encode`]). `view` shows raw bytes (not sRGB).
+    pub(crate) fn bind(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        blocks: &wgpu::Buffer,
+        level: BlockLevel,
+    ) -> wgpu::BindGroup {
+        let [bx, by] = level.blocks();
+        let params = [
+            bx,
+            by,
+            level.width,
+            level.height,
+            level.row_blocks(),
+            level.first_block,
+            0,
+            0,
+        ];
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("bc7-level"),
+            contents: bytemuck::cast_slice(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bc7-bind"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: blocks.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    /// Encode the first `blocks_x` columns of a level's blocks.
+    pub(crate) fn encode(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        bind: &wgpu::BindGroup,
+        blocks_x: u32,
+        blocks_y: u32,
+    ) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind, &[]);
+        pass.dispatch_workgroups(blocks_x.div_ceil(8), blocks_y.div_ceil(8), 1);
+    }
+
     /// A BC7 copy of `source` (RGBA8, every level and layer filled, created with an
     /// `Rgba8Unorm` view format), or `None` when its size is not a whole
     /// number of blocks. The work is submitted; `source` may be dropped.
@@ -329,13 +493,13 @@ impl Bc7Encoder {
         let mut first_block = 0u32;
         for layer in 0..layers {
             for level in 0..levels {
-                let lw = (w >> level).max(1);
-                let lh = (h >> level).max(1);
-                let bx = lw.div_ceil(4);
-                let by = lh.div_ceil(4);
-                let row_blocks = bx.div_ceil(16) * 16;
-                plan.push((level, layer, lw, lh, bx, by, row_blocks, first_block));
-                first_block += row_blocks * by;
+                let to = BlockLevel {
+                    width: (w >> level).max(1),
+                    height: (h >> level).max(1),
+                    first_block,
+                };
+                plan.push((level, layer, to));
+                first_block += to.len();
             }
         }
         let output = device.create_buffer(&wgpu::BufferDescriptor {
@@ -373,14 +537,7 @@ impl Bc7Encoder {
             label: Some("bc7-encode"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipeline);
-        for &(level, layer, lw, lh, bx, by, row_blocks, first) in &plan {
-            let params: [u32; 8] = [bx, by, lw, lh, row_blocks, first, 0, 0];
-            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("bc7-level"),
-                contents: bytemuck::cast_slice(&params),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        for &(level, layer, to) in &plan {
             // Raw bytes, also for sRGB maps: the blocks store sRGB values.
             let view = source.create_view(&wgpu::TextureViewDescriptor {
                 label: Some("bc7-source"),
@@ -392,35 +549,19 @@ impl Bc7Encoder {
                 array_layer_count: Some(1),
                 ..Default::default()
             });
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bc7-bind"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: output.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: uniform.as_entire_binding(),
-                    },
-                ],
-            });
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(bx.div_ceil(8), by.div_ceil(8), 1);
+            let [bx, by] = to.blocks();
+            let bind = self.bind(device, &view, &output, to);
+            self.encode(&mut pass, &bind, bx, by);
         }
         drop(pass);
-        for &(level, layer, _, _, bx, by, row_blocks, first) in &plan {
+        for &(level, layer, to) in &plan {
+            let [bx, by] = to.blocks();
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
                     buffer: &output,
                     layout: wgpu::TexelCopyBufferLayout {
-                        offset: first as u64 * 16,
-                        bytes_per_row: Some(row_blocks * 16),
+                        offset: to.first_block as u64 * 16,
+                        bytes_per_row: Some(to.row_blocks() * 16),
                         rows_per_image: Some(by),
                     },
                 },

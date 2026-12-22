@@ -66,6 +66,9 @@ pub struct Settings {
     /// Save video memory as if the card had only this much, in MiB (default
     /// `None`: the driver's budget). See `World::set_vram_budget_mib`.
     pub vram_budget_mib: Option<u32>,
+    /// Keep the painted ground round the camera in video memory (default
+    /// on, about 225 MB). See `World::set_ground_store`.
+    pub ground_store: bool,
     /// Open a sound device (default on). Off runs silent.
     pub audio: bool,
     /// Step every frame by exactly this many seconds instead of the real
@@ -107,6 +110,7 @@ impl Default for Settings {
             min_render_scale: crate::quality::DEFAULT_MIN_RENDER_SCALE,
             view_distance: None,
             vram_budget_mib: None,
+            ground_store: true,
             audio: true,
             fixed_dt: None,
             whats_new_button: true,
@@ -167,6 +171,12 @@ impl Settings {
     }
     pub fn view_distance(mut self, metres: f32) -> Self {
         self.view_distance = Some(metres);
+        self
+    }
+    /// Keep the painted ground in video memory (see
+    /// [`Settings::ground_store`]).
+    pub fn ground_store(mut self, on: bool) -> Self {
+        self.ground_store = on;
         self
     }
     /// Save video memory as if the card had only `mib` MiB (see the field).

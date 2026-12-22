@@ -54,6 +54,28 @@ impl World {
         self.shadow_cache
     }
 
+    /// Keep the painted streamed ground round the camera on the card
+    /// (default on), instead of working its paint out for every pixel of
+    /// every frame: rings of finished ground, sharpest (4 mm) round the
+    /// camera and out to 230 m, painted a few tiles a frame as the camera
+    /// moves. The ground looks the same with and without it. It takes about
+    /// 225 MB of video memory, given back while the memory is short
+    /// ([`World::memory_pressure`]) and taken again when there is room.
+    /// Only on ground with texture sets
+    /// ([`VoxelTerrain::with_ground_layers`]) and on cards with compressed
+    /// textures. `ENGINE_GROUND_STORE=0` or `=1` overrides this for
+    /// comparisons.
+    ///
+    /// [`VoxelTerrain::with_ground_layers`]: crate::voxel_terrain::VoxelTerrain::with_ground_layers
+    pub fn set_ground_store(&mut self, on: bool) {
+        self.ground_store = on;
+    }
+
+    /// See [`World::set_ground_store`].
+    pub fn ground_store(&self) -> bool {
+        self.ground_store
+    }
+
     /// See [`World::set_shadow_cascade_refresh`].
     pub fn shadow_cascade_refresh(&self) -> [u32; 3] {
         self.shadow_cascade_refresh

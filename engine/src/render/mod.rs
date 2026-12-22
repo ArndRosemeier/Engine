@@ -20,6 +20,7 @@ mod gpu_profile;
 mod gpu_scene;
 mod grass;
 mod ground_paint;
+mod ground_store;
 mod instance_cull;
 mod instance_tally;
 mod land_wgsl;

@@ -2616,6 +2616,19 @@ dynamic casters are present. Empty or swaying-dominated near cascades draw
 plain automatically. `world.set_shadow_cache(false)` or
 `ENGINE_SHADOW_CACHE=0` turns it off.
 
+**Stored ground** (on by default): the paint of a streamed ground with texture sets
+(`with_ground_layers`) is worked out once and kept on the card, instead of for every
+pixel of every frame. Six square rings of 4096 texels lie round the camera, the
+inner one with 3.9 mm texels, each next one twice as wide; the ground out to about
+230 m is read from them. As the camera moves only the tiles that come into reach are
+painted, at most eight a frame, by the ground's own shader, so it looks as it does
+without. Steep faces, dug ground, caves, snow, glowing cracks, the land past the
+rings and a tile that is not painted yet are worked out in the frame as before. It
+takes about 225 MB of video memory, which the engine gives back while the memory is
+short and takes again when there is room. `Settings::ground_store(false)` or
+`world.set_ground_store(false)` turns it off, `ENGINE_GROUND_STORE=0` for a
+comparison; see `examples/painted_ground`.
+
 **Far shadows on alternate frames** (on by default): the near sun cascade is
 drawn every frame, the middle and third ones take turns (the far cascade
 every fourth frame), so each frame draws two or three shadow maps instead of
@@ -3056,6 +3069,7 @@ cargo run --release -p <name>
 | `signposts` | Signposts in the style of the people nearby, lettered with real names and distances |
 | `screen_view` | A window in a dialog onto a small scene of its own: a figure casting on a training post, drawn from its own camera while the world goes on behind |
 | `inscriptions` | Raised lettering and a painted passage on a curved gallery wall |
+| `painted_ground` | Streamed land painted with texture sets: a cobbled market, a road, fields and a banded cutting; the paint kept in video memory (PAINTED_STORE=0 to compare) |
 | `procedural_caves`, `populate_world`, `gpu_field_demo`, `ui_modal` | Caves, prop scattering, GPU density fields, UI |
 
 `run_examples.py` (or `run_examples.bat` on Windows) opens a launcher with a button per example, plus ready-made variants (texture families, the Actors character, sunset, storm...). Add new variants to its `VARIANTS` list.
@@ -3097,6 +3111,7 @@ way. The engine reads them all through `engine::env` (`flag`, `number`,
 | `ENGINE_LAMP_SHADOWS=N` | At most N lamps cast shadows (0 to 8), whatever the game set with `set_lamp_shadow_budget`, to compare frame times |
 | `ENGINE_SHADOW_STILL_SWAY_FROM=N` | From sun cascade N on (default 2, 4 = never), trees and bushes that sway are cached as still shadow casters, to compare frame times |
 | `ENGINE_SHADOW_CACHE=0\|1` | Turn the sun's static shadow cache off or on (on by default, `World::set_shadow_cache`), to compare frame times |
+| `ENGINE_GROUND_STORE=0\|1` | Work the painted ground out for every pixel, or read it from the stored ground (on by default, `World::set_ground_store`), to compare pictures and frame times |
 | `ENGINE_GI_LAMPS=0` | Lamps don't bounce in global illumination (another number scales the bounce), to compare |
 | `ENGINE_CLOUD_SHADOWS=0` | Volumetric clouds cast no shadows on the land and air, to compare |
 | `ENGINE_FAR_SHADOWS=0` | No far sun cascade (towers and bridges past 120 m cast no shadow), to compare |

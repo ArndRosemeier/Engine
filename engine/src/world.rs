@@ -1280,6 +1280,7 @@ pub struct World {
     shadow_cascade_refresh: [u32; 3],
     lamp_shadow_refresh: u32,
     shadow_cache: bool,
+    ground_store: bool,
     /// Instanced mesh submit path. Default stays CPU so Engine demos match today.
     instance_submit: InstanceSubmit,
     bloom: BloomSettings,
@@ -1593,6 +1594,7 @@ impl Default for World {
             shadow_cascade_refresh: DEFAULT_SHADOW_CASCADE_REFRESH,
             lamp_shadow_refresh: DEFAULT_LAMP_SHADOW_REFRESH,
             shadow_cache: true,
+            ground_store: true,
             instance_submit: InstanceSubmit::from_env(),
             bloom: BloomSettings::default(),
             depth_of_field: None,
