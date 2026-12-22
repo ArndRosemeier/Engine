@@ -23,6 +23,7 @@ use crate::flat;
 use std::f64::consts::{PI, TAU};
 
 use super::building::{normalise, wobble, BuildingMat as M, BuildingMesh, Frame, Out, Rgb, V3};
+use super::pieces;
 use super::rng::Rng;
 use super::town::GroundFn;
 
@@ -684,7 +685,7 @@ fn at(x: f64, y: f64, z: f64, yaw: f64, side: f64, fwd: f64) -> V3 {
 }
 
 /// A cone from a round base at `a` to a point at `b`: a stake's sharpened tip.
-fn spike(o: &mut Out, a: V3, b: V3, r: f64, sides: usize, m: M, c: Rgb) {
+pub(super) fn spike(o: &mut Out, a: V3, b: V3, r: f64, sides: usize, m: M, c: Rgb) {
     let d = normalise(sub(b, a));
     let up = if d[1].abs() < 0.9 {
         [0.0, 1.0, 0.0]
@@ -766,7 +767,8 @@ fn sheet(o: &mut Out, pts: &[Vec<V3>], mid: V3, m: M, tint: &dyn Fn(usize, usize
 }
 
 /// An uncut standing stone: a rough prism narrowing to a broken top.
-fn megalith(o: &mut Out, x: f64, y: f64, z: f64, h: f64, w: f64, seed: u32) {
+#[allow(clippy::too_many_arguments)]
+fn megalith(o: &mut Out, x: f64, y: f64, z: f64, h: f64, w: f64, seed: u32, detail: bool) {
     let sides = 7;
     let levels = [0.0, 0.25, 0.55, 0.8, 1.0];
     let ring = |l: usize| -> Vec<V3> {
@@ -833,20 +835,25 @@ fn megalith(o: &mut Out, x: f64, y: f64, z: f64, h: f64, w: f64, seed: u32) {
             STONE,
         );
     }
-    // Chains: iron bands wound round it, one crossing.
+    // Chains wound round it, one crossing.
     for (hk, tilt) in [(0.3, 0.12), (0.62, -0.18)] {
         let yy = y + h * hk;
+        let rr = w * (1.0 - 0.3 * hk) * 1.02;
+        let p = |t: f64| {
+            [
+                x + rr * 0.8 * t.cos(),
+                yy + tilt * t.sin() * w,
+                z + rr * t.sin(),
+            ]
+        };
+        if detail {
+            let round = TAU * rr * 0.9;
+            pieces::chain(o, &|t| p(TAU * t), round, 0.17, [140, 120, 110]);
+            continue;
+        }
         let n = 14;
         for i in 0..n {
             let (t0, t1) = (TAU * i as f64 / n as f64, TAU * (i + 1) as f64 / n as f64);
-            let rr = w * (1.0 - 0.3 * hk) * 1.02;
-            let p = |t: f64| {
-                [
-                    x + rr * 0.8 * t.cos(),
-                    yy + tilt * t.sin() * w,
-                    z + rr * t.sin(),
-                ]
-            };
             o.tube(
                 p(t0),
                 p(t1),
@@ -1410,14 +1417,13 @@ fn bones(o: &mut Out, plan: &CampPlan, height: GroundFn, detail: bool) {
             let y = height(x, z);
             let c = shade(BONE, 0.85 + 0.15 * wobble(k + 7, plan.seed));
             if wobble(k + 3, plan.seed) > 0.55 {
-                // A skull (a beast's long one now and then).
-                let long = wobble(k + 5, plan.seed) > 0.0;
-                let r = if long {
-                    [0.11, 0.08, 0.2]
+                // A skull, a beast's big one now and then, down on its jaw.
+                let k = if wobble(k + 5, plan.seed) > 0.0 {
+                    1.3
                 } else {
-                    [0.1, 0.09, 0.11]
+                    0.85
                 };
-                o.ball([x, y + r[1] * 0.7, z], r, 4, M::Plaster, c);
+                pieces::skull(o, [x, y + 0.1 * k, z], a, k, false, c);
             } else {
                 // A long bone with knobbed ends.
                 let yaw = PI * wobble(k + 9, plan.seed);
@@ -1480,7 +1486,9 @@ pub(crate) fn piece_mesh(o: &mut Out, p: &CampPiece, seed: u32, height: GroundFn
         CampThing::Bedroll => bivouac::bedroll(o, x, z, yaw, height, seed, detail),
         CampThing::Spears => bivouac::spears(o, x, y, z, seed),
         CampThing::BonePile => {}
-        CampThing::Megalith => megalith(o, x, y, z, 3.6 + 0.6 * wobble(1, seed), 0.75, seed),
+        CampThing::Megalith => {
+            megalith(o, x, y, z, 3.6 + 0.6 * wobble(1, seed), 0.75, seed, detail)
+        }
         CampThing::Brazier => brazier(o, x, y, z, seed),
         CampThing::Skull => {
             o.tube(
@@ -1493,14 +1501,7 @@ pub(crate) fn piece_mesh(o: &mut Out, p: &CampPiece, seed: u32, height: GroundFn
                 M::Oak,
                 WOOD,
             );
-            o.ball([x, y + 1.78, z], [0.11, 0.13, 0.14], 4, M::Plaster, BONE);
-            o.ball(
-                at(x, y + 1.66, z, yaw, 0.0, 0.08),
-                [0.07, 0.05, 0.07],
-                3,
-                M::Plaster,
-                shade(BONE, 0.9),
-            );
+            pieces::skull(o, [x, y + 1.78, z], yaw, 0.95, false, BONE);
         }
         CampThing::Bonfire => {
             let n = 14;
@@ -1587,13 +1588,9 @@ pub(crate) fn piece_mesh(o: &mut Out, p: &CampPiece, seed: u32, height: GroundFn
                         M::Oak,
                         WOOD,
                     );
-                    o.ball(
-                        add(b, [0.0, 2.3, 0.0]),
-                        [0.12, 0.14, 0.15],
-                        4,
-                        M::Plaster,
-                        BONE,
-                    );
+                    // Out over the ring, at whoever comes.
+                    let out = a0.cos().atan2(a0.sin());
+                    pieces::skull(o, add(b, [0.0, 2.3, 0.0]), out, 1.05, false, BONE);
                     o.tube(
                         add(b, [0.0, 1.9, 0.0]),
                         add(b, [0.3 * a0.cos(), 2.4, 0.3 * a0.sin()]),
@@ -2002,28 +1999,8 @@ pub(crate) fn piece_mesh(o: &mut Out, p: &CampPiece, seed: u32, height: GroundFn
                     continue;
                 }
                 let c = at(x, y, z, yaw, -0.55 + 0.55 * k as f64, 0.2 * wobble(k, seed));
-                o.tube(
-                    c,
-                    add(c, [0.0, 0.85, 0.0]),
-                    0.3,
-                    10,
-                    0.0,
-                    0,
-                    M::Oak,
-                    [170, 130, 96],
-                );
-                for hh in [0.15, 0.7] {
-                    o.tube(
-                        add(c, [0.0, hh, 0.0]),
-                        add(c, [0.0, hh + 0.05, 0.0]),
-                        0.315,
-                        10,
-                        0.0,
-                        0,
-                        M::Iron,
-                        [120, 110, 104],
-                    );
-                }
+                let wood = [170, 130, 96];
+                pieces::barrel(o, c, add(c, [0.0, 0.85, 0.0]), 0.32, seed ^ k, wood);
             }
         }
         CampThing::Logs => {

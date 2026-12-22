@@ -16,6 +16,7 @@ use std::f64::consts::{PI, TAU};
 use super::building::{wobble, BuildingMat as M, BuildingMesh, Frame, HouseShape, Out, Rgb, V3};
 use super::camp::{CampPiece, CampThing};
 use super::geom2::{point_in_poly, poly_centroid};
+use super::pieces;
 use super::rng::Rng;
 use super::solids::SolidBox;
 use super::town::{dist_to_poly, TownPlan};
@@ -373,7 +374,7 @@ fn strewn(
         let c = bone.map(|v| (v as f64 * (0.85 + 0.15 * wobble(k + 7, seed))) as u8);
         let roll = wobble(k + 3, seed);
         if roll > 0.5 {
-            o.ball([bx, y + 0.07, bz], [0.1, 0.09, 0.12], 4, M::Plaster, c);
+            pieces::skull(o, [bx, y + 0.08, bz], a, 0.85, false, c);
         } else if roll > -0.75 {
             let yaw = PI * wobble(k + 9, seed);
             let len = 0.25 + 0.2 * (wobble(k + 11, seed) * 0.5 + 0.5);
@@ -386,20 +387,16 @@ fn strewn(
         } else {
             // A length of chain lying in a loose curve.
             let yaw = PI * wobble(k + 13, seed);
-            let links = 8;
-            for i in 0..links {
-                let t0 = i as f64 * 0.16;
-                let t1 = t0 + 0.14;
-                let p = |t: f64| {
-                    let bend = 0.25 * (t * 2.0).sin();
-                    [
-                        bx + (yaw.cos() * t - yaw.sin() * bend),
-                        y + 0.03,
-                        bz + (yaw.sin() * t + yaw.cos() * bend),
-                    ]
-                };
-                o.tube(p(t0), p(t1), 0.03, 4, 0.0, i, M::Iron, [80, 74, 70]);
-            }
+            let p = |t: f64| {
+                let t = t * 1.1;
+                let bend = 0.25 * (t * 2.0).sin();
+                [
+                    bx + (yaw.cos() * t - yaw.sin() * bend),
+                    y + 0.02,
+                    bz + (yaw.sin() * t + yaw.cos() * bend),
+                ]
+            };
+            pieces::chain(o, &p, 1.15, 0.085, [80, 74, 70]);
         }
     }
 }
@@ -841,45 +838,15 @@ pub fn plan_fortress(plan: &TownPlan, height: &dyn Fn(f64, f64) -> f64) -> Fortr
     fp
 }
 
-/// Dry scrub: a knee-high clump of dry brush with red-brown twigs out of it.
+/// Dry scrub: a knee-high bush of red-brown twigs, a smaller one by it now and then.
 fn scrub(o: &mut Out, x: f64, z: f64, height: &dyn Fn(f64, f64) -> f64, seed: u32) {
-    let y = height(x, z);
-    let twig: Rgb = [112, 62, 40];
-    let brush: Rgb = [150, 104, 70];
-    for k in 0..2 + seed % 2 {
+    for k in 0..1 + seed % 2 {
         let a = PI * wobble(k + 200, seed);
-        let d = 0.25 * k as f64;
-        let r = 0.3 + 0.18 * (wobble(k + 210, seed) * 0.5 + 0.5);
-        let c = brush.map(|v| (v as f64 * (0.8 + 0.2 * wobble(k + 220, seed))) as u8);
-        o.ball(
-            [x + a.cos() * d, y + r * 0.45, z + a.sin() * d],
-            [r, r * 0.7, r * 0.9],
-            5,
-            M::Thatch,
-            c,
-        );
-    }
-    let n = 10 + (seed % 6);
-    for k in 0..n {
-        let a = PI * wobble(k, seed ^ 0x5c);
-        let lean = 0.35 + 0.35 * (wobble(k + 40, seed) * 0.5 + 0.5);
-        let tall = 0.4 + 0.5 * (wobble(k + 80, seed) * 0.5 + 0.5);
-        let top = [
-            x + a.cos() * lean * tall,
-            y + tall,
-            z + a.sin() * lean * tall,
-        ];
-        let c = twig.map(|v| (v as f64 * (0.8 + 0.25 * wobble(k + 9, seed))) as u8);
-        o.tube([x, y - 0.02, z], top, 0.018, 3, 0.0, 0, M::Oak, c);
-        // A side twig from halfway up.
-        let mid = [(x + top[0]) / 2.0, (y + top[1]) / 2.0, (z + top[2]) / 2.0];
-        let b = a + 0.9 * wobble(k + 120, seed);
-        let side = [
-            mid[0] + b.cos() * 0.22,
-            mid[1] + 0.16,
-            mid[2] + b.sin() * 0.22,
-        ];
-        o.tube(mid, side, 0.011, 3, 0.0, 0, M::Oak, c);
+        let d = 0.6 * k as f64;
+        let (x, z) = (x + a.cos() * d, z + a.sin() * d);
+        let tall = (0.75 + 0.2 * wobble(k + 210, seed)) / (1.0 + 0.5 * k as f64);
+        let foot = [x, height(x, z), z];
+        pieces::dry_bush(o, foot, tall, seed ^ k, [112, 66, 44], [168, 128, 78]);
     }
 }
 
@@ -905,17 +872,7 @@ fn fallen_blocks(
         } else {
             colors.0
         };
-        o.cube(
-            bx - w,
-            bx + w,
-            y - 0.06,
-            y + h,
-            bz - d,
-            bz + d,
-            M::Blockwork,
-            c,
-            false,
-        );
+        pieces::fallen_stone(o, [bx, y, bz], [w, h / 1.7, d], seed ^ k, c);
     }
 }
 
@@ -1046,13 +1003,9 @@ fn arena_mesh(o: &mut Out, a: &Arena, stone: Rgb, band: Rgb, detail: bool) {
                 let y = a.y + 0.9 + i as f64 * 0.32;
                 o.ball([x, y, z], [0.16, 0.1, 0.16], 4, M::Plaster, bone);
             }
-            o.ball(
-                [x, a.y + h + 0.1, z],
-                [0.17, 0.2, 0.22],
-                4,
-                M::Plaster,
-                bone,
-            );
+            // The skull on top looks out at whoever comes.
+            let out = (x - a.x).atan2(z - a.z);
+            pieces::skull(o, [x, a.y + h + 0.1, z], out, 1.5, false, bone);
             // Chain from the totem across the way in, sagging.
             let t2 = w - sd * (a.way_half + 0.05);
             let (x2, z2) = (
@@ -1060,18 +1013,15 @@ fn arena_mesh(o: &mut Out, a: &Arena, stone: Rgb, band: Rgb, detail: bool) {
                 a.z + (a.floor - 0.2) * t2.sin(),
             );
             if sd > 0.0 {
-                let n = 10;
-                for i in 0..n {
-                    let (s0, s1) = (i as f64 / n as f64, (i + 1) as f64 / n as f64);
-                    let p = |s: f64| {
-                        [
-                            x + (x2 - x) * s,
-                            a.y + 1.5 - 0.5 * (PI * s).sin(),
-                            z + (z2 - z) * s,
-                        ]
-                    };
-                    o.tube(p(s0), p(s1), 0.035, 4, 0.3, i as u32, M::Iron, [96, 88, 84]);
-                }
+                let p = |s: f64| {
+                    [
+                        x + (x2 - x) * s,
+                        a.y + 1.5 - 0.5 * (PI * s).sin(),
+                        z + (z2 - z) * s,
+                    ]
+                };
+                let length = 1.05 * (x2 - x).hypot(z2 - z);
+                pieces::chain(o, &p, length, 0.15, [96, 88, 84]);
             }
         }
     }
