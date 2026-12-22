@@ -8,6 +8,7 @@
 //! `ENGINE_WALL_VIEW=far` looks along the wall from 60 m; `ENGINE_WALL_BARE=1`
 //! leaves the stones clean.
 
+use engine::flat;
 use engine::prelude::*;
 
 #[derive(Default)]
@@ -85,7 +86,7 @@ fn main() -> EngineResult<()> {
             )
         };
         let d = (at - eye).normalize();
-        let yaw = d.x.atan2(d.z).to_degrees();
+        let yaw = flat::yaw_of(d);
         let pitch = d.y.asin().to_degrees();
         world.look_first_person(eye, yaw, pitch);
         world.check("camera above the ground", eye.y > 0.5);

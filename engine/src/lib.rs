@@ -32,6 +32,7 @@
 //! - [`quality`]: presets and the frame-rate auto-tuner.
 //! - [`fly::FlyCamera`], [`input::Input`], [`ui`], [`audio`], [`collision`].
 //! - [`version`]: the engine version (`CHANGELOG.md`) and the "What's new" button.
+//! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
 //! - [`zfight`]: find flickering, overlapping faces (`ENGINE_ZFIGHT=1`).
 //!
 //! Coordinates are metres with Y up; yaw is in degrees, 0 facing +Z.
@@ -67,6 +68,7 @@ pub mod dress;
 pub mod env;
 pub mod error;
 pub mod fast_map;
+pub mod floating;
 pub mod fluid;
 pub mod fly;
 pub mod fracture;
@@ -117,7 +119,7 @@ pub mod ragdoll;
 pub mod rebuilds;
 pub mod reflections;
 pub mod ribbons;
-pub use engine_procgen::rng;
+pub use engine_procgen::{angle, ease, flat, rng, srgb};
 pub mod rocks;
 pub mod rooms;
 pub mod scatter;

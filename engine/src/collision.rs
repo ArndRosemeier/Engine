@@ -619,11 +619,8 @@ fn circle_box_mtv(
     half_x: f64,
     half_z: f64,
 ) -> Option<(f64, f64)> {
-    let (sin, cos) = (f64::from(yaw.sin()), f64::from(yaw.cos()));
-    let dx = pos.x - at.x;
-    let dz = pos.z - at.z;
-    let lx = dx * cos - dz * sin;
-    let lz = dx * sin + dz * cos;
+    let turn = crate::flat::Turn::rad(f64::from(yaw));
+    let [lx, lz] = turn.to_own([pos.x - at.x, pos.z - at.z]);
     let closest_x = lx.clamp(-half_x, half_x);
     let closest_z = lz.clamp(-half_z, half_z);
     let ox = lx - closest_x;
@@ -651,7 +648,8 @@ fn circle_box_mtv(
     } else {
         return None;
     };
-    Some((mlx * cos + mlz * sin, -mlx * sin + mlz * cos))
+    let [x, z] = turn.to_world([mlx, mlz]);
+    Some((x, z))
 }
 
 #[cfg(test)]

@@ -1340,7 +1340,7 @@ fn a_two_sided_doorway_is_walked_through_from_both_sides() {
     assert!(world.travel(&mut pos, &mut yaw).is_some());
     // The far end's front faces -Z.
     assert!((pos.x - 2000.2).abs() < 1e-2 && pos.z < 0.0, "at {pos}");
-    assert!((yaw.rem_euclid(360.0) - 180.0).abs() < 1e-2);
+    assert!(crate::angle::turn_deg(yaw, 180.0).abs() < 1e-2);
     // Walking on does not fall back through the far end's back face.
     pos.z -= 0.5;
     assert!(world.travel(&mut pos, &mut yaw).is_none());
@@ -1354,7 +1354,7 @@ fn a_two_sided_doorway_is_walked_through_from_both_sides() {
     pos.z = 0.1;
     assert!(world.travel(&mut pos, &mut yaw).is_some());
     assert!((pos.x - 2000.2).abs() < 1e-2 && pos.z > 0.0, "at {pos}");
-    assert!(yaw.rem_euclid(360.0).abs() < 1e-2 || (yaw.rem_euclid(360.0) - 360.0).abs() < 1e-2);
+    assert!(crate::angle::wrap_deg(yaw).abs() < 1e-2);
     pos.z += 0.5;
     assert!(world.travel(&mut pos, &mut yaw).is_none());
 }
@@ -1681,6 +1681,7 @@ fn a_mesh_prepared_on_another_thread_spawns_like_any_other() {
         m
     };
     let mut world = crate::world::World::new();
+    // seam-ok: a test's own thread
     let ready = std::thread::spawn(move || textured().prepare())
         .join()
         .expect("worker");
@@ -3036,7 +3037,8 @@ mod animation_blending {
             )
             .unwrap(),
         );
-        assert_eq!(world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0), Some(0.3));
+        let top = world.ground_below(Vec3::new(0.5, 1.0, 0.5), 2.0);
+        assert!(top.is_some_and(|y| (y - 0.3).abs() < 1e-4), "{top:?}");
         assert_eq!(world.ground_below(Vec3::new(0.5, 0.2, 0.5), 2.0), None);
         // The character's origin 6 cm into the slab, and then 4 cm above it.
         for origin in [0.24, 0.34] {

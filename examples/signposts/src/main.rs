@@ -7,6 +7,7 @@
 //! back and sees them all along the road. `SIGNPOSTS_HOUR` sets the time of
 //! day (19.5 shows the lanterns, braziers and glowing letters at dusk).
 
+use engine::flat;
 use engine::prelude::*;
 use engine::settlement::signpost::{signpost, SignArm, SignLightKind, SignStyle};
 
@@ -124,7 +125,7 @@ fn main() -> EngineResult<()> {
         }
         let (eye, at) = eye_at;
         let d = (at - eye).normalize();
-        world.look_first_person(eye, d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees());
+        world.look_first_person(eye, flat::yaw_of(d), d.y.asin().to_degrees());
         world.check("camera above the ground", eye.y > 0.5);
         Ok(())
     })

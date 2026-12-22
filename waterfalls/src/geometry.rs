@@ -174,7 +174,7 @@ fn curtain(s: Waterfall, x: f32, phase: f32, f: f32, edge: f32, layer: f32, spee
     let advance = 1. - upstream;
     let scale = reach(s);
     let z = -APPROACH * scale * upstream
-        + scallop * advance * advance * (3. - 2. * advance)
+        + scallop * engine::ease::s_curve(advance)
         + vz * flight * a
         + RUNOUT * scale * wake;
     let lip_wave = (0.03 + 0.075 * drape) * advance;

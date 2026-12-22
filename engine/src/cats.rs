@@ -34,9 +34,11 @@
 //! # Ok(()) }
 //! ```
 
+use crate::angle::wrap_deg as wrap180;
 use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile};
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::place::Place;
 use crate::world::World;
 use glam::{Vec2, Vec3};
@@ -877,7 +879,7 @@ fn advance(town: &mut Town, c: &mut Puss, scene: &CatScene, dt: f32) {
     let turn = |c: &mut Puss, to: Vec2, dps: f32| {
         let d = to - Vec2::new(c.at.x, c.at.z);
         if d.length_squared() > 1e-6 {
-            let want = d.x.atan2(d.y).to_degrees();
+            let want = flat::yaw_of(d);
             let t = dps * dt;
             c.yaw = wrap360(c.yaw + wrap180(want - c.yaw).clamp(-t, t));
         }
@@ -891,7 +893,7 @@ fn advance(town: &mut Town, c: &mut Puss, scene: &CatScene, dt: f32) {
             let d = to - here;
             let go = (mps * dt).min(d.length());
             // Walk when roughly facing the way; turn on the spot first.
-            let facing = wrap180(d.x.atan2(d.y).to_degrees() - c.yaw).abs() < 60.0;
+            let facing = wrap180(flat::yaw_of(d) - c.yaw).abs() < 60.0;
             let next = if facing {
                 here + d.normalize_or_zero() * go
             } else {
@@ -1431,10 +1433,6 @@ fn range((lo, hi): (f32, f32), rng: &mut u64) -> f32 {
 
 fn pick(n: usize, rng: &mut u64) -> usize {
     ((unit(rng) * n as f32) as usize).min(n.saturating_sub(1))
-}
-
-fn wrap180(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn wrap360(a: f32) -> f32 {

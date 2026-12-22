@@ -53,6 +53,7 @@ mod tests {
     #[ignore = "full"]
     fn a_worker_panic_is_remembered() {
         watch();
+        // seam-ok: a test's own thread
         let _ = std::thread::Builder::new()
             .name("engine-test-worker".into())
             .spawn(|| panic!("shader refused"))

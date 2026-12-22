@@ -18,12 +18,7 @@ impl Rng {
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
     fn next_u32(&mut self) -> u32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x >> 32) as u32
+        (crate::rng::xorshift64(&mut self.0) >> 32) as u32
     }
     /// Uniform in -1..1.
     fn white(&mut self) -> f32 {
@@ -384,8 +379,7 @@ impl Sound {
                 let dt = t - tap.delay;
                 if dt > 0.0 {
                     let e = if dt < tap.attack {
-                        let u = dt / tap.attack;
-                        u * u * (3.0 - 2.0 * u)
+                        crate::ease::s_curve(dt / tap.attack)
                     } else {
                         (-(dt - tap.attack) / tap.decay).exp()
                     };
@@ -397,8 +391,7 @@ impl Sound {
                 + 0.14 * (std::f32::consts::TAU * mod_f2 * t + mod_p2).cos();
             let dist_onset = if c < 0.95 {
                 let ramp = (0.35 * (1.0 - c)).max(0.01);
-                let u = (t / ramp).clamp(0.0, 1.0);
-                u * u * (3.0 - 2.0 * u)
+                crate::ease::ease(t / ramp)
             } else {
                 1.0
             };

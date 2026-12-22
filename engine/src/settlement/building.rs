@@ -1364,7 +1364,7 @@ fn rising_damp(m: &mut BuildingMesh, ground: f64) {
             continue;
         }
         let h = (m.position[i][1] as f64 - ground).clamp(0.0, 1.4) / 1.4;
-        let k = 0.72 + 0.28 * h * h * (3.0 - 2.0 * h);
+        let k = 0.72 + 0.28 * crate::ease::s_curve(h);
         let c = &mut m.tint[i];
         *c = [
             (c[0] as f64 * k) as u8,

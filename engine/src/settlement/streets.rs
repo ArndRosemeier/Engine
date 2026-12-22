@@ -2,6 +2,7 @@
 //! with a jittered angle and offset, until the pieces are block sized. The
 //! cuts are the streets.
 
+use crate::flat;
 use std::collections::VecDeque;
 
 use super::geom2::{min_area_rect, poly_area, poly_centroid, split_poly_by_line, Poly};
@@ -25,7 +26,7 @@ pub fn organic_cuts(poly: &[f64], block: (f64, f64), rng: &mut Rng, min_cut: f64
     let sliver = |q: &Poly| poly_area(q).abs() < short_t * short_t * 0.35;
     let keep = |chords: &[[f64; 4]], cuts: &mut Vec<[f64; 4]>| {
         for ch in chords {
-            if (ch[2] - ch[0]).hypot(ch[3] - ch[1]) > min_cut {
+            if flat::dist([ch[2], ch[3]], [ch[0], ch[1]]) > min_cut {
                 cuts.push(*ch);
             }
         }

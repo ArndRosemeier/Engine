@@ -254,6 +254,7 @@ impl World {
         self.cpu_meshes.forget(id);
         self.sim_poses.remove(&id);
         self.entity_names.remove(&id);
+        self.floating.airborne.remove(&id);
         self.forget_ragdoll(id);
         self.rooms.exterior.remove(&id);
         self.entity_rooms.remove(&id);

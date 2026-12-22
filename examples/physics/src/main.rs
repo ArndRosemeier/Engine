@@ -12,6 +12,7 @@
 //! explosion) so a screenshot run shows things moving; it's on by default
 //! when `ENGINE_SCREENSHOT` is set.
 use engine::advanced::Volume;
+use engine::flat;
 use engine::prelude::*;
 use glam::Vec3;
 
@@ -126,7 +127,7 @@ fn build(world: &mut World, noise: &Noise) -> EngineResult<Playground> {
         let angle = -0.9 + t * 1.8;
         let (x, z) = (-9.0 + angle.sin() * 7.0, -4.0 + angle.cos() * 7.0 - 7.0);
         let tangent = Vec3::new(angle.cos(), 0.0, -angle.sin());
-        let yaw = tangent.x.atan2(tangent.z).to_degrees();
+        let yaw = flat::yaw_of(tangent);
         let y = ground(x, z) + 0.81;
         let mesh = Mesh::box_at(Vec3::ZERO, Vec3::new(0.8, 1.6, 0.2), paint[i % 2])?;
         let id = spawn_body(

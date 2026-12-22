@@ -369,9 +369,9 @@ pub(crate) struct CrowdInstance {
 impl CrowdInstance {
     pub fn of(c: &CrowdKind, a: &CrowdAgent) -> Self {
         let fade = a.fade.map(|f| {
-            let t = (f.elapsed / c.profile.blend_s.max(1e-6)).clamp(0.0, 1.0);
+            let t = crate::ease::ease(f.elapsed / c.profile.blend_s.max(1e-6));
             // The animator's smoothstep: the old clip's weight.
-            (f.clip, f.time, 1.0 - t * t * (3.0 - 2.0 * t))
+            (f.clip, f.time, 1.0 - t)
         });
         Self {
             place: a.place,

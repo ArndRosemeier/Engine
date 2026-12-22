@@ -6,7 +6,9 @@
 //! continues forward because the link includes a 180° yaw.
 
 use crate::camera::Camera;
+use crate::ease::ease as smoothstep01;
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::mesh::BuiltMesh;
 use crate::world::EntityId;
 use glam::{Mat4, Vec3, Vec4};
@@ -459,11 +461,6 @@ pub fn portal_render_camera(camera: &Camera, src_plane: PortalPlane) -> Camera {
     )
 }
 
-fn smoothstep01(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 fn blend_cameras(a: Camera, b: Camera, t: f32) -> Camera {
     let up = a.up().lerp(b.up(), t);
     if up.length_squared() <= 0.0 {
@@ -561,7 +558,7 @@ pub fn teleport_yaw(yaw_degrees: f32, src: Mat4, dst: Mat4) -> f32 {
     }
     let t = portal_matrix(src, dst);
     let facing = t.transform_vector3(Camera::facing_xz(yaw_degrees));
-    facing.x.atan2(facing.z).to_degrees()
+    flat::yaw_of(facing)
 }
 
 /// True when `prev` → `curr` goes through the front of the opening and hits

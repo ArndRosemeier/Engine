@@ -1,12 +1,8 @@
 //! Match both ends of a waterfall to the still-water pass. A shelf may be
 //! the receiving pool for one set of streams and feed another.
 use super::*;
+use engine::ease::ease as ramp;
 use geometry::{flute, phase, APPROACH, RUNOUT};
-
-fn ramp(x: f32) -> f32 {
-    let a = x.clamp(0., 1.);
-    a * a * (3. - 2. * a)
-}
 
 struct Join {
     fall: Waterfall,
@@ -126,7 +122,7 @@ mod tests {
             let s = join.fall;
             let turn = Place::at(s.lip.x, s.lip.y, s.lip.z)
                 .unwrap()
-                .yaw_deg(s.direction.x.atan2(s.direction.y).to_degrees())
+                .yaw_deg(flat::yaw_of(s.direction))
                 .unwrap()
                 .to_matrix();
             let point = |x, z| {

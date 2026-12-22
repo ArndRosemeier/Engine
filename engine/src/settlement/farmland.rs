@@ -11,6 +11,7 @@
 //! how many (the game picks the kind). Pure, a port of AssetGenerator's
 //! `farmland.ts` and `props.ts`.
 
+use crate::flat;
 use std::f64::consts::PI;
 
 use super::building::{BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
@@ -1379,7 +1380,7 @@ fn fence(o: &mut Out, posts: &[f64], c: Rgb, detail: bool) {
 
 /// A rail (8 by 12 cm) from one post to the next: its four long faces.
 fn rail(o: &mut Out, a: V3, b: V3, c: Rgb) {
-    let l = (b[0] - a[0]).hypot(b[2] - a[2]);
+    let l = flat::dist(b, a);
     let l = if l == 0.0 { 1.0 } else { l };
     let (nx, nz) = (-(b[2] - a[2]) / l, (b[0] - a[0]) / l);
     let (s, t) = (0.04, 0.06);

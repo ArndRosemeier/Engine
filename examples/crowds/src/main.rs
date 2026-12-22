@@ -12,6 +12,7 @@
 //! `ENGINE_CROWD_COUNT=n` sets the number of people (1000 by default);
 //! `ENGINE_CROWD_VIEW=above` starts parked above the square;
 //! `ENGINE_CROWD_NEAR=0` starts with everyone instanced.
+use engine::flat;
 use engine::prelude::*;
 use glam::{Vec2, Vec3};
 use std::sync::Arc;
@@ -165,8 +166,8 @@ fn main() -> EngineResult<()> {
                 } else {
                     let dir = to / d;
                     p.at += dir * p.speed * frame.dt;
-                    let goal_yaw = dir.x.atan2(dir.y).to_degrees();
-                    let turn = (goal_yaw - p.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                    let goal_yaw = flat::yaw_of(dir);
+                    let turn = engine::angle::turn_deg(p.yaw, goal_yaw);
                     p.yaw += turn * (frame.dt * 4.0).min(1.0);
                     speed = p.speed;
                 }
@@ -196,7 +197,7 @@ fn main() -> EngineResult<()> {
             let z = t.sin() * 55.0;
             let ahead = Vec2::new(-t.sin(), t.cos());
             camera.position = Vec3::new(x, ground.height_at(x, z) + 2.2, z);
-            camera.yaw_deg = ahead.x.atan2(ahead.y).to_degrees() + 20.0;
+            camera.yaw_deg = flat::yaw_of(ahead) + 20.0;
         }
         camera.update_above(world, frame, |x, z| ground.height_at(x, z));
         world.set_proc_focus(camera.position);

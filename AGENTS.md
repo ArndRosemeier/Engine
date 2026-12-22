@@ -377,6 +377,9 @@ shader looks see the next section.
 
 | Task | Use | Guard |
 | --- | --- | --- |
+| Keep one copy of something no type can guard | a `Seam` in the crate's `build.rs` → `engine_seams::guard`; a copy outside its home stops the build | `a_copy_is_found_however_it_is_spelled` |
+| Measure a distance over the ground, the heading along a step, or turn a thing's own points by its heading | `engine::flat::{dist, yaw_to, yaw_of, yaw_along_x, Turn, Frame}` (takes `[x, y, z]`, `[x, z]`, `(x, z)`, `Vec3` and `Vec2`, mixed too) | `engine_seams::{FLAT_DISTANCE, HEADING, TURNED}`: writing it out stops the build |
+| Ease, turn the short way, read or convert a colour, hash a name | `engine::ease`, `engine::angle`, `engine::srgb::Srgb`, `engine::rng::name_hash` (in `engine_procgen`, so a crate without graphics has them too) | `engine_seams::MATHS` in every crate's `build.rs` |
 | Ride a moving floor | `Body::kinematic()` → `Physics::carry_riders` → `World::character_platform` | `ten_upright_loops_at_multiple_render_rates`, `one_low_ceiling_stops_the_whole_load` |
 | Prepare collision under a walker | `Physics::update_ground` → `GroundAhead::resolve` on `Volume::collision_region` | `prepared_ground_rejects_changed_neighbours`, `prepared_ground_is_reused_and_an_edit_wins`, `collision_overlap_samples_each_missing_corner_once` |
 | Spread first uploads under a loading screen | World::set_loading_upload_budget, World::loading_uploads_pending | covered_uploads_always_advance_and_uncovered_frames_finish |
@@ -693,7 +696,13 @@ fn show(world: &mut World) -> EngineResult<()> {
     `kit::sampler`, `kit::linear_sampler`, `kit::buffer_bind`); write an
     entry out in full only when it is unusual (dynamic offsets,
     multisampled). Don't write another copy into a module: copies drift,
-    and a drifted constant changes every seed's look.
+    and a drifted constant changes every seed's look. Easing curves, short
+    turns, sRGB, `#rrggbb`, name hashes, threads and switches are guarded:
+    a second copy stops the build and names what to use (`engine/build.rs`).
+    A game guards itself the same way: `engine_seams` as a build dependency
+    and `guard(MATHS)`, with its own seams beside them. First choice is
+    still a private field or a type; a seam is for what those cannot catch.
+    Where a second place is right, write `// seam-ok: <why>`.
 15. **Rock is broken, not moulded (Arnd, 2026-12-18: "rounded rock
     disease").** Noise, smooth ramps and a voxel grid each round a shape
     off, so rock made of them looks like soap, whatever the scene asks
@@ -800,6 +809,7 @@ fn show(world: &mut World) -> EngineResult<()> {
 | Road signposts in the style of the people who live nearby: lettered boards with place names and distances that point down the real roads, ten looks (human, halfling, orc, goblin, drakeborn, elf, sylvan, dwarf, giantkin, umbral) (`settlement::signpost`, `SignStyle::preset`) | `examples/signposts` |
 | A window in a dialog or a panel that shows a small scene of its own (a training ground, a character on a plinth), drawn from its own camera while the world goes on, spell effects included (`World::set_screen_view`, `ScreenView`, `World::screen_view_point`, `FxPlay::in_space`, `Window::pane`) | `examples/screen_view` |
 | World text on plaques, pages, gates and curved walls (Inscription) | `examples/inscriptions` |
+| Faces that flicker and things that hang in the air, found by a tool instead of by eye (`ENGINE_ZFIGHT=1`, `ENGINE_FLOATING=1`; in tests `ZFightCheck`, `FloatCheck`) | README "Finding z-fighting" and "Finding things that hang in the air", `examples/zfight` |
 | Speed and quality settings | README "Quality and performance" |
 | Debug switches (`ENGINE_*`) | README "Environment variables" |
 

@@ -1339,6 +1339,7 @@ mod tests {
     fn prepared_camp_keeps_both_levels_at_the_surveyed_origin() {
         use crate::settlement::camp::{plan_bivouac, BivouacSite};
 
+        // seam-ok: a test's own thread
         let camp = std::thread::spawn(|| {
             crate::parallel::background_thread();
             let high = |x: f64, z: f64| 300.0 + 0.02 * x + 0.01 * z;
@@ -1413,6 +1414,7 @@ mod tests {
         let entities = one_go.entity_count() - before;
 
         let plan2 = plan.clone();
+        // seam-ok: a test's own thread
         let mut town = std::thread::spawn(move || {
             crate::parallel::background_thread();
             prepare_town(&plan2, &|_, _| 0.0, look, true)

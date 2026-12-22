@@ -132,6 +132,7 @@ VARIANTS: list[Launch] = [
     Launch("zfight: the fixed yard", "zfight", {"ENGINE_ZFIGHT_FIXED": "1"}),
     Launch("buildings: find z-fighting (magenta posts)", "buildings", {"ENGINE_ZFIGHT": "1"}),
     Launch("interiors: find z-fighting (magenta posts)", "interiors", {"ENGINE_ZFIGHT": "100"}),
+    Launch("village: find what hangs in the air (cyan posts)", "village", {"ENGINE_FLOATING": "1"}),
 ]
 
 

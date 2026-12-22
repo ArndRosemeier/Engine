@@ -7,6 +7,18 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.457 (2026-12-22)
+
+- Finds things that hang in the air: run any app with ENGINE_FLOATING=1 and what touches neither the ground nor anything standing on it gets a cyan post and a line in the console (also World::find_floating and FloatCheck for tests).
+
+## 0.456 (2026-12-22)
+
+- Distances over the ground and headings have one home, engine::flat, which takes feet, map points and vectors alike, and turns points by a heading; writing them out by hand, or a random number step, stops the build
+
+## 0.455 (2026-12-22)
+
+- Colours, easing curves, short turns and name hashes have one home, and a second copy stops the build with what to use instead (engine_seams)
+
 ## 0.454 (2026-12-21)
 
 - Cave walls and floors can use different materials in different rooms, even at different depths under the same hill.

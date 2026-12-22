@@ -7,6 +7,7 @@
 //! Controls: Space turns the shafts on and off, Up/Down make them stronger
 //! or weaker. `ENGINE_SHAFTS=<strength>` starts with another strength
 //! (0 off).
+use engine::flat;
 use engine::prelude::*;
 
 /// The middle of the court the beams fall into; the camera stands off to
@@ -16,7 +17,7 @@ const COURT: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 /// The sun's compass direction as a yaw (0 faces +Z, 90 faces +X).
 fn sun_yaw(sky: &PhysicalSky) -> f32 {
     let sun = sky.sun();
-    sun.x.atan2(sun.z).to_degrees()
+    flat::yaw_of(sun)
 }
 
 /// A point `ahead` metres towards `yaw` and `side` metres to its right.

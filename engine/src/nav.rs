@@ -18,8 +18,10 @@
 //! adding or removing fixed bodies, call [`World::rebuild_nav_area`].
 
 use super::{EntityId, World};
+use crate::angle::wrap_deg;
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::HashMap;
+use crate::flat;
 use crate::mesh::Mesh;
 use crate::physics::PhysicsGround;
 use glam::Vec3;
@@ -792,10 +794,6 @@ impl std::fmt::Debug for NavState {
     }
 }
 
-fn wrap_deg(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
-}
-
 impl World {
     fn nav_sampler(&self) -> Sampler<'_> {
         Sampler {
@@ -993,7 +991,7 @@ impl World {
             next: 0,
             status: NavStatus::Idle,
             speed: 0.0,
-            yaw: fwd.x.atan2(fwd.z).to_degrees(),
+            yaw: flat::yaw_of(fwd),
             scale: m.x_axis.truncate().length().max(1e-4),
             planned_rev: 0,
             stuck: 0.0,
@@ -1141,7 +1139,7 @@ impl World {
             let mut yaw = a.yaw;
             let mut target_speed = 0.0;
             if want != Vec3::ZERO && !arrived {
-                let goal_yaw = want.x.atan2(want.z).to_degrees();
+                let goal_yaw = flat::yaw_of(want);
                 let diff = wrap_deg(goal_yaw - yaw);
                 let turn = cfg.turn_speed_deg * dt;
                 yaw = wrap_deg(yaw + diff.clamp(-turn, turn));

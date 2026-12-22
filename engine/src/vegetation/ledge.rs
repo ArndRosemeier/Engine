@@ -22,6 +22,7 @@
 //! # Ok(()) }
 //! ```
 
+use crate::ease::smoothstep as smooth;
 use glam::Vec3;
 
 use super::rng::{noise2, Rng};
@@ -271,11 +272,6 @@ impl LedgeGrowth {
             far: level(true)?,
         })
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn scaled(c: Color, k: f32) -> Color {

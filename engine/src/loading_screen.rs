@@ -214,6 +214,7 @@ impl LoadingThread {
         let skin = screen.skin.detached();
         let clear = screen.clear;
         let s = Arc::clone(&shared);
+        // seam-ok: draws while the main thread is busy, at the frame's priority
         let handle = std::thread::Builder::new()
             .name("engine loading screen".into())
             .spawn(move || run(gpu, s, paint, skin, clear, time))?;

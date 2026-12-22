@@ -484,17 +484,8 @@ pub fn unknown_names() -> Vec<String> {
 
 /// `#rrggbb` or `#rrggbbaa`.
 pub(crate) fn parse_hex(s: &str) -> Option<Rgbaf> {
-    let h = s.strip_prefix('#')?;
-    let byte = |i: usize| {
-        u8::from_str_radix(h.get(i..i + 2)?, 16)
-            .ok()
-            .map(|b| b as f32 / 255.0)
-    };
-    match h.len() {
-        6 => Some([byte(0)?, byte(2)?, byte(4)?, 1.0]),
-        8 => Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?]),
-        _ => None,
-    }
+    let bytes = crate::srgb::parse_rgba(s).ok()?;
+    Some(bytes.map(|b| b as f32 / 255.0))
 }
 
 /// A colour: `#hex`, a palette name, either with `@alpha` (0..1) after it.

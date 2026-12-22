@@ -16,6 +16,7 @@
 //! floor (`floor_y`); (0, 0) is the footprint's middle, the door in the front
 //! wall (b = -hb) at a = 0.
 
+use crate::flat;
 use std::f64::consts::PI;
 
 use super::building::{
@@ -361,7 +362,7 @@ impl Reach {
         let mut end = None;
         while let Some(c) = q.pop_front() {
             let [a, b] = mid(c);
-            if (a - to[0]).hypot(b - to[1]) <= near {
+            if flat::dist([a, b], to) <= near {
                 end = Some(c);
                 break;
             }
@@ -2312,7 +2313,7 @@ fn blotch(p: [f64; 3], seed: u32) -> f64 {
     };
     let f = p.map(f64::floor);
     let [i, j, k] = f.map(|v| v as i64);
-    let t = [p[0] - f[0], p[1] - f[1], p[2] - f[2]].map(|v| v * v * (3.0 - 2.0 * v));
+    let t = [p[0] - f[0], p[1] - f[1], p[2] - f[2]].map(crate::ease::s_curve::<f64>);
     let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
     let mut ys = [0.0; 2];
     for (dk, y) in ys.iter_mut().enumerate() {
@@ -2352,7 +2353,7 @@ fn grime(
         // Soot: densest straight above the fire, spreading under the ceiling.
         let mut soot: f64 = 0.0;
         for f in fires {
-            let d = (a - f[0]).hypot(bb - f[1]);
+            let d = flat::dist([a, bb], [f[0], f[1]]);
             let up = ((y - f[2]) / (st.height - f[2]).max(0.5)).clamp(0.0, 1.0);
             let reach = 1.6 + 3.0 * up;
             soot = soot.max((-(d / reach).powi(2)).exp() * (0.25 + 0.75 * up));
@@ -2366,10 +2367,7 @@ fn grime(
             let big = blotch([a * 0.55, y * 0.7, bb * 0.55], b.seed ^ 0x9a1e);
             let small = blotch([a * 1.9, y * 2.3, bb * 1.9], b.seed ^ 0x51c3);
             // Patches, not a haze: the wash is worn through in places.
-            let patch = |v: f64, lo: f64, hi: f64| {
-                let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            };
+            let patch = |v: f64, lo: f64, hi: f64| crate::ease::smoothstep(lo, hi, v);
             k *= 1.0 - amount * (0.4 * patch(big, 0.35, 0.75) + 0.14 * patch(small, 0.3, 0.8));
             // A dirty foot where boots and brooms reach, a damp line above it.
             k *= 1.0 - 0.32 * amount * (1.0 - y / 0.9).clamp(0.0, 1.0).powf(0.7);
@@ -5347,7 +5345,7 @@ impl InteriorFloor {
     }
 
     fn clear(&self, p: [f64; 2], q: [f64; 2]) -> bool {
-        let len = (q[0] - p[0]).hypot(q[1] - p[1]);
+        let len = flat::dist(q, p);
         let n = (len / 0.1).ceil().max(1.0) as usize;
         (0..=n).all(|k| {
             let t = k as f64 / n as f64;
@@ -5379,7 +5377,7 @@ impl InteriorFloor {
         }
         out.push(pts[pts.len() - 1]);
         out.push(to);
-        out.dedup_by(|x, y| (x[0] - y[0]).hypot(x[1] - y[1]) < 1e-6);
+        out.dedup_by(|x, y| flat::dist(*x, *y) < 1e-6);
         Some(out)
     }
 }

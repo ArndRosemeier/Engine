@@ -29,9 +29,11 @@
 //! # Ok(()) }
 //! ```
 
+use crate::angle::wrap_deg as wrap180;
 use crate::anim::{globals_from_locals, sample_locals, AnimatedModel};
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::place::Place;
 use crate::world::World;
 use glam::{Vec2, Vec3};
@@ -876,7 +878,7 @@ impl Herds {
                     Act::Watch { from } => {
                         b.speed = 0.0;
                         let d = from - b.at;
-                        let want = d.x.atan2(d.y).to_degrees();
+                        let want = flat::yaw_of(d);
                         let turn = k.animal.turn_dps * 1.5 * dt;
                         b.yaw = wrap360(b.yaw + wrap180(want - b.yaw).clamp(-turn, turn));
                     }
@@ -1210,7 +1212,7 @@ fn step_walk(
         stop(h, b, k);
         return;
     }
-    let want = d.x.atan2(d.y).to_degrees();
+    let want = flat::yaw_of(d);
     let diff = wrap180(want - b.yaw);
     let turn = a.turn_dps * dt;
     b.yaw = wrap360(b.yaw + diff.clamp(-turn, turn));
@@ -1269,7 +1271,7 @@ fn step_flee(h: &mut HerdState, b: &mut Beast, k: &Kind, from: Vec2, left_m: f32
         b.yaw.to_radians().sin(),
         b.yaw.to_radians().cos(),
     ));
-    let want = away.x.atan2(away.y).to_degrees();
+    let want = flat::yaw_of(away);
     let diff = wrap180(want - b.yaw);
     // Wheels round fast: three times its walking turn.
     let turn = a.turn_dps * 3.0 * dt;
@@ -1453,10 +1455,6 @@ fn pick(n: usize, rng: &mut u64) -> usize {
     ((unit(rng) * n as f32) as usize).min(n.saturating_sub(1))
 }
 
-fn wrap180(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
-}
-
 fn wrap360(a: f32) -> f32 {
     a.rem_euclid(360.0)
 }
@@ -1569,6 +1567,7 @@ mod tests {
     #[ignore = "full"]
     fn a_far_model_made_ahead_is_the_one_drawn() {
         // Made on another thread, as a game's loader would.
+        // seam-ok: a test's own thread
         let animal = std::thread::spawn(|| {
             Animal::new("deer", character(), "idle", "walk")
                 .walk_speed(1.2)
@@ -1708,7 +1707,7 @@ mod probe {
     #[test]
     #[ignore = "full"]
     fn herd_probe() {
-        let Ok(dir) = std::env::var("HERD_PROBE") else {
+        let Some(dir) = crate::env::path("HERD_PROBE") else {
             return;
         };
         let mut files: Vec<_> = std::fs::read_dir(&dir)

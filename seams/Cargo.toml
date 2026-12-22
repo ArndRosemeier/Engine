@@ -1,0 +1,12 @@
+[package]
+name = "engine_seams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "A build step that refuses to compile a second copy of something that has one home"
+
+[lints]
+workspace = true
+
+[dependencies]

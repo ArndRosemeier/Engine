@@ -1,4 +1,5 @@
 use crate::error::{EngineError, EngineResult};
+use crate::srgb::{self, Srgb};
 use glam::{Vec3, Vec4};
 
 /// A colour in **linear** RGBA, 0..1 (`a = 1` is fully opaque).
@@ -109,6 +110,13 @@ impl Color {
     }
 }
 
+impl From<Srgb> for Color {
+    fn from(c: Srgb) -> Self {
+        let [r, g, b] = c.0;
+        Self::rgb(r, g, b)
+    }
+}
+
 impl From<Color> for Vec3 {
     fn from(c: Color) -> Self {
         c.to_vec3()
@@ -123,12 +131,7 @@ impl From<Color> for Vec4 {
 
 /// The sRGB transfer curve, byte in, linear out.
 pub(crate) fn srgb_to_linear(c: u8) -> f32 {
-    let s = c as f32 / 255.0;
-    if s <= 0.04045 {
-        s / 12.92
-    } else {
-        ((s + 0.055) / 1.055).powf(2.4)
-    }
+    srgb::to_linear(c as f32 / 255.0)
 }
 
 /// The sRGB transfer curve, linear in, byte out: looked up ([`ToSrgb`]),
@@ -180,13 +183,7 @@ impl ToSrgb {
 
 /// The curve itself.
 fn srgb_curve(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round() as u8
+    (srgb::from_linear(c.clamp(0.0, 1.0)) * 255.0).round() as u8
 }
 
 /// Shorthand for [`Color::rgb`].

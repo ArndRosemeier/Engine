@@ -62,13 +62,12 @@ fn cache_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir));
     }
     let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        crate::env::path("LOCALAPPDATA")
     } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Caches"))
+        crate::env::path("HOME").map(|h| h.join("Library/Caches"))
     } else {
-        std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        crate::env::path("XDG_CACHE_HOME")
+            .or_else(|| crate::env::path("HOME").map(|h| h.join(".cache")))
     }?;
     let engine = if cfg!(windows) { "Engine" } else { "engine" };
     Some(base.join(engine).join("pipelines"))

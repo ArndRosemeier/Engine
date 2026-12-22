@@ -10,3 +10,7 @@ workspace = true
 
 [dependencies]
 glam.workspace = true
+serde.workspace = true
+
+[build-dependencies]
+engine_seams.workspace = true

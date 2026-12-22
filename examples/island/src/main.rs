@@ -11,6 +11,7 @@
 //! `ENGINE_ISLAND_VIEW=landing|hill|sea|above` picks a starting view,
 //! `ENGINE_SKY_HOUR=17.5` the time of day.
 use engine::advanced::Volume;
+use engine::flat;
 use engine::prelude::*;
 use engine::water::{Sea, Swell, Swimmer, WaterLook};
 use glam::{Vec2, Vec3};
@@ -202,7 +203,7 @@ fn view(island: &Island, name: &str) -> (Vec3, f32, f32) {
             // Above the wood on the hill, looking down to the landing.
             let eye = Vec3::new(CENTER.x, island.ground(CENTER.x, CENTER.y) + 28.0, CENTER.y);
             let to = island.ring_point(LANDING, 0.0) - eye;
-            (eye, to.x.atan2(to.z).to_degrees(), -14.0)
+            (eye, flat::yaw_of(to), -14.0)
         }
         "sea" => (Vec3::new(-40.0, 30.0, 20.0), 50.0, -12.0),
         // High above the sea, where the simulated square meets the open sea.
@@ -211,7 +212,7 @@ fn view(island: &Island, name: &str) -> (Vec3, f32, f32) {
             // At the landing, looking along the beach and out to sea.
             let eye = island.ring_point(LANDING, 5.0) + Vec3::Y * 1.8;
             let to = island.ring_point(LANDING - 0.45, -14.0) - eye;
-            (eye, to.x.atan2(to.z).to_degrees(), -7.0)
+            (eye, flat::yaw_of(to), -7.0)
         }
     }
 }
@@ -238,7 +239,7 @@ impl Walk {
         let here = island.ring_point(self.angle, Self::INLAND);
         let ahead = island.ring_point(self.angle + self.dir * 0.02, Self::INLAND);
         let dir = ahead - here;
-        Place::at(here.x, here.y, here.z)?.yaw_deg(dir.x.atan2(dir.z).to_degrees())
+        Place::at(here.x, here.y, here.z)?.yaw_deg(flat::yaw_of(dir))
     }
 }
 

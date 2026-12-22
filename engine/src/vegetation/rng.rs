@@ -11,14 +11,7 @@ pub(crate) fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
 
 pub(crate) use crate::rng::unit_of_u32 as hash_to_float;
 
-fn hash_str(seed: u64, s: &str) -> u64 {
-    let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
-    for b in s.bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
+use crate::rng::name_hash as hash_str;
 
 /// SplitMix64 stream with labelled forks, so adding draws in one part of the
 /// generator leaves the others unchanged.

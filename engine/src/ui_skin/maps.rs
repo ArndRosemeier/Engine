@@ -78,12 +78,11 @@ impl SkinUi<'_> {
         let xf = Xf::translate(center.x, center.y);
         let g = paint::disc(Pos2::ZERO, radius, self.px(xf));
         let sx = self.to_screen(xf);
-        let (s, c) = turn_deg.to_radians().sin_cos();
+        let turn = crate::flat::Turn::deg(turn_deg);
         let mut m = Mesh::with_texture(tex);
         for (p, &cov) in g.pts.iter().zip(&g.cov) {
             // The texture turns the other way round, so the view turns `turn_deg`.
-            let (x, y) = (p.x / radius, p.y / radius);
-            let (u, v) = (x * c + y * s, -x * s + y * c);
+            let [u, v] = turn.to_world([p.x / radius, p.y / radius]);
             m.vertices.push(Vertex {
                 pos: sx.apply(*p),
                 uv: pos2(uv_center.x + u * uv_radius.x, uv_center.y + v * uv_radius.y),

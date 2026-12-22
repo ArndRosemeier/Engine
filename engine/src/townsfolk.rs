@@ -34,6 +34,7 @@ use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
 use crate::fast_map::HashMap;
+use crate::flat;
 use crate::place::Place;
 use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife, Way};
 use crate::settlement::rng::{hash32, hash_to_float};
@@ -362,9 +363,8 @@ impl Townsfolk {
                     if !take() {
                         continue;
                     }
-                    let walk_h = |a: [f64; 2], b: [f64; 2]| {
-                        (a[0] - b[0]).hypot(a[1] - b[1]) * DETOUR / speed / hour_s
-                    };
+                    let walk_h =
+                        |a: [f64; 2], b: [f64; 2]| flat::dist(a, b) * DETOUR / speed / hour_s;
                     p.day = Some((day, life.day(r, day, &walk_h)));
                     p.path = None;
                 }
@@ -416,8 +416,7 @@ impl Townsfolk {
                                     (w[n - 1][1] - w[n - 2][1]).atan2(w[n - 1][0] - w[n - 2][0]);
                                 let a = plan_yaw_deg(came);
                                 let t = (since / TURN_S).clamp(0.0, 1.0) as f32;
-                                let diff = (yaw - a + 540.0).rem_euclid(360.0) - 180.0;
-                                yaw = a + diff * t;
+                                yaw = a + crate::angle::turn_deg(a, yaw) * t;
                             }
                         }
                         let pose = kind.poses.get(s.pose).map(String::as_str);

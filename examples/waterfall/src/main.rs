@@ -1,5 +1,6 @@
 //! Waterfall studies. Keys 1–5 change view. WASD to fly, right mouse to look.
 mod gorge;
+use engine::flat;
 use gorge::DISTANCE;
 
 use engine::{parallel::Job, prelude::*};
@@ -40,7 +41,7 @@ const VIEWS: [(&str, Key, Vec3, Vec3); 5] = [
 fn camera(i: usize) -> FlyCamera {
     let (_, _, p, target) = VIEWS[i];
     let d = (target - p).normalize();
-    FlyCamera::new(p, d.x.atan2(d.z).to_degrees(), d.y.asin().to_degrees()).with_speed(12.)
+    FlyCamera::new(p, flat::yaw_of(d), d.y.asin().to_degrees()).with_speed(12.)
 }
 
 fn main() -> EngineResult<()> {

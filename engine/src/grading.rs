@@ -90,7 +90,7 @@ impl ColorMix {
     pub fn at(&self, hue_deg: f32) -> (f32, f32) {
         let (mut sum, mut s, mut h) = (0.0, 0.0, 0.0);
         for (i, (_, centre)) in COLOR_MIX_HUES.iter().enumerate() {
-            let d = (hue_deg - centre + 540.0).rem_euclid(360.0) - 180.0;
+            let d = crate::angle::turn_deg(*centre, hue_deg);
             let x = (d / 55.0).clamp(-1.0, 1.0);
             let w = (x * std::f32::consts::FRAC_PI_2).cos().powi(2);
             sum += w;
@@ -360,8 +360,7 @@ impl FogVolume {
         if self.blend_m <= 0.0 {
             return 1.0;
         }
-        let t = (inside / self.blend_m).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
+        crate::ease::ease(inside / self.blend_m)
     }
 }
 

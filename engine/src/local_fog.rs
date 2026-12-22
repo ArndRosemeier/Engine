@@ -257,9 +257,8 @@ impl LocalFog {
     /// `p` in the box's own frame (centre at the origin, unturned).
     pub fn local(&self, p: Vec3) -> Vec3 {
         let o = p - self.center;
-        let (s, c) = self.yaw_deg.to_radians().sin_cos();
-        // Yaw turns +Z toward +X; undo it.
-        Vec3::new(o.x * c - o.z * s, o.y, o.x * s + o.z * c)
+        let [x, z] = crate::flat::Turn::deg(self.yaw_deg).to_own(o);
+        Vec3::new(x, o.y, z)
     }
 
     pub fn validate(&self) -> EngineResult<()> {

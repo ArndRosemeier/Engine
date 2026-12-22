@@ -97,6 +97,7 @@ impl Tessellator {
         let (shapes, todo) = std::sync::mpsc::channel::<TessellateJob>();
         let busy = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let idle = busy.clone();
+        // seam-ok: frame work, at the frame's priority
         std::thread::Builder::new()
             .name("ui tessellate".into())
             .spawn(move || {

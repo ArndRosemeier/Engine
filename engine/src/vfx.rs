@@ -1,5 +1,7 @@
 //! Gameplay-agnostic, lifecycle-owned procedural visual effects.
+use crate::ease::ease as smooth;
 use crate::fast_map::HashMap;
+use crate::flat;
 use crate::{
     Color, EmitterId, EngineError, EngineResult, EntityId, Mesh, ParticleBlend, ParticleEmitter,
     ParticleForce, ParticleMode, ParticleShape, ParticleSilhouette, Place, RibbonId, RibbonProfile,
@@ -433,10 +435,6 @@ fn animate(l: &MeshLayer, t: f32) -> (Vec3, f32, f32) {
         ),
     }
 }
-fn smooth(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
 
 fn add_mesh(
     world: &mut World,
@@ -633,7 +631,7 @@ fn build_recipe(world: &mut World, s: EffectSpec, e: &mut ActiveEffect) -> Engin
             }
         }
         Delivery::Cone => {
-            let yaw = direction.x.atan2(direction.z).to_degrees();
+            let yaw = flat::yaw_of(direction);
             add_mesh(
                 world,
                 e,
