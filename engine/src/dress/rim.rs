@@ -101,6 +101,33 @@ impl Joined {
         at
     }
 
+    /// Lays moved points back on the cloth as it was: on the plane of the
+    /// triangle at that point that they lie over, or lie beside the least.
+    fn lay_on(&self, at: &mut [Vec3], indices: &[u32]) {
+        let mut best = vec![(f64::NEG_INFINITY, Vec3::ZERO); at.len()];
+        for triangle in indices.chunks_exact(3) {
+            let c = self.corners(triangle);
+            let p = c.map(|i| self.at[i as usize]);
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+            for i in c
+                .map(|i| i as usize)
+                .into_iter()
+                .filter(|&i| at[i] != self.at[i])
+            {
+                let inside =
+                    shares(at[i], p).map_or(f64::NEG_INFINITY, |s| s[0].min(s[1]).min(s[2]));
+                if inside > best[i].0 {
+                    best[i] = (inside, at[i] - n * (at[i] - p[0]).dot(n));
+                }
+            }
+        }
+        for (to, (inside, laid)) in at.iter_mut().zip(best) {
+            if inside > f64::NEG_INFINITY {
+                *to = laid;
+            }
+        }
+    }
+
     /// Puts points back whose move would squeeze a triangle or turn it over.
     fn keep_shape(&self, at: &mut [Vec3], indices: &[u32]) {
         let face = |at: &[Vec3], c: [u32; 3]| {
@@ -131,12 +158,14 @@ impl Joined {
 
 /// Lays the open rims of a garment (hem, neck, cuffs, a belt's edges) even:
 /// teeth of single triangles come off, and what is left of a zigzag is
-/// drawn straight. The texture stays where it was on the cloth. A rim that
+/// drawn straight, on the cloth's own surface: it neither sinks into what lies
+/// under it nor stands off. The texture stays where it was. A rim that
 /// is even already stays as it is but for a few millimetres. Call it once,
 /// before the garment is put on ([`super::Garment`]), and only on cloth: the
 /// corners of a cut panel or a buckle get rounded too.
 pub fn even_rims(mesh: &mut SkinMesh) {
     let mut indices = mesh.indices.to_vec();
+    let whole = indices.clone();
     let mut net = joined(&mesh.positions, &indices);
     if net.rim.iter().all(Option::is_none) {
         return;
@@ -159,6 +188,7 @@ pub fn even_rims(mesh: &mut SkinMesh) {
         net.find_rim(&indices);
     }
     let mut at = net.evened();
+    net.lay_on(&mut at, &whole);
     net.keep_shape(&mut at, &indices);
 
     let old = mesh.positions.to_vec();
@@ -242,6 +272,11 @@ mod tests {
                 assert_eq!(now, old, "only the rim moves");
             }
             // The pattern stays where it was on the cloth.
+            let round = now.with_y(0.0).length();
+            assert!(
+                (0.185..0.215).contains(&round),
+                "the hem left the tube: {round}"
+            );
             assert!((mesh.uvs[i as usize][1] - now.y).abs() < 0.003);
             moved += (now != old) as u32;
         }

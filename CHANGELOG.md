@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.469 (2026-12-22)
+
+- Evened garment edges stay on the cloth's own surface, so a cuff no longer sinks into the glove under it
+
 ## 0.468 (2026-12-22)
 
 - Garment edges no longer end in a zigzag: dress::even_rims lays hems, collars and belts even
