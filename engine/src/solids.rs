@@ -129,7 +129,7 @@ impl Solid {
                 half,
                 yaw_deg,
             } => {
-                let (s, c) = yaw_deg.to_radians().sin_cos();
+                let [s, c] = crate::flat::toward(yaw_deg);
                 let ex = (half.x * c).abs() + (half.z * s).abs();
                 let ez = (half.x * s).abs() + (half.z * c).abs();
                 let m = Vec2::new(center.x, center.z);
@@ -169,7 +169,7 @@ impl Solid {
                 yaw_deg,
             } => {
                 // Into the box's own frame: x along its X, y along its Z.
-                let (s, co) = yaw_deg.to_radians().sin_cos();
+                let [s, co] = crate::flat::toward(yaw_deg);
                 let (ax, az) = (Vec2::new(co, -s), Vec2::new(s, co));
                 let d = c - Vec2::new(center.x, center.z);
                 let local = Vec2::new(d.dot(ax), d.dot(az));
@@ -248,7 +248,7 @@ impl StoredSolid {
                 half,
                 yaw_deg,
             } => {
-                let (s, c) = yaw_deg.to_radians().sin_cos();
+                let [s, c] = crate::flat::toward(yaw_deg);
                 let ex = (half.x * c).abs() + (half.z * s).abs();
                 let ez = (half.x * s).abs() + (half.z * c).abs();
                 let m = Vec2::new(center.x, center.z);
