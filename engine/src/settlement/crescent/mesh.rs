@@ -14,6 +14,8 @@ fn cut(m: &mut BuildingMesh, across: &mut Vec<f32>, i: u32, j: u32, x: f32) -> u
     }
     m.uv.push(Vec2::from(m.uv[a]).lerp(m.uv[b].into(), t).to_array());
     m.mat.push(m.mat[a]);
+    #[cfg(test)]
+    m.drawn_at.push(m.drawn_at[a]);
     m.tint.push(std::array::from_fn(|k| {
         let start = m.tint[a][k] as f32;
         (start + (m.tint[b][k] as f32 - start) * t).round() as u8
