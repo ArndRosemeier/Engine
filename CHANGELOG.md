@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.459 (2026-12-22)
+
+- Loading and streaming take less time with the same picture: smaller texture sizes are made two to three times faster, dressing a character looks at fewer triangles, echo rays and town planning ask for less, and lookup tables use a quicker hasher (`fast_map`, now the only one the workspace accepts).
+- Loading work on all cores (`parallel::on_background_threads`) has threads of its own, so the land keeps streaming beside it. `WorldStream::survey` times and fingerprints the land a generator makes.
+- The triangles of solid meshes on streamed tiles are sorted on the worker, not on the main thread when the tile arrives. `SolidMesh` with `BodyShape::Solid` does the same for any prepared mesh.
+
 ## 0.458 (2026-12-22)
 
 - The build guard also knows the other way of writing a short turn, and offers a game the engine's own seams for threads and switches (engine_seams::PROGRAM)
