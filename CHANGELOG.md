@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.468 (2026-12-22)
+
+- Garment edges no longer end in a zigzag: dress::even_rims lays hems, collars and belts even
+
 ## 0.467 (2026-12-22)
 
 - Less work per frame: sets of models with several levels of detail are looked at again only once an eye has gone far enough to change one, UI shapes take their memory once, a character told to look at nothing costs nothing
