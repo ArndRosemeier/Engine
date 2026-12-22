@@ -41,14 +41,23 @@ fn cloud_remap(v: f32, lo: f32, hi: f32) -> f32 {
 
 fn cloud_shape(p: vec3<f32>, hf: f32, detail: bool, size: f32, drift: vec2<f32>,
         cover_in: f32, erode_amt: f32) -> f32 {
+    // Cumulus: flat bases, rounded towers that narrow towards the top.
+    let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
+    // The noise is 1 at most and the weather adds 0.35 at most: where even
+    // that leaves no cloud, the reads that could only say so are saved.
+    let bare = 1.0 - clamp(cover_in + 0.35, 0.0, 1.0);
+    if grad <= bare {
+        return 0.0;
+    }
     let period = size * 8.0;
     let uvw = (p + vec3<f32>(drift.x, 0.0, drift.y)) / period;
     let base = textureSampleLevel(cloud_tex, cloud_smp, uvw * vec3<f32>(1.0, 2.0, 1.0), 0.0).r;
+    if base * grad <= bare {
+        return 0.0;
+    }
     // Weather: a slow, wide pattern of more and less cloud.
     let wide = textureSampleLevel(cloud_tex, cloud_smp, uvw * 0.21 + vec3<f32>(0.37, 0.11, 0.73), 0.0).g;
     let cover = clamp(cover_in + (wide - 0.5) * 0.7, 0.0, 1.0);
-    // Cumulus: flat bases, rounded towers that narrow towards the top.
-    let grad = smoothstep(0.0, 0.07, hf) * (1.0 - smoothstep(0.3, 1.0, hf));
     var d = cloud_remap(base * grad, 1.0 - cover, 1.0) * cover;
     if detail && d > 0.002 {
         let w = textureSampleLevel(cloud_tex, cloud_smp, uvw * 4.7, 0.0).gba;
@@ -247,13 +256,116 @@ fn pass_shader() -> String {
     format!("{PASS_WGSL}\n{CLOUD_DENSITY_WGSL}")
 }
 
-/// The pass that draws the cloud shadow map.
+/// The frames a new map is drawn over, a band of rows in each.
+const BANDS: u32 = 8;
+/// Metres the wanted map may lie beside the shown one (a camera that jumps
+/// goes farther): the readers fade the map out over its last 1280 m.
+const MAX_LAG_M: f32 = 640.0;
+/// How far the light may have turned and the weather changed since the shown
+/// map was drawn (radians, and shares of cover and density).
+const MAX_TURN: f32 = 0.005;
+const MAX_WEATHER: f32 = 0.02;
+
+/// What a map is drawn from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Drawing {
+    /// The map's corner in the clouds' own frame, which the wind carries:
+    /// there the clouds stand still, so a map stays right while they drift.
+    corner: [f32; 2],
+    /// The shell (bottom, top), one cloud's size, edge detail.
+    shell: [f32; 4],
+    /// Cover and density.
+    weather: [f32; 2],
+    light: Vec3,
+}
+
+impl Drawing {
+    fn of(vw: &View, p: &CloudPlacement, drift: [f32; 2]) -> Option<Self> {
+        let (clouds, sky) = (vw.volumetric_clouds()?, vw.physical_sky()?);
+        let texel = MAP_EXTENT_M / MAP_SIZE as f32;
+        let snap = |v: f32| (v / texel).round() * texel;
+        Some(Self {
+            corner: [
+                snap(p.origin_xz[0] + drift[0]),
+                snap(p.origin_xz[1] + drift[1]),
+            ],
+            shell: [p.bottom, p.top, clouds.size_m, clouds.detail],
+            weather: [sky.weather.cover, sky.weather.density],
+            light: p.light,
+        })
+    }
+
+    /// Whether this map still does where `want` is wanted.
+    fn serves(&self, want: &Self) -> bool {
+        let near = |a: f32, b: f32, most: f32| (a - b).abs() <= most;
+        self.shell == want.shell
+            && near(self.corner[0], want.corner[0], MAX_LAG_M)
+            && near(self.corner[1], want.corner[1], MAX_LAG_M)
+            && near(self.weather[0], want.weather[0], MAX_WEATHER)
+            && near(self.weather[1], want.weather[1], MAX_WEATHER)
+            && self.light.distance(want.light) <= MAX_TURN
+    }
+}
+
+/// What this frame draws of the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// The shown map is as wanted.
+    Rest,
+    /// All of it at once: the first one, and after a jump.
+    Whole,
+    /// One band of the next map; after the last one it is the shown map.
+    Band(u32),
+}
+
+/// Which map is shown and which one is on its way.
+#[derive(Debug, Default)]
+struct Schedule {
+    shown: Option<Drawing>,
+    /// The next map and the bands of it that are drawn.
+    next: Option<(Drawing, u32)>,
+}
+
+impl Schedule {
+    fn step(&mut self, want: Drawing) -> Step {
+        let Some(shown) = self.shown.filter(|s| s.serves(&want)) else {
+            *self = Self {
+                shown: Some(want),
+                next: None,
+            };
+            return Step::Whole;
+        };
+        if self.next.is_none() && shown == want {
+            return Step::Rest;
+        }
+        let (next, band) = self.next.unwrap_or((want, 0));
+        if band + 1 == BANDS {
+            self.shown = Some(next);
+            self.next = None;
+        } else {
+            self.next = Some((next, band + 1));
+        }
+        Step::Band(band)
+    }
+}
+
+/// The pass that draws the cloud shadow map. The clouds only drift, so a map
+/// is moved along with the wind and drawn anew a band a frame (see
+/// [`Schedule`]): 16 steps for each of a million texels cost as much as a
+/// shadow cascade.
 pub struct CloudShadowPass {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     /// Made once the sky has made the cloud noise.
     bind: Option<wgpu::BindGroup>,
+    schedule: Schedule,
+    /// This frame's work and what it draws from.
+    now: Option<(Step, Drawing)>,
+    /// Where the shown map lies this frame.
+    placed: Option<CloudPlacement>,
+    /// The next map while its bands are drawn.
+    next: Option<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 impl CloudShadowPass {
@@ -318,32 +430,60 @@ impl CloudShadowPass {
             layout,
             uniform,
             bind: None,
+            schedule: Schedule::default(),
+            now: None,
+            placed: None,
+            next: None,
         }
     }
 
-    /// Draw this frame's map into `target` when the clouds cast one.
-    /// `noise` is the sky's cloud noise volume (None until it is made).
+    /// Settle what this frame draws and where its map lies, before anything
+    /// that reads the map is written. `eye` is the main camera's.
+    pub fn begin_frame(&mut self, vw: &View, eye: Vec3) {
+        (self.now, self.placed) = (None, None);
+        let Some((want, clouds)) = placement(vw, eye).zip(vw.volumetric_clouds()) else {
+            self.schedule = Schedule::default();
+            return;
+        };
+        let drift = cloud_drift(vw, &clouds, vw.time());
+        let Some(drawing) = Drawing::of(vw, &want, drift) else {
+            return;
+        };
+        let next = self.schedule.next.map_or(drawing, |(d, _)| d);
+        let step = self.schedule.step(drawing);
+        self.now = Some((step, if step == Step::Whole { drawing } else { next }));
+        self.placed = self.schedule.shown.map(|shown| CloudPlacement {
+            origin_xz: [shown.corner[0] - drift[0], shown.corner[1] - drift[1]],
+            ..want
+        });
+    }
+
+    /// Where the map lies this frame, None when nothing casts one.
+    pub fn placed(&self) -> Option<&CloudPlacement> {
+        self.placed.as_ref()
+    }
+
+    /// Draw this frame's share of the map (see [`Self::begin_frame`]). `noise` is the sky's cloud noise volume (None until it is made).
     #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        vw: &View,
-        eye: Vec3,
         noise: Option<(&wgpu::TextureView, &wgpu::Sampler)>,
-        target: &wgpu::TextureView,
+        (map, target): (&wgpu::Texture, &wgpu::TextureView),
     ) {
-        let (Some(p), Some(clouds), Some(sky)) = (
-            placement(vw, eye),
-            vw.volumetric_clouds(),
-            vw.physical_sky(),
-        ) else {
+        let Some((step, drawing)) = self.now else {
             return;
         };
         let Some((noise, sampler)) = noise else {
+            // Nothing can be drawn yet: begin again with the noise.
+            self.schedule = Schedule::default();
             return;
         };
+        if step == Step::Rest {
+            return;
+        }
         if self.bind.is_none() {
             self.bind = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("cloud-shadow-bind"),
@@ -364,21 +504,52 @@ impl CloudShadowPass {
                 ],
             }));
         }
-        let drift = cloud_drift(vw, &clouds, vw.time());
         let u = PassUniforms {
-            shell: [p.bottom, p.top, clouds.size_m, clouds.detail],
-            drift: [drift[0], drift[1], sky.weather.cover, sky.weather.density],
-            map: [p.origin_xz[0], p.origin_xz[1], p.extent, MAP_SIZE as f32],
-            light: [p.light.x, p.light.y, p.light.z, STEPS as f32],
+            shell: drawing.shell,
+            drift: [0.0, 0.0, drawing.weather[0], drawing.weather[1]],
+            map: [
+                drawing.corner[0],
+                drawing.corner[1],
+                MAP_EXTENT_M,
+                MAP_SIZE as f32,
+            ],
+            light: [
+                drawing.light.x,
+                drawing.light.y,
+                drawing.light.z,
+                STEPS as f32,
+            ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
+        let Step::Band(band) = step else {
+            self.draw_rows(encoder, target, 0..MAP_SIZE);
+            return;
+        };
+        let (texture, view) = self.next.get_or_insert_with(|| create_map(device)).clone();
+        let rows = MAP_SIZE / BANDS;
+        self.draw_rows(encoder, &view, band * rows..(band + 1) * rows);
+        if band + 1 == BANDS {
+            encoder.copy_texture_to_texture(
+                texture.as_image_copy(),
+                map.as_image_copy(),
+                texture.size(),
+            );
+        }
+    }
+
+    fn draw_rows(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        rows: std::ops::Range<u32>,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cloud-shadow-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
+                    load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -388,6 +559,7 @@ impl CloudShadowPass {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, self.bind.as_ref(), &[]);
+        pass.set_scissor_rect(0, rows.start, MAP_SIZE, rows.end - rows.start);
         pass.draw(0..3, 0..1);
     }
 }
@@ -411,7 +583,10 @@ pub fn create_map(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: MAP_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
@@ -436,6 +611,29 @@ mod tests {
     #[ignore = "full"]
     fn the_cloud_shadow_pass_validates() {
         crate::render::assert_valid_wgsl(&pass_shader());
+    }
+
+    #[test]
+    fn a_new_cloud_map_comes_in_bands_and_a_jump_draws_it_at_once() {
+        let at = |x: f32, turn: f32| Drawing {
+            corner: [x, 0.0],
+            shell: [1500.0, 3100.0, 1200.0, 0.45],
+            weather: [0.5, 0.5],
+            light: Vec3::new(turn, 1.0, 0.0),
+        };
+        let mut s = Schedule::default();
+        assert_eq!(s.step(at(0.0, 0.0)), Step::Whole);
+        assert_eq!(s.step(at(0.0, 0.0)), Step::Rest);
+        // Walking on: the map that was wanted first is finished first.
+        for band in 0..BANDS {
+            assert_eq!(s.shown, Some(at(0.0, 0.0)));
+            assert_eq!(s.step(at(16.0 * (band + 1) as f32, 0.0)), Step::Band(band));
+        }
+        assert_eq!(s.shown, Some(at(16.0, 0.0)));
+        // A jump and a sun moved by hand cannot wait.
+        assert_eq!(s.step(at(5000.0, 0.0)), Step::Whole);
+        assert_eq!(s.step(at(5000.0, 0.1)), Step::Whole);
+        assert_eq!(s.shown, Some(at(5000.0, 0.1)));
     }
 
     #[test]

@@ -1987,10 +1987,12 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> ve
     // every coast. Lose confidence before reaching the end of the ray.
     let screen = screen_sky(r);
     let sky = mix(fallback, screen.rgb, screen.a * seen);
+    // The ray in clip space: a line, so each step is one multiply and add.
+    let c0 = u.view_proj * vec4<f32>(p, 1.0);
+    let cr = u.view_proj * vec4<f32>(r, 0.0);
     var t = 0.4;
     for (var i = 0; i < 28; i++) {
-        let q = p + r * t;
-        let c = u.view_proj * vec4<f32>(q, 1.0);
+        let c = c0 + cr * t;
         if c.w <= 0.0 {
             break;
         }
@@ -2001,14 +2003,16 @@ fn reflect_ray(p: vec3<f32>, r: vec3<f32>, fallback: vec3<f32>, seen: f32) -> ve
         }
         let d = scene_depth(uv * wp.screen.xy);
         if d > 0.0 {
-            let s = world_at(uv, d);
-            let ray_dist = distance(u.eye, q);
-            let scene_dist = distance(u.eye, s);
-            if ray_dist > scene_dist && ray_dist - scene_dist < t * 0.35 + 0.3 {
-                let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-                let confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(21.0, 27.0, f32(i)));
-                let hit = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
-                return mix(sky, hit, confidence);
+            // Both lie on one line of sight: the ray is behind what is drawn
+            // there exactly when its depth (1 near, 0 far) is the smaller.
+            if ndc.z < d {
+                let behind = distance(u.eye, p + r * t) - distance(u.eye, world_at(uv, d));
+                if behind < t * 0.35 + 0.3 {
+                    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                    let confidence = smoothstep(0.0, 0.08, edge) * (1.0 - smoothstep(21.0, 27.0, f32(i)));
+                    let hit = textureSampleLevel(refract_tex, lin, uv, 0.0).rgb;
+                    return mix(sky, hit, confidence);
+                }
             }
         } else if t > 30.0 {
             // Reached open sky: nothing nearer is reflected. The sky is at

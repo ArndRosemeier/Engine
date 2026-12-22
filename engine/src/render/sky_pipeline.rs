@@ -153,16 +153,21 @@ impl SkyUniforms {
         self
     }
 
-    /// Volumetric clouds on top of the physical sky's parameters; `eye` is
-    /// the main camera's, where the clouds' shadow map lies.
-    pub fn with_volumetric_clouds(mut self, vw: &View, time: f32, eye: glam::Vec3) -> Self {
+    /// Volumetric clouds on top of the physical sky's parameters; `map` is
+    /// where the clouds' shadow map lies.
+    pub fn with_volumetric_clouds(
+        mut self,
+        vw: &View,
+        time: f32,
+        map: Option<&super::cloud_shadow::CloudPlacement>,
+    ) -> Self {
         let Some(c) = vw.volumetric_clouds() else {
             return self;
         };
         self.vclouds = [1.0, c.bottom_m, c.bottom_m + c.thickness_m, c.size_m];
         let drift = super::cloud_shadow::cloud_drift(vw, &c, time);
         self.vclouds2 = [c.detail, c.steps as f32, drift[0], drift[1]];
-        if let Some(p) = super::cloud_shadow::placement(vw, eye) {
+        if let Some(p) = map {
             self.cshadow = [p.origin_xz[0], p.origin_xz[1], p.extent, p.bottom];
             self.cshadow2 = [p.strength, p.light.x, p.light.y, p.light.z];
         }
@@ -582,6 +587,9 @@ const SKY_RAY_STEPS: i32 = 12;
 const SKY_RAY_AIR: f32 = 6.0;
 
 const CLOUD_EARTH_R: f32 = 6360000.0;
+// The sun reaches nothing through this much cloud: its widest octave,
+// exp(-od / 4), is below a millionth.
+const CLOUD_DARK_OD: f32 = 60.0;
 
 // Distance along `d` from the eye (at `alt` metres) to the sphere `r` metres
 // above the ground, going outwards; -1 when there is none.
@@ -659,6 +667,9 @@ fn volumetric_clouds(behind: vec3<f32>, direction: vec3<f32>, sun: vec3<f32>,
                     break;
                 }
                 od += cloud_density(q, qf, k < 2) * sigma_max * light_step * (1.0 + f32(k) * 0.6);
+                if od > CLOUD_DARK_OD {
+                    break;
+                }
             }
             // Multiple scattering in three octaves (Wrenninge), and the
             // powder darkening of thin, sun-facing edges.

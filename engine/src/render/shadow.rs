@@ -1262,8 +1262,7 @@ pub struct ShadowGpu {
     ao_view: wgpu::TextureView,
     ao_sampler: wgpu::Sampler,
     /// The clouds' shadow map; drawn by `cloud_shadow::CloudShadowPass`.
-    #[allow(dead_code)]
-    cloud_texture: wgpu::Texture,
+    pub cloud_texture: wgpu::Texture,
     pub cloud_view: wgpu::TextureView,
     /// Shared 64^3 value-noise lattice texture and repeating linear sampler
     /// bound in scene group 0 (bindings 25 & 26).
@@ -1276,6 +1275,8 @@ pub struct ShadowGpu {
     pub lamps: super::lights::LampResources,
     /// Probe box for this frame, from the renderer; None switches GI off.
     gi: Option<super::gi::GiPlacement>,
+    /// Where the clouds' shadow map lies this frame, from the renderer.
+    cloud_map: Option<super::cloud_shadow::CloudPlacement>,
     map_size: u32,
     atlas_size: u32,
     atlas_pixels: Vec<f32>,
@@ -1952,6 +1953,7 @@ impl ShadowGpu {
             decals,
             lamps,
             gi: None,
+            cloud_map: None,
             map_size,
             atlas_size,
             atlas_pixels,
@@ -2034,6 +2036,11 @@ impl ShadowGpu {
     /// This frame's probe box, or None when GI is off.
     pub fn set_gi(&mut self, placement: Option<super::gi::GiPlacement>) {
         self.gi = placement;
+    }
+
+    /// Where this frame's cloud shadow map lies, or None without one.
+    pub fn set_cloud_map(&mut self, map: Option<super::cloud_shadow::CloudPlacement>) {
+        self.cloud_map = map;
     }
 
     fn rebuild_resource_bind(&mut self, device: &wgpu::Device) {
@@ -2306,7 +2313,7 @@ impl ShadowGpu {
         uniforms.light_dir = [light.x, light.y, light.z];
         uniforms.map_texel = 1.0 / self.map_size as f32;
         (uniforms.cloud, uniforms.cloud2) =
-            super::cloud_shadow::shadow_uniforms(super::cloud_shadow::placement(vw, eye).as_ref());
+            super::cloud_shadow::shadow_uniforms(self.cloud_map.as_ref());
         uniforms.cloud2[2] = 1.0 / scene_size[0].max(1) as f32;
         uniforms.cloud2[3] = 1.0 / scene_size[1].max(1) as f32;
         if let Some(gi) = self.gi {

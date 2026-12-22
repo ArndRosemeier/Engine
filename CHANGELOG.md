@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.463 (2026-12-22)
+
+- The clouds' shadow map moves with the wind and is drawn anew an eighth a frame, only when the camera, the sun or the weather has moved on: about a tenth of its cost. Reflections in water take fewer steps to work out
+
 ## 0.462 (2026-12-22)
 
 - The z-fighting finder leaves out faces buried inside stone or built into a wall; houses with bent wings, banded walls and arches lost their last flickering seams
