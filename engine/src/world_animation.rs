@@ -318,6 +318,7 @@ impl World {
         &mut self,
         id: EntityId,
         what: &str,
+        on: bool,
         f: impl FnOnce(&mut crate::anim_ik::UpperIk, &crate::anim::Skeleton) -> EngineResult<()>,
     ) -> EngineResult<()> {
         let e = self.animated.get_mut(&id).ok_or_else(|| {
@@ -325,6 +326,11 @@ impl World {
                 "{what}: entity {id} is not animated (spawn_animated)"
             ))
         })?;
+        // Nothing to ease out: games say "look at nothing" every frame, and
+        // finding the bones by their names is not free.
+        if !on && e.animator.upper.is_none() {
+            return Ok(());
+        }
         let model = e.animator.model().clone();
         let upper = e.animator.upper.get_or_insert_with(|| {
             Box::new(crate::anim_ik::UpperIk::new(
@@ -344,14 +350,14 @@ impl World {
     /// clips. Call again every frame to follow something that moves (the
     /// gaze eases after it). Errors if the skeleton has no head joint.
     pub fn set_look_at(&mut self, id: EntityId, look: Option<LookAt>) -> EngineResult<()> {
-        self.with_upper_ik(id, "set_look_at", |u, _| u.set_look(look))
+        self.with_upper_ik(id, "set_look_at", look.is_some(), |u, _| u.set_look(look))
     }
 
     /// Turn `id`'s spine so a joint's axis (a bow hand, a staff) or the
     /// chest points at a world point: an aim offset over whatever the legs
     /// play. `None` eases back. A look-at set too turns the head after it.
     pub fn set_aim(&mut self, id: EntityId, aim: Option<Aim>) -> EngineResult<()> {
-        self.with_upper_ik(id, "set_aim", |u, sk| u.set_aim(sk, aim))
+        self.with_upper_ik(id, "set_aim", aim.is_some(), |u, sk| u.set_aim(sk, aim))
     }
 
     /// Make one of `id`'s hands reach a world point, or a place on one of
@@ -364,7 +370,9 @@ impl World {
         hand: Hand,
         ik: Option<HandIk>,
     ) -> EngineResult<()> {
-        self.with_upper_ik(id, "set_hand_ik", |u, sk| u.set_hand(sk, hand, ik))
+        self.with_upper_ik(id, "set_hand_ik", ik.is_some(), |u, sk| {
+            u.set_hand(sk, hand, ik)
+        })
     }
 
     /// Let a state machine choose `id`'s clips (see [`AnimGraph`]): it

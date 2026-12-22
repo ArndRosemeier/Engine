@@ -209,6 +209,7 @@ impl World {
             residency_wait: _,
             levels_coming: _,
             residency_seen: _,
+            lods_seen: _,
             screenshot_queue,
             screenshots_written,
             close_request,

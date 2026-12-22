@@ -56,14 +56,24 @@ const PASS_EVERY: u32 = 4;
 /// changes something).
 const BRING_BACK_VERTICES: usize = 250_000;
 
-/// What the residency pass last decided by. Mutate only via [`Seen::moved`].
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Seen {
+/// What a pass over the LOD sets last decided by: the eyes, and `S`, whatever
+/// else it goes by. Mutate only via [`Seen::moved`].
+#[derive(Clone, Debug)]
+pub(crate) struct Seen<S> {
     eyes: Vec<Vec3>,
-    settings: Option<([Pressure; 2], f32)>,
+    settings: Option<S>,
 }
 
-impl Seen {
+impl<S> Default for Seen<S> {
+    fn default() -> Self {
+        Self {
+            eyes: Vec::new(),
+            settings: None,
+        }
+    }
+}
+
+impl<S: PartialEq> Seen<S> {
     /// Whether an eye is somewhere else altogether than at the last pass.
     fn jumped(&self, eyes: &[Vec3]) -> bool {
         self.eyes.len() != eyes.len()
@@ -72,8 +82,8 @@ impl Seen {
 
     /// How far an eye has moved since the last call; infinitely far when
     /// anything else that decides about a level has changed.
-    fn moved(&mut self, eyes: &[Vec3], pressure: [Pressure; 2], bias: f32) -> f32 {
-        let settings = Some((pressure, bias));
+    pub(super) fn moved(&mut self, eyes: &[Vec3], settings: S) -> f32 {
+        let settings = Some(settings);
         let same = self.settings == settings && self.eyes.len() == eyes.len();
         let moved = match same {
             true => (self.eyes.iter().zip(eyes))
@@ -231,7 +241,7 @@ impl World {
         std::mem::take(&mut self.remeshed)
     }
 
-    fn lod_eyes(&self) -> Vec<Vec3> {
+    pub(super) fn lod_eyes(&self) -> Vec<Vec3> {
         let mut eyes = vec![self.camera.eye()];
         eyes.extend(self.far_views().into_iter().map(|(p, _)| p));
         eyes
@@ -256,7 +266,7 @@ impl World {
         // Only sets a level of which can be due: the world has thousands.
         // (A level's own forecast lies between these two.)
         let pressure = [0, 64 << 20].map(|bytes| self.memory_budget.forecast(bytes));
-        let moved = (self.residency_seen).moved(&eyes, pressure, self.lod_bias);
+        let moved = (self.residency_seen).moved(&eyes, (pressure, self.lod_bias));
         let mut ids = Vec::new();
         for (id, set) in self.lods.iter_mut().filter(|(_, s)| s.detail_unload) {
             set.residency_rest -= moved;
@@ -492,8 +502,7 @@ impl World {
     fn after_residency_change(&mut self, ids: &[LodId]) {
         for id in ids {
             if let Some(set) = self.lods.get_mut(id) {
-                set.assigned_for = None;
-                set.assigned_zone = None;
+                set.forget_levels();
             }
         }
         // The CPU mesh used for ground tests stays available while parked.
