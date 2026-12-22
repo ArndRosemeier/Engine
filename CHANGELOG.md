@@ -7,6 +7,11 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.472 (2026-12-22)
+
+- A finder for faces one sees from behind (walls without a back, roofs without a ceiling): World::find_seen_from_behind, from eyes that walk round a place (World::eyes_round).
+- Ground clutter can stay within one part of the world (ScatterRule::within), and the moss foot of a sedge tussock no longer reads as a black clod.
+
 ## 0.471 (2026-12-22)
 
 - Lamps in a house no longer shine through its walls, a trace of moss stays a trace on floors, lichen darkens with its stone, and woodpile roofs stand on posts

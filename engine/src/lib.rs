@@ -32,6 +32,7 @@
 //! - [`quality`]: presets and the frame-rate auto-tuner.
 //! - [`fly::FlyCamera`], [`input::Input`], [`ui`], [`audio`], [`collision`].
 //! - [`version`]: the engine version (`CHANGELOG.md`) and the "What's new" button.
+//! - [`behind`]: find faces one sees from behind, where they are not drawn.
 //! - [`floating`]: find things that hang in the air (`ENGINE_FLOATING=1`).
 //! - [`zfight`]: find flickering, overlapping faces (`ENGINE_ZFIGHT=1`).
 //!
@@ -46,6 +47,7 @@ pub mod anim_layers;
 pub mod architecture;
 pub mod atmosphere;
 pub mod audio;
+pub mod behind;
 pub mod body_fx;
 pub mod building;
 mod buried;
