@@ -17,6 +17,8 @@
 //! ```
 
 use crate::error::{EngineError, EngineResult};
+use std::collections::BTreeSet;
+use std::sync::{Mutex, PoisonError};
 
 /// What the material function gets, and gives back, in WGSL:
 ///
@@ -99,6 +101,12 @@ impl CustomMaterial {
 
     /// Checks the code compiles as part of the engine's shader. Errors give
     /// the line in `code` and what is wrong.
+    ///
+    /// A check takes a few milliseconds, and code found right is not checked
+    /// again in this run. A material that is first needed in the middle of play
+    /// (a doorway that opens, a town that comes near) is best checked ahead, by
+    /// calling this from a loading or background thread: `World::add_material`
+    /// then takes next to no time.
     pub fn check(&self) -> EngineResult<()> {
         self.check_mode()?;
         check_code(&self.name, &self.code)
@@ -125,7 +133,20 @@ fn shader_error(name: &str, line: Option<usize>, message: &str, detail: String) 
     ))
 }
 
+/// The code that was found right in this run, in whichever world it was used.
+static FOUND_RIGHT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
 pub(crate) fn check_code(name: &str, code: &str) -> EngineResult<()> {
+    let found = || FOUND_RIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+    if found().contains(code) {
+        return Ok(());
+    }
+    compile_check(name, code)?;
+    found().insert(code.to_owned());
+    Ok(())
+}
+
+fn compile_check(name: &str, code: &str) -> EngineResult<()> {
     if !code.contains("fn material") {
         return Err(shader_error(
             name,
@@ -184,4 +205,31 @@ pub(crate) fn check_code(name: &str, code: &str) -> EngineResult<()> {
         shader_error(name, line, &message, detail(line, report))
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checked ahead on a loading thread, a material costs the frame nothing.
+    #[test]
+    #[ignore = "full"]
+    fn code_found_right_is_checked_once_and_wrong_code_every_time() {
+        let code = "fn material(m: MaterialIn, base: MaterialOut) -> MaterialOut {\n    \
+                    var o = base;\n    o.roughness = 0.123;\n    return o;\n}\n";
+        let known = |code: &str| FOUND_RIGHT.lock().unwrap().contains(code);
+        assert!(!known(code));
+        let ahead = CustomMaterial::new("ahead", code);
+        std::thread::scope(|s| s.spawn(|| ahead.check()).join().unwrap()).unwrap();
+        assert!(known(code));
+        assert!(CustomMaterial::new("again", code).check().is_ok());
+        let wrong = code.replace("0.123", "nonsense");
+        for name in ["first", "second"] {
+            let e = CustomMaterial::new(name, wrong.as_str())
+                .check()
+                .unwrap_err();
+            assert!(e.to_string().contains(name), "{e}");
+        }
+        assert!(!known(&wrong));
+    }
 }

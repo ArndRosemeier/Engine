@@ -123,6 +123,13 @@ impl WaterfallMaterial {
     pub fn register(world: &mut World) -> EngineResult<Self> {
         Ok(Self(world.add_material(shader())?))
     }
+
+    /// Checks the falls' shader ahead, from a loading or background thread:
+    /// [`WaterfallMaterial::register`] in the middle of play then takes next
+    /// to no time.
+    pub fn check_ahead() -> EngineResult<()> {
+        shader().check()
+    }
     pub fn install(&self, world: &mut World, fall: PreparedFall) -> EngineResult<ActiveFall> {
         let id = world.spawn_lod_prepared(fall.levels)?;
         let mut active = ActiveFall {

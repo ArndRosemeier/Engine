@@ -58,6 +58,7 @@ impl World {
             surface_maps: _,
             materials: _,
             next_texture_id,
+            texture_ids_synced: _,
             next_material_id,
             water_materials: _,
             resource_epoch,
@@ -325,6 +326,7 @@ impl World {
         // so the renderer never takes something new for something it holds.
         self.next_id = *next_id;
         self.next_texture_id = *next_texture_id;
+        self.texture_ids_synced = *next_texture_id;
         self.next_material_id = *next_material_id;
         self.next_lod = *next_lod;
         self.next_lamp = *next_lamp;

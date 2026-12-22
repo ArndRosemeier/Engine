@@ -1130,6 +1130,8 @@ pub struct World {
     pub(crate) surface_maps: HashMap<TextureId, std::sync::Arc<MaterialMaps>>,
     pub(crate) materials: HashMap<MaterialId, TerrainMaterial>,
     next_texture_id: u64,
+    /// `next_texture_id` when the renderer last synced.
+    texture_ids_synced: u64,
     next_material_id: u64,
     pub(crate) water_materials: HashMap<WaterMaterialId, WaterMaterial>,
     /// Changes whenever textures or material resources are added.
@@ -1513,6 +1515,7 @@ impl Default for World {
             surface_maps: HashMap::default(),
             materials: HashMap::default(),
             next_texture_id: 1,
+            texture_ids_synced: 1,
             next_material_id: 1,
             water_materials: HashMap::default(),
             resource_epoch: 1,
@@ -1929,9 +1932,20 @@ impl World {
             .filter_map(|id| self.entities.get(id)?.albedo)
     }
 
+    /// Whether this frame already brought a picture the graphics card does
+    /// not hold yet. A picture and its maps cost a few milliseconds there
+    /// (smaller copies are drawn, all of it is packed), so whoever hands
+    /// over scenery during play leaves the rest for the next frame once this
+    /// is true ([`PreparedTown`](crate::settlement::draw::PreparedTown) does).
+    /// Never under a loading screen, where frames may be long.
+    pub fn picture_budget_spent(&self) -> bool {
+        self.next_texture_id > self.texture_ids_synced && !self.loading_shown()
+    }
+
     /// The meshes spawned and despawned since the last call, for the
     /// renderer. An id may be in both (spawned, then despawned).
     pub(crate) fn take_members(&mut self) -> (Vec<EntityId>, Vec<Departure>) {
+        self.texture_ids_synced = self.next_texture_id;
         self.fresh.clear();
         (
             std::mem::take(&mut self.spawned),
