@@ -560,10 +560,9 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
         while s < seg {
             m += 1;
             let t = s / seg;
-            let (wx, wz) = (
-                ax + (bx - ax) * t + fx * 0.05,
-                az + (bz - az) * t + fz * 0.05,
-            );
+            // (Strands overlap their neighbours, one before the other.)
+            let out = 0.05 + 0.014 * (m % 3) as f64;
+            let (wx, wz) = (ax + (bx - ax) * t + fx * out, az + (bz - az) * t + fz * out);
             let len = 0.35 + 0.3 * (wobble(m, i as u32 ^ 0xeed) * 0.5 + 0.5);
             let w = 0.09;
             let (tx, tz) = ((bx - ax) / seg * w, (bz - az) / seg * w);
@@ -1171,7 +1170,7 @@ fn mole_mesh(o: &mut Out, h: &HarbourPlan, height: GroundFn, detail: bool) {
         o,
         (lx, lz),
         (bed(lx, lz), LIGHT_BASE + 1.2),
-        (yt, LIGHT_BASE),
+        (yt + 0.015, LIGHT_BASE), // a finger over the mole's paving
         sides,
         true,
         BuildingMat::Ashlar,

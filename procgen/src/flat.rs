@@ -9,7 +9,7 @@
 //! 0 faces +Z, 90 faces +X.
 //!
 //! The same written out anywhere else stops the build
-//! (`engine_seams::FLAT_DISTANCE`, `HEADING` and `TURNED`).
+//! (`engine_seams::FLAT_DISTANCE`, `HEADING`, `TOWARD` and `TURNED`).
 
 use crate::Real;
 use glam::{DVec2, DVec3, Vec2, Vec3};
@@ -106,6 +106,21 @@ pub fn yaw_along_x<N: Real>(dir: impl Flat<Number = N>) -> N {
     (-z).degrees_from(x)
 }
 
+/// One step along the heading `yaw_deg`: the other way round of [`yaw_of`].
+#[inline]
+pub fn toward<N: Real>(yaw_deg: N) -> [N; 2] {
+    let (sin, cos) = yaw_deg.radians().sin_and_cos();
+    [sin, cos]
+}
+
+/// The place `far` metres from `from` along the heading `yaw_deg`, at the same
+/// height; behind it when `far` is negative.
+#[inline]
+pub fn ahead<N: Real>(from: [N; 3], yaw_deg: N, far: N) -> [N; 3] {
+    let [x, z] = toward(yaw_deg);
+    [from[0] + x * far, from[1], from[2] + z * far]
+}
+
 /// A heading, ready to turn many points: from a thing's own x and z to the
 /// world's and back. The sine and cosine are taken once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,6 +202,19 @@ impl<N: Real> Frame<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ahead_lies_where_the_heading_faces() {
+        let door = [10.0_f64, 7.0, 20.0];
+        for yaw in [0.0, 90.0, -35.0, 170.0] {
+            let out = ahead(door, yaw, 2.5);
+            assert!((yaw_to(door, out) - yaw).abs() < 1e-9);
+            assert!((dist(door, out) - 2.5).abs() < 1e-12);
+            assert!(out[1] == door[1]);
+            assert!(dist(ahead(out, yaw, -2.5), door) < 1e-12);
+        }
+        assert!(dist(ahead(door, 90.0, 1.0), [11.0, 20.0]) < 1e-12);
+    }
 
     #[test]
     fn a_turned_things_points_go_out_and_come_back() {

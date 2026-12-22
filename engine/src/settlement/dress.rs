@@ -266,6 +266,7 @@ pub fn yard_fences(
         open: false,
     };
     let mut n = 0u32;
+    let mut posts = Vec::new();
     for [x0, z0, x1, z1] in yard_fence_spans(plan, take) {
         n += 1;
         let (g0, g1) = (height(x0, z0), height(x1, z1));
@@ -296,24 +297,41 @@ pub fn yard_fences(
             continue;
         }
         // A post at the start of each run (and one at its end), two rails.
-        let lean = 0.03 * wobble(n, 77);
         // Round, barked poles: posts a hand across, rails thinner.
-        for (k, (x, z, g)) in [(x0, z0, g0), (x1, z1, g1)].into_iter().enumerate() {
-            let c = shade(FENCE, wobble(n * 2 + k as u32, 5));
+        for (x, z, g) in [(x0, z0, g0), (x1, z1, g1)] {
+            // The next run's first post is this run's last: one post for both.
+            if posts
+                .iter()
+                .any(|p: &[f64; 2]| (p[0] - x).hypot(p[1] - z) < 0.15)
+            {
+                continue;
+            }
+            posts.push([x, z]);
+            // By its place: two parts of the town that both draw it draw the same one.
+            let own = (x * 8.0).round() as i64 as u32 ^ ((z * 8.0).round() as i64 as u32) << 12;
+            let lean = 0.03 * wobble(own, 77);
+            let c = shade(FENCE, wobble(own, 5));
             o.tube(
                 [x, g - 0.2, z],
                 [x + lean, g + FENCE_POST_TOP, z],
                 0.06,
                 7,
                 0.08,
-                n,
+                own,
                 BuildingMat::Oak,
                 c,
             );
         }
         for (h, sag) in [(0.45, 0.02), (0.9, 0.03)] {
             let w = sag * wobble(n, 91 + (h * 10.0) as u32);
-            // Rails run a little past their posts.
+            // Rails run a little past their posts, over or under the next run's.
+            let len = (x1 - x0).hypot(z1 - z0).max(1e-6);
+            let along = (x0 * (x1 - x0) + z0 * (z1 - z0)) / (len * len);
+            let h = h + if along.round() as i64 % 2 == 0 {
+                0.045
+            } else {
+                -0.045
+            };
             let (ex, ez) = ((x1 - x0) * 0.04, (z1 - z0) * 0.04);
             o.tube(
                 [x0 - ex, g0 + h, z0 - ez],

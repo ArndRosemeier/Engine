@@ -122,6 +122,8 @@ fn split(m: &mut super::BuildingMesh, i: u32, j: u32) -> u32 {
     ]);
     m.mat.push(m.mat[i]);
     m.tint.push(m.tint[i]);
+    #[cfg(test)]
+    m.drawn_at.push(m.drawn_at[i]);
     (m.position.len() - 1) as u32
 }
 

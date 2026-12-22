@@ -609,6 +609,8 @@ pub fn town_pieces_with(
                         dst.uv.push(mesh.uv[v]);
                         dst.mat.push(mesh.mat[v]);
                         dst.tint.push(mesh.tint[v]);
+                        #[cfg(test)]
+                        dst.drawn_at.extend(mesh.drawn_at.get(v));
                         index
                     });
                     dst.index.push(*index);
@@ -651,6 +653,8 @@ pub fn split_by_mat(m: &BuildingMesh) -> Vec<BuildingMesh> {
                 o.uv.push(m.uv[v]);
                 o.mat.push(m.mat[v]);
                 o.tint.push(m.tint[v]);
+                #[cfg(test)]
+                o.drawn_at.extend(m.drawn_at.get(v));
             }
             o.index.push(remap[v]);
         }

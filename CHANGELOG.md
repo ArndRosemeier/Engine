@@ -7,11 +7,20 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.459 (2026-12-22)
+## 0.461 (2026-12-22)
 
 - Loading and streaming take less time with the same picture: smaller texture sizes are made two to three times faster, dressing a character looks at fewer triangles, echo rays and town planning ask for less, and lookup tables use a quicker hasher (`fast_map`, now the only one the workspace accepts).
 - Loading work on all cores (`parallel::on_background_threads`) has threads of its own, so the land keeps streaming beside it. `WorldStream::survey` times and fingerprints the land a generator makes.
 - The triangles of solid meshes on streamed tiles are sorted on the worker, not on the main thread when the tile arrives. `SolidMesh` with `BodyShape::Solid` does the same for any prepared mesh.
+
+## 0.460 (2026-12-22)
+
+- One function for the place ahead of someone (flat::toward, flat::ahead); writing it out by hand stops the build
+
+## 0.459 (2026-12-22)
+
+- Town houses, walls, camps and rooms no longer flicker: some 110 places where two faces lay in one plane are cut or set apart, and the towers' fighting tops are closed underneath
+- A full test (no_face_of_a_town_flickers) finds such faces in towns of every people and names the source lines that drew them; PreparedMesh::built reads a prepared mesh's triangles
 
 ## 0.458 (2026-12-22)
 

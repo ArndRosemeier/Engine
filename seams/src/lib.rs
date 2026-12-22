@@ -93,6 +93,20 @@ pub const HEADING: Seam = Seam {
     home: &[],
 };
 
+/// The direction of a heading written out.
+pub const TOWARD: Seam = Seam {
+    what: "the direction a heading faces",
+    instead: "engine::flat::{toward, ahead}, or Turn for a turned thing's points",
+    code: &[
+        "yaw_deg.to_radians().sin_cos()",
+        "yaw.to_radians().sin_cos()",
+        "yaw_degrees.to_radians();",
+        "yaw_deg.to_radians();",
+        "yaw.to_radians();",
+    ],
+    home: &[],
+};
+
 /// Points turned by a heading written out.
 pub const TURNED: Seam = Seam {
     what: "turning points by a heading",
@@ -171,6 +185,7 @@ pub const MATHS: &[Seam] = &[
     TURN,
     FLAT_DISTANCE,
     HEADING,
+    TOWARD,
     TURNED,
     SRGB,
     HEX,

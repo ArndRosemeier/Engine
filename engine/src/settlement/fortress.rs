@@ -44,14 +44,18 @@ pub(crate) fn flat_roof(
     merlons: bool,
     seed: u32,
     detail: bool,
+    id: usize,
 ) {
-    let e = 0.06;
+    // Beside a house of the same height its edges lie neither in line nor level with that one's.
+    let step = (id % 4) as f64;
+    let e = 0.06 + 0.01 * step;
+    let slab = SLAB + 0.03 * step;
     // The slab, a little proud of the walls, and the earth on it.
     o.cube(
         a0 - e,
         a1 + e,
         y - 0.05,
-        y + SLAB,
+        y + slab,
         b0 - e,
         b1 + e,
         M::Blockwork,
@@ -61,15 +65,15 @@ pub(crate) fn flat_roof(
     o.cube(
         a0 + PARAPET_T,
         a1 - PARAPET_T,
-        y + SLAB,
-        y + SLAB + 0.03,
+        y + slab,
+        y + slab + 0.03,
         b0 + PARAPET_T,
         b1 - PARAPET_T,
         M::Rock,
         EARTH,
         false,
     );
-    let (p0, p1) = (y + SLAB, y + SLAB + PARAPET_H);
+    let (p0, p1) = (y + slab, y + slab + PARAPET_H);
     let cap = band.unwrap_or(stone);
     let t = PARAPET_T;
     for (q0, q1, r0, r1) in [
@@ -118,7 +122,7 @@ pub(crate) fn flat_roof(
         let a = a0 + 0.4 + k as f64 * step;
         let out = 0.45 + 0.12 * wobble(k as u32, seed);
         let h = 0.13 + 0.02 * wobble(k as u32 + 40, seed);
-        let yb = y - 0.32;
+        let yb = y - 0.36;
         o.cube(
             a - h,
             a + h,
@@ -145,6 +149,11 @@ pub(crate) fn flat_roof(
     }
 }
 
+/// The top of a storey's upper course of `band` stone, for a storey that ends at `y1`.
+pub(crate) fn band_top(y1: f64) -> f64 {
+    y1 - 0.18
+}
+
 /// Courses of `band` stone through a stone storey's walls between `y0` and
 /// `y1` (over the floor): one at its foot and one under its top, broken
 /// where a door or window stands.
@@ -152,7 +161,7 @@ pub(crate) fn band_courses(o: &mut Out, s: &HouseShape, band: Rgb) {
     for (f, st) in s.storeys.iter().enumerate() {
         let courses = [
             (st.y0 + if f == 0 { 0.0 } else { -0.05 }, st.y0 + 0.42),
-            (st.y1 - 0.62, st.y1 - 0.18),
+            (st.y1 - 0.62, band_top(st.y1)),
         ];
         for w in &st.walls {
             let (da, db) = (w.a1 - w.a0, w.b1 - w.b0);
@@ -171,7 +180,7 @@ pub(crate) fn band_courses(o: &mut Out, s: &HouseShape, band: Rgb) {
                     .map(|q| (q.s0 - 0.12, q.s1 + 0.12))
                     .collect();
                 cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
-                let mut s0 = -0.06;
+                let mut s0 = -0.05;
                 let mut runs = Vec::new();
                 for (q0, q1) in cuts {
                     if q0 > s0 {
@@ -179,7 +188,7 @@ pub(crate) fn band_courses(o: &mut Out, s: &HouseShape, band: Rgb) {
                     }
                     s0 = s0.max(q1);
                 }
-                runs.push((s0, len + 0.06));
+                runs.push((s0, len + 0.05));
                 for (r0, r1) in runs {
                     if r1 - r0 < 0.15 {
                         continue;
@@ -884,7 +893,7 @@ fn fallen_blocks(
     let n = 1 + (seed % 2);
     for k in 0..n {
         let a = PI * wobble(k, seed ^ 0xfa);
-        let (bx, bz) = (x + a.cos() * 0.5 * k as f64, z + a.sin() * 0.5 * k as f64);
+        let (bx, bz) = (x + a.cos() * 1.4 * k as f64, z + a.sin() * 1.4 * k as f64);
         let y = height(bx, bz);
         let w = 0.3 + 0.25 * (wobble(k + 5, seed) * 0.5 + 0.5);
         let h = 0.25 + 0.15 * (wobble(k + 6, seed) * 0.5 + 0.5);
@@ -1220,11 +1229,14 @@ pub fn fortress_mesh(
             let seed = fp.seed ^ 0x1177 ^ (i as u32).wrapping_mul(0x85eb);
             let n = 4 + seed % 5;
             strewn(&mut o, l.x, l.z, l.spread, n, height, seed);
-            if seed % 5 < 2 {
+            let blocks = seed % 5 < 2;
+            if blocks {
                 fallen_blocks(&mut o, l.x, l.z, height, (stone, band), seed);
             }
             if l.scrub {
-                scrub(&mut o, l.x, l.z, height, seed);
+                // Beside the blocks, not in them.
+                let z = if blocks { l.z + 1.0 } else { l.z };
+                scrub(&mut o, l.x, z, height, seed);
             }
         }
     }
