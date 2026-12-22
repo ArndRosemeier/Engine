@@ -310,6 +310,11 @@ never stalls:
   `water_sources(min, max)` so it never runs dry), further off they are drawn
   as still sheets on the far ground.
 
+**What a tile costs.** `WorldStream::survey(centre, tiles)` makes some land of
+every kind on the calling thread, times each kind and takes a fingerprint of
+what came out, so a change that should only make the land quicker can prove
+that it is still the same land.
+
 **Open ocean.** A sea with swell draws wind waves between its long swell and
 its fine ripples. The strongest swell sets their direction. The same pattern
 continues across the simulation edge and fades in shallow water. This detail
@@ -2372,7 +2377,14 @@ plans, textures) belongs on a worker thread: call
 always wins the cores. Work a frame needs every frame beside the calls on
 `world` (stepping a traffic simulation, say) runs on an idle frame thread
 with `engine::parallel::beside_frame(job, main)`: it starts at once, where a
-thread started each frame can wait many milliseconds for a core.
+thread started each frame can wait many milliseconds for a core. Loading work
+that should use every core goes through
+`engine::parallel::on_background_threads(|| ...)`: rayon loops inside it run
+on low-priority threads of their own, beside the threads that stream the land.
+
+**Hash maps.** Use `engine::fast_map::HashMap` and `HashSet`. They are the
+standard ones with a quick hasher (the keys here are ids and grid cells, not
+what a stranger sends); the standard names are a clippy error in this repo.
 
 **Drawing beside the game** (on by default;
 `Settings::default().render_thread(false)` draws every frame in step on the
