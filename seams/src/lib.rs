@@ -8,14 +8,15 @@
 //! build with the file, the line and what to use instead.
 //!
 //! ```no_run
-//! use engine_seams::{guard, Seam, MATHS};
+//! use engine_seams::{guard, Seam, MATHS, PROGRAM};
 //!
-//! // build.rs. MATHS is what every crate on the engine should share.
-//! guard(&[MATHS, &[Seam {
-//!     what: "a background thread of its own",
-//!     instead: "engine::parallel::spawn_background or Job",
-//!     code: &["thread::spawn", "thread::Builder"],
-//!     home: &["parallel.rs"],
+//! // build.rs. MATHS is what every crate on the engine should share, PROGRAM
+//! // what a game on it should, and a crate adds its own.
+//! guard(&[MATHS, PROGRAM, &[Seam {
+//!     what: "the price of a night at the inn",
+//!     instead: "inn::price",
+//!     code: &["NIGHT_COPPER *"],
+//!     home: &["inn.rs"],
 //! }]].concat());
 //! ```
 //!
@@ -67,6 +68,7 @@ pub const TURN: Seam = Seam {
         "rem_euclid(360.0) - 180.0",
         "rem_euclid(360.0)) - 180.0",
         "rem_euclid(TAU) - PI",
+        "+ 540.0) % 360.0",
     ],
     home: &[],
 };
@@ -139,6 +141,27 @@ pub const SCRAMBLE: Seam = Seam {
     code: &["0x94D0_49BB_1331_11EB", "<< 13;"],
     home: &[],
 };
+
+/// A thread started by hand. It keeps the priority of the frame's own threads,
+/// so on a busy machine a build on it can take a core from a frame.
+pub const THREAD: Seam = Seam {
+    what: "a thread",
+    instead: "engine::parallel::{spawn_background, Job}",
+    code: &["thread::spawn", "thread::Builder"],
+    home: &[],
+};
+
+/// A switch from the environment read by hand: each reader then has its own
+/// idea of what "0", "off" and an empty value mean, and a typo does nothing.
+pub const SWITCH: Seam = Seam {
+    what: "reading a switch",
+    instead: "engine::env::{flag, number, text, path}",
+    code: &["env::var(", "env::var_os("],
+    home: &[],
+};
+
+/// What a program that runs the engine should share besides [`MATHS`].
+pub const PROGRAM: &[Seam] = &[THREAD, SWITCH];
 
 /// The small maths every crate on the engine would otherwise write again.
 /// It lives in `engine_procgen`, which draws nothing, so a server or a rules

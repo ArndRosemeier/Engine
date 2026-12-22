@@ -700,7 +700,8 @@ fn show(world: &mut World) -> EngineResult<()> {
     turns, sRGB, `#rrggbb`, name hashes, threads and switches are guarded:
     a second copy stops the build and names what to use (`engine/build.rs`).
     A game guards itself the same way: `engine_seams` as a build dependency
-    and `guard(MATHS)`, with its own seams beside them. First choice is
+    and `guard(&[MATHS, PROGRAM].concat())` (`PROGRAM`: threads and
+    switches), with its own seams beside them. First choice is
     still a private field or a type; a seam is for what those cannot catch.
     Where a second place is right, write `// seam-ok: <why>`.
 15. **Rock is broken, not moulded (Arnd, 2026-12-18: "rounded rock

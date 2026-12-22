@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.458 (2026-12-22)
+
+- The build guard also knows the other way of writing a short turn, and offers a game the engine's own seams for threads and switches (engine_seams::PROGRAM)
+
 ## 0.457 (2026-12-22)
 
 - Finds things that hang in the air: run any app with ENGINE_FLOATING=1 and what touches neither the ground nor anything standing on it gets a cyan post and a line in the console (also World::find_floating and FloatCheck for tests).
