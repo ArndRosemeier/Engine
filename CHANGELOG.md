@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.475 (2026-12-22)
+
+- Barrels, skulls, chains, dry bushes and fallen stones in towns and camps have real shapes; broken flat-faced stone (ScatterKind::Shard) for dry ground
+
 ## 0.474 (2026-12-22)
 
 - Houses that jut out over the street show no daylight between their joists and have a floor over the back wall; the window bars of walk-in houses have a back; headstones are worn, leaning stones instead of blocks; a walk of eyes may start at the player's feet

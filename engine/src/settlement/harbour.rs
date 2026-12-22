@@ -7,6 +7,7 @@
 
 use super::building::{wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb};
 use super::geom2::{ensure_ccw, Poly};
+use super::pieces;
 use super::town::GroundFn;
 use crate::flat;
 use glam::DVec2;
@@ -665,14 +666,23 @@ fn quay_dressing(o: &mut Out, h: &HarbourPlan) {
                     for (j, (u, v)) in [(0.0, 0.0), (0.7, 0.15), (0.3, -0.75)].iter().enumerate() {
                         let (bx, bz) = (x + tx * u + ox * v, z + tz * u + oz * v);
                         if j < 2 {
-                            barrel(o, [bx, y, bz], [bx, y + 0.9, bz], k + j as u32);
+                            pieces::barrel(
+                                o,
+                                [bx, y, bz],
+                                [bx, y + 0.9, bz],
+                                0.3,
+                                k + j as u32,
+                                STAVES,
+                            );
                         } else {
-                            let r = 0.32;
-                            barrel(
+                            let r = 0.3;
+                            pieces::barrel(
                                 o,
                                 [bx - tx * 0.45, y + r, bz - tz * 0.45],
                                 [bx + tx * 0.45, y + r, bz + tz * 0.45],
+                                r,
                                 k + 9,
+                                STAVES,
                             );
                         }
                     }
@@ -899,46 +909,6 @@ fn boat(o: &mut Out, c: [f64; 3], dir: (f64, f64), len: f64, seed: u32) {
 
 fn shade(c: Rgb, k: f64) -> Rgb {
     c.map(|v| (v as f64 * k).round().clamp(0.0, 255.0) as u8)
-}
-
-/// A barrel from the middle of one end to the other: bulging staves, iron hoops.
-fn barrel(o: &mut Out, a: [f64; 3], b: [f64; 3], seed: u32) {
-    let r = 0.3;
-    let lerp = |t: f64| {
-        [
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-            a[2] + (b[2] - a[2]) * t,
-        ]
-    };
-    let tint = shade(STAVES, 0.9 + 0.15 * wobble(seed, 0xba7));
-    let k = 6;
-    for j in 0..k {
-        let (t0, t1) = (j as f64 / k as f64, (j + 1) as f64 / k as f64);
-        let bulge = |t: f64| r * (0.86 + 0.14 * (t * std::f64::consts::PI).sin());
-        o.tube(
-            lerp(t0),
-            lerp(t1),
-            (bulge(t0) + bulge(t1)) / 2.0,
-            10,
-            0.0,
-            seed,
-            BuildingMat::Oak,
-            tint,
-        );
-    }
-    for t in [0.12, 0.88] {
-        o.tube(
-            lerp(t - 0.03),
-            lerp(t + 0.03),
-            r * 0.95 + 0.012,
-            10,
-            0.0,
-            seed,
-            BuildingMat::Iron,
-            IRON,
-        );
-    }
 }
 
 /// A coil of rope lying flat: three turns of rope round a hollow middle.

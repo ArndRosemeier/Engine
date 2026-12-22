@@ -267,7 +267,7 @@ impl Strata {
 /// the GPU ([`ScatterRule`], [`GroundLayers::with_scatter`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScatterKind {
-    /// Faceted rounded stone or pebble resting in the ground.
+    /// Faceted rounded stone or pebble resting in the ground: worn by water.
     Pebble,
     /// Slender crooked fallen branch or twig aligned to the terrain slope.
     Twig,
@@ -282,11 +282,14 @@ pub enum ScatterKind {
     /// A fen tussock: a low cushion of moss under a tuft of arching sedge,
     /// its outer blades flopped over and straw-dead at the tips.
     Tussock,
+    /// Broken stone: a flat-faced shard or two with sharp edges, as frost and
+    /// sun split it off (deserts, screes, flint; not a river bank).
+    Shard,
 }
 
 impl ScatterKind {
-    /// All seven archetypes in GPU slice order.
-    pub const ALL: [ScatterKind; 7] = [
+    /// All eight archetypes in GPU slice order.
+    pub const ALL: [ScatterKind; 8] = [
         ScatterKind::Pebble,
         ScatterKind::Twig,
         ScatterKind::Leaf,
@@ -294,6 +297,7 @@ impl ScatterKind {
         ScatterKind::Fern,
         ScatterKind::Reed,
         ScatterKind::Tussock,
+        ScatterKind::Shard,
     ];
 
     /// Number of procedural scatter archetypes.
@@ -308,11 +312,12 @@ impl ScatterKind {
             ScatterKind::Fern => 4,
             ScatterKind::Reed => 5,
             ScatterKind::Tussock => 6,
+            ScatterKind::Shard => 7,
         }
     }
 
     /// True for thin two-sided foliage (`Leaf`, `Fern`, `Reed`, `Tussock`); false for
-    /// closed, back-face-culled solid shapes (`Pebble`, `Twig`, `Mushroom`).
+    /// closed, back-face-culled solid shapes (`Pebble`, `Twig`, `Mushroom`, `Shard`).
     pub(crate) const fn is_foliage(self) -> bool {
         matches!(
             self,
@@ -331,6 +336,7 @@ impl ScatterKind {
             ScatterKind::Fern => 0.22,
             ScatterKind::Reed => 0.08,
             ScatterKind::Tussock => 0.3,
+            ScatterKind::Shard => 0.85,
         }
     }
 }
@@ -472,6 +478,18 @@ impl ScatterRule {
                     0.86,
                     0.55,
                     0x5C10_0007,
+                ),
+                ScatterKind::Shard => (
+                    0.45,
+                    0.45,
+                    (0.55, 1.5),
+                    20.0,
+                    0.95,
+                    (3.5, 0.5),
+                    (rgb(142, 132, 118), rgb(92, 86, 78)),
+                    0.92,
+                    0.0,
+                    0x5C10_0008,
                 ),
             };
         Self {

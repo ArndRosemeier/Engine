@@ -3602,41 +3602,8 @@ fn draw_fixture(o: &mut Out, f: &InteriorFixture, ceiling: f64, seed: u32, dress
             }
         }
         K::Barrel => {
-            // A barrel on its end: staves (an octagonal tube) and two iron hoops.
             let r = f.w.min(f.d) / 2.0;
-            o.tube(
-                [f.a, 0.0, f.b],
-                [f.a, f.h, f.b],
-                r * 0.92,
-                8,
-                0.0,
-                seed,
-                BuildingMat::Oak,
-                TIMBER,
-            );
-            // Its head, a little inside the staves' rim.
-            o.tube(
-                [f.a, f.h - 0.02, f.b],
-                [f.a, f.h + 0.012, f.b],
-                r * 0.8,
-                8,
-                0.0,
-                seed,
-                BuildingMat::Oak,
-                DARK,
-            );
-            for y in [0.15, f.h - 0.15] {
-                o.tube(
-                    [f.a, y - 0.03, f.b],
-                    [f.a, y + 0.03, f.b],
-                    r,
-                    8,
-                    0.0,
-                    seed,
-                    BuildingMat::Slate,
-                    IRON,
-                );
-            }
+            super::pieces::barrel(o, [f.a, 0.0, f.b], [f.a, f.h, f.b], r, seed, TIMBER);
         }
         K::Shelf => {
             // Uprights, boards, and wares on the boards.

@@ -25,6 +25,7 @@ pub mod life;
 pub mod livestock;
 pub mod lots;
 pub mod perches;
+mod pieces;
 pub mod rng;
 pub mod signpost;
 pub mod solids;
