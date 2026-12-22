@@ -890,8 +890,8 @@ impl Renderer {
                 if vw.volumetric_clouds().is_some() {
                     self.sky
                         .ensure_cloud_noise(&self.device, &self.queue, &self.shadow.cloud_view);
-                    let main_eye = vw.scene_camera().eye();
-                    sky_u = sky_u.with_volumetric_clouds(vw, vw.time(), main_eye);
+                    let map = self.cloud_shadow.placed();
+                    sky_u = sky_u.with_volumetric_clouds(vw, vw.time(), map);
                 }
             }
             sky_u = sky_u.with_lightning(vw, camera);
@@ -1014,6 +1014,7 @@ impl Renderer {
         let scene_camera = vw.scene_camera();
         let ao = vw.ambient_occlusion();
         self.ao_active = ao.is_some();
+        self.cloud_shadow.begin_frame(vw, scene_camera.eye());
         let main_uniform_slot =
             self.write_scene_uniforms(vw, scene_camera, None, SceneUniformTarget::Main);
         self.main_uniform_slot = main_uniform_slot;
@@ -1021,6 +1022,8 @@ impl Renderer {
             .global_illumination()
             .map(|gi| gi::GiPlacement::around(scene_camera.eye(), gi.probe_spacing_m()));
         self.shadow.set_gi(gi_placement);
+        self.shadow
+            .set_cloud_map(self.cloud_shadow.placed().copied());
         self.write_shadows(sc, vw);
         // After the shadows are placed: the crowd picks its casters by this
         // frame's cascades.
@@ -1062,10 +1065,8 @@ impl Renderer {
             &self.device,
             &self.queue,
             encoder,
-            vw,
-            scene_camera.eye(),
             self.sky.cloud_noise(),
-            &self.shadow.cloud_view,
+            (&self.shadow.cloud_texture, &self.shadow.cloud_view),
         );
         self.cpu_spans.mark("world.shadow_setup", &mut t);
         self.encode_skinning(encoder, sc, vw);
