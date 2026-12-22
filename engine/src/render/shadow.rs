@@ -367,11 +367,52 @@ fn ground_light_from_below(p: vec3<f32>, to_light: vec3<f32>) -> f32 {
     return mix(GROUND_SKY_SHARE, 1.0, lit);
 }
 
+// The weight of a probe that is not read; the others count by what they have
+// above it, so none pops in or out as the point moves.
+const GI_LEAST: f32 = 0.015;
+
+// The light of the live probes at the corners of the cell `base` (the point
+// at `f` in it) whose weight is above `least`, and their weights' sum (a).
+fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: vec3<i32>, least: f32) -> vec4<f32> {
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 8; i++) {
+        let o = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        let corner = vec3<f32>(o);
+        let tri = mix(vec3<f32>(1.0) - f, f, corner);
+        let c = clamp(base + o, vec3<i32>(0), dims - vec3<i32>(1));
+        let probe_p = shadow.gi_origin + (vec3<f32>(c) + vec3<f32>(0.5)) * shadow.gi_spacing;
+        let to_probe = normalize(probe_p - p + n * 1e-3);
+        // Favour probes in front of the surface.
+        let facing = (dot(to_probe, n) + 1.0) * 0.5;
+        let w = tri.x * tri.y * tri.z * (facing * facing + 0.05) - least;
+        if w <= 0.0 {
+            continue;
+        }
+        let r = textureLoad(gi_probe_r, c, 0);
+        if r.x < 0.0 {
+            continue;
+        }
+        let gr = textureLoad(gi_probe_g, c, 0);
+        let b = textureLoad(gi_probe_b, c, 0);
+        // Cosine-convolved linear SH: E/pi = mean + 2/3 lin . n.
+        let e = vec3<f32>(
+            r.x + dot(r.yzw, n) * (2.0 / 3.0),
+            gr.x + dot(gr.yzw, n) * (2.0 / 3.0),
+            b.x + dot(b.yzw, n) * (2.0 / 3.0),
+        );
+        sum += vec4<f32>(max(e, vec3<f32>(0.0)), 1.0) * w;
+    }
+    return sum;
+}
+
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light
 // probes, in the units of `sky_irradiance * ambient`. Alpha is how much of
 // the open sky's light it replaces: where the probes do not reach (outside
 // their box, fading toward its edge, or no live probe around) that is 0 in
 // the open, and 1 with no light under the land, where no open sky is.
+//
+// Of the eight probes round the point, those that would count for next to
+// nothing are not read (GI_LEAST), which spares about a third.
 fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     if (shadow.flags & 16u) == 0u {
         return vec4<f32>(0.0);
@@ -388,95 +429,19 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z)));
     let base = vec3<i32>(floor(g));
     let f = g - floor(g);
-    var sum = vec3<f32>(0.0);
-    var weight = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let o = vec3<i32>(i & 1, (i >> 1) & 1, (i >> 2) & 1);
-        let c = clamp(base + o, vec3<i32>(0), dims - vec3<i32>(1));
-        let r = textureLoad(gi_probe_r, c, 0);
-        if r.x < 0.0 {
-            continue;
-        }
-        let gr = textureLoad(gi_probe_g, c, 0);
-        let b = textureLoad(gi_probe_b, c, 0);
-        let corner = vec3<f32>(o);
-        let tri = mix(vec3<f32>(1.0) - f, f, corner);
-        let probe_p = shadow.gi_origin + (vec3<f32>(c) + vec3<f32>(0.5)) * shadow.gi_spacing;
-        let to_probe = normalize(probe_p - p + n * 1e-3);
-        // Favour probes in front of the surface.
-        let facing = (dot(to_probe, n) + 1.0) * 0.5;
-        let w = tri.x * tri.y * tri.z * (facing * facing + 0.05);
-        // Cosine-convolved linear SH: E/pi = mean + 2/3 lin . n.
-        let e = vec3<f32>(
-            r.x + dot(r.yzw, n) * (2.0 / 3.0),
-            gr.x + dot(gr.yzw, n) * (2.0 / 3.0),
-            b.x + dot(b.yzw, n) * (2.0 / 3.0),
-        );
-        sum += max(e, vec3<f32>(0.0)) * w;
-        weight += w;
+    // rgb the light, a the weight behind it.
+    var sum = gi_probes(p, n, base, f, dims, GI_LEAST);
+    if sum.a <= 0.0 {
+        // Those that count are dead (inside a wall): take what little is left.
+        sum = gi_probes(p, n, base, f, dims, 0.0);
     }
+    let weight = sum.a;
     if weight < 1e-5 {
         return vec4<f32>(0.0, 0.0, 0.0, under);
     }
     // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
     let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
-    return vec4<f32>(sum / weight * (fade / max(alpha, 1e-4)), alpha);
-}
-
-// The same from the four probes at the corners of the tetrahedron the point
-// lies in (the cell split along its diagonal), half the reads of the eight.
-fn gi_irradiance_four(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
-    if (shadow.flags & 16u) == 0u {
-        return vec4<f32>(0.0);
-    }
-    let dims = vec3<i32>(shadow.gi_dims);
-    let size = vec3<f32>(dims);
-    // Half a probe off the surface, so the probes behind it do not count.
-    let g = (p + n * shadow.gi_spacing * 0.5 - shadow.gi_origin) / shadow.gi_spacing - vec3<f32>(0.5);
-    let under = under_land(p, n);
-    if any(g < vec3<f32>(-0.5)) || any(g > size - vec3<f32>(0.5)) {
-        return vec4<f32>(0.0, 0.0, 0.0, under);
-    }
-    let edge = min(min(g + vec3<f32>(0.5), size - vec3<f32>(0.5) - g), vec3<f32>(2.0));
-    let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z)));
-    let base = vec3<i32>(floor(g));
-    let f = g - floor(g);
-    var sum = vec3<f32>(0.0);
-    var weight = 0.0;
-    let order = vec3<f32>(f32(f.x < f.y) + f32(f.x < f.z), f32(f.y <= f.x) + f32(f.y < f.z), f32(f.z <= f.x) + f32(f.z <= f.y));
-    let big = max(f.x, max(f.y, f.z));
-    let small = min(f.x, min(f.y, f.z));
-    let mid = f.x + f.y + f.z - big - small;
-    let shares = vec4<f32>(1.0 - big, big - mid, mid - small, small);
-    for (var i = 0; i < 4; i++) {
-        let o = vec3<i32>(order < vec3<f32>(f32(i) - 0.5));
-        let c = clamp(base + o, vec3<i32>(0), dims - vec3<i32>(1));
-        let r = textureLoad(gi_probe_r, c, 0);
-        if r.x < 0.0 {
-            continue;
-        }
-        let gr = textureLoad(gi_probe_g, c, 0);
-        let b = textureLoad(gi_probe_b, c, 0);
-        let probe_p = shadow.gi_origin + (vec3<f32>(c) + vec3<f32>(0.5)) * shadow.gi_spacing;
-        let to_probe = normalize(probe_p - p + n * 1e-3);
-        // Favour probes in front of the surface.
-        let facing = (dot(to_probe, n) + 1.0) * 0.5;
-        let w = shares[i] * (facing * facing + 0.05);
-        // Cosine-convolved linear SH: E/pi = mean + 2/3 lin . n.
-        let e = vec3<f32>(
-            r.x + dot(r.yzw, n) * (2.0 / 3.0),
-            gr.x + dot(gr.yzw, n) * (2.0 / 3.0),
-            b.x + dot(b.yzw, n) * (2.0 / 3.0),
-        );
-        sum += max(e, vec3<f32>(0.0)) * w;
-        weight += w;
-    }
-    if weight < 1e-5 {
-        return vec4<f32>(0.0, 0.0, 0.0, under);
-    }
-    // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
-    let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
-    return vec4<f32>(sum / weight * (fade / max(alpha, 1e-4)), alpha);
+    return vec4<f32>(sum.rgb / weight * (fade / max(alpha, 1e-4)), alpha);
 }
 
 // Screen-space ambient occlusion (x), outside-edge measure (y) and contact
@@ -539,8 +504,6 @@ fn cascade_vp(layer: i32) -> mat4x4<f32> {
     return shadow.light_vp3;
 }
 
-fn sun_corners_first() -> bool { return false; }
-
 // Sun visibility from one cascade: a 3x3 grid of bilinear depth compares
 // spread over about six texels, so penumbrae are soft and free of the
 // stair-steps and noise that fewer taps or random rotations give.
@@ -557,24 +520,6 @@ fn cascade_visibility(layer: i32, world_p: vec3<f32>, n: vec3<f32>, soft: f32) -
         return 1.0;
     }
     let step = shadow.map_texel * 1.5 * soft;
-    if sun_corners_first() {
-        // Most of the picture lies whole in the light or whole in the
-        // shade: the middle and the corners agree, and the rest is not read.
-        var five = textureSampleCompareLevel(shadow_map, shadow_samp, uv, layer, ndc.z);
-        for (var c = 0; c < 4; c++) {
-            let offset = vec2<f32>(f32(c & 1) * 2.0 - 1.0, f32(c >> 1) * 2.0 - 1.0) * step;
-            five += textureSampleCompareLevel(shadow_map, shadow_samp, uv + offset, layer, ndc.z);
-        }
-        if five <= 0.0 || five >= 5.0 {
-            return five / 5.0;
-        }
-        for (var c = 0; c < 4; c++) {
-            let side = f32(c & 1) * 2.0 - 1.0;
-            let offset = select(vec2<f32>(side, 0.0), vec2<f32>(0.0, side), c > 1) * step;
-            five += textureSampleCompareLevel(shadow_map, shadow_samp, uv + offset, layer, ndc.z);
-        }
-        return five / 9.0;
-    }
     var s = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {

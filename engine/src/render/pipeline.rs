@@ -268,11 +268,7 @@ fn shade_surface_ao(
     light.env_strength = u.env_strength;
     light.ao = mix(1.0, ao_raw.x, u.ao_strength) * occlusion;
     if u.gi_strength > 0.0 && !dbg(1024u) && !trial(15u) {
-        if trial(16u) {
-            light.gi = gi_irradiance_four(world_p, n);
-        } else {
-            light.gi = gi_irradiance(world_p, n);
-        }
+        light.gi = gi_irradiance(world_p, n);
         light.gi.a *= u.gi_strength;
     } else {
         light.gi = vec4<f32>(0.0);
@@ -3112,10 +3108,16 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
         return gp_layer(wt.id[top], wp, geo, 0.0, gp_lattice(wp.xz), gp_detail(eye_d), dx, dy, false, vec4<f32>(0.0));
     }
     let far = smoothstep(25.0, 90.0, eye_d);
-    let detail = gp_detail(eye_d);
+    var detail = gp_detail(eye_d);
+    if trial(16u) {
+        detail = 0.0;
+    }
     var lat: GpLattice;
     if gp.lattice.y > 0.5 {
         lat = gp_lattice(wp.xz);
+        if trial(21u) {
+            lat.w = select(vec3<f32>(0.0), lat.w, vec3<i32>(0, 1, 2) == vec3<i32>(lat.top));
+        }
     }
     if count == 1 {
         return gp_layer(wt.id[0], wp, geo, far, lat, detail, dx, dy, false, vec4<f32>(0.0));

@@ -65,12 +65,12 @@ const TRIALS: [&str; 22] = [
     "no lamps",
     "no reflections",
     "no bounce light",
-    "bounce light from four probes",
+    "ground paint without its normal and occlusion maps",
     "no light shafts",
     "meshes flat, no work",
     "meshes without wear and growth",
     "meshes without the relief march",
-    "sun shadows from five taps where they agree",
+    "ground paint from one cell of its lattice",
 ];
 
 /// The trials to go through (`ENGINE_GPU_TRIALS`), empty for none.
@@ -103,16 +103,10 @@ pub fn with_trials(source: String) -> String {
     if trials().is_empty() {
         return source;
     }
-    source
-        .replace(TRIALS_OFF, "const TRIALS: bool = true;")
-        .replace(
-            CORNERS_OFF,
-            "fn sun_corners_first() -> bool { return trial(21u); }",
-        )
+    source.replace(TRIALS_OFF, "const TRIALS: bool = true;")
 }
 
 /// The switch as the shaders have it.
-const CORNERS_OFF: &str = "fn sun_corners_first() -> bool { return false; }";
 const TRIALS_OFF: &str = "const TRIALS: bool = false;";
 
 const QUERY_COUNT: u32 = 15;
