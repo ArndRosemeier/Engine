@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.476 (2026-12-22)
+
+- Rooms: a house open to its pitched roof can have a room up to the ridge that hides nothing behind it (Room::roomier_than_it_looks), and someone standing exactly on a room's floor is in it
+
 ## 0.475 (2026-12-22)
 
 - Barrels, skulls, chains, dry bushes and fallen stones in towns and camps have real shapes; broken flat-faced stone (ScatterKind::Shard) for dry ground
