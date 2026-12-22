@@ -157,6 +157,15 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
+
+// Timing trials (`ENGINE_GPU_TRIALS`, crate::render::gpu_profile): each leaves
+// one piece of the shading out or does it another way, so the profiler's
+// lines say what that piece costs. Off, the test is a constant and the
+// compiler drops it with everything behind it.
+const TRIALS: bool = false;
+fn trial(id: u32) -> bool {
+    return TRIALS && (u32(u.torch_color.w + 0.5) >> 17u) == id;
+}
 "#;
 
 /// Surface code every lit surface shader shares, after
@@ -230,8 +239,14 @@ fn shade_surface_ao(
     frag_xy: vec2<f32>,
     ao_raw: vec3<f32>,
 ) -> vec3<f32> {
-    var ds = apply_decals(world_p, n_in, base_in, roughness_in, metallic_in, u.eye);
-    if dbg(512u) {
+    if trial(2u) {
+        return base_in * (max(dot(n_in, u.light_dir), 0.0) + 0.2);
+    }
+    var ds: DecalSurface;
+    if !trial(12u) {
+        ds = apply_decals(world_p, n_in, base_in, roughness_in, metallic_in, u.eye);
+    }
+    if dbg(512u) || trial(12u) {
         ds.base = base_in;
         ds.n = n_in;
         ds.roughness = roughness_in;
@@ -252,8 +267,12 @@ fn shade_surface_ao(
     light.sky_side = u.sky_side.rgb;
     light.env_strength = u.env_strength;
     light.ao = mix(1.0, ao_raw.x, u.ao_strength) * occlusion;
-    if u.gi_strength > 0.0 && !dbg(1024u) {
-        light.gi = gi_irradiance(world_p, n);
+    if u.gi_strength > 0.0 && !dbg(1024u) && !trial(15u) {
+        if trial(16u) {
+            light.gi = gi_irradiance_four(world_p, n);
+        } else {
+            light.gi = gi_irradiance(world_p, n);
+        }
         light.gi.a *= u.gi_strength;
     } else {
         light.gi = vec4<f32>(0.0);
@@ -264,17 +283,30 @@ fn shade_surface_ao(
         light.sky_down *= ground_light_from_below(world_p, light.dir);
     }
     let v = normalize(u.eye - world_p);
-    light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag_xy);
+    if !trial(14u) {
+        light.reflection = scene_reflection(world_p, n, v, roughness, base, metallic, frag_xy);
+    }
     if dbg(128u) {
         light.reflection = vec4<f32>(0.0);
     }
-    var lamps = lamp_light(base, n, v, world_p, roughness, metallic);
+    var lamps = vec3<f32>(0.0);
+    if !trial(13u) {
+        lamps = lamp_light(base, n, v, world_p, roughness, metallic);
+    }
     if dbg(256u) {
         lamps = vec3<f32>(0.0);
     }
     let sun_vis = vis * ao_raw.z;
     return pbr_shade(base, n, v, light, roughness, metallic, sun_vis, sun_diffuse)
         + lamps + ds.emit;
+}
+
+// The sun's light on a surface of the scene.
+fn surface_sun(world_p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if trial(9u) || trial(2u) {
+        return 1.0;
+    }
+    return sun_visibility(world_p, n, u.eye);
 }
 
 // Light from the viewer's own lantern. A point light at the eye with a
@@ -316,6 +348,9 @@ fn lit_air(world_p: vec3<f32>) -> f32 {
 
 fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
     var color = color_in;
+    if trial(11u) || trial(2u) {
+        return color;
+    }
     let lit = lit_air(world_p);
     if u.atmo_sun.w > 0.5 && lit > 0.0 {
         color = mix(color, air_perspective(color, world_p), lit);
@@ -349,7 +384,7 @@ fn haze(color_in: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
 // light, which is where shafts show in the real world too.
 fn shaft_light(world_p: vec3<f32>) -> vec3<f32> {
     let sigma = u.weathering.z;
-    if sigma <= 0.0 || (shadow.flags & 1u) == 0u {
+    if sigma <= 0.0 || (shadow.flags & 1u) == 0u || trial(17u) {
         return vec3<f32>(0.0);
     }
     let ray = world_p - u.eye;
@@ -540,7 +575,7 @@ fn air_perspective(color: vec3<f32>, world_p: vec3<f32>) -> vec3<f32> {
 // 16 m (cloud_shadow::MAP_EXTENT_M / MAP_SIZE), so a near pixel's short stretch
 // of air reads the same few texels however often it is sampled.
 fn air_cloud_light(world_p: vec3<f32>, d: f32, dir: vec3<f32>) -> f32 {
-    if shadow.cloud2.x <= 0.0 {
+    if shadow.cloud2.x <= 0.0 || trial(10u) {
         return 1.0;
     }
     let len = min(d, AIR_CLOUD_REACH_M);
@@ -895,7 +930,7 @@ fn gvalue4(p: vec3<f32>) -> vec4<f32> {
 "#;
 
 pub fn scene_shader_prefix() -> String {
-    format!(
+    super::gpu_profile::with_trials(format!(
         "{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
         crate::mesh::INSTANCE_MODEL_WGSL,
         super::shadow::element_dead_wgsl(0, 15),
@@ -913,7 +948,7 @@ pub fn scene_shader_prefix() -> String {
         super::lights::LAMP_EVAL_WGSL,
         super::reflect::reflect_wgsl(),
         super::decals::decal_wgsl(0, 20, 24, 17, false),
-    )
+    ))
 }
 
 /// What a custom material function gets and gives back (see
@@ -1423,7 +1458,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         let glow = select(vec2<f32>(3.2, 0.015), vec2<f32>(6.0, 0.16), in.surface4.w >= 2.0);
         c = mix(c, in.surface3.xyz * (lum * glow.x + glow.y), turn);
         c *= 1.0 - occ * 0.4;
-        let vis = sun_visibility(veg_sun_probe(in.world_p, occ), geo_n, u.eye);
+        let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
         let tuft_n = veg_tuft_normal(geo_n, in.surface2.y);
         let ndl = max(dot(tuft_n, l), 0.0);
         c = veg_warm_cool(c, ndl * vis, occ);
@@ -1465,7 +1500,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             n = normalize(tangent * (t.x * inv) + bitangent * (t.y * inv) + geo_n * t.z);
         }
         let c = tex * in.color.rgb * (1.0 - occ * 0.6);
-        let vis = sun_visibility(in.world_p, geo_n, u.eye);
+        let vis = surface_sun(in.world_p, geo_n);
         let ndl = max(dot(n, l), 0.0);
         let lit = shade_surface_occluded(c, n, in.world_p, in.surface.x, 0.0, vis, ndl, 1.0 - occ * 0.5, in.clip.xy)
             + c * torch_light(in.world_p, n);
@@ -1494,7 +1529,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         c = c * (0.62 + nz * 0.5) * vec3<f32>(0.84 + tint * 0.3, 0.9 + tint * 0.18, 0.92);
         c = mix(c, in.surface3.xyz * (0.78 + nz * 0.45), clamp(u.season * 1.4 - nz * 0.4, 0.0, 1.0) * in.surface4.w);
     }
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
+    let vis = surface_sun(in.world_p, geo_n);
     let ndl = max(dot(n, l), 0.0);
     var lit_c = c;
     var glow = vec3<f32>(0.0);
@@ -1656,7 +1691,7 @@ fn triplanar_surface(in: VsOut, geo_n: vec3<f32>) -> TriSurface {
     let w_main = max(w.x, max(w.y, w.z));
     let relief = mat.triplanar.w * mat.triplanar.x * mat.has_normal
         * smoothstep(0.8, 0.97, w_main) * (1.0 - smoothstep(1.0, 4.0, texels));
-    if relief > 0.0 {
+    if relief > 0.0 && !trial(20u) {
         let v = normalize(u.eye - in.world_p);
         let vo = vec3<f32>(dot(v, ax), dot(v, ay), dot(v, az));
         let view_t = select(select(
@@ -2017,6 +2052,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 fn shade_main(in: VsOut) -> vec4<f32> {
+    if trial(18u) {
+        return vec4<f32>(in.color.rgb, 1.0);
+    }
     if dbg(8192u) && distance(in.world_p, u.eye) > 60.0 {
         discard;
     }
@@ -2102,10 +2140,10 @@ fn shade_main(in: VsOut) -> vec4<f32> {
             surf.normal = normalize(surf.normal);
         }
         let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
-        if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) {
+        if u.weathering.x + u.weathering.y > 0.0 && !dbg(2048u) && !trial(19u) {
             surf = weather_surface(surf, in.world_p, height, ao_raw);
         }
-        if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) {
+        if mat.growth.x + mat.growth.y + mat.growth.z > 0.0 && !dbg(2048u) && !trial(19u) {
             surf = grow_surface(surf, in.world_p, geo_n, height);
         }
         // Rain: a film that darkens porous surfaces and makes them glossy,
@@ -2138,7 +2176,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let ndl = max(dot(surf.normal, l), 0.0);
         let wrap = ndl * 0.65 + 0.35;
         let base = surf.color;
-        let vis = sun_visibility(in.world_p, geo_n, u.eye);
+        let vis = surface_sun(in.world_p, geo_n);
         let lit = shade_surface_ao(base.rgb, surf.normal, in.world_p, surf.roughness,
                 surf.metallic, vis, wrap * wrap, orm.x, in.clip.xy, ao_raw)
             + base.rgb * torch_light(in.world_p, surf.normal)
@@ -2200,7 +2238,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
         let front = max(ndl, 0.0);
         let transmission = max(-ndl, 0.0) * select(0.10, 0.24, is_broadleaf);
         let wrap = front * 0.55 + 0.45;
-        let vis = sun_visibility(in.world_p, n, u.eye);
+        let vis = surface_sun(in.world_p, n);
         var sky: SceneLight;
         sky.sky_up = u.sky_up;
         sky.sky_horizon = u.sky_horizon;
@@ -2316,7 +2354,7 @@ fn shade_main(in: VsOut) -> vec4<f32> {
     // hills. Sky and sun share one budget, so raising ambient fills the shadows
     // instead of blowing out everything the sun already reaches.
     let wrap = ndl * 0.65 + 0.35;
-    let vis = sun_visibility(in.world_p, n, u.eye);
+    let vis = surface_sun(in.world_p, n);
     let ao_raw = screen_ao_sample(in.clip.xy, u.ao_strength);
     var lit = shade_surface_ao(base.rgb, n, in.world_p, in.surface.x, in.surface.y, vis, wrap * wrap, 1.0, in.clip.xy, ao_raw);
     lit += base.rgb * torch_light(in.world_p, n);
@@ -2799,7 +2837,9 @@ fn gp_flat_lat(i: i32, xz: vec2<f32>, geo: vec3<f32>, lat: GpLattice, detail: f3
                 let tr = r * (t.xy * 2.0 - 1.0);
                 n1 = vec4<f32>(tr * 0.5 + 0.5, t.z, t.a);
             }
-            o1 = textureSampleGrad(gp_orm, gp_sampler, uv2, i, m * gx, m * gy);
+            if !trial(6u) {
+                o1 = textureSampleGrad(gp_orm, gp_sampler, uv2, i, m * gx, m * gy);
+            }
         }
         // The higher relief wins at the seam.
         let wk = lat.w[k] * mix(1.0, 0.05 + n1.a, 0.6);
@@ -3062,6 +3102,15 @@ fn gp_relief_nm(i: i32, xz: vec2<f32>, dx: vec3<f32>, dy: vec3<f32>, lat: GpLatt
 fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: vec3<f32>) -> GpSample {
     let count = wt.n;
     let eye_d = distance(u.eye, wp);
+    if trial(4u) {
+        var top = 0;
+        for (var k = 1; k < count; k++) {
+            if wt.w[k] > wt.w[top] {
+                top = k;
+            }
+        }
+        return gp_layer(wt.id[top], wp, geo, 0.0, gp_lattice(wp.xz), gp_detail(eye_d), dx, dy, false, vec4<f32>(0.0));
+    }
     let far = smoothstep(25.0, 90.0, eye_d);
     let detail = gp_detail(eye_d);
     var lat: GpLattice;
@@ -3071,12 +3120,20 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     if count == 1 {
         return gp_layer(wt.id[0], wp, geo, far, lat, detail, dx, dy, false, vec4<f32>(0.0));
     }
+    // A layer this far behind the strongest cannot show through, whatever
+    // the relief of either (a key is the weight plus at most a half, and one
+    // more than 0.18 behind the best adds nothing): its map is not read.
+    var most = 0.0;
+    for (var k = 0; k < count; k++) {
+        most = max(most, wt.w[k]);
+    }
+    let least = max(0.004, most - 0.68);
     var key: array<f32, 8>;
     var rel_nm: array<vec4<f32>, 8>;
     var best = 0.0;
     for (var k = 0; k < count; k++) {
         key[k] = -1.0;
-        if wt.w[k] > 0.004 {
+        if wt.w[k] > least {
             let nm = gp_relief_nm(wt.id[k], wp.xz, dx, dy, lat, detail);
             rel_nm[k] = nm;
             key[k] = wt.w[k] + nm.a * 0.5;
@@ -3090,7 +3147,7 @@ fn gp_surface(wp: vec3<f32>, geo: vec3<f32>, wt: GpWeights, dx: vec3<f32>, dy: v
     var total = 0.0;
     for (var k = 0; k < count; k++) {
         let b = key[k] - best + 0.18;
-        if wt.w[k] > 0.004 && b > 0.0 {
+        if wt.w[k] > least && b > 0.0 {
             let s = gp_layer(wt.id[k], wp, geo, far, lat, detail, dx, dy, true, rel_nm[k]);
             out.albedo += s.albedo * b;
             out.n += s.n * b;
@@ -3162,6 +3219,9 @@ fn gp_glow(gi: i32, p: vec3<f32>, foot: f32) -> vec4<f32> {
 // space, so crater sides and tunnels never show stretched texture.
 @fragment
 fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
+    if trial(1u) {
+        return vec4<f32>(in.color.rgb, 1.0);
+    }
     // Keep vegetation independent of both rock shading passes. One
     // upward-facing triangle in a cliff is too small to grow a meadow.
     let n_lie = normalize(in.world_n);
@@ -3173,8 +3233,14 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // Texture gradients for the painted ground, taken in uniform control
     // flow; smaller while upscaling (see the LOD bias in `u.weathering.w`).
     let lod_k = exp2(u.weathering.w);
-    let dpx = dpdx(p) * lod_k;
-    let dpy = dpdy(p) * lod_k;
+    var dpx = dpdx(p) * lod_k;
+    var dpy = dpdy(p) * lod_k;
+    if trial(7u) {
+        // One plain tap a map: the footprint's mean size both ways.
+        let side = sqrt(length(cross(dpx, dpy)));
+        dpx = vec3<f32>(side, 0.0, 0.0);
+        dpy = vec3<f32>(0.0, 0.0, side);
+    }
 
     // The stream interpolates normals across the terrain. On exposed
     // stone keep the planes of the actual triangles, including soffits.
@@ -3201,9 +3267,13 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         }
     }
 
-    let broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
+    var broad = 0.5;
     // Colour grain and the bumped normal from one three-channel noise.
-    let grain = gfbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+    var grain = vec3<f32>(0.5);
+    if !trial(3u) {
+        broad = gfbm3_lod(p * 0.11 + vec3<f32>(seed, 5.0, 9.0), 0.5, foot * 0.11);
+        grain = gfbm3v_lod(p * 1.7 + vec3<f32>(3.0, seed, 1.0), 0.5, foot * 1.7);
+    }
     let fine = grain.x;
     let n_bump = normalize(n0 + (grain - 0.5) * 0.18);
 
@@ -3244,9 +3314,12 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     var ul = 0.0;
     var cave = 0.0;
     var paint_total = 0.0;
-    if gp.info.x > 0.5 {
+    if gp.info.x > 0.5 && !trial(5u) {
         // Both offsets from one three-channel noise: half the fetches.
-        let warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
+        var warp = vec2<f32>(0.0);
+        if !trial(3u) {
+            warp = gfbm3v_lod(p * 0.6 + vec3<f32>(seed, 3.0, 11.0), 0.5, foot * 0.6).xy - 0.5;
+        }
         wt = gp_weights(p.xz + warp * 1.4);
         // How much of the land's own paint here is rock in itself: under
         // the land the exposed rock stays by this share and no more, so a
@@ -3502,7 +3575,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // The sward: where grass blades grow, the ground takes their colour as
     // they thin out and beyond them, so the grass fades into the distance
     // instead of ending in a line.
-    if gp.sward_band.z > 0.0 {
+    if gp.sward_band.z > 0.0 && !trial(8u) {
         let eye_d = distance(p.xz, u.eye.xz);
         let gone = smoothstep(gp.sward_band.y * 1.5, gp.sward_band.w, eye_d);
         if gone < 1.0 {
@@ -3569,7 +3642,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.65 + 0.35;
-    let vis = sun_visibility(p, n0, u.eye);
+    let vis = surface_sun(p, n0);
     let lit = shade_surface(base, n, p, roughness, in.surface.y, vis, wrap * wrap, in.clip.xy)
         + base * torch_light(p, n)
         + glow;
