@@ -4,6 +4,7 @@
 //! glowing, as albedo, normal, occlusion-roughness-metal and emission maps.
 
 use super::{Finish, SignStyle};
+use crate::ease::{s_curve, smoothstep as smooth};
 use crate::error::{EngineError, EngineResult};
 use crate::lettering::typeface::{draw, font, scale_for_cap, width};
 use crate::mesh::{AlbedoMap, MaterialMaps};
@@ -83,7 +84,7 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - xi as f32, y - yi as f32);
-    let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let (sx, sy) = (s_curve(fx), s_curve(fy));
     let a = hash(xi, yi, seed);
     let b = hash(xi + 1, yi, seed);
     let c = hash(xi, yi + 1, seed);
@@ -164,11 +165,6 @@ fn blur(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
-}
-
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn srgb_to_lin(c: f32) -> f32 {

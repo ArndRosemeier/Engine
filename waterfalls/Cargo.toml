@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 engine = { workspace = true }
+
+[build-dependencies]
+engine_seams = { workspace = true }

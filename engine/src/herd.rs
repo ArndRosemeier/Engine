@@ -29,6 +29,7 @@
 //! # Ok(()) }
 //! ```
 
+use crate::angle::wrap_deg as wrap180;
 use crate::anim::{globals_from_locals, sample_locals, AnimatedModel};
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
@@ -1453,10 +1454,6 @@ fn pick(n: usize, rng: &mut u64) -> usize {
     ((unit(rng) * n as f32) as usize).min(n.saturating_sub(1))
 }
 
-fn wrap180(a: f32) -> f32 {
-    (a + 180.0).rem_euclid(360.0) - 180.0
-}
-
 fn wrap360(a: f32) -> f32 {
     a.rem_euclid(360.0)
 }
@@ -1569,6 +1566,7 @@ mod tests {
     #[ignore = "full"]
     fn a_far_model_made_ahead_is_the_one_drawn() {
         // Made on another thread, as a game's loader would.
+        // seam-ok: a test's own thread
         let animal = std::thread::spawn(|| {
             Animal::new("deer", character(), "idle", "walk")
                 .walk_speed(1.2)
@@ -1708,7 +1706,7 @@ mod probe {
     #[test]
     #[ignore = "full"]
     fn herd_probe() {
-        let Ok(dir) = std::env::var("HERD_PROBE") else {
+        let Some(dir) = crate::env::path("HERD_PROBE") else {
             return;
         };
         let mut files: Vec<_> = std::fs::read_dir(&dir)

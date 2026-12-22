@@ -6,6 +6,7 @@
 //! continues forward because the link includes a 180° yaw.
 
 use crate::camera::Camera;
+use crate::ease::ease as smoothstep01;
 use crate::error::{EngineError, EngineResult};
 use crate::mesh::BuiltMesh;
 use crate::world::EntityId;
@@ -457,11 +458,6 @@ pub fn portal_render_camera(camera: &Camera, src_plane: PortalPlane) -> Camera {
         camera.near(),
         camera.far(),
     )
-}
-
-fn smoothstep01(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn blend_cameras(a: Camera, b: Camera, t: f32) -> Camera {

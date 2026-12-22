@@ -88,7 +88,7 @@ fn flower_noise(x: f32, z: f32, salt: u32) -> f32 {
     let (fx, fz) = (x.floor(), z.floor());
     let (ix, iz) = (fx as i32, fz as i32);
     let (tx, tz) = (x - fx, z - fz);
-    let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
+    let (sx, sz) = (crate::ease::s_curve(tx), crate::ease::s_curve(tz));
     let a = flower_hash(ix, iz, salt);
     let b = flower_hash(ix + 1, iz, salt);
     let c = flower_hash(ix, iz + 1, salt);
@@ -111,8 +111,7 @@ pub fn flower_field(x: f32, z: f32) -> (f32, [f32; 3]) {
         + 0.12 * flower_noise(bx / 9.0, bz / 9.0, 6);
     // Fields here and there in the grass, not half the land, thinning out
     // at their edges.
-    let amount = ((field - 0.55) / 0.2).clamp(0.0, 1.0);
-    let amount = amount * amount * (3.0 - 2.0 * amount);
+    let amount = crate::ease::ease((field - 0.55) / 0.2);
     // One colour to a stretch of country: cells some 170 m across with
     // wandering edges, so a field is one colour and never a rainbow.
     let wx = x + 60.0 * (flower_noise(x / 90.0, z / 90.0, 3) - 0.5);

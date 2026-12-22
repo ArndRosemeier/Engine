@@ -9,6 +9,7 @@
 
 use super::rng::{noise2, noise3, smoothstep, Rng};
 use super::species::{species_cfg, CardMode, Kind, LenRef, SpeciesCfg};
+use crate::srgb::to_linear as srgb_to_linear;
 use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -94,14 +95,6 @@ fn perp_basis(t: Vec3) -> (Vec3, Vec3) {
     let p1 = t.cross(r).normalize();
     let p2 = t.cross(p1).normalize();
     (p1, p2)
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 fn lin3(c: [f32; 3]) -> [f32; 3] {

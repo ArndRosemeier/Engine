@@ -348,8 +348,7 @@ pub fn sample_field(r: &TerrainRules, x: f32, z: f32) -> FieldSample {
     let height = if let Some(top) = water_top {
         SurfaceSample::wet(ground, top).walk_height()
     } else if basin > 0.0 && near_shore {
-        let t = (basin / 0.25).clamp(0.0, 1.0);
-        let t = t * t * (3.0 - 2.0 * t);
+        let t = crate::ease::ease(basin / 0.25);
         floor * (1.0 - t) + r.water_level * t
     } else {
         ground

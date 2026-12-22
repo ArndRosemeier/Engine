@@ -264,8 +264,7 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let (xi, yi) = (x.floor() as i32, y.floor() as i32);
     let (fx, fy) = (x - x.floor(), y - y.floor());
-    let s = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (sx, sy) = (s(fx), s(fy));
+    let (sx, sy) = (crate::ease::s_curve(fx), crate::ease::s_curve(fy));
     let a = hash(xi, yi, seed);
     let b = hash(xi + 1, yi, seed);
     let c = hash(xi, yi + 1, seed);

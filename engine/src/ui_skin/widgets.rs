@@ -460,7 +460,7 @@ impl<'a> SkinUi<'a> {
             .map(|a| pt(a as f32) + vec2(0.0, 3.0))
             .collect();
         self.line(xf, &inner, 1.0, self.skin.rgba("brass_hi"), 0.35);
-        let rel = |b: f32| ((b - yaw + 540.0).rem_euclid(360.0)) - 180.0;
+        let rel = |b: f32| crate::angle::turn_deg(yaw, b);
         let fade = |a: f32| (1.0 - ((a.abs() - 55.0) / 25.0).clamp(0.0, 1.0)).powf(1.5);
         for d in (0..360).step_by(15) {
             if d % 90 == 0 {

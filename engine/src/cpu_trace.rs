@@ -354,6 +354,7 @@ mod tests {
     fn a_watched_thread_names_the_files_it_loads() {
         use super::{load_watch, take_main_thread_loads, watch_main_thread_loads};
         let slow = || std::thread::sleep(std::time::Duration::from_millis(3));
+        // seam-ok: a test's own thread
         std::thread::spawn(move || {
             let path = std::path::Path::new("models/orc.glb");
             {

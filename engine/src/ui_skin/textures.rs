@@ -232,8 +232,7 @@ fn tile_noise(x: f32, y: f32, cells: u32, seed: u64) -> f32 {
         let (i, j) = (i.rem_euclid(c) as u64, j.rem_euclid(c) as u64);
         super::state::hash01(i * 7919 + j, seed)
     };
-    let s = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (sx, sy) = (s(tx), s(ty));
+    let (sx, sy) = (crate::ease::s_curve(tx), crate::ease::s_curve(ty));
     let a = v(ix, iy) + (v(ix + 1, iy) - v(ix, iy)) * sx;
     let b = v(ix, iy + 1) + (v(ix + 1, iy + 1) - v(ix, iy + 1)) * sx;
     a + (b - a) * sy

@@ -713,8 +713,7 @@ fn clamp_to_body(
     let pitch = d.dot(up).clamp(-1.0, 1.0).asin();
     let max_yaw = max_yaw_deg.to_radians();
     // Behind the shoulder: ease back to straight ahead.
-    let past = ((yaw.abs() - max_yaw) / 45f32.to_radians()).clamp(0.0, 1.0);
-    let fade = 1.0 - past * past * (3.0 - 2.0 * past);
+    let fade = 1.0 - crate::ease::ease((yaw.abs() - max_yaw) / 45f32.to_radians());
     let yaw = yaw.clamp(-max_yaw, max_yaw) * fade;
     let max_pitch = max_pitch_deg.to_radians();
     let pitch = pitch.clamp(-max_pitch, max_pitch) * fade;

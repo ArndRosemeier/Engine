@@ -2312,7 +2312,7 @@ fn blotch(p: [f64; 3], seed: u32) -> f64 {
     };
     let f = p.map(f64::floor);
     let [i, j, k] = f.map(|v| v as i64);
-    let t = [p[0] - f[0], p[1] - f[1], p[2] - f[2]].map(|v| v * v * (3.0 - 2.0 * v));
+    let t = [p[0] - f[0], p[1] - f[1], p[2] - f[2]].map(crate::ease::s_curve::<f64>);
     let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
     let mut ys = [0.0; 2];
     for (dk, y) in ys.iter_mut().enumerate() {
@@ -2366,10 +2366,7 @@ fn grime(
             let big = blotch([a * 0.55, y * 0.7, bb * 0.55], b.seed ^ 0x9a1e);
             let small = blotch([a * 1.9, y * 2.3, bb * 1.9], b.seed ^ 0x51c3);
             // Patches, not a haze: the wash is worn through in places.
-            let patch = |v: f64, lo: f64, hi: f64| {
-                let t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-                t * t * (3.0 - 2.0 * t)
-            };
+            let patch = |v: f64, lo: f64, hi: f64| crate::ease::smoothstep(lo, hi, v);
             k *= 1.0 - amount * (0.4 * patch(big, 0.35, 0.75) + 0.14 * patch(small, 0.3, 0.8));
             // A dirty foot where boots and brooms reach, a damp line above it.
             k *= 1.0 - 0.32 * amount * (1.0 - y / 0.9).clamp(0.0, 1.0).powf(0.7);

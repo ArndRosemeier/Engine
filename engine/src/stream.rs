@@ -64,6 +64,7 @@
 //! }
 //! ```
 
+use crate::ease::{ease, smoothstep as smooth};
 use crate::error::{EngineError, EngineResult};
 use crate::lamps::{Lamp, LampId};
 use crate::landform::{CliffFace, CLIFF_FACE_MAX_DEPTH_M};
@@ -885,11 +886,6 @@ impl<'a> CliffColumns<'a> {
         // Pushed out, never cut in.
         h.max(ground)
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2350,20 +2346,14 @@ impl WorldStream {
             // No grass on the sand: it fades out over the beach's top 1.5 m.
             // (Nor under a lake, a river or the sea: see below.)
             let beach = world.voxel_terrain().and_then(|t| t.beach());
-            let off_beach = move |h: f32| {
-                beach.map_or(1.0, |top| {
-                    let t = ((h - top) / 1.5).clamp(0.0, 1.0);
-                    t * t * (3.0 - 2.0 * t)
-                })
-            };
+            let off_beach = move |h: f32| beach.map_or(1.0, |top| ease((h - top) / 1.5));
             self.pool.spawn(move || {
                 let map = crate::ground_map::GroundMap::build_with_soil(c, half, cell, &|x, z| {
                     let h = gen.height(x, z);
                     // No grass under water: it stops at the waterline.
-                    let dry = gen.water_level(x, z).map_or(1.0, |level| {
-                        let t = ((h - level + 0.05) / 0.15).clamp(0.0, 1.0);
-                        t * t * (3.0 - 2.0 * t)
-                    });
+                    let dry = gen
+                        .water_level(x, z)
+                        .map_or(1.0, |level| ease((h - level + 0.05) / 0.15));
                     let beach = off_beach(h) * dry;
                     let cover = gen.ground_cover(x, z);
                     let green = match cover {

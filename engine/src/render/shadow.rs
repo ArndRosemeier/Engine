@@ -1057,9 +1057,7 @@ fn formula_epoch(u: &ShadowUniforms) -> u64 {
         u.lake_threshold.to_bits(),
         u.water_level.to_bits(),
     ];
-    words.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, w| {
-        (h ^ u64::from(*w)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
+    crate::rng::hash_bytes(0, words.into_iter().flat_map(u32::to_le_bytes))
 }
 
 pub(crate) fn apply_terrain_rules(u: &mut ShadowUniforms, rules: &TerrainRules) {

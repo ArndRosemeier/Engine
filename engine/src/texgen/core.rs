@@ -6,6 +6,7 @@
 //! `v = (j + 0.5) / size` and lies `x = u * W`, `y = v * W` metres into the
 //! tile. Row `j = 0` is `v = 0`, the bottom of the tile ("down" on a wall).
 
+pub(crate) use crate::ease::smoothstep as smooth;
 use std::cell::RefCell;
 
 pub(crate) use crate::rng::{hash2i, lowbias32 as hash32, unit_of_u32 as hash_to_float};
@@ -25,12 +26,6 @@ pub(crate) fn clamp01(x: f32) -> f32 {
 
 pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
-}
-
-/// Hermite step; `e0 > e1` gives a falling step, as in GLSL.
-pub(crate) fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = clamp01((x - e0) / (e1 - e0));
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// Wrapped signed difference on a period `p` (result in `[-p/2, p/2)`).
@@ -231,8 +226,8 @@ pub(crate) fn pvalue(seed: u32, x: f32, y: f32, px: i32, py: i32) -> f32 {
     let y0 = wrap_cell(yf as i32, py);
     let x1 = if x0 + 1 == px { 0 } else { x0 + 1 };
     let y1 = if y0 + 1 == py { 0 } else { y0 + 1 };
-    let u = fx * fx * (3.0 - 2.0 * fx);
-    let v = fy * fy * (3.0 - 2.0 * fy);
+    let u = crate::ease::s_curve(fx);
+    let v = crate::ease::s_curve(fy);
     let r = |a: i32, b: i32| hash_to_float(hash2i(seed, a, b));
     mix(
         mix(r(x0, y0), r(x1, y0), u),

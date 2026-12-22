@@ -432,10 +432,7 @@ impl EyeState {
         let d = self.settings.blink_s;
         let (close, hold) = (d * 0.3, d * 0.08);
         let open = d - close - hold;
-        let s = |x: f32| {
-            let x = x.clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
-        };
+        let s = crate::ease::ease::<f32>;
         if t < close {
             s(t / close)
         } else if t < close + hold {

@@ -8,9 +8,12 @@
 //! - [`xorshift64`]: a cheaper step for state kept as a bare `u64`.
 //! - [`lowbias32`], [`hash2i`], [`unit_of_u32`]: stateless hashes of
 //!   integers and grid cells.
+//! - [`name_hash`], [`name_hash32`], [`hash_bytes`]: a name (or any bytes) as
+//!   a seed.
 //!
 //! Use these instead of writing a generator into a module: a copy that drifts
-//! by one constant changes every seed's look without anyone noticing.
+//! by one constant changes every seed's look without anyone noticing. Its constants anywhere
+//! else stop the build (`engine_seams::SCRAMBLE`, `engine_seams::NAME_HASH`).
 
 /// One splitmix64 step: advances `state` and returns the next number.
 #[inline]
@@ -121,12 +124,32 @@ pub fn hash2i(seed: u32, x: i32, y: i32) -> u32 {
     )
 }
 
-/// `t` eased from `e0` to `e1`: 0 below, 1 above, a smooth S between.
+/// The hash of a name (FNV-1a over its bytes), to seed what belongs to the
+/// thing it names. `seed` mixes in a world's or a caller's own; 0 is none.
 #[inline]
-pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+pub fn name_hash(seed: u64, name: &str) -> u64 {
+    hash_bytes(seed, name.bytes())
 }
+
+/// [`name_hash`] of any bytes, a file's say.
+#[inline]
+pub fn hash_bytes(seed: u64, bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes
+        .into_iter()
+        .fold(seed ^ 0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+}
+
+/// [`name_hash`] in 32 bits (its own numbers, not a half of the 64).
+#[inline]
+pub fn name_hash32(seed: u32, name: &str) -> u32 {
+    name.bytes().fold(seed ^ 0x811c_9dc5, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+pub use crate::ease::smoothstep;
 
 #[cfg(test)]
 mod tests {
@@ -142,6 +165,10 @@ mod tests {
         let mut x = 1u64;
         assert_eq!(xorshift64(&mut x), 0x0000_0000_4082_2041);
         assert_eq!(lowbias32(1), 0x6889_90C0);
+        // FNV-1a's published numbers.
+        assert_eq!(name_hash(0, ""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(name_hash(0, "foobar"), 0x8594_4171_f739_67e8);
+        assert_eq!(name_hash32(0, "foobar"), 0xbf9c_f968);
         let u = SplitMix64(7).unit();
         assert!((0.0..1.0).contains(&u));
     }

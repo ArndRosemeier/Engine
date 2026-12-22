@@ -49,7 +49,7 @@ impl Relief {
         let mut ground = rough * crags * 19. + rim * (99. + 121. * crags) + z.max(0.) * 0.108;
         for &(tx, ty, tz, _, _) in &crate::city::TREES {
             let t = ((64. - (tx - x).hypot(tz - z)) / 43.).clamp(0., 1.);
-            ground += (ty - ground) * t * t * (3. - 2. * t);
+            ground += (ty - ground) * engine::ease::s_curve(t);
         }
         self.carve(x, z, crags, ground)
     }
