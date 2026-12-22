@@ -263,9 +263,17 @@ fn gp_map_add(o: ptr<function, GpWeights>, map: texture_2d<u32>, m: vec4<f32>, x
     let f = clamp((xz - m.xy) / m.z, vec2<f32>(0.0), vec2<f32>(top));
     let i = vec2<i32>(min(floor(f), vec2<f32>(top - 1.0)));
     let t = f - vec2<f32>(i);
-    for (var c = 0; c < 4; c++) {
+    // Well inside a street or a meadow the four cells hold the same sets in
+    // the same shares: read them once, as one cell.
+    let first = textureLoad(map, i, 0);
+    let same = all(first == textureLoad(map, i + vec2<i32>(1, 0), 0))
+        && all(first == textureLoad(map, i + vec2<i32>(0, 1), 0))
+        && all(first == textureLoad(map, i + vec2<i32>(1, 1), 0));
+    let cells = select(4, 1, same);
+    for (var c = 0; c < cells; c++) {
         let d = vec2<i32>(c & 1, c >> 1u);
-        let b = select(1.0 - t.x, t.x, d.x == 1) * select(1.0 - t.y, t.y, d.y == 1) * k;
+        let share = select(1.0 - t.x, t.x, d.x == 1) * select(1.0 - t.y, t.y, d.y == 1);
+        let b = select(share, 1.0, same) * k;
         if b <= 0.0 {
             continue;
         }

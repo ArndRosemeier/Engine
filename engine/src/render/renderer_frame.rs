@@ -792,6 +792,11 @@ impl Renderer {
         }
         let light_dir = vw.light().direction.normalize_or_zero();
         let eye = camera.eye();
+        let shading = vw.debug_shading()
+            | self
+                .gpu_profiler
+                .as_ref()
+                .map_or(0, GpuProfiler::trial_flags);
         let haze = vw.screen_haze();
         let torch = vw.torch();
         let forward = (camera.target() - camera.eye()).normalize_or_zero();
@@ -823,9 +828,9 @@ impl Renderer {
             torch_color: torch
                 .map(|t| {
                     let c = t.color.to_vec3();
-                    [c.x, c.y, c.z, vw.debug_shading() as f32]
+                    [c.x, c.y, c.z, shading as f32]
                 })
-                .unwrap_or([0.0, 0.0, 0.0, vw.debug_shading() as f32]),
+                .unwrap_or([0.0, 0.0, 0.0, shading as f32]),
             camera_right: right.into(),
             ao_strength,
             camera_up: up.into(),

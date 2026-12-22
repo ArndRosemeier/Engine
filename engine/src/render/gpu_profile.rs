@@ -14,6 +14,11 @@
 //! `voxel` is what the sync phase encodes ahead of the frame: voxel-terrain meshing and the water
 //! simulation's step (`water` is the water's draw). `gi` is the voxel rebuild and probe update, `ao`
 //! the depth prepass plus the SSAO passes.
+//!
+//! `ENGINE_GPU_TRIALS=all` (or numbers, `0,6,15`) says what a piece of the
+//! shading costs: each printed group is drawn as another [`TRIALS`] entry,
+//! one after the other and round again, and a line names it. Hold the
+//! camera still. Trials that leave something out change the picture.
 
 use std::sync::atomic::Ordering::Relaxed;
 
@@ -41,6 +46,68 @@ pub enum Mark {
     PostDone = 13,
     UiDone = 14,
 }
+
+/// What `trial(n)` in the scene shaders does, by number. 0 is normal drawing.
+const TRIALS: [&str; 22] = [
+    "normal",
+    "ground flat, no work",
+    "surfaces, plain light",
+    "ground without noise",
+    "ground, strongest paint layer only",
+    "ground without paint",
+    "ground without occlusion and roughness maps",
+    "ground maps without anisotropy",
+    "ground without the sward's colour",
+    "no sun shadows",
+    "no cloud shade in the air",
+    "no air",
+    "no decals",
+    "no lamps",
+    "no reflections",
+    "no bounce light",
+    "ground paint without its normal and occlusion maps",
+    "no light shafts",
+    "meshes flat, no work",
+    "meshes without wear and growth",
+    "meshes without the relief march",
+    "ground paint from one cell of its lattice",
+];
+
+/// The trials to go through (`ENGINE_GPU_TRIALS`), empty for none.
+fn trials() -> &'static [u32] {
+    static LIST: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        crate::env::text("ENGINE_GPU_TRIALS").map_or_else(Vec::new, |v| {
+            read_trials(&v).unwrap_or_else(|why| panic!("ENGINE_GPU_TRIALS={v}: {why}"))
+        })
+    })
+}
+
+fn read_trials(list: &str) -> Result<Vec<u32>, String> {
+    if list.trim() == "all" {
+        return Ok((0..TRIALS.len() as u32).collect());
+    }
+    list.split(',')
+        .map(|n| match n.trim().parse::<u32>() {
+            Ok(n) if (n as usize) < TRIALS.len() => Ok(n),
+            _ => Err(format!(
+                "give all, or numbers from 0 to {}",
+                TRIALS.len() - 1
+            )),
+        })
+        .collect()
+}
+
+/// The scene shaders' source with their trials switched on, if asked for.
+pub fn with_trials(source: String) -> String {
+    if trials().is_empty() {
+        return source;
+    }
+    source.replace(TRIALS_OFF, "const TRIALS: bool = true;")
+}
+
+/// The switch as the shaders have it.
+const TRIALS_OFF: &str = "const TRIALS: bool = false;";
 
 const QUERY_COUNT: u32 = 15;
 const QUERY_BYTES: u64 = QUERY_COUNT as u64 * wgpu::QUERY_SIZE as u64;
@@ -153,6 +220,8 @@ pub struct GpuProfiler {
     written: std::sync::atomic::AtomicU32,
     /// This frame's stamps were all written and resolved: they can be read.
     resolved: std::sync::atomic::AtomicBool,
+    /// Which of [`trials`] is being drawn.
+    trial: usize,
 }
 
 impl GpuProfiler {
@@ -250,7 +319,14 @@ impl GpuProfiler {
             },
             written: std::sync::atomic::AtomicU32::new(0),
             resolved: std::sync::atomic::AtomicBool::new(false),
+            trial: 0,
         }
+    }
+
+    /// The running trial, as debug shading flags (the bits above
+    /// [`crate::world::DEBUG_SHADING_FLAGS`]).
+    pub fn trial_flags(&self) -> u32 {
+        trials().get(self.trial).map_or(0, |t| t << 17)
     }
 
     pub fn timestamp(&self, encoder: &mut wgpu::CommandEncoder, mark: Mark) {
@@ -429,6 +505,10 @@ impl GpuProfiler {
         self.frames += 1;
         if self.frames >= self.every_frames {
             let n = f64::from(self.frames);
+            if let Some(&t) = trials().get(self.trial) {
+                eprintln!("gpu_profile trial {t}: {}", TRIALS[t as usize]);
+                self.trial = (self.trial + 1) % trials().len();
+            }
             let mut line = format!("gpu_profile frames={}", self.frames);
             let mut total = 0.0;
             for (name, sum) in PHASES.iter().zip(self.sums_ms) {
@@ -533,4 +613,18 @@ fn read_stamps(device: &wgpu::Device, buffer: &wgpu::Buffer, count: u32) -> Vec<
     buffer.unmap();
     assert_eq!(stamps.len(), count as usize, "GPU profile stamp count");
     stamps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trials_are_numbered_as_the_shaders_test_them() {
+        assert_eq!(read_trials("all").unwrap().len(), TRIALS.len());
+        assert_eq!(read_trials("0, 6").unwrap(), [0, 6]);
+        assert!(read_trials("0,99").is_err());
+        let source = super::super::pipeline::SCENE_UNIFORMS_WGSL;
+        assert!(source.contains(TRIALS_OFF), "the shaders lost their switch");
+    }
 }

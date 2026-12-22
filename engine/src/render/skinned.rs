@@ -813,7 +813,7 @@ fn shade_skin(in: VsOut, front: bool, fringe: bool) -> vec4<f32> {
     let l = normalize(u.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let wrap = ndl * 0.5 + 0.5;
-    let vis = sun_visibility(in.world_p, geo_n, u.eye);
+    let vis = surface_sun(in.world_p, geo_n);
     // Characters keep their full-strength sun (no ambient budget split).
     let sun_diffuse = wrap * wrap / max(1.0 - u.ambient, 0.05);
     let lit = shade_surface_occluded(base.rgb, n, in.world_p, roughness,

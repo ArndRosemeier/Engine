@@ -1,10 +1,10 @@
 //! Lamps on the GPU: the lamp list, a world-space grid that tells each pixel
 //! which lamps reach it, and the shadow maps of the lamps that cast shadows.
 //!
-//! The grid is two nested boxes of 32 x 16 x 32 cells around the camera: 8 m
-//! cells out to 128 m, then 32 m cells out to 512 m. Each cell lists the
-//! lamps whose reach touches it, so a pixel loops over a handful of lamps,
-//! not hundreds. Being in world space, it works the same for every view
+//! The grid is three nested boxes of 32 x 16 x 32 cells around the camera:
+//! 4 m cells out to 64 m, 8 m cells out to 128 m, then 32 m cells out to
+//! 512 m. Each cell lists the lamps whose reach (a ball, not its box)
+//! touches it, so a pixel loops over a handful of lamps, not hundreds. Being in world space, it works the same for every view
 //! (portals, the GI probes) without any per-view rebuild.
 //!
 //! Shadowed lamps get layers in one depth-texture array: six (a cube) for a
@@ -17,8 +17,8 @@ use glam::{IVec3, Mat4, Vec3};
 pub const MAX_LAMPS: usize = 256;
 pub const GRID: IVec3 = IVec3::new(32, 16, 32);
 pub const CELLS: usize = (GRID.x * GRID.y * GRID.z) as usize;
-pub const CELL0_M: f32 = 8.0;
-pub const CELL1_M: f32 = 32.0;
+/// Cell sizes of the nested boxes, finest first (`LAMP_CELL_M` in WGSL).
+pub const CELL_M: [f32; 3] = [4.0, 8.0, 32.0];
 pub const MAX_INDICES: usize = 1 << 18;
 pub const SHADOW_LAYERS: usize = 6 * MAX_SHADOW_LAMPS;
 pub const SHADOW_SIZE: u32 = 512;
@@ -51,6 +51,9 @@ pub struct GpuLamp {
     pub walls_half: [f32; 4],
 }
 
+/// How far past its walls a lamp's light fades out (`LAMP_WALL_M` in WGSL).
+const LAMP_WALL_M: f32 = 0.25;
+
 /// The box that holds a lamp's light, as the shaders read it. A lamp with
 /// shadows (`layer` 0 or more) needs none: its shadows are the walls, and
 /// let the light out through the door.
@@ -66,10 +69,11 @@ fn walls_of(lamp: &Lamp, layer: f32) -> Option<([f32; 4], [f32; 4])> {
 #[derive(Debug, Default)]
 pub struct LampFrame {
     pub lamps: Vec<GpuLamp>,
-    /// `2 * CELLS` packed cell headers (offset << 8 | count), then indices.
+    /// `CELL_M.len() * CELLS` packed cell headers (offset << 8 | count),
+    /// then indices.
     pub cells: Vec<u32>,
-    pub origin0: Vec3,
-    pub origin1: Vec3,
+    /// Lowest corner of each nested box.
+    pub origins: [Vec3; CELL_M.len()],
     /// View-projection of each shadow layer, in layer order.
     pub shadow_views: Vec<Mat4>,
     /// For each shadow layer, the body that does not cast into it: the
@@ -174,9 +178,8 @@ pub fn build_frame(
     rain: Option<Mat4>,
     visible: impl Fn(Vec3, f32) -> bool,
 ) -> LampFrame {
-    let origin0 = grid_origin(eye, CELL0_M);
-    let origin1 = grid_origin(eye, CELL1_M);
-    let reach = GRID.x as f32 * 0.5 * CELL1_M * 0.94;
+    let origins = CELL_M.map(|cell| grid_origin(eye, cell));
+    let reach = GRID.x as f32 * 0.5 * CELL_M[CELL_M.len() - 1] * 0.94;
 
     // Candidates that can light something on screen, most important first.
     type Chosen = (f32, u32, Lamp, f32, Option<BodySphere>);
@@ -200,8 +203,7 @@ pub fn build_frame(
     chosen.truncate(MAX_LAMPS);
 
     let mut frame = LampFrame {
-        origin0,
-        origin1,
+        origins,
         ..Default::default()
     };
     // The rain view takes the first layer, ahead of the lamps.
@@ -283,72 +285,106 @@ pub fn build_frame(
         });
     }
 
-    // Cell lists: count, prefix-sum, fill.
-    let level_cells = |origin: Vec3, cell: f32, lamp: &GpuLamp| {
-        let p = Vec3::from_slice(&lamp.pos_range[..3]);
-        let r = lamp.pos_range[3];
-        let lo = ((p - Vec3::splat(r) - origin) / cell)
+    frame.cells = cell_lists(&frame.lamps, &origins);
+    frame
+}
+
+/// Whether the walls round a lamp (if any hold its light) let some of it
+/// into the cell with its lowest corner at `corner`: false only when the
+/// cell lies wholly beyond them, so a street's cells do not list the lamps
+/// of the houses beside it.
+fn walls_let_into(lamp: &GpuLamp, corner: Vec3, cell: f32) -> bool {
+    if lamp.extra[3] < 0.5 {
+        return true;
+    }
+    let (c, s) = (lamp.walls[3], lamp.walls_half[3]);
+    let d = corner + cell * 0.5 - Vec3::from_slice(&lamp.walls[..3]);
+    let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    // Half the cell as wide as it looks along the walls.
+    let turned = (c.abs() + s.abs()) * cell * 0.5;
+    let reach = Vec3::from_slice(&lamp.walls_half[..3])
+        + Vec3::new(turned, cell * 0.5, turned)
+        + LAMP_WALL_M
+        + 0.01;
+    q.abs().cmple(reach).all()
+}
+
+/// The grid of [`LampFrame::cells`]: which lamps reach each cell.
+fn cell_lists(lamps: &[GpuLamp], origins: &[Vec3; CELL_M.len()]) -> Vec<u32> {
+    // Cells wholly inside the next finer box are never read.
+    let covered = |level: usize| {
+        if level == 0 {
+            return (IVec3::ONE, IVec3::ZERO);
+        }
+        let (fine, cell) = (origins[level - 1], CELL_M[level]);
+        let lo = ((fine - origins[level]) / cell).ceil().as_ivec3();
+        let hi = ((fine + GRID.as_vec3() * CELL_M[level - 1] - origins[level]) / cell)
             .floor()
             .as_ivec3()
-            .max(IVec3::ZERO);
-        let hi = ((p + Vec3::splat(r) - origin) / cell)
-            .floor()
-            .as_ivec3()
-            .min(GRID - IVec3::ONE);
+            - IVec3::ONE;
         (lo, hi)
     };
-    // Level-1 cells wholly inside level 0 are never read.
-    let l0_lo = ((origin0 - origin1) / CELL1_M).ceil().as_ivec3();
-    let l0_hi = ((origin0 + GRID.as_vec3() * CELL0_M - origin1) / CELL1_M)
-        .floor()
-        .as_ivec3()
-        - IVec3::ONE;
-    let covered = |g: IVec3| g.cmpge(l0_lo).all() && g.cmple(l0_hi).all();
-    let mut counts = vec![0u32; 2 * CELLS];
-    let each = |f: &mut dyn FnMut(usize, usize)| {
-        for (i, lamp) in frame.lamps.iter().enumerate() {
-            for (level, origin, cell) in [(0, origin0, CELL0_M), (1, origin1, CELL1_M)] {
-                let (lo, hi) = level_cells(origin, cell, lamp);
-                for y in lo.y..=hi.y {
-                    for z in lo.z..=hi.z {
-                        for x in lo.x..=hi.x {
-                            let g = IVec3::new(x, y, z);
-                            if level == 1 && covered(g) {
-                                continue;
-                            }
-                            f(level * CELLS + cell_index(g), i);
+    let covered = [covered(0), covered(1), covered(2)];
+    // Every (cell, lamp) pair where the lamp's ball touches the cell.
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    for (i, lamp) in lamps.iter().enumerate() {
+        let p = Vec3::from_slice(&lamp.pos_range[..3]);
+        // A little more than it reaches: a pixel on a cell's face may round
+        // to either side.
+        let r = lamp.pos_range[3] + 0.01;
+        for (level, (&origin, cell)) in origins.iter().zip(CELL_M).enumerate() {
+            let at = p - origin;
+            let lo = ((at - r) / cell).floor().as_ivec3().max(IVec3::ZERO);
+            let hi = ((at + r) / cell).floor().as_ivec3().min(GRID - IVec3::ONE);
+            let (inner_lo, inner_hi) = covered[level];
+            for y in lo.y..=hi.y {
+                for z in lo.z..=hi.z {
+                    for x in lo.x..=hi.x {
+                        let g = IVec3::new(x, y, z);
+                        if g.cmpge(inner_lo).all() && g.cmple(inner_hi).all() {
+                            continue;
+                        }
+                        let corner = g.as_vec3() * cell;
+                        let nearest = at.clamp(corner, corner + cell);
+                        if nearest.distance_squared(at) <= r * r
+                            && walls_let_into(lamp, origin + corner, cell)
+                        {
+                            pairs.push(((level * CELLS + cell_index(g)) as u32, i as u32));
                         }
                     }
                 }
             }
         }
-    };
-    each(&mut |c, _| counts[c] = (counts[c] + 1).min(255));
-    let mut cells = vec![0u32; 2 * CELLS];
-    let mut offset = (2 * CELLS) as u32;
-    let limit = (2 * CELLS + MAX_INDICES) as u32;
-    for (c, n) in counts.iter().enumerate() {
-        let n = (*n).min(limit.saturating_sub(offset));
-        cells[c] = (offset << 8) | n;
+    }
+    // Count, prefix-sum, fill.
+    let headers = CELL_M.len() * CELLS;
+    let mut cells = vec![0u32; headers];
+    for &(c, _) in &pairs {
+        let n = &mut cells[c as usize];
+        *n = (*n + 1).min(255);
+    }
+    let limit = (headers + MAX_INDICES) as u32;
+    let mut offset = headers as u32;
+    for head in &mut cells {
+        let n = (*head).min(limit - offset);
+        *head = (offset << 8) | n;
         offset += n;
     }
     cells.resize(offset as usize, 0);
-    let mut fill = vec![0u32; 2 * CELLS];
-    each(&mut |c, i| {
-        let n = cells[c] & 255;
-        if fill[c] < n {
-            let at = (cells[c] >> 8) + fill[c];
-            cells[at as usize] = i as u32;
-            fill[c] += 1;
+    let mut fill = vec![0u8; headers];
+    for &(c, i) in &pairs {
+        let (head, k) = (cells[c as usize], &mut fill[c as usize]);
+        if u32::from(*k) < head & 255 {
+            cells[((head >> 8) + u32::from(*k)) as usize] = i;
+            *k += 1;
         }
-    });
-    frame.cells = cells;
-    frame
+    }
+    cells
 }
 
 /// WGSL: lamp lighting, after the bindings `lamps`, `lamp_cells`,
 /// `lamp_views`, `lamp_shadow_map` and `shadow_samp` and the shadow uniform
-/// fields `lamp_origin0` (w = lamp count) and `lamp_origin1`.
+/// fields `lamp_origin0` (w = lamp count), `lamp_origin1` and `lamp_origin2`.
 pub const LAMP_EVAL_WGSL: &str = r#"
 struct GpuLamp {
     pos_range: vec4<f32>,
@@ -361,18 +397,27 @@ struct GpuLamp {
 
 const LAMP_GRID: vec3<i32> = vec3<i32>(32, 16, 32);
 const LAMP_CELLS: u32 = 16384u;
+const LAMP_CELL_M: vec3<f32> = vec3<f32>(4.0, 8.0, 32.0);
 const LAMP_SHADOW_TEXEL: f32 = 1.0 / 512.0;
 
+fn lamp_cell_in(p: vec3<f32>, origin: vec3<f32>, cell_m: f32, first: u32) -> u32 {
+    let g = vec3<i32>(floor((p - origin) / cell_m));
+    if any(g < vec3<i32>(0)) || any(g >= LAMP_GRID) {
+        return 0xffffffffu;
+    }
+    return first + u32((g.y * LAMP_GRID.z + g.z) * LAMP_GRID.x + g.x);
+}
+
 fn lamp_cell(p: vec3<f32>) -> u32 {
-    let g0 = vec3<i32>(floor((p - shadow.lamp_origin0.xyz) / 8.0));
-    if all(g0 >= vec3<i32>(0)) && all(g0 < LAMP_GRID) {
-        return u32((g0.y * LAMP_GRID.z + g0.z) * LAMP_GRID.x + g0.x);
+    let near = lamp_cell_in(p, shadow.lamp_origin0.xyz, LAMP_CELL_M.x, 0u);
+    if near != 0xffffffffu {
+        return near;
     }
-    let g1 = vec3<i32>(floor((p - shadow.lamp_origin1.xyz) / 32.0));
-    if all(g1 >= vec3<i32>(0)) && all(g1 < LAMP_GRID) {
-        return LAMP_CELLS + u32((g1.y * LAMP_GRID.z + g1.z) * LAMP_GRID.x + g1.x);
+    let mid = lamp_cell_in(p, shadow.lamp_origin1.xyz, LAMP_CELL_M.y, LAMP_CELLS);
+    if mid != 0xffffffffu {
+        return mid;
     }
-    return 0xffffffffu;
+    return lamp_cell_in(p, shadow.lamp_origin2.xyz, LAMP_CELL_M.z, 2u * LAMP_CELLS);
 }
 
 // Where `p` falls in a lamp's shadow layers: (u, v, depth, layer), or a
@@ -721,7 +766,7 @@ impl LampResources {
             })
         };
         let lamps = storage("lamps", MAX_LAMPS * std::mem::size_of::<GpuLamp>());
-        let cells = storage("lamp-cells", (2 * CELLS + MAX_INDICES) * 4);
+        let cells = storage("lamp-cells", (CELL_M.len() * CELLS + MAX_INDICES) * 4);
         let views = storage("lamp-shadow-views", SHADOW_LAYERS * 64);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("lamp-shadow-maps"),
@@ -884,13 +929,17 @@ mod tests {
     use crate::rooms::Room;
 
     fn read_cell(frame: &LampFrame, p: Vec3) -> Vec<u32> {
-        let g0 = ((p - frame.origin0) / CELL0_M).floor().as_ivec3();
-        let c = if g0.cmpge(IVec3::ZERO).all() && g0.cmplt(GRID).all() {
-            cell_index(g0)
-        } else {
-            let g1 = ((p - frame.origin1) / CELL1_M).floor().as_ivec3();
-            CELLS + cell_index(g1)
-        };
+        let c = frame
+            .origins
+            .iter()
+            .zip(CELL_M)
+            .enumerate()
+            .find_map(|(level, (&origin, cell))| {
+                let g = ((p - origin) / cell).floor().as_ivec3();
+                let inside = g.cmpge(IVec3::ZERO).all() && g.cmplt(GRID).all();
+                inside.then(|| level * CELLS + cell_index(g))
+            })
+            .expect("inside the outer box");
         let head = frame.cells[c];
         let (off, n) = ((head >> 8) as usize, (head & 255) as usize);
         frame.cells[off..off + n].to_vec()
@@ -920,6 +969,19 @@ mod tests {
                 let q = Vec3::new(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
                 let held = q.abs().cmple(Vec3::from_slice(&l.walls_half[..3])).all();
                 assert_eq!((held, room.contains(p)), (inside, inside));
+            }
+        }
+        // Every cell some light gets into lists the lamp, and none beyond.
+        let i = f.lamps.iter().position(|l| l.extra[3] > 0.5).unwrap() as u32;
+        for x in -40..40 {
+            for z in -40..40 {
+                let p = room.center + Vec3::new(x as f32 * 0.23, 0.2, z as f32 * 0.23);
+                let q = room.rotation.inverse() * (p - room.center);
+                let past = (q.abs() - room.half).max(Vec3::ZERO).length();
+                let lit = past < LAMP_WALL_M && p.distance(room.center) < lamp.range;
+                let listed = read_cell(&f, p).contains(&i);
+                assert!(listed || !lit, "{p} is lit");
+                assert!(!listed || past < CELL_M[0] * 1.8, "{p} is far outside");
             }
         }
     }
@@ -953,6 +1015,37 @@ mod tests {
         assert!(near_a.contains(&a) && !near_a.contains(&far));
         assert!(near_far.contains(&far));
         assert!(read_cell(&f, Vec3::new(60.0, 1.0, 60.0)).is_empty());
+    }
+
+    /// Wherever a lamp reaches, the point's cell lists it, on both sides of
+    /// the seams between the boxes; and the lists stay short.
+    #[test]
+    fn no_lamp_is_missing_from_a_cell_it_reaches() {
+        let eye = Vec3::new(13.0, 40.0, -7.0);
+        let lamps = (0..60u32).map(|i| {
+            let (a, d) = (i as f32 * 2.4, 3.0 + i as f32 * 4.0);
+            let at = eye + Vec3::new(a.cos() * d, (i % 5) as f32 - 2.0, a.sin() * d);
+            (i, Lamp::point(at, Color::WHITE, 5.0, 9.0))
+        });
+        let f = build_frame(bare(lamps), eye, 0.0, 0, None, |_, _| true);
+        assert_eq!(f.lamps.len(), 60);
+        let (mut listed, mut reached) = (0, 0);
+        for lamp in f.lamps.iter().enumerate() {
+            let (i, at) = (lamp.0 as u32, Vec3::from_slice(&lamp.1.pos_range[..3]));
+            for k in 0..12 {
+                let (a, d) = (k as f32 * 2.1, 8.9 * (k as f32 / 11.0));
+                let p = at + Vec3::new(a.cos(), (k as f32 * 1.3).sin(), a.sin()).normalize() * d;
+                let cell = read_cell(&f, p);
+                assert!(cell.contains(&i), "lamp {i} at {at} reaches {p}");
+                listed += cell.len();
+                reached += f
+                    .lamps
+                    .iter()
+                    .filter(|l| Vec3::from_slice(&l.pos_range[..3]).distance(p) < l.pos_range[3])
+                    .count();
+            }
+        }
+        assert!(listed < reached * 3, "{listed} listed, {reached} reach");
     }
 
     #[test]
