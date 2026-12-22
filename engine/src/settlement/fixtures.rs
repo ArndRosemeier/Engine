@@ -119,7 +119,7 @@ pub fn fixture_clear(
 
 // ---------------------------------------------------------------- meshes
 
-use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V3};
+use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V2, V3};
 use super::rng::Rng;
 
 const TIMBER: Rgb = [128, 100, 78];
@@ -669,6 +669,153 @@ fn heap(o: &mut Out, at: [f64; 3], rad: f64, size: f64, n: usize, c: Rgb, seed: 
             BuildingMat::Plaster,
             shade(c, wobble(i as u32 + 100, seed)),
         );
+    }
+}
+
+/// A headstone from close by: one of four outlines (round, shouldered,
+/// pointed, a cross), its edges worn off, leaning a little as the ground gave
+/// way; before a new grave's lies a mound of earth.
+fn draw_grave(o: &mut Out, id: u32) {
+    use BuildingMat as M;
+    let roll = |k: u32| wobble(id, 0x67a5 ^ k) * 0.5 + 0.5;
+    let (half, high, thick) = (
+        0.25 + 0.06 * roll(1),
+        0.66 + 0.24 * roll(2),
+        0.11 + 0.05 * roll(3),
+    );
+    // Half an outline (across, up) from the foot to the top, both 0..1; the
+    // other half mirrors it. Seen whole from the middle at height `eye`.
+    let round = |across: f64, from: f64| {
+        (0..5).map(move |i| {
+            let (s, c) = (i as f64 / 5.0 * std::f64::consts::FRAC_PI_2).sin_cos();
+            [across * c, from + (1.0 - from) * s]
+        })
+    };
+    let kind = (roll(4) * 8.0) as u32;
+    let (side, eye): (Vec<V2>, f64) = match kind {
+        0..=2 => (
+            [[1.0, 0.0]].into_iter().chain(round(1.0, 0.62)).collect(),
+            0.5,
+        ),
+        3 | 4 => (
+            [[1.0, 0.0], [1.0, 0.74], [0.7, 0.76]]
+                .into_iter()
+                .chain(round(0.64, 0.8))
+                .collect(),
+            0.5,
+        ),
+        5 | 6 => (
+            vec![[1.0, 0.0], [1.0, 0.6], [0.86, 0.76], [0.52, 0.91]],
+            0.5,
+        ),
+        _ => (
+            vec![
+                [0.4, 0.0],
+                [0.33, 0.56],
+                [1.0, 0.57],
+                [1.0, 0.79],
+                [0.31, 0.8],
+                [0.29, 1.0],
+            ],
+            0.68,
+        ),
+    };
+    let top = (side.last().unwrap()[0] > 0.0 && kind < 7).then_some([0.0, 1.0]);
+    let mirrored = side.iter().rev().map(|[b, y]| [-b, *y]);
+    let rim: Vec<V2> = (side.iter().copied().chain(top).chain(mirrored))
+        .enumerate()
+        .map(|(i, [b, y])| {
+            // Frost and rain: no corner stands where the mason left it.
+            let worn = if y > 0.0 {
+                1.0 + 0.025 * wobble(i as u32, id)
+            } else {
+                1.0
+            };
+            [b * worn * half, y * worn * high]
+        })
+        .collect();
+    let (lean, tip) = (0.09 * (roll(5) * 2.0 - 1.0), 0.05 * (roll(6) * 2.0 - 1.0));
+    let mid = [0.0, eye * high];
+    // The foot stays flat on the ground; only what is above it leans.
+    let at = |a: f64, [b, y]: V2| -> V3 { [a + lean * y, y, b + tip * y] };
+    let inner = |[b, y]: V2| -> V2 {
+        let (db, dy) = (mid[0] - b, mid[1] - y);
+        let k = 0.022 / db.hypot(dy).max(0.05);
+        [b + db * k, if y > 0.0 { y + dy * k } else { y }]
+    };
+    let c = pick(
+        &mut Rng::new(id.wrapping_mul(31).wrapping_add(5)),
+        &[STONE, RUBBLE, [186, 182, 172], [150, 150, 146]],
+    );
+    // Cut from one block: the wall texture's joints stay beside the stone.
+    let uv = |a: f64, [b, y]: V2| [0.3 + (b + a) * 0.55, 0.05 + y * 0.55];
+    let (a0, a1, edge) = (1.0, 1.0 + thick, 0.018);
+    for i in 0..rim.len() {
+        let (p, q) = (rim[i], rim[(i + 1) % rim.len()]);
+        let (pi, qi) = (inner(p), inner(q));
+        for (a, f) in [(a0, -1.0), (a1, 1.0)] {
+            o.tri(
+                [at(a, pi), at(a, qi), at(a, mid)],
+                [f, 0.0, 0.0],
+                [uv(0.0, pi), uv(0.0, qi), uv(0.0, mid)],
+                M::Ashlar,
+                c,
+            );
+        }
+        if p[1] <= 0.0 && q[1] <= 0.0 {
+            continue; // the underside
+        }
+        let out = [q[1] - p[1], p[0] - q[0]];
+        let mut strip = |pts: [(f64, V2); 4], n: V3| {
+            o.quad(
+                pts.map(|(a, v)| at(a, v)),
+                n,
+                pts.map(|(a, v)| uv(a, v)),
+                M::Ashlar,
+                c,
+            );
+        };
+        let len = out[0].hypot(out[1]).max(1e-6);
+        let n = [0.0, out[1] / len, out[0] / len];
+        let (b0, b1) = (a0 + edge, a1 - edge);
+        strip([(b0, p), (b0, q), (b1, q), (b1, p)], n);
+        strip([(a0, pi), (a0, qi), (b0, q), (b0, p)], [-0.8, n[1], n[2]]);
+        strip([(a1, pi), (a1, qi), (b1, q), (b1, p)], [0.8, n[1], n[2]]);
+    }
+    // A new grave has its mound; the years level it and grass grows over.
+    if roll(7) > 0.3 {
+        return;
+    }
+    let (m, tint, rise) = (M::Rubble, EARTH, 0.2);
+    const ROUND: usize = 12;
+    const RINGS: usize = 3;
+    let p = |k: usize, i: usize| -> (V3, V3) {
+        let (s, c) = (k as f64 / ROUND as f64 * std::f64::consts::TAU).sin_cos();
+        let r = 1.0 - i as f64 / RINGS as f64;
+        let bump = 1.0 + 0.07 * wobble((k % ROUND) as u32 + 40, id) * r;
+        let y = -0.02 + rise * (1.0 - r * r);
+        let slope = 2.0 * rise * r;
+        (
+            [0.2 + c * r * 0.76 * bump, y, s * r * 0.4 * bump],
+            [c * slope / 0.76, 1.0, s * slope / 0.4],
+        )
+    };
+    for k in 0..ROUND {
+        for i in 0..RINGS {
+            let v = [p(k, i), p(k + 1, i), p(k + 1, i + 1), p(k, i + 1)];
+            let uv = v.map(|(q, _)| [q[0], q[2]]);
+            if i + 1 == RINGS {
+                o.tri(
+                    [v[0].0, v[1].0, v[2].0],
+                    [0.0, 1.0, 0.0],
+                    [uv[0], uv[1], uv[2]],
+                    m,
+                    tint,
+                );
+            } else {
+                o.quad_smooth(v.map(|q| q.0), v.map(|q| q.1), uv, m, tint);
+            }
+        }
     }
 }
 
@@ -1238,6 +1385,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             draw_coop(o, detail);
         }
         FixtureKind::Chickens => draw_coop(o, detail),
+        FixtureKind::Grave if o.dress => draw_grave(o, f.id as u32),
         FixtureKind::Grave => {
             o.cube(
                 -0.45,

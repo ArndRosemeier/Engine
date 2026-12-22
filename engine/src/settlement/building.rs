@@ -2060,6 +2060,61 @@ fn frame_wall(
     }
 }
 
+/// What carries a storey `[out, wall]` where it stands out over the wall of
+/// the one below: joists, boards under them, and the floor's own underside,
+/// or one looks up between the joists through the empty house to the sky.
+fn jetty_floor(
+    o: &mut Out,
+    st: &HouseStorey,
+    below: &HouseStorey,
+    [out, wall]: [f64; 2],
+    hu: f64,
+    l: &Look,
+    detail: bool,
+) {
+    if (out - wall).abs() < 0.01 || (out < wall) != (wall < (st.front + st.back) / 2.0) {
+        return; // flush, or drawn in
+    }
+    let y = st.y0;
+    let into = (wall - out).signum();
+    let end = if below.timbered {
+        wall - into * FRAME_D
+    } else {
+        wall + into * 0.05
+    };
+    if detail {
+        let mut a = -hu + 0.3;
+        while a < hu - 0.1 {
+            o.cube(
+                a - 0.08,
+                a + 0.08,
+                y - 0.18,
+                y,
+                out.min(end),
+                out.max(end),
+                BuildingMat::Oak,
+                l.timber,
+                true,
+            );
+            a += 0.62;
+        }
+    }
+    for h in [y - 0.18, y] {
+        underside(o, hu, h, [out, wall], l);
+    }
+}
+
+/// Boards seen from below, the whole width of a house.
+fn underside(o: &mut Out, hu: f64, h: f64, [out, wall]: [f64; 2], l: &Look) {
+    o.quad(
+        [[-hu, h, out], [hu, h, out], [hu, h, wall], [-hu, h, wall]],
+        [0.0, -1.0, 0.0],
+        [[-hu, out], [hu, out], [hu, wall], [-hu, wall]],
+        BuildingMat::Oak,
+        l.timber,
+    );
+}
+
 /// A diagonal timber on the wall face from (s0, t0) to (s1, t1), cut to its panel.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(test, track_caller)]
@@ -3060,45 +3115,10 @@ fn house(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: boo
         draw_entrance(o, b, l);
     }
     for (f, st) in s.storeys.iter().enumerate() {
-        let y = st.y0;
-        if f > 0 && st.front < s.storeys[f - 1].front {
-            let f0 = s.storeys[f - 1].front;
-            let front = st.front;
-            let back = if s.storeys[f - 1].timbered {
-                f0 - FRAME_D
-            } else {
-                f0 + 0.05
-            };
-            if detail {
-                let mut a = -hu + 0.3;
-                while a < hu - 0.1 {
-                    o.cube(
-                        a - 0.08,
-                        a + 0.08,
-                        y - 0.18,
-                        y,
-                        front,
-                        back,
-                        BuildingMat::Oak,
-                        l.timber,
-                        true,
-                    );
-                    a += 0.62;
-                }
-            }
-            // The jetty's underside.
-            o.quad(
-                [
-                    [-hu, y - 0.18, front],
-                    [hu, y - 0.18, front],
-                    [hu, y - 0.18, f0],
-                    [-hu, y - 0.18, f0],
-                ],
-                [0.0, -1.0, 0.0],
-                [[-hu, front], [hu, front], [hu, f0], [-hu, f0]],
-                BuildingMat::Oak,
-                l.timber,
-            );
+        if f > 0 {
+            let below = &s.storeys[f - 1];
+            jetty_floor(o, st, below, [st.front, below.front], hu, l, detail);
+            jetty_floor(o, st, below, [st.back, below.back], hu, l, detail);
         }
         let tn = if st.mat == BuildingMat::Plaster && !detail {
             far_wall(st.tint, l, st.timbered)
@@ -5033,6 +5053,36 @@ mod tests {
         assert_eq!(doors, 1);
     }
 
+    /// What closes the jetties and the TypeScript's houses do not have: the
+    /// upper floor's underside in front, the whole floor over the back wall.
+    fn closed_since(b: &TownBuilding, detail: bool) -> BuildingMesh {
+        let s = house_shape(b);
+        let l = &s.look;
+        let mut o = Out {
+            t: Frame {
+                cx: b.cx,
+                cz: b.cz,
+                ux: b.angle.cos(),
+                uz: b.angle.sin(),
+                vx: b.vx,
+                vz: b.vz,
+                y: b.floor_y,
+                o: [b.cx, 0.0, b.cz],
+            },
+            m: BuildingMesh::default(),
+            dress: false,
+            open: false,
+        };
+        for f in 1..s.storeys.len() {
+            let (st, below) = (&s.storeys[f], &s.storeys[f - 1]);
+            if st.front < below.front {
+                underside(&mut o, b.hu, st.y0, [st.front, below.front], l);
+            }
+            jetty_floor(&mut o, st, below, [st.back, below.back], b.hu, l, detail);
+        }
+        o.m
+    }
+
     /// The meshes match the TypeScript generator's: vertex and triangle
     /// counts and materials exactly, positions and uvs to rounding.
     #[test]
@@ -5044,19 +5094,23 @@ mod tests {
             let detail = case["detail"].as_bool().unwrap();
             let m = building_mesh(&b, [b.cx, 0.0, b.cz], detail);
             let label = format!("{:?} {} detail {detail}", b.kind, b.id);
+            let new = closed_since(&b, detail);
             assert_eq!(
-                m.position.len() as u64,
+                (m.position.len() - new.position.len()) as u64,
                 case["verts"].as_u64().unwrap(),
                 "{label} vertices"
             );
             assert_eq!(
-                m.triangle_count() as u64,
+                (m.triangle_count() - new.triangle_count()) as u64,
                 case["tris"].as_u64().unwrap(),
                 "{label} triangles"
             );
             let mut mats = [0u64; BUILDING_MAT_COUNT];
             for k in &m.mat {
                 mats[*k as usize] += 1;
+            }
+            for k in &new.mat {
+                mats[*k as usize] -= 1;
             }
             let want: Vec<u64> = case["mats"]
                 .as_array()
@@ -5079,6 +5133,12 @@ mod tests {
             }
             for uv in &m.uv {
                 sum[3] += (uv[0] + uv[1]) as f64;
+            }
+            for (p, uv) in new.position.iter().zip(&new.uv) {
+                for i in 0..3 {
+                    sum[i] -= p[i] as f64;
+                }
+                sum[3] -= (uv[0] + uv[1]) as f64;
             }
             // Storeys taller than real ones (a hall's) get game-sized doors
             // and windows ([`openings`]): only the counts are the TypeScript's.
