@@ -978,8 +978,8 @@ impl World {
     /// [`World::set_nav_goal`]. It follows the walkable surface, turns to
     /// face where it goes, keeps apart from other agents, and when it is an
     /// animated character with an [`AnimationProfile`](crate::anim::AnimationProfile)
-    /// its idle, walk and run clips follow its speed. Use root entities
-    /// (not children).
+    /// its idle, walk and run clips follow its speed. An agent attached to
+    /// another entity rides along, and walks on to its goal when detached.
     pub fn add_nav_agent(&mut self, id: EntityId, agent: NavAgent) -> EngineResult<()> {
         agent.validate()?;
         let m = self.matrix_of(id).ok_or(EngineError::UnknownEntity)?;
@@ -1083,6 +1083,19 @@ impl World {
         });
         // Knocked-down characters don't walk until they are up again.
         ids.retain(|id| !self.is_ragdoll(*id));
+        // One that hangs on another (a rider on a horse) goes where that goes:
+        // its own steps would add up on top of its parent's place. It stands
+        // facing as it sits now, and walks on once it is let go.
+        ids.retain(|id| {
+            let riding = self.parent(*id).is_some();
+            if riding {
+                let fwd = self.matrix_of(*id).unwrap().z_axis.truncate();
+                let a = self.nav.agents.get_mut(id).unwrap();
+                (a.yaw, a.speed, a.stuck) = (flat::yaw_of(fwd), 0.0, 0.0);
+                a.planned_rev = 0;
+            }
+            !riding
+        });
         // Replan when the walkable area changed or an agent got stuck.
         for &id in &ids {
             let a = &self.nav.agents[&id];

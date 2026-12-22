@@ -257,6 +257,7 @@ impl World {
         self.entity_names.remove(&id);
         self.floating.airborne.remove(&id);
         self.forget_ragdoll(id);
+        self.body_fx.remove_on(id);
         self.rooms.exterior.remove(&id);
         self.entity_rooms.remove(&id);
         if self.unseen.remove(&id) {
@@ -281,6 +282,8 @@ impl World {
             self.despawn(child);
         }
         self.physics.remove(id);
+        // Not at the next step: a ray before it would name one that is gone.
+        self.physics.remove_character(id);
         let removed = self.entities.remove(&id);
         let removed_static = removed.is_some();
         let prototype = removed.as_ref().and_then(|e| e.instance_of);
@@ -426,7 +429,7 @@ impl World {
     ) -> EngineResult<EntityId> {
         let offset = anchor.to_render(self.render_origin)?.vec3();
         if let Some(existing) = self.anchored_chunks.remove(&id) {
-            // Remesh needs a new GPU upload ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â swap entity id so the renderer rebuilds.
+            // Remesh needs a new GPU upload — swap entity id so the renderer rebuilds.
             self.despawn(existing.entity);
         }
         let material = self.chunk_material(&built);
@@ -473,7 +476,7 @@ impl World {
     /// This is a request, not a guarantee: the window drops the grab when it
     /// loses focus and when Escape is pressed, and clears the flag with it, so
     /// a game that wants the pointer back has to ask again. Nothing should pin
-    /// the cursor without the player having asked for it ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a grab taken on
+    /// the cursor without the player having asked for it — a grab taken on
     /// startup follows them out of the window.
     pub fn set_pointer_lock(&mut self, locked: bool) {
         self.pointer_lock = locked;
