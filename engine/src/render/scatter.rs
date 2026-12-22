@@ -88,11 +88,13 @@ pub(crate) struct ScatterRuleStatic {
     pub color_a: [f32; 4],
     /// rgb: linear color_b, w: wind
     pub color_b: [f32; 4],
+    /// x, y: least x and z, z, w: most x and z it may grow at
+    pub within: [f32; 4],
 }
 
 // The WGSL mask is one vec4<u32>. Every layer needs one bit.
 const _: () = assert!(crate::ground_paint::MAX_GROUND_LAYERS == 4 * u32::BITS as usize);
-const _: () = assert!(std::mem::size_of::<ScatterRuleStatic>() == 112);
+const _: () = assert!(std::mem::size_of::<ScatterRuleStatic>() == 128);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -102,7 +104,7 @@ pub(crate) struct ScatterRulesUniform {
     pub rules: [ScatterRuleStatic; MAX_SCATTER_RULES],
 }
 
-const _: () = assert!(std::mem::size_of::<ScatterRulesUniform>() == 16 + 112 * MAX_SCATTER_RULES);
+const _: () = assert!(std::mem::size_of::<ScatterRulesUniform>() == 16 + 128 * MAX_SCATTER_RULES);
 
 impl Default for ScatterRulesUniform {
     fn default() -> Self {
@@ -866,6 +868,8 @@ struct ScatterRuleStatic {
     color_a: vec4<f32>,
     // rgb: linear color_b, w: wind
     color_b: vec4<f32>,
+    // xy: least x and z, zw: most x and z it may grow at
+    within: vec4<f32>,
 };
 
 struct ScatterRules {
@@ -1079,7 +1083,7 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let xz = (vec2<f32>(cell) + vec2<f32>(0.12 + 0.76 * r0, 0.12 + 0.76 * r1)) * spacing;
     let dist = length(xz - frame.eye.xz);
-    if dist > eff_reach {
+    if dist > eff_reach || any(xz < rule.within.xy) || any(xz > rule.within.zw) {
         return;
     }
 
@@ -1264,9 +1268,10 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
         col = mix(vec3<f32>(0.58, 0.50, 0.36), inst.color_a_rough.rgb, 0.22);
         trans = 0.0;
     } else if v.attr.w <= -0.45 {
-        // Moss cushion under a tussock: the foot colour, much darker and
-        // duller, no light through it.
-        col = inst.color_a_rough.rgb * vec3<f32>(0.42, 0.44, 0.36);
+        // Moss cushion under a tussock: the foot colour, darker and duller,
+        // no light through it. Not much darker: its rim is shaded as well,
+        // and on light ground it read as a clod of tar.
+        col = inst.color_a_rough.rgb * vec3<f32>(0.78, 0.84, 0.62);
         trans = 0.0;
     } else if v.attr.w < -0.1 {
         // Dark russet-brown cattail seed head.
@@ -1911,6 +1916,12 @@ fn pack_rule_static(rule: &ScatterRule) -> ScatterRuleStatic {
             rule.roughness,
         ],
         color_b: [rule.color_b.r, rule.color_b.g, rule.color_b.b, rule.wind],
+        within: [
+            rule.within.0.x,
+            rule.within.0.y,
+            rule.within.1.x,
+            rule.within.1.y,
+        ],
     }
 }
 

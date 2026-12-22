@@ -362,6 +362,9 @@ pub struct ScatterRule {
     pub max_slope: f32,
     /// Allowed ground elevation band `(min_y, max_y)` in metres.
     pub altitude: (f32, f32),
+    /// The rectangle `(least x and z, most x and z)` in metres it may grow
+    /// in: one region of a world whose other regions share the layer.
+    pub within: (glam::Vec2, glam::Vec2),
     /// Organic clumping noise feature size in metres.
     pub clump_scale: f32,
     /// Organic clumping strength (0 = uniform, 1 = clustered patches).
@@ -481,6 +484,7 @@ impl ScatterRule {
             reach,
             max_slope,
             altitude: (-1.0e6, 1.0e6),
+            within: (glam::Vec2::splat(-1.0e9), glam::Vec2::splat(1.0e9)),
             clump_scale: clump.0,
             clump_strength: clump.1,
             color_a: colors.0,
@@ -566,6 +570,14 @@ impl ScatterRule {
     /// Restrict placement to ground elevations between `min_y` and `max_y` (m).
     pub fn altitude(mut self, min_y: f32, max_y: f32) -> Self {
         self.altitude = (min_y, max_y);
+        self
+    }
+
+    /// Restrict placement to a rectangle of the world: the least and the
+    /// most x and z (m). For a plant of one region where several regions
+    /// paint their ground with the same layer.
+    pub fn within(mut self, min: impl Into<glam::Vec2>, max: impl Into<glam::Vec2>) -> Self {
+        self.within = (min.into(), max.into());
         self
     }
 
@@ -1031,6 +1043,9 @@ impl GroundLayers {
             && rule.altitude.0.is_finite()
             && rule.altitude.1.is_finite()
             && rule.altitude.0 <= rule.altitude.1
+            && rule.within.0.is_finite()
+            && rule.within.1.is_finite()
+            && rule.within.0.cmple(rule.within.1).all()
             && rule.clump_scale.is_finite()
             && rule.clump_scale > 0.0
             && (0.0..=1.0).contains(&rule.clump_strength)
@@ -1651,6 +1666,10 @@ mod tests {
         assert!(base
             .clone()
             .with_scatter(ScatterRule::new(ScatterKind::Pebble).altitude(10.0, 5.0))
+            .is_err());
+        assert!(base
+            .clone()
+            .with_scatter(ScatterRule::new(ScatterKind::Pebble).within((5.0, 0.0), (0.0, 5.0)))
             .is_err());
         assert!(base
             .clone()
