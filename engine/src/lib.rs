@@ -48,6 +48,7 @@ pub mod atmosphere;
 pub mod audio;
 pub mod body_fx;
 pub mod building;
+mod buried;
 pub mod camera;
 pub mod cats;
 pub mod census;
