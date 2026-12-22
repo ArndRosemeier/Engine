@@ -28,7 +28,7 @@ impl World {
         self.light.ambient = ambient.clamp(0.0, 1.0);
     }
 
-    /// Light the scene from the camera eye ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â a lantern or headlamp ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â or take
+    /// Light the scene from the camera eye — a lantern or headlamp — or take
     /// it out again with `None`.
     ///
     /// The torch follows the view every frame; there is no separate position.

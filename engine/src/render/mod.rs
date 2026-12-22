@@ -22,6 +22,7 @@ mod grass;
 mod ground_paint;
 mod instance_cull;
 mod instance_tally;
+mod land_wgsl;
 mod late_draws;
 mod lens_gpu;
 mod lights;

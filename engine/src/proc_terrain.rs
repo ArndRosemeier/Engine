@@ -263,10 +263,10 @@ fn color4(c: Color) -> [f32; 4] {
     [c.r, c.g, c.b, c.a]
 }
 
-// --- Portable noise (must stay in sync with WGSL in render/clipmap.rs) ---
+// --- Portable noise (must stay in sync with its WGSL, render/land_wgsl.rs) ---
 // Integer hash — stable across CPU/GPU (avoid sin/fract precision drift).
 
-fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
+pub(crate) fn hash21(ix: i32, iy: i32, seed: u32) -> f32 {
     let mut n = (ix as u32)
         .wrapping_mul(1597334677)
         .wrapping_add((iy as u32).wrapping_mul(3812015801))

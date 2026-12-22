@@ -758,6 +758,36 @@ impl Physics {
         self.bodies.len()
     }
 
+    /// Bodies, colliders (the ground's not counted) and joints the physics library itself
+    /// holds.
+    #[cfg(test)]
+    pub(crate) fn rapier_counts(&self) -> (usize, usize, usize) {
+        (
+            self.world.bodies.len(),
+            self.world.colliders.len()
+                - usize::from(self.plane.is_some())
+                - self.tiles.values().filter(|t| t.collider.is_some()).count(),
+            self.world.impulse_joints.len(),
+        )
+    }
+
+    /// Every body the physics library holds, in its order: whose it is, its
+    /// number there, where it is and whether it sleeps. Two runs of one world
+    /// agree here before they agree on screen.
+    #[cfg(test)]
+    pub(crate) fn rapier_bodies(&self) -> Vec<String> {
+        (self.world.bodies.iter())
+            .map(|(h, b)| {
+                let (p, v) = (b.position(), b.linvel());
+                format!("{h:?} of {}: {p:?} {v} {}", b.user_data, b.is_sleeping())
+            })
+            .chain((self.world.colliders.iter()).map(|(h, c)| format!("{h:?} {:?}", c.parent())))
+            .chain(
+                (self.world.impulse_joints.iter()).map(|(h, j)| format!("{h:?} {:?}", j.body1())),
+            )
+            .collect()
+    }
+
     pub fn awake_count(&self) -> usize {
         self.bodies
             .values()
@@ -797,7 +827,6 @@ impl Physics {
                 "entity {id} is a character; remove_character before add_body"
             )));
         }
-        self.remove(id);
         let (scale, rotation, translation) = split(transform);
         if !scale.is_finite() || scale.min_element() <= 1e-6 {
             return Err(EngineError::InvalidValue(
@@ -891,6 +920,8 @@ impl Physics {
         .ccd_enabled(body.ccd)
         .user_data(tag(id))
         .build();
+        // Only now does a body it had go: a refused one leaves it as it was.
+        self.remove(id);
         let handle = self.world.insert_body(rb);
         let collider = self.world.insert_collider(
             builder
@@ -1014,14 +1045,8 @@ impl Physics {
     /// m/s given to a body right at the centre.
     pub fn blast(&mut self, center: Vec3, radius: f32, strength: f32) {
         let ragdoll_parts = self.ragdoll_handles();
-        let handles: Vec<RigidBodyHandle> = self
-            .bodies
-            .values()
-            .filter(|t| t.kind == BodyKind::Dynamic)
-            .map(|t| t.handle)
-            .chain(ragdoll_parts)
-            .collect();
-        for handle in handles {
+        let handles = self.handles_in_order(|t| t.kind == BodyKind::Dynamic);
+        for handle in handles.into_iter().chain(ragdoll_parts) {
             let Some(b) = self.world.bodies.get_mut(handle) else {
                 continue;
             };
@@ -1075,10 +1100,8 @@ impl Physics {
             .world
             .cast_ray_and_get_normal(&ray, max, true, filter)?;
         let c = self.world.colliders.get(handle)?;
-        let entity = Some(EntityId::from_raw(c.user_data as u64))
-            .filter(|id| self.bodies.contains_key(id) || self.ragdolls.contains_key(id));
         Some(RayHit {
-            entity,
+            entity: self.thing_of(c),
             point: origin + dir * hit.time_of_impact,
             normal: hit.normal,
             distance: hit.time_of_impact,
@@ -1229,8 +1252,9 @@ impl Physics {
         });
         if self.bodies.is_empty() && self.ragdolls.is_empty() && self.characters.is_empty() {
             self.accumulator = 0.0;
-            // Nothing can be inside a trigger.
+            // Nothing can be inside a trigger, and no joint holds anything.
             self.update_triggers();
+            self.drop_broken_joints();
             return out;
         }
 
@@ -1546,17 +1570,11 @@ impl Physics {
                         })
                         .filter(|k| self.tiles.contains_key(k))
                         .collect();
-                    stale.sort_by_key(|k| (k.x, k.y, k.z));
-                    stale.dedup();
                     if removed {
                         stale.extend(self.tiles.keys().filter(|k| !v.has_chunk(**k)));
                     }
+                    self.drop_tiles(&mut stale);
                     for key in &stale {
-                        if let Some(tile) = self.tiles.remove(key) {
-                            if let Some(c) = tile.collider {
-                                self.world.remove_collider(c);
-                            }
-                        }
                         let lo = key.as_vec3() * chunk_m - Vec3::splat(1.0);
                         let hi = lo + Vec3::splat(chunk_m + 2.0);
                         self.wake_in(lo, hi);
@@ -1612,11 +1630,17 @@ impl Physics {
                 drop.push(*k);
             }
         }
-        for k in drop {
-            if let Some(tile) = self.tiles.remove(&k) {
-                if let Some(c) = tile.collider {
-                    self.world.remove_collider(c);
-                }
+        self.drop_tiles(&mut drop);
+    }
+
+    /// Takes these ground tiles away, sorted here: the order colliders go in
+    /// decides the numbers of the next ones, and with them how bodies settle.
+    fn drop_tiles(&mut self, keys: &mut Vec<IVec3>) {
+        keys.sort_unstable_by_key(|k| (k.x, k.y, k.z));
+        keys.dedup();
+        for k in keys {
+            if let Some(c) = self.tiles.remove(k).and_then(|t| t.collider) {
+                self.world.remove_collider(c);
             }
         }
     }
@@ -1942,9 +1966,21 @@ impl Physics {
             .is_some_and(|b| b.is_sleeping())
     }
 
+    /// The bodies that pass `which`, in the same order every run: bodies are
+    /// solved in the order they woke, so waking them as the map has them
+    /// makes two runs of one world differ.
+    fn handles_in_order(&self, which: impl Fn(&Tracked) -> bool) -> Vec<RigidBodyHandle> {
+        let mut out: Vec<RigidBodyHandle> = (self.bodies.values())
+            .filter(|t| which(t))
+            .map(|t| t.handle)
+            .collect();
+        out.sort_unstable_by_key(|h| h.into_raw_parts());
+        out
+    }
+
     fn wake_in(&mut self, lo: Vec3, hi: Vec3) {
-        for t in self.bodies.values() {
-            if let Some(b) = self.world.bodies.get_mut(t.handle) {
+        for h in self.handles_in_order(|_| true) {
+            if let Some(b) = self.world.bodies.get_mut(h) {
                 let p = b.translation();
                 if p.cmpge(lo).all() && p.cmple(hi).all() {
                     b.wake_up(true);
@@ -1955,11 +1991,8 @@ impl Physics {
 
     fn clear_ground(&mut self) {
         self.ahead = physics_ground::GroundAhead::new();
-        for (_, tile) in self.tiles.drain() {
-            if let Some(c) = tile.collider {
-                self.world.remove_collider(c);
-            }
-        }
+        let mut all = self.tiles.keys().copied().collect();
+        self.drop_tiles(&mut all);
         if let Some(c) = self.plane.take() {
             self.world.remove_collider(c);
         }

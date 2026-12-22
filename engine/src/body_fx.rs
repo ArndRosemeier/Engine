@@ -235,6 +235,10 @@ mod tests {
         assert_eq!(fx.visible().count(), 1);
         fx.remove_on(a);
         assert!(fx.is_empty());
+        // Despawning the entity takes its looks along.
+        fx.spawn(BodyFx::frost(a)).unwrap();
+        world.despawn(a);
+        assert!(world.body_fx_mut().is_empty());
     }
 
     #[test]

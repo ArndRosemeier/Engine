@@ -245,9 +245,9 @@ impl Physics {
         }
     }
 
-    /// The entity a collider belongs to, if it is a body or ragdoll part
+    /// The entity a collider belongs to, if it is a body, character or ragdoll part
     /// (not ground, not a trigger).
-    fn thing_of(&self, c: &rapier3d::prelude::Collider) -> Option<EntityId> {
+    pub(super) fn thing_of(&self, c: &rapier3d::prelude::Collider) -> Option<EntityId> {
         if c.user_data == GROUND_TAG || c.is_sensor() {
             return None;
         }

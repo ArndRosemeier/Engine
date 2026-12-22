@@ -54,7 +54,8 @@ impl Physics {
     /// a ceiling stops the support and all other riders at the last safe pose.
     pub(super) fn carry_riders(&mut self, h: f32) {
         let mut rides = Vec::new();
-        for (&id, c) in &self.characters {
+        for id in self.character_ids() {
+            let c = &self.characters[&id];
             let Some(s) = c.support else { continue };
             let b = &self.world.bodies[s.body];
             let next = *b.next_position();

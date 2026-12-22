@@ -7,9 +7,17 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.463 (2026-12-22)
+## 0.465 (2026-12-22)
 
 - The clouds' shadow map moves with the wind and is drawn anew an eighth a frame, only when the camera, the sun or the weather has moved on: about a tenth of its cost. Reflections in water take fewer steps to work out
+
+## 0.464 (2026-12-22)
+
+- The shape of the generated land is written once in the shaders: the ground, its shadow and its grass had a copy each. A new copy stops the build, because the guard now reads shader code too.
+
+## 0.463 (2026-12-22)
+
+- Ten faults a random world test found: riders no longer fly off, physics repeats from run to run, a refused body keeps the old one
 
 ## 0.462 (2026-12-22)
 
