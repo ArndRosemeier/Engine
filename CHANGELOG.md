@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.467 (2026-12-22)
+
+- Less work per frame: sets of models with several levels of detail are looked at again only once an eye has gone far enough to change one, UI shapes take their memory once, a character told to look at nothing costs nothing
+
 ## 0.466 (2026-12-22)
 
 - Spells keep their places: an effect whose target or caster leaves the world stays where they were last (it used to jump to the middle of the world) and its status look ends; a bolt lands on a target that ran (it used to land half way)
