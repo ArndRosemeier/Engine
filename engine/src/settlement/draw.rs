@@ -981,7 +981,9 @@ impl SpawnedTown {
 
 /// How much of a [`PreparedTown`] one frame takes in
 /// ([`PreparedTown::spawn_some`]). Every call hands over at least one thing,
-/// but for a frame in which the next pieces are still being fetched.
+/// but for a frame in which the next pieces are still being fetched, and
+/// during play at most one picture that is new to the graphics card
+/// ([`World::picture_budget_spent`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandOver {
     /// Stop once the hand-over itself has taken this long (seconds).
@@ -1253,7 +1255,7 @@ impl PreparedTown {
         while let Some(set) = self.next_set()? {
             vertices += set.vertices;
             set.spawn(world, into)?;
-            if vertices >= budget.vertices || spent(start) {
+            if vertices >= budget.vertices || spent(start) || world.picture_budget_spent() {
                 break;
             }
         }

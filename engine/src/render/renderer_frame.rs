@@ -1029,10 +1029,12 @@ impl Renderer {
         // frame's cascades.
         {
             let (device, queue, p) = (&self.device, &self.queue, &self.pipelines);
-            let maps = &mut self.skinned_maps;
             self.crowd.prepare(
-                device,
-                queue,
+                super::uploads::GpuMaps {
+                    cache: &mut self.skinned_maps,
+                    device,
+                    queue,
+                },
                 sc,
                 &crowd::CrowdViews {
                     frustum: self.frustum,
@@ -1040,7 +1042,8 @@ impl Renderer {
                     cascades: [0, 1, 2].map(|c| Frustum::from_view_projection(self.shadow_vp[c])),
                     eye: scene_camera.eye(),
                 },
-                |m, material, vertices| {
+                &mut self.uploads,
+                |maps, m, material, vertices| {
                     GpuSkinnedMesh::upload(
                         device,
                         queue,

@@ -750,9 +750,11 @@ fn a_picture_new_to_the_renderer_comes_with_a_new_thing_or_a_moved_render_epoch(
     world.set_entity_texture(id, white).expect("a picture");
     assert_eq!(world.render_epoch(), epoch, "a new thing needs no epoch");
     assert_eq!(world.fresh_albedos().collect::<Vec<_>>(), vec![white]);
+    assert!(world.picture_budget_spent(), "two pictures wait to go up");
 
     // Once the renderer took the new things, none is fresh.
     world.take_members();
+    assert!(!world.picture_budget_spent());
     assert_eq!(world.fresh_albedos().count(), 0);
     world.set_entity_texture(id, red).expect("another picture");
     assert!(
