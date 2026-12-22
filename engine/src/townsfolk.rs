@@ -33,6 +33,7 @@
 use crate::anim::AnimatedModel;
 use crate::crowd::{CrowdAgentId, CrowdId, CrowdProfile, FarModel};
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::place::Place;
 use crate::settlement::life::{along, path_len, stint_at, Doing, Resident, Stint, TownLife, Way};
 use crate::settlement::rng::{hash32, hash_to_float};
@@ -362,9 +363,8 @@ impl Townsfolk {
                     if !take() {
                         continue;
                     }
-                    let walk_h = |a: [f64; 2], b: [f64; 2]| {
-                        (a[0] - b[0]).hypot(a[1] - b[1]) * DETOUR / speed / hour_s
-                    };
+                    let walk_h =
+                        |a: [f64; 2], b: [f64; 2]| flat::dist(a, b) * DETOUR / speed / hour_s;
                     p.day = Some((day, life.day(r, day, &walk_h)));
                     p.path = None;
                 }

@@ -52,12 +52,7 @@ struct Rng(u32);
 
 impl Rng {
     fn next(&mut self) -> f32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x;
-        (x >> 8) as f32 / (1u32 << 24) as f32
+        crate::rng::unit_of_u32(crate::rng::xorshift32(&mut self.0))
     }
 }
 

@@ -275,7 +275,7 @@ pub fn seat_height(
     yaw: f64,
     sink: f64,
 ) -> f64 {
-    let (c, s) = (yaw.cos(), yaw.sin());
+    let place = crate::flat::Turn::rad(yaw).about([x, z]);
     let nx = hx.ceil().max(1.0) as i32;
     let nz = hz.ceil().max(1.0) as i32;
     let mut low = f64::INFINITY;
@@ -283,7 +283,8 @@ pub fn seat_height(
         for j in -nz..=nz {
             let a = (i as f64 / nx as f64) * hx;
             let b = (j as f64 / nz as f64) * hz;
-            low = low.min(ground(x + a * c + b * s, z - a * s + b * c));
+            let [x, z] = place.to_world([a, b]);
+            low = low.min(ground(x, z));
         }
     }
     low - sink

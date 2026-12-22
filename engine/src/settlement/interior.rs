@@ -16,6 +16,7 @@
 //! floor (`floor_y`); (0, 0) is the footprint's middle, the door in the front
 //! wall (b = -hb) at a = 0.
 
+use crate::flat;
 use std::f64::consts::PI;
 
 use super::building::{
@@ -361,7 +362,7 @@ impl Reach {
         let mut end = None;
         while let Some(c) = q.pop_front() {
             let [a, b] = mid(c);
-            if (a - to[0]).hypot(b - to[1]) <= near {
+            if flat::dist([a, b], to) <= near {
                 end = Some(c);
                 break;
             }
@@ -2352,7 +2353,7 @@ fn grime(
         // Soot: densest straight above the fire, spreading under the ceiling.
         let mut soot: f64 = 0.0;
         for f in fires {
-            let d = (a - f[0]).hypot(bb - f[1]);
+            let d = flat::dist([a, bb], [f[0], f[1]]);
             let up = ((y - f[2]) / (st.height - f[2]).max(0.5)).clamp(0.0, 1.0);
             let reach = 1.6 + 3.0 * up;
             soot = soot.max((-(d / reach).powi(2)).exp() * (0.25 + 0.75 * up));
@@ -5344,7 +5345,7 @@ impl InteriorFloor {
     }
 
     fn clear(&self, p: [f64; 2], q: [f64; 2]) -> bool {
-        let len = (q[0] - p[0]).hypot(q[1] - p[1]);
+        let len = flat::dist(q, p);
         let n = (len / 0.1).ceil().max(1.0) as usize;
         (0..=n).all(|k| {
             let t = k as f64 / n as f64;
@@ -5376,7 +5377,7 @@ impl InteriorFloor {
         }
         out.push(pts[pts.len() - 1]);
         out.push(to);
-        out.dedup_by(|x, y| (x[0] - y[0]).hypot(x[1] - y[1]) < 1e-6);
+        out.dedup_by(|x, y| flat::dist(*x, *y) < 1e-6);
         Some(out)
     }
 }

@@ -773,12 +773,8 @@ impl World {
         let top = flash.position;
         let end_y = flash.bolt_end_y.unwrap_or(top.y - 180.0);
         let mut h = flash.bolt_seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut next_signed = || {
-            h ^= h << 13;
-            h ^= h >> 7;
-            h ^= h << 17;
-            ((h >> 32) as f32 / u32::MAX as f32) * 2.0 - 1.0
-        };
+        let mut next_signed =
+            || ((crate::rng::xorshift64(&mut h) >> 32) as f32 / u32::MAX as f32) * 2.0 - 1.0;
         let span_y = (top.y - end_y).abs().max(20.0);
         let bottom = Vec3::new(
             top.x + next_signed() * span_y * 0.12,

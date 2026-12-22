@@ -17,6 +17,7 @@ use super::geom2::{
 };
 use super::harbour::frustum;
 use super::town::{GroundFn, WallRules};
+use crate::flat;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// What a town's wall is built of.
@@ -819,7 +820,7 @@ fn stone_tower(m: &mut BuildingMesh, origin: V3, w: &TownWall, t: &TownTower, de
         }
         if w.gates
             .iter()
-            .any(|g| (g.x - t.x).hypot(g.z - t.z) < g.half + h + 0.5)
+            .any(|g| flat::dist([g.x, g.z], [t.x, t.z]) < g.half + h + 0.5)
         {
             banner(m, origin, t, h, top - 1.3, (t.x * 10.0) as i64 as u32);
         }
@@ -1689,11 +1690,10 @@ pub struct GateLeaf {
 impl GateLeaf {
     /// The leaf turned `frac` of the way open, positions relative to `origin`.
     pub fn turned(&self, frac: f64, origin: V3) -> BuildingMesh {
-        let th = self.open * frac;
-        let (c, s) = (th.cos(), th.sin());
+        let turn = flat::Turn::rad(self.open * frac);
         let rot = |p: [f32; 3]| {
-            let (x, z) = (p[0] as f64, p[2] as f64);
-            [x * c + z * s, p[1] as f64, -x * s + z * c]
+            let [x, z] = turn.to_world([p[0] as f64, p[2] as f64]);
+            [x, p[1] as f64, z]
         };
         let mut m = self.mesh.clone();
         for p in &mut m.position {

@@ -8,6 +8,7 @@
 use crate::camera::Camera;
 use crate::ease::ease as smoothstep01;
 use crate::error::{EngineError, EngineResult};
+use crate::flat;
 use crate::mesh::BuiltMesh;
 use crate::world::EntityId;
 use glam::{Mat4, Vec3, Vec4};
@@ -557,7 +558,7 @@ pub fn teleport_yaw(yaw_degrees: f32, src: Mat4, dst: Mat4) -> f32 {
     }
     let t = portal_matrix(src, dst);
     let facing = t.transform_vector3(Camera::facing_xz(yaw_degrees));
-    facing.x.atan2(facing.z).to_degrees()
+    flat::yaw_of(facing)
 }
 
 /// True when `prev` → `curr` goes through the front of the opening and hits

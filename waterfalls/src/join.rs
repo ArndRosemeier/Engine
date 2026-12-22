@@ -122,7 +122,7 @@ mod tests {
             let s = join.fall;
             let turn = Place::at(s.lip.x, s.lip.y, s.lip.z)
                 .unwrap()
-                .yaw_deg(s.direction.x.atan2(s.direction.y).to_degrees())
+                .yaw_deg(flat::yaw_of(s.direction))
                 .unwrap()
                 .to_matrix();
             let point = |x, z| {

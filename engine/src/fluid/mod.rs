@@ -140,10 +140,7 @@ pub struct Fluid {
 
 /// Deterministic jitter in 0..1.
 fn hash01(seed: &mut u32) -> f32 {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 17;
-    *seed ^= *seed << 5;
-    (*seed >> 8) as f32 / (1u32 << 24) as f32
+    crate::rng::unit_of_u32(crate::rng::xorshift32(seed))
 }
 
 impl Fluid {

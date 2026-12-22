@@ -906,6 +906,7 @@ fn fit_sphere(points: impl Iterator<Item = Vec3>) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flat;
 
     #[test]
     #[ignore = "full"]
@@ -1041,7 +1042,7 @@ mod tests {
         a.write_pose(&mut scratch, &mut out);
         let l = model.skeleton.joint_index("eye_l").unwrap();
         let look = scratch.global[l].transform_vector3(Vec3::Z).normalize();
-        let yaw = look.x.atan2(look.z).to_degrees();
+        let yaw = flat::yaw_of(look);
         assert!((yaw - 35.0).abs() < 1.0, "turned to the yaw limit: {yaw}");
     }
 

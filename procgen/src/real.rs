@@ -1,10 +1,15 @@
 //! The two float types, for maths that serves both.
 
-use std::ops::{Add, Div, Mul, Sub};
+use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// `f32` or `f64`.
 pub trait Real:
-    Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self>
+    Copy
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Div<Output = Self>
+    + Neg<Output = Self>
 {
     #[doc(hidden)]
     const TWO: Self;
@@ -17,6 +22,15 @@ pub trait Real:
     fn unit(self) -> Self;
     #[doc(hidden)]
     fn wrapped(self, round: Self) -> Self;
+    #[doc(hidden)]
+    fn length_with(self, other: Self) -> Self;
+    /// The angle of a step `self` across and `ahead` forward, in degrees.
+    #[doc(hidden)]
+    fn degrees_from(self, ahead: Self) -> Self;
+    #[doc(hidden)]
+    fn radians(self) -> Self;
+    #[doc(hidden)]
+    fn sin_and_cos(self) -> (Self, Self);
 }
 
 macro_rules! real {
@@ -32,6 +46,22 @@ macro_rules! real {
             #[inline]
             fn wrapped(self, round: Self) -> Self {
                 self.rem_euclid(round)
+            }
+            #[inline]
+            fn length_with(self, other: Self) -> Self {
+                self.hypot(other)
+            }
+            #[inline]
+            fn degrees_from(self, ahead: Self) -> Self {
+                self.atan2(ahead).to_degrees()
+            }
+            #[inline]
+            fn radians(self) -> Self {
+                self.to_radians()
+            }
+            #[inline]
+            fn sin_and_cos(self) -> (Self, Self) {
+                self.sin_cos()
             }
         }
     };

@@ -1,5 +1,6 @@
 //! Gameplay-agnostic, lifecycle-owned procedural visual effects.
 use crate::ease::ease as smooth;
+use crate::flat;
 use crate::{
     Color, EmitterId, EngineError, EngineResult, EntityId, Mesh, ParticleBlend, ParticleEmitter,
     ParticleForce, ParticleMode, ParticleShape, ParticleSilhouette, Place, RibbonId, RibbonProfile,
@@ -630,7 +631,7 @@ fn build_recipe(world: &mut World, s: EffectSpec, e: &mut ActiveEffect) -> Engin
             }
         }
         Delivery::Cone => {
-            let yaw = direction.x.atan2(direction.z).to_degrees();
+            let yaw = flat::yaw_of(direction);
             add_mesh(
                 world,
                 e,

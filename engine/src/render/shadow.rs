@@ -5,6 +5,7 @@
 
 use crate::anim::MAX_JOINTS;
 use crate::contact::ContactSnapshot;
+use crate::flat;
 use crate::mesh::{GpuVertex, InstanceRaw};
 use crate::render::gpu_kit as kit;
 use crate::scene::Scene;
@@ -2444,8 +2445,7 @@ impl ShadowGpu {
                 let focus_xz = [focus.x, focus.z];
                 let origin = vw.render_origin();
                 let epoch = vw.shadow_contact_epoch();
-                let moved = (focus_xz[0] - self.last_focus_xz[0])
-                    .hypot(focus_xz[1] - self.last_focus_xz[1]);
+                let moved = flat::dist(focus_xz, self.last_focus_xz);
                 let refresh = epoch != self.last_contact_epoch
                     || origin != self.last_origin
                     || moved > extent / 16.0

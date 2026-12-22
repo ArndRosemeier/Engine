@@ -1,5 +1,6 @@
 //! Sweeps, rails and ornaments follow the same measured path as the deck.
 use super::Works;
+use engine::flat;
 use engine::{
     architecture::{sweep, Section, Walkway},
     prelude::*,
@@ -61,7 +62,7 @@ pub fn rail(w: &mut Works, edge: &[Vec3]) -> EngineResult<()> {
                 0.72 + (pair[0].y - pair[1].y).abs() * 0.5,
                 v.length() * 0.5 + 0.025,
             ),
-            v.x.atan2(v.z).to_degrees(),
+            flat::yaw_of(v),
         ));
     }
     if w.design.style == crate::Style::Arbor {
