@@ -414,7 +414,7 @@ pub(crate) fn dry_bush(o: &mut Out, foot: V3, tall: f64, seed: u32, wood: Rgb, l
 mod tests {
     use super::super::building::{BuildingMesh, Frame};
     use super::*;
-    use std::collections::HashMap;
+    use crate::fast_map::HashMap;
 
     fn drawn(draw: impl Fn(&mut Out)) -> BuildingMesh {
         let mut o = Out {
@@ -439,7 +439,7 @@ mod tests {
     /// The room inside the mesh's faces of `mat` (m³), negative when they
     /// face inward, and how many edges have no face on their other side.
     fn inside(m: &BuildingMesh, mat: M) -> (f64, usize) {
-        let mut edges: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::new();
+        let mut edges: HashMap<([i64; 3], [i64; 3]), i32> = HashMap::default();
         let mut room = 0.0;
         for t in m.index.chunks(3).filter(|t| m.mat[t[0] as usize] == mat) {
             let p = [0, 1, 2].map(|i| glam::Vec3::from(m.position[t[i] as usize]).as_dvec3());
