@@ -205,7 +205,7 @@ fn main() -> EngineResult<()> {
                     let to = (goal - walker_at).with_y(0.0);
                     if to.length() > 0.5 {
                         let want = flat::yaw_of(to);
-                        let turn = ((want - walker_yaw + 540.0) % 360.0) - 180.0;
+                        let turn = engine::angle::turn_deg(walker_yaw, want);
                         walker_yaw += turn.clamp(-60.0 * frame.dt, 60.0 * frame.dt);
                     }
                 }
