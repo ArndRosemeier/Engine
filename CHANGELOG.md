@@ -7,9 +7,13 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
-## 0.492 (2026-12-23)
+## 0.493 (2026-12-23)
 
 - Caves can hold a faint light and mist of a chosen colour (`World::set_under_land_light`), and up to 32 lined rooms fit one world
+
+## 0.492 (2026-12-23)
+
+- Weeping willows part into tassels with ragged ends instead of standing as green slabs, and moss beards far off hang only from limbs that are drawn
 
 ## 0.491 (2026-12-23)
 

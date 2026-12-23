@@ -16,7 +16,8 @@
 //! snags, mossy logs and stumps (`tree_model_decayed`); `ENGINE_VEG_NEW=10` at
 //! the fen wood far off, `ENGINE_VEG_NEW=11` up into a fen oak's moss and
 //! `ENGINE_VEG_NEW=12` at stone pines and olives, `ENGINE_VEG_NEW=13` at bald
-//! cypresses in a swamp, hung with moss. `ENGINE_VEG_SNOW=0.7` lays snow
+//! cypresses in a swamp, hung with moss, and `ENGINE_VEG_NEW=14` at the fen
+//! wood at middle distance. `ENGINE_VEG_SNOW=0.7` lays snow
 //! on all of it (`SnowCover`), 0 bare .. 1 deep.
 use engine::prelude::*;
 
@@ -354,6 +355,9 @@ fn main() -> EngineResult<()> {
             } else if which == "11" {
                 // Under a fen oak, looking up into its moss beards.
                 world.look_first_person(Vec3::new(533.0, 2.5, 28.0), 20.0, 18.0);
+            } else if which == "14" {
+                // The same wood at middle distance: its willows are tresses, not slabs.
+                world.look_first_person(Vec3::new(520.0, 3.0, -28.0), 0.0, 3.0);
             } else if which == "10" {
                 // The fen wood far off: thin, sickly crowns, not green balls.
                 world.look_first_person(Vec3::new(530.0, 6.0, -190.0), 0.0, 1.5);
