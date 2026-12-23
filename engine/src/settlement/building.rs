@@ -4545,7 +4545,8 @@ fn temple(o: &mut Out, b: &TownBuilding, s: &HouseShape, r: &mut Rng, detail: bo
         detail,
     );
     portico(o, b, l, detail);
-    if detail && o.dress && b.style.band.is_none() && b.style.ruin.is_none() {
+    let bare = b.style.band.is_none() && b.style.ruin.is_none() && !b.style.clad;
+    if detail && o.dress && bare {
         ends::buttresses(o, b, s);
     }
     // The sanctuary: a round drum rising out of the hall's middle, a ring of windows, a dome and a lantern.
