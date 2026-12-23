@@ -407,6 +407,10 @@ layers! {
         /// Dark wrought iron, rusting (cages, chains, bands).
         Iron = ("iron", 1.2, picture!("iron")),
         Blockwork = ("blockwork", 4.8, picture!("blockwork")),
+        /// Heavy woven canvas (near white: tint it with vertex colour).
+        Canvas = ("canvas", 0.6, picture!("canvas")),
+        /// Willow wickerwork, its rods along u.
+        Wicker = ("wicker", 0.5, picture!("wicker")),
     }
 }
 

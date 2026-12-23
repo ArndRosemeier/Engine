@@ -56,10 +56,14 @@ pub enum BuildingMat {
     /// Sprays of leaves and blossoms, cut out of a picture (window boxes,
     /// climbing roses, pots).
     Leaf = 17,
+    /// Woven cloth: awnings, washing, sacks, bedding, banners.
+    Cloth = 18,
+    /// Wickerwork: baskets.
+    Wicker = 19,
 }
 
 /// How many [`BuildingMat`]s there are.
-pub const BUILDING_MAT_COUNT: usize = 18;
+pub const BUILDING_MAT_COUNT: usize = 20;
 
 impl BuildingMat {
     /// Every material, in order.
@@ -82,6 +86,8 @@ impl BuildingMat {
         BuildingMat::Basalt,
         BuildingMat::Blockwork,
         BuildingMat::Leaf,
+        BuildingMat::Cloth,
+        BuildingMat::Wicker,
     ];
 }
 
