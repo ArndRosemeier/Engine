@@ -813,7 +813,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.04,
             flare: 2.2,
             flare_m: 1.3,
-            hem_m: 4.5,
+            hem_m: 6.0,
             lobes: 0.45,
             levels: vec![
                 Level {
@@ -1333,7 +1333,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             height: (9.0, 12.0),
             trunk_r: 0.42,
             bark: 1,
-            leaf_cell: 16,
+            leaf_cell: super::atlas::WILLOW,
             card_mode: CardMode::Hang,
             cards: Some(2600),
             leaf_size: 1.05,

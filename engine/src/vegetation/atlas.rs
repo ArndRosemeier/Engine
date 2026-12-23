@@ -27,6 +27,9 @@ pub const LEAF_ROWS: u32 = 6;
 pub const LEAF_CELLS: u32 = 4 * LEAF_ROWS;
 /// The cell of a sickly crown's twig: few leaves, wide gaps.
 pub const WORN_TWIG: u32 = 23;
+
+/// A willow's long strands. Other hanging curtains are moss.
+pub const WILLOW: u32 = 16;
 pub const BARK_H: u32 = 1024;
 /// Height of one bark strip (a row of the bark atlas).
 const STRIP_H: u32 = BARK_H / (BARK_STRIPS / BARK_COLS);
