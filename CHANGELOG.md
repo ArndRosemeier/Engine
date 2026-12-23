@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.503 (2026-12-23)
+
+- Room for 512 custom materials that share up to 64 shaders, and a message log whose long lines no longer run over the next one
+
 ## 0.502 (2026-12-23)
 
 - The free ends of rows of houses are no longer blank: windows, walled-up windows, corner stones, wall anchors and weeds, half columns and blind arches for the elves. Temples have buttresses, and ivy between two windows stays a bush
