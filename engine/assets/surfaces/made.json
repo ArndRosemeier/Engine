@@ -1,0 +1,93 @@
+{
+ "ashlar": {
+  "prompt": "seamless texture of an ancient weathered castle wall of dressed grey-beige limestone ashlar, regular horizontal courses of blocks, eight courses high, eroded pitted faces, chipped corners, dark recessed mortar joints, each block a slightly different tone, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 21,
+  "model": "fal-ai/patina/material"
+ },
+ "basalt": {
+  "prompt": "seamless texture of a dwarven wall of large dark grey basalt blocks precisely cut in regular courses, about six courses high, tight joints, rough pitted stone faces, worn edges, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 11,
+  "model": "fal-ai/patina/material"
+ },
+ "blockwork": {
+  "prompt": "seamless texture of a fortress wall of huge roughly squared pale grey stone blocks, about five courses high, very deep dark joints, chipped broken edges, pick marks on the faces, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "boards": {
+  "prompt": "seamless texture of old wide oak floorboards, straight planks running left to right, about seven planks high, narrow dark gaps, worn, nail heads, scratches, medium brown, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 11,
+  "model": "fal-ai/patina/material"
+ },
+ "brick": {
+  "prompt": "seamless texture of a crumbling medieval wall of handmade bricks, uneven dull brown-red bricks with rounded chipped edges, some spalled, wide rough pale lime mortar joints, soot and salt stains, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 21,
+  "model": "fal-ai/patina/material"
+ },
+ "clay_tile": {
+  "prompt": "seamless texture of an old terracotta pantile roof seen straight-on, regular horizontal overlapping rows of curved clay tiles, about seven rows high, colour variation from orange to brown, weathered, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "flagstone": {
+  "prompt": "old tavern stone floor, large irregular rectangular worn brown-grey sandstone slabs, dark earth joints, photograph, flat light",
+  "seed": 5,
+  "strength": 0.6,
+  "model": "fal-ai/patina/material",
+  "start": "a Meta Muse picture (prompt not kept)"
+ },
+ "hide": {
+  "prompt": "patched tent leather, irregular hides sewn with thick stitches, brown tan and grey, creases, photograph, flat light",
+  "seed": 5,
+  "strength": 0.6,
+  "model": "fal-ai/patina/material",
+  "start": "a Meta Muse picture (prompt not kept)"
+ },
+ "iron": {
+  "prompt": null,
+  "model": "fal-ai/patina",
+  "start": "a Meta Muse picture (prompt not kept)"
+ },
+ "limewash": {
+  "prompt": "seamless texture of an old rubble stone wall covered with flaking white limewash, stones showing through where the wash has come off, damp stains, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "oak": {
+  "prompt": "seamless texture of the face of one old weathered oak beam, continuous horizontal wood grain running left to right, long drying checks and cracks, a few knots, hand-adzed tool marks, medium brown, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "plaster": {
+  "prompt": null,
+  "model": "fal-ai/patina",
+  "start": "a Meta Muse picture (prompt not kept)"
+ },
+ "rock_face": {
+  "prompt": "seamless texture of a weathered grey rock face, angular fracture planes, cracks and ledges, rough grain, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "rubble": {
+  "prompt": "seamless texture of an old medieval house wall of rough grey-buff fieldstone rubble, mixed stone sizes in irregular courses, deep recessed crumbly lime mortar joints, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 11,
+  "model": "fal-ai/patina/material"
+ },
+ "shingle": {
+  "prompt": "seamless texture of an old wooden shake roof seen straight-on, regular horizontal overlapping rows of split wooden shingles, about eight rows high, silvery grey-brown weathered wood with vertical grain, uneven lower edges, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 12,
+  "model": "fal-ai/patina/material"
+ },
+ "slate": {
+  "prompt": "old slate roof, overlapping regular horizontal rows of rough hand-split slates, dark blue-grey, brownish and greenish, chipped lower edges, dark gap under each row, photograph, flat light",
+  "seed": 5,
+  "strength": 0.6,
+  "model": "fal-ai/patina/material",
+  "start": "a Meta Muse picture (prompt not kept)"
+ },
+ "thatch": {
+  "prompt": "seamless texture of a weathered straw thatch roof seen straight-on, fine dry reed and straw stalks all running vertically downwards, tightly packed cut ends, golden grey-brown, even overcast flat light, no shadows, orthographic straight-on, fills the frame, photographic, high detail",
+  "seed": 11,
+  "model": "fal-ai/patina/material"
+ }
+}

@@ -895,7 +895,7 @@ fn main() -> EngineResult<()> {
                                     (g.b1 - g.b0 - 0.2) as f32,
                                 ),
                             )
-                            .density(0.009)
+                            .density(0.003)
                             .yaw(flat::yaw_of([b.vx, b.vz]) as f32),
                         )?;
                         // A lamp in every lantern hung from the beams.

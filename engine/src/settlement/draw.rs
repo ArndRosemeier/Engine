@@ -90,7 +90,7 @@ impl Default for TownLook {
 /// The moss, lichen and stains a material gathers at `age` (0..1).
 pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
     let (moss, lichen, stains) = match mat {
-        BuildingMat::Plaster => (0.0, 0.0, 0.55),
+        BuildingMat::Plaster => (0.0, 0.0, 0.32),
         BuildingMat::Rubble => (0.5, 0.35, 0.35),
         BuildingMat::Ashlar => (0.3, 0.55, 0.45),
         BuildingMat::Oak => (0.0, 0.0, 0.35),
@@ -131,7 +131,7 @@ pub fn wall_growth(mat: BuildingMat, age: f32, weather: f32) -> Growth {
         BuildingMat::Oak => (0.12, 0.06, 0.8),
         BuildingMat::Shingle => (0.55, 0.5, 0.45),
         BuildingMat::Flags => (0.3, 0.2, 0.55),
-        BuildingMat::Plaster => (0.0, 0.0, 0.7),
+        BuildingMat::Plaster => (0.0, 0.0, 0.5),
         _ => return house,
     };
     let a = (age * 1.25).clamp(0.0, 1.0);
@@ -664,9 +664,19 @@ pub fn split_by_mat(m: &BuildingMesh) -> Vec<BuildingMesh> {
 }
 
 /// A tint lifted onto the oak layer's own colour (the layer is already dark
-/// oak: the timbers' tints would take it near black).
+/// oak: the timbers' tints would take it near black). The layer brings the
+/// wood's brown; the tint mostly says how light the wood is.
 pub(crate) fn oak_tint(c: [u8; 3]) -> [u8; 3] {
-    c.map(|v| (255.0 * (v as f64 / 150.0).min(1.0).sqrt()).round() as u8)
+    let grey = c.iter().map(|&v| v as f64).sum::<f64>() / 3.0;
+    c.map(|v| {
+        let v = grey + (v as f64 - grey) * 0.4;
+        (255.0 * (v / 150.0).min(1.0).sqrt()).round() as u8
+    })
+}
+
+/// The same for iron, whose layer is as dark as the metal.
+fn iron_tint(c: [u8; 3]) -> [u8; 3] {
+    c.map(|v| (255.0 * (v as f64 / 130.0).min(1.0).sqrt()).round() as u8)
 }
 
 /// An Engine mesh of one material's triangles, textured with its layer
@@ -687,6 +697,8 @@ pub fn engine_mesh_grown(m: &BuildingMesh, mat: BuildingMat, growth: Growth) -> 
         mesh.set_point_uv(id, [m.uv[i][0] / tile, m.uv[i][1] / tile])?;
         let t = if mat == BuildingMat::Oak {
             oak_tint(m.tint[i])
+        } else if mat == BuildingMat::Iron {
+            iron_tint(m.tint[i])
         } else {
             m.tint[i]
         };

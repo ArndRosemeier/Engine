@@ -120,8 +120,9 @@ pub fn fixture_clear(
 // ---------------------------------------------------------------- meshes
 
 use super::building::{beam, wobble, BuildingMat, BuildingMesh, Frame, Out, Rgb, V2, V3};
-use super::pieces;
+use super::interior::{planks, Rect};
 use super::rng::Rng;
+use super::{pieces, wares};
 
 const TIMBER: Rgb = [128, 100, 78];
 const DARK: Rgb = [84, 62, 48];
@@ -271,6 +272,12 @@ fn seat(ground: &dyn Fn(f64, f64) -> f64, pos: &mut [[f32; 3]], sink: f64) {
 #[allow(clippy::too_many_arguments)]
 fn slab(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, c: Rgb) {
     o.cube(a0, a1, y0, y1, b0, b1, BuildingMat::Oak, c, true);
+}
+
+/// [`slab`] of planks.
+#[allow(clippy::too_many_arguments)]
+fn planks_slab(o: &mut Out, a0: f64, a1: f64, y0: f64, y1: f64, b0: f64, b1: f64, c: Rgb) {
+    planks(o, a0, a1, y0, y1, b0, b1, 0x5ea7, c);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -723,8 +730,7 @@ fn stall_wares(o: &mut Out, id: u32) {
         if wobble(j + 40, id) < -0.5 {
             continue;
         }
-        // A full sack slumps: a lumpy bag, its top folded flat with two
-        // corners sticking up, or laid on its side.
+        // Standing tied at the neck, or laid on its side.
         let c = shade(SACKING, 0.25 * wobble(j + 46, id));
         let m = BuildingMat::Plaster;
         if j == 2 {
@@ -747,44 +753,13 @@ fn stall_wares(o: &mut Out, id: u32) {
             );
             continue;
         }
-        let h = 0.42 + 0.06 * wobble(j + 44, id);
-        let lean = -0.05 - 0.04 * wobble(j + 45, id);
-        o.ball([a, 0.07, b], [0.25, 0.08, 0.21], 5, m, c);
-        o.tube(
-            [a, 0.05, b],
-            [a + lean, h, b],
-            0.22,
-            9,
-            0.2,
-            id * 31 + j,
-            m,
-            c,
-        );
-        let top = [a + lean, h, b];
-        o.ball(top, [0.23, 0.06, 0.2], 5, m, shade(c, 0.1));
-        for e in [-1.0, 1.0] {
-            o.ball(
-                [top[0] + 0.02, top[1] + 0.05, top[2] + e * 0.17],
-                [0.07, 0.07, 0.05],
-                4,
-                m,
-                shade(c, -0.1),
-            );
-        }
+        let h = 0.5 + 0.06 * wobble(j + 44, id);
+        wares::sack(o, [a, 0.0, b], 0.24, h, id * 31 + j);
     }
     if wobble(50, id) > -0.3 {
         let (a0, a1, b0, b1) = (0.5, 0.95, 0.05, 0.6);
-        o.cube(
-            a0,
-            a1,
-            0.0,
-            0.28,
-            b0,
-            b1,
-            BuildingMat::Oak,
-            [176, 132, 88],
-            false,
-        );
+        let q = Rect { a0, a1, b0, b1 };
+        wares::crate_box(o, q, [0.0, 0.3], false, id, [176, 132, 88]);
         let (c, size, _) = PRODUCE[(id as usize) % PRODUCE.len()];
         let mut i = 0;
         let step = size * 2.1;
@@ -1167,7 +1142,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
     let sides = if detail { 10 } else { 6 };
     match f.kind {
         FixtureKind::Bench => {
-            slab(
+            let top = if o.dress && detail { planks_slab } else { slab };
+            top(
                 o,
                 -0.17,
                 0.17,
@@ -1190,6 +1166,34 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     false,
                 );
             }
+        }
+        FixtureKind::Table if o.dress && detail => {
+            let id = f.id as u32;
+            planks(o, -0.4, 0.4, 0.73, 0.78, -0.8, 0.8, id, TIMBER);
+            legs(o, -0.37, 0.37, -0.76, 0.76, 0.73, 0.04, DARK);
+            for b in [-0.72, 0.72] {
+                o.cube(
+                    -0.33,
+                    0.33,
+                    0.62,
+                    0.7,
+                    b - 0.015,
+                    b + 0.015,
+                    M::Oak,
+                    DARK,
+                    true,
+                );
+            }
+            wares::jug(
+                o,
+                [-0.05, 0.78, 0.25],
+                0.08,
+                0.24,
+                wobble(1, id) * 3.0,
+                [168, 104, 70],
+            );
+            wares::bowl(o, [0.12, 0.78, -0.3], 0.09, [150, 122, 92]);
+            wares::loaf(o, [-0.12, 0.78, -0.12], 0.1, id);
         }
         FixtureKind::Table => {
             slab(o, -0.4, 0.4, 0.72, 0.78, -0.8, 0.8, TIMBER);
@@ -1223,7 +1227,14 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
         }
         FixtureKind::Stall => {
             let cloth = pick(r, &CLOTHS);
-            o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            if o.dress && detail {
+                let (a0, a1, b0, b1) = (-0.38, 0.38, -1.18, 1.18);
+                let id = f.id as u32;
+                wares::counter_body(o, Rect { a0, a1, b0, b1 }, [0.0, 0.87], id, TIMBER);
+                planks(o, -0.42, 0.42, 0.87, 0.92, -1.23, 1.23, id, TIMBER);
+            } else {
+                o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            }
             for (a, b, h) in [
                 (-1.55, -1.3, 2.25),
                 (-1.55, 1.3, 2.25),
@@ -1716,14 +1727,28 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     y = under.3;
                 }
                 // (Near by, a barrel stands in the last one's place.)
-                if !(detail && i == 5) {
+                if o.dress && detail && i != 5 {
+                    let q = Rect {
+                        a0: a - w,
+                        a1: a + w,
+                        b0: b - w,
+                        b1: b + w,
+                    };
+                    wares::crate_box(o, q, [y, y + h], true, f.id as u32 * 13 + i as u32, c);
+                } else if !(detail && i == 5) {
                     o.cube(a - w, a + w, y, y + h, b - w, b + w, M::Oak, c, false);
                 }
             }
             if detail {
+                let (a, b, _, y) = base[4];
+                if o.dress {
+                    let id = f.id as u32;
+                    pieces::barrel(o, [0.6, 0.0, 1.0], [0.6, 0.82, 1.0], 0.29, id, TIMBER);
+                    wares::sack(o, [a, y, b], 0.23, 0.44, id);
+                    return;
+                }
                 prism(o, 0.6, 1.0, 0.28, 0.0, 0.82, sides, M::Oak, TIMBER, true);
                 // A sack on the crate beside it.
-                let (a, b, _, y) = base[4];
                 o.cube(
                     a - 0.2,
                     a + 0.2,
@@ -1780,7 +1805,14 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             }
         }
         FixtureKind::Fishstall => {
-            o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            if o.dress && detail {
+                let (a0, a1, b0, b1) = (-0.38, 0.38, -1.18, 1.18);
+                let id = f.id as u32;
+                wares::counter_body(o, Rect { a0, a1, b0, b1 }, [0.0, 0.87], id, TIMBER);
+                planks(o, -0.42, 0.42, 0.87, 0.92, -1.23, 1.23, id, TIMBER);
+            } else {
+                o.cube(-0.4, 0.4, 0.0, 0.92, -1.2, 1.2, M::Oak, TIMBER, false);
+            }
             for (a, b, h) in [
                 (-1.35, -1.2, 2.15),
                 (-1.35, 1.2, 2.15),
