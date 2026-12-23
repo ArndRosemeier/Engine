@@ -475,13 +475,14 @@ pub(super) fn shop_bay(o: &mut Out, [a0, a1]: V2, [y0, spring]: V2, [b, back]: V
             a1 - 0.045,
             y - 0.03,
             y,
-            back - 0.24,
+            back - 0.285,
             back - 0.008,
             oak,
             c,
             false,
         );
-        goods(o, back - 0.23, y, 0.2, 0.38, k as u32 + 2);
+        // (Clear of the back: along a curved street it is a chord of the bend.)
+        goods(o, back - 0.275, y, 0.2, 0.38, k as u32 + 2);
     }
 }
 

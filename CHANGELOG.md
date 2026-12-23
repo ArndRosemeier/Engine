@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.489 (2026-12-23)
+
+- Goods on the shelves of arcade shops keep clear of the wall behind them, along curved streets too.
+
 ## 0.488 (2026-12-23)
 
 - Sickly trees wear ragged twigs instead of a few giant leaves, and weeping willows keep narrow tresses from afar.
