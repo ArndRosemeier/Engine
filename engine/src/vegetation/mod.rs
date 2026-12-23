@@ -931,11 +931,28 @@ mod tests {
     #[ignore = "full"]
     fn bark_near_finds_the_trunk_and_not_a_leaf() {
         let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
-        let foot = oak.bark_near(glam::Vec3::new(1.5, 0.5, 0.0)).unwrap();
-        assert!(foot.x > 0.0 && foot.x < oak.trunk_radius * 2.0, "{foot}");
+        // Above the roots, which spread wider than the trunk.
+        let trunk = oak.bark_near(glam::Vec3::new(1.5, 1.6, 0.0)).unwrap();
+        assert!(trunk.x > 0.0 && trunk.x < oak.trunk_radius * 2.0, "{trunk}");
         let crown = glam::Vec3::new(oak.crown_radius * 0.6, oak.height * 0.6, 0.0);
         let limb = oak.bark_near(crown).unwrap();
         assert!(limb.distance(crown) < oak.crown_radius * 0.4, "{limb}");
+    }
+
+    #[test]
+    #[ignore = "full"]
+    fn roots_spread_at_the_foot_and_reach_under_a_slope() {
+        let oak = tree_model(TreeSpecies::Oak, 3).unwrap();
+        let reach = |lo: f32, hi: f32| {
+            let bark = oak.near.point_places().iter();
+            bark.zip(oak.near.surface_overrides().iter())
+                .filter(|(p, s)| s.profile == PROFILE_BARK && p.y > lo && p.y < hi)
+                .map(|(p, _)| glam::Vec2::new(p.x, p.z).length())
+                .fold(0.0, f32::max)
+        };
+        assert!(reach(-0.2, 0.05) > reach(0.9, 1.7) * 1.4);
+        // Nothing hangs over the ground that falls away on one side.
+        assert!(oak.near.point_places().iter().any(|p| p.y < -0.4));
     }
 
     #[test]
