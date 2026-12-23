@@ -105,6 +105,10 @@ pub struct ShadowUniforms {
     pub view_cascade: [f32; 4],
     /// Decal grid origin (xyz) and active decal count (w; 0 skips decal grid).
     pub decal_origin: [f32; 4],
+    /// The faint light under the land (`World::set_under_land_light`), rgb.
+    pub under_fill: [f32; 4],
+    /// The mist there: its light (rgb) and how much a metre holds (w; 0 none).
+    pub under_mist: [f32; 4],
 }
 
 /// Texel-snapped ortho looking from the sun toward `focus`.
@@ -223,6 +227,8 @@ struct ShadowUniforms {
     light_vp4: mat4x4<f32>,
     view_cascade: vec4<f32>,
     decal_origin: vec4<f32>,
+    under_fill: vec4<f32>,
+    under_mist: vec4<f32>,
 };
 "#
     };
@@ -405,11 +411,19 @@ fn gi_probes(p: vec3<f32>, n: vec3<f32>, base: vec3<i32>, f: vec3<f32>, dims: ve
     return sum;
 }
 
+// The faint light a cave holds from everywhere at once, on a surface facing
+// `n`: a little stronger from above and from one side, so shapes keep their
+// form where no lamp reaches (`World::set_under_land_light`).
+fn under_land_fill(n: vec3<f32>) -> vec3<f32> {
+    return shadow.under_fill.rgb * (0.72 + 0.28 * dot(n, vec3<f32>(0.36, 0.83, 0.43)));
+}
+
 // Sky and bounce light reaching a surface at `p` facing `n`, from the light
 // probes, in the units of `sky_irradiance * ambient`. Alpha is how much of
 // the open sky's light it replaces: where the probes do not reach (outside
 // their box, fading toward its edge, or no live probe around) that is 0 in
-// the open, and 1 with no light under the land, where no open sky is.
+// the open, and 1 with only the land's own faint light under the land,
+// where no open sky is.
 //
 // Of the eight probes round the point, those that would count for next to
 // nothing are not read (GI_LEAST), which spares about a third.
@@ -422,8 +436,9 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     // Half a probe off the surface, so the probes behind it do not count.
     let g = (p + n * shadow.gi_spacing * 0.5 - shadow.gi_origin) / shadow.gi_spacing - vec3<f32>(0.5);
     let under = under_land(p, n);
+    let fill = under_land_fill(n);
     if any(g < vec3<f32>(-0.5)) || any(g > size - vec3<f32>(0.5)) {
-        return vec4<f32>(0.0, 0.0, 0.0, under);
+        return vec4<f32>(fill, under);
     }
     let edge = min(min(g + vec3<f32>(0.5), size - vec3<f32>(0.5) - g), vec3<f32>(2.0));
     let fade = smoothstep(0.0, 2.0, min(edge.x, min(edge.y, edge.z)));
@@ -437,11 +452,11 @@ fn gi_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     }
     let weight = sum.a;
     if weight < 1e-5 {
-        return vec4<f32>(0.0, 0.0, 0.0, under);
+        return vec4<f32>(fill, under);
     }
     // mix(open sky, this, alpha) = open sky * (1 - under) * (1 - fade) + probes * fade.
     let alpha = 1.0 - (1.0 - under) * (1.0 - fade);
-    return vec4<f32>(sum.rgb / weight * (fade / max(alpha, 1e-4)), alpha);
+    return vec4<f32>((sum.rgb / weight * fade + fill * under) / max(alpha, 1e-4), alpha);
 }
 
 // Screen-space ambient occlusion (x), outside-edge measure (y) and contact
@@ -2280,6 +2295,10 @@ impl ShadowGpu {
         );
         let count = self.lamps.upload(queue, &lamp_frame, wind);
         uniforms.decal_origin = self.decals.upload(queue, sc, eye);
+        if let Some(under) = vw.under_land_light() {
+            uniforms.under_fill = under.fill_rgb().extend(0.0).into();
+            uniforms.under_mist = under.mist_rgb().extend(under.mist_per_m).into();
+        }
         let [near, mid, outer] = lamp_frame.origins;
         uniforms.lamp_origin0 = near.extend(count as f32).into();
         uniforms.lamp_origin1 = mid.extend(0.0).into();

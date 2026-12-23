@@ -79,6 +79,48 @@ pub struct Lamp {
     pub(crate) walls: Option<Room>,
 }
 
+/// The faint light a place under the land holds and the mist in its air
+/// (`World::set_under_land_light`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnderLandLight {
+    /// The colour of the light that comes from everywhere at once.
+    pub fill: Color,
+    /// How strong it is, on the scale of a lamp's intensity at a metre:
+    /// 0.02 leaves a hall dark but readable, 0.1 is a dusk.
+    pub strength: f32,
+    /// The colour of the mist, what a far wall fades into.
+    pub mist: Color,
+    /// How bright the mist is where it is thick.
+    pub mist_strength: f32,
+    /// How much of the view a metre of mist takes away (0 none, 0.02 half a
+    /// wall at 35 m).
+    pub mist_per_m: f32,
+}
+
+impl UnderLandLight {
+    pub(crate) fn fill_rgb(&self) -> Vec3 {
+        Vec3::new(self.fill.r, self.fill.g, self.fill.b) * self.strength
+    }
+
+    pub(crate) fn mist_rgb(&self) -> Vec3 {
+        Vec3::new(self.mist.r, self.mist.g, self.mist.b) * self.mist_strength
+    }
+
+    pub fn validate(&self) -> EngineResult<()> {
+        let sound = |v: f32, most: f32| v.is_finite() && (0.0..=most).contains(&v);
+        if sound(self.strength, 10.0)
+            && sound(self.mist_strength, 10.0)
+            && sound(self.mist_per_m, 1.0)
+        {
+            return Ok(());
+        }
+        Err(EngineError::InvalidValue(format!(
+            "under-land light: strength {} and mist strength {} must be within 0..=10, mist per metre {} within 0..=1",
+            self.strength, self.mist_strength, self.mist_per_m
+        )))
+    }
+}
+
 impl Lamp {
     /// A light shining in every direction.
     pub fn point(position: impl Into<Vec3>, color: Color, intensity: f32, range: f32) -> Self {

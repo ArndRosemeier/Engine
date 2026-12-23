@@ -608,7 +608,7 @@ which always uses hex cells. The usual cave coverage, wall-to-floor blend,
 local bedrock and dampness still apply.
 
 `min` and `max` are opposite corners of a box in world metres (`Vec3`, inclusive).
-Use up to 16 boxes. At each surface point the last matching box wins, so a cellar
+Use up to 32 boxes. At each surface point the last matching box wins, so a cellar
 can have different stone from the cavern below it. Outside the boxes the global
 cave layers apply if set. `layers.under_land_at(point)` reports the selected pair
 independently of whether the ground has been carved there.
@@ -1152,6 +1152,15 @@ follows the air (the haze's density, the weather's fog and rain);
 `world.set_air_glow(s)` scales it for the look (default 1, 0 off), and
 `world.air_scatter()` reads it. Clear nights barely change.
 `ENGINE_LAMPS_WEATHER=fog|rain` on `examples/lamps` shows it.
+
+**Faint light and mist in caves:** a hall under the land is black wherever
+no lamp reaches. `world.set_under_land_light(Some(UnderLandLight { fill,
+strength, mist, mist_strength, mist_per_m }))?` gives such places a little
+light from everywhere at once and a mist that far walls fade into, so their
+size and shape stay readable between two torches. Start at a strength of
+0.02 to 0.05 and 0.01 to 0.03 of mist a metre. It shows only where a
+streamed world's land lies over both the eye and what it sees, needs global
+illumination on, and costs next to nothing.
 
 **Sunbeams and moonbeams (light shafts):** `world.set_light_shafts(4.0)?`
 lets the sun, or the moon at night, light the same murky air: whatever
