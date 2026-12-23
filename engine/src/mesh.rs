@@ -1855,7 +1855,8 @@ impl Mesh {
     pub fn smooth_normals(&mut self, max_degrees: f32) {
         let spot = |p: Vec3| (p * 1.0e4).round().to_array().map(|v| v as i64);
         let mut own = vec![Vec3::ZERO; self.points.len()];
-        let mut meets: std::collections::HashMap<[i64; 3], Vec<Vec3>> = std::collections::HashMap::new();
+        let mut meets: std::collections::HashMap<[i64; 3], Vec<Vec3>> =
+            std::collections::HashMap::new();
         for face in &self.faces {
             let at = |k: usize| self.points[face[k].0 as usize];
             let area = (2..face.len())
@@ -1863,7 +1864,10 @@ impl Mesh {
                 .sum::<Vec3>();
             for id in face {
                 own[id.0 as usize] += area;
-                meets.entry(spot(self.points[id.0 as usize])).or_default().push(area);
+                meets
+                    .entry(spot(self.points[id.0 as usize]))
+                    .or_default()
+                    .push(area);
             }
         }
         let least = max_degrees.to_radians().cos();

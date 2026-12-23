@@ -77,7 +77,12 @@ fn ocean_band(sea: Option<&crate::water::Sea>, time: f32) -> [f32; 4] {
     let height = trains.map(|s| s.height.abs()).sum::<f32>();
     let strength = (height * sea.ramp(time) * 2.).clamp(0., 1.);
     let reach = 0.5 * height + 0.25;
-    [x, z, strength, reach.max(1.6 * sea.surf.map_or(0., |s| s.height))]
+    [
+        x,
+        z,
+        strength,
+        reach.max(1.6 * sea.surf.map_or(0., |s| s.height)),
+    ]
 }
 
 /// Swell trains the far sea draws.
@@ -890,7 +895,8 @@ impl WaterGpu {
         let region = water.region();
         let perimeter = 2 * (region.cells_x + region.cells_z) as usize;
 
-        self.surf.sync(device, queue, water, frame.eye, &frame.frustum);
+        self.surf
+            .sync(device, queue, water, frame.eye, &frame.frustum);
         if self.bind_field != self.surf.rev() {
             self.bind_field = self.surf.rev();
             self.surface_bind = None;
@@ -1291,7 +1297,9 @@ impl WaterGpu {
         let mut sheet_args = frame.late.water();
         let native = if !need_under
             && !surf.any()
-            && (region_visible || sea_visible) && sheet_args.is_some() {
+            && (region_visible || sea_visible)
+            && sheet_args.is_some()
+        {
             self.native
                 .get_or_insert_with(|| visibility::Native::new(device))
                 .encode(device, queue, encoder, frame.late, buffers, &plan)
@@ -1483,8 +1491,7 @@ fn swell_depth(water: &Water) -> f32 {
 
 /// How far waves reach above or below the still sea (m).
 fn wave_reach(sea: &crate::water::Sea) -> f32 {
-    sea.swell.iter().map(|s| s.height.abs()).sum::<f32>()
-        + 1.5 * sea.surf.map_or(0.0, |s| s.height)
+    sea.swell.iter().map(|s| s.height.abs()).sum::<f32>() + 1.5 * sea.surf.map_or(0.0, |s| s.height)
 }
 
 /// A one-cell, dry water far away: what the pass is given in a frame with

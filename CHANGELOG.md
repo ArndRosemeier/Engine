@@ -7,6 +7,12 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.505 (2026-12-23)
+
+- Waves that break on the beach: with `Sea::with_surf` every open shore has rows of waves that rise, throw their crest, tumble in as whitewater and run up the sand. Harbours, creeks and lakes stay calm, and swimmers ride the same waves.
+- Under water: sunbeams, drifting specks and the living underside of the surface. What grows on the bed swings with the waves (`Mesh::sway_in_current`), and strips can be shaded round without losing sharp edges (`Mesh::smooth_normals`).
+- The sea no longer rules a white line along the horizon.
+
 ## 0.504 (2026-12-23)
 
 - Market stalls look the part: awnings, sacks, washing, bedding and temple banners are woven canvas, baskets are wicker, produce has real shapes, washing hangs in folds

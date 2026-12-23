@@ -6583,8 +6583,13 @@ fn smooth_normals_join_gentle_bends_and_keep_sharp_edges() {
     // Two slopes that meet along the z axis, `rise` high at the ridge.
     let build = |mesh: &mut Mesh, rise: f32| {
         for side in [-1.0f32, 1.0] {
-            let at = [(0.0, rise, 0.0), (0.0, rise, 1.0), (side, 0.0, 1.0), (side, 0.0, 0.0)]
-                .map(|p| mesh.add_point(p).unwrap());
+            let at = [
+                (0.0, rise, 0.0),
+                (0.0, rise, 1.0),
+                (side, 0.0, 1.0),
+                (side, 0.0, 0.0),
+            ]
+            .map(|p| mesh.add_point(p).unwrap());
             let [a, b, c, d] = at;
             if side > 0.0 {
                 mesh.add_quad(a, b, c, d).unwrap();

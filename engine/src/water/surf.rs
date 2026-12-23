@@ -191,9 +191,10 @@ impl SurfField {
         let mut v = [0.0f32; 3];
         for (z, wz) in wz.iter().enumerate() {
             for (x, wx) in wx.iter().enumerate() {
-                let at = |c: f32, k: usize, n: u32| (c as i32 + k as i32 - 1).clamp(0, n as i32 - 1);
-                let node =
-                    self.nodes[(at(i.y, z, self.nz) * self.nx as i32 + at(i.x, x, self.nx)) as usize];
+                let at =
+                    |c: f32, k: usize, n: u32| (c as i32 + k as i32 - 1).clamp(0, n as i32 - 1);
+                let node = self.nodes
+                    [(at(i.y, z, self.nz) * self.nx as i32 + at(i.x, x, self.nx)) as usize];
                 for (v, s) in v.iter_mut().zip(node) {
                     *v += s * wx * wz;
                 }
@@ -269,7 +270,8 @@ fn travel_times(depth: &[f32], nx: usize, nz: usize, step: f32) -> Vec<f32> {
                     continue;
                 }
                 let along = |lo: Option<usize>, hi: Option<usize>| {
-                    lo.map_or(NEVER, |i| tau[i]).min(hi.map_or(NEVER, |i| tau[i]))
+                    lo.map_or(NEVER, |i| tau[i])
+                        .min(hi.map_or(NEVER, |i| tau[i]))
                 };
                 let u = along((x > 0).then(|| i - 1), (x + 1 < nx).then(|| i + 1));
                 let v = along((z > 0).then(|| i - nx), (z + 1 < nz).then(|| i + nx));
@@ -349,7 +351,8 @@ fn openness(
     const NODE_M: f32 = 16.0;
     const DIRECTIONS: usize = 16;
     let from = lo - Vec2::splat(FETCH_M + COARSE_M);
-    let side = |a: f32, b: f32| ((b - a + 2.0 * (FETCH_M + COARSE_M)) / COARSE_M).ceil() as usize + 1;
+    let side =
+        |a: f32, b: f32| ((b - a + 2.0 * (FETCH_M + COARSE_M)) / COARSE_M).ceil() as usize + 1;
     let (wide, long) = (side(lo.x, hi.x), side(lo.y, hi.y));
     let chart: Vec<f32> = (0..wide * long)
         .into_par_iter()
@@ -398,7 +401,9 @@ fn openness(
                 })
                 .sum();
             // Even a sound between islands sends its beaches a small surf.
-            ((sum / DIRECTIONS as f32 - 0.015) / 0.15).clamp(0.0, 1.0).sqrt()
+            ((sum / DIRECTIONS as f32 - 0.015) / 0.15)
+                .clamp(0.0, 1.0)
+                .sqrt()
         })
         .collect();
     (0..nx * nz)
@@ -476,8 +481,8 @@ pub(crate) fn deep_share(shore: Shore) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::water::{HeightMapTerrain, WaterRegion};
     use super::*;
+    use crate::water::{HeightMapTerrain, WaterRegion};
 
     const HEIGHT: f32 = 0.8;
     const PERIOD: f32 = 7.0;
@@ -496,7 +501,13 @@ mod tests {
     }
 
     fn field() -> SurfField {
-        let region = WaterRegion::new(Vec2::new(-64.0, 0.0), Vec2::new(64.0, 256.0), 1.0, -10.0, 12.0);
+        let region = WaterRegion::new(
+            Vec2::new(-64.0, 0.0),
+            Vec2::new(64.0, 256.0),
+            1.0,
+            -10.0,
+            12.0,
+        );
         let water = Water::new(region, &HeightMapTerrain(ground));
         SurfField::build(&water, 0.0, Some(&ground))
     }
@@ -506,7 +517,11 @@ mod tests {
         for step in 0..600 {
             let depth = step as f32 * 0.01 - 0.5;
             for k in 0..24 {
-                let shore = Shore { tau: 4.0, depth, open: 1.0 };
+                let shore = Shore {
+                    tau: 4.0,
+                    depth,
+                    open: 1.0,
+                };
                 let p = Vec2::new(k as f32 * 5.3, 11.0);
                 let y = wave_height(p, shore, k as f32 * 0.31, HEIGHT, PERIOD);
                 assert!(y.is_finite());
@@ -514,7 +529,11 @@ mod tests {
                 assert!(y > -0.7 * HEIGHT, "a hollow of {y} m over {depth} m");
             }
         }
-        let calm = Shore { tau: 4.0, depth: 1.0, open: 0.0 };
+        let calm = Shore {
+            tau: 4.0,
+            depth: 1.0,
+            open: 0.0,
+        };
         assert_eq!(wave_height(Vec2::ZERO, calm, 1.0, HEIGHT, PERIOD), 0.0);
     }
 
@@ -522,7 +541,11 @@ mod tests {
     fn one_wave_hands_over_to_the_next_without_a_jump() {
         let p = Vec2::new(3.0, 40.0);
         for depth in [0.3f32, 0.9, 1.6, 3.0] {
-            let shore = Shore { tau: 5.0, depth, open: 1.0 };
+            let shore = Shore {
+                tau: 5.0,
+                depth,
+                open: 1.0,
+            };
             let at = |i: i32| wave_height(p, shore, i as f32 * 0.002, HEIGHT, PERIOD);
             for i in 0..4000 {
                 let jump = (at(i + 1) - at(i)).abs();
@@ -537,7 +560,12 @@ mod tests {
         let field = field();
         let far = field.at(Vec2::new(-50.0, 200.0));
         let near = field.at(Vec2::new(-15.0, 200.0));
-        assert!(far.tau > near.tau + 3.0, "{} s, then {} s", far.tau, near.tau);
+        assert!(
+            far.tau > near.tau + 3.0,
+            "{} s, then {} s",
+            far.tau,
+            near.tau
+        );
         assert!((near.depth - 1.25).abs() < 0.1);
         assert!(near.open > 0.9, "a straight beach is open: {}", near.open);
         let basin = field.at(Vec2::new(40.0, 64.0));
@@ -562,7 +590,12 @@ mod tests {
         let points: Vec<[f32; 4]> = (0..POINTS)
             .map(|i| {
                 let unit = |k| unit_of_u32(hash2i(k, i as i32, 5));
-                [unit(1) * 124.0 - 62.0, unit(2) * 252.0 + 2.0, unit(3) * 900.0, 0.0]
+                [
+                    unit(1) * 124.0 - 62.0,
+                    unit(2) * 252.0 + 2.0,
+                    unit(3) * 900.0,
+                    0.0,
+                ]
             })
             .collect();
         let code = format!(
@@ -578,8 +611,10 @@ mod tests {
             }}"
         );
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        let adapter =
+            pollster::block_on(instance.request_adapter(&Default::default())).expect("adapter");
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(code.into()),
@@ -592,9 +627,22 @@ mod tests {
             compilation_options: Default::default(),
             cache: None,
         });
-        let wp = [HEIGHT, PERIOD, field.step, 1.0, field.origin.x, field.origin.y, 0.0, 0.0];
+        let wp = [
+            HEIGHT,
+            PERIOD,
+            field.step,
+            1.0,
+            field.origin.x,
+            field.origin.y,
+            0.0,
+            0.0,
+        ];
         let buffer = |bytes: &[u8], usage| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytes, usage })
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytes,
+                usage,
+            })
         };
         let uniform = buffer(bytemuck::cast_slice(&wp), wgpu::BufferUsages::UNIFORM);
         let inout = buffer(
@@ -605,7 +653,11 @@ mod tests {
             &queue,
             &wgpu::TextureDescriptor {
                 label: None,
-                size: wgpu::Extent3d { width: field.nx, height: field.nz, depth_or_array_layers: 1 },
+                size: wgpu::Extent3d {
+                    width: field.nx,
+                    height: field.nz,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
@@ -620,12 +672,20 @@ mod tests {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
                 },
-                wgpu::BindGroupEntry { binding: 2, resource: inout.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: inout.as_entire_binding(),
+                },
             ],
         });
         let back = device.create_buffer(&wgpu::BufferDescriptor {
@@ -643,17 +703,26 @@ mod tests {
         }
         encoder.copy_buffer_to_buffer(&inout, 0, &back, 0, inout.size());
         queue.submit([encoder.finish()]);
-        back.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
+        back.slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
         let _ = device.poll(wgpu::PollType::Wait);
-        let drawn: Vec<[f32; 4]> = bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
+        let drawn: Vec<[f32; 4]> =
+            bytemuck::cast_slice(&back.slice(..).get_mapped_range()).to_vec();
         let mut waves = 0;
         for (p, d) in points.iter().zip(&drawn) {
             let at = Vec2::new(p[0], p[1]);
             let shore = field.at(at);
-            assert!((shore.tau - d[1]).abs() < 0.02 && (shore.depth - d[2]).abs() < 0.01, "{p:?}");
+            assert!(
+                (shore.tau - d[1]).abs() < 0.02 && (shore.depth - d[2]).abs() < 0.01,
+                "{p:?}"
+            );
             assert!((shore.open - d[3]).abs() < 0.005, "{p:?}");
             let y = wave_height(at, shore, p[2], HEIGHT, PERIOD);
-            assert!((y - d[0]).abs() < 0.03, "{y} m here, {} m on the card at {p:?}", d[0]);
+            assert!(
+                (y - d[0]).abs() < 0.03,
+                "{y} m here, {} m on the card at {p:?}",
+                d[0]
+            );
             waves += usize::from(y > 0.2);
         }
         assert!(waves > 50, "only {waves} points on a wave");
