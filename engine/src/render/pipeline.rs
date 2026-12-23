@@ -3751,6 +3751,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
     // that rock shows only its plain colour, like a texture never loaded.
     var cave = 0.0;
     var cave_tint = vec3<f32>(1.0);
+    var cave_damp = 1.0;
     // (What is stored is painted all over.)
     var paint_total = store.k;
     if live && gp.info.x > 0.5 && !trial(5u) {
@@ -3834,6 +3835,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
                     let slot = i32(under.w);
                     let tint = mix(gp.under_tints[slot].rgb, gp.under_tints[slot + 1].rgb, floor_k);
                     cave_tint = mix(vec3<f32>(1.0), tint, take);
+                    cave_damp = 1.0 - gp.under_tints[slot].w;
                 }
             }
         }
@@ -3985,7 +3987,7 @@ fn fs_voxel(in: VsOut) -> @location(0) vec4<f32> {
         // rain never reaches it. Wet in broad patches, darker and glossy so the
         // lamps shine on it; on the floors water stands in the hollows.
         if ul > 0.0 && gp.under_land.w > 0.0 {
-            let damp = gp.under_land.w * ul;
+            let damp = gp.under_land.w * cave_damp * ul;
             let patches = value3(p * vec3<f32>(0.22, 0.5, 0.22) + vec3<f32>(seed, 2.7, 8.1)) * 0.7
                 + value3(p * 0.9 + vec3<f32>(4.3, seed, 1.9)) * 0.3;
             let wet = damp * smoothstep(0.62 - 0.4 * damp, 0.85 - 0.3 * damp, patches);
