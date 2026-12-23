@@ -1241,6 +1241,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                 (0.45, -1.3, 1.95),
                 (0.45, 1.3, 1.95),
             ] {
+                // (A sagging cloth: its posts end a finger under it.)
+                let h = if o.dress { h - 0.03 } else { h };
                 o.cube(
                     a - 0.05,
                     a + 0.05,
