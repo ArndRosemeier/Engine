@@ -74,7 +74,7 @@ pub(crate) struct ScatterMeshRange {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct ScatterRuleStatic {
-    /// x: kind (0..5), y: seed, zw: padding
+    /// x: kind (0..5), y: seed, z: like_ground (bits), w: padding
     pub meta: [u32; 4],
     /// Four consecutive groups of 32 painted layers, low bits first.
     pub layer_mask: [u32; 4],
@@ -1050,10 +1050,12 @@ fn sc_rule_reach(r: u32) -> f32 {
     return sc_dispatch.reaches[r / 4u][r % 4u];
 }
 
-fn sc_layer_weight(xz: vec2<f32>, mask: vec4<u32>) -> f32 {
+// The layers of `mask` here: their mean colour times their weight, and
+// their weight.
+fn sc_layers_at(xz: vec2<f32>, mask: vec4<u32>) -> vec4<f32> {
     let count = i32(sc_gpg.info.x);
     if count <= 0 {
-        return 0.0;
+        return vec4<f32>(0.0);
     }
     var wt: GpWeights;
     var sampled = false;
@@ -1078,13 +1080,13 @@ fn sc_layer_weight(xz: vec2<f32>, mask: vec4<u32>) -> f32 {
         }
     }
     if !sampled {
-        return 0.0;
+        return vec4<f32>(0.0);
     }
-    var sum = 0.0;
+    var sum = vec4<f32>(0.0);
     for (var j = 0; j < wt.n; j++) {
         let id = u32(wt.id[j]);
         if (mask[id >> 5u] & (1u << (id & 31u))) != 0u {
-            sum += wt.w[j];
+            sum += vec4<f32>(sc_gpg.mean_rgb[id].rgb, 1.0) * wt.w[j];
         }
     }
     return sum;
@@ -1152,7 +1154,8 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Painted ground layer weight check.
     let min_w = rule.dist.x;
-    let layer_w = sc_layer_weight(xz, rule.layer_mask);
+    let layers = sc_layers_at(xz, rule.layer_mask);
+    let layer_w = layers.w;
     if layer_w < min_w {
         return;
     }
@@ -1227,8 +1230,14 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
     let up = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), ground_n, rule.shape.w));
     let yaw = r4 * 6.2831853;
     let tone = 0.84 + 0.34 * r6;
-    let ca = mix(rule.color_a.rgb, rule.color_b.rgb, r5 * 0.55) * tone;
-    let cb = mix(rule.color_a.rgb, rule.color_b.rgb, 0.45 + r5 * 0.55) * tone;
+    // Loose stone wears the ground's colour, a little lighter than the
+    // ground, which is in the shade of its own grain.
+    let like = bitcast<f32>(rule.kind_seed.z);
+    let ground_c = layers.rgb / max(layers.w, 1e-3) * 1.2;
+    let rule_a = mix(rule.color_a.rgb, ground_c * 1.12, like);
+    let rule_b = mix(rule.color_b.rgb, ground_c * 0.8, like);
+    let ca = mix(rule_a, rule_b, r5 * 0.55) * tone;
+    let cb = mix(rule_a, rule_b, 0.45 + r5 * 0.55) * tone;
 
     var inst: ScatterInstance;
     inst.pos_scale = vec4<f32>(xz.x, ground_h, xz.y, scale);
@@ -1242,6 +1251,44 @@ fn cs_scatter(@builtin(global_invocation_id) gid: vec3<u32>) {
     if slot < cap {
         sc_instances[off + slot] = inst;
     }
+}
+"#;
+
+/// The grain of small stones and other solid litter, shared by the scatter
+/// and the loose stones: pits and blotches near the eye.
+pub(crate) const STONE_GRAIN_WGSL: &str = r#"
+// Smooth noise over the world, 0..1, for the grain of stone and bark.
+fn sc_grain(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let w = f * f * (3.0 - 2.0 * f);
+    let c = vec3<i32>(i);
+    let up = u32(c.y) * 0x9E3779B9u;
+    let low = mix(mix(hash21(c.x, c.z, up), hash21(c.x + 1, c.z, up), w.x),
+        mix(hash21(c.x, c.z + 1, up), hash21(c.x + 1, c.z + 1, up), w.x), w.z);
+    let over = up + 0x9E3779B9u;
+    let high = mix(mix(hash21(c.x, c.z, over), hash21(c.x + 1, c.z, over), w.x),
+        mix(hash21(c.x, c.z + 1, over), hash21(c.x + 1, c.z + 1, over), w.x), w.z);
+    return mix(low, high, w.y);
+}
+
+// The normal with the pits worked in (xyz) and the colour's grain (w).
+// Call it outside any branch: it takes the slope from the pixels beside.
+fn stone_grain(p: vec3<f32>, n: vec3<f32>, dist: f32) -> vec4<f32> {
+    let near = 1.0 - smoothstep(5.0, 13.0, dist);
+    var pits = 0.5;
+    if near > 0.0 {
+        let fine = sc_grain(p * 118.0 + vec3<f32>(7.0, 2.0, 5.0));
+        pits = mix(0.5, sc_grain(p * 34.0) * 0.62 + fine * 0.38, near);
+    }
+    let dx = dpdx(p);
+    let dy = dpdy(p);
+    let across = cross(dy, n);
+    let along = cross(n, dx);
+    let area = dot(dx, across);
+    let slope = (across * dpdx(pits) + along * dpdy(pits)) * sign(area);
+    let bumped = normalize(max(abs(area), 1e-12) * n - slope * 0.006);
+    return vec4<f32>(bumped, 0.62 + 0.76 * pits);
 }
 "#;
 
@@ -1347,8 +1394,12 @@ fn vs_scatter(v: ScatterVsIn, @builtin(instance_index) ii: u32) -> ScatterVsOut 
 // Closed solid archetypes (Pebble, Twig, Mushroom): single-sided, back-face culled, zero discard -> Early-Z.
 @fragment
 fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
-    let v = normalize(frame.eye - in.world_p);
-    let n = normalize(in.n);
+    let to_eye = frame.eye - in.world_p;
+    let v = normalize(to_eye);
+    var n = normalize(in.n);
+    // Nothing broken or grown is smooth.
+    let grained = stone_grain(in.world_p, n, length(to_eye));
+    n = grained.xyz;
     let l = normalize(frame.light_dir);
     let ndl = max(dot(n, l), 0.0);
     let vis = sun_visibility(in.world_p, n, frame.eye);
@@ -1357,7 +1408,7 @@ fn fs_scatter_solid(in: ScatterVsOut) -> @location(0) vec4<f32> {
     let ao_raw = screen_ao_sample(in.clip.xy, frame.sky_up.w);
     light.ao = mix(1.0, ao_raw.x, frame.sky_up.w) * mix(0.45, 1.0, in.ao_t);
     light.gi = gi_irradiance(in.world_p, n);
-    let albedo = in.color * mix(0.62, 1.0, in.ao_t);
+    let albedo = in.color * mix(0.62, 1.0, in.ao_t) * grained.w;
     let rough = in.rough_trans.x;
     var lit = pbr_shade(albedo, n, v, light, rough, 0.0, vis, sun_diffuse);
     lit += albedo * torch_light(in.world_p, n);
@@ -1404,7 +1455,7 @@ pub(crate) fn scatter_compute_source() -> String {
 
 pub(crate) fn scatter_render_source() -> String {
     format!(
-        "{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{SCATTER_RENDER_WGSL}",
+        "{}{}{}{}{}{}{}{SCATTER_STRUCTS_WGSL}{STONE_GRAIN_WGSL}{SCATTER_RENDER_WGSL}",
         super::pipeline::LIGHTING_WGSL,
         super::clipmap::TERRAIN_COMMON_WGSL,
         super::clipmap::FRAME_LIGHT_WGSL,
@@ -1944,7 +1995,12 @@ impl ScatterGpu {
 
 fn pack_rule_static(rule: &ScatterRule) -> ScatterRuleStatic {
     ScatterRuleStatic {
-        meta: [rule.kind.index() as u32, rule.seed, 0, 0],
+        meta: [
+            rule.kind.index() as u32,
+            rule.seed,
+            rule.like_ground.to_bits(),
+            0,
+        ],
         layer_mask: std::array::from_fn(|i| (rule.layer_mask >> (32 * i)) as u32),
         dist: [
             rule.min_layer_weight,

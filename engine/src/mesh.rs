@@ -368,6 +368,9 @@ pub struct MaterialMaps {
     pub look: SurfaceLook,
     /// Age on the surface: moss, lichen and rain stains (see [`Growth`]).
     pub growth: Growth,
+    /// No snow settles here ([`crate::snow_cover::SnowCover`]): for what is
+    /// carried, moved or warm. See [`Mesh::set_sheds_snow`].
+    pub sheds_snow: bool,
 }
 
 /// Age on stone, brick and old wood, as data on the material: moss in
@@ -624,6 +627,7 @@ impl Default for MaterialMaps {
             relief: 0.0,
             look: SurfaceLook::default(),
             growth: Growth::default(),
+            sheds_snow: false,
         }
     }
 }
@@ -637,6 +641,7 @@ impl MaterialMaps {
             && self.emissive_factor == [0.0; 3]
             && self.triplanar == 0.0
             && self.growth.is_none()
+            && !self.sheds_snow
     }
 
     pub fn validate(&self) -> EngineResult<()> {
@@ -1781,6 +1786,17 @@ impl Mesh {
         };
         self.maps = (!maps.is_neutral()).then_some(maps);
         Ok(())
+    }
+
+    /// Whether snow ([`crate::snow_cover::SnowCover`]) leaves this mesh bare:
+    /// a weapon in a hand, a cart that drives, a stove. Skinned characters,
+    /// custom materials and glowing surfaces never wear it.
+    pub fn set_sheds_snow(&mut self, sheds: bool) {
+        let maps = MaterialMaps {
+            sheds_snow: sheds,
+            ..self.maps.clone().unwrap_or_default()
+        };
+        self.maps = (!maps.is_neutral()).then_some(maps);
     }
 
     /// Texture maps that go with the albedo, if any.

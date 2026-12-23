@@ -1638,7 +1638,11 @@ pub(crate) fn grow(kind: Kind, variant: u32, moss: f32, sparse: f32) -> GrownLod
     // Far off, a weeping crown and a worn (mossed) one are a few cards on
     // the bare limbs, not a hull: a hull reads as a round, healthy ball.
     let hanging = cfg.card_mode == CardMode::Hang;
-    let far_curtains = (hanging || moss > 0.0).then(|| level(if hanging { 0 } else { 1 }, 0.06));
+    // So is a bush: its hull was a smooth green ball, and the cards are fewer
+    // triangles.
+    let bush = kind == Kind::Shrub;
+    let far_curtains = (hanging || bush || moss > 0.0)
+        .then(|| level(if hanging { 0 } else { 1 }, if bush { 0.13 } else { 0.06 }));
     let moss = (moss > 0.0).then(|| {
         (
             build_moss(&sk, moss, &mut rng.fork("moss"), 1.0),

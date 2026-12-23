@@ -3,6 +3,7 @@
 //! Part of `impl World`, split from `world.rs` by topic.
 
 use super::*;
+use crate::snow_cover::SnowCover;
 
 /// Weather rain lighter than this draws no falling rain.
 const RAIN_MIN: f32 = 0.02;
@@ -576,6 +577,19 @@ impl World {
             self.puddles = w;
         }
         Ok(())
+    }
+
+    /// Snow lying on everything that looks up under the open sky: trees,
+    /// rocks, roofs, props ([`SnowCover`]); `None` (the default) for none.
+    /// What stands under a roof stays bare. The land itself keeps its own
+    /// ground (paint it with a snow set); only its steep ledges gather snow.
+    pub fn set_snow_cover(&mut self, snow: Option<SnowCover>) {
+        self.snow_cover = snow.filter(|s| !s.is_bare());
+    }
+
+    /// The snow lying now ([`Self::set_snow_cover`]).
+    pub fn snow_cover(&self) -> Option<SnowCover> {
+        self.snow_cover
     }
 
     /// How wet surfaces are now, 0 dry to 1 soaked.
