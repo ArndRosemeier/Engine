@@ -37,8 +37,8 @@ impl WorldGenerator for Land {
         // Level round the market and along the road.
         let market = Vec2::new(x, z).length();
         let from_road = (x - self.road(z)).abs();
-        let level = (1.0 - smoothstep(26.0, 70.0, market))
-            .max(1.0 - smoothstep(6.0, 30.0, from_road));
+        let level =
+            (1.0 - smoothstep(26.0, 70.0, market)).max(1.0 - smoothstep(6.0, 30.0, from_road));
         let base = self.noise.fbm2(0.0, z * 0.006, 4, 2.0, 0.5) * 6.0 + 30.0;
         // The cutting: a bank beside the road beyond the market.
         let bank = smoothstep(60.0, 90.0, z) * (1.0 - smoothstep(150.0, 180.0, z));

@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.477.0"
+version = "0.478.0"
 dependencies = [
  "ab_glyph",
  "ash",

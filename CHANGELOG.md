@@ -7,6 +7,10 @@ in every window title and in the "What's new" button.
 
 Add an entry with `python tools/bump_version.py "What this merge brings"`.
 
+## 0.478 (2026-12-23)
+
+- Painted ground is kept in video memory instead of being worked out for every pixel of every frame (`World::set_ground_store`, on by default, about 225 MB, given back while memory is short), and far slopes are lit as near ones
+
 ## 0.477 (2026-12-22)
 
 - Grass and paint are there at once when you step through a portal, and a place only counts as loaded when its own are; flatter river stones
