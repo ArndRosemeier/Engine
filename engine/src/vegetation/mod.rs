@@ -499,6 +499,34 @@ fn thin_cards(part: &mut grow::Part, share: f32, seed: u32) {
     *part = out;
 }
 
+/// How bright moss stands on this tree's bark (it multiplies the bark's own
+/// colour, so pale bark needs less). Trees of dry land have none.
+fn foot_moss_light(kind: Kind) -> Option<f32> {
+    use TreeSpecies as T;
+    let Kind::Tree(species) = kind else {
+        return None;
+    };
+    match species {
+        T::Birch => Some(0.3),
+        T::Plane => Some(0.4),
+        T::Fir => Some(0.7),
+        T::Linden | T::Maple | T::Oak | T::Pine | T::Spruce | T::Chestnut | T::Willow => Some(1.0),
+        _ => None,
+    }
+}
+
+/// Moss creeping up from the ground over the roots of a living tree, in
+/// tongues, a knee high at most.
+fn moss_foot(wood: &mut grow::Part, seed: u32, light: f32) {
+    for v in &mut wood.verts {
+        let patch = rng::noise3(seed ^ 0x3057, v.p * glam::Vec3::new(2.4, 0.6, 2.4)) * 0.5 + 0.5;
+        let m = 0.85 * smooth(0.25, 0.75, patch + 0.55 - v.p.y * 1.1);
+        for (c, moss) in v.color.iter_mut().zip([0.95, 1.75, 0.5]) {
+            *c *= 1.0 + (moss * light - 1.0) * m;
+        }
+    }
+}
+
 /// Tint bark with moss and lichen (`amount` 0..1): moss green on the tops
 /// of limbs and round the foot, pale grey-green lichen crusts in blotches.
 /// `lying`: a log or stump, mossed all over its top.
@@ -651,7 +679,11 @@ fn model(kind: Kind, variant: u32, conifer: bool, bloom: Option<Bloom>) -> Engin
             color: b.color.map(|c| c.clamp(0.0, 1.0)),
             share: b.share.min(1.0),
         });
-    let g = grow::grow(kind, variant, 0.0, 0.0);
+    let mut g = grow::grow(kind, variant, 0.0, 0.0);
+    if let Some(light) = foot_moss_light(kind) {
+        moss_foot(&mut g.near.wood, variant, light);
+        moss_foot(&mut g.mid_wood, variant, light);
+    }
     let leaf_cell = match kind {
         Kind::Tree(TreeSpecies::Palm) => 12,
         _ => species::species_cfg(kind, variant).leaf_cell,

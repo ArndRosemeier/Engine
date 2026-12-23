@@ -217,6 +217,8 @@ pub(crate) struct SpeciesCfg {
     /// cypress's moss stops well above the water.
     pub hem_m: f32,
     pub lobes: f32,
+    /// How far the roots spread at the foot (of the trunk's radius; 0: none).
+    pub roots: f32,
     pub levels: Vec<Level>,
     /// Levels whose branches carry leaves (default: the last level).
     pub leaf_levels: Option<Vec<usize>>,
@@ -269,6 +271,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
         flare_m: 0.45,
         hem_m: 0.0,
         lobes: 0.03,
+        roots: 0.6,
         levels: Vec::new(),
         leaf_levels: None,
         trunk_leaves: None,
@@ -453,6 +456,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.06,
             flare: 0.45,
             lobes: 0.1,
+            roots: 0.8,
             levels: vec![
                 Level {
                     start: 0.7,
@@ -516,6 +520,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             trunk_curve: 0.07,
             flare: 0.15,
             lobes: 0.0,
+            roots: 0.4,
             levels: vec![
                 Level {
                     start: 0.28,
@@ -684,6 +689,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.02,
             flare: 0.3,
             lobes: 0.15,
+            roots: 0.45,
             levels: vec![
                 Level {
                     phyllo: 137.5,
@@ -818,6 +824,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             flare_m: 1.3,
             hem_m: 6.0,
             lobes: 0.45,
+            roots: 0.0,
             levels: vec![
                 Level {
                     start: 0.38,
@@ -872,6 +879,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
             lean: 0.18,
             flare: 0.6,
             lobes: 0.28,
+            roots: 0.4,
             levels: vec![
                 Level {
                     start: 1.0,
@@ -1463,6 +1471,7 @@ pub(crate) fn species_cfg(kind: Kind, variant: u32) -> SpeciesCfg {
                 lean: 0.0,
                 flare: 0.0,
                 lobes: 0.0,
+                roots: 0.0,
                 levels: vec![
                     Level {
                         start: 1.0,

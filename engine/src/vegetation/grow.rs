@@ -476,6 +476,39 @@ pub(super) fn branch_frames(pts: &[Vec3]) -> Vec<(Vec3, Vec3)> {
     frames
 }
 
+/// How high the roots climb the foot of a trunk (m, e-folding).
+const ROOT_M: f32 = 0.22;
+
+/// A trunk with rings close together at its foot, for the roots to spread
+/// from, and one under the ground, so that no root hangs over a slope.
+fn rooted(b: &Branch) -> Branch {
+    let mut b = b.clone();
+    for (k, s) in [0.12, 0.3, 0.6, 1.0].into_iter().enumerate() {
+        let (i, whole) = (k + 1, b.arc[k + 1]);
+        if whole < s + 0.15 {
+            break;
+        }
+        let t = (s - b.arc[k]) / (whole - b.arc[k]);
+        b.pts.insert(i, b.pts[k].lerp(b.pts[i], t));
+        b.rad.insert(i, b.rad[k] + (b.rad[i] - b.rad[k]) * t);
+        b.arc.insert(i, s);
+    }
+    b.pts.insert(0, b.pts[0] - UP * 0.5);
+    b.rad.insert(0, b.rad[0]);
+    b.arc.insert(0, b.arc[0]);
+    b
+}
+
+/// How far the roots push the bark out at place `j` of the `radial` round a
+/// trunk's foot (of its radius): every other place is a root, each of its
+/// own strength.
+fn root_push(t: &SpeciesCfg, j: u32, radial: u32, y: f32, seed: u32) -> f32 {
+    let j = j % radial;
+    let own = unit_of_u32(hash2i(seed ^ 0x2007, j as i32, 7));
+    let push = if j % 2 == 0 { 0.5 + 1.1 * own } else { 0.12 };
+    t.roots * push * (-y.max(0.0) / ROOT_M).exp()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn tube(
     part: &mut Part,
@@ -527,9 +560,15 @@ fn tube(
                 rr *= 1.0
                     + t.lobes * k * (1.0 + 1.5 * (-y.max(0.0) / (0.8 * t.flare_m / 0.45)).exp());
             }
+            let mut n = nn;
+            if let Some(t) = trunk.filter(|t| t.roots > 0.0) {
+                let push = root_push(t, j, radial, y, seed);
+                rr += r * push;
+                n = (nn + UP * push).normalize();
+            }
             part.vert(
                 c + nn * rr,
-                nn,
+                n,
                 [strip as f32 * 16.0 + (j as f32 / radial as f32) * wraps, v],
                 w,
                 0.0,
@@ -585,9 +624,10 @@ fn build_wood(cfg: &SpeciesCfg, sk: &Skeleton, seed: u32, max_level: usize) -> P
         } else {
             (Some(&sk.env), None)
         };
+        let rooted = trunk.filter(|t| t.roots > 0.0).map(|_| rooted(b));
         tube(
             &mut part,
-            b,
+            rooted.as_ref().unwrap_or(b),
             radial,
             cfg.bark,
             sk.max_path,
@@ -617,6 +657,8 @@ fn cell_uv(cell: u32, u: f32, v: f32, wide_cells: f32) -> [f32; 2] {
 
 /// How far a leaf card's normals lean outwards at its edges.
 const CARD_BULGE: f32 = 0.7;
+/// How much more a leaf card's foot is shaded than its tips.
+const CARD_FOOT_OCC: f32 = 0.45;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_card(
@@ -636,6 +678,10 @@ pub(super) fn add_card(
 ) {
     let s = if card_n.dot(sph_n) >= 0.0 { 1.0 } else { -1.0 };
     let flat = sph_n * 0.78 + card_n * (0.22 * s);
+    // A tuft's foot stands deeper in the crown than its tips: from afar, where
+    // its leaves blur into one, this keeps tuft apart from tuft. (Hanging
+    // strands have no such foot.)
+    let foot = if axis.y < -0.6 { 0.0 } else { CARD_FOOT_OCC };
     let i0 = part.verts.len() as u32;
     for (a, b) in [(-0.5, 0.0), (0.5, 0.0), (0.5, 1.0), (-0.5, 1.0)] {
         // Bulging a little, so no card catches the light as a flat plate.
@@ -648,7 +694,7 @@ pub(super) fn add_card(
             cell_uv(super::atlas::spray(cell, tint), u, b, 1.0),
             (wind + b * 0.12).min(1.0),
             tint,
-            occ,
+            (occ + foot * (1.0 - b)).min(1.0),
         );
     }
     // Both faces: cards are seen from either side.

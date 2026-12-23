@@ -1557,7 +1557,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
         }
         var c = leaf.rgb * in.color.rgb;
         let tv = in.surface2.y - 0.5;
-        c *= 1.0 + tv * 0.3;
+        c *= 1.0 + tv * 0.42;
         c = mix(c, c * vec3<f32>(1.12, 1.06, 0.7), max(tv, 0.0) * 0.5);
         let lum = dot(c, vec3<f32>(0.3, 0.59, 0.11));
         // surface4.w: 0 evergreen, 1 turns in autumn, 2 + share in bloom
@@ -1576,7 +1576,7 @@ fn vegetation_shade(in: VsOut) -> vec4<f32> {
             let up = geo_n.y * 0.3 + 0.42 + (in.surface2.y - 0.5) * 0.8 - occ * 0.3;
             c = mix(c, snow_colour(in.world_p), snow_lies(snow, up, in.world_p) * 0.92);
         }
-        c *= 1.0 - occ * 0.4;
+        c *= 1.0 - occ * 0.5;
         let vis = surface_sun(veg_sun_probe(in.world_p, occ), geo_n);
         let tuft_n = normalize(veg_tuft_normal(geo_n, in.surface2.y) + relief * LEAF_RELIEF);
         let ndl = max(dot(tuft_n, l), 0.0);
