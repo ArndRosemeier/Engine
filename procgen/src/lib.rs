@@ -14,5 +14,12 @@ pub use real::Real;
 /// One bit per texture set for rules that select painted ground layers.
 pub type GroundLayerMask = u128;
 
-/// Shared palette capacity for ground planners and the renderer.
+/// How many texture sets the ground can be painted with: the paint's weights
+/// and the scatter rules' masks hold this many.
 pub const MAX_GROUND_LAYERS: usize = GroundLayerMask::BITS as usize;
+
+/// How many texture sets the ground can hold in all. Those past
+/// [`MAX_GROUND_LAYERS`] are never painted on the land: they line caves and
+/// dungeons, each place its own box. (The renderer's table of them has to fit
+/// a 64 KiB uniform.)
+pub const MAX_GROUND_SETS: usize = 224;
