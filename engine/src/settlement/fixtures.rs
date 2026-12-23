@@ -124,6 +124,7 @@ use super::building::{
 };
 use super::interior::{planks, Rect};
 use super::rng::Rng;
+use super::wares::Produce;
 use super::{pieces, wares};
 
 const TIMBER: Rgb = [128, 100, 78];
@@ -455,7 +456,7 @@ fn windlass(o: &mut Out) {
         10,
         0.0,
         2,
-        M::Plaster,
+        M::Cloth,
         SACKING,
     );
     let crank = [
@@ -499,7 +500,7 @@ fn windlass(o: &mut Out) {
         6,
         0.0,
         6,
-        M::Plaster,
+        M::Cloth,
         SACKING,
     );
 }
@@ -646,8 +647,8 @@ fn awning(o: &mut Out, p: [V3; 4], a: Rgb, b: Rgb, seed: u32) {
                 normal(s0, t1),
             ];
             let uv = q.map(|v| [v[0], v[2]]);
-            o.quad_smooth(q, n, uv, BuildingMat::Plaster, c);
-            o.quad_smooth(q, n.map(neg), uv, BuildingMat::Plaster, dim(c, 0.75));
+            o.quad_smooth(q, n, uv, BuildingMat::Cloth, c);
+            o.quad_smooth(q, n.map(neg), uv, BuildingMat::Cloth, dim(c, 0.75));
         }
         // The flap: hangs from the front edge, cut in scallops.
         let (f0, f1) = (pt(1.0, t0), pt(1.0, t1));
@@ -659,8 +660,8 @@ fn awning(o: &mut Out, p: [V3; 4], a: Rgb, b: Rgb, seed: u32) {
             [f0[0] + 0.01, f0[1] - drop(t0), f0[2]],
         ];
         let uv = q.map(|v| [v[2], v[1]]);
-        o.quad(q, [1.0, 0.0, 0.0], uv, BuildingMat::Plaster, c);
-        o.quad(q, [-1.0, 0.0, 0.0], uv, BuildingMat::Plaster, dim(c, 0.75));
+        o.quad(q, [1.0, 0.0, 0.0], uv, BuildingMat::Cloth, c);
+        o.quad(q, [-1.0, 0.0, 0.0], uv, BuildingMat::Cloth, dim(c, 0.75));
     }
 }
 
@@ -680,18 +681,7 @@ fn dim(c: Rgb, k: f64) -> Rgb {
     c.map(|v| (v as f64 * k).round() as u8)
 }
 
-/// Produce a stall sells: colour, size (m) and how many fit a basket.
-const PRODUCE: [(Rgb, f64, usize); 7] = [
-    ([178, 38, 30], 0.038, 22),  // apples
-    ([206, 150, 70], 0.042, 18), // onions
-    ([104, 150, 70], 0.085, 4),  // cabbages
-    ([226, 214, 200], 0.05, 12), // turnips
-    ([220, 112, 34], 0.03, 26),  // carrots, heaped
-    ([120, 60, 96], 0.034, 24),  // plums
-    ([214, 190, 96], 0.045, 16), // pears
-];
-/// Wicker, sacking and crate wood.
-const WICKER: Rgb = [214, 178, 118];
+/// Sacking.
 const SACKING: Rgb = [156, 130, 96];
 
 /// Baskets of produce on a stall's counter, sacks and a crate in front.
@@ -701,25 +691,14 @@ fn stall_wares(o: &mut Out, id: u32) {
         let b = -0.9 + i as f64 * 0.6 + 0.06 * wobble(i, id);
         let a = 0.04 * wobble(i + 9, id);
         let rb = 0.19 + 0.02 * wobble(i + 17, id);
-        o.tube(
-            [a, top, b],
-            [a, top + 0.12, b],
-            rb,
-            12,
-            0.0,
-            id ^ i,
-            BuildingMat::Thatch,
-            WICKER,
-        );
-        let k = ((wobble(i + 31, id) * 0.5 + 0.5) * PRODUCE.len() as f64) as usize;
-        let (c, size, n) = PRODUCE[k.min(PRODUCE.len() - 1)];
+        wares::basket(o, [a, top, b], rb, 0.13, id * 5 + i);
+        let k = ((wobble(i + 31, id) * 0.5 + 0.5) * Produce::ALL.len() as f64) as usize;
+        let what = Produce::ALL[k.min(Produce::ALL.len() - 1)];
         heap(
             o,
             [a, top + 0.11, b],
-            rb - size * 0.6,
-            size,
-            n,
-            c,
+            rb * 0.9 - what.size().0 * 0.6,
+            what,
             id * 7 + i,
         );
     }
@@ -734,7 +713,7 @@ fn stall_wares(o: &mut Out, id: u32) {
         }
         // Standing tied at the neck, or laid on its side.
         let c = shade(SACKING, 0.25 * wobble(j + 46, id));
-        let m = BuildingMat::Plaster;
+        let m = BuildingMat::Cloth;
         if j == 2 {
             o.tube(
                 [a - 0.05, 0.19, b - 0.28],
@@ -762,7 +741,8 @@ fn stall_wares(o: &mut Out, id: u32) {
         let (a0, a1, b0, b1) = (0.5, 0.95, 0.05, 0.6);
         let q = Rect { a0, a1, b0, b1 };
         wares::crate_box(o, q, [0.0, 0.3], false, id, [176, 132, 88]);
-        let (c, size, _) = PRODUCE[(id as usize) % PRODUCE.len()];
+        let what = Produce::ALL[(id as usize) % Produce::ALL.len()];
+        let (size, _) = what.size();
         let mut i = 0;
         let step = size * 2.1;
         let mut x = a0 + size;
@@ -770,13 +750,7 @@ fn stall_wares(o: &mut Out, id: u32) {
             let mut z = b0 + size;
             while z < b1 - size * 0.8 {
                 let y = 0.28 + size * 0.6 * (1.0 + 0.3 * wobble(i, id + 3));
-                o.ball(
-                    [x, y, z],
-                    [size; 3],
-                    4,
-                    BuildingMat::Plaster,
-                    shade(c, wobble(i, id)),
-                );
+                wares::produce(o, [x, y, z], what, size, id * 97 + i);
                 z += step;
                 i += 1;
             }
@@ -790,21 +764,17 @@ fn shade(c: Rgb, w: f64) -> Rgb {
     c.map(|v| (v as f64 * (1.0 + 0.14 * w)).clamp(0.0, 255.0) as u8)
 }
 
-/// `n` round things of radius `size` heaped in a disc of radius `rad` round `at`.
-fn heap(o: &mut Out, at: [f64; 3], rad: f64, size: f64, n: usize, c: Rgb, seed: u32) {
+/// A basketful of `what` heaped in a disc of radius `rad` round `at`.
+fn heap(o: &mut Out, at: [f64; 3], rad: f64, what: Produce, seed: u32) {
+    let (size, n) = what.size();
     let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
     for i in 0..n {
         let f = (i as f64 + 0.5) / n as f64;
         let rr = rad * f.sqrt() * 0.9;
         let th = i as f64 * golden;
         let y = at[1] + size * 0.7 + (1.0 - f) * rad * 0.45;
-        o.ball(
-            [at[0] + rr * th.cos(), y, at[2] + rr * th.sin()],
-            [size * (1.0 + 0.1 * wobble(i as u32, seed)); 3],
-            4,
-            BuildingMat::Plaster,
-            shade(c, wobble(i as u32 + 100, seed)),
-        );
+        let p = [at[0] + rr * th.cos(), y, at[2] + rr * th.sin()];
+        wares::produce(o, p, what, size, seed * 41 + i as u32);
     }
 }
 
@@ -1342,8 +1312,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             if o.dress && detail {
                 awning(o, p, cloth, LINEN, f.id as u32);
             } else {
-                o.quad(p, n, uv, M::Plaster, cloth);
-                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, dim(cloth, 0.75));
+                o.quad(p, n, uv, M::Cloth, cloth);
+                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Cloth, dim(cloth, 0.75));
             }
             if detail && !o.dress {
                 o.quad(
@@ -1355,7 +1325,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     ],
                     [1.0, 0.0, 0.0],
                     [[-1.4, 1.9], [1.4, 1.9], [1.4, 1.62], [-1.4, 1.62]],
-                    M::Plaster,
+                    M::Cloth,
                     cloth,
                 );
             }
@@ -1634,6 +1604,14 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                 let c = pick(r, &CLOTHS);
                 // Neighbours overlap: one hangs before the line, the next behind it.
                 let a = if i % 2 == 0 { 0.012 } else { -0.012 };
+                if o.dress && detail {
+                    let own = f.id as u32 * 13 + i as u32;
+                    // Closer to its place on the line: its folds need room.
+                    let place = -1.1 + i as f64 * 0.7;
+                    let (b, w) = (place + (b - place) * 0.4, w * 0.92);
+                    wares::washing(o, a, 1.77, b, w, h, own % 3 == 1, own, c);
+                    continue;
+                }
                 let p = [
                     [a, 1.76, b - w],
                     [a, 1.76, b + w],
@@ -1641,8 +1619,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     [a, 1.76 - h, b - w],
                 ];
                 let uv = p.map(|q: V3| [q[2], q[1]]);
-                o.quad(p, [1.0, 0.0, 0.0], uv, M::Plaster, c);
-                o.quad(p, [-1.0, 0.0, 0.0], uv, M::Plaster, c);
+                o.quad(p, [1.0, 0.0, 0.0], uv, M::Cloth, c);
+                o.quad(p, [-1.0, 0.0, 0.0], uv, M::Cloth, c);
             }
         }
         FixtureKind::Chickens if o.dress && detail => {
@@ -1837,7 +1815,7 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
                     y + 0.32,
                     b - 0.2,
                     b + 0.2,
-                    M::Thatch,
+                    M::Cloth,
                     [190, 170, 130],
                     false,
                 );
@@ -1923,8 +1901,8 @@ fn draw(o: &mut Out, f: &Fixture, r: &mut Rng, detail: bool) {
             if o.dress && detail {
                 awning(o, p, LINEN, LINEN, f.id as u32 ^ 0xf15);
             } else {
-                o.quad(p, n, uv, M::Plaster, LINEN);
-                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Plaster, [200, 194, 178]);
+                o.quad(p, n, uv, M::Cloth, LINEN);
+                o.quad(p, [-n[0], -n[1], 0.0], uv, M::Cloth, [200, 194, 178]);
             }
             if detail {
                 for i in 0..4 {

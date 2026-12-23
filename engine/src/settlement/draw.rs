@@ -49,6 +49,8 @@ pub fn material_layer(mat: BuildingMat) -> Layer {
         BuildingMat::Blockwork => MedievalLayer::Blockwork.into(),
         // (Drawn with a cut-out sheet of its own, see `engine_mesh_grown`.)
         BuildingMat::Leaf => NaturalLayer::WildGrass.into(),
+        BuildingMat::Cloth => MedievalLayer::Canvas.into(),
+        BuildingMat::Wicker => MedievalLayer::Wicker.into(),
     }
 }
 
@@ -114,6 +116,9 @@ pub fn material_growth(mat: BuildingMat, age: f32) -> Growth {
         // Dry red-crag country: dust in the joints, hardly any moss.
         BuildingMat::Blockwork => (0.0, 0.0, 0.25),
         BuildingMat::Leaf => (0.0, 0.0, 0.0),
+        // Taken in and washed: a little grime on what hangs out for years.
+        BuildingMat::Cloth => (0.0, 0.0, 0.12),
+        BuildingMat::Wicker => (0.0, 0.0, 0.0),
     };
     let a = age.clamp(0.0, 1.0);
     Growth {
