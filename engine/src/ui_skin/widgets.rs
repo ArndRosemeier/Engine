@@ -1703,6 +1703,7 @@ impl<'a> SkinUi<'a> {
     /// The message log: a glass pane with the newest lines at the bottom.
     /// Each line is `(text, colour)` with a palette colour name.
     pub fn log(&self, rect: Rect, lines: &[(&str, &str)]) {
+        const LOG_LINE: f32 = 1.35;
         let xf = Xf::IDENTITY;
         self.panel_in(xf, rect, [4.0, 16.0, 4.0, 4.0], "glass", "brass_lo", 1.0);
         let st = self.skin.text_style("log");
@@ -1711,13 +1712,8 @@ impl<'a> SkinUi<'a> {
         for (text, color) in lines.iter().rev() {
             let mut s = st.clone();
             s.color = self.skin.rgba(color);
-            let galley = self.painter.layout(
-                text.to_string(),
-                self.font(&s, xf),
-                Color32::WHITE,
-                inner.width() * self.stage.s,
-            );
-            let hh = galley.size().y / self.stage.s;
+            // The height it is drawn with: a wrapped line stood on the next entry.
+            let hh = self.wrapped_height(inner.width(), text, &s, LOG_LINE);
             if y - hh < inner.min.y {
                 break;
             }
@@ -1729,7 +1725,7 @@ impl<'a> SkinUi<'a> {
                 text,
                 &s,
                 |_| 1.0,
-                1.35,
+                LOG_LINE,
             );
         }
     }

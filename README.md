@@ -1076,7 +1076,8 @@ material, so change only what you need. Return `color` (with alpha),
 `normal`, `roughness`, `metallic` and `emission` (light of its own).
 `.see_through()` blends it using the colour's alpha, sorted far to near
 like glass. The code is checked when it is added: a mistake is an error
-naming the line in your code and what is wrong. Up to 64 materials.
+naming the line in your code and what is wrong. Up to 64 different
+shaders, and up to 512 materials that use them with `params` of their own.
 
 For a transparent surface that moves, use
 `CustomMaterial::moving_sheet("veil", code)`. Define both `material`
